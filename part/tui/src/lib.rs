@@ -1,3 +1,9 @@
+pub mod app;
+pub mod mock;
+pub mod state;
+pub mod terminal;
+pub mod ui;
+
 use tipple_core::protocol::Hello;
 
 pub fn banner() -> String {
@@ -6,6 +12,10 @@ pub fn banner() -> String {
         tipple_core::version_string(),
         Hello::current().protocol_version
     )
+}
+
+pub fn run() -> std::io::Result<()> {
+    app::run()
 }
 
 #[cfg(test)]
