@@ -218,7 +218,7 @@ mod tests {
     use std::sync::Mutex;
     use tipple_loop::DEFAULT_MAX_TURNS;
     use tipple_provider::{ChatRequest, ChatStream, ModelInfo, ProviderError, StreamEvent};
-    use tipple_provider::{TokenUsage, ToolDef};
+    use tipple_provider::TokenUsage;
 
     struct MockProvider {
         events: Mutex<VecDeque<Result<StreamEvent, ProviderError>>>,

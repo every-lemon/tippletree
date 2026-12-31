@@ -65,6 +65,12 @@ pub enum AuthAction {
     Status,
 }
 
+#[derive(Args, Debug)]
+pub struct UpdateArgs {
+    #[arg(long, help = "Only check for a newer release")]
+    pub check_only: bool,
+}
+
 #[derive(Subcommand, Debug)]
 pub enum Command {
     #[command(about = "Run a prompt in one shot")]
@@ -76,7 +82,7 @@ pub enum Command {
     #[command(about = "List saved sessions")]
     Sessions,
     #[command(about = "Check for and apply updates")]
-    Update,
+    Update(UpdateArgs),
     #[command(about = "Print the resolved config path and defaults")]
     Config,
     #[command(about = "Generate shell completions")]
@@ -394,6 +400,57 @@ fn auth_set_command(provider: &str, key: Option<String>) -> Output {
     ))
 }
 
+async fn update_command(args: UpdateArgs) -> Output {
+    let client = tipple_updater::GitHubClient::new();
+    let installed = match std::env::current_exe() {
+        Ok(path) => path,
+        Err(err) => return Output::error(format!("tipple update: cannot locate binary: {err}")),
+    };
+    let staging_dir = tipple_config::paths().update_staging_dir;
+    let mut stdout = io::stdout().lock();
+    let outcome = match tipple_updater::prepare_update(
+        &client,
+        tipple_core::VERSION,
+        args.check_only,
+        &installed,
+        &staging_dir,
+        &mut stdout,
+    )
+    .await
+    {
+        Ok(outcome) => outcome,
+        Err(err) => return Output::error(format!("tipple update: {err}")),
+    };
+    match outcome {
+        tipple_updater::PrepareOutcome::UpToDate { .. }
+        | tipple_updater::PrepareOutcome::Available(_) => Output {
+            stdout: String::new(),
+            stderr: String::new(),
+            code: 0,
+        },
+        tipple_updater::PrepareOutcome::Staged(request) => {
+            let _ = writeln!(stdout, "applying update to {}", request.target.display());
+            let _ = stdout.flush();
+            match tipple_updater::run_apply(&request) {
+                Ok(status) if status.success() => Output {
+                    stdout: String::new(),
+                    stderr: String::new(),
+                    code: 0,
+                },
+                Ok(status) => Output {
+                    stdout: String::new(),
+                    stderr: format!(
+                        "tipple update: updater exited with {:?}\n",
+                        status.code()
+                    ),
+                    code: 1,
+                },
+                Err(err) => Output::error(format!("tipple update: {err}")),
+            }
+        }
+    }
+}
+
 fn config_command() -> Output {
     let paths = tipple_config::paths();
     let exists = paths.config_file.is_file();
@@ -419,11 +476,7 @@ pub fn execute(cli: Cli) -> Output {
             "tipple sessions: session listing is not wired yet. Persistence lands with the session crate."
                 .to_string(),
         ),
-        Some(Command::Update) => Output::ok(format!(
-            "tipple update: current version {} (channel {}). Update checks are not wired yet.",
-            tipple_updater::current_version(),
-            tipple_updater::DEFAULT_CHANNEL
-        )),
+        Some(Command::Update(args)) => with_runtime(update_command(args)),
         Some(Command::Config) => config_command(),
         Some(Command::Completions { shell }) => {
             let mut buffer: Vec<u8> = Vec::new();
@@ -689,11 +742,11 @@ mod tests {
     }
 
     #[test]
-    fn sessions_and_update_still_parse() {
+    fn sessions_and_update_help_still_parse() {
         assert_eq!(run(["tipple", "sessions"]).code, 0);
-        let update = run(["tipple", "update"]);
+        let update = run(["tipple", "update", "--help"]);
         assert_eq!(update.code, 0);
-        assert!(update.stdout.contains("tippletree") || update.stdout.contains("0.0.1"));
+        assert!(update.stdout.contains("--check-only"));
     }
 
     #[test]
