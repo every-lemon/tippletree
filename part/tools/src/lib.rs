@@ -8,6 +8,7 @@ pub mod util;
 
 pub use builtins::{all_builtin_tools, all_builtin_tools_with_todo};
 pub use builtins::todo::{TodoItem, TodoList, TodoStatus};
+pub use builtins::web_search::{WebSearchResult, WebSearchTool};
 pub use checkpoint::{CheckpointError, CheckpointRecord, CheckpointStore};
 pub use mcp::{
     load_mcp_servers, McpCallResult, McpClient, McpError, McpPrompt, McpPromptArgument,

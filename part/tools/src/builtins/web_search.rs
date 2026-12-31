@@ -1,0 +1,458 @@
+use std::time::Duration;
+
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use tipple_config::{Permission, WebSearchConfig};
+
+use crate::registry::Tool;
+use crate::types::{ToolContext, ToolDisplay, ToolError, ToolKind, ToolOutput};
+use crate::util::truncate_output;
+
+const MAX_RESULTS_CAP: usize = 20;
+const MAX_RESPONSE_BYTES: usize = 512 * 1024;
+const MAX_OUTPUT_CHARS: usize = 20_000;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebSearchResult {
+    pub title: String,
+    pub url: String,
+    pub snippet: String,
+}
+
+pub struct WebSearchTool {
+    config: WebSearchConfig,
+    client: reqwest::Client,
+}
+
+impl WebSearchTool {
+    pub fn new(config: WebSearchConfig) -> Self {
+        Self {
+            config,
+            client: reqwest::Client::new(),
+        }
+    }
+
+    fn provider(&self) -> String {
+        std::env::var("TIPPLE_WEB_SEARCH_PROVIDER")
+            .ok()
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| self.config.provider.clone())
+            .trim()
+            .to_ascii_lowercase()
+    }
+
+    fn api_key(&self, provider: &str) -> Option<String> {
+        let env_name = match provider {
+            "brave" => Some("BRAVE_API_KEY"),
+            "tavily" => Some("TAVILY_API_KEY"),
+            _ => None,
+        };
+        if let Some(name) = env_name {
+            if let Ok(value) = std::env::var(name) {
+                if !value.trim().is_empty() {
+                    return Some(value.trim().to_string());
+                }
+            }
+        }
+        self.config
+            .api_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+    }
+
+    fn base_url(&self, provider: &str) -> Option<String> {
+        let env_name = match provider {
+            "brave" => Some("BRAVE_SEARCH_BASE_URL"),
+            "tavily" => Some("TAVILY_BASE_URL"),
+            "searxng" => Some("SEARXNG_BASE_URL"),
+            "duckduckgo" => Some("DUCKDUCKGO_BASE_URL"),
+            _ => None,
+        };
+        if let Some(name) = env_name {
+            if let Ok(value) = std::env::var(name) {
+                if !value.trim().is_empty() {
+                    return Some(value.trim().to_string());
+                }
+            }
+        }
+        self.config
+            .base_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(|value| value.trim_end_matches('/').to_string())
+    }
+
+    async fn search(&self, query: &str, limit: usize) -> Result<Vec<WebSearchResult>, String> {
+        let provider = self.provider();
+        let timeout = Duration::from_millis(self.config.timeout_ms.max(1));
+        let results = match provider.as_str() {
+            "brave" => self.search_brave(query, limit, timeout).await?,
+            "tavily" => self.search_tavily(query, limit, timeout).await?,
+            "searxng" => self.search_searxng(query, limit, timeout).await?,
+            "duckduckgo" => self.search_duckduckgo(query, limit, timeout).await?,
+            other => return Err(format!("unsupported web_search provider: {other}")),
+        };
+        Ok(results.into_iter().take(limit).collect())
+    }
+
+    async fn send_json(
+        &self,
+        builder: reqwest::RequestBuilder,
+        timeout: Duration,
+    ) -> Result<Value, String> {
+        let response = tokio::time::timeout(timeout, builder.send())
+            .await
+            .map_err(|_| "web search request timed out".to_string())?
+            .map_err(|err| format!("web search request failed: {err}"))?;
+        let status = response.status();
+        let text = response
+            .text()
+            .await
+            .map_err(|err| format!("web search response failed: {err}"))?;
+        if !status.is_success() {
+            return Err(format!(
+                "web search returned status {}: {}",
+                status.as_u16(),
+                truncate_output(&text, 200)
+            ));
+        }
+        serde_json::from_str(&text).map_err(|err| format!("web search JSON error: {err}"))
+    }
+
+    async fn search_brave(
+        &self,
+        query: &str,
+        limit: usize,
+        timeout: Duration,
+    ) -> Result<Vec<WebSearchResult>, String> {
+        let base = self
+            .base_url("brave")
+            .unwrap_or_else(|| "https://api.search.brave.com/res/v1/web/search".to_string());
+        let key = self
+            .api_key("brave")
+            .ok_or_else(|| "brave web_search requires api_key or BRAVE_API_KEY".to_string())?;
+        let url = format!("{base}?q={}&count={limit}", percent_encode(query));
+        let value = self
+            .send_json(
+                self.client
+                    .get(url)
+                    .header("x-subscription-token", key)
+                    .header("accept", "application/json"),
+                timeout,
+            )
+            .await?;
+        Ok(parse_results_array(
+            value.pointer("/web/results"),
+            "description",
+        ))
+    }
+
+    async fn search_tavily(
+        &self,
+        query: &str,
+        limit: usize,
+        timeout: Duration,
+    ) -> Result<Vec<WebSearchResult>, String> {
+        let base = self
+            .base_url("tavily")
+            .unwrap_or_else(|| "https://api.tavily.com/search".to_string());
+        let key = self
+            .api_key("tavily")
+            .ok_or_else(|| "tavily web_search requires api_key or TAVILY_API_KEY".to_string())?;
+        let body = json!({"api_key": key, "query": query, "max_results": limit});
+        let value = self
+            .send_json(
+                self.client
+                    .post(base)
+                    .header("content-type", "application/json")
+                    .json(&body),
+                timeout,
+            )
+            .await?;
+        Ok(parse_results_array(value.get("results"), "content"))
+    }
+
+    async fn search_searxng(
+        &self,
+        query: &str,
+        limit: usize,
+        timeout: Duration,
+    ) -> Result<Vec<WebSearchResult>, String> {
+        let base = self.base_url("searxng").ok_or_else(|| {
+            "searxng web_search requires base_url or SEARXNG_BASE_URL".to_string()
+        })?;
+        let url = format!(
+            "{base}/search?format=json&q={}&count={limit}",
+            percent_encode(query)
+        );
+        let value = self
+            .send_json(
+                self.client.get(url).header("accept", "application/json"),
+                timeout,
+            )
+            .await?;
+        let results = parse_results_array(value.get("results"), "content");
+        if results.is_empty() {
+            return Ok(parse_results_array(value.get("results"), "snippet"));
+        }
+        Ok(results)
+    }
+
+    async fn search_duckduckgo(
+        &self,
+        query: &str,
+        limit: usize,
+        timeout: Duration,
+    ) -> Result<Vec<WebSearchResult>, String> {
+        let base = self
+            .base_url("duckduckgo")
+            .unwrap_or_else(|| "https://html.duckduckgo.com/html/".to_string());
+        let separator = if base.ends_with('/') { "?" } else { "/?" };
+        let url = format!("{base}{separator}q={}", percent_encode(query));
+        let response = tokio::time::timeout(
+            timeout,
+            self.client
+                .get(url)
+                .header("accept", "text/html")
+                .header("user-agent", "tipple/0.0.1")
+                .send(),
+        )
+        .await
+        .map_err(|_| "web search request timed out".to_string())?
+        .map_err(|err| format!("web search request failed: {err}"))?;
+        let status = response.status();
+        let html = response
+            .text()
+            .await
+            .map_err(|err| format!("web search response failed: {err}"))?;
+        if !status.is_success() {
+            return Err(format!(
+                "web search returned status {}: {}",
+                status.as_u16(),
+                truncate_output(&html, 200)
+            ));
+        }
+        if html.len() > MAX_RESPONSE_BYTES {
+            return Err("web search response too large".to_string());
+        }
+        let results = parse_duckduckgo(&html);
+        Ok(results.into_iter().take(limit).collect())
+    }
+}
+
+fn parse_results_array(value: Option<&Value>, snippet_key: &str) -> Vec<WebSearchResult> {
+    let Some(items) = value.and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| {
+            let title = item.get("title").and_then(Value::as_str)?.trim();
+            let url = item.get("url").and_then(Value::as_str)?.trim();
+            if title.is_empty() || url.is_empty() {
+                return None;
+            }
+            let snippet = item
+                .get(snippet_key)
+                .or_else(|| item.get("description"))
+                .or_else(|| item.get("snippet"))
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .trim();
+            Some(WebSearchResult {
+                title: title.to_string(),
+                url: url.to_string(),
+                snippet: snippet.to_string(),
+            })
+        })
+        .collect()
+}
+
+fn parse_duckduckgo(html: &str) -> Vec<WebSearchResult> {
+    let anchor_re = Regex::new(
+        r#"(?s)<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>"#,
+    )
+    .expect("anchor regex");
+    let snippet_re = Regex::new(
+        r#"(?s)<a[^>]*class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</a>"#,
+    )
+    .expect("snippet regex");
+    let mut snippets = Vec::new();
+    for capture in snippet_re.captures_iter(html) {
+        let text = capture.get(1).map(|m| m.as_str()).unwrap_or_default();
+        snippets.push(clean_html(text));
+    }
+    let mut results = Vec::new();
+    for (index, capture) in anchor_re.captures_iter(html).enumerate() {
+        let href = capture.get(1).map(|m| m.as_str()).unwrap_or_default();
+        let title = clean_html(capture.get(2).map(|m| m.as_str()).unwrap_or_default());
+        let url = decode_ddg_url(href);
+        if title.is_empty() || url.is_empty() {
+            continue;
+        }
+        let snippet = snippets.get(index).cloned().unwrap_or_default();
+        results.push(WebSearchResult {
+            title,
+            url,
+            snippet,
+        });
+    }
+    results
+}
+
+fn decode_ddg_url(href: &str) -> String {
+    let href = decode_entities(href.trim());
+    if let Some(rest) = href.split("uddg=").nth(1) {
+        let encoded = rest.split('&').next().unwrap_or(rest);
+        return percent_decode(encoded);
+    }
+    href
+}
+
+fn clean_html(input: &str) -> String {
+    let tag_re = Regex::new(r"(?s)<[^>]*>").expect("tag regex");
+    let text = tag_re.replace_all(input, " ");
+    let decoded = decode_entities(&text);
+    decoded.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn decode_entities(input: &str) -> String {
+    input
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&#x27;", "'")
+        .replace("&nbsp;", " ")
+}
+
+fn percent_encode(value: &str) -> String {
+    let mut encoded = String::new();
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            encoded.push(byte as char);
+        } else if byte == b' ' {
+            encoded.push('+');
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    encoded
+}
+
+fn percent_decode(value: &str) -> String {
+    let bytes = value.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' && index + 2 < bytes.len() {
+            if let Ok(byte) = u8::from_str_radix(&value[index + 1..index + 3], 16) {
+                decoded.push(byte);
+                index += 3;
+                continue;
+            }
+        }
+        if bytes[index] == b'+' {
+            decoded.push(b' ');
+        } else {
+            decoded.push(bytes[index]);
+        }
+        index += 1;
+    }
+    String::from_utf8_lossy(&decoded).to_string()
+}
+
+#[async_trait::async_trait]
+impl Tool for WebSearchTool {
+    fn name(&self) -> &str {
+        "web_search"
+    }
+
+    fn description(&self) -> &str {
+        "Search the public web and return structured results (title, url, snippet). Use web_fetch to read a result."
+    }
+
+    fn input_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Search query"},
+                "max_results": {"type": "integer", "description": "Maximum number of results"}
+            },
+            "required": ["query"]
+        })
+    }
+
+    fn default_permission(&self) -> Option<Permission> {
+        Some(Permission::Ask)
+    }
+
+    async fn execute(&self, input: Value, _ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let query = input
+            .get("query")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        if query.is_empty() {
+            return Ok(ToolOutput::error(
+                ToolKind::Other,
+                "web_search",
+                "query must not be empty",
+            ));
+        }
+        if query.chars().count() > 500 {
+            return Ok(ToolOutput::error(
+                ToolKind::Other,
+                "web_search",
+                "query is too long (max 500 characters)",
+            ));
+        }
+        let limit = input
+            .get("max_results")
+            .and_then(Value::as_u64)
+            .map(|value| value as usize)
+            .unwrap_or(self.config.max_results.max(1))
+            .clamp(1, MAX_RESULTS_CAP);
+        let provider = self.provider();
+        match self.search(query, limit).await {
+            Ok(results) => {
+                if results.is_empty() {
+                    return Ok(ToolOutput::error(
+                        ToolKind::Other,
+                        "web_search",
+                        format!("no results for query using {provider}"),
+                    ));
+                }
+                let payload = json!({
+                    "query": query,
+                    "provider": provider,
+                    "results": results,
+                });
+                let content = truncate_output(
+                    &serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".to_string()),
+                    MAX_OUTPUT_CHARS,
+                );
+                let preview = format!(
+                    "{} result{} from {}",
+                    results.len(),
+                    if results.len() == 1 { "" } else { "s" },
+                    provider
+                );
+                Ok(ToolOutput::new(
+                    content,
+                    ToolDisplay::new(ToolKind::Other, "web search").with_preview(preview),
+                ))
+            }
+            Err(message) => Ok(ToolOutput::error(
+                ToolKind::Other,
+                "web_search",
+                message,
+            )),
+        }
+    }
+}
