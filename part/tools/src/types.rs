@@ -18,6 +18,21 @@ pub enum ToolKind {
     Other,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolSource {
+    Builtin,
+    Mcp,
+    Custom,
+    Subagent,
+}
+
+impl Default for ToolSource {
+    fn default() -> Self {
+        Self::Builtin
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ToolDisplay {
     pub kind: ToolKind,
@@ -25,6 +40,8 @@ pub struct ToolDisplay {
     pub preview: Option<String>,
     pub diff: Option<String>,
     pub checkpoint_id: Option<u64>,
+    #[serde(default)]
+    pub source: ToolSource,
 }
 
 impl ToolDisplay {
@@ -35,7 +52,13 @@ impl ToolDisplay {
             preview: None,
             diff: None,
             checkpoint_id: None,
+            source: ToolSource::Builtin,
         }
+    }
+
+    pub fn with_source(mut self, source: ToolSource) -> Self {
+        self.source = source;
+        self
     }
 
     pub fn with_checkpoint(mut self, checkpoint_id: u64) -> Self {

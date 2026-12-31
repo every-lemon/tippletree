@@ -7,7 +7,7 @@ use tipple_sandbox::{Decision, Sandbox};
 
 use crate::builtins::all_builtin_tools_with_todo;
 use crate::builtins::todo::TodoList;
-use crate::types::{ToolContext, ToolDefinition, ToolError, ToolOutput};
+use crate::types::{ToolContext, ToolDefinition, ToolError, ToolOutput, ToolSource};
 
 #[async_trait::async_trait]
 pub trait Tool: Send + Sync {
@@ -25,6 +25,10 @@ pub trait Tool: Send + Sync {
 
     fn default_permission(&self) -> Option<Permission> {
         None
+    }
+
+    fn source(&self) -> ToolSource {
+        ToolSource::Builtin
     }
 }
 
@@ -73,6 +77,7 @@ pub struct ToolRegistry {
     sandbox: Arc<Sandbox>,
     mcp_clients: RwLock<Vec<Arc<dyn McpConnection>>>,
     todo: TodoList,
+    custom_warnings: Vec<String>,
 }
 
 impl Default for ToolRegistry {
@@ -89,6 +94,7 @@ impl ToolRegistry {
             sandbox: Arc::new(Sandbox::new(workspace)),
             mcp_clients: RwLock::new(Vec::new()),
             todo: TodoList::new(),
+            custom_warnings: Vec::new(),
         }
     }
 
@@ -98,6 +104,7 @@ impl ToolRegistry {
             sandbox,
             mcp_clients: RwLock::new(Vec::new()),
             todo: TodoList::new(),
+            custom_warnings: Vec::new(),
         }
     }
 
@@ -122,7 +129,16 @@ impl ToolRegistry {
         for tool in all_builtin_tools_with_todo(&todo) {
             registry.register(tool);
         }
+        let (tools, warnings) = crate::custom::load_custom_tools(config);
+        for tool in tools {
+            registry.register(tool);
+        }
+        registry.custom_warnings = warnings;
         registry
+    }
+
+    pub fn custom_warnings(&self) -> Vec<String> {
+        self.custom_warnings.clone()
     }
 
     pub fn sandbox(&self) -> &Arc<Sandbox> {
@@ -140,6 +156,7 @@ impl ToolRegistry {
             sandbox: self.sandbox.clone(),
             mcp_clients: RwLock::new(Vec::new()),
             todo: self.todo.clone(),
+            custom_warnings: self.custom_warnings.clone(),
         }
     }
 
@@ -166,6 +183,7 @@ impl ToolRegistry {
             sandbox,
             mcp_clients: RwLock::new(Vec::new()),
             todo: self.todo.clone(),
+            custom_warnings: self.custom_warnings.clone(),
         }
     }
 

@@ -1,5 +1,6 @@
 pub mod builtins;
 pub mod checkpoint;
+pub mod custom;
 pub mod mcp;
 pub mod registry;
 pub mod types;
@@ -13,5 +14,5 @@ pub use mcp::{
 };
 pub use registry::{permission_for_config, Execution, McpConnection, Tool, ToolRegistry};
 pub use types::{
-    ToolContext, ToolDefinition, ToolDisplay, ToolError, ToolKind, ToolOutput,
+    ToolContext, ToolDefinition, ToolDisplay, ToolError, ToolKind, ToolOutput, ToolSource,
 };
