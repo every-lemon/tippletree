@@ -1421,11 +1421,19 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 name = "tipple-cli"
 version = "0.0.1"
 dependencies = [
+ "async-trait",
  "clap",
  "clap_complete",
+ "futures-util",
+ "serde_json",
+ "tipple-config",
  "tipple-core",
+ "tipple-loop",
+ "tipple-provider",
+ "tipple-tools",
  "tipple-tui",
  "tipple-updater",
+ "tokio",
 ]
 
 [[package]]
