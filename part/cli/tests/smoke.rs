@@ -497,6 +497,65 @@ fn skills_list_and_show_work_from_project_and_user_dirs() {
     assert!(stderr(&unknown).contains("unknown skill: nope"));
 }
 
+#[test]
+fn sessions_search_export_import_and_prune() {
+    let workspace = Workspace::new("sessions");
+    let demo = workspace.command(&[
+        "run",
+        "--demo",
+        "--cwd",
+        workspace.work_dir().to_str().unwrap(),
+        "demo sessions",
+    ]);
+    assert_eq!(demo.status.code(), Some(0), "stderr: {}", stderr(&demo));
+
+    let listing = workspace.command(&["sessions"]);
+    let first_line = stdout(&listing);
+    let id = first_line
+        .lines()
+        .next()
+        .unwrap_or("")
+        .split_whitespace()
+        .find(|token| token.len() == 17 && token.chars().all(|ch| ch.is_ascii_hexdigit()))
+        .unwrap_or("")
+        .to_string();
+    assert_eq!(id.len(), 17, "unexpected session id in: {first_line}");
+
+    let search = workspace.command(&["sessions", "--search", "Demo complete"]);
+    assert_eq!(search.status.code(), Some(0), "stderr: {}", stderr(&search));
+    let found = stdout(&search);
+    assert!(found.contains(&id), "search: {found}");
+    assert!(found.contains("Demo complete"), "search: {found}");
+
+    let export_md = workspace.command(&["sessions", "export", &id, "--format", "md"]);
+    assert_eq!(export_md.status.code(), Some(0));
+    assert!(stdout(&export_md).contains("Demo complete"));
+
+    let dump = workspace.root.join("dump.json");
+    let export_json = workspace.command(&[
+        "sessions",
+        "export",
+        &id,
+        "--format",
+        "json",
+        "-o",
+        dump.to_str().unwrap(),
+    ]);
+    assert_eq!(export_json.status.code(), Some(0), "stderr: {}", stderr(&export_json));
+    let imported = workspace.command(&["sessions", "import", dump.to_str().unwrap()]);
+    assert_eq!(imported.status.code(), Some(0), "stderr: {}", stderr(&imported));
+    assert!(stdout(&imported).starts_with("imported session "));
+
+    let after_import = stdout(&workspace.command(&["sessions"]));
+    assert!(after_import.lines().count() >= 2, "sessions: {after_import}");
+
+    let pruned = workspace.command(&["sessions", "prune", "--older-than", "0"]);
+    assert_eq!(pruned.status.code(), Some(0), "stderr: {}", stderr(&pruned));
+    assert!(stdout(&pruned).contains("pruned"));
+    let empty = stdout(&workspace.command(&["sessions"]));
+    assert!(empty.contains("no saved sessions"));
+}
+
 #[allow(dead_code)]
 fn assert_exists(path: &Path) {
     assert!(path.exists(), "expected {} to exist", path.display());

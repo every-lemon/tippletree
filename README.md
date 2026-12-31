@@ -41,7 +41,8 @@ writes `config.toml` for you.
 | `tipple models [provider]` | List the provider catalog and mark the configured default |
 | `tipple auth set <provider> [key]` | Save a provider API key to config (prompts on a TTY) |
 | `tipple auth status` | Show which providers resolve from config, env, or not at all |
-| `tipple sessions` | List saved sessions with model, message count, and time |
+| `tipple sessions [--search <q>]` | List saved sessions, or search them with `--cwd`, `--model`, `--since <days>` filters |
+| `tipple sessions export\|import\|prune` | Export a session (`--format json\|md`, `-o file`), import a JSON export, or prune sessions older than `--older-than <days>` |
 | `tipple config` | Print the resolved config path and effective defaults |
 | `tipple doctor` | Diagnose config, providers, state dir, sandbox, update reachability, terminal |
 | `tipple hooks list` | Show configured lifecycle hooks (event, matcher, timeout, command) |
@@ -82,8 +83,9 @@ writes `config.toml` for you.
   transcript focus, copied with OSC 52 — no external clipboard tool).
 - Five themes and a settings overlay (`Ctrl+,`) with live theme preview,
   mouse capture, and reduced-motion toggles.
-- Session picker (`/sessions`): resume, create, rename, or delete saved
-  sessions; titles show in the picker and status bar.
+- Session picker (`/sessions`): resume, create, rename, delete, search
+  (type to filter through the core search with matching snippets), export
+  (`e`) or import (`i`) sessions; titles show in the picker and status bar.
 - Agent modes (`Ctrl+G` or `/agent <name>`): `general`, `plan`, `explore`
   (read-only), or a custom agent; the status bar shows the mode and the
   active permission mode (`auto` / `ask` / `plan`).

@@ -20,6 +20,7 @@ use tipple_tools::{
 
 use crate::state::{
     AppEvent, ApprovalDecision, CheckpointEntry, ModelOption, RestoredMessage, Role, SessionEntry,
+    SessionSearchEntry,
 };
 
 pub const MAX_TOOL_OUTPUT: usize = 4000;
@@ -39,6 +40,9 @@ pub enum CoreCommand {
     ListCheckpoints,
     RevertToCheckpoint(u64),
     RunSkill(String),
+    SearchSessions(String),
+    ExportSession(String),
+    ImportSession(String),
     NewSession,
     ResumeSession(String),
     RefreshSessions,
@@ -880,6 +884,52 @@ impl Worker {
         self.refresh_sessions();
     }
 
+    fn search_sessions(&self, query: String) {
+        if query.trim().is_empty() {
+            self.emit(AppEvent::SessionSearchResults(Vec::new()));
+            return;
+        }
+        match self.store.search(&query) {
+            Ok(results) => {
+                let entries = results
+                    .into_iter()
+                    .map(|result| SessionSearchEntry {
+                        session_id: result.session_id,
+                        title: result.title,
+                        snippet: result.snippet,
+                        last_used: result.last_used,
+                    })
+                    .collect();
+                self.emit(AppEvent::SessionSearchResults(entries));
+            }
+            Err(err) => self.emit(AppEvent::TurnError(format!("session search failed: {err}"))),
+        }
+    }
+
+    fn export_session(&self, id: String) {
+        let path = self.cwd.join(format!("session-{id}.md"));
+        match self.store.export_markdown_to(&id, &path) {
+            Ok(()) => self.emit(AppEvent::Info(format!(
+                "exported session {id} to {}",
+                path.display()
+            ))),
+            Err(err) => self.emit(AppEvent::TurnError(format!("session export failed: {err}"))),
+        }
+    }
+
+    fn import_session(&mut self, path: String) {
+        let result = self
+            .store
+            .import_json_from(std::path::Path::new(&path));
+        match result {
+            Ok(session) => {
+                self.emit(AppEvent::Info(format!("imported session {}", session.id())));
+                self.refresh_sessions();
+            }
+            Err(err) => self.emit(AppEvent::TurnError(format!("session import failed: {err}"))),
+        }
+    }
+
     fn refresh_sessions(&self) {
         let entries = match self.store.list() {
             Ok(list) => list
@@ -1059,6 +1109,9 @@ async fn run_worker(
                         Some(CoreCommand::ListCheckpoints) => worker.list_checkpoints(),
                         Some(CoreCommand::RevertToCheckpoint(_)) => {}
                         Some(CoreCommand::RunSkill(_)) => {}
+                        Some(CoreCommand::SearchSessions(query)) => worker.search_sessions(query),
+                        Some(CoreCommand::ExportSession(_)) => {}
+                        Some(CoreCommand::ImportSession(_)) => {}
                         Some(CoreCommand::Quit) | None => {
                             if let Some(token) = &cancel {
                                 token.cancel();
@@ -1106,6 +1159,9 @@ async fn run_worker(
                 Some(CoreCommand::UndoLast) => worker.undo_checkpoints(None),
                 Some(CoreCommand::ListCheckpoints) => worker.list_checkpoints(),
                 Some(CoreCommand::RevertToCheckpoint(id)) => worker.undo_checkpoints(Some(id)),
+                Some(CoreCommand::SearchSessions(query)) => worker.search_sessions(query),
+                Some(CoreCommand::ExportSession(id)) => worker.export_session(id),
+                Some(CoreCommand::ImportSession(path)) => worker.import_session(path),
                 Some(CoreCommand::RunSkill(name)) => {
                     if let Some((turn, token)) = worker.run_skill(name) {
                         active = Some(turn);
