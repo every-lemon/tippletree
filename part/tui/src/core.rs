@@ -8,7 +8,7 @@ use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
 use tipple_config::{
     AgentDefinition, AgentLoader, CommandLoader, CommandResolver, Config, HookEvent, Permission,
-    ProviderConfig,
+    ProviderConfig, SkillResolver,
 };
 use tipple_loop::{AgentEvent, AgentLoop, Cancellation, LoopConfig, LoopOutcome, SubagentType};
 use tipple_provider::{Message, ProviderRegistry, Role as ProviderRole};
@@ -38,6 +38,7 @@ pub enum CoreCommand {
     UndoLast,
     ListCheckpoints,
     RevertToCheckpoint(u64),
+    RunSkill(String),
     NewSession,
     ResumeSession(String),
     RefreshSessions,
@@ -311,6 +312,7 @@ struct Worker {
     commands: CommandResolver,
     titles: HashMap<String, String>,
     agent: String,
+    skills: SkillResolver,
     custom_agents: Vec<AgentDefinition>,
     agent_warnings: Vec<String>,
     demo: bool,
@@ -331,6 +333,7 @@ impl Worker {
         let approvals = Arc::new(ApprovalState::new(events.clone()));
         let commands = CommandLoader::from_env(&cwd).resolver();
         let agent_report = AgentLoader::from_env(&cwd).load();
+        let skills = SkillResolver::from_env(&cwd);
         Self {
             config,
             registry,
@@ -345,6 +348,7 @@ impl Worker {
             commands,
             titles: HashMap::new(),
             agent: "general".to_string(),
+            skills,
             custom_agents: agent_report.agents,
             agent_warnings: agent_report.warnings,
             demo,
@@ -438,6 +442,32 @@ impl Worker {
             },
             cancellation,
         ))
+    }
+
+    fn skill_options(&self) -> Vec<(String, String)> {
+        self.skills
+            .list()
+            .into_iter()
+            .map(|skill| (skill.name, skill.description))
+            .collect()
+    }
+
+    fn run_skill(&mut self, name: String) -> Option<(ActiveTurn, Cancellation)> {
+        match self.skills.expand(&name) {
+            Ok(prompt) => self.start_turn(prompt),
+            Err(err) => {
+                let available = self.skills.names().join(", ");
+                self.emit(AppEvent::TurnError(format!(
+                    "{err} (available: {})",
+                    if available.is_empty() {
+                        "none".to_string()
+                    } else {
+                        available
+                    }
+                )));
+                None
+            }
+        }
     }
 
     fn resolve_provider(&self) -> Result<Arc<dyn tipple_provider::Provider>, tipple_provider::ProviderError> {
@@ -981,6 +1011,7 @@ async fn run_worker(
         worker.emit(AppEvent::TurnError(format!("agent file: {warning}")));
     }
     worker.emit(AppEvent::AgentsLoaded(worker.agent_options()));
+    worker.emit(AppEvent::SkillsLoaded(worker.skill_options()));
     worker.emit(AppEvent::AgentChanged(worker.agent.clone()));
     let mode = worker.permission_mode(&worker.agent.clone());
     worker.emit(AppEvent::PermissionMode(mode));
@@ -1027,6 +1058,7 @@ async fn run_worker(
                         Some(CoreCommand::UndoLast) => {}
                         Some(CoreCommand::ListCheckpoints) => worker.list_checkpoints(),
                         Some(CoreCommand::RevertToCheckpoint(_)) => {}
+                        Some(CoreCommand::RunSkill(_)) => {}
                         Some(CoreCommand::Quit) | None => {
                             if let Some(token) = &cancel {
                                 token.cancel();
@@ -1074,6 +1106,12 @@ async fn run_worker(
                 Some(CoreCommand::UndoLast) => worker.undo_checkpoints(None),
                 Some(CoreCommand::ListCheckpoints) => worker.list_checkpoints(),
                 Some(CoreCommand::RevertToCheckpoint(id)) => worker.undo_checkpoints(Some(id)),
+                Some(CoreCommand::RunSkill(name)) => {
+                    if let Some((turn, token)) = worker.run_skill(name) {
+                        active = Some(turn);
+                        cancel = Some(token);
+                    }
+                }
                 Some(CoreCommand::NewSession) => worker.new_session(),
                 Some(CoreCommand::ResumeSession(id)) => worker.resume_session(&id),
                 Some(CoreCommand::RefreshSessions) => worker.refresh_sessions(),

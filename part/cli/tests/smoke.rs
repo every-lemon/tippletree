@@ -434,6 +434,69 @@ fn undo_lists_and_reverts_the_latest_checkpoint() {
     assert!(stdout(&after).contains("no checkpoints"));
 }
 
+#[test]
+fn skills_list_and_show_work_from_project_and_user_dirs() {
+    let workspace = Workspace::new("skills");
+    let user_skill = workspace
+        .root
+        .join(".config/tippletree/skills/deploy");
+    std::fs::create_dir_all(&user_skill).unwrap();
+    std::fs::write(
+        user_skill.join("SKILL.md"),
+        "---\nname: deploy\ndescription: Ship a release\n---\nRun the release checklist.\n",
+    )
+    .unwrap();
+    let project_skill = workspace.work_dir().join(".tippletree/skills/reviewer");
+    std::fs::create_dir_all(&project_skill).unwrap();
+    std::fs::write(
+        project_skill.join("SKILL.md"),
+        "---\nname: reviewer\ndescription: Review a diff\n---\nRead the diff carefully.\n",
+    )
+    .unwrap();
+
+    let mut list = Command::new(env!("CARGO_BIN_EXE_tipple"));
+    let listed = list
+        .args(["skills"])
+        .current_dir(workspace.work_dir())
+        .env("XDG_CONFIG_HOME", workspace.config_dir())
+        .env("XDG_STATE_HOME", workspace.state_dir())
+        .env("HOME", &workspace.root)
+        .output()
+        .expect("run tipple skills");
+    assert_eq!(listed.status.code(), Some(0), "stderr: {}", stderr(&listed));
+    let listing = stdout(&listed);
+    assert!(listing.contains("reviewer  Review a diff"), "listing: {listing}");
+    assert!(listing.contains("[project]"), "listing: {listing}");
+    assert!(listing.contains("deploy  Ship a release"), "listing: {listing}");
+    assert!(listing.contains("[user]"), "listing: {listing}");
+
+    let mut show = Command::new(env!("CARGO_BIN_EXE_tipple"));
+    let shown = show
+        .args(["skills", "show", "reviewer"])
+        .current_dir(workspace.work_dir())
+        .env("XDG_CONFIG_HOME", workspace.config_dir())
+        .env("XDG_STATE_HOME", workspace.state_dir())
+        .env("HOME", &workspace.root)
+        .output()
+        .expect("run tipple skills show");
+    assert_eq!(shown.status.code(), Some(0), "stderr: {}", stderr(&shown));
+    let instructions = stdout(&shown);
+    assert!(instructions.contains("# Skill: reviewer"));
+    assert!(instructions.contains("Read the diff carefully."));
+
+    let mut missing = Command::new(env!("CARGO_BIN_EXE_tipple"));
+    let unknown = missing
+        .args(["skills", "show", "nope"])
+        .current_dir(workspace.work_dir())
+        .env("XDG_CONFIG_HOME", workspace.config_dir())
+        .env("XDG_STATE_HOME", workspace.state_dir())
+        .env("HOME", &workspace.root)
+        .output()
+        .expect("run tipple skills show unknown");
+    assert_eq!(unknown.status.code(), Some(1));
+    assert!(stderr(&unknown).contains("unknown skill: nope"));
+}
+
 #[allow(dead_code)]
 fn assert_exists(path: &Path) {
     assert!(path.exists(), "expected {} to exist", path.display());

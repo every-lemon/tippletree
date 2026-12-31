@@ -61,6 +61,7 @@ impl Backend {
                         Effect::UndoLast => CoreCommand::UndoLast,
                         Effect::ListCheckpoints => CoreCommand::ListCheckpoints,
                         Effect::RevertToCheckpoint(id) => CoreCommand::RevertToCheckpoint(id),
+                        Effect::RunSkill(name) => CoreCommand::RunSkill(name),
                         Effect::SwitchModel { provider, model } => {
                             CoreCommand::SwitchModel { provider, model }
                         }

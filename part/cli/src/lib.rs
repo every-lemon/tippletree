@@ -95,6 +95,21 @@ pub enum HooksAction {
     List,
 }
 
+#[derive(Subcommand, Debug)]
+pub enum SkillsAction {
+    #[command(about = "Print a skill's resolved instructions")]
+    Show {
+        #[arg(help = "Skill name")]
+        name: String,
+    },
+}
+
+#[derive(Args, Debug)]
+pub struct SkillsArgs {
+    #[command(subcommand)]
+    pub action: Option<SkillsAction>,
+}
+
 #[derive(Args, Debug)]
 pub struct UndoArgs {
     #[arg(long, help = "Revert every checkpoint for the session")]
@@ -137,6 +152,8 @@ pub enum Command {
     Hooks(HooksArgs),
     #[command(about = "List or revert file checkpoints")]
     Undo(UndoArgs),
+    #[command(about = "List loaded skills or show one")]
+    Skills(SkillsArgs),
     #[command(about = "Generate shell completions")]
     Completions {
         #[arg(help = "Target shell")]
@@ -689,6 +706,57 @@ fn undo_command(args: UndoArgs) -> Output {
     }
 }
 
+pub fn format_skills(
+    skills: &[tipple_config::SkillDefinition],
+    project_dir: &Path,
+) -> String {
+    if skills.is_empty() {
+        return "no skills loaded\n".to_string();
+    }
+    let mut out = String::new();
+    for skill in skills {
+        let source = if skill.source.starts_with(project_dir) {
+            "project"
+        } else {
+            "user"
+        };
+        out.push_str(&format!(
+            "{}  {}  {}  [{}]\n",
+            skill.name,
+            skill.description,
+            skill.source.display(),
+            source
+        ));
+    }
+    out
+}
+
+fn skills_command(args: SkillsArgs) -> Output {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let loader = tipple_config::SkillLoader::from_env(&cwd);
+    let report = loader.load();
+    match args.action {
+        None => Output::ok(format_skills(&report.skills, &loader.project_dir())),
+        Some(SkillsAction::Show { name }) => {
+            let resolver = tipple_config::SkillResolver::from_skills(report.skills);
+            match resolver.expand(&name) {
+                Ok(instructions) => Output::ok(format!("{instructions}\n")),
+                Err(_) => {
+                    let available = resolver.names();
+                    Output::error(format!(
+                        "tipple skills: unknown skill: {name} (available: {})",
+                        if available.is_empty() {
+                            "none".to_string()
+                        } else {
+                            available.join(", ")
+                        }
+                    ))
+                }
+            }
+        }
+    }
+}
+
 fn config_command() -> Output {
     let paths = tipple_config::paths();
     let exists = paths.config_file.is_file();
@@ -725,6 +793,7 @@ pub fn execute(cli: Cli) -> Output {
             None | Some(HooksAction::List) => hooks_command(),
         },
         Some(Command::Undo(args)) => undo_command(args),
+        Some(Command::Skills(args)) => skills_command(args),
         Some(Command::Update(args)) => with_runtime(update_command(args)),
         Some(Command::Config) => config_command(),
         Some(Command::Doctor) => {
@@ -1085,6 +1154,7 @@ mod tests {
             "doctor",
             "hooks",
             "undo",
+            "skills",
             "completions",
         ] {
             assert!(names.contains(&expected));
@@ -1230,5 +1300,45 @@ mod tests {
         assert!(format_checkpoints(&[]).contains("no checkpoints"));
         assert!(format_undo(&[record]).contains("removed /tmp/demo.txt (#2)"));
         assert!(format_undo(&[]).contains("nothing reverted"));
+    }
+
+    #[test]
+    fn skills_args_parse_and_formats_list_rows() {
+        let parsed = Cli::try_parse_from(["tipple", "skills", "show", "reviewer"])
+            .expect("parse skills show");
+        match parsed.command {
+            Some(Command::Skills(args)) => match args.action {
+                Some(SkillsAction::Show { name }) => assert_eq!(name, "reviewer"),
+                _ => panic!("expected skills show"),
+            },
+            _ => panic!("expected skills"),
+        }
+        let list = Cli::try_parse_from(["tipple", "skills"]).expect("parse skills");
+        match list.command {
+            Some(Command::Skills(args)) => assert!(args.action.is_none()),
+            _ => panic!("expected skills list"),
+        }
+        let project_dir = Path::new("/repo/.tippletree/skills");
+        let skills = vec![
+            tipple_config::SkillDefinition {
+                name: "reviewer".to_string(),
+                description: "Review a diff".to_string(),
+                instructions: "Check the diff".to_string(),
+                source: project_dir.join("reviewer/SKILL.md"),
+            },
+            tipple_config::SkillDefinition {
+                name: "deploy".to_string(),
+                description: "Ship a release".to_string(),
+                instructions: "Run the release".to_string(),
+                source: Path::new("/home/u/.config/tippletree/skills/deploy/SKILL.md")
+                    .to_path_buf(),
+            },
+        ];
+        let text = format_skills(&skills, project_dir);
+        assert!(text.contains("reviewer  Review a diff"));
+        assert!(text.contains("[project]"));
+        assert!(text.contains("deploy  Ship a release"));
+        assert!(text.contains("[user]"));
+        assert!(format_skills(&[], project_dir).contains("no skills loaded"));
     }
 }

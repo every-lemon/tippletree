@@ -31,8 +31,9 @@ pub const BUILTIN_AGENTS: [(&str, &str); 3] = [
 
 pub const LONG_TURN_MS: u64 = 1500;
 
-pub const COMMANDS: [(&str, &str); 19] = [
+pub const COMMANDS: [(&str, &str); 20] = [
     ("/agent", "Switch agent mode (general, plan, explore)"),
+    ("/skill", "Run a skill by name (prompts when omitted)"),
     ("/checkpoints", "Browse and revert file checkpoints"),
     ("/copy", "Copy the last assistant reply"),
     ("/undo", "Revert the most recent checkpoint"),
@@ -338,6 +339,12 @@ pub struct CheckpointEntry {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillPicker {
+    pub query: String,
+    pub selected: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CheckpointsOverlay {
     pub entries: Vec<CheckpointEntry>,
     pub selected: usize,
@@ -427,6 +434,7 @@ pub enum AppEvent {
     CheckpointsUpdated(usize),
     CheckpointsList(Vec<CheckpointEntry>),
     CheckpointsReverted { count: usize, paths: Vec<String> },
+    SkillsLoaded(Vec<(String, String)>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -452,6 +460,7 @@ pub enum Effect {
     UndoLast,
     ListCheckpoints,
     RevertToCheckpoint(u64),
+    RunSkill(String),
     Interrupt,
     Approve { request_id: u64, decision: ApprovalDecision },
     SwitchModel { provider: String, model: String },
@@ -554,6 +563,8 @@ pub struct TuiState {
     pub focused: bool,
     pub turn_started_ms: u64,
     pub pending_completion: Option<String>,
+    pub skills: Vec<(String, String)>,
+    pub skill_picker: Option<SkillPicker>,
 }
 
 impl Default for TuiState {
@@ -641,6 +652,8 @@ impl TuiState {
             focused: true,
             turn_started_ms: 0,
             pending_completion: None,
+            skills: Vec::new(),
+            skill_picker: None,
         }
     }
 
@@ -857,6 +870,135 @@ impl TuiState {
                 self.info = Some("no assistant reply to copy".to_string());
             }
         }
+    }
+
+    pub fn filtered_skills(&self) -> Vec<(String, String)> {
+        let query = self
+            .skill_picker
+            .as_ref()
+            .map(|picker| picker.query.trim().to_ascii_lowercase())
+            .unwrap_or_default();
+        if query.is_empty() {
+            return self.skills.clone();
+        }
+        let mut matches: Vec<(i32, (String, String))> = self
+            .skills
+            .iter()
+            .filter_map(|(name, description)| {
+                let name_score = crate::mentions::fuzzy_score(&query, name);
+                let description_score = crate::mentions::fuzzy_score(&query, description);
+                name_score
+                    .map(|score| score + 100)
+                    .or(description_score)
+                    .map(|score| (score, (name.clone(), description.clone())))
+            })
+            .collect();
+        matches.sort_by(|left, right| {
+            right
+                .0
+                .cmp(&left.0)
+                .then_with(|| left.1 .0.cmp(&right.1 .0))
+        });
+        matches.into_iter().map(|(_, entry)| entry).collect()
+    }
+
+    pub fn skill_picker_index(&self) -> usize {
+        let len = self.filtered_skills().len();
+        if len == 0 {
+            0
+        } else {
+            self.skill_picker
+                .as_ref()
+                .map(|picker| picker.selected.min(len - 1))
+                .unwrap_or(0)
+        }
+    }
+
+    fn run_skill_from_command(&mut self, argument: &str) -> Vec<Effect> {
+        let name = argument.trim().to_ascii_lowercase();
+        if name.is_empty() {
+            if self.skills.is_empty() {
+                self.messages.push(Message::new(
+                    Role::System,
+                    "no skills loaded (add SKILL.md folders under .tippletree/skills or ~/.config/tippletree/skills)".to_string(),
+                ));
+                self.scroll_from_bottom = 0;
+                return Vec::new();
+            }
+            self.skill_picker = Some(SkillPicker {
+                query: String::new(),
+                selected: 0,
+            });
+            return Vec::new();
+        }
+        if let Some((name, _)) = self
+            .skills
+            .iter()
+            .find(|(skill, _)| skill.eq_ignore_ascii_case(&name))
+        {
+            return vec![Effect::RunSkill(name.clone())];
+        }
+        let available: Vec<&str> = self.skills.iter().map(|(skill, _)| skill.as_str()).collect();
+        self.messages.push(Message::new(
+            Role::System,
+            format!(
+                "unknown skill: {name} (available: {})",
+                if available.is_empty() {
+                    "none".to_string()
+                } else {
+                    available.join(", ")
+                }
+            ),
+        ));
+        self.scroll_from_bottom = 0;
+        Vec::new()
+    }
+
+    fn handle_skill_picker_key(&mut self, key: KeyEvent) -> Vec<Effect> {
+        let Some(mut picker) = self.skill_picker.take() else {
+            return Vec::new();
+        };
+        match key.code {
+            KeyCode::Esc => return Vec::new(),
+            KeyCode::Up => {
+                picker.selected = picker.selected.saturating_sub(1);
+                self.skill_picker = Some(picker);
+            }
+            KeyCode::Down => {
+                if picker.selected + 1 < self.filtered_skills().len() {
+                    picker.selected += 1;
+                }
+                self.skill_picker = Some(picker);
+            }
+            KeyCode::Enter => {
+                self.skill_picker = Some(picker.clone());
+                let chosen = self
+                    .filtered_skills()
+                    .get(picker.selected)
+                    .map(|(name, _)| name.clone());
+                self.skill_picker = None;
+                if let Some(name) = chosen {
+                    return vec![Effect::RunSkill(name)];
+                }
+            }
+            KeyCode::Backspace => {
+                picker.query.pop();
+                picker.selected = 0;
+                self.skill_picker = Some(picker);
+            }
+            KeyCode::Char(ch)
+                if !key.modifiers.contains(KeyModifiers::CONTROL)
+                    && !key.modifiers.contains(KeyModifiers::ALT) =>
+            {
+                picker.query.push(ch);
+                picker.selected = 0;
+                self.skill_picker = Some(picker);
+            }
+            _ => {
+                self.skill_picker = Some(picker);
+            }
+        }
+        Vec::new()
     }
 
     pub fn terminal_title(&self) -> String {
@@ -1486,6 +1628,9 @@ impl TuiState {
                     selected: 0,
                 });
             }
+            AppEvent::SkillsLoaded(skills) => {
+                self.skills = skills;
+            }
             AppEvent::CheckpointsReverted { count, paths } => {
                 self.checkpoints = self.checkpoints.saturating_sub(count);
                 let detail = if paths.is_empty() {
@@ -1603,6 +1748,9 @@ impl TuiState {
         if self.help_open {
             self.help_open = false;
             return Vec::new();
+        }
+        if self.skill_picker.is_some() {
+            return self.handle_skill_picker_key(key);
         }
         if self.checkpoints_overlay.is_some() {
             return self.handle_checkpoints_key(key);
@@ -1796,7 +1944,7 @@ impl TuiState {
                 self.settings_selected = self.settings_selected.saturating_sub(1);
             }
             KeyCode::Down => {
-                self.settings_selected = (self.settings_selected + 1).min(7);
+                self.settings_selected = (self.settings_selected + 1).min(8);
             }
             KeyCode::Left | KeyCode::Right => {
                 if self.settings_selected == 0 {
@@ -1834,7 +1982,7 @@ impl TuiState {
                     self.notify = !self.notify;
                     self.prefs_dirty = true;
                 }
-                5 | 6 => {}
+                5 | 6 | 7 => {}
                 _ => self.settings_open = false,
             },
             _ => {}
@@ -2314,6 +2462,9 @@ impl TuiState {
             }
             "/export" => {
                 self.export_transcript(argument);
+            }
+            "/skill" => {
+                return self.run_skill_from_command(argument);
             }
             "/model" => {
                 self.model_picker = Some(ModelPicker {
@@ -3049,7 +3200,7 @@ mod tests {
         let mut state = TuiState::new();
         typed(&mut state, "/");
         assert!(state.palette_active());
-        assert_eq!(state.palette_matches().len(), 19);
+        assert_eq!(state.palette_matches().len(), 20);
         typed(&mut state, "he");
         assert_eq!(state.palette_matches().len(), 1);
         assert_eq!(state.palette_matches()[0].0, "/help");
@@ -4145,5 +4296,74 @@ mod tests {
         assert!(state.prefs_dirty);
         state.apply(key(KeyCode::Enter));
         assert!(state.notify);
+    }
+
+    #[test]
+    fn skill_command_runs_named_skill_and_reports_unknown() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::SkillsLoaded(vec![
+            ("reviewer".to_string(), "Review a diff".to_string()),
+            ("deploy".to_string(), "Ship a release".to_string()),
+        ])));
+        typed(&mut state, "/skill reviewer");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(effects, vec![Effect::RunSkill("reviewer".to_string())]);
+        assert_eq!(state.input, "");
+
+        typed(&mut state, "/skill nope");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(effects.is_empty());
+        assert!(state
+            .messages
+            .last()
+            .unwrap()
+            .text()
+            .contains("unknown skill: nope"));
+        assert!(state.messages.last().unwrap().text().contains("reviewer, deploy"));
+    }
+
+    #[test]
+    fn skill_picker_filters_and_runs_selection() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::SkillsLoaded(vec![
+            ("reviewer".to_string(), "Review a diff".to_string()),
+            ("deploy".to_string(), "Ship a release".to_string()),
+        ])));
+        typed(&mut state, "/skill");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(effects.is_empty());
+        assert!(state.skill_picker.is_some());
+        assert_eq!(state.filtered_skills().len(), 2);
+
+        typed(&mut state, "dep");
+        assert_eq!(state.filtered_skills().len(), 1);
+        assert_eq!(state.filtered_skills()[0].0, "deploy");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(effects, vec![Effect::RunSkill("deploy".to_string())]);
+        assert!(state.skill_picker.is_none());
+
+        typed(&mut state, "/skill");
+        state.apply(key(KeyCode::Enter));
+        assert!(state.skill_picker.is_some());
+        state.apply(key(KeyCode::Down));
+        state.apply(key(KeyCode::Down));
+        assert_eq!(state.skill_picker_index(), 1);
+        state.apply(key(KeyCode::Esc));
+        assert!(state.skill_picker.is_none());
+    }
+
+    #[test]
+    fn skill_command_without_skills_reports_how_to_add_them() {
+        let mut state = TuiState::new();
+        typed(&mut state, "/skill");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(effects.is_empty());
+        assert!(state.skill_picker.is_none());
+        assert!(state
+            .messages
+            .last()
+            .unwrap()
+            .text()
+            .contains("no skills loaded"));
     }
 }
