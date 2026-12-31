@@ -16,6 +16,7 @@ every section has defaults, so an empty file behaves like no file at all.
 | `$XDG_STATE_HOME/tippletree/checkpoints/<session>.json` | file checkpoints for `/undo` |
 | `$XDG_STATE_HOME/tippletree/updates/` | staged self-update downloads |
 | `$XDG_STATE_HOME/tippletree/update-check.json` | last TUI update-check result (`checked_at`, `latest`) |
+| `$XDG_STATE_HOME/tippletree/usage/ledger.jsonl` | usage ledger with one record per model turn (provider, model, tokens, cost) |
 | `.tippletree/agents/`, `.tippletree/commands/`, `.tippletree/skills/` in the workspace | project-scoped definitions (project wins over global on name clashes) |
 | `AGENTS.md` in the workspace or any ancestor, plus `~/.config/tippletree/AGENTS.md` | context appended to the system prompt |
 
@@ -175,6 +176,25 @@ timeout = 2000
 [sessions]
 auto_prune_days = 30
 ```
+
+### `[budget]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `session_usd` | float | unset | per-session spend cap in USD; turns stop once the cap is reached |
+| `daily_usd` | float | unset | per-day spend cap in USD across all sessions |
+
+```toml
+[budget]
+session_usd = 2.0
+daily_usd = 10.0
+```
+
+At 80% of a configured cap the TUI prints a warning notice and tints the
+status-bar cost; at the cap the running turn stops with a notice naming the
+cap. Raise `[budget] session_usd` or `daily_usd` in `config.toml` to lift it.
+The TUI `/usage` panel and `tipple usage` read the ledger to report totals
+for today, the last days, and by model and provider.
 
 ## `tui.toml`
 

@@ -31,8 +31,9 @@ pub const BUILTIN_AGENTS: [(&str, &str); 3] = [
 
 pub const LONG_TURN_MS: u64 = 1500;
 
-pub const COMMANDS: [(&str, &str); 20] = [
+pub const COMMANDS: [(&str, &str); 21] = [
     ("/agent", "Switch agent mode (general, plan, explore)"),
+    ("/usage", "Show usage totals from the ledger"),
     ("/skill", "Run a skill by name (prompts when omitted)"),
     ("/checkpoints", "Browse and revert file checkpoints"),
     ("/copy", "Copy the last assistant reply"),
@@ -445,6 +446,17 @@ pub enum AppEvent {
     SkillsLoaded(Vec<(String, String)>),
     SessionSearchResults(Vec<SessionSearchEntry>),
     UpdateAvailable(String),
+    BudgetWarning {
+        scope: String,
+        spent_micros: u64,
+        cap_micros: u64,
+    },
+    BudgetExceeded {
+        scope: String,
+        spent_micros: u64,
+        cap_micros: u64,
+    },
+    UsageLedger(crate::usage::UsageView),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -483,6 +495,7 @@ pub enum Effect {
     DeleteSession(String),
     SaveProvider { provider: String, api_key: String, model: String },
     SaveTheme { theme: String },
+    RefreshUsage,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -582,6 +595,9 @@ pub struct TuiState {
     pub session_search_results: Vec<SessionSearchEntry>,
     pub session_import: Option<String>,
     pub update_notice: Option<String>,
+    pub budget_warning: bool,
+    pub budget_exceeded: bool,
+    pub usage: Option<crate::usage::UsageView>,
 }
 
 impl Default for TuiState {
@@ -675,6 +691,9 @@ impl TuiState {
             session_search_results: Vec::new(),
             session_import: None,
             update_notice: None,
+            budget_warning: false,
+            budget_exceeded: false,
+            usage: None,
         }
     }
 
@@ -1565,6 +1584,8 @@ impl TuiState {
                 self.cost_micros = cost_micros;
                 self.status = Status::Idle;
                 self.approval = None;
+                self.budget_warning = false;
+                self.budget_exceeded = false;
                 self.scroll_from_bottom = 0;
             }
             AppEvent::RuntimeReady {
@@ -1658,6 +1679,51 @@ impl TuiState {
             AppEvent::UpdateAvailable(notice) => {
                 self.update_notice = Some(notice);
             }
+            AppEvent::BudgetWarning {
+                scope,
+                spent_micros,
+                cap_micros,
+            } => {
+                self.budget_warning = true;
+                let cap_key = if scope == "daily" { "daily_usd" } else { "session_usd" };
+                let percent = if cap_micros > 0 {
+                    (spent_micros as f64 / cap_micros as f64) * 100.0
+                } else {
+                    100.0
+                };
+                self.messages.push(Message::new(
+                    Role::System,
+                    format!(
+                        "budget warning: {scope} cap {percent:.0}% used ({} of {}) · raise [budget] {cap_key} in config.toml",
+                        crate::usage::cost_text(spent_micros),
+                        crate::usage::cost_text(cap_micros)
+                    ),
+                ));
+                self.scroll_from_bottom = 0;
+            }
+            AppEvent::BudgetExceeded {
+                scope,
+                spent_micros,
+                cap_micros,
+            } => {
+                self.budget_warning = true;
+                self.budget_exceeded = true;
+                self.status = Status::Idle;
+                self.approval = None;
+                let cap_key = if scope == "daily" { "daily_usd" } else { "session_usd" };
+                self.messages.push(Message::new(
+                    Role::System,
+                    format!(
+                        "budget exceeded: {scope} cap {} reached ({} spent) · turn stopped · raise [budget] {cap_key} in config.toml and retry",
+                        crate::usage::cost_text(cap_micros),
+                        crate::usage::cost_text(spent_micros)
+                    ),
+                ));
+                self.scroll_from_bottom = 0;
+            }
+            AppEvent::UsageLedger(view) => {
+                self.usage = Some(view);
+            }
             AppEvent::CheckpointsReverted { count, paths } => {
                 self.checkpoints = self.checkpoints.saturating_sub(count);
                 let detail = if paths.is_empty() {
@@ -1737,6 +1803,9 @@ impl TuiState {
             && self.model_picker.is_none()
         {
             self.sidebar_open = !self.sidebar_open;
+            if self.sidebar_open && self.tab == SideTab::Usage {
+                return vec![Effect::RefreshUsage];
+            }
             return Vec::new();
         }
         if key.modifiers.contains(KeyModifiers::CONTROL)
@@ -1851,7 +1920,10 @@ impl TuiState {
             KeyCode::Char('1') => self.tab = SideTab::Files,
             KeyCode::Char('2') => self.tab = SideTab::Diff,
             KeyCode::Char('3') => self.tab = SideTab::Todo,
-            KeyCode::Char('4') => self.tab = SideTab::Usage,
+            KeyCode::Char('4') => {
+                self.tab = SideTab::Usage;
+                return vec![Effect::RefreshUsage];
+            }
             KeyCode::Char('v') => {
                 let total = self.copy_blocks().len();
                 if total > 0 {
@@ -2568,6 +2640,11 @@ impl TuiState {
             "/agent" => {
                 return self.set_agent_from_command(argument);
             }
+            "/usage" => {
+                self.tab = SideTab::Usage;
+                self.sidebar_open = true;
+                return vec![Effect::RefreshUsage];
+            }
             "/compact" => {
                 return vec![Effect::Compact];
             }
@@ -2773,6 +2850,9 @@ impl TuiState {
                             let inner_w = sidebar.width.saturating_sub(2).max(1);
                             let index = (inner_x as usize * 4 / inner_w as usize).min(3);
                             self.tab = SideTab::from_index(index);
+                            if self.tab == SideTab::Usage {
+                                return vec![Effect::RefreshUsage];
+                            }
                         }
                         return Vec::new();
                     }
@@ -3334,7 +3414,7 @@ mod tests {
         let mut state = TuiState::new();
         typed(&mut state, "/");
         assert!(state.palette_active());
-        assert_eq!(state.palette_matches().len(), 20);
+        assert_eq!(state.palette_matches().len(), 21);
         typed(&mut state, "he");
         assert_eq!(state.palette_matches().len(), 1);
         assert_eq!(state.palette_matches()[0].0, "/help");
@@ -4590,4 +4670,106 @@ mod tests {
         );
         assert!(state.session_import.is_none());
     }
+    #[test]
+    fn budget_warning_adds_notice_and_marks_status_bar() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::BudgetWarning {
+            scope: "session".to_string(),
+            spent_micros: 820_000,
+            cap_micros: 1_000_000,
+        }));
+        assert!(state.budget_warning);
+        assert!(!state.budget_exceeded);
+        let text = state.messages.last().expect("notice").text();
+        assert!(text.contains("budget warning"));
+        assert!(text.contains("82%"));
+        assert!(text.contains("$0.8200"));
+        assert!(text.contains("session_usd"));
+        assert!(text.contains("config.toml"));
+    }
+
+    #[test]
+    fn budget_exceeded_stops_turn_and_names_the_cap() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.status = Status::Streaming;
+        state.apply(Event::App(AppEvent::BudgetExceeded {
+            scope: "daily".to_string(),
+            spent_micros: 2_000_000,
+            cap_micros: 2_000_000,
+        }));
+        assert!(state.budget_warning);
+        assert!(state.budget_exceeded);
+        assert_eq!(state.status, Status::Idle);
+        let text = state.messages.last().expect("notice").text();
+        assert!(text.contains("budget exceeded"));
+        assert!(text.contains("daily cap"));
+        assert!(text.contains("$2.0000"));
+        assert!(text.contains("turn stopped"));
+        assert!(text.contains("daily_usd"));
+        assert!(text.contains("config.toml"));
+    }
+
+    #[test]
+    fn usage_ledger_event_populates_panel_data_and_usage_command_refreshes() {
+        let mut state = TuiState::new();
+        let view = crate::usage::UsageView {
+            total: crate::usage::UsageTotalsView {
+                cost_micros: 500_000,
+                input_tokens: 10,
+                output_tokens: 5,
+                requests: 1,
+            },
+            today: crate::usage::UsageTotalsView {
+                cost_micros: 500_000,
+                input_tokens: 10,
+                output_tokens: 5,
+                requests: 1,
+            },
+            last_days: vec![crate::usage::UsageDayView {
+                day: "2027-01-01".to_string(),
+                totals: crate::usage::UsageTotalsView {
+                    cost_micros: 500_000,
+                    input_tokens: 10,
+                    output_tokens: 5,
+                    requests: 1,
+                },
+            }],
+            by_model: vec![(
+                "demo".to_string(),
+                crate::usage::UsageTotalsView {
+                    cost_micros: 500_000,
+                    input_tokens: 10,
+                    output_tokens: 5,
+                    requests: 1,
+                },
+            )],
+            by_provider: vec![(
+                "demo".to_string(),
+                crate::usage::UsageTotalsView {
+                    cost_micros: 500_000,
+                    input_tokens: 10,
+                    output_tokens: 5,
+                    requests: 1,
+                },
+            )],
+        };
+        state.apply(Event::App(AppEvent::UsageLedger(view.clone())));
+        assert_eq!(state.usage, Some(view));
+        typed(&mut state, "/usage");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(effects, vec![Effect::RefreshUsage]);
+        assert_eq!(state.tab, SideTab::Usage);
+        assert!(state.sidebar_open);
+    }
+
+    #[test]
+    fn number_key_four_selects_usage_tab_and_requests_refresh() {
+        let mut state = TuiState::new();
+        state.focus = Focus::Transcript;
+        let effects = state.apply(key(KeyCode::Char('4')));
+        assert_eq!(effects, vec![Effect::RefreshUsage]);
+        assert_eq!(state.tab, SideTab::Usage);
+    }
+
 }

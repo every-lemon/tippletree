@@ -12,6 +12,8 @@ pub struct DoctorStatus {
     pub config_error: Option<String>,
     pub providers: Vec<(String, String)>,
     pub tools_default: String,
+    pub budget_session: Option<f64>,
+    pub budget_daily: Option<f64>,
     pub state_dir: String,
     pub state_writable: bool,
     pub update_reachable: Option<bool>,
@@ -69,6 +71,20 @@ pub fn format_doctor(status: &DoctorStatus) -> String {
         "[ok] sandbox: tools default {}, built-in exec policy\n",
         status.tools_default
     ));
+    let budget_line = match (status.budget_session, status.budget_daily) {
+        (None, None) => "no caps configured".to_string(),
+        (session, daily) => {
+            let mut parts: Vec<String> = Vec::new();
+            if let Some(cap) = session {
+                parts.push(format!("session ${cap:.4}"));
+            }
+            if let Some(cap) = daily {
+                parts.push(format!("daily ${cap:.4}"));
+            }
+            parts.join(" · ")
+        }
+    };
+    out.push_str(&format!("[info] budget: {budget_line}\n"));
     let update_line = match status.update_reachable {
         Some(true) => "api.github.com reachable".to_string(),
         Some(false) => "api.github.com unreachable (offline-safe; update will fail cleanly)".to_string(),
@@ -168,6 +184,8 @@ pub fn collect_doctor() -> DoctorStatus {
         config_error,
         providers,
         tools_default: permission_label(config.tools.default).to_string(),
+        budget_session: config.budget.session_usd,
+        budget_daily: config.budget.daily_usd,
         state_dir: paths.state_dir.display().to_string(),
         state_writable: check_state_writable(&paths.state_dir),
         update_reachable: check_update_reachable(),
@@ -200,6 +218,8 @@ mod tests {
                 ("openai".to_string(), "not set".to_string()),
             ],
             tools_default: "ask".to_string(),
+            budget_session: None,
+            budget_daily: None,
             state_dir: "/home/u/.local/state/tippletree".to_string(),
             state_writable: true,
             update_reachable: Some(true),
@@ -255,4 +275,16 @@ mod tests {
         let report = format_doctor(&status);
         assert!(report.contains("offline-safe"));
     }
+    #[test]
+    fn configured_budget_caps_are_reported() {
+        let mut status = sample_status();
+        assert!(format_doctor(&status).contains("budget: no caps configured"));
+        status.budget_session = Some(1.0);
+        status.budget_daily = Some(5.5);
+        let report = format_doctor(&status);
+        assert!(report.contains("budget: session $1.0000 · daily $5.5000"));
+        status.budget_daily = None;
+        assert!(format_doctor(&status).contains("budget: session $1.0000"));
+    }
+
 }

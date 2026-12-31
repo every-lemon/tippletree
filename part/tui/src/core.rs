@@ -222,8 +222,31 @@ pub fn agent_event_to_app_events(event: AgentEvent) -> Vec<AppEvent> {
             vec![AppEvent::ModelFallback { from, to, reason }]
         }
         AgentEvent::AutoContinue { .. } => Vec::new(),
-        AgentEvent::BudgetWarning { .. } | AgentEvent::BudgetExceeded { .. } => Vec::new(),
-        AgentEvent::Error { message } => vec![AppEvent::TurnError(message)],
+        AgentEvent::BudgetWarning {
+            scope,
+            spent_usd,
+            cap_usd,
+        } => vec![AppEvent::BudgetWarning {
+            scope: scope.clone(),
+            spent_micros: crate::usage::micros(spent_usd),
+            cap_micros: crate::usage::micros(cap_usd),
+        }],
+        AgentEvent::BudgetExceeded {
+            scope,
+            spent_usd,
+            cap_usd,
+        } => vec![AppEvent::BudgetExceeded {
+            scope: scope.clone(),
+            spent_micros: crate::usage::micros(spent_usd),
+            cap_micros: crate::usage::micros(cap_usd),
+        }],
+        AgentEvent::Error { message } => {
+            if message.contains("budget exceeded") {
+                Vec::new()
+            } else {
+                vec![AppEvent::TurnError(message)]
+            }
+        }
     }
 }
 
@@ -1465,6 +1488,44 @@ mod tests {
                 reason: "overloaded".to_string(),
             }]
         );
+    }
+
+    #[test]
+    fn budget_events_map_to_micros_and_suppress_duplicate_error() {
+        let warning = agent_event_to_app_events(AgentEvent::BudgetWarning {
+            scope: "session".to_string(),
+            spent_usd: 0.82,
+            cap_usd: 1.0,
+        });
+        assert_eq!(
+            warning,
+            vec![AppEvent::BudgetWarning {
+                scope: "session".to_string(),
+                spent_micros: 820_000,
+                cap_micros: 1_000_000,
+            }]
+        );
+        let exceeded = agent_event_to_app_events(AgentEvent::BudgetExceeded {
+            scope: "daily".to_string(),
+            spent_usd: 2.0,
+            cap_usd: 2.0,
+        });
+        assert_eq!(
+            exceeded,
+            vec![AppEvent::BudgetExceeded {
+                scope: "daily".to_string(),
+                spent_micros: 2_000_000,
+                cap_micros: 2_000_000,
+            }]
+        );
+        let error = agent_event_to_app_events(AgentEvent::Error {
+            message: "daily budget exceeded: $2.0000 of $2.0000".to_string(),
+        });
+        assert!(error.is_empty());
+        let other = agent_event_to_app_events(AgentEvent::Error {
+            message: "network down".to_string(),
+        });
+        assert_eq!(other, vec![AppEvent::TurnError("network down".to_string())]);
     }
 
     #[test]

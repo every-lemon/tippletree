@@ -1198,6 +1198,7 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
         state.tokens(),
         cost
     );
+    let cost_style = status_cost_style(state);
     let left = Line::from(vec![
         Span::styled(
             state_span,
@@ -1273,10 +1274,17 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
             Span::raw("")
         },
     ]);
-    let right_line = Line::from(Span::styled(
-        right.clone(),
-        Style::default().fg(theme.muted),
-    ));
+    let right_line = Line::from(vec![
+        Span::styled(
+            format!(" {} tok  ", state.tokens()),
+            Style::default().fg(theme.muted),
+        ),
+        Span::styled(format!("${cost:.4}"), cost_style),
+        Span::styled(
+            "  [Tab] focus  [Ctrl+C] quit ",
+            Style::default().fg(theme.muted),
+        ),
+    ]);
     let right_width = (right.chars().count() as u16).min(area.width);
     let left_area = Rect::new(
         area.x,
@@ -1292,6 +1300,21 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
     );
     frame.render_widget(Paragraph::new(left), left_area);
     frame.render_widget(Paragraph::new(right_line), right_area);
+}
+
+fn status_cost_style(state: &TuiState) -> Style {
+    let theme = state.theme;
+    if state.budget_exceeded {
+        Style::default()
+            .fg(theme.error)
+            .add_modifier(Modifier::BOLD)
+    } else if state.budget_warning {
+        Style::default()
+            .fg(theme.warning)
+            .add_modifier(Modifier::BOLD)
+    } else {
+        Style::default().fg(theme.muted)
+    }
 }
 
 fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line<'static>> {
@@ -1398,6 +1421,113 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line<'static>> {
                     Span::styled(format!("  {label:<14}"), Style::default().fg(theme.muted)),
                     Span::styled(value, Style::default().fg(theme.foreground)),
                 ]));
+            }
+            match &state.usage {
+                None => {
+                    lines.push(Line::from(""));
+                    lines.push(Line::from(Span::styled(
+                        "  ledger not loaded · /usage refreshes",
+                        Style::default().fg(theme.muted),
+                    )));
+                }
+                Some(usage) => {
+                    let bar_width = width.saturating_sub(24).clamp(4, 14);
+                    let label_width = width.saturating_sub(bar_width + 14).clamp(6, 16);
+                    lines.push(Line::from(""));
+                    lines.push(Line::from(Span::styled(
+                        "  today",
+                        Style::default().fg(theme.muted),
+                    )));
+                    lines.push(Line::from(vec![
+                        Span::styled(
+                            format!("    {}", crate::usage::cost_text(usage.today.cost_micros)),
+                            Style::default().fg(theme.foreground),
+                        ),
+                        Span::styled(
+                            format!(
+                                "  {} req  {} tok",
+                                usage.today.requests,
+                                usage.today.tokens()
+                            ),
+                            Style::default().fg(theme.muted),
+                        ),
+                    ]));
+                    lines.push(Line::from(Span::styled(
+                        format!("  last {} days", usage.last_days.len()),
+                        Style::default().fg(theme.muted),
+                    )));
+                    let max_day = usage
+                        .last_days
+                        .iter()
+                        .map(|day| day.totals.cost_micros)
+                        .max()
+                        .unwrap_or(0);
+                    for day in &usage.last_days {
+                        let label: String = day
+                            .day
+                            .chars()
+                            .skip(5)
+                            .collect::<String>()
+                            .chars()
+                            .take(5)
+                            .collect();
+                        lines.push(Line::from(vec![
+                            Span::styled(
+                                format!("    {label:<5} "),
+                                Style::default().fg(theme.muted),
+                            ),
+                            Span::styled(
+                                crate::usage::bar(day.totals.cost_micros, max_day, bar_width),
+                                Style::default().fg(theme.accent),
+                            ),
+                            Span::styled(
+                                format!(
+                                    " {}",
+                                    crate::usage::cost_text(day.totals.cost_micros)
+                                ),
+                                Style::default().fg(theme.foreground),
+                            ),
+                        ]));
+                    }
+                    for (heading, groups) in [
+                        ("  by model", &usage.by_model),
+                        ("  by provider", &usage.by_provider),
+                    ] {
+                        lines.push(Line::from(Span::styled(
+                            heading,
+                            Style::default().fg(theme.muted),
+                        )));
+                        if groups.is_empty() {
+                            lines.push(Line::from(Span::styled(
+                                "    (none)",
+                                Style::default().fg(theme.muted),
+                            )));
+                            continue;
+                        }
+                        let max = groups
+                            .iter()
+                            .map(|(_, totals)| totals.cost_micros)
+                            .max()
+                            .unwrap_or(0);
+                        for (name, totals) in groups {
+                            let label: String = name.chars().take(label_width).collect();
+                            lines.push(Line::from(vec![
+                                Span::styled(
+                                    format!("    {label:<label_width$} "),
+                                    Style::default().fg(theme.foreground),
+                                ),
+                                Span::styled(
+                                    crate::usage::bar(totals.cost_micros, max, bar_width),
+                                    Style::default().fg(theme.accent),
+                                ),
+                                Span::styled(
+                                    format!(" {}", crate::usage::cost_text(totals.cost_micros)),
+                                    Style::default().fg(theme.muted),
+                                ),
+                            ]));
+                        }
+                    }
+                }
             }
         }
     }
@@ -3041,4 +3171,85 @@ mod tests {
         assert!(text.contains("update available: v0.0.2"));
         assert!(text.contains("run tipple update"));
     }
+    #[test]
+    fn status_bar_cost_uses_warning_and_error_colors() {
+        let mut state = TuiState::new();
+        assert_eq!(status_cost_style(&state).fg, Some(state.theme.muted));
+        state.budget_warning = true;
+        assert_eq!(status_cost_style(&state).fg, Some(state.theme.warning));
+        state.budget_exceeded = true;
+        assert_eq!(status_cost_style(&state).fg, Some(state.theme.error));
+    }
+
+    #[test]
+    fn usage_tab_renders_ledger_days_models_and_bars() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.sidebar_open = true;
+        state.tab = SideTab::Usage;
+        let view = crate::usage::UsageView {
+            total: crate::usage::UsageTotalsView {
+                cost_micros: 1_250_000,
+                input_tokens: 100,
+                output_tokens: 50,
+                requests: 3,
+            },
+            today: crate::usage::UsageTotalsView {
+                cost_micros: 1_000_000,
+                input_tokens: 80,
+                output_tokens: 40,
+                requests: 2,
+            },
+            last_days: vec![
+                crate::usage::UsageDayView {
+                    day: "2026-12-31".to_string(),
+                    totals: crate::usage::UsageTotalsView {
+                        cost_micros: 250_000,
+                        input_tokens: 20,
+                        output_tokens: 10,
+                        requests: 1,
+                    },
+                },
+                crate::usage::UsageDayView {
+                    day: "2027-01-01".to_string(),
+                    totals: crate::usage::UsageTotalsView {
+                        cost_micros: 1_000_000,
+                        input_tokens: 80,
+                        output_tokens: 40,
+                        requests: 2,
+                    },
+                },
+            ],
+            by_model: vec![(
+                "demo-model".to_string(),
+                crate::usage::UsageTotalsView {
+                    cost_micros: 1_000_000,
+                    input_tokens: 80,
+                    output_tokens: 40,
+                    requests: 2,
+                },
+            )],
+            by_provider: vec![(
+                "demo".to_string(),
+                crate::usage::UsageTotalsView {
+                    cost_micros: 1_000_000,
+                    input_tokens: 80,
+                    output_tokens: 40,
+                    requests: 2,
+                },
+            )],
+        };
+        state.apply(Event::App(AppEvent::UsageLedger(view)));
+        let text = render(&mut state, 120, 40);
+        assert!(text.contains("today"));
+        assert!(text.contains("$1.0000"));
+        assert!(text.contains("2 req"));
+        assert!(text.contains("last 2 days"));
+        assert!(text.contains("12-31"));
+        assert!(text.contains("by model"));
+        assert!(text.contains("demo-model"));
+        assert!(text.contains("by provider"));
+        assert!(text.contains("█"));
+    }
+
 }
