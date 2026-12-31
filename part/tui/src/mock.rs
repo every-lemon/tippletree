@@ -1,8 +1,10 @@
 use crate::state::{AppEvent, Effect, Role};
 
-const GREETING: &str = "Welcome to TippleTree. The core is not wired yet, so this transcript is driven by the local mock feed. Type a prompt and press Enter to see it stream.";
+const GREETING: &str = "Welcome to TippleTree. The core is not wired yet, so this transcript is driven by the local mock feed. Type a prompt and press Enter, or open `/` for the command palette.";
 
-const MOCK_REPLY: &str = "This is a mocked assistant response. It streams token by token to exercise the transcript renderer, spinner, and status bar. Once the core protocol lands, these chunks come from the real agent loop.";
+const MOCK_REPLY: &str = "Here is the mocked plan for your prompt:\n\n## Steps\n- Read the file and check the layout\n- Run `cargo test` to verify the change\n\n```rust\nfn main() {\n    let answer = 42;\n    println!(\"answer = {}\", answer);\n}\n```\n\nOnce the core protocol lands, these chunks come from the real agent loop.";
+
+const REASONING: &str = "The user sent a prompt through the mock feed. I should show a reasoning block, then stream a tool call and a markdown answer with a code block.";
 
 #[derive(Debug, Clone)]
 enum Step {
@@ -40,7 +42,7 @@ impl MockFeed {
             Step::Wait(250),
             Step::Emit(AppEvent::MessageStarted(Role::Assistant)),
         ];
-        steps.extend(chunk_steps(GREETING, 3));
+        steps.extend(chunk_steps(GREETING, 3, false));
         steps.push(Step::Emit(AppEvent::MessageCompleted));
         steps.push(Step::Emit(AppEvent::Usage {
             tokens: 48,
@@ -49,24 +51,51 @@ impl MockFeed {
         steps
     }
 
+    fn reply_steps(turn: usize, prompt: &str) -> Vec<Step> {
+        let mut steps = vec![Step::Emit(AppEvent::MessageStarted(Role::Assistant))];
+        steps.extend(chunk_steps(REASONING, 4, true));
+        steps.push(Step::Emit(AppEvent::ToolCallStarted {
+            name: "read_file".to_string(),
+            summary: "part/tui/src/ui.rs".to_string(),
+        }));
+        steps.push(Step::Wait(120));
+        steps.push(Step::Emit(AppEvent::ToolCallProgress(
+            "   1  use ratatui::Frame;\n".to_string(),
+        )));
+        steps.push(Step::Wait(80));
+        steps.push(Step::Emit(AppEvent::ToolCallProgress(
+            "   2  use crate::state::TuiState;\n".to_string(),
+        )));
+        steps.push(Step::Wait(120));
+        steps.push(Step::Emit(AppEvent::ToolCallCompleted { ok: true }));
+        steps.push(Step::Emit(AppEvent::ToolCallStarted {
+            name: "cargo test".to_string(),
+            summary: format!("turn {}", turn + 1),
+        }));
+        steps.push(Step::Wait(160));
+        steps.push(Step::Emit(AppEvent::ToolCallProgress(
+            "test result: ok. 42 passed; 0 failed\n".to_string(),
+        )));
+        steps.push(Step::Wait(120));
+        steps.push(Step::Emit(AppEvent::ToolCallCompleted { ok: turn % 3 != 2 }));
+        steps.push(Step::Emit(AppEvent::Delta(format!(
+            "> prompt: {}\n\n",
+            summarize(prompt)
+        ))));
+        steps.extend(chunk_steps(MOCK_REPLY, 3, false));
+        steps.push(Step::Emit(AppEvent::MessageCompleted));
+        steps.push(Step::Emit(AppEvent::Usage {
+            tokens: 128 + turn as u64 * 32,
+            cost_micros: 3200 + turn as u64 * 800,
+        }));
+        steps
+    }
+
     pub fn on_effect(&mut self, effect: &Effect) {
         match effect {
             Effect::Submit(text) => {
+                self.steps = Self::reply_steps(self.turns, text);
                 self.turns += 1;
-                let mut steps = Vec::new();
-                if !self.greeting_sent {
-                    self.greeting_sent = true;
-                }
-                steps.push(Step::Emit(AppEvent::MessageStarted(Role::Assistant)));
-                let header = format!("[mock] received prompt {:?}. ", summarize(text));
-                steps.extend(chunk_steps(&header, 4));
-                steps.extend(chunk_steps(MOCK_REPLY, 4));
-                steps.push(Step::Emit(AppEvent::MessageCompleted));
-                steps.push(Step::Emit(AppEvent::Usage {
-                    tokens: 128 + self.turns as u64 * 32,
-                    cost_micros: 3200 + self.turns as u64 * 800,
-                }));
-                self.steps = steps;
                 self.index = 0;
                 self.waited_ms = 0;
             }
@@ -125,16 +154,27 @@ fn summarize(text: &str) -> String {
     }
 }
 
-fn chunk_steps(text: &str, words_per_chunk: usize) -> Vec<Step> {
+fn chunk_steps(text: &str, words_per_chunk: usize, reasoning: bool) -> Vec<Step> {
     let words: Vec<&str> = text.split_inclusive(' ').collect();
     let mut steps = Vec::new();
     for chunk in words.chunks(words_per_chunk.max(1)) {
         steps.push(Step::Wait(45));
-        steps.push(Step::Emit(AppEvent::Delta(chunk.concat())));
+        let piece = chunk.concat();
+        let event = if reasoning {
+            AppEvent::ReasoningDelta(piece)
+        } else {
+            AppEvent::Delta(piece)
+        };
+        steps.push(Step::Emit(event));
     }
     if steps.is_empty() {
         steps.push(Step::Wait(45));
-        steps.push(Step::Emit(AppEvent::Delta(String::new())));
+        let event = if reasoning {
+            AppEvent::ReasoningDelta(String::new())
+        } else {
+            AppEvent::Delta(String::new())
+        };
+        steps.push(Step::Emit(event));
     }
     steps
 }
@@ -142,7 +182,7 @@ fn chunk_steps(text: &str, words_per_chunk: usize) -> Vec<Step> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::{Event, TuiState};
+    use crate::state::{Event, Status, TuiState};
 
     fn pump(state: &mut TuiState, feed: &mut MockFeed, total_ms: u64, step_ms: u64) {
         let mut elapsed = 0;
@@ -162,9 +202,9 @@ mod tests {
         pump(&mut state, &mut feed, 4000, 45);
         assert_eq!(state.messages.len(), 1);
         assert_eq!(state.messages[0].role, Role::Assistant);
-        assert!(state.messages[0].text.contains("Welcome to TippleTree"));
+        assert!(state.messages[0].text().contains("Welcome to TippleTree"));
         assert!(!state.messages[0].streaming);
-        assert_eq!(state.status, crate::state::Status::Idle);
+        assert_eq!(state.status, Status::Idle);
         assert!(state.tokens > 0);
     }
 
@@ -179,17 +219,13 @@ mod tests {
     }
 
     #[test]
-    fn submit_effect_starts_a_mock_reply() {
+    fn submit_streams_reasoning_tools_and_markdown() {
         let mut state = TuiState::new();
         let mut feed = MockFeed::new();
         pump(&mut state, &mut feed, 1000, 45);
-        state.apply(Event::Key(crossterm::event::KeyEvent::new(
-            crossterm::event::KeyCode::Char('h'),
-            crossterm::event::KeyModifiers::NONE,
-        )));
-        for _ in 0..4 {
+        for ch in "hello".chars() {
             state.apply(Event::Key(crossterm::event::KeyEvent::new(
-                crossterm::event::KeyCode::Char('i'),
+                crossterm::event::KeyCode::Char(ch),
                 crossterm::event::KeyModifiers::NONE,
             )));
         }
@@ -200,13 +236,20 @@ mod tests {
         for effect in &effects {
             feed.on_effect(effect);
         }
-        pump(&mut state, &mut feed, 5000, 45);
+        pump(&mut state, &mut feed, 6000, 45);
         assert_eq!(state.messages.len(), 3);
         assert_eq!(state.messages[1].role, Role::User);
-        assert_eq!(state.messages[1].text, "hiiii");
-        assert!(state.messages[2].text.contains("mocked assistant response"));
-        assert!(state.messages[2].text.contains("hiiii"));
-        assert_eq!(state.status, crate::state::Status::Idle);
+        assert_eq!(state.messages[1].text(), "hello");
+        let reply = &state.messages[2];
+        assert!(!reply.reasoning().is_empty());
+        let tools = reply.tools();
+        assert_eq!(tools.len(), 2);
+        assert_eq!(tools[0].name, "read_file");
+        assert!(tools[0].output.contains("ratatui"));
+        assert_eq!(tools[1].name, "cargo test");
+        assert!(reply.text().contains("mocked plan"));
+        assert!(reply.text().contains("```rust"));
+        assert_eq!(state.status, Status::Idle);
     }
 
     #[test]
