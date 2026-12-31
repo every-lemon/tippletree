@@ -34,7 +34,7 @@ pub struct UpdateCandidate {
 }
 
 pub fn select_binary_asset(assets: &[ReleaseAsset]) -> Option<&ReleaseAsset> {
-    let mut fallback = None;
+    let mut archive_fallback = None;
     for asset in assets {
         let name = asset.name.to_ascii_lowercase();
         let is_checksum = name.contains("checksum")
@@ -48,19 +48,22 @@ pub fn select_binary_asset(assets: &[ReleaseAsset]) -> Option<&ReleaseAsset> {
         }
         let is_linux = name.contains("linux");
         let is_x86_64 = name.contains("x86_64") || name.contains("amd64");
-        if is_linux && is_x86_64 {
-            if name.ends_with(".tar.gz")
-                || name.ends_with(".tgz")
-                || name.ends_with(".zip")
-                || name.ends_with(".tar.xz")
-            {
-                fallback = Some(asset);
-            } else if fallback.is_none() {
-                fallback = Some(asset);
+        if !(is_linux && is_x86_64) {
+            continue;
+        }
+        let is_archive = name.ends_with(".tar.gz")
+            || name.ends_with(".tgz")
+            || name.ends_with(".zip")
+            || name.ends_with(".tar.xz");
+        if is_archive {
+            if archive_fallback.is_none() {
+                archive_fallback = Some(asset);
             }
+        } else {
+            return Some(asset);
         }
     }
-    fallback
+    archive_fallback
 }
 
 pub fn select_checksum_asset(assets: &[ReleaseAsset]) -> Option<&ReleaseAsset> {
@@ -246,6 +249,24 @@ fn sample_release(tag: &str) -> Release {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prefers_raw_binary_over_archive() {
+        let release = Release {
+            tag_name: "v0.0.2".to_string(),
+            assets: vec![
+                asset("tipple-linux-x86_64.tar.gz"),
+                asset("tipple-linux-x86_64"),
+                asset("tipple-linux-x86_64.sha256"),
+            ],
+            html_url: String::new(),
+            body: String::new(),
+        };
+        assert_eq!(
+            select_binary_asset(&release.assets).unwrap().name,
+            "tipple-linux-x86_64"
+        );
+    }
 
     #[test]
     fn selects_linux_x86_64_binary_and_checksum_assets() {
