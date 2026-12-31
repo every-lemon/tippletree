@@ -21,11 +21,12 @@ pub const SIDEBAR_MIN_WIDTH: u16 = 100;
 pub const SIDEBAR_MIN_PANE: u16 = 20;
 pub const SIDEBAR_MAX_PANE: u16 = 60;
 
-pub const COMMANDS: [(&str, &str); 10] = [
+pub const COMMANDS: [(&str, &str); 11] = [
     ("/model", "Switch the active model"),
     ("/sessions", "New fetch, resume, or delete sessions"),
     ("/new", "Start a new session"),
     ("/settings", "Open the settings overlay"),
+    ("/find", "Search the transcript"),
     ("/theme", "Cycle the colour theme"),
     ("/mouse", "Toggle mouse capture"),
     ("/animations", "Toggle reduced motion"),
@@ -242,6 +243,25 @@ pub enum Focus {
     Transcript,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FindState {
+    pub query: String,
+    pub index: usize,
+    pub active: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VisualState {
+    pub anchor: usize,
+    pub cursor: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CopyBlock {
+    pub label: String,
+    pub text: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApprovalPrompt {
     pub request_id: u64,
@@ -366,6 +386,10 @@ pub struct TuiState {
     pub onboarding: Option<Onboarding>,
     pub settings_open: bool,
     pub settings_selected: usize,
+    pub find: Option<FindState>,
+    pub find_matches: Vec<usize>,
+    pub visual: Option<VisualState>,
+    pub clipboard: Option<String>,
     pub theme: Theme,
     pub theme_name: String,
     pub approval: Option<ApprovalPrompt>,
@@ -425,6 +449,10 @@ impl TuiState {
             onboarding: None,
             settings_open: false,
             settings_selected: 0,
+            find: None,
+            find_matches: Vec::new(),
+            visual: None,
+            clipboard: None,
             theme: theme_by_name("dark"),
             theme_name: "dark".to_string(),
             approval: None,
@@ -680,6 +708,112 @@ impl TuiState {
             || self.settings_open
             || self.palette_active();
         self.mark_overlay(open);
+    }
+
+    pub fn copy_blocks(&self) -> Vec<CopyBlock> {
+        let mut blocks = Vec::new();
+        for message in &self.messages {
+            for part in &message.parts {
+                match part {
+                    Part::Text(text) => {
+                        if !text.trim().is_empty() {
+                            blocks.push(CopyBlock {
+                                label: role_label_for_copy(message.role),
+                                text: text.clone(),
+                            });
+                        }
+                    }
+                    Part::Reasoning(text) => {
+                        if !text.trim().is_empty() {
+                            blocks.push(CopyBlock {
+                                label: "thinking".to_string(),
+                                text: text.clone(),
+                            });
+                        }
+                    }
+                    Part::Tool(call) => {
+                        if !call.output.trim().is_empty() {
+                            blocks.push(CopyBlock {
+                                label: format!("tool:{}", call.name),
+                                text: call.output.clone(),
+                            });
+                        }
+                    }
+                    Part::Subagent(subagent) => {
+                        if !subagent.text.trim().is_empty() {
+                            blocks.push(CopyBlock {
+                                label: format!("subagent:{}", subagent.id),
+                                text: subagent.text.clone(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        blocks
+    }
+
+    pub fn visual_range(&self) -> Option<(usize, usize)> {
+        let visual = self.visual.as_ref()?;
+        let low = visual.anchor.min(visual.cursor);
+        let high = visual.anchor.max(visual.cursor);
+        Some((low, high))
+    }
+
+    pub fn visual_text(&self) -> Option<String> {
+        let (low, high) = self.visual_range()?;
+        let blocks = self.copy_blocks();
+        if blocks.is_empty() {
+            return None;
+        }
+        let high = high.min(blocks.len() - 1);
+        let low = low.min(high);
+        let mut out = String::new();
+        for (index, block) in blocks.iter().enumerate().take(high + 1).skip(low) {
+            if index > low {
+                out.push_str("\n\n");
+            }
+            out.push_str(&block.text);
+        }
+        Some(out)
+    }
+
+    pub fn last_code_block(&self) -> Option<String> {
+        for message in self.messages.iter().rev() {
+            for part in message.parts.iter().rev() {
+                if let Part::Text(text) = part {
+                    if let Some(block) = extract_last_code_block(text) {
+                        return Some(block);
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    pub fn copy_selection(&mut self, text: String) {
+        self.clipboard = Some(text.clone());
+        self.info = Some(format!("copied {} chars", text.chars().count()));
+    }
+
+    pub fn take_clipboard(&mut self) -> Option<String> {
+        self.clipboard.take()
+    }
+
+    pub fn set_find_matches(&mut self, matches: Vec<usize>) {
+        self.find_matches = matches;
+        if let Some(find) = self.find.as_mut() {
+            if self.find_matches.is_empty() {
+                find.index = 0;
+            } else {
+                find.index = find.index.min(self.find_matches.len() - 1);
+            }
+        }
+    }
+
+    pub fn find_selected_line(&self) -> Option<usize> {
+        let find = self.find.as_ref()?;
+        self.find_matches.get(find.index).copied()
     }
 
     pub fn apply(&mut self, event: Event) -> Vec<Effect> {
@@ -941,6 +1075,23 @@ impl TuiState {
             self.sidebar_open = !self.sidebar_open;
             return Vec::new();
         }
+        if key.modifiers.contains(KeyModifiers::CONTROL)
+            && matches!(key.code, KeyCode::Char('f'))
+        {
+            self.find = Some(FindState {
+                active: true,
+                ..FindState::default()
+            });
+            self.find_matches.clear();
+            self.focus = Focus::Transcript;
+            return Vec::new();
+        }
+        if self.find.is_some() {
+            return self.handle_find_key(key);
+        }
+        if self.visual.is_some() {
+            return self.handle_visual_key(key);
+        }
         if self.model_picker.is_some() {
             return self.handle_picker_key(key);
         }
@@ -1015,6 +1166,20 @@ impl TuiState {
             KeyCode::Char('2') => self.tab = SideTab::Diff,
             KeyCode::Char('3') => self.tab = SideTab::Todo,
             KeyCode::Char('4') => self.tab = SideTab::Usage,
+            KeyCode::Char('v') => {
+                let total = self.copy_blocks().len();
+                if total > 0 {
+                    self.visual = Some(VisualState {
+                        anchor: total - 1,
+                        cursor: total - 1,
+                    });
+                }
+            }
+            KeyCode::Char('c') => {
+                if let Some(code) = self.last_code_block() {
+                    self.copy_selection(code);
+                }
+            }
             KeyCode::Char('?') => self.help_open = true,
             KeyCode::Char('q') => {
                 if self.input.is_empty() && !self.is_streaming() {
@@ -1160,6 +1325,108 @@ impl TuiState {
         vec![Effect::SaveTheme {
             theme: self.theme_name.clone(),
         }]
+    }
+
+    fn handle_find_key(&mut self, key: KeyEvent) -> Vec<Effect> {
+        let Some(mut find) = self.find.clone() else {
+            return Vec::new();
+        };
+        if find.active {
+            match key.code {
+                KeyCode::Esc => {
+                    self.find = None;
+                    self.find_matches.clear();
+                    return Vec::new();
+                }
+                KeyCode::Enter => {
+                    if find.query.is_empty() {
+                        self.find = None;
+                        self.find_matches.clear();
+                    } else {
+                        find.active = false;
+                        self.find = Some(find);
+                    }
+                    return Vec::new();
+                }
+                KeyCode::Backspace => {
+                    find.query.pop();
+                    find.index = 0;
+                    self.find = Some(find);
+                    return Vec::new();
+                }
+                KeyCode::Char(ch)
+                    if !key.modifiers.contains(KeyModifiers::CONTROL)
+                        && !key.modifiers.contains(KeyModifiers::ALT) =>
+                {
+                    find.query.push(ch);
+                    find.index = 0;
+                    self.find = Some(find);
+                    return Vec::new();
+                }
+                _ => {
+                    self.find = Some(find);
+                    return Vec::new();
+                }
+            }
+        }
+        match key.code {
+            KeyCode::Esc => {
+                self.find = None;
+                self.find_matches.clear();
+            }
+            KeyCode::Down | KeyCode::Char('n') => {
+                if !self.find_matches.is_empty() {
+                    find.index = (find.index + 1) % self.find_matches.len();
+                }
+                self.find = Some(find);
+            }
+            KeyCode::Up | KeyCode::Char('N') => {
+                if !self.find_matches.is_empty() {
+                    let len = self.find_matches.len();
+                    find.index = (find.index + len - 1) % len;
+                }
+                self.find = Some(find);
+            }
+            KeyCode::Char('/') | KeyCode::Backspace => {
+                find.active = true;
+                if matches!(key.code, KeyCode::Backspace) {
+                    find.query.pop();
+                }
+                self.find = Some(find);
+            }
+            _ => {}
+        }
+        Vec::new()
+    }
+
+    fn handle_visual_key(&mut self, key: KeyEvent) -> Vec<Effect> {
+        let Some(mut visual) = self.visual.clone() else {
+            return Vec::new();
+        };
+        let total = self.copy_blocks().len();
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => {
+                self.visual = None;
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                if total > 0 {
+                    visual.cursor = (visual.cursor + 1).min(total - 1);
+                    self.visual = Some(visual);
+                }
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                visual.cursor = visual.cursor.saturating_sub(1);
+                self.visual = Some(visual);
+            }
+            KeyCode::Enter | KeyCode::Char('y') => {
+                if let Some(text) = self.visual_text() {
+                    self.copy_selection(text);
+                }
+                self.visual = None;
+            }
+            _ => {}
+        }
+        Vec::new()
     }
 
     fn handle_approval_key(&mut self, key: KeyEvent) -> Vec<Effect> {
@@ -1356,6 +1623,14 @@ impl TuiState {
             }
             "/new" => {
                 return vec![Effect::NewSession];
+            }
+            "/find" => {
+                self.find = Some(FindState {
+                    active: true,
+                    ..FindState::default()
+                });
+                self.find_matches.clear();
+                self.focus = Focus::Transcript;
             }
             "/settings" => {
                 self.settings_open = true;
@@ -1742,6 +2017,37 @@ pub fn hit_rect(hit: &Hit) -> Rect {
     Rect::new(hit.x, hit.y, hit.width, 1)
 }
 
+pub fn role_label_for_copy(role: Role) -> String {
+    match role {
+        Role::User => "user".to_string(),
+        Role::Assistant => "assistant".to_string(),
+        Role::Tool => "tool".to_string(),
+        Role::System => "system".to_string(),
+        Role::Divider => "divider".to_string(),
+    }
+}
+
+pub fn extract_last_code_block(text: &str) -> Option<String> {
+    let mut blocks: Vec<String> = Vec::new();
+    let mut current: Option<String> = None;
+    for line in text.lines() {
+        if line.trim_start().starts_with("```") {
+            match current.take() {
+                Some(block) => blocks.push(block),
+                None => current = Some(String::new()),
+            }
+            continue;
+        }
+        if let Some(block) = current.as_mut() {
+            if !block.is_empty() {
+                block.push('\n');
+            }
+            block.push_str(line);
+        }
+    }
+    blocks.pop().or(current)
+}
+
 pub fn default_models() -> Vec<ModelOption> {
     vec![
         ModelOption {
@@ -2008,7 +2314,7 @@ mod tests {
         let mut state = TuiState::new();
         typed(&mut state, "/");
         assert!(state.palette_active());
-        assert_eq!(state.palette_matches().len(), 10);
+        assert_eq!(state.palette_matches().len(), 11);
         typed(&mut state, "he");
         assert_eq!(state.palette_matches().len(), 1);
         assert_eq!(state.palette_matches()[0].0, "/help");
@@ -2476,5 +2782,79 @@ mod tests {
         let effects = state.apply(key(KeyCode::Char('n')));
         assert_eq!(effects, vec![Effect::NewSession]);
         assert!(state.session_picker.is_none());
+    }
+
+    #[test]
+    fn find_mode_accumulates_query_and_navigates_matches() {
+        let mut state = TuiState::new();
+        state.apply(ctrl('f'));
+        assert!(state.find.is_some());
+        assert_eq!(state.focus, Focus::Transcript);
+        typed(&mut state, "needle");
+        assert_eq!(state.find.as_ref().unwrap().query, "needle");
+        state.set_find_matches(vec![3, 8, 12]);
+        state.apply(key(KeyCode::Enter));
+        assert!(!state.find.as_ref().unwrap().active);
+        assert_eq!(state.find_selected_line(), Some(3));
+        state.apply(key(KeyCode::Char('n')));
+        assert_eq!(state.find.as_ref().unwrap().index, 1);
+        assert_eq!(state.find_selected_line(), Some(8));
+        state.apply(key(KeyCode::Char('N')));
+        assert_eq!(state.find.as_ref().unwrap().index, 0);
+        state.apply(key(KeyCode::Backspace));
+        assert!(state.find.as_ref().unwrap().active);
+        assert_eq!(state.find.as_ref().unwrap().query, "needl");
+        state.apply(key(KeyCode::Esc));
+        assert!(state.find.is_none());
+        assert!(state.find_matches.is_empty());
+    }
+
+    #[test]
+    fn visual_mode_selects_blocks_and_copies_via_clipboard() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(AppEvent::Delta("first block".to_string())));
+        state.apply(Event::App(AppEvent::ToolCallStarted {
+            name: "read".to_string(),
+            summary: "x".to_string(),
+        }));
+        state.apply(Event::App(AppEvent::ToolCallProgress(
+            "tool output".to_string(),
+        )));
+        state.apply(Event::App(AppEvent::ToolCallCompleted { ok: true }));
+        state.apply(Event::App(AppEvent::Delta("second block".to_string())));
+        let blocks = state.copy_blocks();
+        assert_eq!(blocks.len(), 3);
+        assert_eq!(blocks[1].label, "tool:read");
+        state.apply(key(KeyCode::Tab));
+        state.apply(key(KeyCode::Char('v')));
+        assert!(state.visual.is_some());
+        state.apply(key(KeyCode::Char('k')));
+        state.apply(key(KeyCode::Char('y')));
+        assert!(state.visual.is_none());
+        let copied = state.take_clipboard().unwrap();
+        assert!(copied.contains("tool output"));
+        assert!(copied.contains("second block"));
+        assert_eq!(state.take_clipboard(), None);
+    }
+
+    #[test]
+    fn copy_last_code_block_extracts_fenced_content() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(AppEvent::Delta(
+            "intro\n```rust\nlet x = 1;\nlet y = 2;\n```\noutro".to_string(),
+        )));
+        state.apply(key(KeyCode::Tab));
+        state.apply(key(KeyCode::Char('c')));
+        assert_eq!(state.take_clipboard().as_deref(), Some("let x = 1;\nlet y = 2;"));
+    }
+
+    #[test]
+    fn palette_find_command_opens_find_bar() {
+        let mut state = TuiState::new();
+        typed(&mut state, "/find");
+        state.apply(key(KeyCode::Enter));
+        assert!(state.find.is_some());
     }
 }

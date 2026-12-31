@@ -798,13 +798,66 @@ fn draw_transcript(frame: &mut Frame, state: &mut TuiState, area: Rect) {
         lines.extend(splash_lines(state, inner.width));
     }
     let body_offset = lines.len();
-    let (body, pending_hits) = transcript_lines(state, inner.width as usize);
+    let (mut body, pending_hits) = transcript_lines(state, inner.width as usize);
     let total = body_offset + body.len();
     let viewport = inner.height as usize;
     let max_scroll = total.saturating_sub(viewport);
+    if let Some(find) = &state.find {
+        let query = find.query.to_ascii_lowercase();
+        let matches: Vec<usize> = if query.is_empty() {
+            Vec::new()
+        } else {
+            body.iter()
+                .enumerate()
+                .filter(|(_, line)| {
+                    let text: String = line
+                        .spans
+                        .iter()
+                        .map(|span| span.content.as_ref())
+                        .collect();
+                    text.to_ascii_lowercase().contains(&query)
+                })
+                .map(|(index, _)| body_offset + index)
+                .collect()
+        };
+        state.set_find_matches(matches);
+    }
     let scroll = state.scroll_from_bottom.min(max_scroll);
-    let start = max_scroll.saturating_sub(scroll);
+    let mut start = max_scroll.saturating_sub(scroll);
+    if state.find.is_some() {
+        if let Some(selected) = state.find_selected_line() {
+            if selected >= body_offset && selected < total {
+                start = selected
+                    .saturating_sub(viewport / 2)
+                    .min(max_scroll);
+            }
+        }
+    }
     let end = (start + viewport).min(total);
+    if state.find.is_some() && !state.find_matches.is_empty() {
+        let selected = state.find_selected_line();
+        for line_index in &state.find_matches {
+            if *line_index < body.len() {
+                let is_selected = selected == Some(*line_index);
+                let style = if is_selected {
+                    Style::default()
+                        .fg(theme.selected_fg)
+                        .bg(theme.selected_bg)
+                        .add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().bg(theme.warning).fg(theme.selected_fg)
+                };
+                body[*line_index] = Line::from(
+                    body[*line_index]
+                        .spans
+                        .iter()
+                        .cloned()
+                        .collect::<Vec<_>>(),
+                )
+                .style(style);
+            }
+        }
+    }
     lines.extend(body);
     if start < lines.len() && end > 0 {
         let visible: Vec<Line<'static>> =
@@ -820,6 +873,28 @@ fn draw_transcript(frame: &mut Frame, state: &mut TuiState, area: Rect) {
             hit.width = inner.width;
             state.hits.push(hit);
         }
+    }
+
+    if let Some(find) = &state.find {
+        let count = state.find_matches.len();
+        let position = if count == 0 { 0 } else { find.index + 1 };
+        let bar = format!(
+            " Find: {}▊  {}/{}  n/N next/prev · Esc close ",
+            find.query, position, count
+        );
+        let width = (bar.chars().count() as u16).min(inner.width);
+        let bar_area = Rect::new(inner.x, inner.y + inner.height - 1, width, 1);
+        frame.render_widget(Clear, bar_area);
+        frame.render_widget(
+            Paragraph::new(Span::styled(
+                bar,
+                Style::default()
+                    .fg(theme.selected_fg)
+                    .bg(theme.accent)
+                    .add_modifier(Modifier::BOLD),
+            )),
+            bar_area,
+        );
     }
 
     if !state.follow_tail_active() {
@@ -1433,11 +1508,73 @@ fn draw_settings_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
     frame.render_widget(Paragraph::new(lines).block(block), overlay);
 }
 
+fn draw_visual_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
+    let Some((low, high)) = state.visual_range() else {
+        return;
+    };
+    let theme = state.theme;
+    let blocks = state.copy_blocks();
+    if blocks.is_empty() {
+        return;
+    }
+    let high = high.min(blocks.len() - 1);
+    let low = low.min(high);
+    let width = area.width.saturating_sub(8).min(72);
+    let height = ((area.height as usize).saturating_sub(6)).clamp(6, 16) as u16;
+    let overlay = centered_rect(area, width, height);
+    frame.render_widget(Clear, overlay);
+    let block = Block::bordered()
+        .border_style(Style::default().fg(theme.accent))
+        .title(Span::styled(
+            format!(
+                " Copy selection · blocks {}-{} of {} ",
+                low + 1,
+                high + 1,
+                blocks.len()
+            ),
+            Style::default()
+                .fg(theme.accent)
+                .add_modifier(Modifier::BOLD),
+        ));
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    let mut budget = height.saturating_sub(4) as usize;
+    for index in low..=high {
+        if budget == 0 {
+            break;
+        }
+        let block_item = &blocks[index];
+        lines.push(Line::from(Span::styled(
+            format!("[{} · {}]", index + 1, block_item.label),
+            Style::default()
+                .fg(theme.tool)
+                .add_modifier(Modifier::BOLD),
+        )));
+        budget = budget.saturating_sub(1);
+        for raw in block_item.text.lines() {
+            if budget == 0 {
+                break;
+            }
+            lines.push(Line::from(Span::styled(
+                raw.to_string(),
+                Style::default().fg(theme.foreground),
+            )));
+            budget = budget.saturating_sub(1);
+        }
+    }
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(
+        " j/k extend · y or Enter copy (OSC 52) · Esc cancel",
+        Style::default().fg(theme.muted),
+    )));
+    frame.render_widget(Paragraph::new(lines).block(block), overlay);
+}
+
 fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRects) {
     let theme = state.theme;
     let progress = state.overlay_progress();
     draw_onboarding_overlay(frame, state, area);
     draw_settings_overlay(frame, state, area);
+    draw_visual_overlay(frame, state, area);
     draw_approval_overlay(frame, state, area);
     draw_session_picker(frame, state, area);
     if state.palette_active() && state.model_picker.is_none() && !state.help_open {
@@ -1559,6 +1696,8 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
             ("y / a / n", "approve once / always / deny tool"),
             ("j k / PgUp PgDn", "scroll transcript"),
             ("g / G", "top / follow tail"),
+            ("Ctrl+F", "find in transcript (n/N jump)"),
+            ("v / c", "visual copy selection / copy last code block"),
             ("r / t / s", "toggle reasoning / tool / subagent"),
             ("1 2 3 4", "side panel tab (focus transcript)"),
             ("Ctrl+B", "toggle side panel"),
@@ -1996,5 +2135,46 @@ mod tests {
         state.session_picker.as_mut().unwrap().confirm_delete = true;
         let text = render(&mut state, 120, 30);
         assert!(text.contains("Delete session abc?"));
+    }
+
+    #[test]
+    fn find_bar_highlights_and_reports_match_count() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.messages.push(Message::new(Role::Assistant, "needle one".to_string()));
+        state.messages.push(Message::new(Role::Assistant, "other line".to_string()));
+        state.messages.push(Message::new(Role::Assistant, "another needle".to_string()));
+        state.apply(Event::Key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Char('f'),
+            crossterm::event::KeyModifiers::CONTROL,
+        )));
+        for ch in "needle".chars() {
+            state.apply(Event::Key(crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Char(ch),
+                crossterm::event::KeyModifiers::NONE,
+            )));
+        }
+        let text = render(&mut state, 100, 30);
+        assert!(text.contains("Find: needle"));
+        assert!(text.contains("1/2"));
+        assert_eq!(state.find_matches.len(), 2);
+    }
+
+    #[test]
+    fn visual_overlay_previews_selection() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.messages.push(Message::new(Role::Assistant, "copy this line".to_string()));
+        state.apply(Event::Key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Tab,
+            crossterm::event::KeyModifiers::NONE,
+        )));
+        state.apply(Event::Key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Char('v'),
+            crossterm::event::KeyModifiers::NONE,
+        )));
+        let text = render(&mut state, 100, 30);
+        assert!(text.contains("Copy selection"));
+        assert!(text.contains("copy this line"));
     }
 }

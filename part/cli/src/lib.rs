@@ -1,3 +1,4 @@
+pub mod doctor;
 pub mod run;
 
 use std::io::{self, IsTerminal, Write};
@@ -89,6 +90,8 @@ pub enum Command {
     Update(UpdateArgs),
     #[command(about = "Print the resolved config path and defaults")]
     Config,
+    #[command(about = "Diagnose the installation and environment")]
+    Doctor,
     #[command(about = "Generate shell completions")]
     Completions {
         #[arg(help = "Target shell")]
@@ -532,6 +535,14 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Sessions) => sessions_command(),
         Some(Command::Update(args)) => with_runtime(update_command(args)),
         Some(Command::Config) => config_command(),
+        Some(Command::Doctor) => {
+            let (report, code) = doctor::run();
+            Output {
+                stdout: report,
+                stderr: String::new(),
+                code,
+            }
+        }
         Some(Command::Completions { shell }) => {
             let mut buffer: Vec<u8> = Vec::new();
             let mut command = Cli::command();
@@ -614,7 +625,9 @@ mod tests {
     fn help_lists_subcommands_and_run_flags() {
         let output = run(["tipple", "--help"]);
         assert_eq!(output.code, 0);
-        for needle in ["run", "models", "auth", "sessions", "update", "config", "completions"] {
+        for needle in [
+            "run", "models", "auth", "sessions", "update", "config", "doctor", "completions",
+        ] {
             assert!(output.stdout.contains(needle), "missing {needle}");
         }
         let run_help = run(["tipple", "run", "--help"]);
@@ -837,6 +850,14 @@ mod tests {
     }
 
     #[test]
+    fn doctor_command_runs_and_reports() {
+        let output = run(["tipple", "doctor"]);
+        assert!(output.stdout.contains("tippletree doctor"));
+        assert!(output.stdout.contains("state dir"));
+        assert!(output.code == 0 || output.code == 1);
+    }
+
+    #[test]
     fn command_factory_has_expected_names() {
         let command = Cli::command();
         let names: Vec<&str> = command.get_subcommands().map(|s| s.get_name()).collect();
@@ -847,6 +868,7 @@ mod tests {
             "sessions",
             "update",
             "config",
+            "doctor",
             "completions",
         ] {
             assert!(names.contains(&expected));

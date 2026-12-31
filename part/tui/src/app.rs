@@ -1,4 +1,4 @@
-use std::io::{self, stdout};
+use std::io::{self, stdout, Write};
 use std::time::{Duration, Instant};
 
 use crossterm::event::{
@@ -147,6 +147,34 @@ pub fn drive(state: &mut TuiState, backend: &mut Backend, event: Event) {
     backend.drain(state);
 }
 
+pub fn osc52_sequence(text: &str) -> String {
+    format!("\x1b]52;c;{}\x07", base64_encode(text.as_bytes()))
+}
+
+fn base64_encode(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = *chunk.get(1).unwrap_or(&0) as u32;
+        let b2 = *chunk.get(2).unwrap_or(&0) as u32;
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((triple >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3f) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((triple >> 6) & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(triple & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
 pub fn run() -> io::Result<()> {
     let mut guard = TerminalGuard::enter()?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
@@ -205,6 +233,11 @@ fn event_loop(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> io::Resu
                 let _ = execute!(out, DisableMouseCapture);
             }
             mouse_captured = state.mouse_enabled;
+        }
+        if let Some(text) = state.take_clipboard() {
+            let mut out = stdout();
+            let _ = out.write_all(osc52_sequence(&text).as_bytes());
+            let _ = out.flush();
         }
         if state.prefs_dirty {
             let prefs = TuiPrefs {
@@ -337,5 +370,16 @@ mod tests {
         });
         let effects = state.apply(key(KeyCode::Enter));
         assert_eq!(effects, vec![Effect::ResumeSession("abc".to_string())]);
+    }
+
+    #[test]
+    fn osc52_sequence_base64_encodes_text() {
+        assert_eq!(base64_encode(b"hello"), "aGVsbG8=");
+        assert_eq!(base64_encode(b"a"), "YQ==");
+        assert_eq!(base64_encode(b"ab"), "YWI=");
+        let sequence = osc52_sequence("hi");
+        assert!(sequence.starts_with("\x1b]52;c;"));
+        assert!(sequence.contains("aGk="));
+        assert!(sequence.ends_with("\x07"));
     }
 }

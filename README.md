@@ -1,48 +1,113 @@
-# Tippletree
+# TippleTree
 
-Tippletree is a single-binary coding agent written in Rust. It brings the
-provider layer, agent loop, tools, session store, and configuration into one
-core crate that is shared by a command-line frontend, a terminal UI, and an
-in-place updater.
+TippleTree is a single-binary coding agent for the terminal, written in pure
+Rust for Linux x86_64. One binary — `tipple`, also installed as `tt` —
+carries the provider layer, agent loop, tool registry, session store,
+configuration, interactive TUI, one-shot CLI, and in-place self-updater.
 
-This repository is at its bootstrap state: the crate boundaries are in place
-and the upstream open-source projects that inform the design are vendored for
-reference under [`source/`](source/README.md).
+## Install
 
-## Workspace layout
+```sh
+curl -fsSL https://raw.githubusercontent.com/every-lemon/tippletree/main/scripts/install.sh | sh
+```
 
-| Crate | Kind | Purpose |
-| --- | --- | --- |
-| `crates/tt-core` | library | Provider layer, agent loop, tools, session store, config |
-| `crates/tt-protocol` | library | Wire protocol shared by core and frontends |
-| `crates/tt-cli` | binary (`tt`) | Command-line frontend |
-| `crates/tt-tui` | library | Terminal UI frontend |
-| `crates/tt-update` | library | Self-update support |
+The installer downloads `tipple-linux-x86_64.tar.gz` from the latest GitHub
+release, verifies it against the published SHA256 file, installs `tipple`
+into `~/.local/bin` (use `--prefix DIR` to change that), and links `tt`
+beside it. `--version vX.Y.Z` pins a release. See
+[docs/install.md](docs/install.md) for manual install, portable mode, and
+update details.
 
-All crates are version `0.0.1` and share a single Cargo workspace.
+## Quick start
 
-## Building and testing
+```sh
+tipple auth set anthropic <key>   # persist a provider key in config.toml
+tipple models                     # browse the model catalog
+tipple run "explain this repo"    # one-shot agent run, streams to stdout
+tipple                            # interactive TUI
+```
+
+On first launch with no provider key, the TUI opens an onboarding wizard:
+pick a provider, paste the API key (masked), choose a default model, and it
+writes `config.toml` for you.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `tipple` | Launch the interactive TUI (alternate screen, mouse, themes) |
+| `tipple run [prompt]` | One-shot agent run; flags `--model`, `--provider`, `--cwd`, `--max-turns`, `--resume <session>`, `--json` |
+| `tipple models [provider]` | List the provider catalog and mark the configured default |
+| `tipple auth set <provider> [key]` | Save a provider API key to config (prompts on a TTY) |
+| `tipple auth status` | Show which providers resolve from config, env, or not at all |
+| `tipple sessions` | List saved sessions with model, message count, and time |
+| `tipple config` | Print the resolved config path and effective defaults |
+| `tipple doctor` | Diagnose config, providers, state dir, sandbox, update reachability, terminal |
+| `tipple update [--check-only]` | Check for, verify, stage, and apply a new release |
+| `tipple completions <shell>` | Generate bash/zsh/fish completions |
+| `tipple --version` | Print `tippletree 0.0.1` |
+
+### TUI highlights
+
+- Streaming transcript with markdown, syntax-highlighted code blocks,
+  collapsible reasoning and subagent transcripts, tool cards with status,
+  and sticky-tail scrolling (`j/k`, `PgUp/PgDn`, `g/G`).
+- Composer with full editing keys, history, `Shift+Enter` newlines, and a
+  `/` command palette (`/model`, `/sessions`, `/new`, `/settings`, `/theme`,
+  `/find`, `/mouse`, `/animations`, `/clear`, `/help`, `/quit`).
+- Side panel (`Ctrl+B`) with Files, Diff, Todo, and Usage tabs.
+- Approval overlay for tool permission prompts (`y` allow once, `a` always
+  allow, `n` deny); `Esc` cancels a running turn, `Ctrl+C` twice exits.
+- Transcript find (`Ctrl+F`, `n/N` to jump) and visual copy mode (`v` in
+  transcript focus, copied with OSC 52 — no external clipboard tool).
+- Five themes and a settings overlay (`Ctrl+,`) with live theme preview,
+  mouse capture, and reduced-motion toggles.
+- Session picker (`/sessions`): resume, create, or delete saved sessions.
+
+## Configuration
+
+Config lives at `~/.config/tippletree/config.toml` (or
+`$XDG_CONFIG_HOME/tippletree/config.toml`), with state under
+`~/.local/state/tippletree/`. If a `tippletree-data/` folder sits beside the
+binary, TippleTree runs in portable mode and keeps config and state inside
+it.
+
+```toml
+[general]
+theme = "dark"                       # dark | light | high-contrast | forest | sunset
+default_provider = "anthropic"
+default_model = "claude-sonnet-4-5"
+
+[providers.anthropic]
+api_key = "sk-..."
+
+[tools]
+default = "ask"                      # allow | ask | deny
+```
+
+Provider keys can also come from the environment (`ANTHROPIC_API_KEY`,
+`OPENAI_API_KEY`, …); environment variables take precedence over config.
+TUI preferences (sidebar width, mouse capture, reduced motion) are stored in
+`~/.config/tippletree/tui.toml`.
+
+## Architecture
+
+The workspace is a dependency stack: `part/core` (providers, loop, tools,
+session, config) → `part/tui` and `part/cli` (the `tipple`/`tt` binary), with
+`part/updater` handling self-updates and `part/sandbox` providing process
+limits. See [docs/architecture.md](docs/architecture.md) for the layering
+and port map, [docs/tui-design.md](docs/tui-design.md) for the TUI design,
+and [docs/install.md](docs/install.md) for installation and portable mode.
+
+Build and test from a checkout:
 
 ```sh
 cargo build
 cargo test
 ```
 
-The toolchain is pinned in [`rust-toolchain.toml`](rust-toolchain.toml).
-
-## Documentation
-
-- [docs/architecture.md](docs/architecture.md) — crate layering, dependency
-  direction, and the order in which upstream behavior is ported.
-- [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) — licenses of the upstream
-  projects vendored under `source/`.
-
 ## License
 
-Tippletree is licensed under the MIT License. See [LICENSE](LICENSE).
-
-## Vendored upstreams
-
-Code under `source/` is read-only reference material. It is not part of the
-Cargo workspace and must not be modified. Each folder carries a
-`VENDORED.md` recording its upstream URL, branch, and exact commit.
+Tippletree is licensed under the MIT License — see [LICENSE](LICENSE).
+Vendored upstream reference sources and their licenses are recorded in
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
