@@ -112,11 +112,34 @@ impl Default for CustomToolConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct WebSearchConfig {
+    pub provider: String,
+    pub api_key: Option<String>,
+    pub base_url: Option<String>,
+    pub max_results: usize,
+    pub timeout_ms: u64,
+}
+
+impl Default for WebSearchConfig {
+    fn default() -> Self {
+        Self {
+            provider: "duckduckgo".to_string(),
+            api_key: None,
+            base_url: None,
+            max_results: 5,
+            timeout_ms: 10_000,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ToolsConfig {
     pub default: Permission,
     pub permissions: BTreeMap<String, Permission>,
     pub rules: BTreeMap<String, BTreeMap<String, Permission>>,
     pub custom: BTreeMap<String, CustomToolConfig>,
+    pub web_search: WebSearchConfig,
 }
 
 impl Default for ToolsConfig {
@@ -126,6 +149,7 @@ impl Default for ToolsConfig {
             permissions: BTreeMap::new(),
             rules: BTreeMap::new(),
             custom: BTreeMap::new(),
+            web_search: WebSearchConfig::default(),
         }
     }
 }

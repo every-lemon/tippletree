@@ -129,6 +129,9 @@ impl ToolRegistry {
         for tool in all_builtin_tools_with_todo(&todo) {
             registry.register(tool);
         }
+        registry.register(Arc::new(crate::builtins::web_search::WebSearchTool::new(
+            config.tools.web_search.clone(),
+        )));
         let (tools, warnings) = crate::custom::load_custom_tools(config);
         for tool in tools {
             registry.register(tool);
