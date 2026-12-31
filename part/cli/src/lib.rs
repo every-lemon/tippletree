@@ -96,6 +96,44 @@ pub enum HooksAction {
 }
 
 #[derive(Subcommand, Debug)]
+pub enum SessionsAction {
+    #[command(about = "Export a session as JSON or markdown")]
+    Export {
+        #[arg(help = "Session id")]
+        id: String,
+        #[arg(long, default_value = "md", help = "Output format: json or md")]
+        format: String,
+        #[arg(short, long, help = "Write to a file instead of stdout")]
+        output: Option<PathBuf>,
+    },
+    #[command(about = "Import a session exported as JSON")]
+    Import {
+        #[arg(help = "Path to an exported JSON file")]
+        file: PathBuf,
+    },
+    #[command(about = "Delete sessions older than a number of days")]
+    Prune {
+        #[arg(long, help = "Remove sessions not updated in this many days")]
+        older_than: u64,
+    },
+}
+
+#[derive(Args, Debug)]
+#[command(args_conflicts_with_subcommands = true)]
+pub struct SessionsArgs {
+    #[command(subcommand)]
+    pub action: Option<SessionsAction>,
+    #[arg(long, help = "Search sessions for text")]
+    pub search: Option<String>,
+    #[arg(long, help = "Only search sessions from this working directory")]
+    pub cwd: Option<String>,
+    #[arg(long, help = "Only search sessions using this model")]
+    pub model: Option<String>,
+    #[arg(long, help = "Only search sessions updated within the last N days")]
+    pub since: Option<u64>,
+}
+
+#[derive(Subcommand, Debug)]
 pub enum SkillsAction {
     #[command(about = "Print a skill's resolved instructions")]
     Show {
@@ -140,8 +178,8 @@ pub enum Command {
     Models(ModelsArgs),
     #[command(about = "Manage provider authentication")]
     Auth(AuthArgs),
-    #[command(about = "List saved sessions")]
-    Sessions,
+    #[command(about = "List, search, export, import, or prune saved sessions")]
+    Sessions(SessionsArgs),
     #[command(about = "Check for and apply updates")]
     Update(UpdateArgs),
     #[command(about = "Print the resolved config path and defaults")]
@@ -631,8 +669,97 @@ fn format_timestamp(ms: u64) -> String {
     format!("{year:04}-{m:02}-{d:02} {hour:02}:{minute:02}")
 }
 
-fn sessions_command() -> Output {
+pub fn format_session_search(
+    results: &[tipple_session::SessionSearchResult],
+) -> String {
+    if results.is_empty() {
+        return "no matching sessions\n".to_string();
+    }
+    let mut out = String::new();
+    for result in results {
+        let label = match result.title.as_deref().filter(|title| !title.trim().is_empty()) {
+            Some(title) => format!("{title}  {}", result.session_id),
+            None => result.session_id.clone(),
+        };
+        out.push_str(&format!(
+            "{}  {}  msg #{}\n    {}\n",
+            label,
+            format_timestamp(result.last_used),
+            result.message_index + 1,
+            result.snippet.trim()
+        ));
+    }
+    out
+}
+
+fn sessions_command(args: SessionsArgs) -> Output {
     let store = tipple_session::SessionStore::default_store();
+    if let Some(action) = args.action {
+        return match action {
+            SessionsAction::Export {
+                id,
+                format,
+                output,
+            } => {
+                let lower = format.trim().to_ascii_lowercase();
+                let rendered = match lower.as_str() {
+                    "json" => store.export_json(&id),
+                    "md" | "markdown" => store.export_markdown(&id),
+                    other => {
+                        return Output::error(format!(
+                            "tipple sessions: unknown format: {other} (use json or md)"
+                        ))
+                    }
+                };
+                let contents = match rendered {
+                    Ok(contents) => contents,
+                    Err(err) => return Output::error(format!("tipple sessions: {err}")),
+                };
+                match output {
+                    Some(path) => {
+                        if let Err(err) = std::fs::write(&path, &contents) {
+                            return Output::error(format!("tipple sessions: {err}"));
+                        }
+                        Output::ok(format!("exported session {id} to {}\n", path.display()))
+                    }
+                    None => Output::ok(format!("{contents}\n")),
+                }
+            }
+            SessionsAction::Import { file } => match store.import_json_from(&file) {
+                Ok(session) => Output::ok(format!("imported session {}\n", session.id())),
+                Err(err) => Output::error(format!("tipple sessions: {err}")),
+            },
+            SessionsAction::Prune { older_than } => match store.prune_days(older_than) {
+                Ok(removed) if removed.is_empty() => {
+                    Output::ok("no sessions pruned\n".to_string())
+                }
+                Ok(removed) => Output::ok(format!(
+                    "pruned {} session{}: {}\n",
+                    removed.len(),
+                    if removed.len() == 1 { "" } else { "s" },
+                    removed.join(", ")
+                )),
+                Err(err) => Output::error(format!("tipple sessions: {err}")),
+            },
+        };
+    }
+    if let Some(query) = &args.search {
+        let filter = tipple_session::SessionSearchFilter {
+            cwd: args.cwd.clone(),
+            model: args.model.clone(),
+            since: args.since.map(|days| {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|duration| duration.as_millis() as u64)
+                    .unwrap_or(0);
+                now.saturating_sub(days.saturating_mul(86_400_000))
+            }),
+        };
+        return match store.search_with(query, &filter) {
+            Ok(results) => Output::ok(format_session_search(&results)),
+            Err(err) => Output::error(format!("tipple sessions: {err}")),
+        };
+    }
     match store.list() {
         Ok(summaries) => Output::ok(format_sessions(&summaries)),
         Err(err) => Output::error(format!("tipple sessions: {err}")),
@@ -788,7 +915,7 @@ pub fn execute(cli: Cli) -> Output {
             None | Some(AuthAction::Status) => auth_status_command(),
             Some(AuthAction::Set { provider, key }) => auth_set_command(&provider, key),
         },
-        Some(Command::Sessions) => sessions_command(),
+        Some(Command::Sessions(args)) => sessions_command(args),
         Some(Command::Hooks(args)) => match args.action {
             None | Some(HooksAction::List) => hooks_command(),
         },
@@ -1340,5 +1467,60 @@ mod tests {
         assert!(text.contains("deploy  Ship a release"));
         assert!(text.contains("[user]"));
         assert!(format_skills(&[], project_dir).contains("no skills loaded"));
+    }
+
+    #[test]
+    fn sessions_subcommands_and_search_flags_parse() {
+        let parse = |args: &[&str]| Cli::try_parse_from(args).expect("parse sessions");
+        match parse(&["tipple", "sessions", "--search", "cache", "--cwd", "/tmp", "--model", "m", "--since", "7"]).command {
+            Some(Command::Sessions(args)) => {
+                assert_eq!(args.search.as_deref(), Some("cache"));
+                assert_eq!(args.cwd.as_deref(), Some("/tmp"));
+                assert_eq!(args.model.as_deref(), Some("m"));
+                assert_eq!(args.since, Some(7));
+                assert!(args.action.is_none());
+            }
+            _ => panic!("expected sessions args"),
+        }
+        match parse(&["tipple", "sessions", "export", "abc", "--format", "json", "-o", "out.json"]).command {
+            Some(Command::Sessions(args)) => match args.action {
+                Some(SessionsAction::Export { id, format, output }) => {
+                    assert_eq!(id, "abc");
+                    assert_eq!(format, "json");
+                    assert_eq!(output.unwrap().to_string_lossy(), "out.json");
+                }
+                _ => panic!("expected export"),
+            },
+            _ => panic!("expected sessions"),
+        }
+        match parse(&["tipple", "sessions", "import", "dump.json"]).command {
+            Some(Command::Sessions(args)) => {
+                assert!(matches!(args.action, Some(SessionsAction::Import { .. })))
+            }
+            _ => panic!("expected sessions"),
+        }
+        match parse(&["tipple", "sessions", "prune", "--older-than", "30"]).command {
+            Some(Command::Sessions(args)) => match args.action {
+                Some(SessionsAction::Prune { older_than }) => assert_eq!(older_than, 30),
+                _ => panic!("expected prune"),
+            },
+            _ => panic!("expected sessions"),
+        }
+    }
+
+    #[test]
+    fn session_search_results_format_with_snippets() {
+        let results = vec![tipple_session::SessionSearchResult {
+            session_id: "abc123".to_string(),
+            title: Some("Cache pass".to_string()),
+            last_used: 1_700_000_000_000,
+            snippet: "...the render cache is warm...".to_string(),
+            message_index: 2,
+        }];
+        let text = format_session_search(&results);
+        assert!(text.contains("Cache pass  abc123"));
+        assert!(text.contains("msg #3"));
+        assert!(text.contains("render cache is warm"));
+        assert!(format_session_search(&[]).contains("no matching sessions"));
     }
 }

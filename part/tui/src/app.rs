@@ -62,6 +62,9 @@ impl Backend {
                         Effect::ListCheckpoints => CoreCommand::ListCheckpoints,
                         Effect::RevertToCheckpoint(id) => CoreCommand::RevertToCheckpoint(id),
                         Effect::RunSkill(name) => CoreCommand::RunSkill(name),
+                        Effect::SearchSessions(query) => CoreCommand::SearchSessions(query),
+                        Effect::ExportSession(id) => CoreCommand::ExportSession(id),
+                        Effect::ImportSession(path) => CoreCommand::ImportSession(path),
                         Effect::SwitchModel { provider, model } => {
                             CoreCommand::SwitchModel { provider, model }
                         }

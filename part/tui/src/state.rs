@@ -339,6 +339,14 @@ pub struct CheckpointEntry {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionSearchEntry {
+    pub session_id: String,
+    pub title: Option<String>,
+    pub snippet: String,
+    pub last_used: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SkillPicker {
     pub query: String,
     pub selected: usize,
@@ -435,6 +443,7 @@ pub enum AppEvent {
     CheckpointsList(Vec<CheckpointEntry>),
     CheckpointsReverted { count: usize, paths: Vec<String> },
     SkillsLoaded(Vec<(String, String)>),
+    SessionSearchResults(Vec<SessionSearchEntry>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -461,6 +470,9 @@ pub enum Effect {
     ListCheckpoints,
     RevertToCheckpoint(u64),
     RunSkill(String),
+    SearchSessions(String),
+    ExportSession(String),
+    ImportSession(String),
     Interrupt,
     Approve { request_id: u64, decision: ApprovalDecision },
     SwitchModel { provider: String, model: String },
@@ -565,6 +577,9 @@ pub struct TuiState {
     pub pending_completion: Option<String>,
     pub skills: Vec<(String, String)>,
     pub skill_picker: Option<SkillPicker>,
+    pub session_search: String,
+    pub session_search_results: Vec<SessionSearchEntry>,
+    pub session_import: Option<String>,
 }
 
 impl Default for TuiState {
@@ -654,6 +669,9 @@ impl TuiState {
             pending_completion: None,
             skills: Vec::new(),
             skill_picker: None,
+            session_search: String::new(),
+            session_search_results: Vec::new(),
+            session_import: None,
         }
     }
 
@@ -1631,6 +1649,9 @@ impl TuiState {
             AppEvent::SkillsLoaded(skills) => {
                 self.skills = skills;
             }
+            AppEvent::SessionSearchResults(results) => {
+                self.session_search_results = results;
+            }
             AppEvent::CheckpointsReverted { count, paths } => {
                 self.checkpoints = self.checkpoints.saturating_sub(count);
                 let detail = if paths.is_empty() {
@@ -2123,6 +2144,87 @@ impl TuiState {
     fn handle_session_picker_key(&mut self, key: KeyEvent) -> Vec<Effect> {
         let total = self.sessions.len() + 1;
         let selected = self.session_picker_index();
+        if let Some(mut buffer) = self.session_import.clone() {
+            match key.code {
+                KeyCode::Esc => self.session_import = None,
+                KeyCode::Backspace => {
+                    buffer.pop();
+                    self.session_import = Some(buffer);
+                }
+                KeyCode::Char(ch)
+                    if !key.modifiers.contains(KeyModifiers::CONTROL)
+                        && !key.modifiers.contains(KeyModifiers::ALT) =>
+                {
+                    buffer.push(ch);
+                    self.session_import = Some(buffer);
+                }
+                KeyCode::Enter => {
+                    self.session_import = None;
+                    let path = buffer.trim().to_string();
+                    if path.is_empty() {
+                        return Vec::new();
+                    }
+                    return vec![Effect::ImportSession(path)];
+                }
+                _ => {}
+            }
+            return Vec::new();
+        }
+        if !self.session_search.is_empty() {
+            match key.code {
+                KeyCode::Esc => {
+                    self.session_search.clear();
+                    self.session_search_results.clear();
+                    if let Some(picker) = self.session_picker.as_mut() {
+                        picker.selected = 0;
+                    }
+                }
+                KeyCode::Backspace => {
+                    self.session_search.pop();
+                    if let Some(picker) = self.session_picker.as_mut() {
+                        picker.selected = 0;
+                    }
+                    return vec![Effect::SearchSessions(self.session_search.clone())];
+                }
+                KeyCode::Up => {
+                    if let Some(picker) = self.session_picker.as_mut() {
+                        picker.selected = picker.selected.saturating_sub(1);
+                    }
+                }
+                KeyCode::Down => {
+                    let len = self.session_search_results.len();
+                    if let Some(picker) = self.session_picker.as_mut() {
+                        if picker.selected + 1 < len {
+                            picker.selected += 1;
+                        }
+                    }
+                }
+                KeyCode::Enter => {
+                    if let Some(entry) = self
+                        .session_search_results
+                        .get(selected)
+                        .cloned()
+                    {
+                        self.session_picker = None;
+                        self.session_search.clear();
+                        self.session_search_results.clear();
+                        return vec![Effect::ResumeSession(entry.session_id)];
+                    }
+                }
+                KeyCode::Char(ch)
+                    if !key.modifiers.contains(KeyModifiers::CONTROL)
+                        && !key.modifiers.contains(KeyModifiers::ALT) =>
+                {
+                    self.session_search.push(ch);
+                    if let Some(picker) = self.session_picker.as_mut() {
+                        picker.selected = 0;
+                    }
+                    return vec![Effect::SearchSessions(self.session_search.clone())];
+                }
+                _ => {}
+            }
+            return Vec::new();
+        }
         if let Some(mut buffer) = self.session_rename.clone() {
             match key.code {
                 KeyCode::Esc => {
@@ -2186,6 +2288,19 @@ impl TuiState {
             KeyCode::Esc => {
                 self.session_picker = None;
                 self.session_rename = None;
+                self.session_search.clear();
+                self.session_search_results.clear();
+                self.session_import = None;
+            }
+            KeyCode::Char('e') => {
+                if selected > 0 {
+                    if let Some(entry) = self.sessions.get(selected - 1) {
+                        return vec![Effect::ExportSession(entry.id.clone())];
+                    }
+                }
+            }
+            KeyCode::Char('i') => {
+                self.session_import = Some(String::new());
             }
             KeyCode::Char('r') => {
                 if selected > 0 {
@@ -2226,6 +2341,16 @@ impl TuiState {
                 if let Some(entry) = self.sessions.get(selected - 1) {
                     return vec![Effect::ResumeSession(entry.id.clone())];
                 }
+            }
+            KeyCode::Char(ch)
+                if !key.modifiers.contains(KeyModifiers::CONTROL)
+                    && !key.modifiers.contains(KeyModifiers::ALT) =>
+            {
+                self.session_search.push(ch);
+                if let Some(picker) = self.session_picker.as_mut() {
+                    picker.selected = 0;
+                }
+                return vec![Effect::SearchSessions(self.session_search.clone())];
             }
             _ => {}
         }
@@ -2477,6 +2602,9 @@ impl TuiState {
                     selected: 0,
                     confirm_delete: false,
                 });
+                self.session_search.clear();
+                self.session_search_results.clear();
+                self.session_import = None;
                 return vec![Effect::RefreshSessions];
             }
             "/new" => {
@@ -4365,5 +4493,95 @@ mod tests {
             .unwrap()
             .text()
             .contains("no skills loaded"));
+    }
+
+    #[test]
+    fn session_picker_search_filters_and_resumes_selected_result() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::SessionsLoaded(vec![SessionEntry {
+            id: "abc".to_string(),
+            title: Some("Cache pass".to_string()),
+            model: "m".to_string(),
+            messages: 2,
+            updated_at: 10,
+        }])));
+        state.session_picker = Some(SessionPicker {
+            selected: 0,
+            confirm_delete: false,
+        });
+        for ch in "cache".chars() {
+            state.apply(key(KeyCode::Char(ch)));
+        }
+        assert_eq!(state.session_search, "cache");
+        assert_eq!(
+            state.apply(key(KeyCode::Backspace)),
+            vec![Effect::SearchSessions("cach".to_string())]
+        );
+        state.apply(Event::App(AppEvent::SessionSearchResults(vec![
+            SessionSearchEntry {
+                session_id: "abc".to_string(),
+                title: Some("Cache pass".to_string()),
+                snippet: "the render cache is warm".to_string(),
+                last_used: 10,
+            },
+            SessionSearchEntry {
+                session_id: "def".to_string(),
+                title: None,
+                snippet: "another cache mention".to_string(),
+                last_used: 9,
+            },
+        ])));
+        state.apply(key(KeyCode::Down));
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(effects, vec![Effect::ResumeSession("def".to_string())]);
+        assert!(state.session_picker.is_none());
+        assert!(state.session_search.is_empty());
+    }
+
+    #[test]
+    fn session_picker_search_esc_clears_before_closing() {
+        let mut state = TuiState::new();
+        state.session_picker = Some(SessionPicker {
+            selected: 0,
+            confirm_delete: false,
+        });
+        state.apply(key(KeyCode::Char('x')));
+        assert_eq!(state.session_search, "x");
+        let effects = state.apply(key(KeyCode::Esc));
+        assert!(effects.is_empty());
+        assert!(state.session_search.is_empty());
+        assert!(state.session_picker.is_some());
+        state.apply(key(KeyCode::Esc));
+        assert!(state.session_picker.is_none());
+    }
+
+    #[test]
+    fn session_picker_exports_and_imports() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::SessionsLoaded(vec![SessionEntry {
+            id: "abc".to_string(),
+            title: None,
+            model: "m".to_string(),
+            messages: 2,
+            updated_at: 10,
+        }])));
+        state.session_picker = Some(SessionPicker {
+            selected: 1,
+            confirm_delete: false,
+        });
+        let effects = state.apply(key(KeyCode::Char('e')));
+        assert_eq!(effects, vec![Effect::ExportSession("abc".to_string())]);
+
+        state.apply(key(KeyCode::Char('i')));
+        assert_eq!(state.session_import.as_deref(), Some(""));
+        for ch in "/tmp/dump.json".chars() {
+            state.apply(key(KeyCode::Char(ch)));
+        }
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(
+            effects,
+            vec![Effect::ImportSession("/tmp/dump.json".to_string())]
+        );
+        assert!(state.session_import.is_none());
     }
 }
