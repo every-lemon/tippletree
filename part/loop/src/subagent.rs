@@ -1,9 +1,10 @@
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use serde_json::{json, Value};
-use tipple_config::Permission;
+use tipple_config::{AgentDefinition, AgentLoader, Permission};
 use tipple_provider::{Message, Provider, Role, StopReason};
 use tipple_session::{Session, SessionStore};
 use tipple_tools::{
@@ -72,6 +73,9 @@ pub struct SubagentTool {
     cancel: Cancellation,
     parent_session: Option<Arc<Session>>,
     session_store: Arc<SessionStore>,
+    custom_agents: BTreeMap<String, AgentDefinition>,
+    agent_types: Vec<String>,
+    description: String,
 }
 
 impl SubagentTool {
@@ -90,6 +94,31 @@ impl SubagentTool {
             Some(session) => session.store().clone(),
             None => SessionStore::default_store(),
         });
+        let report = AgentLoader::from_env(&cwd).load();
+        for warning in &report.warnings {
+            let _ = sink.send(AgentEvent::Error {
+                message: format!("agent file: {warning}"),
+            });
+        }
+        let custom_agents: BTreeMap<String, AgentDefinition> = report
+            .agents
+            .into_iter()
+            .map(|agent| (agent.name.clone(), agent))
+            .collect();
+        let mut agent_types = vec![
+            "general".to_string(),
+            "explore".to_string(),
+            "plan".to_string(),
+        ];
+        for name in custom_agents.keys() {
+            if !agent_types.contains(name) {
+                agent_types.push(name.clone());
+            }
+        }
+        let description = format!(
+            "Run a subagent on a self-contained task and return its final answer plus token usage. Agent types: {}.",
+            agent_types.join(", ")
+        );
         Self {
             provider,
             tools,
@@ -100,16 +129,15 @@ impl SubagentTool {
             cancel,
             parent_session,
             session_store,
+            custom_agents,
+            agent_types,
+            description,
         }
     }
 
-    fn child_config(&self, kind: SubagentType, model: &str, max_turns: usize) -> LoopConfig {
+    fn child_config(&self, system: String, model: &str, max_turns: usize) -> LoopConfig {
         let mut child = LoopConfig::for_provider(self.provider.name(), model);
-        child.system = Some(format!(
-            "{}\n\nYou are a {} subagent working for a parent agent. Return a concise final answer and do not ask follow-up questions.",
-            kind.system_prompt(),
-            kind.as_str()
-        ));
+        child.system = Some(system);
         child.max_tokens = self.config.max_tokens;
         child.temperature = self.config.temperature;
         child.thinking_budget_tokens = self.config.thinking_budget_tokens;
@@ -130,7 +158,7 @@ impl Tool for SubagentTool {
     }
 
     fn description(&self) -> &str {
-        "Run a subagent on a self-contained task and return its final answer plus token usage. Agent types: general, explore, plan."
+        &self.description
     }
 
     fn input_schema(&self) -> Value {
@@ -140,7 +168,7 @@ impl Tool for SubagentTool {
                 "prompt": {"type": "string", "description": "Task for the subagent"},
                 "type": {
                     "type": "string",
-                    "enum": ["general", "explore", "plan"],
+                    "enum": self.agent_types,
                     "default": "general"
                 }
             },
@@ -161,34 +189,83 @@ impl Tool for SubagentTool {
             .get("type")
             .and_then(Value::as_str)
             .unwrap_or("general");
-        let kind = SubagentType::parse(kind_text).ok_or_else(|| {
-            ToolError::InvalidArgs(format!("unknown subagent type: {kind_text}"))
-        })?;
+        let custom = self.custom_agents.get(kind_text).cloned();
+        let builtin = if custom.is_none() {
+            Some(SubagentType::parse(kind_text).ok_or_else(|| {
+                ToolError::InvalidArgs(format!("unknown subagent type: {kind_text}"))
+            })?)
+        } else {
+            None
+        };
         let subagent_id = format!(
             "subagent-{}",
             SUBAGENT_COUNTER.fetch_add(1, Ordering::SeqCst)
         );
-        let model = self
-            .config
-            .subagent_models
-            .get(kind.as_str())
-            .cloned()
-            .unwrap_or_else(|| self.config.model.clone());
+        let kind_label = match (&custom, builtin) {
+            (Some(agent), _) => agent.name.clone(),
+            (None, Some(kind)) => kind.as_str().to_string(),
+            (None, None) => kind_text.to_string(),
+        };
+        let configured_model = self.config.subagent_models.get(&kind_label).cloned();
+        let model = match (&custom, builtin) {
+            (Some(agent), _) => agent
+                .model
+                .clone()
+                .or(configured_model)
+                .unwrap_or_else(|| self.config.model.clone()),
+            (None, _) => configured_model.unwrap_or_else(|| self.config.model.clone()),
+        };
         let max_turns = self
             .config
             .subagent_type_max_turns
-            .get(kind.as_str())
+            .get(&kind_label)
             .copied()
             .unwrap_or(self.config.subagent_max_turns);
+        let (system_prompt, read_only, tool_allowlist, permissions) = match (&custom, builtin) {
+            (Some(agent), _) => {
+                let prompt = if agent.prompt.trim().is_empty() {
+                    format!("You are the {} subagent. Complete the assigned task using the available tools and return a concise final answer.", agent.name)
+                } else {
+                    format!(
+                        "{}\n\nYou are the {} subagent working for a parent agent. Return a concise final answer and do not ask follow-up questions.",
+                        agent.prompt.trim(),
+                        agent.name
+                    )
+                };
+                (
+                    prompt,
+                    false,
+                    agent.tools.clone(),
+                    agent.permissions.clone(),
+                )
+            }
+            (None, Some(kind)) => (
+                format!(
+                    "{}\n\nYou are a {} subagent working for a parent agent. Return a concise final answer and do not ask follow-up questions.",
+                    kind.system_prompt(),
+                    kind.as_str()
+                ),
+                kind.read_only(),
+                None,
+                BTreeMap::new(),
+            ),
+            (None, None) => unreachable!(),
+        };
 
         let child_sandbox = Arc::new(self.parent_sandbox.subagent_view());
-        let include: Option<&[&str]> = if kind.read_only() {
-            Some(&["read", "glob", "grep"])
-        } else {
-            None
+        let include_refs: Option<Vec<&str>> = match &tool_allowlist {
+            Some(names) => Some(names.iter().map(String::as_str).collect()),
+            None if read_only => Some(vec!["read", "glob", "grep"]),
+            None => None,
         };
-        let child_tools = Arc::new(self.tools.subset(include, &["task"], child_sandbox));
-        let child_config = self.child_config(kind, &model, max_turns);
+        let mut child_registry = self
+            .tools
+            .subset(include_refs.as_deref(), &["task"], child_sandbox);
+        for (tool, permission) in permissions {
+            child_registry.set_permission(tool, permission);
+        }
+        let child_tools = Arc::new(child_registry);
+        let child_config = self.child_config(system_prompt, &model, max_turns);
         let cwd_text = self.cwd.to_string_lossy().to_string();
         let child_session = match &self.parent_session {
             Some(parent) => self
@@ -252,7 +329,7 @@ impl Tool for SubagentTool {
         let preview: String = final_text.chars().take(200).collect();
         let display = ToolDisplay::new(
             ToolKind::Other,
-            format!("task:{} ({subagent_id})", kind.as_str()),
+            format!("task:{} ({subagent_id})", kind_label),
         )
         .with_preview(preview);
         let is_error = matches!(
@@ -275,7 +352,7 @@ mod tests {
 
     use futures_util::StreamExt;
     use serde_json::json;
-    use tipple_config::Permission;
+    use tipple_config::{AgentDefinition, AgentLoader, Permission};
     use tipple_provider::{ChatRequest, ChatStream, ModelInfo, ProviderError, StreamEvent, TokenUsage};
     use tipple_tools::{Execution, ToolRegistry};
 
@@ -604,6 +681,57 @@ mod tests {
             .map(|tool| tool.name.clone())
             .collect();
         assert!(!child_tools.contains(&"task".to_string()));
+    }
+
+    #[tokio::test]
+    async fn custom_project_agent_is_used_and_validated() {
+        let dir = temp_dir("custom-agent");
+        let agents_dir = dir.join(".tippletree").join("agents");
+        std::fs::create_dir_all(&agents_dir).unwrap();
+        std::fs::write(
+            agents_dir.join("reviewer.md"),
+            "---\nname: reviewer\ndescription: review code\nmodel: custom-model\ntools: [read, grep]\npermissions:\n  grep: deny\nmode: subagent\n---\nCustom reviewer persona.\n",
+        )
+        .unwrap();
+        std::fs::write(agents_dir.join("broken.md"), "missing frontmatter").unwrap();
+        let provider = Arc::new(MockProvider::new(vec![text_events("review done")]));
+        let (sink, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let tool = SubagentTool::new(
+            provider.clone(),
+            registry_with(&["read", "grep", "echo"]),
+            LoopConfig::new("parent-model"),
+            dir.clone(),
+            sink,
+            Cancellation::new(),
+            None,
+        );
+        let context = ToolContext::new(&dir);
+        let output = tool
+            .execute(json!({"prompt": "review it", "type": "reviewer"}), &context)
+            .await
+            .unwrap();
+        assert!(!output.is_error);
+        assert!(output.content.contains("review done"));
+        let events = drain(&mut rx);
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::Error { message } if message.contains("broken.md")
+        )));
+        let requests = provider.requests();
+        assert_eq!(requests[0].model, "custom-model");
+        assert!(requests[0]
+            .system
+            .as_deref()
+            .unwrap()
+            .contains("Custom reviewer persona."));
+        let names: Vec<String> = requests[0]
+            .tools
+            .iter()
+            .map(|tool| tool.name.clone())
+            .collect();
+        assert_eq!(names, vec!["grep".to_string(), "read".to_string()]);
+        assert!(tool.description().contains("reviewer"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

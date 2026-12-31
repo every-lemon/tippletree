@@ -5,6 +5,19 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+pub mod agents;
+pub mod commands;
+pub mod context;
+pub mod frontmatter;
+
+pub use agents::{AgentDefinition, AgentLoadReport, AgentLoader, AgentMode};
+pub use commands::{
+    expand_template, split_arguments, CommandError, CommandInvocation, CommandLoadReport,
+    CommandLoader, CommandResolver, CommandTemplate,
+};
+pub use context::{ConfigLoader, ContextBundle, ContextDocument, ContextLoader, ContextScope};
+
+
 pub const APP_NAME: &str = "tippletree";
 pub const PORTABLE_DIR: &str = "tippletree-data";
 

@@ -275,6 +275,13 @@ impl AgentLoop {
             })
             .collect();
         let context = ToolContext::new(self.cwd.clone());
+        let context_bundle = tipple_config::ContextLoader::from_env(&self.cwd).load();
+        for warning in &context_bundle.warnings {
+            let _ = sink.send(AgentEvent::Error {
+                message: format!("context loader: {warning}"),
+            });
+        }
+        let context_prompt = context_bundle.prompt();
 
         let mut total_usage = TokenUsage::default();
         let mut total_cost = 0.0;
@@ -406,7 +413,7 @@ impl AgentLoop {
                 session_id: self.session_id().map(str::to_string),
             });
 
-            let effective_system = self.config.system.clone().or_else(|| {
+            let mut effective_system = self.config.system.clone().or_else(|| {
                 Some(crate::config::default_system_prompt(
                     &tool_definitions
                         .iter()
@@ -414,6 +421,14 @@ impl AgentLoop {
                         .collect::<Vec<_>>(),
                 ))
             });
+            if !context_prompt.is_empty() {
+                if let Some(system) = effective_system.as_mut() {
+                    system.push_str("\n\n");
+                    system.push_str(&context_prompt);
+                } else {
+                    effective_system = Some(context_prompt.clone());
+                }
+            }
             let request = ChatRequest {
                 model: self.config.model.clone(),
                 messages: messages.clone(),
@@ -1315,6 +1330,33 @@ mod tests {
         assert!(state.messages[0].text().contains("PERSISTED SUMMARY"));
         assert_eq!(state.messages[1].text(), "recent");
         assert_eq!(state.messages[2].text(), "final");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn project_agents_file_is_added_to_system_prompt() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-loop-context-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("AGENTS.md"), "Project marker instructions").unwrap();
+        let config = tipple_config::Config::default();
+        let registry = Arc::new(ToolRegistry::from_config_in(&config, &dir));
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![text_events("done")],
+        ));
+        let agent = AgentLoop::new(provider.clone(), registry, LoopConfig::new("model"), dir.clone());
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("hello")], cancel);
+        let _ = drain(&mut rx);
+        let outcome = handle.await.unwrap();
+        assert_eq!(outcome.stop_reason, StopReason::EndTurn);
+        let requests = provider.requests();
+        let system = requests[0].system.as_deref().unwrap_or("");
+        assert!(system.contains("Project marker instructions"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
