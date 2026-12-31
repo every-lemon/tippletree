@@ -92,6 +92,32 @@ pub fn curated_models_for(provider: &str) -> Vec<ModelInfo> {
             0.0,
             0.0,
         )],
+        "bedrock" => vec![
+            model(
+                "bedrock",
+                "anthropic.claude-sonnet-4-5-20250929-v1:0",
+                200_000,
+                64_000,
+                3.0,
+                15.0,
+            ),
+            model(
+                "bedrock",
+                "anthropic.claude-haiku-4-5-20251001-v1:0",
+                200_000,
+                64_000,
+                1.0,
+                5.0,
+            ),
+            model("bedrock", "amazon.nova-pro-v1:0", 300_000, 5_000, 0.8, 3.2),
+            model("bedrock", "amazon.nova-lite-v1:0", 300_000, 5_000, 0.06, 0.24),
+            model("bedrock", "amazon.nova-micro-v1:0", 128_000, 5_000, 0.035, 0.14),
+        ],
+        "copilot" => vec![
+            model("copilot", "gpt-4o", 128_000, 16_384, 2.5, 10.0),
+            model("copilot", "claude-3.5-sonnet", 200_000, 8_192, 3.0, 15.0),
+            model("copilot", "o3-mini", 200_000, 100_000, 1.1, 4.4),
+        ],
         _ => Vec::new(),
     }
 }

@@ -1,12 +1,22 @@
 pub mod anthropic;
+pub mod bedrock;
 pub mod catalog;
+pub mod copilot;
+pub mod eventstream;
+pub mod gemini;
 pub mod openai;
 pub mod provider;
 pub mod registry;
+pub mod sigv4;
 pub mod sse;
 pub mod types;
 
 pub use anthropic::{AnthropicDecoder, AnthropicProvider};
+pub use bedrock::{BedrockDecoder, BedrockProvider};
+pub use copilot::CopilotProvider;
+pub use eventstream::EventStreamDecoder;
+pub use gemini::{GeminiDecoder, GeminiProvider};
+pub use sigv4::{sign_headers, AwsCredentials};
 pub use catalog::{
     curated_models, curated_models_for, enrich_model, model_with_fallback, static_catalog,
 };
