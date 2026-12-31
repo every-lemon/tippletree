@@ -58,6 +58,9 @@ impl Backend {
                         Effect::SetAgent(name) => CoreCommand::SetAgent(name),
                         Effect::Compact => CoreCommand::Compact,
                         Effect::RefreshWorkspace => CoreCommand::RefreshWorkspace,
+                        Effect::UndoLast => CoreCommand::UndoLast,
+                        Effect::ListCheckpoints => CoreCommand::ListCheckpoints,
+                        Effect::RevertToCheckpoint(id) => CoreCommand::RevertToCheckpoint(id),
                         Effect::SwitchModel { provider, model } => {
                             CoreCommand::SwitchModel { provider, model }
                         }

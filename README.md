@@ -45,6 +45,7 @@ writes `config.toml` for you.
 | `tipple config` | Print the resolved config path and effective defaults |
 | `tipple doctor` | Diagnose config, providers, state dir, sandbox, update reachability, terminal |
 | `tipple hooks list` | Show configured lifecycle hooks (event, matcher, timeout, command) |
+| `tipple undo [--list|--all] [--session <id>]` | List or revert file checkpoints from write/edit tools |
 | `tipple update [--check-only]` | Check for, verify, stage, and apply a new release |
 | `tipple completions <shell>` | Generate bash/zsh/fish completions |
 | `tipple --version` | Print `tippletree 0.0.1` |
@@ -57,13 +58,15 @@ writes `config.toml` for you.
 - Composer with full editing keys, history, `Shift+Enter` newlines, and a
   `/` command palette (`/agent`, `/compact`, `/model`, `/sessions`, `/new`,
   `/settings`, `/theme`, `/find`, `/mouse`, `/animations`, `/clear`, `/help`,
-  `/quit`) plus command templates from `.tippletree/commands` and
+  `/undo`, `/checkpoints`, `/quit`) plus command templates from `.tippletree/commands` and
   `~/.config/tippletree/commands`, and an `@` file mention picker.
 - Side panel (`Ctrl+B`) with Files, Diff, Todo, and Usage tabs; `/diff`
   jumps to the Diff tab for the current workspace changes and the Files
   tab refreshes after write/edit tools.
 - Status bar shows the short workspace path, git branch with dirty count,
-  agent mode, and permission mode.
+  agent mode, permission mode, and an undo hint when checkpoints exist.
+- `/undo` reverts the latest file checkpoint; `/checkpoints` lists them
+  (time, tool, path) and lets you pick one to revert to.
 - Approval overlay for tool permission prompts (`y` allow once, `a` always
   allow, `n` deny); `Esc` cancels a running turn, `Ctrl+C` twice exits.
 - Transcript find (`Ctrl+F`, `n/N` to jump) and visual copy mode (`v` in

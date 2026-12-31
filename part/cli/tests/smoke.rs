@@ -405,6 +405,35 @@ fn demo_mode_runs_offline_without_api_keys() {
     assert!(env_stdout.contains("ReasoningDelta"));
 }
 
+#[test]
+fn undo_lists_and_reverts_the_latest_checkpoint() {
+    let workspace = Workspace::new("undo");
+    let demo = workspace.command(&[
+        "run",
+        "--demo",
+        "--cwd",
+        workspace.work_dir().to_str().unwrap(),
+        "demo undo",
+    ]);
+    assert_eq!(demo.status.code(), Some(0), "stderr: {}", stderr(&demo));
+    let demo_file = workspace.work_dir().join("tipple-demo.md");
+    assert!(demo_file.is_file());
+
+    let listed = workspace.command(&["undo", "--list"]);
+    assert_eq!(listed.status.code(), Some(0), "stderr: {}", stderr(&listed));
+    let listing = stdout(&listed);
+    assert!(listing.contains("write"), "listing: {listing}");
+    assert!(listing.contains("tipple-demo.md"), "listing: {listing}");
+
+    let undo = workspace.command(&["undo"]);
+    assert_eq!(undo.status.code(), Some(0), "stderr: {}", stderr(&undo));
+    assert!(stdout(&undo).contains("removed"), "undo: {}", stdout(&undo));
+    assert!(!demo_file.exists());
+
+    let after = workspace.command(&["undo", "--list"]);
+    assert!(stdout(&after).contains("no checkpoints"));
+}
+
 #[allow(dead_code)]
 fn assert_exists(path: &Path) {
     assert!(path.exists(), "expected {} to exist", path.display());

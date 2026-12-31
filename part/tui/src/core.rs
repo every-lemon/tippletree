@@ -19,7 +19,7 @@ use tipple_tools::{
 };
 
 use crate::state::{
-    AppEvent, ApprovalDecision, ModelOption, RestoredMessage, Role, SessionEntry,
+    AppEvent, ApprovalDecision, CheckpointEntry, ModelOption, RestoredMessage, Role, SessionEntry,
 };
 
 pub const MAX_TOOL_OUTPUT: usize = 4000;
@@ -35,6 +35,9 @@ pub enum CoreCommand {
     SetAgent(String),
     Compact,
     RefreshWorkspace,
+    UndoLast,
+    ListCheckpoints,
+    RevertToCheckpoint(u64),
     NewSession,
     ResumeSession(String),
     RefreshSessions,
@@ -169,13 +172,19 @@ pub fn agent_event_to_app_events(event: AgentEvent) -> Vec<AppEvent> {
             summary: compact_value(&input, 80),
         }],
         AgentEvent::ToolOutput {
-            content, is_error, ..
+            content,
+            is_error,
+            display,
+            ..
         } => {
             let clipped: String = content.chars().take(MAX_TOOL_OUTPUT).collect();
-            vec![
-                AppEvent::ToolCallProgress(clipped),
-                AppEvent::ToolCallCompleted { ok: !is_error },
-            ]
+            let mut events = Vec::new();
+            if let Some(id) = display.checkpoint_id {
+                events.push(AppEvent::ToolCheckpoint(id));
+            }
+            events.push(AppEvent::ToolCallProgress(clipped));
+            events.push(AppEvent::ToolCallCompleted { ok: !is_error });
+            events
         }
         AgentEvent::ToolEnd { .. } => Vec::new(),
         AgentEvent::PermissionRequired { tool, .. } => vec![AppEvent::TurnError(format!(
@@ -599,6 +608,78 @@ impl Worker {
         }
     }
 
+    fn checkpoint_entries(&self) -> Vec<CheckpointEntry> {
+        let Some(session) = &self.session else {
+            return Vec::new();
+        };
+        let records = tipple_tools::CheckpointStore::default_state()
+            .list_checkpoints(session.id())
+            .unwrap_or_default();
+        records
+            .into_iter()
+            .rev()
+            .map(|record| CheckpointEntry {
+                id: record.id,
+                tool: record.tool,
+                path: record.path,
+                timestamp: record.timestamp,
+            })
+            .collect()
+    }
+
+    fn list_checkpoints(&mut self) {
+        let entries = self.checkpoint_entries();
+        let count = entries.len();
+        self.emit(AppEvent::CheckpointsList(entries));
+        self.emit(AppEvent::CheckpointsUpdated(count));
+    }
+
+    fn undo_checkpoints(&mut self, target: Option<u64>) {
+        let Some(session) = &self.session else {
+            self.emit(AppEvent::Info("nothing to undo: no active session".to_string()));
+            return;
+        };
+        let session_id = session.id().to_string();
+        let store = tipple_tools::CheckpointStore::default_state();
+        let records = match store.list_checkpoints(&session_id) {
+            Ok(records) => records,
+            Err(err) => {
+                self.emit(AppEvent::TurnError(format!("undo failed: {err}")));
+                return;
+            }
+        };
+        if records.is_empty() {
+            self.emit(AppEvent::Info("no checkpoints to undo".to_string()));
+            self.emit(AppEvent::CheckpointsUpdated(0));
+            return;
+        }
+        let count = match target {
+            Some(target) => match records.iter().position(|record| record.id == target) {
+                Some(position) => records.len() - position,
+                None => {
+                    self.emit(AppEvent::TurnError(format!(
+                        "checkpoint {target} not found in this session"
+                    )));
+                    return;
+                }
+            },
+            None => 1,
+        };
+        match store.undo_last(&session_id, count) {
+            Ok(reverted) => {
+                let paths: Vec<String> = reverted.iter().map(|record| record.path.clone()).collect();
+                let remaining = records.len().saturating_sub(reverted.len());
+                self.emit(AppEvent::CheckpointsReverted {
+                    count: reverted.len(),
+                    paths,
+                });
+                self.emit(AppEvent::CheckpointsUpdated(remaining));
+                self.refresh_workspace();
+            }
+            Err(err) => self.emit(AppEvent::TurnError(format!("undo failed: {err}"))),
+        }
+    }
+
     fn has_pre_tool_hooks(&self) -> bool {
         !self.config.hooks.entries_for(HookEvent::PreToolUse).is_empty()
     }
@@ -940,6 +1021,9 @@ async fn run_worker(
                         }
                         Some(CoreCommand::Compact) => {}
                         Some(CoreCommand::RefreshWorkspace) => worker.refresh_workspace(),
+                        Some(CoreCommand::UndoLast) => {}
+                        Some(CoreCommand::ListCheckpoints) => worker.list_checkpoints(),
+                        Some(CoreCommand::RevertToCheckpoint(_)) => {}
                         Some(CoreCommand::Quit) | None => {
                             if let Some(token) = &cancel {
                                 token.cancel();
@@ -984,6 +1068,9 @@ async fn run_worker(
                 Some(CoreCommand::SetAgent(name)) => worker.set_agent(name),
                 Some(CoreCommand::Compact) => worker.compact_history().await,
                 Some(CoreCommand::RefreshWorkspace) => worker.refresh_workspace(),
+                Some(CoreCommand::UndoLast) => worker.undo_checkpoints(None),
+                Some(CoreCommand::ListCheckpoints) => worker.list_checkpoints(),
+                Some(CoreCommand::RevertToCheckpoint(id)) => worker.undo_checkpoints(Some(id)),
                 Some(CoreCommand::NewSession) => worker.new_session(),
                 Some(CoreCommand::ResumeSession(id)) => worker.resume_session(&id),
                 Some(CoreCommand::RefreshSessions) => worker.refresh_sessions(),

@@ -107,6 +107,13 @@ impl MockFeed {
                 self.index = 0;
                 self.waited_ms = 0;
             }
+            Effect::UndoLast => {
+                self.steps = vec![Step::Emit(AppEvent::Info(
+                    "no checkpoints to undo".to_string(),
+                ))];
+                self.index = 0;
+                self.waited_ms = 0;
+            }
             Effect::Compact => {
                 self.steps = vec![Step::Emit(AppEvent::Info(
                     "nothing to compact".to_string(),
