@@ -137,6 +137,10 @@ pub struct McpServerConfig {
     pub args: Vec<String>,
     pub env: BTreeMap<String, String>,
     pub enabled: bool,
+    pub transport: String,
+    pub url: String,
+    pub headers: BTreeMap<String, String>,
+    pub bearer_token: Option<String>,
 }
 
 impl Default for McpServerConfig {
@@ -146,6 +150,10 @@ impl Default for McpServerConfig {
             args: Vec::new(),
             env: BTreeMap::new(),
             enabled: true,
+            transport: "stdio".to_string(),
+            url: String::new(),
+            headers: BTreeMap::new(),
+            bearer_token: None,
         }
     }
 }

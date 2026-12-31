@@ -12,7 +12,7 @@ use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{broadcast, oneshot, Mutex};
 
 use crate::registry::{McpConnection, Tool, ToolRegistry};
-use crate::types::{ToolContext, ToolDisplay, ToolError, ToolKind, ToolOutput};
+use crate::types::{ToolContext, ToolDisplay, ToolError, ToolKind, ToolOutput, ToolSource};
 use crate::util::first_lines;
 
 pub const DEFAULT_PROTOCOL_VERSION: &str = "2025-06-18";
@@ -56,11 +56,53 @@ pub struct McpCallResult {
     pub is_error: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpResource {
+    pub uri: String,
+    pub name: String,
+    pub description: String,
+    pub mime_type: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpResourceContent {
+    pub uri: String,
+    pub mime_type: Option<String>,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpPromptArgument {
+    pub name: String,
+    pub description: String,
+    pub required: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpPrompt {
+    pub name: String,
+    pub description: String,
+    pub arguments: Vec<McpPromptArgument>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpPromptResult {
+    pub description: Option<String>,
+    pub messages: String,
+}
+
+struct HttpTransport {
+    url: String,
+    headers: BTreeMap<String, String>,
+    bearer_token: Option<String>,
+    client: reqwest::Client,
+}
+
 type PendingMap = Arc<StdMutex<BTreeMap<u64, oneshot::Sender<Result<Value, McpError>>>>>;
 
 pub struct McpClient {
     name: String,
-    stdin: Arc<Mutex<ChildStdin>>,
+    stdin: Option<Arc<Mutex<ChildStdin>>>,
     pending: PendingMap,
     next_id: AtomicU64,
     alive: Arc<AtomicBool>,
@@ -68,6 +110,7 @@ pub struct McpClient {
     child: Mutex<Option<Child>>,
     protocol_version: StdMutex<String>,
     timeout: Duration,
+    http: Option<HttpTransport>,
 }
 
 impl McpClient {
@@ -76,6 +119,9 @@ impl McpClient {
         config: &McpServerConfig,
         timeout: Duration,
     ) -> Result<Arc<Self>, McpError> {
+        if config.transport.trim().eq_ignore_ascii_case("http") {
+            return Self::connect_http(name, config, timeout).await;
+        }
         if config.command.trim().is_empty() {
             return Err(McpError::Spawn("command is empty".to_string()));
         }
@@ -158,7 +204,7 @@ impl McpClient {
 
         let client = Arc::new(Self {
             name: name.to_string(),
-            stdin: Arc::new(Mutex::new(stdin)),
+            stdin: Some(Arc::new(Mutex::new(stdin))),
             pending,
             next_id: AtomicU64::new(1),
             alive,
@@ -166,6 +212,38 @@ impl McpClient {
             child: Mutex::new(Some(child)),
             protocol_version: StdMutex::new(DEFAULT_PROTOCOL_VERSION.to_string()),
             timeout,
+            http: None,
+        });
+        client.initialize().await?;
+        Ok(client)
+    }
+
+    pub async fn connect_http(
+        name: &str,
+        config: &McpServerConfig,
+        timeout: Duration,
+    ) -> Result<Arc<Self>, McpError> {
+        if config.url.trim().is_empty() {
+            return Err(McpError::Spawn("http MCP server url is empty".to_string()));
+        }
+        let (notifications, _) = broadcast::channel(64);
+        let pending: PendingMap = Arc::new(StdMutex::new(BTreeMap::new()));
+        let client = Arc::new(Self {
+            name: name.to_string(),
+            stdin: None,
+            pending,
+            next_id: AtomicU64::new(1),
+            alive: Arc::new(AtomicBool::new(true)),
+            notifications,
+            child: Mutex::new(None),
+            protocol_version: StdMutex::new(DEFAULT_PROTOCOL_VERSION.to_string()),
+            timeout,
+            http: Some(HttpTransport {
+                url: config.url.trim().to_string(),
+                headers: config.headers.clone(),
+                bearer_token: config.bearer_token.clone(),
+                client: reqwest::Client::new(),
+            }),
         });
         client.initialize().await?;
         Ok(client)
@@ -194,7 +272,10 @@ impl McpClient {
         let mut line = serde_json::to_string(message)
             .map_err(|err| McpError::Protocol(err.to_string()))?;
         line.push('\n');
-        let mut stdin = self.stdin.lock().await;
+        let Some(stdin) = &self.stdin else {
+            return Err(McpError::Io("http transport requires post".to_string()));
+        };
+        let mut stdin = stdin.lock().await;
         stdin
             .write_all(line.as_bytes())
             .await
@@ -218,6 +299,11 @@ impl McpClient {
     ) -> Result<Value, McpError> {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let message = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+        if let Some(http) = &self.http {
+            return tokio::time::timeout(timeout, self.http_post(http, &message))
+                .await
+                .map_err(|_| McpError::Timeout)?;
+        }
         let (sender, receiver) = oneshot::channel();
         self.pending.lock().unwrap().insert(id, sender);
         if let Err(err) = self.send_message(&message).await {
@@ -239,7 +325,70 @@ impl McpClient {
         if let Some(params) = params {
             message["params"] = params;
         }
+        if let Some(http) = &self.http {
+            let _ = tokio::time::timeout(self.timeout, self.http_post(http, &message))
+                .await
+                .map_err(|_| McpError::Timeout)??;
+            return Ok(());
+        }
         self.send_message(&message).await
+    }
+
+    async fn http_post(&self, http: &HttpTransport, message: &Value) -> Result<Value, McpError> {
+        let body = serde_json::to_string(message)
+            .map_err(|err| McpError::Protocol(err.to_string()))?;
+        let mut request = http
+            .client
+            .post(&http.url)
+            .header("content-type", "application/json")
+            .header("accept", "application/json, text/event-stream")
+            .body(body);
+        for (key, value) in &http.headers {
+            request = request.header(key, value);
+        }
+        if let Some(token) = &http.bearer_token {
+            request = request.header("authorization", format!("Bearer {token}"));
+        }
+        let response = request
+            .send()
+            .await
+            .map_err(|err| McpError::Io(err.to_string()))?;
+        let status = response.status();
+        let content_type = response
+            .headers()
+            .get("content-type")
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let text = response
+            .text()
+            .await
+            .map_err(|err| McpError::Io(err.to_string()))?;
+        if !status.is_success() {
+            return Err(McpError::Io(format!(
+                "http status {}: {}",
+                status.as_u16(),
+                text.trim()
+            )));
+        }
+        let requested_id = message.get("id").and_then(Value::as_u64);
+        let value = if content_type.contains("text/event-stream") {
+            parse_sse_value(&text, requested_id)?
+        } else if text.trim().is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_str(&text).map_err(|err| McpError::Protocol(err.to_string()))?
+        };
+        if let Some(error) = value.get("error") {
+            let code = error.get("code").and_then(Value::as_i64).unwrap_or(-32603);
+            let message = error
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("mcp error")
+                .to_string();
+            return Err(McpError::Rpc { code, message });
+        }
+        Ok(value.get("result").cloned().unwrap_or(Value::Null))
     }
 
     pub async fn initialize(&self) -> Result<Value, McpError> {
@@ -333,9 +482,177 @@ impl McpClient {
         })
     }
 
+    pub async fn list_resources(&self) -> Result<Vec<McpResource>, McpError> {
+        let mut resources = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let params = match &cursor {
+                Some(cursor) => json!({"cursor": cursor}),
+                None => json!({}),
+            };
+            let result = self.request("resources/list", params).await?;
+            if let Some(items) = result.get("resources").and_then(Value::as_array) {
+                for item in items {
+                    if let Some(uri) = item.get("uri").and_then(Value::as_str) {
+                        resources.push(McpResource {
+                            uri: uri.to_string(),
+                            name: item
+                                .get("name")
+                                .and_then(Value::as_str)
+                                .unwrap_or(uri)
+                                .to_string(),
+                            description: item
+                                .get("description")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default()
+                                .to_string(),
+                            mime_type: item
+                                .get("mimeType")
+                                .and_then(Value::as_str)
+                                .map(str::to_string),
+                        });
+                    }
+                }
+            }
+            cursor = result
+                .get("nextCursor")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            if cursor.is_none() {
+                break;
+            }
+        }
+        Ok(resources)
+    }
+
+    pub async fn read_resource(&self, uri: &str) -> Result<McpResourceContent, McpError> {
+        let result = self
+            .request("resources/read", json!({"uri": uri}))
+            .await?;
+        let mut texts = Vec::new();
+        let mut mime_type = None;
+        if let Some(contents) = result.get("contents").and_then(Value::as_array) {
+            for item in contents {
+                if mime_type.is_none() {
+                    mime_type = item
+                        .get("mimeType")
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
+                }
+                if let Some(text) = item.get("text").and_then(Value::as_str) {
+                    texts.push(text.to_string());
+                } else if let Some(blob) = item.get("blob").and_then(Value::as_str) {
+                    texts.push(format!("[binary resource: {} base64 chars]", blob.len()));
+                }
+            }
+        }
+        Ok(McpResourceContent {
+            uri: uri.to_string(),
+            mime_type,
+            text: texts.join("\n"),
+        })
+    }
+
+    pub async fn list_prompts(&self) -> Result<Vec<McpPrompt>, McpError> {
+        let mut prompts = Vec::new();
+        let mut cursor: Option<String> = None;
+        loop {
+            let params = match &cursor {
+                Some(cursor) => json!({"cursor": cursor}),
+                None => json!({}),
+            };
+            let result = self.request("prompts/list", params).await?;
+            if let Some(items) = result.get("prompts").and_then(Value::as_array) {
+                for item in items {
+                    if let Some(name) = item.get("name").and_then(Value::as_str) {
+                        let arguments = item
+                            .get("arguments")
+                            .and_then(Value::as_array)
+                            .map(|args| {
+                                args.iter()
+                                    .filter_map(|arg| {
+                                        arg.get("name").and_then(Value::as_str).map(|name| {
+                                            McpPromptArgument {
+                                                name: name.to_string(),
+                                                description: arg
+                                                    .get("description")
+                                                    .and_then(Value::as_str)
+                                                    .unwrap_or_default()
+                                                    .to_string(),
+                                                required: arg
+                                                    .get("required")
+                                                    .and_then(Value::as_bool)
+                                                    .unwrap_or(false),
+                                            }
+                                        })
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        prompts.push(McpPrompt {
+                            name: name.to_string(),
+                            description: item
+                                .get("description")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default()
+                                .to_string(),
+                            arguments,
+                        });
+                    }
+                }
+            }
+            cursor = result
+                .get("nextCursor")
+                .and_then(Value::as_str)
+                .map(str::to_string);
+            if cursor.is_none() {
+                break;
+            }
+        }
+        Ok(prompts)
+    }
+
+    pub async fn get_prompt(
+        &self,
+        name: &str,
+        arguments: Value,
+    ) -> Result<McpPromptResult, McpError> {
+        let result = self
+            .request(
+                "prompts/get",
+                json!({"name": name, "arguments": arguments}),
+            )
+            .await?;
+        let description = result
+            .get("description")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let mut messages = Vec::new();
+        if let Some(items) = result.get("messages").and_then(Value::as_array) {
+            for item in items {
+                let role = item.get("role").and_then(Value::as_str).unwrap_or("user");
+                let content = item.get("content");
+                let text = content
+                    .and_then(|content| content.get("text"))
+                    .and_then(Value::as_str)
+                    .or_else(|| content.and_then(Value::as_str))
+                    .unwrap_or_default();
+                messages.push(format!("{role}: {text}"));
+            }
+        }
+        Ok(McpPromptResult {
+            description,
+            messages: messages.join("\n\n"),
+        })
+    }
+
     pub async fn shutdown(&self) {
-        {
-            let mut stdin = self.stdin.lock().await;
+        if self.http.is_some() {
+            self.alive.store(false, Ordering::SeqCst);
+            return;
+        }
+        if let Some(stdin) = &self.stdin {
+            let mut stdin = stdin.lock().await;
             let _ = stdin.shutdown().await;
         }
         let mut child = self.child.lock().await;
@@ -347,6 +664,32 @@ impl McpClient {
         }
         self.alive.store(false, Ordering::SeqCst);
     }
+}
+
+fn parse_sse_value(text: &str, requested_id: Option<u64>) -> Result<Value, McpError> {
+    let mut fallback = None;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        let Some(data) = trimmed.strip_prefix("data:") else {
+            continue;
+        };
+        let data = data.trim();
+        if data.is_empty() || data == "[DONE]" {
+            continue;
+        }
+        let Ok(value) = serde_json::from_str::<Value>(data) else {
+            continue;
+        };
+        if let Some(id) = requested_id {
+            if value.get("id").and_then(Value::as_u64) == Some(id) {
+                return Ok(value);
+            }
+        }
+        if fallback.is_none() {
+            fallback = Some(value);
+        }
+    }
+    fallback.ok_or_else(|| McpError::Protocol("no JSON-RPC response in SSE stream".to_string()))
 }
 
 #[async_trait::async_trait]
@@ -409,6 +752,10 @@ impl Tool for McpTool {
         self.client.is_alive()
     }
 
+    fn source(&self) -> ToolSource {
+        ToolSource::Mcp
+    }
+
     async fn execute(&self, input: Value, _ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
         match self
             .client
@@ -437,11 +784,117 @@ impl Tool for McpTool {
     }
 }
 
+pub struct McpResourceTool {
+    server: String,
+    prefixed_name: String,
+    client: Arc<McpClient>,
+    timeout: Duration,
+}
+
+impl McpResourceTool {
+    pub fn new(server: impl Into<String>, client: Arc<McpClient>, timeout: Duration) -> Self {
+        let server = server.into();
+        let prefixed_name = format!("mcp__{server}__read_resource");
+        Self {
+            server,
+            prefixed_name,
+            client,
+            timeout,
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl Tool for McpResourceTool {
+    fn name(&self) -> &str {
+        &self.prefixed_name
+    }
+
+    fn description(&self) -> &str {
+        "Read an MCP resource by URI"
+    }
+
+    fn input_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {"uri": {"type": "string", "description": "Resource URI"}},
+            "required": ["uri"]
+        })
+    }
+
+    fn default_permission(&self) -> Option<tipple_config::Permission> {
+        Some(tipple_config::Permission::Ask)
+    }
+
+    fn source(&self) -> ToolSource {
+        ToolSource::Mcp
+    }
+
+    fn is_available(&self) -> bool {
+        self.client.is_alive()
+    }
+
+    async fn execute(&self, input: Value, _ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let uri = input
+            .get("uri")
+            .and_then(Value::as_str)
+            .ok_or_else(|| ToolError::InvalidArgs("missing uri".to_string()))?;
+        match tokio::time::timeout(self.timeout, self.client.read_resource(uri)).await {
+            Ok(Ok(resource)) => {
+                let display = ToolDisplay::new(
+                    ToolKind::Read,
+                    format!("{}/resource", self.server),
+                )
+                .with_preview(first_lines(&resource.text, 12))
+                .with_source(ToolSource::Mcp);
+                Ok(ToolOutput::new(resource.text, display))
+            }
+            Ok(Err(err)) => Ok(ToolOutput::error(
+                ToolKind::Read,
+                self.prefixed_name.clone(),
+                format!("MCP server {}: {err}", self.server),
+            )),
+            Err(_) => Ok(ToolOutput::error(
+                ToolKind::Read,
+                self.prefixed_name.clone(),
+                format!("MCP server {}: resource read timed out", self.server),
+            )),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpPromptCommand {
+    pub command_name: String,
+    pub server: String,
+    pub prompt: String,
+    pub description: String,
+    pub arguments: Vec<McpPromptArgument>,
+}
+
+impl McpPromptCommand {
+    pub fn to_command_template(&self) -> tipple_config::CommandTemplate {
+        tipple_config::CommandTemplate {
+            name: self.command_name.clone(),
+            description: self.description.clone(),
+            agent: None,
+            model: None,
+            template: format!(
+                "MCP prompt {}/{} with arguments: $ARGUMENTS",
+                self.server, self.prompt
+            ),
+            source: std::path::PathBuf::from(format!("mcp://{}/{}", self.server, self.prompt)),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct McpReport {
     pub started: Vec<String>,
     pub errors: Vec<(String, String)>,
     pub tools: Vec<String>,
+    pub resources: Vec<(String, Vec<McpResource>)>,
+    pub prompt_commands: Vec<McpPromptCommand>,
 }
 
 pub async fn load_mcp_servers(
@@ -466,6 +919,29 @@ pub async fn load_mcp_servers(
                             client.clone(),
                             timeout,
                         )));
+                    }
+                    let resource_tool = format!("mcp__{name}__read_resource");
+                    report.tools.push(resource_tool);
+                    registry.register_dynamic(Arc::new(McpResourceTool::new(
+                        name.clone(),
+                        client.clone(),
+                        timeout,
+                    )));
+                    if let Ok(resources) = client.list_resources().await {
+                        if !resources.is_empty() {
+                            report.resources.push((name.clone(), resources));
+                        }
+                    }
+                    if let Ok(prompts) = client.list_prompts().await {
+                        for prompt in prompts {
+                            report.prompt_commands.push(McpPromptCommand {
+                                command_name: format!("mcp__{name}__prompt_{}", prompt.name),
+                                server: name.clone(),
+                                prompt: prompt.name,
+                                description: prompt.description,
+                                arguments: prompt.arguments,
+                            });
+                        }
                     }
                     registry.register_mcp_client(client);
                     report.started.push(name.clone());

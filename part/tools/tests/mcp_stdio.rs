@@ -13,6 +13,7 @@ fn mock_server() -> McpServerConfig {
         args: Vec::new(),
         env: BTreeMap::new(),
         enabled: true,
+        ..McpServerConfig::default()
     }
 }
 
@@ -133,6 +134,7 @@ async fn broken_server_is_reported_without_crashing() {
             args: Vec::new(),
             env: BTreeMap::new(),
             enabled: true,
+            ..McpServerConfig::default()
         },
     );
     config.mcp.servers.insert(
@@ -142,6 +144,7 @@ async fn broken_server_is_reported_without_crashing() {
             args: Vec::new(),
             env: BTreeMap::new(),
             enabled: false,
+            ..McpServerConfig::default()
         },
     );
     let registry = ToolRegistry::new();
