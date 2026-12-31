@@ -170,6 +170,7 @@ pub async fn stream_agent_with_history(
                 AgentEvent::Compacted { .. } => {}
                 AgentEvent::SubagentEvent { .. } => {}
                 AgentEvent::TodoUpdated { .. } => {}
+                AgentEvent::ModelFallback { .. } => {}
                 AgentEvent::Done {
                     stop_reason,
                     turns,

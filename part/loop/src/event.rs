@@ -65,6 +65,11 @@ pub enum AgentEvent {
     TodoUpdated {
         items: Vec<tipple_tools::TodoItem>,
     },
+    ModelFallback {
+        from: String,
+        to: String,
+        reason: String,
+    },
     Error {
         message: String,
     },

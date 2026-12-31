@@ -7,6 +7,7 @@ pub mod gemini;
 pub mod openai;
 pub mod provider;
 pub mod registry;
+pub mod retry;
 pub mod sigv4;
 pub mod sse;
 pub mod types;
@@ -21,7 +22,11 @@ pub use catalog::{
     curated_models, curated_models_for, enrich_model, model_with_fallback, static_catalog,
 };
 pub use openai::{preset_base_url, OpenAiAuth, OpenAiDecoder, OpenAiProvider};
-pub use provider::{sse_response_stream, ChatStream, Provider, StreamDecoder};
+pub use provider::{
+    normalize_error, parse_retry_after, sse_response_stream, status_error, ChatStream, Provider,
+    StreamDecoder,
+};
+pub use retry::{RetryPolicy, RetryingProvider};
 pub use registry::{
     known_providers, ProviderCatalog, ProviderRegistry, KNOWN_PROVIDERS,
 };
