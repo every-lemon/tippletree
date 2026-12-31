@@ -3,6 +3,8 @@ use crossterm::event::{
 };
 use ratatui::layout::Rect;
 
+use crate::theme::{theme_by_name, theme_index, theme_name_at, Theme, THEMES};
+
 pub const SPINNER_FRAMES: [&str; 10] = [
     "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏",
 ];
@@ -19,10 +21,12 @@ pub const SIDEBAR_MIN_WIDTH: u16 = 100;
 pub const SIDEBAR_MIN_PANE: u16 = 20;
 pub const SIDEBAR_MAX_PANE: u16 = 60;
 
-pub const COMMANDS: [(&str, &str); 8] = [
+pub const COMMANDS: [(&str, &str); 10] = [
     ("/model", "Switch the active model"),
-    ("/sessions", "New or resume a session"),
+    ("/sessions", "New fetch, resume, or delete sessions"),
     ("/new", "Start a new session"),
+    ("/settings", "Open the settings overlay"),
+    ("/theme", "Cycle the colour theme"),
     ("/mouse", "Toggle mouse capture"),
     ("/animations", "Toggle reduced motion"),
     ("/clear", "Clear the transcript"),
@@ -262,6 +266,24 @@ pub struct RestoredMessage {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionPicker {
     pub selected: usize,
+    pub confirm_delete: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OnboardingStep {
+    Provider,
+    ApiKey,
+    Model,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Onboarding {
+    pub step: OnboardingStep,
+    pub providers: Vec<String>,
+    pub provider_index: usize,
+    pub api_key: String,
+    pub models: Vec<ModelOption>,
+    pub model_index: usize,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -293,6 +315,7 @@ pub enum AppEvent {
     TodoUpdated(Vec<TodoItem>),
     FilesUpdated(Vec<FileEntry>),
     DiffUpdated(Vec<DiffLine>),
+    OnboardingRequired { providers: Vec<String> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -315,6 +338,9 @@ pub enum Effect {
     NewSession,
     ResumeSession(String),
     RefreshSessions,
+    DeleteSession(String),
+    SaveProvider { provider: String, api_key: String, model: String },
+    SaveTheme { theme: String },
 }
 
 pub struct TuiState {
@@ -337,6 +363,11 @@ pub struct TuiState {
     pub model: String,
     pub models: Vec<ModelOption>,
     pub model_picker: Option<ModelPicker>,
+    pub onboarding: Option<Onboarding>,
+    pub settings_open: bool,
+    pub settings_selected: usize,
+    pub theme: Theme,
+    pub theme_name: String,
     pub approval: Option<ApprovalPrompt>,
     pub session_id: String,
     pub session_picker: Option<SessionPicker>,
@@ -391,6 +422,11 @@ impl TuiState {
             model: "claude-sonnet".to_string(),
             models: default_models(),
             model_picker: None,
+            onboarding: None,
+            settings_open: false,
+            settings_selected: 0,
+            theme: theme_by_name("dark"),
+            theme_name: "dark".to_string(),
             approval: None,
             session_id: String::new(),
             session_picker: None,
@@ -572,6 +608,50 @@ impl TuiState {
         }
     }
 
+    pub fn start_onboarding(&mut self, providers: Vec<String>) {
+        if providers.is_empty() {
+            return;
+        }
+        let provider_index = 0;
+        let provider = providers[provider_index].clone();
+        let models: Vec<ModelOption> = self
+            .models
+            .iter()
+            .filter(|model| model.provider == provider)
+            .cloned()
+            .collect();
+        self.onboarding = Some(Onboarding {
+            step: OnboardingStep::Provider,
+            providers,
+            provider_index,
+            api_key: String::new(),
+            models,
+            model_index: 0,
+        });
+    }
+
+    pub fn set_theme(&mut self, name: &str) {
+        self.theme = theme_by_name(name);
+        self.theme_name = self.theme.name.to_string();
+    }
+
+    pub fn onboarding_models_for(&self, provider: &str) -> Vec<ModelOption> {
+        let models: Vec<ModelOption> = self
+            .models
+            .iter()
+            .filter(|model| model.provider == provider)
+            .cloned()
+            .collect();
+        if models.is_empty() {
+            vec![ModelOption {
+                provider: provider.to_string(),
+                id: "default".to_string(),
+            }]
+        } else {
+            models
+        }
+    }
+
     pub fn update_layout(&mut self, area: Rect) {
         self.pane_rects = Some(crate::ui::layout(
             area,
@@ -596,6 +676,8 @@ impl TuiState {
             || self.model_picker.is_some()
             || self.help_open
             || self.session_picker.is_some()
+            || self.onboarding.is_some()
+            || self.settings_open
             || self.palette_active();
         self.mark_overlay(open);
     }
@@ -791,6 +873,9 @@ impl TuiState {
                 self.model = model;
                 self.set_models(models);
             }
+            AppEvent::OnboardingRequired { providers } => {
+                self.start_onboarding(providers);
+            }
             AppEvent::TurnError(message) => {
                 self.messages.push(Message::new(Role::System, format!("error: {message}")));
                 self.status = Status::Idle;
@@ -829,6 +914,19 @@ impl TuiState {
             }
             self.quit = true;
             return vec![Effect::Quit];
+        }
+        if self.onboarding.is_some() {
+            return self.handle_onboarding_key(key);
+        }
+        if self.settings_open {
+            return self.handle_settings_key(key);
+        }
+        if key.modifiers.contains(KeyModifiers::CONTROL)
+            && matches!(key.code, KeyCode::Char(','))
+        {
+            self.settings_open = true;
+            self.settings_selected = 0;
+            return Vec::new();
         }
         if self.approval.is_some() {
             return self.handle_approval_key(key);
@@ -929,6 +1027,141 @@ impl TuiState {
         Vec::new()
     }
 
+    fn handle_onboarding_key(&mut self, key: KeyEvent) -> Vec<Effect> {
+        let Some(mut onboarding) = self.onboarding.clone() else {
+            return Vec::new();
+        };
+        match key.code {
+            KeyCode::Esc => {
+                self.onboarding = None;
+                return Vec::new();
+            }
+            KeyCode::Up | KeyCode::Down => match onboarding.step {
+                OnboardingStep::Provider => {
+                    let len = onboarding.providers.len();
+                    if len > 0 {
+                        let delta: isize = if matches!(key.code, KeyCode::Up) { -1 } else { 1 };
+                        onboarding.provider_index =
+                            (onboarding.provider_index as isize + delta).clamp(0, len as isize - 1)
+                                as usize;
+                        let provider = onboarding.providers[onboarding.provider_index].clone();
+                        onboarding.models = self.onboarding_models_for(&provider);
+                        onboarding.model_index = 0;
+                    }
+                }
+                OnboardingStep::Model => {
+                    let len = onboarding.models.len();
+                    if len > 0 {
+                        let delta: isize = if matches!(key.code, KeyCode::Up) { -1 } else { 1 };
+                        onboarding.model_index =
+                            (onboarding.model_index as isize + delta).clamp(0, len as isize - 1)
+                                as usize;
+                    }
+                }
+                OnboardingStep::ApiKey => {}
+            },
+            KeyCode::Backspace => {
+                if onboarding.step == OnboardingStep::ApiKey {
+                    onboarding.api_key.pop();
+                }
+            }
+            KeyCode::Enter => match onboarding.step {
+                OnboardingStep::Provider => {
+                    onboarding.step = OnboardingStep::ApiKey;
+                }
+                OnboardingStep::ApiKey => {
+                    if !onboarding.api_key.trim().is_empty() {
+                        onboarding.step = OnboardingStep::Model;
+                    }
+                }
+                OnboardingStep::Model => {
+                    let provider = onboarding
+                        .providers
+                        .get(onboarding.provider_index)
+                        .cloned()
+                        .unwrap_or_default();
+                    let model = onboarding
+                        .models
+                        .get(onboarding.model_index)
+                        .map(|option| option.id.clone())
+                        .unwrap_or_else(|| "default".to_string());
+                    let api_key = onboarding.api_key.clone();
+                    self.provider = provider.clone();
+                    self.model = model.clone();
+                    self.onboarding = None;
+                    return vec![Effect::SaveProvider {
+                        provider,
+                        api_key,
+                        model,
+                    }];
+                }
+            },
+            KeyCode::Char(ch)
+                if onboarding.step == OnboardingStep::ApiKey
+                    && !key.modifiers.contains(KeyModifiers::CONTROL)
+                    && !key.modifiers.contains(KeyModifiers::ALT) =>
+            {
+                if onboarding.api_key.chars().count() < 200 {
+                    onboarding.api_key.push(ch);
+                }
+            }
+            _ => {}
+        }
+        self.onboarding = Some(onboarding);
+        Vec::new()
+    }
+
+    fn handle_settings_key(&mut self, key: KeyEvent) -> Vec<Effect> {
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char(',') => {
+                self.settings_open = false;
+            }
+            KeyCode::Up => {
+                self.settings_selected = self.settings_selected.saturating_sub(1);
+            }
+            KeyCode::Down => {
+                self.settings_selected = (self.settings_selected + 1).min(3);
+            }
+            KeyCode::Left | KeyCode::Right => {
+                if self.settings_selected == 0 {
+                    return self.cycle_theme(if matches!(key.code, KeyCode::Left) { -1 } else { 1 });
+                }
+                if self.settings_selected == 1 {
+                    self.mouse_enabled = !self.mouse_enabled;
+                    self.prefs_dirty = true;
+                } else if self.settings_selected == 2 {
+                    self.reduced_motion = !self.reduced_motion;
+                    self.prefs_dirty = true;
+                }
+            }
+            KeyCode::Enter | KeyCode::Char(' ') => match self.settings_selected {
+                0 => return self.cycle_theme(1),
+                1 => {
+                    self.mouse_enabled = !self.mouse_enabled;
+                    self.prefs_dirty = true;
+                }
+                2 => {
+                    self.reduced_motion = !self.reduced_motion;
+                    self.prefs_dirty = true;
+                }
+                _ => self.settings_open = false,
+            },
+            _ => {}
+        }
+        Vec::new()
+    }
+
+    fn cycle_theme(&mut self, delta: i32) -> Vec<Effect> {
+        let current = theme_index(&self.theme_name) as i32;
+        let len = THEMES.len() as i32;
+        let next = ((current + delta) % len + len) % len;
+        let name = theme_name_at(next as usize).to_string();
+        self.set_theme(&name);
+        vec![Effect::SaveTheme {
+            theme: self.theme_name.clone(),
+        }]
+    }
+
     fn handle_approval_key(&mut self, key: KeyEvent) -> Vec<Effect> {
         let Some(prompt) = self.approval.clone() else {
             return Vec::new();
@@ -949,6 +1182,29 @@ impl TuiState {
     fn handle_session_picker_key(&mut self, key: KeyEvent) -> Vec<Effect> {
         let total = self.sessions.len() + 1;
         let selected = self.session_picker_index();
+        let confirm = self
+            .session_picker
+            .as_ref()
+            .map(|picker| picker.confirm_delete)
+            .unwrap_or(false);
+        if confirm {
+            match key.code {
+                KeyCode::Char('y') | KeyCode::Char('Y') => {
+                    if let Some(picker) = self.session_picker.as_mut() {
+                        picker.confirm_delete = false;
+                    }
+                    if let Some(entry) = self.sessions.get(selected.saturating_sub(1)) {
+                        return vec![Effect::DeleteSession(entry.id.clone())];
+                    }
+                }
+                _ => {
+                    if let Some(picker) = self.session_picker.as_mut() {
+                        picker.confirm_delete = false;
+                    }
+                }
+            }
+            return Vec::new();
+        }
         match key.code {
             KeyCode::Esc => {
                 self.session_picker = None;
@@ -962,6 +1218,17 @@ impl TuiState {
                 if let Some(picker) = self.session_picker.as_mut() {
                     picker.selected = (selected + 1).min(total.saturating_sub(1));
                 }
+            }
+            KeyCode::Char('d') | KeyCode::Delete => {
+                if selected > 0 {
+                    if let Some(picker) = self.session_picker.as_mut() {
+                        picker.confirm_delete = true;
+                    }
+                }
+            }
+            KeyCode::Char('n') => {
+                self.session_picker = None;
+                return vec![Effect::NewSession];
             }
             KeyCode::Enter => {
                 self.session_picker = None;
@@ -1081,11 +1348,21 @@ impl TuiState {
                 });
             }
             "/sessions" => {
-                self.session_picker = Some(SessionPicker { selected: 0 });
+                self.session_picker = Some(SessionPicker {
+                    selected: 0,
+                    confirm_delete: false,
+                });
                 return vec![Effect::RefreshSessions];
             }
             "/new" => {
                 return vec![Effect::NewSession];
+            }
+            "/settings" => {
+                self.settings_open = true;
+                self.settings_selected = 0;
+            }
+            "/theme" => {
+                return self.cycle_theme(1);
             }
             "/mouse" => {
                 self.mouse_enabled = !self.mouse_enabled;
@@ -1731,7 +2008,7 @@ mod tests {
         let mut state = TuiState::new();
         typed(&mut state, "/");
         assert!(state.palette_active());
-        assert_eq!(state.palette_matches().len(), 8);
+        assert_eq!(state.palette_matches().len(), 10);
         typed(&mut state, "he");
         assert_eq!(state.palette_matches().len(), 1);
         assert_eq!(state.palette_matches()[0].0, "/help");
@@ -2086,5 +2363,118 @@ mod tests {
             rects.transcript.y + 1,
         ));
         assert_eq!(state.scroll_from_bottom, 0);
+    }
+
+    #[test]
+    fn onboarding_walks_provider_key_model_and_emits_save() {
+        let mut state = TuiState::new();
+        state.set_models(vec![
+            ModelOption {
+                provider: "anthropic".to_string(),
+                id: "claude-sonnet-4-5".to_string(),
+            },
+            ModelOption {
+                provider: "openai".to_string(),
+                id: "gpt-5".to_string(),
+            },
+        ]);
+        state.apply(Event::App(AppEvent::OnboardingRequired {
+            providers: vec!["anthropic".to_string(), "openai".to_string()],
+        }));
+        assert!(state.onboarding.is_some());
+        state.apply(key(KeyCode::Down));
+        state.apply(key(KeyCode::Enter));
+        {
+            let onboarding = state.onboarding.as_ref().unwrap();
+            assert_eq!(onboarding.step, OnboardingStep::ApiKey);
+            assert_eq!(onboarding.provider_index, 1);
+            assert_eq!(onboarding.models[0].id, "gpt-5");
+        }
+        typed(&mut state, "sk-test");
+        {
+            let onboarding = state.onboarding.as_ref().unwrap();
+            assert_eq!(onboarding.api_key, "sk-test");
+        }
+        state.apply(key(KeyCode::Enter));
+        {
+            let onboarding = state.onboarding.as_ref().unwrap();
+            assert_eq!(onboarding.step, OnboardingStep::Model);
+        }
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(
+            effects,
+            vec![Effect::SaveProvider {
+                provider: "openai".to_string(),
+                api_key: "sk-test".to_string(),
+                model: "gpt-5".to_string(),
+            }]
+        );
+        assert!(state.onboarding.is_none());
+        assert_eq!(state.provider, "openai");
+        assert_eq!(state.model, "gpt-5");
+    }
+
+    #[test]
+    fn onboarding_escape_skips_to_normal_ui() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::OnboardingRequired {
+            providers: vec!["anthropic".to_string()],
+        }));
+        state.apply(key(KeyCode::Esc));
+        assert!(state.onboarding.is_none());
+        assert!(!state.quit);
+    }
+
+    #[test]
+    fn settings_overlay_cycles_theme_and_toggles_options() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.apply(ctrl(','));
+        assert!(state.settings_open);
+        let effects = state.apply(key(KeyCode::Right));
+        assert_eq!(
+            effects,
+            vec![Effect::SaveTheme {
+                theme: "light".to_string()
+            }]
+        );
+        assert_eq!(state.theme.name, "light");
+        state.apply(key(KeyCode::Down));
+        state.apply(key(KeyCode::Enter));
+        assert!(!state.mouse_enabled);
+        state.apply(key(KeyCode::Down));
+        state.apply(key(KeyCode::Enter));
+        assert!(state.reduced_motion);
+        state.apply(key(KeyCode::Esc));
+        assert!(!state.settings_open);
+    }
+
+    #[test]
+    fn session_picker_delete_requires_confirmation() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::SessionsLoaded(vec![SessionEntry {
+            id: "abc".to_string(),
+            model: "m".to_string(),
+            messages: 2,
+            updated_at: 10,
+        }])));
+        state.session_picker = Some(SessionPicker {
+            selected: 1,
+            confirm_delete: false,
+        });
+        state.apply(key(KeyCode::Char('d')));
+        assert!(state.session_picker.as_ref().unwrap().confirm_delete);
+        state.apply(key(KeyCode::Char('x')));
+        assert!(!state.session_picker.as_ref().unwrap().confirm_delete);
+        state.apply(key(KeyCode::Char('d')));
+        let effects = state.apply(key(KeyCode::Char('y')));
+        assert_eq!(effects, vec![Effect::DeleteSession("abc".to_string())]);
+        state.session_picker = Some(SessionPicker {
+            selected: 0,
+            confirm_delete: false,
+        });
+        let effects = state.apply(key(KeyCode::Char('n')));
+        assert_eq!(effects, vec![Effect::NewSession]);
+        assert!(state.session_picker.is_none());
     }
 }

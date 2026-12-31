@@ -91,9 +91,35 @@ pub async fn stream_agent(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> i32 {
+    stream_agent_with_history(
+        provider,
+        tools,
+        config,
+        cwd,
+        Vec::new(),
+        prompt,
+        json,
+        out,
+        err,
+    )
+    .await
+}
+
+pub async fn stream_agent_with_history(
+    provider: Arc<dyn Provider>,
+    tools: Arc<ToolRegistry>,
+    config: LoopConfig,
+    cwd: PathBuf,
+    mut history: Vec<Message>,
+    prompt: String,
+    json: bool,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
     let agent = AgentLoop::new(provider, tools, config, cwd);
     let cancel = Cancellation::new();
-    let (mut rx, handle) = agent.run_in_background(vec![Message::user(prompt)], cancel);
+    history.push(Message::user(prompt));
+    let (mut rx, handle) = agent.run_in_background(history, cancel);
     let mut exit_code = 0;
     let mut need_newline = false;
     let mut reasoning = String::new();
@@ -423,6 +449,7 @@ mod tests {
             cwd,
             max_turns,
             json,
+            resume,
         })) = cli.command
         else {
             panic!("expected run command");
@@ -433,5 +460,6 @@ mod tests {
         assert_eq!(cwd.unwrap().to_str(), Some("/tmp"));
         assert_eq!(max_turns, Some(3));
         assert!(json);
+        assert_eq!(resume, None);
     }
 }

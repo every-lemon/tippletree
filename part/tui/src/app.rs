@@ -57,6 +57,17 @@ impl Backend {
                         Effect::NewSession => CoreCommand::NewSession,
                         Effect::ResumeSession(id) => CoreCommand::ResumeSession(id),
                         Effect::RefreshSessions => CoreCommand::RefreshSessions,
+                        Effect::DeleteSession(id) => CoreCommand::DeleteSession(id),
+                        Effect::SaveProvider {
+                            provider,
+                            api_key,
+                            model,
+                        } => CoreCommand::SaveProvider {
+                            provider,
+                            api_key,
+                            model,
+                        },
+                        Effect::SaveTheme { theme } => CoreCommand::SaveTheme { theme },
                     };
                     runtime.send(command);
                 }
@@ -314,10 +325,16 @@ mod tests {
                 updated_at: 10,
             },
         ])));
-        state.session_picker = Some(crate::state::SessionPicker { selected: 0 });
+        state.session_picker = Some(crate::state::SessionPicker {
+            selected: 0,
+            confirm_delete: false,
+        });
         let effects = state.apply(key(KeyCode::Enter));
         assert_eq!(effects, vec![Effect::NewSession]);
-        state.session_picker = Some(crate::state::SessionPicker { selected: 1 });
+        state.session_picker = Some(crate::state::SessionPicker {
+            selected: 1,
+            confirm_delete: false,
+        });
         let effects = state.apply(key(KeyCode::Enter));
         assert_eq!(effects, vec![Effect::ResumeSession("abc".to_string())]);
     }
