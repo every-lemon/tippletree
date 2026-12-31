@@ -1,0 +1,29 @@
+name: Release Recovery Validation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Recovery regressions exercise historical tags in isolated clones.
+          fetch-depth: 0
+      - name: Test CI workflow contracts
+        run: python3 tests/test_ci_workflow_guards.py
+      - name: Test recovery, exact-commit authorization, public assets and watcher
+        run: python3 -m unittest discover -s tests -p '*release*.py'
+      - name: Test gateway cutover receipts and replay
+        run: |
+          python3 scripts/serverless/test_roll.py
+          python3 tests/test_collect_gateway_patches.py
+      - name: Test release preparation and announcements
+        run: python3 -m unittest discover -s scripts -p 'test_*release*.py'
+      - name: Test installer release metadata validation
+        run: bash scripts/test_install_release_metadata.sh
