@@ -1621,7 +1621,14 @@ dependencies = [
 name = "tipple-updater"
 version = "0.0.1"
 dependencies = [
+ "async-trait",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tipple-config",
  "tipple-core",
+ "tokio",
 ]
 
 [[package]]

@@ -1,0 +1,478 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use crate::staging::cleanup_staging;
+use crate::{format_verify_args, VerifyRequest};
+use crate::UpdateError;
+
+pub const APPLY_FLAG: &str = "--apply-update";
+pub const VERIFY_FLAG: &str = "--verify-update";
+
+pub trait FileSystem {
+    fn exists(&self, path: &Path) -> bool;
+    fn read(&self, path: &Path) -> Result<Vec<u8>, UpdateError>;
+    fn write(&self, path: &Path, bytes: &[u8]) -> Result<(), UpdateError>;
+    fn rename(&self, from: &Path, to: &Path) -> Result<(), UpdateError>;
+    fn remove_file(&self, path: &Path) -> Result<(), UpdateError>;
+    fn remove_dir_all(&self, path: &Path) -> Result<(), UpdateError>;
+    fn create_dir_all(&self, path: &Path) -> Result<(), UpdateError>;
+    fn set_executable(&self, path: &Path) -> Result<(), UpdateError>;
+}
+
+pub struct RealFs;
+
+impl FileSystem for RealFs {
+    fn exists(&self, path: &Path) -> bool {
+        path.exists()
+    }
+
+    fn read(&self, path: &Path) -> Result<Vec<u8>, UpdateError> {
+        fs::read(path).map_err(|err| UpdateError::Io(format!("{}: {err}", path.display())))
+    }
+
+    fn write(&self, path: &Path, bytes: &[u8]) -> Result<(), UpdateError> {
+        fs::write(path, bytes).map_err(|err| UpdateError::Io(format!("{}: {err}", path.display())))
+    }
+
+    fn rename(&self, from: &Path, to: &Path) -> Result<(), UpdateError> {
+        fs::rename(from, to)
+            .map_err(|err| UpdateError::Io(format!("{} -> {}: {err}", from.display(), to.display())))
+    }
+
+    fn remove_file(&self, path: &Path) -> Result<(), UpdateError> {
+        match fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(err) => Err(UpdateError::Io(format!("{}: {err}", path.display()))),
+        }
+    }
+
+    fn remove_dir_all(&self, path: &Path) -> Result<(), UpdateError> {
+        match fs::remove_dir_all(path) {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(err) => Err(UpdateError::Io(format!("{}: {err}", path.display()))),
+        }
+    }
+
+    fn create_dir_all(&self, path: &Path) -> Result<(), UpdateError> {
+        fs::create_dir_all(path)
+            .map_err(|err| UpdateError::Io(format!("{}: {err}", path.display())))
+    }
+
+    fn set_executable(&self, path: &Path) -> Result<(), UpdateError> {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(path)
+            .map_err(|err| UpdateError::Io(format!("{}: {err}", path.display())))?
+            .permissions()
+            .mode();
+        fs::set_permissions(path, fs::Permissions::from_mode(mode | 0o111))
+            .map_err(|err| UpdateError::Io(format!("{}: {err}", path.display())))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApplyRequest {
+    pub target: PathBuf,
+    pub staged: PathBuf,
+    pub backup: PathBuf,
+    pub staging_dir: PathBuf,
+}
+
+pub fn format_apply_args(request: &ApplyRequest) -> Vec<String> {
+    vec![
+        APPLY_FLAG.to_string(),
+        "--target".to_string(),
+        request.target.display().to_string(),
+        "--staged".to_string(),
+        request.staged.display().to_string(),
+        "--backup".to_string(),
+        request.backup.display().to_string(),
+        "--staging".to_string(),
+        request.staging_dir.display().to_string(),
+    ]
+}
+
+pub fn parse_apply_args(args: &[String]) -> Result<ApplyRequest, UpdateError> {
+    let args = if args.first().map(|arg| arg == APPLY_FLAG).unwrap_or(false) {
+        &args[1..]
+    } else {
+        args
+    };
+    let mut target = None;
+    let mut staged = None;
+    let mut backup = None;
+    let mut staging_dir = None;
+    let mut index = 0;
+    while index < args.len() {
+        let key = args[index].as_str();
+        let value = args
+            .get(index + 1)
+            .ok_or_else(|| UpdateError::Parse(format!("missing value for {key}")))?;
+        match key {
+            "--target" => target = Some(PathBuf::from(value)),
+            "--staged" => staged = Some(PathBuf::from(value)),
+            "--backup" => backup = Some(PathBuf::from(value)),
+            "--staging" => staging_dir = Some(PathBuf::from(value)),
+            other => {
+                return Err(UpdateError::Parse(format!("unknown argument: {other}")));
+            }
+        }
+        index += 2;
+    }
+    Ok(ApplyRequest {
+        target: target.ok_or_else(|| UpdateError::Parse("missing --target".to_string()))?,
+        staged: staged.ok_or_else(|| UpdateError::Parse("missing --staged".to_string()))?,
+        backup: backup.ok_or_else(|| UpdateError::Parse("missing --backup".to_string()))?,
+        staging_dir: staging_dir
+            .ok_or_else(|| UpdateError::Parse("missing --staging".to_string()))?,
+    })
+}
+
+pub fn temp_sibling(target: &Path) -> PathBuf {
+    let name = target
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_else(|| "tipple".to_string());
+    let parent = target.parent().unwrap_or_else(|| Path::new("."));
+    parent.join(format!("{name}.new"))
+}
+
+pub fn replace_binary(
+    fs: &dyn FileSystem,
+    target: &Path,
+    staged: &Path,
+    backup: &Path,
+) -> Result<(), UpdateError> {
+    let staged_bytes = fs.read(staged)?;
+    if let Some(parent) = target.parent() {
+        fs.create_dir_all(parent)?;
+    }
+    if fs.exists(target) {
+        let current = fs.read(target)?;
+        fs.write(backup, &current)?;
+    }
+    let temp = temp_sibling(target);
+    fs.write(&temp, &staged_bytes)?;
+    fs.set_executable(&temp)?;
+    if let Err(err) = fs.rename(&temp, target) {
+        let _ = fs.remove_file(&temp);
+        return Err(err);
+    }
+    Ok(())
+}
+
+pub fn restore_backup(
+    fs: &dyn FileSystem,
+    target: &Path,
+    backup: &Path,
+) -> Result<(), UpdateError> {
+    if fs.exists(backup) {
+        fs.rename(backup, target)?;
+    }
+    Ok(())
+}
+
+pub fn finalize_verify(
+    fs: &dyn FileSystem,
+    healthy: bool,
+    target: &Path,
+    backup: &Path,
+    staging_dir: &Path,
+) -> Result<String, UpdateError> {
+    if healthy {
+        let _ = fs.remove_file(backup);
+        cleanup_staging(fs, staging_dir);
+        Ok("update verified".to_string())
+    } else {
+        restore_backup(fs, target, backup)?;
+        Err(UpdateError::Verify(
+            "new binary failed its health check; previous binary restored".to_string(),
+        ))
+    }
+}
+
+pub fn verify_args_request(args: &[String]) -> Result<VerifyRequest, UpdateError> {
+    let args = if args.first().map(|arg| arg == VERIFY_FLAG).unwrap_or(false) {
+        &args[1..]
+    } else {
+        args
+    };
+    let mut target = None;
+    let mut backup = None;
+    let mut staging_dir = None;
+    let mut index = 0;
+    while index < args.len() {
+        let key = args[index].as_str();
+        let value = args
+            .get(index + 1)
+            .ok_or_else(|| UpdateError::Parse(format!("missing value for {key}")))?;
+        match key {
+            "--target" => target = Some(PathBuf::from(value)),
+            "--backup" => backup = Some(PathBuf::from(value)),
+            "--staging" => staging_dir = Some(PathBuf::from(value)),
+            other => {
+                return Err(UpdateError::Parse(format!("unknown argument: {other}")));
+            }
+        }
+        index += 2;
+    }
+    Ok(VerifyRequest {
+        target: target.ok_or_else(|| UpdateError::Parse("missing --target".to_string()))?,
+        backup: backup.ok_or_else(|| UpdateError::Parse("missing --backup".to_string()))?,
+        staging_dir: staging_dir
+            .ok_or_else(|| UpdateError::Parse("missing --staging".to_string()))?,
+    })
+}
+
+pub fn apply_main(args: &[String]) -> i32 {
+    let request = match parse_apply_args(args) {
+        Ok(request) => request,
+        Err(err) => {
+            eprintln!("tipple update: {err}");
+            return 1;
+        }
+    };
+    let fs = RealFs;
+    if let Err(err) = replace_binary(&fs, &request.target, &request.staged, &request.backup) {
+        eprintln!("tipple update: apply failed: {err}");
+        return 1;
+    }
+    let verify = VerifyRequest {
+        target: request.target.clone(),
+        backup: request.backup.clone(),
+        staging_dir: request.staging_dir.clone(),
+    };
+    match Command::new(&request.target)
+        .args(format_verify_args(&verify))
+        .status()
+    {
+        Ok(status) => status.code().unwrap_or(1),
+        Err(err) => {
+            eprintln!("tipple update: failed to re-exec new binary: {err}");
+            let _ = restore_backup(&fs, &request.target, &request.backup);
+            1
+        }
+    }
+}
+
+pub fn verify_main(args: &[String]) -> i32 {
+    let request = match verify_args_request(args) {
+        Ok(request) => request,
+        Err(err) => {
+            eprintln!("tipple update: {err}");
+            return 1;
+        }
+    };
+    let healthy = !tipple_core::VERSION.is_empty();
+    let fs = RealFs;
+    match finalize_verify(
+        &fs,
+        healthy,
+        &request.target,
+        &request.backup,
+        &request.staging_dir,
+    ) {
+        Ok(_) => {
+            println!(
+                "tippletree {} installed and verified",
+                tipple_core::VERSION
+            );
+            0
+        }
+        Err(err) => {
+            eprintln!("tipple update: {err}");
+            1
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::{HashMap, HashSet};
+
+    #[derive(Default)]
+    struct MemoryFs {
+        files: std::cell::RefCell<HashMap<PathBuf, Vec<u8>>>,
+        executable: std::cell::RefCell<HashSet<PathBuf>>,
+    }
+
+    impl MemoryFs {
+        fn put(&self, path: PathBuf, bytes: &[u8]) {
+            self.files.borrow_mut().insert(path, bytes.to_vec());
+        }
+
+        fn get(&self, path: &Path) -> Option<Vec<u8>> {
+            self.files.borrow().get(path).cloned()
+        }
+
+        fn contains(&self, path: &Path) -> bool {
+            self.files.borrow().contains_key(path)
+        }
+    }
+
+    impl FileSystem for MemoryFs {
+        fn exists(&self, path: &Path) -> bool {
+            self.files.borrow().contains_key(path)
+        }
+
+        fn read(&self, path: &Path) -> Result<Vec<u8>, UpdateError> {
+            self.files
+                .borrow()
+                .get(path)
+                .cloned()
+                .ok_or_else(|| UpdateError::Io(format!("missing {}", path.display())))
+        }
+
+        fn write(&self, path: &Path, bytes: &[u8]) -> Result<(), UpdateError> {
+            self.files.borrow_mut().insert(path.to_path_buf(), bytes.to_vec());
+            Ok(())
+        }
+
+        fn rename(&self, from: &Path, to: &Path) -> Result<(), UpdateError> {
+            let bytes = self.read(from)?;
+            self.files.borrow_mut().remove(from);
+            self.files.borrow_mut().insert(to.to_path_buf(), bytes);
+            Ok(())
+        }
+
+        fn remove_file(&self, path: &Path) -> Result<(), UpdateError> {
+            self.files.borrow_mut().remove(path);
+            Ok(())
+        }
+
+        fn remove_dir_all(&self, path: &Path) -> Result<(), UpdateError> {
+            self.files.borrow_mut().retain(|key, _| !key.starts_with(path));
+            Ok(())
+        }
+
+        fn create_dir_all(&self, _path: &Path) -> Result<(), UpdateError> {
+            Ok(())
+        }
+
+        fn set_executable(&self, path: &Path) -> Result<(), UpdateError> {
+            self.executable.borrow_mut().insert(path.to_path_buf());
+            Ok(())
+        }
+    }
+
+    fn mem_fs(target: &Path, staged: &Path, backup: &Path) -> MemoryFs {
+        let fs = MemoryFs::default();
+        fs.put(target.to_path_buf(), b"old-binary");
+        fs.put(staged.to_path_buf(), b"new-binary");
+        let _ = backup;
+        fs
+    }
+
+    #[test]
+    fn replace_binary_backs_up_and_swaps() {
+        let target = PathBuf::from("/bin/tipple");
+        let staged = PathBuf::from("/state/updates/tipple.staged");
+        let backup = PathBuf::from("/bin/tipple.backup");
+        let fs = mem_fs(&target, &staged, &backup);
+        replace_binary(&fs, &target, &staged, &backup).unwrap();
+        assert_eq!(fs.get(&target).unwrap(), b"new-binary");
+        assert_eq!(fs.get(&backup).unwrap(), b"old-binary");
+        assert!(fs.executable.borrow().contains(&temp_sibling(&target)));
+    }
+
+    #[test]
+    fn failed_rename_leaves_target_untouched() {
+        struct FailingFs(MemoryFs);
+        impl FileSystem for FailingFs {
+            fn exists(&self, path: &Path) -> bool {
+                self.0.exists(path)
+            }
+            fn read(&self, path: &Path) -> Result<Vec<u8>, UpdateError> {
+                self.0.read(path)
+            }
+            fn write(&self, path: &Path, bytes: &[u8]) -> Result<(), UpdateError> {
+                self.0.write(path, bytes)
+            }
+            fn rename(&self, _from: &Path, _to: &Path) -> Result<(), UpdateError> {
+                Err(UpdateError::Io("rename denied".to_string()))
+            }
+            fn remove_file(&self, path: &Path) -> Result<(), UpdateError> {
+                self.0.remove_file(path)
+            }
+            fn remove_dir_all(&self, path: &Path) -> Result<(), UpdateError> {
+                self.0.remove_dir_all(path)
+            }
+            fn create_dir_all(&self, path: &Path) -> Result<(), UpdateError> {
+                self.0.create_dir_all(path)
+            }
+            fn set_executable(&self, path: &Path) -> Result<(), UpdateError> {
+                self.0.set_executable(path)
+            }
+        }
+        let target = PathBuf::from("/bin/tipple");
+        let staged = PathBuf::from("/state/updates/tipple.staged");
+        let backup = PathBuf::from("/bin/tipple.backup");
+        let inner = mem_fs(&target, &staged, &backup);
+        let fs = FailingFs(inner);
+        let err = replace_binary(&fs, &target, &staged, &backup).unwrap_err();
+        assert!(matches!(err, UpdateError::Io(_)));
+        assert_eq!(fs.0.get(&target).unwrap(), b"old-binary");
+        assert!(!fs.0.contains(&temp_sibling(&target)));
+    }
+
+    #[test]
+    fn verify_healthy_finalizes_and_unhealthy_restores() {
+        let target = PathBuf::from("/bin/tipple");
+        let backup = PathBuf::from("/bin/tipple.backup");
+        let staging = PathBuf::from("/state/updates");
+        let fs = MemoryFs::default();
+        fs.put(target.clone(), b"new-binary");
+        fs.put(backup.clone(), b"old-binary");
+        fs.put(staging.join("tipple.staged"), b"new-binary");
+
+        let result = finalize_verify(&fs, true, &target, &backup, &staging).unwrap();
+        assert_eq!(result, "update verified");
+        assert!(!fs.contains(&backup));
+        assert!(!fs.contains(&staging.join("tipple.staged")));
+
+        let fs = MemoryFs::default();
+        fs.put(target.clone(), b"new-binary");
+        fs.put(backup.clone(), b"old-binary");
+        let err = finalize_verify(&fs, false, &target, &backup, &staging).unwrap_err();
+        assert!(matches!(err, UpdateError::Verify(_)));
+        assert_eq!(fs.get(&target).unwrap(), b"old-binary");
+    }
+
+    #[test]
+    fn apply_args_round_trip() {
+        let request = ApplyRequest {
+            target: PathBuf::from("/bin/tipple"),
+            staged: PathBuf::from("/state/updates/tipple.staged"),
+            backup: PathBuf::from("/bin/tipple.backup"),
+            staging_dir: PathBuf::from("/state/updates"),
+        };
+        let args = format_apply_args(&request);
+        assert_eq!(args[0], APPLY_FLAG);
+        let parsed = parse_apply_args(&args).unwrap();
+        assert_eq!(parsed, request);
+        assert!(parse_apply_args(&["--target".to_string()]).is_err());
+        assert!(parse_apply_args(&["--bogus".to_string(), "x".to_string()]).is_err());
+    }
+
+    #[test]
+    fn verify_args_round_trip() {
+        let request = VerifyRequest {
+            target: PathBuf::from("/bin/tipple"),
+            backup: PathBuf::from("/bin/tipple.backup"),
+            staging_dir: PathBuf::from("/state/updates"),
+        };
+        let args = format_verify_args(&request);
+        assert_eq!(args[0], VERIFY_FLAG);
+        let parsed = verify_args_request(&args).unwrap();
+        assert_eq!(parsed, request);
+    }
+
+    #[test]
+    fn temp_sibling_stays_in_same_directory() {
+        let temp = temp_sibling(Path::new("/opt/bin/tipple"));
+        assert_eq!(temp, PathBuf::from("/opt/bin/tipple.new"));
+    }
+}

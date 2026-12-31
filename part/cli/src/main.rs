@@ -1,6 +1,18 @@
 use std::io::Write;
 
 fn main() {
+    let raw: Vec<String> = std::env::args().collect();
+    if raw.len() > 1 {
+        match raw[1].as_str() {
+            tipple_updater::APPLY_FLAG => {
+                std::process::exit(tipple_updater::apply_main(&raw[1..]));
+            }
+            tipple_updater::VERIFY_FLAG => {
+                std::process::exit(tipple_updater::verify_main(&raw[1..]));
+            }
+            _ => {}
+        }
+    }
     let output = tipple_cli::run(std::env::args_os());
     let mut stdout = std::io::stdout().lock();
     let mut stderr = std::io::stderr().lock();

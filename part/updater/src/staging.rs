@@ -1,0 +1,131 @@
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::apply::FileSystem;
+use crate::UpdateError;
+
+pub const STAGED_BINARY: &str = "tipple.staged";
+pub const CHECKSUMS_FILE: &str = "checksums.txt";
+pub const MANIFEST_FILE: &str = "manifest.json";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StagingPaths {
+    pub dir: PathBuf,
+    pub binary: PathBuf,
+    pub checksums: PathBuf,
+    pub manifest: PathBuf,
+}
+
+pub fn staging_paths(dir: &Path) -> StagingPaths {
+    StagingPaths {
+        dir: dir.to_path_buf(),
+        binary: dir.join(STAGED_BINARY),
+        checksums: dir.join(CHECKSUMS_FILE),
+        manifest: dir.join(MANIFEST_FILE),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StagingManifest {
+    pub version: String,
+    pub tag: String,
+    pub asset_name: String,
+    pub sha256: String,
+}
+
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    let digest = hasher.finalize();
+    let mut out = String::with_capacity(64);
+    for byte in digest {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
+}
+
+pub fn verify_sha256(bytes: &[u8], expected_hex: &str) -> Result<String, UpdateError> {
+    let actual = sha256_hex(bytes);
+    let expected = expected_hex.trim().to_ascii_lowercase();
+    if actual != expected {
+        return Err(UpdateError::ChecksumMismatch {
+            expected,
+            actual,
+        });
+    }
+    Ok(actual)
+}
+
+pub fn stage(
+    fs: &dyn FileSystem,
+    dir: &Path,
+    manifest: &StagingManifest,
+    binary_bytes: &[u8],
+    checksums_text: &str,
+) -> Result<StagingPaths, UpdateError> {
+    let paths = staging_paths(dir);
+    fs.create_dir_all(&paths.dir)?;
+    fs.write(&paths.checksums, checksums_text.as_bytes())?;
+    fs.write(&paths.binary, binary_bytes)?;
+    fs.set_executable(&paths.binary)?;
+    let manifest_json = serde_json::to_string_pretty(manifest)
+        .map_err(|err| UpdateError::Parse(err.to_string()))?;
+    fs.write(&paths.manifest, manifest_json.as_bytes())?;
+    Ok(paths)
+}
+
+pub fn read_manifest(fs: &dyn FileSystem, dir: &Path) -> Result<StagingManifest, UpdateError> {
+    let paths = staging_paths(dir);
+    let bytes = fs.read(&paths.manifest)?;
+    serde_json::from_slice(&bytes).map_err(|err| UpdateError::Parse(err.to_string()))
+}
+
+pub fn cleanup_staging(fs: &dyn FileSystem, dir: &Path) {
+    let _ = fs.remove_dir_all(dir);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::apply::RealFs;
+
+    #[test]
+    fn sha256_matches_known_vector() {
+        assert_eq!(
+            sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(sha256_hex(b"").len(), 64);
+    }
+
+    #[test]
+    fn verify_detects_mismatch() {
+        let hash = sha256_hex(b"payload");
+        assert_eq!(verify_sha256(b"payload", &hash).unwrap(), hash);
+        let err = verify_sha256(b"tampered", &hash).unwrap_err();
+        assert!(matches!(err, UpdateError::ChecksumMismatch { .. }));
+    }
+
+    #[test]
+    fn staging_lays_out_files_and_manifest() {
+        let dir = std::env::temp_dir().join(format!("tipple-staging-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let fs = RealFs;
+        let manifest = StagingManifest {
+            version: "0.0.2".to_string(),
+            tag: "v0.0.2".to_string(),
+            asset_name: "tipple-linux-x86_64.tar.gz".to_string(),
+            sha256: sha256_hex(b"binary-bytes"),
+        };
+        let paths = stage(&fs, &dir, &manifest, b"binary-bytes", "checksums").unwrap();
+        assert!(paths.dir.is_dir());
+        assert_eq!(std::fs::read(&paths.binary).unwrap(), b"binary-bytes");
+        assert_eq!(std::fs::read_to_string(&paths.checksums).unwrap(), "checksums");
+        let loaded = read_manifest(&fs, &dir).unwrap();
+        assert_eq!(loaded, manifest);
+        cleanup_staging(&fs, &dir);
+        assert!(!paths.dir.exists());
+    }
+}
