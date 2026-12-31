@@ -1,7 +1,10 @@
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
+use flate2::read::GzDecoder;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use tar::Archive;
 
 use crate::apply::FileSystem;
 use crate::UpdateError;
@@ -82,6 +85,44 @@ pub fn read_manifest(fs: &dyn FileSystem, dir: &Path) -> Result<StagingManifest,
     serde_json::from_slice(&bytes).map_err(|err| UpdateError::Parse(err.to_string()))
 }
 
+pub fn is_archive(asset_name: &str) -> bool {
+    let lower = asset_name.to_ascii_lowercase();
+    lower.ends_with(".tar.gz") || lower.ends_with(".tgz")
+}
+
+pub fn extract_binary(asset_name: &str, bytes: &[u8]) -> Result<Vec<u8>, UpdateError> {
+    if !is_archive(asset_name) {
+        return Ok(bytes.to_vec());
+    }
+    let decoder = GzDecoder::new(bytes);
+    let mut archive = Archive::new(decoder);
+    let entries = archive
+        .entries()
+        .map_err(|err| UpdateError::Parse(format!("bad archive: {err}")))?;
+    for entry in entries {
+        let mut entry =
+            entry.map_err(|err| UpdateError::Parse(format!("bad archive entry: {err}")))?;
+        let path = entry
+            .path()
+            .map_err(|err| UpdateError::Parse(format!("bad archive path: {err}")))?
+            .to_path_buf();
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("");
+        if name == "tipple" {
+            let mut content = Vec::new();
+            entry
+                .read_to_end(&mut content)
+                .map_err(|err| UpdateError::Parse(format!("read archive entry: {err}")))?;
+            return Ok(content);
+        }
+    }
+    Err(UpdateError::MissingAsset(format!(
+        "archive {asset_name} does not contain a tipple binary"
+    )))
+}
+
 pub fn cleanup_staging(fs: &dyn FileSystem, dir: &Path) {
     let _ = fs.remove_dir_all(dir);
 }
@@ -106,6 +147,44 @@ mod tests {
         assert_eq!(verify_sha256(b"payload", &hash).unwrap(), hash);
         let err = verify_sha256(b"tampered", &hash).unwrap_err();
         assert!(matches!(err, UpdateError::ChecksumMismatch { .. }));
+    }
+
+
+    #[test]
+    fn extract_binary_from_tar_gz() {
+        let archive = test_archive(&[("tipple", b"binary-payload"), ("LICENSE", b"mit")]);
+        let extracted = extract_binary("tipple-linux-x86_64.tar.gz", &archive).unwrap();
+        assert_eq!(extracted, b"binary-payload");
+        let passthrough = extract_binary("tipple-linux-x86_64", b"raw").unwrap();
+        assert_eq!(passthrough, b"raw");
+    }
+
+    #[test]
+    fn extract_binary_errors_when_entry_missing() {
+        let archive = test_archive(&[("README.md", b"docs")]);
+        let err = extract_binary("tipple-linux-x86_64.tar.gz", &archive).unwrap_err();
+        assert!(matches!(err, UpdateError::MissingAsset(_)));
+        assert!(!is_archive("tipple-linux-x86_64"));
+        assert!(is_archive("tipple-linux-x86_64.TAR.GZ"));
+    }
+
+    fn test_archive(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        use flate2::write::GzEncoder;
+        use flate2::Compression;
+        let mut builder = tar::Builder::new(Vec::new());
+        for (name, content) in entries {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(content.len() as u64);
+            header.set_mode(0o755);
+            header.set_cksum();
+            builder
+                .append_data(&mut header, *name, *content)
+                .unwrap();
+        }
+        let tar_bytes = builder.into_inner().unwrap();
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        std::io::Write::write_all(&mut encoder, &tar_bytes).unwrap();
+        encoder.finish().unwrap()
     }
 
     #[test]
