@@ -53,6 +53,7 @@ pub struct GeneralConfig {
     pub default_provider: Option<String>,
     pub default_model: Option<String>,
     pub fallback_models: Vec<String>,
+    pub check_for_updates: bool,
 }
 
 impl Default for GeneralConfig {
@@ -62,6 +63,7 @@ impl Default for GeneralConfig {
             default_provider: None,
             default_model: None,
             fallback_models: Vec::new(),
+            check_for_updates: true,
         }
     }
 }

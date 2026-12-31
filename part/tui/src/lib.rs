@@ -8,6 +8,7 @@ pub mod state;
 pub mod terminal;
 pub mod theme;
 pub mod ui;
+pub mod update;
 pub mod workspace;
 
 use tipple_core::protocol::Hello;
