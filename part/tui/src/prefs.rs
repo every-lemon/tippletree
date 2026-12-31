@@ -8,6 +8,7 @@ pub struct TuiPrefs {
     pub sidebar_width: u16,
     pub mouse_enabled: bool,
     pub reduced_motion: bool,
+    pub wrap_enabled: bool,
 }
 
 impl Default for TuiPrefs {
@@ -16,6 +17,7 @@ impl Default for TuiPrefs {
             sidebar_width: DEFAULT_SIDEBAR_WIDTH,
             mouse_enabled: true,
             reduced_motion: false,
+            wrap_enabled: true,
         }
     }
 }
@@ -44,6 +46,7 @@ pub fn parse_prefs(contents: &str) -> TuiPrefs {
             }
             "mouse" => prefs.mouse_enabled = parse_bool(value, true),
             "animations" => prefs.reduced_motion = !parse_bool(value, true),
+            "wrap" => prefs.wrap_enabled = parse_bool(value, true),
             _ => {}
         }
     }
@@ -60,8 +63,8 @@ fn parse_bool(value: &str, default: bool) -> bool {
 
 pub fn render_prefs(prefs: &TuiPrefs) -> String {
     format!(
-        "sidebar_width = {}\nmouse = {}\nanimations = {}\n",
-        prefs.sidebar_width, prefs.mouse_enabled, !prefs.reduced_motion
+        "sidebar_width = {}\nmouse = {}\nanimations = {}\nwrap = {}\n",
+        prefs.sidebar_width, prefs.mouse_enabled, !prefs.reduced_motion, prefs.wrap_enabled
     )
 }
 
@@ -97,6 +100,7 @@ mod tests {
         assert_eq!(prefs.sidebar_width, DEFAULT_SIDEBAR_WIDTH);
         assert!(prefs.mouse_enabled);
         assert!(!prefs.reduced_motion);
+        assert!(prefs.wrap_enabled);
     }
 
     #[test]
@@ -105,6 +109,7 @@ mod tests {
             sidebar_width: 44,
             mouse_enabled: false,
             reduced_motion: true,
+            wrap_enabled: false,
         };
         let rendered = render_prefs(&prefs);
         let parsed = parse_prefs(&rendered);

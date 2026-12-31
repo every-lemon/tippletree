@@ -241,7 +241,7 @@ fn message_lines(
                 } else {
                     width.saturating_sub(prefix_width)
                 };
-                let rendered = markdown_lines(text, render_width.max(8), &theme);
+                let rendered = markdown_lines_opt(text, render_width.max(8), &theme, state.wrap);
                 for rendered_line in rendered {
                     if !used_prefix && streaming_prefix {
                         let mut spans = shimmer_spans(prefix, phase, &theme);
@@ -292,7 +292,7 @@ fn message_lines(
                 };
                 lines.push(header);
                 if expanded {
-                    let body = wrap_text(text, width.saturating_sub(4).max(8));
+                    let body = wrap_maybe(text, width.saturating_sub(4).max(8), state.wrap);
                     for text_line in body {
                         lines.push(Line::from(vec![
                             Span::raw(indent.clone()),
@@ -354,7 +354,7 @@ fn message_lines(
                 ));
                 if expanded {
                     for raw in subagent.text.split('\n') {
-                        for wrapped in wrap_text(raw, width.saturating_sub(4).max(8)) {
+                        for wrapped in wrap_maybe(raw, width.saturating_sub(4).max(8), state.wrap) {
                             lines.push(Line::from(vec![
                                 Span::raw(indent.clone()),
                                 Span::styled("  ┆ ", Style::default().fg(theme.muted)),
@@ -431,6 +431,18 @@ fn status_icon(status: ToolStatus, state: &TuiState) -> (&'static str, Style) {
     }
 }
 
+fn tool_elapsed_label(call: &ToolCall, state: &TuiState) -> String {
+    if call.status != ToolStatus::Running {
+        return String::new();
+    }
+    let elapsed = state.elapsed_ms.saturating_sub(call.started_ms);
+    if elapsed < 1000 {
+        format!(" {}ms", elapsed)
+    } else {
+        format!(" {:.1}s", elapsed as f64 / 1000.0)
+    }
+}
+
 fn status_word(status: ToolStatus) -> &'static str {
     match status {
         ToolStatus::Pending => "pending",
@@ -470,6 +482,10 @@ fn tool_lines(
             format!(" · {}", status_word(call.status)),
             Style::default().fg(theme.muted),
         ),
+        Span::styled(
+            tool_elapsed_label(call, state),
+            Style::default().fg(theme.muted),
+        ),
         Span::styled(hint, Style::default().fg(theme.muted)),
     ];
     let mut header_spans = Vec::new();
@@ -484,7 +500,7 @@ fn tool_lines(
 
     if expanded && !call.output.is_empty() {
         for raw in call.output.lines() {
-            for wrapped in wrap_text(raw, width.saturating_sub(4).max(8)) {
+            for wrapped in wrap_maybe(raw, width.saturating_sub(4).max(8), state.wrap) {
                 out.push(Line::from(vec![
                     Span::raw(indent.to_string()),
                     Span::styled("  │ ", Style::default().fg(theme.muted)),
@@ -661,6 +677,23 @@ fn highlight_code(line: &str, theme: &Theme) -> Vec<Span<'static>> {
 }
 
 pub fn markdown_lines(text: &str, width: usize, theme: &Theme) -> Vec<Line<'static>> {
+    markdown_lines_opt(text, width, theme, true)
+}
+
+pub fn wrap_maybe(text: &str, width: usize, wrap: bool) -> Vec<String> {
+    if wrap {
+        wrap_text(text, width)
+    } else {
+        text.split('\n').map(str::to_string).collect()
+    }
+}
+
+fn markdown_lines_opt(
+    text: &str,
+    width: usize,
+    theme: &Theme,
+    wrap: bool,
+) -> Vec<Line<'static>> {
     let width = width.max(8);
     let mut out: Vec<Line<'static>> = Vec::new();
     let mut in_code = false;
@@ -725,7 +758,7 @@ pub fn markdown_lines(text: &str, width: usize, theme: &Theme) -> Vec<Line<'stat
             continue;
         }
         if let Some(rest) = body.strip_prefix("- ").or_else(|| body.strip_prefix("* ")) {
-            for (index, wrapped) in wrap_text(rest, width.saturating_sub(2).max(8))
+            for (index, wrapped) in wrap_maybe(rest, width.saturating_sub(2).max(8), wrap)
                 .into_iter()
                 .enumerate()
             {
@@ -737,7 +770,7 @@ pub fn markdown_lines(text: &str, width: usize, theme: &Theme) -> Vec<Line<'stat
             continue;
         }
         if let Some(rest) = body.strip_prefix("> ") {
-            for wrapped in wrap_text(rest, width.saturating_sub(2).max(8)) {
+            for wrapped in wrap_maybe(rest, width.saturating_sub(2).max(8), wrap) {
                 out.push(Line::from(vec![
                     Span::styled("│ ", Style::default().fg(theme.muted)),
                     Span::styled(
@@ -750,7 +783,7 @@ pub fn markdown_lines(text: &str, width: usize, theme: &Theme) -> Vec<Line<'stat
             }
             continue;
         }
-        for wrapped in wrap_text(body, width) {
+        for wrapped in wrap_maybe(body, width, wrap) {
             out.push(Line::from(inline_spans(&wrapped, theme)));
         }
     }
@@ -916,13 +949,17 @@ fn draw_transcript(frame: &mut Frame, state: &mut TuiState, area: Rect) {
 
 fn draw_composer(frame: &mut Frame, state: &TuiState, area: Rect) {
     let theme = state.theme;
+    let title = match &state.pasted_note {
+        Some(note) => format!(" Prompt · {note} "),
+        None => " Prompt ".to_string(),
+    };
     let block = Block::bordered()
         .border_style(Style::default().fg(if state.focus == Focus::Composer {
             theme.accent
         } else {
             theme.muted
         }))
-        .title(Span::styled(" Prompt ", Style::default().fg(theme.foreground)));
+        .title(Span::styled(title, Style::default().fg(theme.foreground)));
     let inner = block.inner(area);
     frame.render_widget(block, area);
     if inner.height == 0 || inner.width == 0 {
@@ -1480,6 +1517,10 @@ fn draw_settings_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
             "Reduced motion",
             if state.reduced_motion { "on" } else { "off" }.to_string(),
         ),
+        (
+            "Word wrap",
+            if state.wrap { "on" } else { "off" }.to_string(),
+        ),
         ("Close", "Esc".to_string()),
     ];
     let mut lines: Vec<Line<'static>> = Vec::new();
@@ -1621,6 +1662,60 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
             )));
         }
         frame.render_widget(Paragraph::new(lines).block(block), palette_area);
+    }
+
+    if state.mention.is_some()
+        && !state.palette_active()
+        && state.model_picker.is_none()
+        && !state.help_open
+        && state.approval.is_none()
+    {
+        let matches = state.mention_matches();
+        let height = (matches.len().max(1) as u16) + 2;
+        let width = rects.composer.width.min(64);
+        let y = rects.composer.y.saturating_sub(height);
+        let popup_area = Rect::new(
+            rects.composer.x,
+            y.max(area.y),
+            width,
+            height.min(area.height.saturating_sub(area.y)),
+        );
+        frame.render_widget(Clear, popup_area);
+        let block = Block::bordered()
+            .border_style(Style::default().fg(fade_color(theme.accent, progress)))
+            .title(Span::styled(
+                " Files ",
+                overlay_title_style(progress, theme.accent),
+            ));
+        let mut lines: Vec<Line<'static>> = Vec::new();
+        if matches.is_empty() {
+            let hint = if state.workspace_files.is_empty() {
+                " no workspace files indexed"
+            } else {
+                " no matching files"
+            };
+            lines.push(Line::from(Span::styled(
+                hint,
+                Style::default().fg(theme.muted),
+            )));
+        }
+        let selected = state.mention_index();
+        for (index, path) in matches.iter().enumerate() {
+            let is_selected = index == selected;
+            let style = if is_selected {
+                Style::default()
+                    .fg(theme.selected_fg)
+                    .bg(theme.accent)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(theme.foreground)
+            };
+            let marker = if is_selected { "▸ " } else { "  " };
+            let max = width.saturating_sub(6) as usize;
+            let label: String = path.chars().take(max).collect();
+            lines.push(Line::from(Span::styled(format!("{marker}{label}"), style)));
+        }
+        frame.render_widget(Paragraph::new(lines).block(block), popup_area);
     }
 
     if let Some(picker) = &state.model_picker {
@@ -2176,5 +2271,58 @@ mod tests {
         let text = render(&mut state, 100, 30);
         assert!(text.contains("Copy selection"));
         assert!(text.contains("copy this line"));
+    }
+
+    #[test]
+    fn mention_popup_lists_workspace_files() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(crate::state::AppEvent::WorkspaceFiles(vec![
+            "src/lib.rs".to_string(),
+            "src/ui.rs".to_string(),
+        ])));
+        state.apply(pressed(crossterm::event::KeyCode::Char('@')));
+        state.apply(pressed(crossterm::event::KeyCode::Char('u')));
+        let text = render(&mut state, 100, 30);
+        assert!(text.contains("Files"));
+        assert!(text.contains("src/ui.rs"));
+    }
+
+    #[test]
+    fn running_tool_card_shows_elapsed_time() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(crate::state::AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(crate::state::AppEvent::ToolCallStarted {
+            name: "bash".to_string(),
+            summary: "cargo test".to_string(),
+        }));
+        for _ in 0..30 {
+            state.apply(Event::Tick(100));
+        }
+        let text = render(&mut state, 100, 30);
+        assert!(text.contains("3.0s"));
+    }
+
+    #[test]
+    fn word_wrap_toggle_stops_wrapping_transcript() {
+        let long = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron";
+        let mut state = TuiState::new();
+        state.apply(Event::App(crate::state::AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(crate::state::AppEvent::Delta(long.to_string())));
+        state.wrap = true;
+        let wrapped = render(&mut state, 40, 24);
+        assert!(wrapped.contains("lambda"));
+        state.wrap = false;
+        let unwrapped = render(&mut state, 40, 24);
+        assert!(!unwrapped.contains("lambda"));
+        assert!(unwrapped.contains("alpha"));
+    }
+
+    #[test]
+    fn settings_overlay_lists_word_wrap_row() {
+        let mut state = TuiState::new();
+        state.settings_open = true;
+        let text = render(&mut state, 100, 30);
+        assert!(text.contains("Word wrap"));
+        assert!(text.contains("on"));
     }
 }

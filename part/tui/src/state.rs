@@ -3,6 +3,7 @@ use crossterm::event::{
 };
 use ratatui::layout::Rect;
 
+use crate::mentions::{active_mention_token, fuzzy_filter, replace_mention_token};
 use crate::theme::{theme_by_name, theme_index, theme_name_at, Theme, THEMES};
 
 pub const SPINNER_FRAMES: [&str; 10] = [
@@ -59,6 +60,7 @@ pub struct ToolCall {
     pub status: ToolStatus,
     pub output: String,
     pub expanded: bool,
+    pub started_ms: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -306,6 +308,18 @@ pub struct Onboarding {
     pub model_index: usize,
 }
 
+pub const MAX_MENTION_MATCHES: usize = 8;
+
+pub fn is_builtin_command(name: &str) -> bool {
+    COMMANDS.iter().any(|(builtin, _)| *builtin == name)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MentionState {
+    pub query: String,
+    pub selected: usize,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApprovalDecision {
     AllowOnce,
@@ -336,6 +350,8 @@ pub enum AppEvent {
     FilesUpdated(Vec<FileEntry>),
     DiffUpdated(Vec<DiffLine>),
     OnboardingRequired { providers: Vec<String> },
+    WorkspaceFiles(Vec<String>),
+    TemplatesLoaded(Vec<(String, String)>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -352,6 +368,7 @@ pub enum Event {
 pub enum Effect {
     Quit,
     Submit(String),
+    SubmitTemplate(String),
     Interrupt,
     Approve { request_id: u64, decision: ApprovalDecision },
     SwitchModel { provider: String, model: String },
@@ -416,6 +433,11 @@ pub struct TuiState {
     pub hits: Vec<Hit>,
     pub drag: Option<DragState>,
     pub overlay_since: Option<u64>,
+    pub workspace_files: Vec<String>,
+    pub mention: Option<MentionState>,
+    pub templates: Vec<(String, String)>,
+    pub pasted_note: Option<String>,
+    pub wrap: bool,
 }
 
 impl Default for TuiState {
@@ -479,6 +501,11 @@ impl TuiState {
             hits: Vec::new(),
             drag: None,
             overlay_since: None,
+            workspace_files: Vec::new(),
+            mention: None,
+            templates: Vec::new(),
+            pasted_note: None,
+            wrap: true,
         }
     }
 
@@ -569,17 +596,72 @@ impl TuiState {
         self.input.starts_with('/') && !self.input.contains('\n')
     }
 
-    pub fn palette_matches(&self) -> Vec<(&'static str, &'static str)> {
+    pub fn palette_matches(&self) -> Vec<(String, String)> {
         let query = self.input.trim_start_matches('/').to_ascii_lowercase();
         let query = query.split_whitespace().next().unwrap_or("");
-        COMMANDS
+        let mut matches: Vec<(String, String)> = COMMANDS
             .iter()
-            .copied()
+            .map(|(name, description)| ((*name).to_string(), (*description).to_string()))
+            .chain(self.templates.iter().cloned())
             .filter(|(name, _)| {
                 let bare = name.trim_start_matches('/');
                 bare.starts_with(&query)
             })
-            .collect()
+            .collect();
+        matches.dedup_by(|left, right| left.0 == right.0);
+        matches
+    }
+
+    pub fn mention_matches(&self) -> Vec<String> {
+        let Some(mention) = &self.mention else {
+            return Vec::new();
+        };
+        fuzzy_filter(&mention.query, &self.workspace_files, MAX_MENTION_MATCHES)
+    }
+
+    pub fn mention_index(&self) -> usize {
+        let len = self.mention_matches().len();
+        if len == 0 {
+            0
+        } else {
+            self.mention
+                .as_ref()
+                .map(|mention| mention.selected.min(len - 1))
+                .unwrap_or(0)
+        }
+    }
+
+    fn refresh_mention(&mut self) {
+        let active = if self.focus == Focus::Composer && self.model_picker.is_none() {
+            active_mention_token(&self.input)
+        } else {
+            None
+        };
+        match active {
+            Some((_, query)) => {
+                if self.mention.as_ref().map(|state| state.query.as_str())
+                    != Some(query.as_str())
+                {
+                    self.mention = Some(MentionState { query, selected: 0 });
+                }
+            }
+            None => self.mention = None,
+        }
+    }
+
+    fn accept_mention(&mut self) {
+        let index = self.mention_index();
+        let Some(path) = self.mention_matches().get(index).cloned() else {
+            self.mention = None;
+            return;
+        };
+        let Some((start, _)) = active_mention_token(&self.input) else {
+            self.mention = None;
+            return;
+        };
+        self.input = replace_mention_token(&self.input, start, &path);
+        self.cursor = self.input.chars().count();
+        self.mention = None;
     }
 
     pub fn palette_index(&self) -> usize {
@@ -830,7 +912,21 @@ impl TuiState {
             Event::Mouse(mouse) => self.handle_mouse(mouse),
             Event::Paste(text) => {
                 if self.focus == Focus::Composer && self.model_picker.is_none() {
-                    self.insert_str(&text.replace(['\r', '\n'], " "));
+                    let normalized = text.replace("\r\n", "\n").replace('\r', "\n");
+                    if normalized.is_empty() {
+                        return Vec::new();
+                    }
+                    self.insert_str(&normalized);
+                    let lines = normalized.split('\n').count();
+                    let chars = normalized.chars().count();
+                    self.pasted_note = if lines > 1 {
+                        Some(format!("pasted {lines} lines · {chars} chars"))
+                    } else if chars > 80 {
+                        Some(format!("pasted {chars} chars"))
+                    } else {
+                        None
+                    };
+                    self.refresh_mention();
                 }
                 Vec::new()
             }
@@ -872,6 +968,7 @@ impl TuiState {
                 self.scroll_from_bottom = 0;
             }
             AppEvent::ToolCallStarted { name, summary } => {
+                let started_ms = self.elapsed_ms;
                 let message = self.current_message();
                 message.parts.push(Part::Tool(ToolCall {
                     name,
@@ -879,6 +976,7 @@ impl TuiState {
                     status: ToolStatus::Running,
                     output: String::new(),
                     expanded: false,
+                    started_ms,
                 }));
                 self.status = Status::Streaming;
                 self.scroll_from_bottom = 0;
@@ -1010,6 +1108,13 @@ impl TuiState {
             AppEvent::OnboardingRequired { providers } => {
                 self.start_onboarding(providers);
             }
+            AppEvent::WorkspaceFiles(files) => {
+                self.workspace_files = files;
+                self.refresh_mention();
+            }
+            AppEvent::TemplatesLoaded(templates) => {
+                self.templates = templates;
+            }
             AppEvent::TurnError(message) => {
                 self.messages.push(Message::new(Role::System, format!("error: {message}")));
                 self.status = Status::Idle;
@@ -1098,6 +1203,9 @@ impl TuiState {
         if self.help_open {
             self.help_open = false;
             return Vec::new();
+        }
+        if self.mention.is_some() {
+            return self.handle_mention_key(key);
         }
         if self.palette_active() {
             return self.handle_palette_key(key);
@@ -1285,7 +1393,7 @@ impl TuiState {
                 self.settings_selected = self.settings_selected.saturating_sub(1);
             }
             KeyCode::Down => {
-                self.settings_selected = (self.settings_selected + 1).min(3);
+                self.settings_selected = (self.settings_selected + 1).min(4);
             }
             KeyCode::Left | KeyCode::Right => {
                 if self.settings_selected == 0 {
@@ -1297,6 +1405,9 @@ impl TuiState {
                 } else if self.settings_selected == 2 {
                     self.reduced_motion = !self.reduced_motion;
                     self.prefs_dirty = true;
+                } else if self.settings_selected == 3 {
+                    self.wrap = !self.wrap;
+                    self.prefs_dirty = true;
                 }
             }
             KeyCode::Enter | KeyCode::Char(' ') => match self.settings_selected {
@@ -1307,6 +1418,10 @@ impl TuiState {
                 }
                 2 => {
                     self.reduced_motion = !self.reduced_motion;
+                    self.prefs_dirty = true;
+                }
+                3 => {
+                    self.wrap = !self.wrap;
                     self.prefs_dirty = true;
                 }
                 _ => self.settings_open = false,
@@ -1511,6 +1626,59 @@ impl TuiState {
         Vec::new()
     }
 
+    fn handle_mention_key(&mut self, key: KeyEvent) -> Vec<Effect> {
+        let matches = self.mention_matches();
+        match key.code {
+            KeyCode::Esc => {
+                self.mention = None;
+                return Vec::new();
+            }
+            KeyCode::Up => {
+                let index = self.mention_index();
+                if let Some(mention) = self.mention.as_mut() {
+                    mention.selected = index.saturating_sub(1);
+                }
+                return Vec::new();
+            }
+            KeyCode::Down => {
+                let index = self.mention_index();
+                if index + 1 < matches.len() {
+                    if let Some(mention) = self.mention.as_mut() {
+                        mention.selected = index + 1;
+                    }
+                }
+                return Vec::new();
+            }
+            KeyCode::Tab | KeyCode::Enter => {
+                if !matches.is_empty() {
+                    self.accept_mention();
+                    return Vec::new();
+                }
+                self.mention = None;
+                if key.code == KeyCode::Tab {
+                    return Vec::new();
+                }
+            }
+            KeyCode::Backspace => {
+                self.backspace();
+                self.refresh_mention();
+                return Vec::new();
+            }
+            KeyCode::Char(ch)
+                if !key.modifiers.contains(KeyModifiers::CONTROL)
+                    && !key.modifiers.contains(KeyModifiers::ALT) =>
+            {
+                self.insert_char(ch);
+                self.refresh_mention();
+                return Vec::new();
+            }
+            _ => {}
+        }
+        let effects = self.handle_composer_key(key);
+        self.refresh_mention();
+        effects
+    }
+
     fn handle_palette_key(&mut self, key: KeyEvent) -> Vec<Effect> {
         let matches = self.palette_matches();
         match key.code {
@@ -1536,7 +1704,25 @@ impl TuiState {
             }
             KeyCode::Enter => {
                 if let Some((name, _)) = matches.get(self.palette_index()) {
-                    return self.execute_command(name);
+                    if is_builtin_command(name) {
+                        return self.execute_command(name);
+                    }
+                    let input = self.input.trim().to_string();
+                    self.input.clear();
+                    self.cursor = 0;
+                    self.palette_selected = 0;
+                    return vec![Effect::SubmitTemplate(input)];
+                }
+                let input = self.input.trim().to_string();
+                if input
+                    .split_once(char::is_whitespace)
+                    .map(|(_, args)| !args.trim().is_empty())
+                    .unwrap_or(false)
+                {
+                    self.input.clear();
+                    self.cursor = 0;
+                    self.palette_selected = 0;
+                    return vec![Effect::SubmitTemplate(input)];
                 }
             }
             KeyCode::Backspace => self.backspace(),
@@ -1679,6 +1865,8 @@ impl TuiState {
                         self.history_pos = None;
                         self.input.clear();
                         self.cursor = 0;
+                        self.mention = None;
+                        self.pasted_note = None;
                         self.had_user_message = true;
                         self.messages.push(Message {
                             role: Role::User,
@@ -1720,6 +1908,7 @@ impl TuiState {
             KeyCode::Char(ch) if !ctrl && !alt => self.insert_char(ch),
             _ => {}
         }
+        self.refresh_mention();
         Vec::new()
     }
 
@@ -2520,10 +2709,160 @@ mod tests {
     }
 
     #[test]
-    fn paste_strips_newlines_into_composer() {
+    fn paste_keeps_newlines_and_shows_a_collapsed_note() {
         let mut state = TuiState::new();
         state.apply(Event::Paste("line1\nline2".to_string()));
-        assert_eq!(state.input, "line1 line2");
+        assert_eq!(state.input, "line1\nline2");
+        assert_eq!(state.cursor, 11);
+        assert_eq!(
+            state.pasted_note.as_deref(),
+            Some("pasted 2 lines · 11 chars")
+        );
+        assert!(!state.is_streaming());
+        assert!(state.messages.is_empty());
+    }
+
+    #[test]
+    fn paste_single_line_has_no_note_and_submit_clears_it() {
+        let mut state = TuiState::new();
+        state.apply(Event::Paste("hello".to_string()));
+        assert_eq!(state.input, "hello");
+        assert!(state.pasted_note.is_none());
+        state.apply(Event::Paste("a\nb".to_string()));
+        assert!(state.pasted_note.is_some());
+        state.apply(key(KeyCode::Enter));
+        assert!(state.pasted_note.is_none());
+        assert_eq!(state.input, "");
+    }
+
+    #[test]
+    fn mention_picker_filters_inserts_and_closes() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::WorkspaceFiles(vec![
+            "src/lib.rs".to_string(),
+            "src/main.rs".to_string(),
+            "docs/ui.md".to_string(),
+        ])));
+        typed(&mut state, "check @sr");
+        let mention = state.mention.clone().expect("mention active");
+        assert_eq!(mention.query, "sr");
+        let matches = state.mention_matches();
+        assert_eq!(matches.len(), 2);
+        assert!(matches.iter().all(|path| path.starts_with("src/")));
+        state.apply(key(KeyCode::Down));
+        let expected = state.mention_matches()[1].clone();
+        state.apply(key(KeyCode::Tab));
+        assert_eq!(state.input, format!("check @{expected} "));
+        assert!(state.mention.is_none());
+        assert_eq!(state.cursor, state.input.chars().count());
+    }
+
+    #[test]
+    fn mention_enter_accepts_and_esc_closes_without_changing_input() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::WorkspaceFiles(vec![
+            "part/tui/src/ui.rs".to_string(),
+        ])));
+        typed(&mut state, "@ui");
+        state.apply(key(KeyCode::Enter));
+        assert_eq!(state.input, "@part/tui/src/ui.rs ");
+        assert!(state.messages.is_empty());
+        assert_eq!(state.mention_matches().len(), 0);
+        typed(&mut state, "@");
+        assert!(state.mention.is_some());
+        state.apply(key(KeyCode::Esc));
+        assert!(state.mention.is_none());
+        assert_eq!(state.input, "@part/tui/src/ui.rs @");
+    }
+
+    #[test]
+    fn mention_picker_ignores_plain_text_and_handles_backspace() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::WorkspaceFiles(vec![
+            "src/lib.rs".to_string(),
+        ])));
+        typed(&mut state, "plain");
+        assert!(state.mention.is_none());
+        typed(&mut state, " @");
+        assert!(state.mention.is_some());
+        state.apply(key(KeyCode::Backspace));
+        assert!(state.mention.is_none());
+        assert_eq!(state.input, "plain ");
+    }
+
+    #[test]
+    fn template_commands_join_the_palette_and_submit_for_expansion() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::TemplatesLoaded(vec![(
+            "/review".to_string(),
+            "Review a diff".to_string(),
+        )])));
+        typed(&mut state, "/rev");
+        let matches = state.palette_matches();
+        assert_eq!(matches.len(), 1);
+        assert_eq!(matches[0].0, "/review");
+        assert_eq!(matches[0].1, "Review a diff");
+        state.apply(key(KeyCode::Tab));
+        assert_eq!(state.input, "/review");
+        typed(&mut state, " src/lib.rs");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(
+            effects,
+            vec![Effect::SubmitTemplate("/review src/lib.rs".to_string())]
+        );
+        assert_eq!(state.input, "");
+    }
+
+    #[test]
+    fn unknown_slash_command_with_arguments_still_submits_for_resolution() {
+        let mut state = TuiState::new();
+        typed(&mut state, "/custom arg");
+        assert!(state.palette_matches().is_empty());
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(
+            effects,
+            vec![Effect::SubmitTemplate("/custom arg".to_string())]
+        );
+    }
+
+    #[test]
+    fn settings_toggle_word_wrap() {
+        let mut state = TuiState::new();
+        assert!(state.wrap);
+        state.settings_open = true;
+        state.settings_selected = 0;
+        for _ in 0..3 {
+            state.apply(key(KeyCode::Down));
+        }
+        assert_eq!(state.settings_selected, 3);
+        state.apply(key(KeyCode::Enter));
+        assert!(!state.wrap);
+        assert!(state.prefs_dirty);
+        state.apply(key(KeyCode::Enter));
+        assert!(state.wrap);
+        for _ in 0..3 {
+            state.apply(key(KeyCode::Down));
+        }
+        assert_eq!(state.settings_selected, 4);
+    }
+
+    #[test]
+    fn tool_call_records_its_start_time_for_elapsed_rendering() {
+        let mut state = TuiState::new();
+        state.apply(Event::Tick(1500));
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(AppEvent::ToolCallStarted {
+            name: "bash".to_string(),
+            summary: "ls".to_string(),
+        }));
+        let started = match &state.messages[0].parts[0] {
+            Part::Tool(call) => call.started_ms,
+            _ => panic!("expected a tool part"),
+        };
+        assert_eq!(started, 1500);
+        state.apply(Event::Tick(2500));
+        assert_eq!(state.elapsed_ms.saturating_sub(started), 2500);
+        state.apply(Event::App(AppEvent::ToolCallCompleted { ok: true }));
     }
 
     #[test]
