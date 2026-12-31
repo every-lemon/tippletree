@@ -173,6 +173,7 @@ pub fn agent_event_to_app_events(event: AgentEvent) -> Vec<AppEvent> {
             cost_micros: cost_usd.map(|cost| (cost * 1_000_000.0) as u64).unwrap_or(0),
         }],
         AgentEvent::Done { .. } => Vec::new(),
+        AgentEvent::Compacted { .. } => Vec::new(),
         AgentEvent::Error { message } => vec![AppEvent::TurnError(message)],
     }
 }

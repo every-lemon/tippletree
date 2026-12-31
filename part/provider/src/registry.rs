@@ -225,6 +225,7 @@ mod tests {
             providers: BTreeMap::new(),
             tools: ToolsConfig::default(),
             mcp: Default::default(),
+            compaction: Default::default(),
         };
         for (name, entry) in providers {
             config.providers.insert(name.to_string(), entry);

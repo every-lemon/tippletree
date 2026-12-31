@@ -55,6 +55,9 @@ pub enum AgentEvent {
         usage: TokenUsage,
         cost_usd: Option<f64>,
     },
+    Compacted {
+        saved_tokens: u32,
+    },
     Error {
         message: String,
     },
