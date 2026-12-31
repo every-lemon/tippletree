@@ -1491,7 +1491,11 @@ dependencies = [
 name = "tipple-session"
 version = "0.0.1"
 dependencies = [
+ "serde",
+ "serde_json",
+ "tipple-config",
  "tipple-core",
+ "tipple-provider",
 ]
 
 [[package]]

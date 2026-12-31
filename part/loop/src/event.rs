@@ -14,6 +14,7 @@ pub struct PermissionRequest {
 pub enum AgentEvent {
     TurnStarted {
         turn: usize,
+        session_id: Option<String>,
     },
     TextDelta {
         text: String,

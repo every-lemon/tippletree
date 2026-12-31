@@ -7,3 +7,7 @@ rust-version.workspace = true
 
 [dependencies]
 tipple-core.workspace = true
+tipple-config.workspace = true
+tipple-provider.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

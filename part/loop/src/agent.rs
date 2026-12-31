@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 use tipple_provider::{
     ChatRequest, Content, Message, Provider, Role, StopReason, StreamEvent, TokenUsage, ToolDef,
 };
+use tipple_session::Session;
 use tipple_tools::{Execution, ToolContext, ToolDisplay, ToolKind, ToolRegistry};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -25,6 +26,7 @@ pub struct LoopOutcome {
     pub turns: usize,
     pub stop_reason: StopReason,
     pub permission_required: Option<PermissionRequest>,
+    pub session_id: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -52,6 +54,7 @@ pub struct AgentLoop {
     tools: Arc<ToolRegistry>,
     config: LoopConfig,
     cwd: PathBuf,
+    session: Option<Arc<Session>>,
 }
 
 impl AgentLoop {
@@ -66,6 +69,40 @@ impl AgentLoop {
             tools,
             config,
             cwd: cwd.into(),
+            session: None,
+        }
+    }
+
+    pub fn with_session(mut self, session: Arc<Session>) -> Self {
+        self.session = Some(session);
+        self
+    }
+
+    pub fn session(&self) -> Option<&Arc<Session>> {
+        self.session.as_ref()
+    }
+
+    pub fn session_id(&self) -> Option<&str> {
+        self.session.as_ref().map(|session| session.id())
+    }
+
+    fn persist_message(&self, sink: &EventSink, message: &Message) {
+        if let Some(session) = &self.session {
+            if let Err(err) = session.append_message(message) {
+                let _ = sink.send(AgentEvent::Error {
+                    message: format!("session write failed: {err}"),
+                });
+            }
+        }
+    }
+
+    fn persist_usage(&self, sink: &EventSink, usage: &TokenUsage, cost_usd: Option<f64>) {
+        if let Some(session) = &self.session {
+            if let Err(err) = session.append_usage(usage, cost_usd) {
+                let _ = sink.send(AgentEvent::Error {
+                    message: format!("session write failed: {err}"),
+                });
+            }
         }
     }
 
@@ -118,6 +155,34 @@ impl AgentLoop {
         let mut stop_reason = StopReason::EndTurn;
         let mut permission_required: Option<PermissionRequest> = None;
 
+        if let Some(session) = &self.session {
+            match session.state() {
+                Ok(state) => {
+                    total_usage = state.usage.clone();
+                    if let Some(previous_cost) = state.cost_usd {
+                        total_cost = previous_cost;
+                        has_cost = true;
+                    }
+                    let persisted = state.messages.len();
+                    if messages.len() > persisted {
+                        for message in messages.iter().skip(persisted) {
+                            self.persist_message(sink, message);
+                        }
+                    }
+                }
+                Err(tipple_session::SessionError::NotFound(_)) => {
+                    for message in &messages {
+                        self.persist_message(sink, message);
+                    }
+                }
+                Err(err) => {
+                    let _ = sink.send(AgentEvent::Error {
+                        message: format!("session read failed: {err}"),
+                    });
+                }
+            }
+        }
+
         'turns: loop {
             if cancel.is_cancelled() {
                 stop_reason = StopReason::Cancelled;
@@ -131,7 +196,10 @@ impl AgentLoop {
                 break;
             }
             turns += 1;
-            let _ = sink.send(AgentEvent::TurnStarted { turn: turns });
+            let _ = sink.send(AgentEvent::TurnStarted {
+                turn: turns,
+                session_id: self.session_id().map(str::to_string),
+            });
 
             let request = ChatRequest {
                 model: self.config.model.clone(),
@@ -252,12 +320,14 @@ impl AgentLoop {
                 total_cost += turn_cost;
                 has_cost = true;
             }
+            let cost_so_far = if has_cost { Some(total_cost) } else { None };
             let _ = sink.send(AgentEvent::Usage {
                 turn: turns,
                 turn_usage: turn_usage.clone(),
                 total_usage: total_usage.clone(),
-                cost_usd: if has_cost { Some(total_cost) } else { None },
+                cost_usd: cost_so_far,
             });
+            self.persist_usage(sink, &total_usage, cost_so_far);
 
             let mut assistant_content = Vec::new();
             if !assistant_thinking.is_empty() {
@@ -279,7 +349,9 @@ impl AgentLoop {
                 });
             }
             if !assistant_content.is_empty() {
-                messages.push(Message::new(Role::Assistant, assistant_content));
+                let assistant_message = Message::new(Role::Assistant, assistant_content);
+                messages.push(assistant_message.clone());
+                self.persist_message(sink, &assistant_message);
             }
 
             if pending_calls.is_empty() {
@@ -329,14 +401,16 @@ impl AgentLoop {
                             id: call.id.clone(),
                             name: call.name.clone(),
                         });
-                        messages.push(Message::new(
+                        let tool_message = Message::new(
                             Role::Tool,
                             vec![Content::tool_result(
                                 call.id,
                                 output.content,
                                 output.is_error,
                             )],
-                        ));
+                        );
+                        messages.push(tool_message.clone());
+                        self.persist_message(sink, &tool_message);
                     }
                     Execution::PermissionRequired { tool, input } => {
                         let _ = sink.send(AgentEvent::PermissionRequired {
@@ -368,10 +442,12 @@ impl AgentLoop {
                             id: call.id.clone(),
                             name: call.name.clone(),
                         });
-                        messages.push(Message::new(
+                        let tool_message = Message::new(
                             Role::Tool,
                             vec![Content::tool_result(call.id, message, true)],
-                        ));
+                        );
+                        messages.push(tool_message.clone());
+                        self.persist_message(sink, &tool_message);
                     }
                 }
             }
@@ -394,6 +470,7 @@ impl AgentLoop {
             turns,
             stop_reason,
             permission_required,
+            session_id: self.session_id().map(str::to_string),
         }
     }
 }
@@ -577,7 +654,7 @@ mod tests {
         assert_eq!(outcome.usage.input_tokens, 1_000_000);
         assert_eq!(outcome.usage.output_tokens, 1_000_000);
         assert_eq!(outcome.cost_usd, Some(18.0));
-        assert!(events.iter().any(|event| matches!(event, AgentEvent::TurnStarted { turn: 1 })));
+        assert!(events.iter().any(|event| matches!(event, AgentEvent::TurnStarted { turn: 1, .. })));
         assert!(events.iter().any(|event| matches!(event, AgentEvent::TextDelta { text } if text == "hello")));
         assert!(events.iter().any(|event| matches!(event, AgentEvent::Done { .. })));
         let requests = provider.requests();
@@ -775,6 +852,64 @@ mod tests {
 
         assert_eq!(outcome.stop_reason, StopReason::Unknown);
         assert!(events.iter().any(|event| matches!(event, AgentEvent::Error { message } if message == "boom")));
+    }
+
+    #[tokio::test]
+    async fn persists_turns_to_session_and_resumes() {
+        let dir = std::env::temp_dir().join(format!("tipple-loop-session-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = tipple_session::SessionStore::new(&dir);
+        let session = Arc::new(store.create(".", "model").unwrap());
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![
+                tool_events("call_1", "echo", json!({"text": "x"})),
+                text_events("done"),
+            ],
+        ));
+        let agent = AgentLoop::new(
+            provider,
+            Arc::new(registry_with(&["echo"])),
+            LoopConfig::new("model"),
+            ".",
+        )
+        .with_session(session.clone());
+        assert_eq!(agent.session_id(), Some(session.id()));
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("start")], cancel);
+        let outcome = handle.await.unwrap();
+        let events = drain(&mut rx);
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::TurnStarted { session_id: Some(session_id), .. } if session_id == session.id()
+        )));
+        assert_eq!(outcome.session_id.as_deref(), Some(session.id()));
+        assert_eq!(outcome.messages.len(), 4);
+        let state = store.resume(session.id()).unwrap();
+        assert_eq!(state.messages.len(), 4);
+        assert_eq!(state.usage.input_tokens, 1_000_000);
+
+        let provider2 = Arc::new(MockProvider::new("anthropic", vec![text_events("again")]));
+        let agent2 = AgentLoop::new(
+            provider2,
+            Arc::new(registry_with(&["echo"])),
+            LoopConfig::new("model"),
+            ".",
+        )
+        .with_session(session.clone());
+        let cancel2 = Cancellation::new();
+        let mut resumed_messages = state.messages.clone();
+        resumed_messages.push(Message::user("continue"));
+        let (mut rx2, handle2) = agent2.run_in_background(resumed_messages, cancel2);
+        let outcome2 = handle2.await.unwrap();
+        let _ = drain(&mut rx2);
+        assert_eq!(outcome2.messages.len(), 6);
+        assert_eq!(outcome2.usage.input_tokens, 2_000_000);
+        let state2 = store.resume(session.id()).unwrap();
+        assert_eq!(state2.messages.len(), 6);
+        assert_eq!(state2.usage.input_tokens, 2_000_000);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
