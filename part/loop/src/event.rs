@@ -70,6 +70,10 @@ pub enum AgentEvent {
         to: String,
         reason: String,
     },
+    AutoContinue {
+        attempt: usize,
+        max: usize,
+    },
     Error {
         message: String,
     },
