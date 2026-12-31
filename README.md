@@ -19,7 +19,7 @@ reference under [`source/`](source/README.md).
 | `crates/tt-tui` | library | Terminal UI frontend |
 | `crates/tt-update` | library | Self-update support |
 
-All crates are version `0.1.0` and share a single Cargo workspace.
+All crates are version `0.0.1` and share a single Cargo workspace.
 
 ## Building and testing
 
@@ -36,6 +36,10 @@ The toolchain is pinned in [`rust-toolchain.toml`](rust-toolchain.toml).
   direction, and the order in which upstream behavior is ported.
 - [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) — licenses of the upstream
   projects vendored under `source/`.
+
+## License
+
+Tippletree is licensed under the MIT License. See [LICENSE](LICENSE).
 
 ## Vendored upstreams
 
