@@ -24,6 +24,7 @@ pub struct ToolDisplay {
     pub title: String,
     pub preview: Option<String>,
     pub diff: Option<String>,
+    pub checkpoint_id: Option<u64>,
 }
 
 impl ToolDisplay {
@@ -33,7 +34,13 @@ impl ToolDisplay {
             title: title.into(),
             preview: None,
             diff: None,
+            checkpoint_id: None,
         }
+    }
+
+    pub fn with_checkpoint(mut self, checkpoint_id: u64) -> Self {
+        self.checkpoint_id = Some(checkpoint_id);
+        self
     }
 
     pub fn with_preview(mut self, preview: impl Into<String>) -> Self {

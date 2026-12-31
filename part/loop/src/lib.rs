@@ -1,5 +1,6 @@
 pub mod agent;
 pub mod cancel;
+pub mod checkpoints;
 pub mod compaction;
 pub mod config;
 pub mod event;

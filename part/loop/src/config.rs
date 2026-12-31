@@ -24,6 +24,7 @@ pub struct LoopConfig {
     pub subagent_type_max_turns: BTreeMap<String, usize>,
     pub hooks: tipple_config::HooksConfig,
     pub fallback_models: Vec<String>,
+    pub checkpoint_dir: Option<std::path::PathBuf>,
 }
 
 impl LoopConfig {
@@ -47,6 +48,7 @@ impl LoopConfig {
             subagent_type_max_turns: BTreeMap::new(),
             hooks: tipple_config::HooksConfig::default(),
             fallback_models: Vec::new(),
+            checkpoint_dir: None,
         }
     }
 
@@ -120,6 +122,11 @@ impl LoopConfig {
 
     pub fn with_subagents_enabled(mut self, enabled: bool) -> Self {
         self.subagents_enabled = enabled;
+        self
+    }
+
+    pub fn with_checkpoint_dir(mut self, dir: impl Into<std::path::PathBuf>) -> Self {
+        self.checkpoint_dir = Some(dir.into());
         self
     }
 

@@ -1,4 +1,5 @@
 pub mod builtins;
+pub mod checkpoint;
 pub mod mcp;
 pub mod registry;
 pub mod types;
@@ -6,6 +7,7 @@ pub mod util;
 
 pub use builtins::{all_builtin_tools, all_builtin_tools_with_todo};
 pub use builtins::todo::{TodoItem, TodoList, TodoStatus};
+pub use checkpoint::{CheckpointError, CheckpointRecord, CheckpointStore};
 pub use mcp::{
     load_mcp_servers, McpCallResult, McpClient, McpError, McpReport, McpTool, McpToolDefinition,
 };

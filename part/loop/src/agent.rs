@@ -11,6 +11,7 @@ use tipple_provider::{
     ChatRequest, Content, Message, Provider, Role, StopReason, StreamEvent, TokenUsage, ToolDef,
 };
 use tipple_session::Session;
+use tipple_tools::checkpoint::CheckpointStore;
 use tipple_tools::{Execution, ToolContext, ToolDisplay, ToolKind, ToolRegistry};
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -347,6 +348,12 @@ impl AgentLoop {
         let hooks = HookEngine::from_config(&hooks_config);
         let session_id_text = self.session_id().map(str::to_string);
         let mut hook_context: Vec<String> = Vec::new();
+        let checkpoint_store = self
+            .config
+            .checkpoint_dir
+            .clone()
+            .map(CheckpointStore::new)
+            .unwrap_or_else(CheckpointStore::default_state);
 
         let mut total_usage = TokenUsage::default();
         let mut total_cost = 0.0;
@@ -739,7 +746,7 @@ impl AgentLoop {
             }
 
             let mut futures = Vec::new();
-            let mut hook_results: Vec<(PendingToolCall, Execution)> = Vec::new();
+            let mut hook_results: Vec<(PendingToolCall, Execution, Vec<u64>)> = Vec::new();
             for call in &pending_calls {
                 let registry = self.tools.clone();
                 let context = context.clone();
@@ -769,13 +776,29 @@ impl AgentLoop {
                                 tool: call.name.clone(),
                                 reason,
                             },
+                            Vec::new(),
                         ));
                         continue;
                     }
                 }
+                let mut checkpoint_ids = Vec::new();
+                if self.session.is_some()
+                    && matches!(call.name.as_str(), "write" | "edit" | "apply_patch")
+                {
+                    for path in checkpoint_paths(&call.name, &args, &self.cwd) {
+                        if let Ok(record) = checkpoint_store.capture_before(
+                            session_id_text.as_deref().unwrap_or("local"),
+                            &call.id,
+                            &call.name,
+                            &path,
+                        ) {
+                            checkpoint_ids.push(record.id);
+                        }
+                    }
+                }
                 futures.push(async move {
                     let execution = registry.execute(&call.name, args, &context).await;
-                    (call, execution)
+                    (call, execution, checkpoint_ids)
                 });
             }
             let results = tokio::select! {
@@ -788,9 +811,12 @@ impl AgentLoop {
             };
             hook_results.extend(results);
 
-            for (call, execution) in hook_results {
+            for (call, execution, checkpoint_ids) in hook_results {
                 match execution {
-                    Execution::Completed(output) => {
+                    Execution::Completed(mut output) => {
+                        if let Some(checkpoint_id) = checkpoint_ids.last() {
+                            output.display = output.display.with_checkpoint(*checkpoint_id);
+                        }
                         if !hooks.is_empty() {
                             let outcome = hooks
                                 .run(
@@ -934,6 +960,48 @@ impl AgentLoop {
             session_id: self.session_id().map(str::to_string),
         }
     }
+}
+
+fn checkpoint_paths(tool: &str, args: &Value, cwd: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut paths = Vec::new();
+    let mut push = |path: &str| {
+        let path = path.trim();
+        if path.is_empty() || path == "/dev/null" {
+            return;
+        }
+        let path = path
+            .strip_prefix("a/")
+            .or_else(|| path.strip_prefix("b/"))
+            .unwrap_or(path);
+        let path = path.split('\t').next().unwrap_or(path).trim();
+        if path.is_empty() {
+            return;
+        }
+        let resolved = if std::path::Path::new(path).is_absolute() {
+            std::path::PathBuf::from(path)
+        } else {
+            cwd.join(path)
+        };
+        if !paths.contains(&resolved) {
+            paths.push(resolved);
+        }
+    };
+    if tool == "write" || tool == "edit" {
+        if let Some(path) = args.get("path").and_then(Value::as_str) {
+            push(path);
+        }
+    } else if tool == "apply_patch" {
+        if let Some(patch) = args.get("patch").and_then(Value::as_str) {
+            for line in patch.lines() {
+                if let Some(rest) = line.strip_prefix("+++ ") {
+                    push(rest);
+                } else if let Some(rest) = line.strip_prefix("--- ") {
+                    push(rest);
+                }
+            }
+        }
+    }
+    paths
 }
 
 fn heuristic_title(text: &str) -> String {
@@ -1922,6 +1990,104 @@ mod tests {
         assert!(system.contains("branch:"));
         assert!(system.contains("Add initial file"));
         assert!(system.contains("file.txt"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn checkpoints_capture_write_edit_apply_patch_and_undo_in_order() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-loop-checkpoint-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("edit.txt"), "hello world\n").unwrap();
+        std::fs::write(dir.join("patch.txt"), "old\n").unwrap();
+        let mut config = tipple_config::Config::default();
+        config.tools.default = Permission::Allow;
+        let registry = Arc::new(ToolRegistry::from_config_in(&config, &dir));
+        let store = tipple_session::SessionStore::new(dir.join("sessions"));
+        let session = Arc::new(store.create(".", "model").unwrap());
+        let checkpoint_dir = dir.join("checkpoints");
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![
+                tool_events(
+                    "c1",
+                    "write",
+                    json!({"path": "created.txt", "content": "new\n"}),
+                ),
+                tool_events(
+                    "c2",
+                    "edit",
+                    json!({"path": "edit.txt", "old_string": "hello", "new_string": "goodbye"}),
+                ),
+                tool_events(
+                    "c3",
+                    "apply_patch",
+                    json!({"patch": "--- a/patch.txt\n+++ b/patch.txt\n@@ -1,1 +1,1 @@\n-old\n+new\n"}),
+                ),
+                text_events("done"),
+            ],
+        ));
+        let agent = AgentLoop::new(
+            provider,
+            registry,
+            LoopConfig::new("model").with_checkpoint_dir(&checkpoint_dir),
+            dir.clone(),
+        )
+        .with_session(session.clone());
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("modify")], cancel);
+        let outcome = handle.await.unwrap();
+        let events = drain(&mut rx);
+        assert_eq!(outcome.stop_reason, StopReason::EndTurn);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("created.txt")).unwrap(),
+            "new\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("edit.txt")).unwrap(),
+            "goodbye world\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("patch.txt")).unwrap(),
+            "new\n"
+        );
+        let checkpoint_store = tipple_tools::checkpoint::CheckpointStore::new(&checkpoint_dir);
+        let records = checkpoint_store.list(session.id()).unwrap();
+        assert_eq!(records.len(), 3);
+        assert_eq!(records[0].tool, "write");
+        assert_eq!(records[1].tool, "edit");
+        assert_eq!(records[2].tool, "apply_patch");
+        let ids: Vec<Option<u64>> = events
+            .iter()
+            .filter_map(|event| match event {
+                AgentEvent::ToolOutput { display, .. } => Some(display.checkpoint_id),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(ids, vec![Some(1), Some(2), Some(3)]);
+        let reverted = crate::checkpoints::undo_last(&session, &checkpoint_store, 1).unwrap();
+        assert_eq!(reverted[0].id, 3);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("patch.txt")).unwrap(),
+            "old\n"
+        );
+        let reverted = crate::checkpoints::undo_last(&session, &checkpoint_store, 1).unwrap();
+        assert_eq!(reverted[0].id, 2);
+        assert_eq!(
+            std::fs::read_to_string(dir.join("edit.txt")).unwrap(),
+            "hello world\n"
+        );
+        let reverted = crate::checkpoints::undo_last(&session, &checkpoint_store, 1).unwrap();
+        assert_eq!(reverted[0].id, 1);
+        assert!(!dir.join("created.txt").exists());
+        assert!(crate::checkpoints::undo_last(&session, &checkpoint_store, 1)
+            .unwrap()
+            .is_empty());
+        let stored = std::fs::read_to_string(session.path()).unwrap();
+        assert!(stored.contains("checkpoint_revert"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
