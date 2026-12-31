@@ -98,6 +98,14 @@ in-process scripted provider: no API key and no network are needed. Both
 a couple of tool calls (writing and reading `tipple-demo.md`), and a
 markdown answer.
 
+## Documentation
+
+- [docs/commands.md](docs/commands.md) — every CLI command and flag with examples
+- [docs/configuration.md](docs/configuration.md) — full config.toml, tui.toml, and state layout reference
+- [CHANGELOG.md](CHANGELOG.md) — what shipped in 0.0.1
+- [docs/install.md](docs/install.md), [docs/architecture.md](docs/architecture.md),
+  [docs/security.md](docs/security.md), [docs/tui-design.md](docs/tui-design.md)
+
 ## Configuration
 
 Config lives at `~/.config/tippletree/config.toml` (or
