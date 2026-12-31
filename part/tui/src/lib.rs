@@ -1,5 +1,6 @@
 pub mod app;
 pub mod core;
+pub mod mentions;
 pub mod mock;
 pub mod prefs;
 pub mod state;

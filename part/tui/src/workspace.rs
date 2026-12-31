@@ -3,6 +3,64 @@ use std::process::Command;
 
 use crate::state::{DiffLine, FileEntry};
 
+pub const MAX_WORKSPACE_FILES: usize = 4000;
+
+pub fn find_files(cwd: &Path, limit: usize) -> Vec<String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(cwd)
+        .args(["ls-files", "--cached", "--others", "--exclude-standard"])
+        .output();
+    if let Ok(output) = output {
+        if output.status.success() {
+            let text = String::from_utf8_lossy(&output.stdout);
+            let mut files: Vec<String> = text
+                .lines()
+                .filter(|line| !line.trim().is_empty())
+                .map(|line| line.to_string())
+                .collect();
+            files.sort();
+            files.dedup();
+            files.truncate(limit);
+            return files;
+        }
+    }
+    walk_workspace(cwd, 4, limit, "")
+}
+
+fn walk_workspace(dir: &Path, depth: u8, limit: usize, prefix: &str) -> Vec<String> {
+    let mut files = Vec::new();
+    if depth == 0 || files.len() >= limit {
+        return files;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return files;
+    };
+    let mut names: Vec<_> = entries.flatten().collect();
+    names.sort_by_key(|entry| entry.file_name());
+    for entry in names {
+        if files.len() >= limit {
+            break;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') || name == "target" || name == "node_modules" {
+            continue;
+        }
+        let rel = if prefix.is_empty() {
+            name.clone()
+        } else {
+            format!("{prefix}/{name}")
+        };
+        let path = entry.path();
+        if path.is_dir() {
+            files.extend(walk_workspace(&path, depth - 1, limit - files.len(), &rel));
+        } else {
+            files.push(rel);
+        }
+    }
+    files
+}
+
 pub fn scan(cwd: &Path) -> (Vec<FileEntry>, Vec<DiffLine>) {
     (scan_files(cwd), scan_diff(cwd))
 }

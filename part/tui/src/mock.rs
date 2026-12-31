@@ -100,6 +100,7 @@ impl MockFeed {
 
     pub fn on_effect(&mut self, effect: &Effect) {
         match effect {
+            Effect::SubmitTemplate(input) => self.on_effect(&Effect::Submit(input.clone())),
             Effect::Submit(text) => {
                 self.steps = Self::reply_steps(self.turns, text);
                 self.turns += 1;

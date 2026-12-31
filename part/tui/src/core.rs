@@ -6,7 +6,7 @@ use std::thread::JoinHandle;
 
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
-use tipple_config::{Config, Permission, ProviderConfig};
+use tipple_config::{CommandLoader, CommandResolver, Config, Permission, ProviderConfig};
 use tipple_loop::{AgentEvent, AgentLoop, Cancellation, LoopConfig, LoopOutcome};
 use tipple_provider::{Message, ProviderRegistry, Role as ProviderRole};
 use tipple_session::{Session, SessionStore};
@@ -24,6 +24,7 @@ pub const MAX_TOOL_OUTPUT: usize = 4000;
 #[derive(Debug, Clone)]
 pub enum CoreCommand {
     Submit(String),
+    SubmitTemplate(String),
     Cancel,
     Approve { request_id: u64, decision: ApprovalDecision },
     SwitchModel { provider: String, model: String },
@@ -285,6 +286,7 @@ struct Worker {
     history: Vec<Message>,
     events: std::sync::mpsc::Sender<AppEvent>,
     approvals: Arc<ApprovalState>,
+    commands: CommandResolver,
 }
 
 impl Worker {
@@ -295,6 +297,7 @@ impl Worker {
         let model = select_model(&config, &provider);
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let approvals = Arc::new(ApprovalState::new(events.clone()));
+        let commands = CommandLoader::from_env(&cwd).resolver();
         Self {
             config,
             registry,
@@ -306,6 +309,7 @@ impl Worker {
             history: Vec::new(),
             events,
             approvals,
+            commands,
         }
     }
 
@@ -340,7 +344,34 @@ impl Worker {
         }
     }
 
+    fn template_commands(&self) -> Vec<(String, String)> {
+        self.commands
+            .names()
+            .into_iter()
+            .map(|name| {
+                let description = self
+                    .commands
+                    .get(&name)
+                    .map(|template| template.description.clone())
+                    .unwrap_or_default();
+                (format!("/{name}"), description)
+            })
+            .collect()
+    }
+
+    fn submit_template(&mut self, input: String) -> Option<(ActiveTurn, Cancellation)> {
+        match self.commands.resolve(&input) {
+            Ok(Some(invocation)) => self.start_turn(invocation.prompt),
+            Ok(None) => self.start_turn(input),
+            Err(err) => {
+                self.emit(AppEvent::TurnError(err.to_string()));
+                None
+            }
+        }
+    }
+
     fn start_turn(&mut self, text: String) -> Option<(ActiveTurn, Cancellation)> {
+        let text = crate::mentions::resolve_mentions(&text, &self.cwd);
         self.ensure_session();
         let provider = match self.registry.resolve(&self.provider) {
             Ok(provider) => provider,
@@ -401,6 +432,10 @@ impl Worker {
         let (files, diff) = crate::workspace::scan(&self.cwd);
         self.emit(AppEvent::FilesUpdated(files));
         self.emit(AppEvent::DiffUpdated(diff));
+        self.emit(AppEvent::WorkspaceFiles(crate::workspace::find_files(
+            &self.cwd,
+            crate::workspace::MAX_WORKSPACE_FILES,
+        )));
     }
 
     fn switch_model(&mut self, provider: String, model: String) {
@@ -578,6 +613,7 @@ async fn run_worker(
                 .collect(),
         });
     }
+    worker.emit(AppEvent::TemplatesLoaded(worker.template_commands()));
     worker.ensure_session();
     worker.refresh_workspace();
     let mut active: Option<ActiveTurn> = None;
@@ -617,6 +653,7 @@ async fn run_worker(
                             return;
                         }
                         Some(CoreCommand::Submit(_))
+                        | Some(CoreCommand::SubmitTemplate(_))
                         | Some(CoreCommand::NewSession)
                         | Some(CoreCommand::ResumeSession(_))
                         | Some(CoreCommand::RefreshSessions)
@@ -630,6 +667,12 @@ async fn run_worker(
             match commands.recv().await {
                 Some(CoreCommand::Submit(text)) => {
                     if let Some((turn, token)) = worker.start_turn(text) {
+                        active = Some(turn);
+                        cancel = Some(token);
+                    }
+                }
+                Some(CoreCommand::SubmitTemplate(input)) => {
+                    if let Some((turn, token)) = worker.submit_template(input) {
                         active = Some(turn);
                         cancel = Some(token);
                     }

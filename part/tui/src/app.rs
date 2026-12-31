@@ -43,6 +43,7 @@ impl Backend {
                     let command = match effect {
                         Effect::Quit => CoreCommand::Quit,
                         Effect::Submit(text) => CoreCommand::Submit(text),
+                        Effect::SubmitTemplate(input) => CoreCommand::SubmitTemplate(input),
                         Effect::Interrupt => CoreCommand::Cancel,
                         Effect::Approve {
                             request_id,
@@ -189,6 +190,7 @@ fn event_loop(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> io::Resu
     state.sidebar_width = prefs.sidebar_width;
     state.mouse_enabled = prefs.mouse_enabled;
     state.reduced_motion = prefs.reduced_motion;
+    state.wrap = prefs.wrap_enabled;
     let mut mouse_captured = true;
     let mut backend = Backend::launch();
     backend.drain(&mut state);
@@ -196,6 +198,9 @@ fn event_loop(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> io::Resu
         let (files, diff) = crate::workspace::scan(&cwd);
         state.apply(Event::App(AppEvent::FilesUpdated(files)));
         state.apply(Event::App(AppEvent::DiffUpdated(diff)));
+        state.apply(Event::App(AppEvent::WorkspaceFiles(
+            crate::workspace::find_files(&cwd, crate::workspace::MAX_WORKSPACE_FILES),
+        )));
     }
     let mut last = Instant::now();
     loop {
@@ -244,6 +249,7 @@ fn event_loop(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> io::Resu
                 sidebar_width: state.sidebar_width,
                 mouse_enabled: state.mouse_enabled,
                 reduced_motion: state.reduced_motion,
+                wrap_enabled: state.wrap,
             };
             let _ = save_prefs(&prefs);
             state.prefs_dirty = false;
