@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 use serde_json::Value;
 use tipple_config::{Config, Permission};
@@ -17,6 +17,17 @@ pub trait Tool: Send + Sync {
     fn input_schema(&self) -> Value;
 
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError>;
+
+    fn is_available(&self) -> bool {
+        true
+    }
+}
+
+#[async_trait::async_trait]
+pub trait McpConnection: Send + Sync {
+    fn is_alive(&self) -> bool;
+
+    async fn shutdown(&self);
 }
 
 impl dyn Tool {
@@ -53,8 +64,9 @@ pub fn permission_for_config(config: &Config, tool: &str) -> Permission {
 }
 
 pub struct ToolRegistry {
-    tools: BTreeMap<String, Arc<dyn Tool>>,
+    tools: RwLock<BTreeMap<String, Arc<dyn Tool>>>,
     sandbox: Arc<Sandbox>,
+    mcp_clients: RwLock<Vec<Arc<dyn McpConnection>>>,
 }
 
 impl Default for ToolRegistry {
@@ -67,15 +79,17 @@ impl ToolRegistry {
     pub fn new() -> Self {
         let workspace = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
         Self {
-            tools: BTreeMap::new(),
+            tools: RwLock::new(BTreeMap::new()),
             sandbox: Arc::new(Sandbox::new(workspace)),
+            mcp_clients: RwLock::new(Vec::new()),
         }
     }
 
     pub fn with_sandbox(sandbox: Arc<Sandbox>) -> Self {
         Self {
-            tools: BTreeMap::new(),
+            tools: RwLock::new(BTreeMap::new()),
             sandbox,
+            mcp_clients: RwLock::new(Vec::new()),
         }
     }
 
@@ -106,8 +120,49 @@ impl ToolRegistry {
     }
 
     pub fn register(&mut self, tool: Arc<dyn Tool>) -> &mut Self {
-        self.tools.insert(tool.name().to_string(), tool);
+        self.register_dynamic(tool);
         self
+    }
+
+    pub fn register_dynamic(&self, tool: Arc<dyn Tool>) {
+        self.tools
+            .write()
+            .unwrap()
+            .insert(tool.name().to_string(), tool);
+    }
+
+    pub fn register_mcp_client(&self, connection: Arc<dyn McpConnection>) {
+        self.mcp_clients.write().unwrap().push(connection);
+    }
+
+    pub async fn shutdown_mcp(&self) {
+        let clients = self.mcp_clients.read().unwrap().clone();
+        for client in clients {
+            client.shutdown().await;
+        }
+        self.mcp_clients.write().unwrap().clear();
+    }
+
+    pub fn prune_unavailable(&self) -> Vec<String> {
+        let mut tools = self.tools.write().unwrap();
+        let mut removed = Vec::new();
+        tools.retain(|name, tool| {
+            if tool.is_available() {
+                true
+            } else {
+                removed.push(name.clone());
+                false
+            }
+        });
+        removed
+    }
+
+    pub fn has_live_mcp_connections(&self) -> bool {
+        self.mcp_clients
+            .read()
+            .unwrap()
+            .iter()
+            .any(|client| client.is_alive())
     }
 
     pub fn set_permission(&mut self, tool: impl Into<String>, permission: Permission) -> &mut Self {
@@ -121,19 +176,21 @@ impl ToolRegistry {
     }
 
     pub fn contains(&self, name: &str) -> bool {
-        self.tools.contains_key(name)
+        self.tools.read().unwrap().contains_key(name)
     }
 
     pub fn get(&self, name: &str) -> Option<Arc<dyn Tool>> {
-        self.tools.get(name).cloned()
+        self.tools.read().unwrap().get(name).cloned()
     }
 
     pub fn names(&self) -> Vec<String> {
-        self.tools.keys().cloned().collect()
+        self.tools.read().unwrap().keys().cloned().collect()
     }
 
     pub fn definitions(&self) -> Vec<ToolDefinition> {
         self.tools
+            .read()
+            .unwrap()
             .values()
             .map(|tool| ToolDefinition {
                 name: tool.name().to_string(),
@@ -148,7 +205,7 @@ impl ToolRegistry {
     }
 
     pub async fn execute(&self, name: &str, input: Value, ctx: &ToolContext) -> Execution {
-        let tool = match self.tools.get(name) {
+        let tool = match self.tools.read().unwrap().get(name) {
             Some(tool) => tool.clone(),
             None => {
                 return Execution::Completed(ToolOutput::error(

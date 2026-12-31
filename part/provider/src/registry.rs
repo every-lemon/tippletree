@@ -224,6 +224,7 @@ mod tests {
             general: GeneralConfig::default(),
             providers: BTreeMap::new(),
             tools: ToolsConfig::default(),
+            mcp: Default::default(),
         };
         for (name, entry) in providers {
             config.providers.insert(name.to_string(), entry);

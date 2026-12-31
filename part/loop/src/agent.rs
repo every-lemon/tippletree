@@ -1,9 +1,12 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use std::time::Duration;
+
 use futures_util::stream::StreamExt;
 use futures_util::future::join_all;
 use serde_json::{json, Value};
+use tipple_config::Config as TippleConfig;
 use tipple_provider::{
     ChatRequest, Content, Message, Provider, Role, StopReason, StreamEvent, TokenUsage, ToolDef,
 };
@@ -55,6 +58,7 @@ pub struct AgentLoop {
     config: LoopConfig,
     cwd: PathBuf,
     session: Option<Arc<Session>>,
+    mcp_config: Option<TippleConfig>,
 }
 
 impl AgentLoop {
@@ -70,11 +74,17 @@ impl AgentLoop {
             config,
             cwd: cwd.into(),
             session: None,
+            mcp_config: None,
         }
     }
 
     pub fn with_session(mut self, session: Arc<Session>) -> Self {
         self.session = Some(session);
+        self
+    }
+
+    pub fn with_mcp_config(mut self, config: TippleConfig) -> Self {
+        self.mcp_config = Some(config);
         self
     }
 
@@ -183,7 +193,23 @@ impl AgentLoop {
             }
         }
 
+        if let Some(config) = &self.mcp_config {
+            let report =
+                tipple_tools::load_mcp_servers(&self.tools, config, Duration::from_secs(10)).await;
+            for (server, message) in &report.errors {
+                let _ = sink.send(AgentEvent::Error {
+                    message: format!("mcp server {server}: {message}"),
+                });
+            }
+        }
+
         'turns: loop {
+            let dropped = self.tools.prune_unavailable();
+            for name in dropped {
+                let _ = sink.send(AgentEvent::Error {
+                    message: format!("mcp tool {name} removed: server unavailable"),
+                });
+            }
             if cancel.is_cancelled() {
                 stop_reason = StopReason::Cancelled;
                 break;
@@ -454,6 +480,10 @@ impl AgentLoop {
             if permission_required.is_some() {
                 break;
             }
+        }
+
+        if self.mcp_config.is_some() {
+            self.tools.shutdown_mcp().await;
         }
 
         let _ = sink.send(AgentEvent::Done {
@@ -910,6 +940,38 @@ mod tests {
         assert_eq!(state2.messages.len(), 6);
         assert_eq!(state2.usage.input_tokens, 2_000_000);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn missing_mcp_server_is_reported_without_stopping_loop() {
+        let provider = Arc::new(MockProvider::new("anthropic", vec![text_events("ok")]));
+        let agent = AgentLoop::new(
+            provider,
+            Arc::new(ToolRegistry::new()),
+            LoopConfig::new("model"),
+            ".",
+        );
+        let mut config = tipple_config::Config::default();
+        config.mcp.servers.insert(
+            "broken".to_string(),
+            tipple_config::McpServerConfig {
+                command: "/nonexistent/tipple-mcp-server".to_string(),
+                args: Vec::new(),
+                env: Default::default(),
+                enabled: true,
+            },
+        );
+        let agent = agent.with_mcp_config(config);
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("hi")], cancel);
+        let outcome = handle.await.unwrap();
+        let events = drain(&mut rx);
+        assert_eq!(outcome.stop_reason, StopReason::EndTurn);
+        assert_eq!(outcome.messages.len(), 2);
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::Error { message } if message.contains("mcp server broken")
+        )));
     }
 
     #[test]
