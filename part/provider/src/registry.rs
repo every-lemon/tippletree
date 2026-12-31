@@ -1,10 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use tipple_config::{resolve_api_key_in, Config};
+use tipple_config::{env_var_for_provider, resolve_api_key_in, Config};
 
 use crate::anthropic::AnthropicProvider;
+use crate::bedrock::BedrockProvider;
 use crate::catalog::curated_models_for;
+use crate::copilot::CopilotProvider;
+use crate::gemini::GeminiProvider;
 use crate::openai::OpenAiProvider;
 use crate::provider::Provider;
 use crate::types::{ModelInfo, ProviderError};
@@ -21,6 +24,8 @@ pub const KNOWN_PROVIDERS: &[&str] = &[
     "gemini",
     "azure",
     "ollama",
+    "bedrock",
+    "copilot",
 ];
 
 pub fn known_providers() -> &'static [&'static str] {
@@ -71,6 +76,45 @@ impl ProviderRegistry {
                 }
                 continue;
             }
+            if name == "gemini" {
+                if let Some(api_key) = api_key {
+                    adapters.insert(
+                        name,
+                        Arc::new(GeminiProvider::with_base_url(api_key, base_url)),
+                    );
+                }
+                continue;
+            }
+            if name == "bedrock" {
+                if let Some(provider) = BedrockProvider::from_config_with_env(config, lookup) {
+                    adapters.insert(name, Arc::new(provider));
+                }
+                continue;
+            }
+            if name == "copilot" {
+                let token = api_key.or_else(|| {
+                    lookup("GITHUB_COPILOT_TOKEN").filter(|value| !value.trim().is_empty())
+                });
+                if let Some(token) = token {
+                    adapters.insert(
+                        name,
+                        Arc::new(CopilotProvider::with_base_url(token, base_url)),
+                    );
+                }
+                continue;
+            }
+            if name == "gemini-openai" {
+                let key = api_key.or_else(|| {
+                    lookup("GEMINI_API_KEY").filter(|value| !value.trim().is_empty())
+                });
+                if key.is_none() && base_url.is_none() {
+                    continue;
+                }
+                if let Ok(provider) = OpenAiProvider::new(name.clone(), key, base_url) {
+                    adapters.insert(name, Arc::new(provider));
+                }
+                continue;
+            }
             let requires_key = name != "ollama";
             let has_custom_endpoint = base_url.is_some();
             if requires_key && api_key.is_none() && !has_custom_endpoint {
@@ -96,6 +140,24 @@ impl ProviderRegistry {
             .get(name)
             .or_else(|| self.adapters.get(&name.to_lowercase()))
             .cloned()
+    }
+
+    pub fn availability(&self, name: &str) -> Option<String> {
+        if self.get(name).is_some() {
+            return None;
+        }
+        Some(match name {
+            "bedrock" => "missing AWS credentials: set AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY (and AWS_REGION) or configure [providers.bedrock]".to_string(),
+            "copilot" => "missing token: set GITHUB_COPILOT_TOKEN or configure [providers.copilot]".to_string(),
+            "gemini-openai" => format!(
+                "missing API key: set {} or configure [providers.gemini-openai]",
+                env_var_for_provider("gemini")
+            ),
+            other => format!(
+                "missing API key: set {} or configure [providers.{other}]",
+                env_var_for_provider(other)
+            ),
+        })
     }
 
     pub fn resolve(&self, name: &str) -> Result<Arc<dyn Provider>, ProviderError> {
@@ -144,7 +206,7 @@ impl ProviderRegistry {
                 provider: (*name).to_string(),
                 live: false,
                 models: curated_models_for(name),
-                error: None,
+                error: self.availability(name),
             });
         }
         entries.sort_by(|left, right| left.provider.cmp(&right.provider));
@@ -247,6 +309,60 @@ mod tests {
         )]);
         let registry = ProviderRegistry::from_config_with_env(&config, &no_env);
         assert!(registry.get("custom").is_some());
+    }
+
+    #[test]
+    fn availability_explains_missing_keys() {
+        let registry = ProviderRegistry::from_config_with_env(&Config::default(), &no_env);
+        assert!(registry
+            .availability("anthropic")
+            .unwrap()
+            .contains("ANTHROPIC_API_KEY"));
+        assert!(registry
+            .availability("gemini")
+            .unwrap()
+            .contains("GEMINI_API_KEY"));
+        assert!(registry
+            .availability("copilot")
+            .unwrap()
+            .contains("GITHUB_COPILOT_TOKEN"));
+        assert!(registry
+            .availability("bedrock")
+            .unwrap()
+            .contains("AWS_ACCESS_KEY_ID"));
+        assert!(registry.availability("ollama").is_none());
+    }
+
+    #[test]
+    fn native_gemini_copilot_and_bedrock_adapters_register() {
+        let env = |key: &str| match key {
+            "GEMINI_API_KEY" => Some("gem-key".to_string()),
+            "GITHUB_COPILOT_TOKEN" => Some("ghu-token".to_string()),
+            "AWS_ACCESS_KEY_ID" => Some("AKIA".to_string()),
+            "AWS_SECRET_ACCESS_KEY" => Some("SECRET".to_string()),
+            "AWS_REGION" => Some("us-west-2".to_string()),
+            _ => None,
+        };
+        let registry = ProviderRegistry::from_config_with_env(&Config::default(), &env);
+        assert!(registry.get("gemini").is_some());
+        assert!(registry.get("copilot").is_some());
+        assert!(registry.get("bedrock").is_some());
+        assert!(registry.availability("gemini").is_none());
+        assert!(registry.availability("copilot").is_none());
+        assert!(registry.availability("bedrock").is_none());
+    }
+
+    #[test]
+    fn bedrock_accepts_credentials_from_config() {
+        let config = config_with(vec![(
+            "bedrock",
+            ProviderConfig {
+                api_key: Some("AK:SK".to_string()),
+                base_url: Some("us-east-2".to_string()),
+            },
+        )]);
+        let registry = ProviderRegistry::from_config_with_env(&config, &no_env);
+        assert!(registry.get("bedrock").is_some());
     }
 
     #[test]
