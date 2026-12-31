@@ -71,10 +71,37 @@ impl Default for ToolsConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct McpServerConfig {
+    pub command: String,
+    pub args: Vec<String>,
+    pub env: BTreeMap<String, String>,
+    pub enabled: bool,
+}
+
+impl Default for McpServerConfig {
+    fn default() -> Self {
+        Self {
+            command: String::new(),
+            args: Vec::new(),
+            env: BTreeMap::new(),
+            enabled: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct McpConfig {
+    pub servers: BTreeMap<String, McpServerConfig>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Config {
     pub general: GeneralConfig,
     pub providers: BTreeMap<String, ProviderConfig>,
     pub tools: ToolsConfig,
+    pub mcp: McpConfig,
 }
 
 impl Default for Config {
@@ -83,6 +110,7 @@ impl Default for Config {
             general: GeneralConfig::default(),
             providers: BTreeMap::new(),
             tools: ToolsConfig::default(),
+            mcp: McpConfig::default(),
         }
     }
 }
@@ -325,6 +353,25 @@ mod tests {
             Some("sk-file")
         );
         assert_eq!(loaded.tools.default, Permission::Ask);
+    }
+
+    #[test]
+    fn mcp_servers_parse() {
+        let dir = TempDir::new("mcp");
+        let path = dir.path.join("config.toml");
+        fs::write(
+            &path,
+            "[mcp.servers.docs]\ncommand = \"docs-mcp\"\nargs = [\"--stdio\"]\nenv = { TOKEN = \"x\" }\nenabled = true\n",
+        )
+        .unwrap();
+        let loaded = load_from(&path).unwrap();
+        let server = loaded.mcp.servers.get("docs").unwrap();
+        assert_eq!(server.command, "docs-mcp");
+        assert_eq!(server.args, vec!["--stdio".to_string()]);
+        assert_eq!(server.env.get("TOKEN").map(String::as_str), Some("x"));
+        assert!(server.enabled);
+        let defaults = McpServerConfig::default();
+        assert!(defaults.enabled);
     }
 
     #[test]
