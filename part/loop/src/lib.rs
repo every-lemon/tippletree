@@ -11,6 +11,6 @@ pub use compaction::{
     context_window_for, estimate_messages_tokens, estimate_text_tokens, plan_compaction,
     should_compact, DEFAULT_CONTEXT_WINDOW,
 };
-pub use config::{LoopConfig, DEFAULT_MAX_TURNS};
+pub use config::{default_system_prompt, LoopConfig, DEFAULT_MAX_TURNS};
 pub use event::{AgentEvent, PermissionRequest};
 pub use subagent::{SubagentTool, SubagentType};

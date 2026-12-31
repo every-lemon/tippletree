@@ -5,7 +5,8 @@ use serde_json::Value;
 use tipple_config::{Config, Permission};
 use tipple_sandbox::{Decision, Sandbox};
 
-use crate::builtins::all_builtin_tools;
+use crate::builtins::all_builtin_tools_with_todo;
+use crate::builtins::todo::TodoList;
 use crate::types::{ToolContext, ToolDefinition, ToolError, ToolOutput};
 
 #[async_trait::async_trait]
@@ -71,6 +72,7 @@ pub struct ToolRegistry {
     tools: RwLock<BTreeMap<String, Arc<dyn Tool>>>,
     sandbox: Arc<Sandbox>,
     mcp_clients: RwLock<Vec<Arc<dyn McpConnection>>>,
+    todo: TodoList,
 }
 
 impl Default for ToolRegistry {
@@ -86,6 +88,7 @@ impl ToolRegistry {
             tools: RwLock::new(BTreeMap::new()),
             sandbox: Arc::new(Sandbox::new(workspace)),
             mcp_clients: RwLock::new(Vec::new()),
+            todo: TodoList::new(),
         }
     }
 
@@ -94,12 +97,14 @@ impl ToolRegistry {
             tools: RwLock::new(BTreeMap::new()),
             sandbox,
             mcp_clients: RwLock::new(Vec::new()),
+            todo: TodoList::new(),
         }
     }
 
     pub fn with_builtins() -> Self {
         let mut registry = Self::new();
-        for tool in all_builtin_tools() {
+        let todo = registry.todo.clone();
+        for tool in all_builtin_tools_with_todo(&todo) {
             registry.register(tool);
         }
         registry
@@ -113,7 +118,8 @@ impl ToolRegistry {
     pub fn from_config_in(config: &Config, workspace_root: impl Into<std::path::PathBuf>) -> Self {
         let sandbox = Arc::new(Sandbox::from_config(config, workspace_root));
         let mut registry = Self::with_sandbox(sandbox);
-        for tool in all_builtin_tools() {
+        let todo = registry.todo.clone();
+        for tool in all_builtin_tools_with_todo(&todo) {
             registry.register(tool);
         }
         registry
@@ -123,12 +129,17 @@ impl ToolRegistry {
         &self.sandbox
     }
 
+    pub fn todo_list(&self) -> TodoList {
+        self.todo.clone()
+    }
+
     pub fn snapshot(&self) -> Self {
         let tools = self.tools.read().unwrap().clone();
         Self {
             tools: RwLock::new(tools),
             sandbox: self.sandbox.clone(),
             mcp_clients: RwLock::new(Vec::new()),
+            todo: self.todo.clone(),
         }
     }
 
@@ -154,6 +165,7 @@ impl ToolRegistry {
             tools: RwLock::new(tools),
             sandbox,
             mcp_clients: RwLock::new(Vec::new()),
+            todo: self.todo.clone(),
         }
     }
 

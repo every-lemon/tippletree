@@ -1,15 +1,24 @@
+pub mod apply_patch;
 pub mod edit;
 pub mod glob;
 pub mod grep;
 pub mod read;
 pub mod shell;
+pub mod todo;
+pub mod web_fetch;
 pub mod write;
 
 use std::sync::Arc;
 
 use crate::registry::Tool;
+use todo::TodoList;
 
 pub fn all_builtin_tools() -> Vec<Arc<dyn Tool>> {
+    let todo_list = TodoList::new();
+    all_builtin_tools_with_todo(&todo_list)
+}
+
+pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
     vec![
         Arc::new(shell::ShellTool),
         Arc::new(read::ReadTool),
@@ -17,5 +26,8 @@ pub fn all_builtin_tools() -> Vec<Arc<dyn Tool>> {
         Arc::new(edit::EditTool),
         Arc::new(glob::GlobTool),
         Arc::new(grep::GrepTool),
+        Arc::new(apply_patch::ApplyPatchTool),
+        Arc::new(todo::TodoTool::new(todo_list.clone())),
+        Arc::new(web_fetch::WebFetchTool),
     ]
 }
