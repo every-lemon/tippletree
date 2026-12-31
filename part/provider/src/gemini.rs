@@ -334,11 +334,16 @@ impl Provider for GeminiProvider {
             .header("x-goog-api-key", &self.api_key)
             .send()
             .await
-            .map_err(|err| ProviderError::Http(err.to_string()))?;
+            .map_err(|err| ProviderError::Network(err.to_string()))?;
         if !response.status().is_success() {
             let status = response.status().as_u16();
+            let retry_after = response
+                .headers()
+                .get("retry-after")
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_string);
             let body = response.text().await.unwrap_or_default();
-            return Err(ProviderError::Status { status, body });
+            return Err(crate::provider::status_error(status, body, retry_after.as_deref()));
         }
         let payload: Value = response
             .json()
@@ -366,11 +371,16 @@ impl Provider for GeminiProvider {
             .json(&body)
             .send()
             .await
-            .map_err(|err| ProviderError::Http(err.to_string()))?;
+            .map_err(|err| ProviderError::Network(err.to_string()))?;
         if !response.status().is_success() {
             let status = response.status().as_u16();
+            let retry_after = response
+                .headers()
+                .get("retry-after")
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_string);
             let body = response.text().await.unwrap_or_default();
-            return Err(ProviderError::Status { status, body });
+            return Err(crate::provider::status_error(status, body, retry_after.as_deref()));
         }
         Ok(sse_response_stream(
             response.bytes_stream(),

@@ -23,6 +23,7 @@ pub struct LoopConfig {
     pub subagent_models: BTreeMap<String, String>,
     pub subagent_type_max_turns: BTreeMap<String, usize>,
     pub hooks: tipple_config::HooksConfig,
+    pub fallback_models: Vec<String>,
 }
 
 impl LoopConfig {
@@ -45,6 +46,7 @@ impl LoopConfig {
             subagent_models: BTreeMap::new(),
             subagent_type_max_turns: BTreeMap::new(),
             hooks: tipple_config::HooksConfig::default(),
+            fallback_models: Vec::new(),
         }
     }
 
@@ -118,6 +120,11 @@ impl LoopConfig {
 
     pub fn with_subagents_enabled(mut self, enabled: bool) -> Self {
         self.subagents_enabled = enabled;
+        self
+    }
+
+    pub fn with_fallback_models(mut self, models: Vec<String>) -> Self {
+        self.fallback_models = models;
         self
     }
 

@@ -10,6 +10,7 @@ use crate::copilot::CopilotProvider;
 use crate::gemini::GeminiProvider;
 use crate::openai::OpenAiProvider;
 use crate::provider::Provider;
+use crate::retry::{RetryPolicy, RetryingProvider};
 use crate::types::{ModelInfo, ProviderError};
 
 pub const KNOWN_PROVIDERS: &[&str] = &[
@@ -124,6 +125,16 @@ impl ProviderRegistry {
                 adapters.insert(name, Arc::new(provider));
             }
         }
+        let adapters = adapters
+            .into_iter()
+            .map(|(name, provider)| {
+                (
+                    name,
+                    Arc::new(RetryingProvider::new(provider, RetryPolicy::default()))
+                        as Arc<dyn Provider>,
+                )
+            })
+            .collect();
         Self { config: config.clone(), adapters }
     }
 

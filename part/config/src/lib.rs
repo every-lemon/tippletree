@@ -47,6 +47,7 @@ pub struct GeneralConfig {
     pub theme: String,
     pub default_provider: Option<String>,
     pub default_model: Option<String>,
+    pub fallback_models: Vec<String>,
 }
 
 impl Default for GeneralConfig {
@@ -55,6 +56,7 @@ impl Default for GeneralConfig {
             theme: default_theme(),
             default_provider: None,
             default_model: None,
+            fallback_models: Vec::new(),
         }
     }
 }
