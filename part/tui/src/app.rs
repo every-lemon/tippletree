@@ -104,7 +104,7 @@ mod tests {
             session.apply(Event::Tick(45));
         }
         assert_eq!(session.state.messages.len(), 1);
-        assert!(session.state.messages[0].text.contains("Welcome"));
+        assert!(session.state.messages[0].text().contains("Welcome"));
 
         for ch in "hi".chars() {
             session.apply(key(KeyCode::Char(ch)));
@@ -115,8 +115,8 @@ mod tests {
         }
         assert_eq!(session.state.messages.len(), 3);
         assert!(session.state.messages[2]
-            .text
-            .contains("mocked assistant response"));
+            .text()
+            .contains("mocked plan"));
         assert_eq!(session.state.status, Status::Idle);
     }
 
@@ -132,11 +132,11 @@ mod tests {
         assert!(session.state.is_streaming());
         session.apply(key(KeyCode::Esc));
         assert!(!session.state.is_streaming());
-        let before = session.state.last_message().map(|m| m.text.clone());
+        let before = session.state.last_message().map(|m| m.text());
         for _ in 0..50 {
             session.apply(Event::Tick(45));
         }
-        assert_eq!(session.state.last_message().map(|m| m.text.clone()), before);
+        assert_eq!(session.state.last_message().map(|m| m.text()), before);
     }
 
     #[test]

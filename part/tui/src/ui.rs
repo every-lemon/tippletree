@@ -2,15 +2,20 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Paragraph};
+use ratatui::widgets::{Block, Clear, Paragraph};
 use ratatui::Frame;
 
-use crate::state::{Focus, Message, Role, TuiState};
+use crate::state::{
+    Focus, Message, Part, Role, ToolCall, ToolStatus, TuiState, COMMANDS,
+};
 
 pub const SIDEBAR_MIN_WIDTH: u16 = 100;
 pub const SIDEBAR_WIDTH: u16 = 38;
 pub const PROMPT_SYMBOL: &str = "▸ ";
 pub const CURSOR_BLOCK: &str = "▊";
+const ACCENT: Color = Color::Rgb(140, 200, 255);
+const CODE_BG: Color = Color::Rgb(40, 44, 52);
+const CODE_FG: Color = Color::Rgb(230, 190, 120);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PaneRects {
@@ -27,7 +32,9 @@ pub fn composer_height(state: &TuiState) -> u16 {
 }
 
 pub fn layout(area: Rect, composer_height: u16, sidebar_open: bool) -> PaneRects {
-    let composer_height = composer_height.clamp(3, 8).min(area.height.saturating_sub(5).max(3));
+    let composer_height = composer_height
+        .clamp(3, 8)
+        .min(area.height.saturating_sub(5).max(3));
     let vertical = Layout::vertical([
         Constraint::Length(1),
         Constraint::Min(1),
@@ -68,18 +75,17 @@ pub fn draw(frame: &mut Frame, state: &TuiState) {
     if let Some(sidebar) = rects.sidebar {
         draw_sidebar(frame, sidebar);
     }
+    draw_overlays(frame, state, area, rects);
 }
 
 fn draw_tab_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
     let brand = Span::styled(
         " ✻ TippleTree ",
-        Style::default()
-            .fg(Color::Rgb(140, 200, 255))
-            .add_modifier(Modifier::BOLD),
+        Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
     );
     let separator = Span::styled("│ ", Style::default().fg(Color::DarkGray));
     let session = Span::styled(
-        format!("session: mock · {}", state.model),
+        format!("session: mock · {}/{}", state.provider, state.model),
         Style::default().fg(Color::Gray),
     );
     let hint = Span::styled(
@@ -87,8 +93,7 @@ fn draw_tab_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
         Style::default().fg(Color::DarkGray),
     );
     let left = Line::from(vec![brand, separator, session]);
-    let right_width = hint.width() as u16;
-    let right_width = right_width.min(area.width);
+    let right_width = (hint.width() as u16).min(area.width);
     let left_area = Rect::new(
         area.x,
         area.y,
@@ -105,29 +110,10 @@ fn draw_tab_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
     frame.render_widget(Paragraph::new(Line::from(hint)), right_area);
 }
 
-fn transcript_lines(state: &TuiState, width: usize) -> Vec<Line<'static>> {
-    let width = width.max(8);
-    let mut lines: Vec<Line<'static>> = Vec::new();
-    let last_index = state.messages.len().saturating_sub(1);
-    for (index, message) in state.messages.iter().enumerate() {
-        lines.extend(message_lines(
-            message,
-            width,
-            state.cursor_visible(),
-            index == last_index && state.is_streaming(),
-        ));
-    }
-    lines
-}
-
 fn role_style(role: Role) -> Style {
     match role {
-        Role::User => Style::default()
-            .fg(Color::Cyan)
-            .add_modifier(Modifier::BOLD),
-        Role::Assistant => Style::default()
-            .fg(Color::Rgb(140, 200, 255))
-            .add_modifier(Modifier::BOLD),
+        Role::User => Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+        Role::Assistant => Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
         Role::Tool => Style::default()
             .fg(Color::Yellow)
             .add_modifier(Modifier::BOLD),
@@ -146,60 +132,225 @@ fn role_label(role: Role) -> &'static str {
     }
 }
 
+fn transcript_lines(state: &TuiState, width: usize) -> Vec<Line<'static>> {
+    let width = width.max(8);
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    let last_index = state.messages.len().saturating_sub(1);
+    for (index, message) in state.messages.iter().enumerate() {
+        lines.extend(message_lines(
+            message,
+            width,
+            state,
+            index == last_index,
+        ));
+    }
+    lines
+}
+
 fn message_lines(
     message: &Message,
     width: usize,
-    cursor_visible: bool,
-    is_live_tail: bool,
+    state: &TuiState,
+    is_last: bool,
 ) -> Vec<Line<'static>> {
     let prefix = role_label(message.role);
+    let prefix_style = role_style(message.role);
     let prefix_width = prefix.chars().count();
-    let body_width = width.saturating_sub(prefix_width).max(8);
-    let mut out = Vec::new();
-    let text = message.text.as_str();
-    let wrapped = wrap_text(text, body_width);
-    if wrapped.is_empty() {
-        let mut spans = vec![Span::styled(prefix.to_string(), role_style(message.role))];
-        if message.streaming && cursor_visible {
-            spans.push(Span::styled(
-                CURSOR_BLOCK.to_string(),
-                Style::default()
-                    .fg(Color::Rgb(140, 200, 255))
-                    .add_modifier(Modifier::BOLD),
-            ));
-        }
-        out.push(Line::from(spans));
-        return out;
-    }
-    for (index, line_text) in wrapped.into_iter().enumerate() {
-        if index == 0 {
-            let mut spans = vec![Span::styled(prefix.to_string(), role_style(message.role))];
-            spans.push(Span::raw(line_text));
-            if is_live_tail && cursor_visible {
-                spans.push(Span::styled(
-                    CURSOR_BLOCK.to_string(),
+    let indent = " ".repeat(prefix_width);
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    let mut used_prefix = false;
+
+    for part in &message.parts {
+        match part {
+            Part::Text(text) => {
+                let render_width = if used_prefix {
+                    width
+                } else {
+                    width.saturating_sub(prefix_width)
+                };
+                let rendered = markdown_lines(text, render_width.max(8));
+                for rendered_line in rendered {
+                    lines.push(attach_prefix(
+                        rendered_line,
+                        &mut used_prefix,
+                        prefix,
+                        prefix_style,
+                        &indent,
+                    ));
+                }
+            }
+            Part::Reasoning(text) => {
+                let expanded = state.reasoning_expanded;
+                let marker = if expanded { "▾ " } else { "▸ " };
+                let chars = text.chars().count();
+                let label = if expanded {
+                    format!("{marker}thinking")
+                } else {
+                    format!("{marker}thinking · {chars} chars · r to expand")
+                };
+                let header = Line::from(vec![Span::styled(
+                    label,
                     Style::default()
-                        .fg(Color::Rgb(140, 200, 255))
-                        .add_modifier(Modifier::BOLD),
+                        .fg(Color::DarkGray)
+                        .add_modifier(Modifier::ITALIC),
+                )]);
+                lines.push(attach_prefix(
+                    header,
+                    &mut used_prefix,
+                    prefix,
+                    prefix_style,
+                    &indent,
+                ));
+                if expanded {
+                    let body = wrap_text(text, width.saturating_sub(4).max(8));
+                    for text_line in body {
+                        let line = Line::from(vec![
+                            Span::raw(indent.clone()),
+                            Span::styled(
+                                "  │ ",
+                                Style::default().fg(Color::DarkGray),
+                            ),
+                            Span::styled(
+                                text_line,
+                                Style::default()
+                                    .fg(Color::Gray)
+                                    .add_modifier(Modifier::ITALIC),
+                            ),
+                        ]);
+                        lines.push(line);
+                    }
+                }
+            }
+            Part::Tool(call) => {
+                lines.extend(tool_lines(
+                    call,
+                    width,
+                    state,
+                    &mut used_prefix,
+                    prefix,
+                    prefix_style,
+                    &indent,
                 ));
             }
-            out.push(Line::from(spans));
-        } else {
-            let pad = " ".repeat(prefix_width);
-            out.push(Line::from(format!("{pad}{line_text}")));
         }
     }
-    if message.streaming && cursor_visible && !is_live_tail {
-        out.push(Line::from(format!(
-            "{}{}",
-            " ".repeat(prefix_width),
-            CURSOR_BLOCK
-        )));
+
+    if !used_prefix {
+        lines.push(Line::from(Span::styled(prefix.to_string(), prefix_style)));
+    }
+
+    if message.streaming && is_last && state.cursor_visible() {
+        append_cursor(&mut lines);
+    }
+    lines
+}
+
+fn attach_prefix(
+    line: Line<'static>,
+    used_prefix: &mut bool,
+    prefix: &str,
+    prefix_style: Style,
+    indent: &str,
+) -> Line<'static> {
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    if !*used_prefix {
+        spans.push(Span::styled(prefix.to_string(), prefix_style));
+        *used_prefix = true;
+    } else {
+        spans.push(Span::raw(indent.to_string()));
+    }
+    spans.extend(line.spans);
+    Line::from(spans)
+}
+
+fn append_cursor(lines: &mut Vec<Line<'static>>) {
+    let cursor = Span::styled(
+        CURSOR_BLOCK.to_string(),
+        Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+    );
+    if let Some(last) = lines.last_mut() {
+        last.spans.push(cursor);
+    } else {
+        lines.push(Line::from(cursor));
+    }
+}
+
+fn status_icon(status: ToolStatus, state: &TuiState) -> (&'static str, Style) {
+    match status {
+        ToolStatus::Pending => ("○", Style::default().fg(Color::DarkGray)),
+        ToolStatus::Running => (
+            state.spinner_frame(),
+            Style::default().fg(Color::Yellow),
+        ),
+        ToolStatus::Done => ("✓", Style::default().fg(Color::Green)),
+        ToolStatus::Failed => ("✗", Style::default().fg(Color::Red)),
+    }
+}
+
+fn status_word(status: ToolStatus) -> &'static str {
+    match status {
+        ToolStatus::Pending => "pending",
+        ToolStatus::Running => "running",
+        ToolStatus::Done => "done",
+        ToolStatus::Failed => "failed",
+    }
+}
+
+fn tool_lines(
+    call: &ToolCall,
+    width: usize,
+    state: &TuiState,
+    used_prefix: &mut bool,
+    prefix: &str,
+    prefix_style: Style,
+    indent: &str,
+) -> Vec<Line<'static>> {
+    let (icon, icon_style) = status_icon(call.status, state);
+    let hint = if state.tools_expanded {
+        "  (t collapses)"
+    } else {
+        "  (t expands)"
+    };
+    let mut spans = vec![
+        Span::styled(format!("{icon} "), icon_style),
+        Span::styled(
+            call.name.clone(),
+            Style::default()
+                .fg(Color::Yellow)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(format!(" {}", call.summary), Style::default().fg(Color::Gray)),
+        Span::styled(
+            format!(" · {}", status_word(call.status)),
+            Style::default().fg(Color::DarkGray),
+        ),
+        Span::styled(hint, Style::default().fg(Color::DarkGray)),
+    ];
+    let mut header_spans = Vec::new();
+    if !*used_prefix {
+        header_spans.push(Span::styled(prefix.to_string(), prefix_style));
+        *used_prefix = true;
+    } else {
+        header_spans.push(Span::raw(indent.to_string()));
+    }
+    header_spans.append(&mut spans);
+    let mut out = vec![Line::from(header_spans)];
+
+    if state.tools_expanded && !call.output.is_empty() {
+        for raw in call.output.lines() {
+            for wrapped in wrap_text(raw, width.saturating_sub(4).max(8)) {
+                out.push(Line::from(vec![
+                    Span::raw(indent.to_string()),
+                    Span::styled("  │ ", Style::default().fg(Color::DarkGray)),
+                    Span::styled(wrapped, Style::default().fg(Color::Gray)),
+                ]));
+            }
+        }
     }
     out
 }
 
-fn wrap_text(text: &str, width: usize) -> Vec<String> {
+pub fn wrap_text(text: &str, width: usize) -> Vec<String> {
     let width = width.max(4);
     let mut lines = Vec::new();
     for raw in text.split('\n') {
@@ -237,6 +388,228 @@ fn wrap_text(text: &str, width: usize) -> Vec<String> {
     lines
 }
 
+fn push_styled(
+    spans: &mut Vec<Span<'static>>,
+    buf: &mut String,
+    in_code: bool,
+    in_bold: bool,
+) {
+    if buf.is_empty() {
+        return;
+    }
+    let mut style = Style::default();
+    if in_code {
+        style = style.fg(CODE_FG).bg(CODE_BG);
+    }
+    if in_bold {
+        style = style.add_modifier(Modifier::BOLD);
+    }
+    let text = std::mem::take(buf);
+    spans.push(Span::styled(text, style));
+}
+
+fn inline_spans(text: &str) -> Vec<Span<'static>> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut spans: Vec<Span<'static>> = Vec::new();
+    let mut buf = String::new();
+    let mut in_code = false;
+    let mut in_bold = false;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '`' {
+            push_styled(&mut spans, &mut buf, in_code, in_bold);
+            in_code = !in_code;
+            i += 1;
+            continue;
+        }
+        if c == '*' && i + 1 < chars.len() && chars[i + 1] == '*' {
+            push_styled(&mut spans, &mut buf, in_code, in_bold);
+            in_bold = !in_bold;
+            i += 2;
+            continue;
+        }
+        buf.push(c);
+        i += 1;
+    }
+    push_styled(&mut spans, &mut buf, in_code, in_bold);
+    if spans.is_empty() {
+        spans.push(Span::raw(""));
+    }
+    spans
+}
+
+const KEYWORDS: [&str; 24] = [
+    "fn", "let", "mut", "pub", "use", "impl", "struct", "enum", "match", "if", "else", "for",
+    "while", "loop", "return", "async", "await", "move", "where", "const", "static", "trait",
+    "true", "false",
+];
+
+fn highlight_code(line: &str) -> Vec<Span<'static>> {
+    let chars: Vec<char> = line.chars().collect();
+    let mut spans = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '/' && i + 1 < chars.len() && chars[i + 1] == '/' {
+            let rest: String = chars[i..].iter().collect();
+            spans.push(Span::styled(
+                rest,
+                Style::default()
+                    .fg(Color::DarkGray)
+                    .add_modifier(Modifier::ITALIC),
+            ));
+            break;
+        }
+        if c == '"' || c == '\'' {
+            let quote = c;
+            let mut token = String::new();
+            token.push(c);
+            i += 1;
+            while i < chars.len() {
+                let ch = chars[i];
+                token.push(ch);
+                i += 1;
+                if ch == quote {
+                    break;
+                }
+            }
+            spans.push(Span::styled(token, Style::default().fg(Color::Green)));
+            continue;
+        }
+        if c.is_ascii_digit() {
+            let mut token = String::new();
+            while i < chars.len()
+                && (chars[i].is_ascii_digit() || chars[i] == '.' || chars[i] == '_')
+            {
+                token.push(chars[i]);
+                i += 1;
+            }
+            spans.push(Span::styled(token, Style::default().fg(Color::Yellow)));
+            continue;
+        }
+        if c.is_alphabetic() || c == '_' {
+            let mut token = String::new();
+            while i < chars.len() && (chars[i].is_alphanumeric() || chars[i] == '_') {
+                token.push(chars[i]);
+                i += 1;
+            }
+            if KEYWORDS.contains(&token.as_str()) {
+                spans.push(Span::styled(
+                    token,
+                    Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                ));
+            } else {
+                spans.push(Span::raw(token));
+            }
+            continue;
+        }
+        spans.push(Span::raw(c.to_string()));
+        i += 1;
+    }
+    if spans.is_empty() {
+        spans.push(Span::raw(""));
+    }
+    spans
+}
+
+pub fn markdown_lines(text: &str, width: usize) -> Vec<Line<'static>> {
+    let width = width.max(8);
+    let mut out: Vec<Line<'static>> = Vec::new();
+    let mut in_code = false;
+    for raw in text.split('\n') {
+        let trimmed = raw.trim_end();
+        if trimmed.trim_start().starts_with("```") {
+            if in_code {
+                in_code = false;
+                out.push(Line::from(Span::styled(
+                    "└────",
+                    Style::default().fg(Color::DarkGray),
+                )));
+            } else {
+                in_code = true;
+                let lang = trimmed.trim().trim_start_matches('`');
+                let label = if lang.is_empty() { "code" } else { lang };
+                out.push(Line::from(Span::styled(
+                    format!("┌─ {label}"),
+                    Style::default().fg(Color::DarkGray),
+                )));
+            }
+            continue;
+        }
+        if in_code {
+            let mut spans = vec![Span::styled(
+                "│ ",
+                Style::default().fg(Color::DarkGray),
+            )];
+            spans.extend(highlight_code(trimmed));
+            out.push(Line::from(spans));
+            continue;
+        }
+        if trimmed.trim().is_empty() {
+            out.push(Line::from(""));
+            continue;
+        }
+        let indent_len = trimmed.len() - trimmed.trim_start().len();
+        let body = &trimmed[indent_len..];
+        if let Some(rest) = body.strip_prefix("### ") {
+            out.push(Line::from(Span::styled(
+                rest.to_string(),
+                Style::default()
+                    .fg(ACCENT)
+                    .add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
+            )));
+            continue;
+        }
+        if let Some(rest) = body.strip_prefix("## ") {
+            out.push(Line::from(Span::styled(
+                rest.to_string(),
+                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+            )));
+            continue;
+        }
+        if let Some(rest) = body.strip_prefix("# ") {
+            out.push(Line::from(Span::styled(
+                rest.to_string(),
+                Style::default()
+                    .fg(ACCENT)
+                    .add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
+            )));
+            continue;
+        }
+        if let Some(rest) = body.strip_prefix("- ").or_else(|| body.strip_prefix("* ")) {
+            for (index, wrapped) in wrap_text(rest, width.saturating_sub(2).max(8))
+                .into_iter()
+                .enumerate()
+            {
+                let lead = if index == 0 { "• " } else { "  " };
+                let mut spans = vec![Span::raw(lead)];
+                spans.extend(inline_spans(&wrapped));
+                out.push(Line::from(spans));
+            }
+            continue;
+        }
+        if let Some(rest) = body.strip_prefix("> ") {
+            for wrapped in wrap_text(rest, width.saturating_sub(2).max(8)) {
+                out.push(Line::from(vec![
+                    Span::styled("│ ", Style::default().fg(Color::DarkGray)),
+                    Span::styled(
+                        wrapped,
+                        Style::default()
+                            .fg(Color::Gray)
+                            .add_modifier(Modifier::ITALIC),
+                    ),
+                ]));
+            }
+            continue;
+        }
+        for wrapped in wrap_text(body, width) {
+            out.push(Line::from(inline_spans(&wrapped)));
+        }
+    }
+    out
+}
+
 fn splash_lines(state: &TuiState, width: u16) -> Vec<Line<'static>> {
     let title = "T I P P L E T R E E";
     let phase = state.shimmer_phase();
@@ -264,18 +637,12 @@ fn splash_lines(state: &TuiState, width: u16) -> Vec<Line<'static>> {
         state.spinner_frame(),
         tipple_core::protocol::PROTOCOL_VERSION
     );
-    let tagline = "   Type a prompt and press Enter. Esc or q quits.";
+    let tagline = "   Type a prompt and press Enter. / commands · Esc or q quits.";
     let _ = width;
     vec![
         Line::from(spans),
-        Line::from(Span::styled(
-            subtitle,
-            Style::default().fg(Color::Gray),
-        )),
-        Line::from(Span::styled(
-            tagline,
-            Style::default().fg(Color::DarkGray),
-        )),
+        Line::from(Span::styled(subtitle, Style::default().fg(Color::Gray))),
+        Line::from(Span::styled(tagline, Style::default().fg(Color::DarkGray))),
         Line::from(""),
     ]
 }
@@ -283,14 +650,11 @@ fn splash_lines(state: &TuiState, width: u16) -> Vec<Line<'static>> {
 fn draw_transcript(frame: &mut Frame, state: &TuiState, area: Rect) {
     let block = Block::bordered()
         .border_style(Style::default().fg(if state.focus == Focus::Transcript {
-            Color::Rgb(140, 200, 255)
+            ACCENT
         } else {
             Color::DarkGray
         }))
-        .title(Span::styled(
-            " Transcript ",
-            Style::default().fg(Color::Gray),
-        ));
+        .title(Span::styled(" Transcript ", Style::default().fg(Color::Gray)));
     let inner = block.inner(area);
     frame.render_widget(block, area);
     if inner.height == 0 || inner.width == 0 {
@@ -301,8 +665,9 @@ fn draw_transcript(frame: &mut Frame, state: &TuiState, area: Rect) {
     if state.is_splash() {
         lines.extend(splash_lines(state, inner.width));
     }
+    let body_start = lines.len();
     let body = transcript_lines(state, inner.width as usize);
-    let total = lines.len() + body.len();
+    let total = body_start + body.len();
     let viewport = inner.height as usize;
     let max_scroll = total.saturating_sub(viewport);
     let scroll = state.scroll_from_bottom.min(max_scroll);
@@ -310,9 +675,11 @@ fn draw_transcript(frame: &mut Frame, state: &TuiState, area: Rect) {
     let end = (start + viewport).min(total);
     lines.extend(body);
     if start < lines.len() && end > 0 {
-        let visible: Vec<Line<'static>> = lines[start.min(lines.len())..end.min(lines.len())].to_vec();
+        let visible: Vec<Line<'static>> =
+            lines[start.min(lines.len())..end.min(lines.len())].to_vec();
         frame.render_widget(Paragraph::new(visible), inner);
     }
+
     if !state.follow_tail_active() {
         let hint = format!(" ↓ new output · G to follow ({}) ", scroll);
         if inner.height >= 1 {
@@ -322,9 +689,7 @@ fn draw_transcript(frame: &mut Frame, state: &TuiState, area: Rect) {
             frame.render_widget(
                 Paragraph::new(Span::styled(
                     hint,
-                    Style::default()
-                        .fg(Color::Black)
-                        .bg(Color::Rgb(140, 200, 255)),
+                    Style::default().fg(Color::Black).bg(ACCENT),
                 )),
                 hint_area,
             );
@@ -335,47 +700,71 @@ fn draw_transcript(frame: &mut Frame, state: &TuiState, area: Rect) {
 fn draw_composer(frame: &mut Frame, state: &TuiState, area: Rect) {
     let block = Block::bordered()
         .border_style(Style::default().fg(if state.focus == Focus::Composer {
-            Color::Rgb(140, 200, 255)
+            ACCENT
         } else {
             Color::DarkGray
         }))
         .title(Span::styled(" Prompt ", Style::default().fg(Color::Gray)));
     let inner = block.inner(area);
     frame.render_widget(block, area);
-    if inner.height == 0 {
+    if inner.height == 0 || inner.width == 0 {
         return;
     }
-    let prompt_style = Style::default().fg(Color::Gray);
-    let mut spans: Vec<Span<'static>> = vec![Span::styled(PROMPT_SYMBOL, prompt_style)];
-    if state.input.is_empty() {
-        spans.push(Span::styled(
-            "ask TippleTree…  / commands  @ files",
-            Style::default().fg(Color::DarkGray),
-        ));
-    } else {
-        spans.push(Span::raw(state.input.clone()));
-    }
-    frame.render_widget(Paragraph::new(Line::from(spans)), inner);
-    if state.focus == Focus::Composer && state.cursor_visible() {
-        let cursor = if state.input.is_empty() {
-            0
+    let text_lines: Vec<&str> = state.input.split('\n').collect();
+    let cursor_chars: Vec<char> = state.input.chars().collect();
+    let cursor = state.cursor.min(cursor_chars.len());
+    let mut line_index = 0usize;
+    let mut col = 0usize;
+    for (index, ch) in cursor_chars.iter().take(cursor).enumerate() {
+        let _ = index;
+        if *ch == '\n' {
+            line_index += 1;
+            col = 0;
         } else {
-            state.input.chars().count()
+            col += 1;
+        }
+    }
+    let visible_rows = inner.height as usize;
+    let offset = if line_index >= visible_rows {
+        line_index + 1 - visible_rows
+    } else {
+        0
+    };
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    for (index, text_line) in text_lines.iter().enumerate().skip(offset).take(visible_rows) {
+        let mut spans: Vec<Span<'static>> = Vec::new();
+        if index == 0 {
+            spans.push(Span::styled(PROMPT_SYMBOL, Style::default().fg(Color::Gray)));
+        }
+        if text_line.is_empty() && state.input.is_empty() {
+            spans.push(Span::styled(
+                "ask TippleTree…  / commands  @ files",
+                Style::default().fg(Color::DarkGray),
+            ));
+        } else {
+            spans.push(Span::raw((*text_line).to_string()));
+        }
+        lines.push(Line::from(spans));
+    }
+    frame.render_widget(Paragraph::new(lines), inner);
+    if state.focus == Focus::Composer && state.cursor_visible() {
+        let prefix_width = if line_index == 0 {
+            PROMPT_SYMBOL.chars().count()
+        } else {
+            0
         };
-        let x = inner.x + (PROMPT_SYMBOL.chars().count() as u16) + cursor as u16;
+        let x = inner.x + (prefix_width + col) as u16;
+        let y = inner.y + (line_index - offset) as u16;
         let x = x.min(inner.x + inner.width.saturating_sub(1));
-        frame.set_cursor_position((x, inner.y));
+        frame.set_cursor_position((x, y));
     }
 }
 
 fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
     let bg = Style::default().bg(Color::Rgb(28, 32, 42)).fg(Color::Gray);
     frame.render_widget(Block::default().style(bg), area);
-    let (state_span, state_text) = if state.is_streaming() {
-        (
-            format!(" {} streaming", state.spinner_frame()),
-            Color::Rgb(140, 200, 255),
-        )
+    let (state_span, state_color) = if state.is_streaming() {
+        (format!(" {} streaming", state.spinner_frame()), ACCENT)
     } else {
         (" ○ idle".to_string(), Color::Gray)
     };
@@ -385,9 +774,14 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
         state.tokens, cost
     );
     let left = Line::from(vec![
-        Span::styled(state_span, Style::default().fg(state_text).add_modifier(Modifier::BOLD)),
         Span::styled(
-            format!("  model: {}  ", state.model),
+            state_span,
+            Style::default()
+                .fg(state_color)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            format!("  {}/{}  ", state.provider, state.model),
             Style::default().fg(Color::Gray),
         ),
     ]);
@@ -415,7 +809,10 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
 fn draw_sidebar(frame: &mut Frame, area: Rect) {
     let block = Block::bordered()
         .border_style(Style::default().fg(Color::DarkGray))
-        .title(Span::styled(" Files │ Diff │ Todo ", Style::default().fg(Color::Gray)));
+        .title(Span::styled(
+            " Files │ Diff │ Todo ",
+            Style::default().fg(Color::Gray),
+        ));
     let text = vec![
         Line::from(""),
         Line::from(Span::styled(
@@ -439,6 +836,158 @@ fn draw_sidebar(frame: &mut Frame, area: Rect) {
     frame.render_widget(Paragraph::new(text).block(block), area);
 }
 
+fn centered_rect(area: Rect, width: u16, height: u16) -> Rect {
+    let width = width.min(area.width).max(1);
+    let height = height.min(area.height).max(1);
+    let x = area.x + (area.width.saturating_sub(width)) / 2;
+    let y = area.y + (area.height.saturating_sub(height)) / 2;
+    Rect::new(x, y, width, height)
+}
+
+fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRects) {
+    if state.palette_active() && state.model_picker.is_none() && !state.help_open {
+        let matches = state.palette_matches();
+        let height = (matches.len().max(1) as u16) + 2;
+        let width = rects.composer.width.min(64);
+        let y = rects.composer.y.saturating_sub(height);
+        let palette_area = Rect::new(rects.composer.x, y.max(area.y), width, height);
+        frame.render_widget(Clear, palette_area);
+        let block = Block::bordered()
+            .border_style(Style::default().fg(ACCENT))
+            .title(Span::styled(
+                " Commands ",
+                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+            ));
+        let mut lines: Vec<Line<'static>> = Vec::new();
+        if matches.is_empty() {
+            lines.push(Line::from(Span::styled(
+                " no matching command",
+                Style::default().fg(Color::DarkGray),
+            )));
+        }
+        let selected = state.palette_index();
+        for (index, (name, description)) in matches.iter().enumerate() {
+            let is_selected = index == selected && !matches.is_empty();
+            let style = if is_selected {
+                Style::default()
+                    .fg(Color::Black)
+                    .bg(ACCENT)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(Color::Gray)
+            };
+            let marker = if is_selected { "▸ " } else { "  " };
+            lines.push(Line::from(Span::styled(
+                format!("{marker}{name:<10} {description}"),
+                style,
+            )));
+        }
+        frame.render_widget(Paragraph::new(lines).block(block), palette_area);
+    }
+
+    if let Some(picker) = &state.model_picker {
+        let models = state.filtered_models();
+        let height = (models.len().max(1) as u16 + 5).min(area.height);
+        let width = area.width.saturating_sub(4).min(58);
+        let picker_area = centered_rect(area, width, height);
+        frame.render_widget(Clear, picker_area);
+        let block = Block::bordered()
+            .border_style(Style::default().fg(ACCENT))
+            .title(Span::styled(
+                " Model switcher ",
+                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+            ));
+        let mut lines: Vec<Line<'static>> = Vec::new();
+        lines.push(Line::from(vec![
+            Span::styled("filter: ", Style::default().fg(Color::DarkGray)),
+            Span::raw(picker.filter.clone()),
+            Span::styled(CURSOR_BLOCK.to_string(), Style::default().fg(ACCENT)),
+        ]));
+        lines.push(Line::from(""));
+        let selected = state.picker_index();
+        for (index, model) in models.iter().enumerate() {
+            let is_current = model.provider == state.provider && model.id == state.model;
+            let is_selected = index == selected && !models.is_empty();
+            let style = if is_selected {
+                Style::default()
+                    .fg(Color::Black)
+                    .bg(ACCENT)
+                    .add_modifier(Modifier::BOLD)
+            } else if is_current {
+                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(Color::Gray)
+            };
+            let marker = if is_selected { "▸ " } else { "  " };
+            let current = if is_current { "  ✓" } else { "" };
+            lines.push(Line::from(Span::styled(
+                format!("{marker}{:<9} {}{current}", model.provider, model.id),
+                style,
+            )));
+        }
+        if models.is_empty() {
+            lines.push(Line::from(Span::styled(
+                "  no models match the filter",
+                Style::default().fg(Color::DarkGray),
+            )));
+        }
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            " ↑↓ move · Enter select · Esc cancel",
+            Style::default().fg(Color::DarkGray),
+        )));
+        frame.render_widget(Paragraph::new(lines).block(block), picker_area);
+    }
+
+    if state.help_open {
+        let help_area = centered_rect(area, 62, 18);
+        frame.render_widget(Clear, help_area);
+        let block = Block::bordered()
+            .border_style(Style::default().fg(ACCENT))
+            .title(Span::styled(
+                " Help ",
+                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+            ));
+        let entries = [
+            ("Enter", "send prompt (or pick command)"),
+            ("Shift+Enter", "insert newline"),
+            ("Up / Down", "history (single line) or move cursor"),
+            ("Left / Right", "move cursor"),
+            ("Ctrl+W", "delete previous word"),
+            ("Ctrl+A / Ctrl+E", "line start / end"),
+            ("Ctrl+U / Ctrl+K", "kill line / kill to end"),
+            ("/", "open command palette"),
+            ("Tab", "complete command / toggle focus"),
+            ("j k / PgUp PgDn", "scroll transcript"),
+            ("g / G", "top / follow tail"),
+            ("r / t", "toggle reasoning / tool output"),
+            ("Ctrl+B", "toggle side panel"),
+            ("Esc", "clear, interrupt, then quit"),
+            ("Ctrl+C", "quit"),
+        ];
+        let mut lines: Vec<Line<'static>> = Vec::new();
+        for (key, description) in entries {
+            lines.push(Line::from(vec![
+                Span::styled(format!("  {key:<16}"), Style::default().fg(ACCENT)),
+                Span::styled(description.to_string(), Style::default().fg(Color::Gray)),
+            ]));
+        }
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            format!(
+                "  Commands: {}",
+                COMMANDS
+                    .iter()
+                    .map(|(name, _)| *name)
+                    .collect::<Vec<_>>()
+                    .join("  ")
+            ),
+            Style::default().fg(Color::DarkGray),
+        )));
+        frame.render_widget(Paragraph::new(lines).block(block), help_area);
+    }
+}
+
 pub fn buffer_text(buf: &Buffer) -> String {
     let mut out = String::new();
     let width = buf.area.width as usize;
@@ -454,16 +1003,22 @@ pub fn buffer_text(buf: &Buffer) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::{AppEvent, Event, Message, Role, TuiState};
+    use crate::state::{AppEvent, Event, TuiState};
     use ratatui::backend::TestBackend;
     use ratatui::Terminal;
 
-    fn render(state: &TuiState, width: u16, height: u16) -> (String, Terminal<TestBackend>) {
+    fn render(state: &TuiState, width: u16, height: u16) -> String {
         let backend = TestBackend::new(width, height);
         let mut terminal = Terminal::new(backend).unwrap();
         terminal.draw(|frame| draw(frame, state)).unwrap();
-        let text = buffer_text(terminal.backend().buffer());
-        (text, terminal)
+        buffer_text(terminal.backend().buffer())
+    }
+
+    fn pressed(code: crossterm::event::KeyCode) -> Event {
+        Event::Key(crossterm::event::KeyEvent::new(
+            code,
+            crossterm::event::KeyModifiers::NONE,
+        ))
     }
 
     #[test]
@@ -501,13 +1056,13 @@ mod tests {
     fn renders_splash_header_composer_and_status() {
         let mut state = TuiState::new();
         state.apply(Event::Tick(500));
-        let (text, _) = render(&state, 100, 30);
+        let text = render(&state, 100, 30);
         assert!(text.contains("T I P P L E T R E E"));
         assert!(text.contains("TippleTree"));
         assert!(text.contains("Prompt"));
         assert!(text.contains("Transcript"));
-        assert!(text.contains("idle"), "{text}");
-        assert!(text.contains("claude-sonnet"));
+        assert!(text.contains("idle"));
+        assert!(text.contains("anthropic/claude-sonnet"));
     }
 
     #[test]
@@ -519,24 +1074,86 @@ mod tests {
             "streaming reply body".to_string(),
         )));
         state.apply(Event::Tick(240));
-        let (text, _) = render(&state, 100, 30);
+        let text = render(&state, 100, 30);
         assert!(text.contains("streaming reply body"));
         assert!(text.contains("streaming"));
-        assert!(text.contains(SPINNER_FRAMES_LABEL));
+        assert!(text.contains("⠸"));
     }
 
-    const SPINNER_FRAMES_LABEL: &str = "⠸";
+    #[test]
+    fn renders_tool_cards_with_statuses() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(AppEvent::ToolCallStarted {
+            name: "read_file".to_string(),
+            summary: "src/lib.rs".to_string(),
+        }));
+        let text = render(&state, 100, 30);
+        assert!(text.contains("read_file"));
+        assert!(text.contains("running"));
+        assert!(text.contains("src/lib.rs"));
+        state.apply(Event::App(AppEvent::ToolCallProgress(
+            "fn main() {}".to_string(),
+        )));
+        state.apply(Event::App(AppEvent::ToolCallCompleted { ok: true }));
+        state.tools_expanded = true;
+        let text = render(&state, 100, 30);
+        assert!(text.contains("done"));
+        assert!(text.contains("fn main() {}"));
+        state.apply(Event::App(AppEvent::ToolCallStarted {
+            name: "cargo test".to_string(),
+            summary: "".to_string(),
+        }));
+        state.apply(Event::App(AppEvent::ToolCallCompleted { ok: false }));
+        let text = render(&state, 100, 30);
+        assert!(text.contains("failed"));
+    }
+
+    #[test]
+    fn reasoning_block_is_collapsed_until_expanded() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(AppEvent::ReasoningDelta(
+            "secret chain of thought".to_string(),
+        )));
+        let text = render(&state, 100, 30);
+        assert!(text.contains("thinking"));
+        assert!(text.contains("r to expand"));
+        assert!(!text.contains("secret chain of thought"));
+        state.reasoning_expanded = true;
+        let text = render(&state, 100, 30);
+        assert!(text.contains("secret chain of thought"));
+    }
+
+    #[test]
+    fn markdown_headings_bullets_and_code_are_rendered() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.messages.push(Message::new(
+            Role::Assistant,
+            "# Title\n- item one\nUse `inline` here\n```rust\nlet x = 1;\n```",
+        ));
+        let text = render(&state, 100, 30);
+        assert!(text.contains("Title"));
+        assert!(text.contains("• item one"));
+        assert!(text.contains("inline"));
+        assert!(text.contains("┌─ rust"));
+        assert!(text.contains("let x = 1;"));
+    }
 
     #[test]
     fn transcript_is_virtualized_to_tail() {
         let mut state = TuiState::new();
         state.had_user_message = true;
         for index in 0..80 {
-            state
-                .messages
-                .push(Message::new(Role::Assistant, format!("line-{index:03} filler")));
+            state.messages.push(Message::new(
+                Role::Assistant,
+                format!("line-{index:03} filler"),
+            ));
         }
-        let (text, _) = render(&state, 80, 16);
+        let text = render(&state, 80, 16);
         assert!(text.contains("line-079"));
         assert!(!text.contains("line-000"));
     }
@@ -546,12 +1163,13 @@ mod tests {
         let mut state = TuiState::new();
         state.had_user_message = true;
         for index in 0..80 {
-            state
-                .messages
-                .push(Message::new(Role::Assistant, format!("line-{index:03} filler")));
+            state.messages.push(Message::new(
+                Role::Assistant,
+                format!("line-{index:03} filler"),
+            ));
         }
         state.scroll_up(60);
-        let (text, _) = render(&state, 80, 16);
+        let text = render(&state, 80, 16);
         assert!(!text.contains("line-079"));
         assert!(text.contains("to follow"));
     }
@@ -561,7 +1179,7 @@ mod tests {
         let mut state = TuiState::new();
         state.had_user_message = true;
         state.sidebar_open = true;
-        let (text, _) = render(&state, 120, 30);
+        let text = render(&state, 120, 30);
         assert!(text.contains("Side panel placeholder"));
     }
 
@@ -570,14 +1188,56 @@ mod tests {
         let mut state = TuiState::new();
         state.had_user_message = true;
         state.input = "hello tipple".to_string();
-        let (text, _) = render(&state, 100, 30);
+        let text = render(&state, 100, 30);
         assert!(text.contains("hello tipple"));
+    }
+
+    #[test]
+    fn slash_palette_renders_filtered_entries() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.apply(pressed(crossterm::event::KeyCode::Char('/')));
+        let text = render(&state, 100, 30);
+        assert!(text.contains("/model"));
+        assert!(text.contains("/clear"));
+        assert!(text.contains("/help"));
+        assert!(text.contains("/quit"));
+        for ch in "mo".chars() {
+            state.apply(pressed(crossterm::event::KeyCode::Char(ch)));
+        }
+        let text = render(&state, 100, 30);
+        assert!(text.contains("/model"));
+        assert!(!text.contains("/clear"));
+    }
+
+    #[test]
+    fn model_picker_overlay_renders_models() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.model_picker = Some(crate::state::ModelPicker {
+            filter: String::new(),
+            selected: 0,
+        });
+        let text = render(&state, 100, 30);
+        assert!(text.contains("Model switcher"));
+        assert!(text.contains("claude-sonnet"));
+        assert!(text.contains("gpt-5-codex"));
+    }
+
+    #[test]
+    fn help_overlay_renders_bindings() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.help_open = true;
+        let text = render(&state, 100, 30);
+        assert!(text.contains("Help"));
+        assert!(text.contains("Shift+Enter"));
     }
 
     #[test]
     fn tiny_terminal_degrades_gracefully() {
         let state = TuiState::new();
-        let (text, _) = render(&state, 10, 4);
+        let text = render(&state, 10, 4);
         assert!(text.contains("TippleTree"));
     }
 
@@ -588,5 +1248,13 @@ mod tests {
         for line in lines {
             assert!(line.chars().count() <= 12);
         }
+    }
+
+    #[test]
+    fn code_highlighting_styles_keywords_strings_and_comments() {
+        let spans = highlight_code("let x = \"hi\"; // note");
+        let rendered: String = spans.iter().map(|span| span.content.to_string()).collect();
+        assert_eq!(rendered, "let x = \"hi\"; // note");
+        assert!(spans.len() > 1);
     }
 }
