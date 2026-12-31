@@ -513,6 +513,7 @@ impl AgentLoop {
                 session_id: self.session_id().map(str::to_string),
             });
 
+            let git_context = crate::git_context::snapshot(&self.cwd).await;
             let mut effective_system = self.config.system.clone().or_else(|| {
                 Some(crate::config::default_system_prompt(
                     &tool_definitions
@@ -527,6 +528,12 @@ impl AgentLoop {
                     system.push_str(&context_prompt);
                 } else {
                     effective_system = Some(context_prompt.clone());
+                }
+            }
+            if let Some(git_context) = &git_context {
+                if let Some(system) = effective_system.as_mut() {
+                    system.push_str("\n\n");
+                    system.push_str(git_context);
                 }
             }
             for context_text in &hook_context {
@@ -1868,6 +1875,53 @@ mod tests {
         assert_eq!(title.as_deref(), Some("Fix the login redirect bug please"));
         let summaries = store.list().unwrap();
         assert_eq!(summaries[0].title, title);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn git_command(dir: &std::path::Path, args: &[&str]) {
+        let output = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .output()
+            .expect("git available");
+        assert!(
+            output.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[tokio::test]
+    async fn git_snapshot_is_included_in_system_prompt() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-loop-git-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        git_command(&dir, &["init", "-q"]);
+        git_command(&dir, &["config", "user.name", "Test User"]);
+        git_command(&dir, &["config", "user.email", "test@example.com"]);
+        std::fs::write(dir.join("file.txt"), "first\n").unwrap();
+        git_command(&dir, &["add", "file.txt"]);
+        git_command(&dir, &["commit", "-q", "-m", "Add initial file"]);
+        std::fs::write(dir.join("file.txt"), "changed\n").unwrap();
+        let provider = Arc::new(MockProvider::new("anthropic", vec![text_events("ok")]));
+        let registry = Arc::new(registry_with(&["echo"]));
+        let agent = AgentLoop::new(provider.clone(), registry, LoopConfig::new("model"), dir.clone());
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("hello")], cancel);
+        let outcome = handle.await.unwrap();
+        let _ = drain(&mut rx);
+        assert_eq!(outcome.stop_reason, StopReason::EndTurn);
+        let requests = provider.requests();
+        let system = requests[0].system.as_deref().unwrap_or("");
+        assert!(system.contains("Git snapshot:"));
+        assert!(system.contains("branch:"));
+        assert!(system.contains("Add initial file"));
+        assert!(system.contains("file.txt"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

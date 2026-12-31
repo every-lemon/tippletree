@@ -3,6 +3,7 @@ pub mod cancel;
 pub mod compaction;
 pub mod config;
 pub mod event;
+pub mod git_context;
 pub mod hooks;
 pub mod subagent;
 

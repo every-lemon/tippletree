@@ -1,5 +1,6 @@
 pub mod apply_patch;
 pub mod edit;
+pub mod git;
 pub mod glob;
 pub mod grep;
 pub mod read;
@@ -31,5 +32,8 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(apply_patch::ApplyPatchTool),
         Arc::new(todo::TodoTool::new(todo_list.clone())),
         Arc::new(web_fetch::WebFetchTool),
+        Arc::new(git::GitStatusTool),
+        Arc::new(git::GitDiffTool),
+        Arc::new(git::GitLogTool),
     ]
 }
