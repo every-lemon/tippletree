@@ -157,6 +157,19 @@ pub fn drive(state: &mut TuiState, backend: &mut Backend, event: Event) {
     backend.drain(state);
 }
 
+pub fn osc_title_sequence(title: &str) -> String {
+    let clean: String = title.chars().filter(|ch| !ch.is_control()).collect();
+    format!("\x1b]2;{clean}\x07")
+}
+
+pub fn osc_notify_sequence(text: &str) -> String {
+    let clean: String = text
+        .chars()
+        .map(|ch| if ch == ';' || ch.is_control() { ' ' } else { ch })
+        .collect();
+    format!("\x1b]777;notify;TippleTree;{clean}\x07")
+}
+
 pub fn osc52_sequence(text: &str) -> String {
     format!("\x1b]52;c;{}\x07", base64_encode(text.as_bytes()))
 }
@@ -218,6 +231,7 @@ fn event_loop(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> io::Resu
     state.mouse_enabled = prefs.mouse_enabled;
     state.reduced_motion = prefs.reduced_motion;
     state.wrap = prefs.wrap_enabled;
+    state.notify = prefs.notify_enabled;
     if let Some(theme) = initial_theme() {
         state.set_theme(&theme);
     }
@@ -239,8 +253,16 @@ fn event_loop(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> io::Resu
         }));
     }
     let mut last = Instant::now();
+    let mut last_title = String::new();
     loop {
         terminal.draw(|frame| ui::draw(frame, &mut state))?;
+        let title = state.terminal_title();
+        if title != last_title {
+            let mut out = stdout();
+            let _ = out.write_all(osc_title_sequence(&title).as_bytes());
+            let _ = out.flush();
+            last_title = title;
+        }
         let timeout = Duration::from_millis(state.frame_timeout_ms());
         if ct_event::poll(timeout)? {
             match ct_event::read()? {
@@ -255,6 +277,12 @@ fn event_loop(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> io::Resu
                 }
                 CtEvent::Paste(text) => {
                     drive(&mut state, &mut backend, Event::Paste(text));
+                }
+                CtEvent::FocusGained => {
+                    drive(&mut state, &mut backend, Event::Focus(true));
+                }
+                CtEvent::FocusLost => {
+                    drive(&mut state, &mut backend, Event::Focus(false));
                 }
                 _ => {}
             }
@@ -280,18 +308,28 @@ fn event_loop(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> io::Resu
             let _ = out.write_all(osc52_sequence(&text).as_bytes());
             let _ = out.flush();
         }
+        if let Some(text) = state.take_completion_notice() {
+            let mut out = stdout();
+            let _ = out.write_all(b"\x07");
+            let _ = out.write_all(osc_notify_sequence(&text).as_bytes());
+            let _ = out.flush();
+        }
         if state.prefs_dirty {
             let prefs = TuiPrefs {
                 sidebar_width: state.sidebar_width,
                 mouse_enabled: state.mouse_enabled,
                 reduced_motion: state.reduced_motion,
                 wrap_enabled: state.wrap,
+                notify_enabled: state.notify,
             };
             let _ = save_prefs(&prefs);
             state.prefs_dirty = false;
         }
         if state.quit {
             backend.shutdown();
+            let mut out = stdout();
+            let _ = out.write_all(b"\x1b]2;\x07");
+            let _ = out.flush();
             return Ok(());
         }
     }
@@ -424,5 +462,18 @@ mod tests {
         assert!(sequence.starts_with("\x1b]52;c;"));
         assert!(sequence.contains("aGk="));
         assert!(sequence.ends_with("\x07"));
+    }
+
+    #[test]
+    fn osc_sequences_are_terminal_safe() {
+        assert_eq!(osc_title_sequence("TippleTree · demo"), "\x1b]2;TippleTree · demo\x07");
+        assert_eq!(
+            osc_title_sequence("bad\x07title"),
+            "\x1b]2;badtitle\x07"
+        );
+        assert_eq!(
+            osc_notify_sequence("done; now"),
+            "\x1b]777;notify;TippleTree;done  now\x07"
+        );
     }
 }
