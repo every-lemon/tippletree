@@ -36,7 +36,7 @@ writes `config.toml` for you.
 
 | Command | What it does |
 | --- | --- |
-| `tipple` | Launch the interactive TUI (alternate screen, mouse, themes) |
+| `tipple [--theme <name>]` | Launch the interactive TUI (alternate screen, mouse, themes); `--theme` or `TIPPLE_TREE_THEME` picks `dark`, `light`, `high-contrast`, `forest`, `sunset` |
 | `tipple run [prompt]` | One-shot agent run; flags `--model`, `--provider`, `--cwd`, `--max-turns`, `--resume <session>`, `--agent <name>`, `--demo`, `--json` |
 | `tipple models [provider]` | List the provider catalog and mark the configured default |
 | `tipple auth set <provider> [key]` | Save a provider API key to config (prompts on a TTY) |
@@ -59,7 +59,11 @@ writes `config.toml` for you.
   `/settings`, `/theme`, `/find`, `/mouse`, `/animations`, `/clear`, `/help`,
   `/quit`) plus command templates from `.tippletree/commands` and
   `~/.config/tippletree/commands`, and an `@` file mention picker.
-- Side panel (`Ctrl+B`) with Files, Diff, Todo, and Usage tabs.
+- Side panel (`Ctrl+B`) with Files, Diff, Todo, and Usage tabs; `/diff`
+  jumps to the Diff tab for the current workspace changes and the Files
+  tab refreshes after write/edit tools.
+- Status bar shows the short workspace path, git branch with dirty count,
+  agent mode, and permission mode.
 - Approval overlay for tool permission prompts (`y` allow once, `a` always
   allow, `n` deny); `Esc` cancels a running turn, `Ctrl+C` twice exits.
 - Transcript find (`Ctrl+F`, `n/N` to jump) and visual copy mode (`v` in

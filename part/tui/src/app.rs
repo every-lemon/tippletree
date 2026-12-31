@@ -57,6 +57,7 @@ impl Backend {
                         }
                         Effect::SetAgent(name) => CoreCommand::SetAgent(name),
                         Effect::Compact => CoreCommand::Compact,
+                        Effect::RefreshWorkspace => CoreCommand::RefreshWorkspace,
                         Effect::SwitchModel { provider, model } => {
                             CoreCommand::SwitchModel { provider, model }
                         }
@@ -181,6 +182,24 @@ fn base64_encode(bytes: &[u8]) -> String {
     out
 }
 
+pub fn initial_theme() -> Option<String> {
+    for key in ["TIPPLE_TREE_THEME", "TIPPLETREE_THEME"] {
+        if let Ok(value) = std::env::var(key) {
+            let name = value.trim().to_ascii_lowercase();
+            if crate::theme::theme_names().contains(&name.as_str()) {
+                return Some(name);
+            }
+        }
+    }
+    if let Ok(config) = tipple_config::load() {
+        let name = config.general.theme.trim().to_ascii_lowercase();
+        if crate::theme::theme_names().contains(&name.as_str()) {
+            return Some(name);
+        }
+    }
+    None
+}
+
 pub fn run() -> io::Result<()> {
     let mut guard = TerminalGuard::enter()?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
@@ -196,6 +215,9 @@ fn event_loop(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> io::Resu
     state.mouse_enabled = prefs.mouse_enabled;
     state.reduced_motion = prefs.reduced_motion;
     state.wrap = prefs.wrap_enabled;
+    if let Some(theme) = initial_theme() {
+        state.set_theme(&theme);
+    }
     let mut mouse_captured = true;
     let mut backend = Backend::launch();
     backend.drain(&mut state);
@@ -206,6 +228,12 @@ fn event_loop(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> io::Resu
         state.apply(Event::App(AppEvent::WorkspaceFiles(
             crate::workspace::find_files(&cwd, crate::workspace::MAX_WORKSPACE_FILES),
         )));
+        let context = crate::workspace::git_context(&cwd);
+        state.apply(Event::App(AppEvent::GitContext {
+            cwd: cwd.display().to_string(),
+            branch: context.branch,
+            dirty: context.dirty,
+        }));
     }
     let mut last = Instant::now();
     loop {

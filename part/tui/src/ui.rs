@@ -6,8 +6,8 @@ use ratatui::widgets::{Block, Clear, Paragraph};
 use ratatui::Frame;
 
 use crate::state::{
-    Focus, Hit, HitKind, Message, OnboardingStep, Part, PaneRects, Role, SideTab, ToolCall,
-    ToolStatus, TuiState, COMMANDS,
+    CachedMessage, Focus, Hit, HitKind, Message, MessageCacheKey, OnboardingStep, Part, PaneRects,
+    Role, SideTab, ToolCall, ToolStatus, TuiState, COMMANDS,
 };
 use crate::theme::Theme;
 
@@ -184,23 +184,145 @@ fn role_label(role: Role) -> &'static str {
     }
 }
 
+fn message_cache_key(state: &TuiState, width: usize) -> MessageCacheKey {
+    MessageCacheKey {
+        width: width as u16,
+        wrap: state.wrap,
+        theme: state.theme_name.clone(),
+        reasoning_expanded: state.reasoning_expanded,
+        tools_expanded: state.tools_expanded,
+        subagents_expanded: state.subagents_expanded,
+    }
+}
+
+fn message_fingerprint(message: &Message, state: &TuiState, is_last: bool) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    std::mem::discriminant(&message.role).hash(&mut hasher);
+    message.streaming.hash(&mut hasher);
+    if is_last && message.streaming {
+        let phase = (state.shimmer_phase() * 40.0).round() as u32;
+        phase.hash(&mut hasher);
+        state.cursor_visible().hash(&mut hasher);
+        state.elapsed_ms.hash(&mut hasher);
+    }
+    for part in &message.parts {
+        match part {
+            Part::Text(text) => {
+                0u8.hash(&mut hasher);
+                text.len().hash(&mut hasher);
+                text.as_bytes().first().hash(&mut hasher);
+                text.as_bytes().last().hash(&mut hasher);
+            }
+            Part::Reasoning(text) => {
+                1u8.hash(&mut hasher);
+                text.len().hash(&mut hasher);
+            }
+            Part::Tool(call) => {
+                2u8.hash(&mut hasher);
+                call.name.hash(&mut hasher);
+                call.summary.hash(&mut hasher);
+                call.output.len().hash(&mut hasher);
+                call.expanded.hash(&mut hasher);
+                std::mem::discriminant(&call.status).hash(&mut hasher);
+                call.started_ms.hash(&mut hasher);
+            }
+            Part::Subagent(subagent) => {
+                3u8.hash(&mut hasher);
+                subagent.id.hash(&mut hasher);
+                subagent.text.len().hash(&mut hasher);
+                subagent.expanded.hash(&mut hasher);
+            }
+        }
+    }
+    hasher.finish()
+}
+
+fn refresh_message_cache(state: &mut TuiState, width: usize) {
+    let width = width.max(8);
+    let key = message_cache_key(state, width);
+    if state.message_cache_key.as_ref() != Some(&key) {
+        state.message_cache_key = Some(key);
+        state.message_cache.clear();
+    }
+    state
+        .message_cache
+        .resize_with(state.messages.len(), CachedMessage::default);
+    let last_index = state.messages.len().saturating_sub(1);
+    for index in 0..state.messages.len() {
+        let fingerprint = message_fingerprint(&state.messages[index], state, index == last_index);
+        let stale = state.message_cache[index].fingerprint != fingerprint
+            || (state.message_cache[index].lines.is_empty()
+                && !state.messages[index].parts.is_empty());
+        if stale {
+            let (message_text_lines, hits) = message_lines(
+                &state.messages[index],
+                width,
+                state,
+                index == last_index,
+                index,
+            );
+            state.message_cache[index] = CachedMessage {
+                fingerprint,
+                lines: message_text_lines,
+                hits,
+            };
+        }
+    }
+}
+
 fn transcript_lines(
-    state: &TuiState,
+    state: &mut TuiState,
     width: usize,
 ) -> (Vec<Line<'static>>, Vec<(usize, Hit)>) {
-    let width = width.max(8);
+    refresh_message_cache(state, width);
     let mut lines: Vec<Line<'static>> = Vec::new();
     let mut pending: Vec<(usize, Hit)> = Vec::new();
-    let last_index = state.messages.len().saturating_sub(1);
-    for (index, message) in state.messages.iter().enumerate() {
-        let (mut message_lines_out, hits) =
-            message_lines(message, width, state, index == last_index, index);
-        for hit in hits {
+    for entry in &state.message_cache {
+        for hit in &entry.hits {
             pending.push((lines.len() + hit.0, hit.1));
         }
-        lines.append(&mut message_lines_out);
+        lines.extend(entry.lines.iter().cloned());
     }
     (lines, pending)
+}
+
+fn transcript_window(
+    state: &mut TuiState,
+    width: usize,
+    viewport: usize,
+) -> (Vec<Line<'static>>, Vec<(usize, Hit)>, usize) {
+    refresh_message_cache(state, width);
+    let total: usize = state
+        .message_cache
+        .iter()
+        .map(|entry| entry.lines.len())
+        .sum();
+    let max_scroll = total.saturating_sub(viewport);
+    let scroll = state.scroll_from_bottom.min(max_scroll);
+    let start = max_scroll.saturating_sub(scroll);
+    let end = (start + viewport).min(total);
+    let mut lines: Vec<Line<'static>> = Vec::with_capacity(end.saturating_sub(start));
+    let mut hits: Vec<(usize, Hit)> = Vec::new();
+    let mut offset = 0usize;
+    for entry in &state.message_cache {
+        let entry_len = entry.lines.len();
+        let entry_start = offset;
+        let entry_end = offset + entry_len;
+        if entry_end > start && entry_start < end {
+            let from = start.saturating_sub(entry_start);
+            let to = end.min(entry_end) - entry_start;
+            lines.extend(entry.lines[from..to].iter().cloned());
+            for hit in &entry.hits {
+                let absolute = entry_start + hit.0;
+                if absolute >= start && absolute < end {
+                    hits.push((absolute - start, hit.1));
+                }
+            }
+        }
+        offset = entry_end;
+    }
+    (lines, hits, total)
 }
 
 fn message_lines(
@@ -796,16 +918,24 @@ fn splash_lines(state: &TuiState, width: u16) -> Vec<Line<'static>> {
     let phase = state.shimmer_phase();
     let mut spans: Vec<Span<'static>> = vec![Span::raw("   ✻  ")];
     spans.extend(shimmer_spans(title, phase, &theme));
+    spans.push(Span::raw("  ✻"));
     let subtitle = format!(
-        "   {}  TippleTree · protocol v{} · mock feed streaming",
+        "   {}  TippleTree · protocol v{} · offline-ready",
         state.spinner_frame(),
         tipple_core::protocol::PROTOCOL_VERSION
     );
-    let tagline = "   Type a prompt and press Enter. / commands · Esc or q quits.";
-    let _ = width;
+    let tagline = "   Type a prompt and press Enter. / commands · @ files · Esc or q quits.";
+    let rule = format!("   {}", "─".repeat(width.saturating_sub(6).min(34) as usize));
     vec![
+        Line::from(""),
         Line::from(spans),
-        Line::from(Span::styled(subtitle, Style::default().fg(theme.foreground))),
+        Line::from(Span::styled(rule, Style::default().fg(theme.muted))),
+        Line::from(Span::styled(
+            subtitle,
+            Style::default()
+                .fg(theme.foreground)
+                .add_modifier(Modifier::BOLD),
+        )),
         Line::from(Span::styled(tagline, Style::default().fg(theme.muted))),
         Line::from(""),
     ]
@@ -823,6 +953,22 @@ fn draw_transcript(frame: &mut Frame, state: &mut TuiState, area: Rect) {
     let inner = block.inner(area);
     frame.render_widget(block, area);
     if inner.height == 0 || inner.width == 0 {
+        return;
+    }
+
+    if state.find.is_none() && !state.is_splash() {
+        let viewport = inner.height as usize;
+        let (visible, hits, _total) = transcript_window(state, inner.width as usize, viewport);
+        if !visible.is_empty() {
+            frame.render_widget(Paragraph::new(visible), inner);
+        }
+        for (line_index, mut hit) in hits {
+            hit.y = inner.y + line_index as u16;
+            hit.x = inner.x;
+            hit.width = inner.width;
+            state.hits.push(hit);
+        }
+        draw_scroll_hint(frame, state, inner);
         return;
     }
 
@@ -855,18 +1001,8 @@ fn draw_transcript(frame: &mut Frame, state: &mut TuiState, area: Rect) {
         };
         state.set_find_matches(matches);
     }
+    let (start, end) = transcript_viewport(total, viewport, state, body_offset);
     let scroll = state.scroll_from_bottom.min(max_scroll);
-    let mut start = max_scroll.saturating_sub(scroll);
-    if state.find.is_some() {
-        if let Some(selected) = state.find_selected_line() {
-            if selected >= body_offset && selected < total {
-                start = selected
-                    .saturating_sub(viewport / 2)
-                    .min(max_scroll);
-            }
-        }
-    }
-    let end = (start + viewport).min(total);
     if state.find.is_some() && !state.find_matches.is_empty() {
         let selected = state.find_selected_line();
         for line_index in &state.find_matches {
@@ -930,21 +1066,47 @@ fn draw_transcript(frame: &mut Frame, state: &mut TuiState, area: Rect) {
         );
     }
 
-    if !state.follow_tail_active() {
-        let hint = format!(" ↓ new output · G to follow ({scroll}) ");
-        if inner.height >= 1 {
-            let y = inner.y + inner.height - 1;
-            let width = (hint.chars().count() as u16).min(inner.width);
-            let hint_area = Rect::new(inner.x + inner.width.saturating_sub(width), y, width, 1);
-            frame.render_widget(
-                Paragraph::new(Span::styled(
-                    hint,
-                    Style::default().fg(theme.selected_fg).bg(theme.accent),
-                )),
-                hint_area,
-            );
+    let _ = scroll;
+    draw_scroll_hint(frame, state, inner);
+}
+
+fn transcript_viewport(
+    total: usize,
+    viewport: usize,
+    state: &TuiState,
+    body_offset: usize,
+) -> (usize, usize) {
+    let max_scroll = total.saturating_sub(viewport);
+    let scroll = state.scroll_from_bottom.min(max_scroll);
+    let mut start = max_scroll.saturating_sub(scroll);
+    if state.find.is_some() {
+        if let Some(selected) = state.find_selected_line() {
+            if selected >= body_offset && selected < total {
+                start = selected.saturating_sub(viewport / 2).min(max_scroll);
+            }
         }
     }
+    let end = (start + viewport).min(total);
+    (start, end)
+}
+
+fn draw_scroll_hint(frame: &mut Frame, state: &TuiState, inner: Rect) {
+    if state.follow_tail_active() || inner.height < 1 {
+        return;
+    }
+    let theme = state.theme;
+    let scroll = state.scroll_from_bottom;
+    let hint = format!(" ↓ new output · G to follow ({scroll}) ");
+    let y = inner.y + inner.height - 1;
+    let width = (hint.chars().count() as u16).min(inner.width);
+    let hint_area = Rect::new(inner.x + inner.width.saturating_sub(width), y, width, 1);
+    frame.render_widget(
+        Paragraph::new(Span::styled(
+            hint,
+            Style::default().fg(theme.selected_fg).bg(theme.accent),
+        )),
+        hint_area,
+    );
 }
 
 fn draw_composer(frame: &mut Frame, state: &TuiState, area: Rect) {
@@ -1071,6 +1233,22 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
             ),
             Style::default().fg(theme.muted),
         ),
+        Span::styled(
+            format!("{}  ", state.cwd_label()),
+            Style::default().fg(theme.muted),
+        ),
+        if let Some(branch) = &state.git_branch {
+            Span::styled(
+                if state.git_dirty > 0 {
+                    format!("{branch} ±{}  ", state.git_dirty)
+                } else {
+                    format!("{branch}  ")
+                },
+                Style::default().fg(theme.tool),
+            )
+        } else {
+            Span::raw("")
+        },
     ]);
     let right_line = Line::from(Span::styled(
         right.clone(),
@@ -2453,5 +2631,102 @@ mod tests {
         assert!(text.contains("Permission mode"));
         assert!(text.contains("auto: runs freely"));
         assert!(text.contains("plan: read-only"));
+    }
+
+    #[test]
+    fn status_bar_shows_cwd_branch_and_dirty_count() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(crate::state::AppEvent::GitContext {
+            cwd: "/work/tippletree/part/tui".to_string(),
+            branch: Some("main".to_string()),
+            dirty: 2,
+        }));
+        let text = render(&mut state, 140, 30);
+        assert!(text.contains("part/tui"));
+        assert!(text.contains("main ±2"));
+        state.apply(Event::App(crate::state::AppEvent::GitContext {
+            cwd: "/work/tippletree/part/tui".to_string(),
+            branch: None,
+            dirty: 0,
+        }));
+        let clean = render(&mut state, 140, 30);
+        assert!(clean.contains("part/tui"));
+        assert!(!clean.contains("±"));
+    }
+
+    #[test]
+    fn large_transcript_render_stays_within_frame_budget() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        let mut line_number = 0usize;
+        for message_index in 0..200 {
+            state.apply(Event::App(crate::state::AppEvent::MessageStarted(
+                Role::Assistant,
+            )));
+            let body: String = (0..50)
+                .map(|_| {
+                    let line = format!(
+                        "line {}: the quick brown fox jumps over the lazy dog\n",
+                        line_number
+                    );
+                    line_number += 1;
+                    line
+                })
+                .collect();
+            state.apply(Event::App(crate::state::AppEvent::Delta(body)));
+            state.apply(Event::App(crate::state::AppEvent::MessageCompleted));
+            if message_index + 1 < 200 {
+                state.apply(Event::App(crate::state::AppEvent::Info(
+                    "sep".to_string(),
+                )));
+            }
+        }
+
+        let first_start = std::time::Instant::now();
+        let first = render(&mut state, 120, 40);
+        let first_ms = first_start.elapsed().as_secs_f64() * 1000.0;
+        assert!(first.contains("line 9999"));
+
+        let cached_start = std::time::Instant::now();
+        let second = render(&mut state, 120, 40);
+        let cached_ms = cached_start.elapsed().as_secs_f64() * 1000.0;
+        assert_eq!(first, second);
+
+        state.apply(Event::App(crate::state::AppEvent::MessageStarted(
+            Role::Assistant,
+        )));
+        state.apply(Event::App(crate::state::AppEvent::Delta(
+            "streaming tail line\n".to_string(),
+        )));
+        let stream_start = std::time::Instant::now();
+        let streaming = render(&mut state, 120, 40);
+        let stream_ms = stream_start.elapsed().as_secs_f64() * 1000.0;
+        assert!(streaming.contains("streaming tail line"));
+
+        let tick_start = std::time::Instant::now();
+        state.apply(Event::Tick(16));
+        let tick_ms = tick_start.elapsed().as_secs_f64() * 1000.0;
+
+        eprintln!(
+            "bench: full render {first_ms:.1}ms, cached render {cached_ms:.1}ms, streaming delta render {stream_ms:.1}ms, tick {tick_ms:.3}ms"
+        );
+        assert!(
+            cached_ms < 16.0,
+            "cached render of 10k-line transcript took {cached_ms:.1}ms"
+        );
+        assert!(
+            stream_ms < 16.0,
+            "streaming delta render took {stream_ms:.1}ms"
+        );
+        assert!(tick_ms < 5.0, "tick apply took {tick_ms:.3}ms");
+        assert!(first_ms < 2000.0, "initial layout took {first_ms:.1}ms");
+    }
+
+    #[test]
+    fn splash_renders_gradient_header_and_rule() {
+        let mut state = TuiState::new();
+        let text = render(&mut state, 100, 30);
+        assert!(text.contains("T I P P L E T R E E"));
+        assert!(text.contains("────"));
     }
 }

@@ -2,6 +2,7 @@ use crossterm::event::{
     KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
 use ratatui::layout::Rect;
+use ratatui::text::Line;
 
 use crate::mentions::{active_mention_token, fuzzy_filter, replace_mention_token};
 use crate::theme::{theme_by_name, theme_index, theme_name_at, Theme, THEMES};
@@ -28,8 +29,9 @@ pub const BUILTIN_AGENTS: [(&str, &str); 3] = [
     ("explore", "Read-only exploration agent"),
 ];
 
-pub const COMMANDS: [(&str, &str); 13] = [
+pub const COMMANDS: [(&str, &str); 14] = [
     ("/agent", "Switch agent mode (general, plan, explore)"),
+    ("/diff", "Open the diff panel for workspace changes"),
     ("/compact", "Compact the conversation now"),
     ("/model", "Switch the active model"),
     ("/sessions", "New fetch, resume, or delete sessions"),
@@ -319,6 +321,36 @@ pub struct Onboarding {
 
 pub const MAX_MENTION_MATCHES: usize = 8;
 
+pub fn short_path(path: &str) -> String {
+    let trimmed = path.trim_end_matches('/');
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let parts: Vec<&str> = trimmed.split('/').filter(|part| !part.is_empty()).collect();
+    let home = std::env::var("HOME").unwrap_or_default();
+    let home = home.trim_end_matches('/');
+    if !home.is_empty() && trimmed.starts_with(home) {
+        let rest = trimmed[home.len()..].trim_start_matches('/');
+        if rest.is_empty() {
+            return "~".to_string();
+        }
+        let rest_parts: Vec<&str> = rest.split('/').collect();
+        let tail = if rest_parts.len() > 2 {
+            rest_parts[rest_parts.len() - 2..].join("/")
+        } else {
+            rest_parts.join("/")
+        };
+        return format!("~/{tail}");
+    }
+    if parts.len() > 2 {
+        parts[parts.len() - 2..].join("/")
+    } else if parts.is_empty() {
+        trimmed.to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
 pub fn is_builtin_command(name: &str) -> bool {
     COMMANDS.iter().any(|(builtin, _)| *builtin == name)
 }
@@ -368,6 +400,7 @@ pub enum AppEvent {
     AgentsLoaded(Vec<(String, String)>),
     AgentChanged(String),
     PermissionMode(String),
+    GitContext { cwd: String, branch: Option<String>, dirty: usize },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -388,6 +421,7 @@ pub enum Effect {
     RenameSession { id: String, title: String },
     SetAgent(String),
     Compact,
+    RefreshWorkspace,
     Interrupt,
     Approve { request_id: u64, decision: ApprovalDecision },
     SwitchModel { provider: String, model: String },
@@ -397,6 +431,23 @@ pub enum Effect {
     DeleteSession(String),
     SaveProvider { provider: String, api_key: String, model: String },
     SaveTheme { theme: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MessageCacheKey {
+    pub width: u16,
+    pub wrap: bool,
+    pub theme: String,
+    pub reasoning_expanded: bool,
+    pub tools_expanded: bool,
+    pub subagents_expanded: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct CachedMessage {
+    pub fingerprint: u64,
+    pub lines: Vec<Line<'static>>,
+    pub hits: Vec<(usize, Hit)>,
 }
 
 pub struct TuiState {
@@ -462,6 +513,11 @@ pub struct TuiState {
     pub agent: String,
     pub agents: Vec<(String, String)>,
     pub permission_mode: String,
+    pub cwd: String,
+    pub git_branch: Option<String>,
+    pub git_dirty: usize,
+    pub message_cache_key: Option<MessageCacheKey>,
+    pub message_cache: Vec<CachedMessage>,
 }
 
 impl Default for TuiState {
@@ -538,6 +594,11 @@ impl TuiState {
                 .map(|(name, description)| ((*name).to_string(), (*description).to_string()))
                 .collect(),
             permission_mode: "auto".to_string(),
+            cwd: String::new(),
+            git_branch: None,
+            git_dirty: 0,
+            message_cache_key: None,
+            message_cache: Vec::new(),
         }
     }
 
@@ -733,6 +794,10 @@ impl TuiState {
         } else {
             selected.min(len - 1)
         }
+    }
+
+    pub fn cwd_label(&self) -> String {
+        short_path(&self.cwd)
     }
 
     pub fn cycle_agent(&mut self) -> Vec<Effect> {
@@ -1212,6 +1277,11 @@ impl TuiState {
             }
             AppEvent::PermissionMode(mode) => {
                 self.permission_mode = mode;
+            }
+            AppEvent::GitContext { cwd, branch, dirty } => {
+                self.cwd = cwd;
+                self.git_branch = branch;
+                self.git_dirty = dirty;
             }
             AppEvent::TurnError(message) => {
                 self.messages.push(Message::new(Role::System, format!("error: {message}")));
@@ -1958,6 +2028,11 @@ impl TuiState {
             "/compact" => {
                 return vec![Effect::Compact];
             }
+            "/diff" => {
+                self.tab = SideTab::Diff;
+                self.sidebar_open = true;
+                return vec![Effect::RefreshWorkspace];
+            }
             "/model" => {
                 self.model_picker = Some(ModelPicker {
                     filter: String::new(),
@@ -2691,7 +2766,7 @@ mod tests {
         let mut state = TuiState::new();
         typed(&mut state, "/");
         assert!(state.palette_active());
-        assert_eq!(state.palette_matches().len(), 13);
+        assert_eq!(state.palette_matches().len(), 14);
         typed(&mut state, "he");
         assert_eq!(state.palette_matches().len(), 1);
         assert_eq!(state.palette_matches()[0].0, "/help");
@@ -3554,6 +3629,33 @@ mod tests {
         typed(&mut state, "/compact");
         let effects = state.apply(key(KeyCode::Enter));
         assert_eq!(effects, vec![Effect::Compact]);
+        assert_eq!(state.input, "");
+    }
+
+    #[test]
+    fn git_context_populates_status_fields_and_short_cwd() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::GitContext {
+            cwd: "/home/dev/projects/tippletree/part/tui".to_string(),
+            branch: Some("agent2/polish-perf".to_string()),
+            dirty: 3,
+        }));
+        assert_eq!(state.git_branch.as_deref(), Some("agent2/polish-perf"));
+        assert_eq!(state.git_dirty, 3);
+        assert_eq!(state.cwd_label(), "part/tui");
+        assert_eq!(super::short_path("/home/dev"), "/home/dev");
+    }
+
+    #[test]
+    fn diff_command_opens_the_diff_panel_and_refreshes() {
+        let mut state = TuiState::new();
+        assert_eq!(state.tab, SideTab::Files);
+        assert!(!state.sidebar_open);
+        typed(&mut state, "/diff");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(effects, vec![Effect::RefreshWorkspace]);
+        assert_eq!(state.tab, SideTab::Diff);
+        assert!(state.sidebar_open);
         assert_eq!(state.input, "");
     }
 }
