@@ -1,0 +1,110 @@
+use std::fs;
+
+use serde_json::{json, Value};
+
+use crate::registry::Tool;
+use crate::types::{ToolContext, ToolDisplay, ToolError, ToolKind, ToolOutput};
+use crate::util::{first_lines, path_to_display, truncate_output};
+
+const MAX_CONTENT_CHARS: usize = 100_000;
+
+pub struct ReadTool;
+
+#[async_trait::async_trait]
+impl Tool for ReadTool {
+    fn name(&self) -> &str {
+        "read"
+    }
+
+    fn description(&self) -> &str {
+        "Read a file, optionally limited to a 1-based inclusive line range"
+    }
+
+    fn input_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Path to the file"},
+                "start_line": {"type": "integer", "description": "First line to read, 1-based"},
+                "end_line": {"type": "integer", "description": "Last line to read, inclusive"}
+            },
+            "required": ["path"]
+        })
+    }
+
+    async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let path = input
+            .get("path")
+            .and_then(Value::as_str)
+            .ok_or_else(|| ToolError::InvalidArgs("missing path".to_string()))?;
+        let full_path = ctx.resolve(path);
+        let content = match fs::read_to_string(&full_path) {
+            Ok(content) => content,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(ToolOutput::error(
+                    ToolKind::Read,
+                    path.to_string(),
+                    format!("file not found: {path}"),
+                ));
+            }
+            Err(err) => return Err(ToolError::Io(err.to_string())),
+        };
+        let lines: Vec<&str> = content.lines().collect();
+        let total = lines.len();
+        let start = input
+            .get("start_line")
+            .and_then(Value::as_u64)
+            .unwrap_or(1) as usize;
+        let end = input
+            .get("end_line")
+            .and_then(Value::as_u64)
+            .map(|value| value as usize)
+            .unwrap_or(total);
+        if start == 0 || end < start {
+            return Ok(ToolOutput::error(
+                ToolKind::Read,
+                path.to_string(),
+                format!("invalid line range {start}..{end}"),
+            ));
+        }
+        let start_index = start.saturating_sub(1).min(total);
+        let end_index = end.min(total);
+        let mut numbered = String::new();
+        for (offset, line) in lines[start_index..end_index].iter().enumerate() {
+            numbered.push_str(&format!("{:>5}\t{line}\n", start_index + offset + 1));
+        }
+        let numbered = truncate_output(&numbered, MAX_CONTENT_CHARS);
+        let preview = first_lines(&numbered, 12);
+        Ok(ToolOutput::new(
+            numbered,
+            ToolDisplay::new(ToolKind::Read, path_to_display(&full_path)).with_preview(preview),
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn reads_line_ranges() {
+        let dir = std::env::temp_dir().join(format!("tipple-read-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("sample.txt");
+        fs::write(&file, "one\ntwo\nthree\nfour\n").unwrap();
+        let ctx = ToolContext::new(&dir);
+        let tool = ReadTool;
+        let output = tool
+            .execute(json!({"path": "sample.txt", "start_line": 2, "end_line": 3}), &ctx)
+            .await
+            .unwrap();
+        assert!(!output.is_error);
+        assert!(output.content.contains("2\tone") == false);
+        assert!(output.content.contains("    2\ttwo"));
+        assert!(output.content.contains("    3\tthree"));
+        assert!(!output.content.contains("four"));
+        assert_eq!(output.display.kind, ToolKind::Read);
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

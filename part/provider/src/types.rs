@@ -148,6 +148,8 @@ pub enum StopReason {
     ToolUse,
     ContentFilter,
     PauseTurn,
+    MaxTurns,
+    Cancelled,
     Unknown,
 }
 
