@@ -26,6 +26,8 @@ pub struct LoopConfig {
     pub fallback_models: Vec<String>,
     pub checkpoint_dir: Option<std::path::PathBuf>,
     pub auto_continue_max: usize,
+    pub ledger_path: Option<std::path::PathBuf>,
+    pub budget: tipple_config::BudgetConfig,
 }
 
 impl LoopConfig {
@@ -51,6 +53,8 @@ impl LoopConfig {
             fallback_models: Vec::new(),
             checkpoint_dir: None,
             auto_continue_max: 2,
+            ledger_path: None,
+            budget: tipple_config::BudgetConfig::default(),
         }
     }
 
@@ -124,6 +128,16 @@ impl LoopConfig {
 
     pub fn with_subagents_enabled(mut self, enabled: bool) -> Self {
         self.subagents_enabled = enabled;
+        self
+    }
+
+    pub fn with_ledger_path(mut self, path: impl Into<std::path::PathBuf>) -> Self {
+        self.ledger_path = Some(path.into());
+        self
+    }
+
+    pub fn with_budget(mut self, budget: &tipple_config::BudgetConfig) -> Self {
+        self.budget = budget.clone();
         self
     }
 

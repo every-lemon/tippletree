@@ -222,6 +222,7 @@ pub fn agent_event_to_app_events(event: AgentEvent) -> Vec<AppEvent> {
             vec![AppEvent::ModelFallback { from, to, reason }]
         }
         AgentEvent::AutoContinue { .. } => Vec::new(),
+        AgentEvent::BudgetWarning { .. } | AgentEvent::BudgetExceeded { .. } => Vec::new(),
         AgentEvent::Error { message } => vec![AppEvent::TurnError(message)],
     }
 }
@@ -256,7 +257,9 @@ fn subagent_text(event: &AgentEvent) -> String {
         AgentEvent::Usage { .. } | AgentEvent::TurnStarted { .. } => String::new(),
         AgentEvent::TodoUpdated { .. }
         | AgentEvent::ModelFallback { .. }
-        | AgentEvent::AutoContinue { .. } => String::new(),
+        | AgentEvent::AutoContinue { .. }
+        | AgentEvent::BudgetWarning { .. }
+        | AgentEvent::BudgetExceeded { .. } => String::new(),
     }
 }
 

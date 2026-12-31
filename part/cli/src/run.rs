@@ -281,6 +281,7 @@ pub async fn stream_agent_with_history(
                 AgentEvent::TodoUpdated { .. } => {}
                 AgentEvent::ModelFallback { .. } => {}
                 AgentEvent::AutoContinue { .. } => {}
+                AgentEvent::BudgetWarning { .. } | AgentEvent::BudgetExceeded { .. } => {}
                 AgentEvent::Done {
                     stop_reason,
                     turns,

@@ -74,6 +74,16 @@ pub enum AgentEvent {
         attempt: usize,
         max: usize,
     },
+    BudgetWarning {
+        scope: String,
+        spent_usd: f64,
+        cap_usd: f64,
+    },
+    BudgetExceeded {
+        scope: String,
+        spent_usd: f64,
+        cap_usd: f64,
+    },
     Error {
         message: String,
     },

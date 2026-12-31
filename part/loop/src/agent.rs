@@ -10,7 +10,7 @@ use tipple_config::Config as TippleConfig;
 use tipple_provider::{
     ChatRequest, Content, Message, Provider, Role, StopReason, StreamEvent, TokenUsage, ToolDef,
 };
-use tipple_session::Session;
+use tipple_session::{Session, UsageLedger, UsageRecord};
 use tipple_tools::checkpoint::CheckpointStore;
 use tipple_tools::{Execution, ToolContext, ToolDisplay, ToolKind, ToolRegistry};
 use tokio::sync::mpsc;
@@ -355,6 +355,22 @@ impl AgentLoop {
             });
         }
         let skills_prompt = skill_report.prompt_listing();
+        let ledger = self
+            .config
+            .ledger_path
+            .clone()
+            .map(UsageLedger::new)
+            .unwrap_or_else(UsageLedger::default_state);
+        let budget = if self.config.budget.session_usd.is_none()
+            && self.config.budget.daily_usd.is_none()
+        {
+            tipple_config::load()
+                .map(|config| config.budget)
+                .unwrap_or_default()
+        } else {
+            self.config.budget.clone()
+        };
+        let mut budget_warned = false;
         let checkpoint_store = self
             .config
             .checkpoint_dir
@@ -764,7 +780,8 @@ impl AgentLoop {
                 total_usage.output_tokens += turn_usage.output_tokens;
                 total_usage.cache_creation_input_tokens += turn_usage.cache_creation_input_tokens;
                 total_usage.cache_read_input_tokens += turn_usage.cache_read_input_tokens;
-                if let Some(turn_cost) = compute_cost(&turn_usage, input_cost, output_cost) {
+                let turn_cost = compute_cost(&turn_usage, input_cost, output_cost);
+                if let Some(turn_cost) = turn_cost {
                     total_cost += turn_cost;
                     has_cost = true;
                 }
@@ -776,6 +793,71 @@ impl AgentLoop {
                     cost_usd: cost_so_far,
                 });
                 self.persist_usage(sink, &total_usage, cost_so_far);
+                let record_time = tipple_session::ledger::now_millis();
+                let record = UsageRecord {
+                    timestamp: record_time,
+                    session: self.session_id().map(str::to_string),
+                    provider: self.provider.name().to_string(),
+                    model: active_model.clone(),
+                    input_tokens: turn_usage.input_tokens,
+                    output_tokens: turn_usage.output_tokens,
+                    cache_creation_input_tokens: turn_usage.cache_creation_input_tokens,
+                    cache_read_input_tokens: turn_usage.cache_read_input_tokens,
+                    cost_usd: turn_cost.unwrap_or(0.0),
+                };
+                if let Err(err) = ledger.record(&record) {
+                    let _ = sink.send(AgentEvent::Error {
+                        message: format!("usage ledger: {err}"),
+                    });
+                }
+                let session_spent = if has_cost { total_cost } else { 0.0 };
+                let mut warning: Option<(String, f64, f64)> = None;
+                let mut exceeded: Option<(String, f64, f64)> = None;
+                if let Some(cap) = budget.session_usd {
+                    if cap > 0.0 {
+                        if session_spent >= cap {
+                            exceeded = Some(("session".to_string(), session_spent, cap));
+                        } else if !budget_warned && session_spent >= cap * 0.8 {
+                            warning = Some(("session".to_string(), session_spent, cap));
+                        }
+                    }
+                }
+                if exceeded.is_none() {
+                    if let Some(cap) = budget.daily_usd {
+                        if cap > 0.0 {
+                            let daily_spent = ledger.today_cost(record_time).unwrap_or(0.0);
+                            if daily_spent >= cap {
+                                exceeded = Some(("daily".to_string(), daily_spent, cap));
+                            } else if !budget_warned && daily_spent >= cap * 0.8 {
+                                warning = Some(("daily".to_string(), daily_spent, cap));
+                            }
+                        }
+                    }
+                }
+                if let Some((scope, spent_usd, cap_usd)) = warning {
+                    if !budget_warned {
+                        budget_warned = true;
+                        let _ = sink.send(AgentEvent::BudgetWarning {
+                            scope,
+                            spent_usd,
+                            cap_usd,
+                        });
+                    }
+                }
+                if let Some((scope, spent_usd, cap_usd)) = exceeded {
+                    let _ = sink.send(AgentEvent::BudgetExceeded {
+                        scope: scope.clone(),
+                        spent_usd,
+                        cap_usd,
+                    });
+                    let _ = sink.send(AgentEvent::Error {
+                        message: format!(
+                            "{scope} budget exceeded: ${spent_usd:.4} of ${cap_usd:.4}"
+                        ),
+                    });
+                    stop_reason = StopReason::Unknown;
+                    break 'turns;
+                }
 
                 stitched_text.push_str(&assistant_text);
                 stitched_thinking.push_str(&assistant_thinking);
@@ -2310,6 +2392,96 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n");
         assert!(tool_text.contains("run deploy steps"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn usage_ledger_persists_turn_records() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-loop-ledger-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let ledger_path = dir.join("ledger.jsonl");
+        let provider = Arc::new(MockProvider::new("anthropic", vec![text_events("done")]));
+        let registry = Arc::new(registry_with(&["echo"]));
+        let config = LoopConfig::new("model")
+            .with_ledger_path(&ledger_path)
+            .with_pricing(0.5, 0.5);
+        let agent = AgentLoop::new(provider, registry, config, dir.clone());
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("hello")], cancel);
+        let _ = handle.await.unwrap();
+        let _ = drain(&mut rx);
+        let ledger = tipple_session::UsageLedger::new(&ledger_path);
+        let records = ledger.entries().unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].provider, "anthropic");
+        assert_eq!(records[0].model, "model");
+        assert_eq!(records[0].input_tokens, 1_000_000);
+        assert_eq!(records[0].output_tokens, 1_000_000);
+        assert!((records[0].cost_usd - 1.0).abs() < 1e-6);
+        let reopened = tipple_session::UsageLedger::new(&ledger_path);
+        assert_eq!(reopened.entries().unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn budget_warns_at_eighty_percent_and_stops_at_cap() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-loop-budget-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let warning_ledger = dir.join("ledger-warning.jsonl");
+        let provider = Arc::new(MockProvider::new("anthropic", vec![text_events("done")]));
+        let registry = Arc::new(registry_with(&["echo"]));
+        let warning_budget = tipple_config::BudgetConfig {
+            session_usd: Some(1.2),
+            daily_usd: None,
+        };
+        let config = LoopConfig::new("model")
+            .with_ledger_path(&warning_ledger)
+            .with_pricing(0.5, 0.5)
+            .with_budget(&warning_budget);
+        let agent = AgentLoop::new(provider, registry.clone(), config, dir.clone());
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("hello")], cancel);
+        let outcome = handle.await.unwrap();
+        let events = drain(&mut rx);
+        assert_eq!(outcome.stop_reason, StopReason::EndTurn);
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::BudgetWarning { scope, .. } if scope == "session"
+        )));
+        assert!(!events.iter().any(|event| matches!(event, AgentEvent::BudgetExceeded { .. })));
+
+        let stop_ledger = dir.join("ledger-stop.jsonl");
+        let provider = Arc::new(MockProvider::new("anthropic", vec![text_events("done")]));
+        let stop_budget = tipple_config::BudgetConfig {
+            session_usd: Some(0.5),
+            daily_usd: None,
+        };
+        let config = LoopConfig::new("model")
+            .with_ledger_path(&stop_ledger)
+            .with_pricing(0.5, 0.5)
+            .with_budget(&stop_budget);
+        let agent = AgentLoop::new(provider, registry, config, dir.clone());
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("hello")], cancel);
+        let outcome = handle.await.unwrap();
+        let events = drain(&mut rx);
+        assert_eq!(outcome.stop_reason, StopReason::Unknown);
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::BudgetExceeded { scope, .. } if scope == "session"
+        )));
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::Error { message } if message.contains("budget exceeded")
+        )));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
