@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 
 use crate::registry::Tool;
 use crate::types::{ToolContext, ToolDisplay, ToolError, ToolKind, ToolOutput};
+use tipple_sandbox::PathMode;
 use crate::util::{first_lines, path_to_display, truncate_output};
 
 const MAX_CONTENT_CHARS: usize = 100_000;
@@ -37,7 +38,7 @@ impl Tool for ReadTool {
             .get("path")
             .and_then(Value::as_str)
             .ok_or_else(|| ToolError::InvalidArgs("missing path".to_string()))?;
-        let full_path = ctx.resolve(path);
+        let full_path = ctx.check_path(path, PathMode::Read)?;
         let content = match fs::read_to_string(&full_path) {
             Ok(content) => content,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {

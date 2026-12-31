@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 
 use crate::registry::Tool;
 use crate::types::{ToolContext, ToolDisplay, ToolError, ToolKind, ToolOutput};
+use tipple_sandbox::PathMode;
 use crate::util::{line_diff, path_to_display};
 
 pub struct EditTool;
@@ -55,7 +56,7 @@ impl Tool for EditTool {
             .get("replace_all")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        let full_path = ctx.resolve(path);
+        let full_path = ctx.check_path(path, PathMode::Write)?;
         let original = match fs::read_to_string(&full_path) {
             Ok(content) => content,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {

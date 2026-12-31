@@ -56,6 +56,7 @@ pub struct ProviderConfig {
 pub struct ToolsConfig {
     pub default: Permission,
     pub permissions: BTreeMap<String, Permission>,
+    pub rules: BTreeMap<String, BTreeMap<String, Permission>>,
 }
 
 impl Default for ToolsConfig {
@@ -63,6 +64,7 @@ impl Default for ToolsConfig {
         Self {
             default: Permission::Ask,
             permissions: BTreeMap::new(),
+            rules: BTreeMap::new(),
         }
     }
 }
@@ -323,6 +325,26 @@ mod tests {
             Some("sk-file")
         );
         assert_eq!(loaded.tools.default, Permission::Ask);
+    }
+
+    #[test]
+    fn tool_pattern_rules_parse() {
+        let dir = TempDir::new("rules");
+        let path = dir.path.join("config.toml");
+        fs::write(
+            &path,
+            "[tools]\ndefault = \"deny\"\n[tools.rules.shell]\n\"git *\" = \"allow\"\n\"rm *\" = \"deny\"\n[tools.rules.write]\n\"src/**\" = \"ask\"\n",
+        )
+        .unwrap();
+        let loaded = load_from(&path).unwrap();
+        assert_eq!(loaded.tools.default, Permission::Deny);
+        let shell_rules = loaded.tools.rules.get("shell").unwrap();
+        assert_eq!(shell_rules.get("git *"), Some(&Permission::Allow));
+        assert_eq!(shell_rules.get("rm *"), Some(&Permission::Deny));
+        assert_eq!(
+            loaded.tools.rules.get("write").unwrap().get("src/**"),
+            Some(&Permission::Ask)
+        );
     }
 
     #[test]

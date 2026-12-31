@@ -3,6 +3,7 @@ use serde_json::{json, Value};
 
 use crate::registry::Tool;
 use crate::types::{ToolContext, ToolDisplay, ToolError, ToolKind, ToolOutput};
+use tipple_sandbox::PathMode;
 use crate::util::{first_lines, path_to_display, walk_files};
 
 const MAX_RESULTS: usize = 1000;
@@ -37,11 +38,12 @@ impl Tool for GlobTool {
             .ok_or_else(|| ToolError::InvalidArgs("missing pattern".to_string()))?;
         let pattern = Pattern::new(pattern_text)
             .map_err(|err| ToolError::InvalidArgs(err.to_string()))?;
-        let root = input
+        let root_text = input
             .get("path")
             .and_then(Value::as_str)
-            .map(|path| ctx.resolve(path))
-            .unwrap_or_else(|| ctx.cwd.clone());
+            .map(str::to_string)
+            .unwrap_or_else(|| ctx.cwd.to_string_lossy().to_string());
+        let root = ctx.check_path(&root_text, PathMode::Read)?;
         let mut matches = Vec::new();
         for relative in walk_files(&root) {
             if pattern.matches_path(&relative) {

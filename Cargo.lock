@@ -1484,6 +1484,11 @@ dependencies = [
 name = "tipple-sandbox"
 version = "0.0.1"
 dependencies = [
+ "glob",
+ "libc",
+ "serde",
+ "serde_json",
+ "tipple-config",
  "tipple-core",
 ]
 

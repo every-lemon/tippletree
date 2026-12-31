@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 use tipple_config::{Config, Permission};
+use tipple_sandbox::{Decision, Sandbox};
 
 use crate::builtins::all_builtin_tools;
 use crate::types::{ToolContext, ToolDefinition, ToolError, ToolOutput};
@@ -31,8 +32,15 @@ impl dyn Tool {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Execution {
     Completed(ToolOutput),
-    PermissionRequired { tool: String, input: Value },
-    Denied { tool: String },
+    PermissionRequired {
+        tool: String,
+        input: Value,
+        reason: String,
+    },
+    Denied {
+        tool: String,
+        reason: String,
+    },
 }
 
 pub fn permission_for_config(config: &Config, tool: &str) -> Permission {
@@ -46,8 +54,7 @@ pub fn permission_for_config(config: &Config, tool: &str) -> Permission {
 
 pub struct ToolRegistry {
     tools: BTreeMap<String, Arc<dyn Tool>>,
-    permissions: BTreeMap<String, Permission>,
-    default_permission: Permission,
+    sandbox: Arc<Sandbox>,
 }
 
 impl Default for ToolRegistry {
@@ -58,10 +65,17 @@ impl Default for ToolRegistry {
 
 impl ToolRegistry {
     pub fn new() -> Self {
+        let workspace = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
         Self {
             tools: BTreeMap::new(),
-            permissions: BTreeMap::new(),
-            default_permission: Permission::Ask,
+            sandbox: Arc::new(Sandbox::new(workspace)),
+        }
+    }
+
+    pub fn with_sandbox(sandbox: Arc<Sandbox>) -> Self {
+        Self {
+            tools: BTreeMap::new(),
+            sandbox,
         }
     }
 
@@ -74,10 +88,21 @@ impl ToolRegistry {
     }
 
     pub fn from_config(config: &Config) -> Self {
-        let mut registry = Self::with_builtins();
-        registry.default_permission = config.tools.default;
-        registry.permissions = config.tools.permissions.clone();
+        let workspace = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+        Self::from_config_in(config, workspace)
+    }
+
+    pub fn from_config_in(config: &Config, workspace_root: impl Into<std::path::PathBuf>) -> Self {
+        let sandbox = Arc::new(Sandbox::from_config(config, workspace_root));
+        let mut registry = Self::with_sandbox(sandbox);
+        for tool in all_builtin_tools() {
+            registry.register(tool);
+        }
         registry
+    }
+
+    pub fn sandbox(&self) -> &Arc<Sandbox> {
+        &self.sandbox
     }
 
     pub fn register(&mut self, tool: Arc<dyn Tool>) -> &mut Self {
@@ -86,12 +111,12 @@ impl ToolRegistry {
     }
 
     pub fn set_permission(&mut self, tool: impl Into<String>, permission: Permission) -> &mut Self {
-        self.permissions.insert(tool.into(), permission);
+        self.sandbox.set_permission(tool, permission);
         self
     }
 
     pub fn set_default_permission(&mut self, permission: Permission) -> &mut Self {
-        self.default_permission = permission;
+        self.sandbox.set_default_permission(permission);
         self
     }
 
@@ -119,10 +144,7 @@ impl ToolRegistry {
     }
 
     pub fn permission_for(&self, tool: &str) -> Permission {
-        self.permissions
-            .get(tool)
-            .copied()
-            .unwrap_or(self.default_permission)
+        self.sandbox.permission_for(tool)
     }
 
     pub async fn execute(&self, name: &str, input: Value, ctx: &ToolContext) -> Execution {
@@ -136,22 +158,29 @@ impl ToolRegistry {
                 ));
             }
         };
-        match self.permission_for(name) {
-            Permission::Allow => {}
-            Permission::Ask => {
+        match self.sandbox.resolve(name, &input) {
+            Decision::Allow => {}
+            Decision::Ask => {
                 return Execution::PermissionRequired {
                     tool: name.to_string(),
                     input,
+                    reason: format!("tool {name} requires permission"),
                 };
             }
-            Permission::Deny => {
+            Decision::Deny => {
                 return Execution::Denied {
                     tool: name.to_string(),
+                    reason: format!("tool {name} is denied by sandbox rules"),
                 };
             }
         }
-        match tool.execute(input, ctx).await {
+        let context = ctx.clone().with_sandbox(self.sandbox.clone());
+        match tool.execute(input, &context).await {
             Ok(output) => Execution::Completed(output),
+            Err(ToolError::Denied(reason)) => Execution::Denied {
+                tool: name.to_string(),
+                reason,
+            },
             Err(err) => Execution::Completed(ToolOutput::error(
                 crate::types::ToolKind::Other,
                 name.to_string(),
@@ -219,13 +248,14 @@ mod tests {
         let registry = registry_with(Permission::Ask);
         let ctx = ToolContext::new(".");
         let execution = registry.execute("mock", json!({"a": 1}), &ctx).await;
-        assert_eq!(
-            execution,
-            Execution::PermissionRequired {
-                tool: "mock".to_string(),
-                input: json!({"a": 1})
+        match execution {
+            Execution::PermissionRequired { tool, input, reason } => {
+                assert_eq!(tool, "mock");
+                assert_eq!(input, json!({"a": 1}));
+                assert!(reason.contains("mock"));
             }
-        );
+            other => panic!("unexpected execution: {other:?}"),
+        }
     }
 
     #[tokio::test]
@@ -233,12 +263,13 @@ mod tests {
         let registry = registry_with(Permission::Deny);
         let ctx = ToolContext::new(".");
         let execution = registry.execute("mock", json!({}), &ctx).await;
-        assert_eq!(
-            execution,
-            Execution::Denied {
-                tool: "mock".to_string()
+        match execution {
+            Execution::Denied { tool, reason } => {
+                assert_eq!(tool, "mock");
+                assert!(reason.contains("denied"));
             }
-        );
+            other => panic!("unexpected execution: {other:?}"),
+        }
     }
 
     #[tokio::test]
@@ -274,5 +305,126 @@ mod tests {
         let definition = registry.get("mock").unwrap().definition();
         assert_eq!(definition.name, "mock");
         assert_eq!(definition.description, "mock tool");
+    }
+
+    fn temp_dir(label: &str) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "tipple-tools-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    #[tokio::test]
+    async fn sandbox_blocks_path_escape_in_read() {
+        let root = temp_dir("escape-root");
+        let workspace = root.join("workspace");
+        std::fs::create_dir_all(&workspace).unwrap();
+        std::fs::write(root.join("outside.txt"), "secret").unwrap();
+        let mut config = Config::default();
+        config.tools.default = Permission::Allow;
+        let registry = ToolRegistry::from_config_in(&config, &workspace);
+        let ctx = ToolContext::new(&workspace);
+        let inside = registry
+            .execute("read", json!({"path": "inside.txt"}), &ctx)
+            .await;
+        let outside = registry
+            .execute("read", json!({"path": "../outside.txt"}), &ctx)
+            .await;
+        assert!(matches!(outside, Execution::Denied { .. }));
+        assert!(matches!(inside, Execution::Completed(_)));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn sandbox_blocks_sensitive_writes() {
+        let root = temp_dir("sensitive");
+        let workspace = root.join("workspace");
+        let home = root.join("home");
+        std::fs::create_dir_all(&workspace).unwrap();
+        std::fs::create_dir_all(home.join(".ssh")).unwrap();
+        let sandbox = Arc::new(
+            Sandbox::new(&workspace)
+                .with_home_dir(&home)
+                .allow_path(&home),
+        );
+        let mut registry = ToolRegistry::with_sandbox(sandbox);
+        registry.register(Arc::new(crate::builtins::write::WriteTool));
+        registry.set_permission("write", Permission::Allow);
+        let ctx = ToolContext::new(&workspace);
+        let target = home.join(".ssh/authorized_keys");
+        let execution = registry
+            .execute(
+                "write",
+                json!({"path": target.to_str().unwrap(), "content": "x"}),
+                &ctx,
+            )
+            .await;
+        match execution {
+            Execution::Denied { reason, .. } => assert!(reason.contains("protected")),
+            other => panic!("unexpected execution: {other:?}"),
+        }
+        assert!(!target.exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn shell_tool_scrubs_environment_and_pins_cwd() {
+        let workspace = temp_dir("shell");
+        let mut config = Config::default();
+        config.tools.default = Permission::Allow;
+        let registry = ToolRegistry::from_config_in(&config, &workspace);
+        let ctx = ToolContext::new(&workspace);
+        let execution = registry
+            .execute("shell", json!({"command": "env"}), &ctx)
+            .await;
+        match execution {
+            Execution::Completed(output) => {
+                assert!(!output.is_error);
+                assert!(!output.content.contains("API_KEY"));
+                assert!(!output.content.contains("TOKEN="));
+                assert!(output.content.contains("PATH="));
+            }
+            other => panic!("unexpected execution: {other:?}"),
+        }
+        let escape = registry
+            .execute("shell", json!({"command": "pwd", "cwd": ".."}), &ctx)
+            .await;
+        assert!(matches!(escape, Execution::Denied { .. }));
+        let _ = std::fs::remove_dir_all(&workspace);
+    }
+
+    #[tokio::test]
+    async fn pattern_rules_gate_shell_commands() {
+        let workspace = temp_dir("rules");
+        let mut config = Config::default();
+        config.tools.default = Permission::Ask;
+        config
+            .tools
+            .rules
+            .entry("shell".to_string())
+            .or_default()
+            .insert("echo *".to_string(), Permission::Allow);
+        let registry = ToolRegistry::from_config_in(&config, &workspace);
+        let ctx = ToolContext::new(&workspace);
+        let allowed = registry
+            .execute("shell", json!({"command": "echo hi"}), &ctx)
+            .await;
+        assert!(matches!(allowed, Execution::Completed(_)));
+        let asked = registry
+            .execute("shell", json!({"command": "rm -rf x"}), &ctx)
+            .await;
+        assert!(matches!(asked, Execution::PermissionRequired { .. }));
+        registry.sandbox().grant("shell", "rm -rf x");
+        let granted = registry
+            .execute("shell", json!({"command": "rm -rf x"}), &ctx)
+            .await;
+        assert!(matches!(granted, Execution::Completed(output) if !output.is_error));
+        let _ = std::fs::remove_dir_all(&workspace);
     }
 }
