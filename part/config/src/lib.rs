@@ -68,11 +68,22 @@ impl Default for GeneralConfig {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ProviderConfig {
     pub api_key: Option<String>,
     pub base_url: Option<String>,
+    pub prompt_cache: bool,
+}
+
+impl Default for ProviderConfig {
+    fn default() -> Self {
+        Self {
+            api_key: None,
+            base_url: None,
+            prompt_cache: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -517,6 +528,29 @@ mod tests {
     }
 
     #[test]
+    fn prompt_cache_defaults_on_and_can_be_disabled() {
+        assert!(ProviderConfig::default().prompt_cache);
+        let dir = TempDir::new("prompt-cache");
+        let default_path = dir.path.join("default.toml");
+        fs::write(
+            &default_path,
+            "[providers.anthropic]\napi_key = \"sk-file\"\n",
+        )
+        .unwrap();
+        let loaded = load_from(&default_path).unwrap();
+        let anthropic = loaded.providers.get("anthropic").unwrap();
+        assert!(anthropic.prompt_cache);
+        let disabled_path = dir.path.join("disabled.toml");
+        fs::write(
+            &disabled_path,
+            "[providers.anthropic]\napi_key = \"sk-file\"\nprompt_cache = false\n",
+        )
+        .unwrap();
+        let disabled = load_from(&disabled_path).unwrap();
+        assert!(!disabled.providers.get("anthropic").unwrap().prompt_cache);
+    }
+
+    #[test]
     fn mcp_servers_parse() {
         let dir = TempDir::new("mcp");
         let path = dir.path.join("config.toml");
@@ -608,6 +642,7 @@ mod tests {
         config.providers.insert(
             "anthropic".to_string(),
             ProviderConfig {
+                prompt_cache: true,
                 api_key: Some("sk-test".to_string()),
                 base_url: Some("https://api.example.test".to_string()),
             },
@@ -697,6 +732,7 @@ mod tests {
         config.providers.insert(
             "anthropic".to_string(),
             ProviderConfig {
+                prompt_cache: true,
                 api_key: Some("file-key".to_string()),
                 base_url: None,
             },
@@ -720,6 +756,7 @@ mod tests {
         config.providers.insert(
             "openai".to_string(),
             ProviderConfig {
+                prompt_cache: true,
                 api_key: Some("file-key".to_string()),
                 base_url: None,
             },
@@ -741,6 +778,7 @@ mod tests {
         config.providers.insert(
             "gemini".to_string(),
             ProviderConfig {
+                prompt_cache: true,
                 api_key: None,
                 base_url: None,
             },

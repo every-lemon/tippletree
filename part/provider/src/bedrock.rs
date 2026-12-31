@@ -766,6 +766,7 @@ mod tests {
         config.providers.insert(
             "bedrock".to_string(),
             tipple_config::ProviderConfig {
+                prompt_cache: true,
                 api_key: Some("CONFIGAK:CONFIGSK:CONFIGTOKEN".to_string()),
                 base_url: Some("ap-southeast-1".to_string()),
             },

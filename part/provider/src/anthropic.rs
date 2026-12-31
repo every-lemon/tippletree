@@ -20,6 +20,7 @@ pub struct AnthropicProvider {
     name: String,
     api_key: String,
     base_url: String,
+    prompt_cache: bool,
     client: reqwest::Client,
 }
 
@@ -37,8 +38,14 @@ impl AnthropicProvider {
             name: "anthropic".to_string(),
             api_key: api_key.into(),
             base_url,
+            prompt_cache: true,
             client: reqwest::Client::new(),
         }
+    }
+
+    pub fn with_prompt_cache(mut self, prompt_cache: bool) -> Self {
+        self.prompt_cache = prompt_cache;
+        self
     }
 
     pub fn endpoint(&self) -> String {
@@ -134,7 +141,11 @@ fn convert_messages(request: &ChatRequest) -> (Option<String>, Vec<Value>) {
 }
 
 pub fn build_request_body(request: &ChatRequest) -> Value {
-    let (system, messages) = convert_messages(request);
+    build_request_body_with_cache(request, true)
+}
+
+pub fn build_request_body_with_cache(request: &ChatRequest, prompt_cache: bool) -> Value {
+    let (system, mut messages) = convert_messages(request);
     let mut body = Map::new();
     body.insert("model".to_string(), Value::String(request.model.clone()));
     body.insert(
@@ -142,12 +153,22 @@ pub fn build_request_body(request: &ChatRequest) -> Value {
         json!(request.max_tokens.unwrap_or(DEFAULT_MAX_TOKENS)),
     );
     body.insert("stream".to_string(), Value::Bool(true));
+    if prompt_cache {
+        mark_last_message(&mut messages);
+    }
     body.insert("messages".to_string(), Value::Array(messages));
     if let Some(system) = system {
-        body.insert("system".to_string(), Value::String(system));
+        if prompt_cache {
+            body.insert(
+                "system".to_string(),
+                json!([{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]),
+            );
+        } else {
+            body.insert("system".to_string(), Value::String(system));
+        }
     }
     if !request.tools.is_empty() {
-        let tools: Vec<Value> = request
+        let mut tools: Vec<Value> = request
             .tools
             .iter()
             .map(|tool| {
@@ -158,6 +179,14 @@ pub fn build_request_body(request: &ChatRequest) -> Value {
                 })
             })
             .collect();
+        if prompt_cache {
+            if let Some(last) = tools.last_mut().and_then(Value::as_object_mut) {
+                last.insert(
+                    "cache_control".to_string(),
+                    json!({"type": "ephemeral"}),
+                );
+            }
+        }
         body.insert("tools".to_string(), Value::Array(tools));
     }
     if let Some(temperature) = request.temperature {
@@ -176,6 +205,19 @@ pub fn build_request_body(request: &ChatRequest) -> Value {
         );
     }
     Value::Object(body)
+}
+
+fn mark_last_message(messages: &mut [Value]) {
+    if let Some(message) = messages.last_mut() {
+        if let Some(blocks) = message.get_mut("content").and_then(Value::as_array_mut) {
+            if let Some(block) = blocks.last_mut().and_then(Value::as_object_mut) {
+                block.insert(
+                    "cache_control".to_string(),
+                    json!({"type": "ephemeral"}),
+                );
+            }
+        }
+    }
 }
 
 fn parse_stop_reason(reason: &str) -> StopReason {
@@ -488,7 +530,7 @@ impl Provider for AnthropicProvider {
     }
 
     async fn stream_chat(&self, request: ChatRequest) -> Result<ChatStream, ProviderError> {
-        let body = build_request_body(&request);
+        let body = build_request_body_with_cache(&request, self.prompt_cache);
         let response = self
             .client
             .post(self.endpoint())
@@ -562,13 +604,52 @@ mod tests {
         assert_eq!(body["model"], "claude-sonnet-4-5");
         assert_eq!(body["max_tokens"], 512);
         assert_eq!(body["stream"], true);
-        assert_eq!(body["system"], "be brief");
+        assert_eq!(body["system"][0]["type"], "text");
+        assert_eq!(body["system"][0]["text"], "be brief");
+        assert_eq!(body["system"][0]["cache_control"]["type"], "ephemeral");
         assert_eq!(body["messages"][0]["role"], "user");
         assert_eq!(body["messages"][1]["content"][0]["type"], "tool_use");
         assert_eq!(body["messages"][2]["content"][0]["type"], "tool_result");
+        assert_eq!(body["messages"][2]["content"][0]["cache_control"]["type"], "ephemeral");
         assert_eq!(body["tools"][0]["input_schema"]["type"], "object");
+        assert_eq!(body["tools"][0]["cache_control"]["type"], "ephemeral");
         assert_eq!(body["thinking"]["budget_tokens"], 1024);
         assert_eq!(body["stop_sequences"][0], "STOP");
+    }
+
+    #[test]
+    fn cache_markers_can_be_disabled() {
+        let request = ChatRequest {
+            model: "claude-sonnet-4-5".to_string(),
+            messages: vec![Message::user("hello")],
+            system: Some("be brief".to_string()),
+            tools: vec![ToolDef {
+                name: "shell".to_string(),
+                description: "run a command".to_string(),
+                input_schema: json!({"type": "object"}),
+            }],
+            ..ChatRequest::default()
+        };
+        let body = build_request_body_with_cache(&request, false);
+        assert_eq!(body["system"], "be brief");
+        assert!(body["tools"][0].get("cache_control").is_none());
+        assert!(body["messages"][0]["content"][0].get("cache_control").is_none());
+    }
+
+    #[test]
+    fn decodes_cache_usage_fields() {
+        let mut decoder = AnthropicDecoder::new();
+        let events = collect(
+            &mut decoder,
+            &[
+                r#"{"type":"message_start","message":{"usage":{"input_tokens":10,"output_tokens":0,"cache_creation_input_tokens":100,"cache_read_input_tokens":200}}}"#,
+                r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":5}}"#,
+                r#"{"type":"message_stop"}"#,
+            ],
+        );
+        let events: Vec<StreamEvent> = events.into_iter().map(Result::unwrap).collect();
+        assert!(matches!(&events[0], StreamEvent::Usage(usage) if usage.input_tokens == 10 && usage.cache_creation_input_tokens == 100 && usage.cache_read_input_tokens == 200));
+        assert!(matches!(&events[1], StreamEvent::Usage(usage) if usage.input_tokens == 10 && usage.output_tokens == 5 && usage.cache_creation_input_tokens == 100 && usage.cache_read_input_tokens == 200));
     }
 
     #[test]

@@ -1191,10 +1191,14 @@ fn compute_cost(
     if input_cost_per_million.is_none() && output_cost_per_million.is_none() {
         return None;
     }
-    let input = input_cost_per_million.unwrap_or(0.0) * usage.input_tokens as f64 / 1_000_000.0;
+    let input_rate = input_cost_per_million.unwrap_or(0.0);
+    let input = input_rate * usage.input_tokens as f64 / 1_000_000.0;
     let output =
         output_cost_per_million.unwrap_or(0.0) * usage.output_tokens as f64 / 1_000_000.0;
-    Some(input + output)
+    let cache_creation =
+        input_rate * 1.25 * usage.cache_creation_input_tokens as f64 / 1_000_000.0;
+    let cache_read = input_rate * 0.1 * usage.cache_read_input_tokens as f64 / 1_000_000.0;
+    Some(input + output + cache_creation + cache_read)
 }
 
 #[cfg(test)]
@@ -2483,6 +2487,18 @@ mod tests {
             AgentEvent::Error { message } if message.contains("budget exceeded")
         )));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn compute_cost_prices_cache_tokens() {
+        let usage = tipple_provider::TokenUsage {
+            input_tokens: 1_000_000,
+            output_tokens: 1_000_000,
+            cache_creation_input_tokens: 1_000_000,
+            cache_read_input_tokens: 1_000_000,
+        };
+        let cost = compute_cost(&usage, Some(3.0), Some(15.0)).unwrap();
+        assert!((cost - 22.05).abs() < 1e-9);
     }
 
     #[test]
