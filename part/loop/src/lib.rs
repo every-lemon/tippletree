@@ -6,6 +6,7 @@ pub mod config;
 pub mod event;
 pub mod git_context;
 pub mod hooks;
+pub mod skills;
 pub mod subagent;
 
 pub use agent::{AgentLoop, CompactionOutcome, EventSink, LoopOutcome};
@@ -17,4 +18,5 @@ pub use compaction::{
 pub use config::{default_system_prompt, LoopConfig, DEFAULT_MAX_TURNS};
 pub use event::{AgentEvent, PermissionRequest};
 pub use hooks::{matcher_matches, HookEngine, HookOutcome};
+pub use skills::{register_skill_tool, SkillTool};
 pub use subagent::{SubagentTool, SubagentType};

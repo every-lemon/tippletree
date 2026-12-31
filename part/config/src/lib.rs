@@ -10,6 +10,7 @@ pub mod commands;
 pub mod context;
 pub mod frontmatter;
 pub mod hooks;
+pub mod skills;
 
 pub use agents::{AgentDefinition, AgentLoadReport, AgentLoader, AgentMode};
 pub use commands::{
@@ -18,6 +19,10 @@ pub use commands::{
 };
 pub use context::{ConfigLoader, ContextBundle, ContextDocument, ContextLoader, ContextScope};
 pub use hooks::{HookEntry, HookEvent, HooksConfig, HOOK_EVENTS};
+pub use skills::{
+    parse_skill, SkillDefinition, SkillError, SkillInvocation, SkillLoadReport, SkillLoader,
+    SkillResolver,
+};
 
 
 pub const APP_NAME: &str = "tippletree";
