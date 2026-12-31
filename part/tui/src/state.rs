@@ -10,8 +10,10 @@ pub const SHIMMER_PERIOD_MS: u64 = 2000;
 pub const ACTIVE_FRAME_MS: u64 = 33;
 pub const IDLE_FRAME_MS: u64 = 250;
 
-pub const COMMANDS: [(&str, &str); 4] = [
+pub const COMMANDS: [(&str, &str); 6] = [
     ("/model", "Switch the active model"),
+    ("/sessions", "New or resume a session"),
+    ("/new", "Start a new session"),
     ("/clear", "Clear the transcript"),
     ("/help", "Show keys and commands"),
     ("/quit", "Exit TippleTree"),
@@ -120,6 +122,39 @@ pub enum Focus {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApprovalPrompt {
+    pub request_id: u64,
+    pub tool: String,
+    pub input: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionEntry {
+    pub id: String,
+    pub model: String,
+    pub messages: usize,
+    pub updated_at: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RestoredMessage {
+    pub role: Role,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionPicker {
+    pub selected: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ApprovalDecision {
+    AllowOnce,
+    AlwaysAllow,
+    Deny,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AppEvent {
     MessageStarted(Role),
     Delta(String),
@@ -130,6 +165,12 @@ pub enum AppEvent {
     MessageCompleted,
     Usage { tokens: u64, cost_micros: u64 },
     Info(String),
+    PermissionRequested { request_id: u64, tool: String, input: String },
+    SessionChanged { id: String },
+    SessionsLoaded(Vec<SessionEntry>),
+    SessionRestored { id: String, messages: Vec<RestoredMessage>, tokens: u64, cost_micros: u64 },
+    RuntimeReady { provider: String, model: String, models: Vec<ModelOption> },
+    TurnError(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -146,6 +187,11 @@ pub enum Effect {
     Quit,
     Submit(String),
     Interrupt,
+    Approve { request_id: u64, decision: ApprovalDecision },
+    SwitchModel { provider: String, model: String },
+    NewSession,
+    ResumeSession(String),
+    RefreshSessions,
 }
 
 pub struct TuiState {
@@ -162,6 +208,11 @@ pub struct TuiState {
     pub model: String,
     pub models: Vec<ModelOption>,
     pub model_picker: Option<ModelPicker>,
+    pub approval: Option<ApprovalPrompt>,
+    pub session_id: String,
+    pub session_picker: Option<SessionPicker>,
+    pub sessions: Vec<SessionEntry>,
+    pub ctrl_c_pending: bool,
     pub palette_selected: usize,
     pub help_open: bool,
     pub reasoning_expanded: bool,
@@ -196,6 +247,11 @@ impl TuiState {
             model: "claude-sonnet".to_string(),
             models: default_models(),
             model_picker: None,
+            approval: None,
+            session_id: String::new(),
+            session_picker: None,
+            sessions: Vec::new(),
+            ctrl_c_pending: false,
             palette_selected: 0,
             help_open: false,
             reasoning_expanded: false,
@@ -414,7 +470,77 @@ impl TuiState {
                 self.messages.push(Message::new(Role::System, text));
                 self.scroll_from_bottom = 0;
             }
+            AppEvent::PermissionRequested {
+                request_id,
+                tool,
+                input,
+            } => {
+                self.approval = Some(ApprovalPrompt {
+                    request_id,
+                    tool,
+                    input,
+                });
+                self.status = Status::Streaming;
+            }
+            AppEvent::SessionChanged { id } => {
+                self.session_id = id;
+            }
+            AppEvent::SessionsLoaded(entries) => {
+                self.sessions = entries;
+                if let Some(picker) = self.session_picker.as_mut() {
+                    let max = self.sessions.len();
+                    picker.selected = picker.selected.min(max);
+                }
+            }
+            AppEvent::SessionRestored {
+                id,
+                messages,
+                tokens,
+                cost_micros,
+            } => {
+                self.session_id = id;
+                self.messages.clear();
+                self.had_user_message = !messages.is_empty();
+                for entry in messages {
+                    self.messages.push(Message::new(entry.role, entry.text));
+                }
+                self.tokens = tokens;
+                self.cost_micros = cost_micros;
+                self.status = Status::Idle;
+                self.approval = None;
+                self.scroll_from_bottom = 0;
+            }
+            AppEvent::RuntimeReady {
+                provider,
+                model,
+                models,
+            } => {
+                self.provider = provider;
+                self.model = model;
+                self.set_models(models);
+            }
+            AppEvent::TurnError(message) => {
+                self.messages.push(Message::new(Role::System, format!("error: {message}")));
+                self.status = Status::Idle;
+                self.approval = None;
+                self.scroll_from_bottom = 0;
+            }
         }
+    }
+
+    pub fn set_models(&mut self, models: Vec<ModelOption>) {
+        if !models.is_empty() {
+            self.models = models;
+        }
+    }
+
+    pub fn session_picker_index(&self) -> usize {
+        let selected = self
+            .session_picker
+            .as_ref()
+            .map(|picker| picker.selected)
+            .unwrap_or(0);
+        selected.min(self.sessions.len())
     }
 
     fn current_message(&mut self) -> &mut Message {
@@ -436,8 +562,22 @@ impl TuiState {
         if key.modifiers.contains(KeyModifiers::CONTROL)
             && matches!(key.code, KeyCode::Char('c'))
         {
+            if self.is_streaming() && !self.ctrl_c_pending {
+                self.ctrl_c_pending = true;
+                self.status = Status::Idle;
+                if let Some(message) = self.messages.last_mut() {
+                    message.streaming = false;
+                }
+                return vec![Effect::Interrupt];
+            }
             self.quit = true;
             return vec![Effect::Quit];
+        }
+        if self.approval.is_some() {
+            return self.handle_approval_key(key);
+        }
+        if self.session_picker.is_some() {
+            return self.handle_session_picker_key(key);
         }
         if key.modifiers.contains(KeyModifiers::CONTROL)
             && matches!(key.code, KeyCode::Char('b'))
@@ -456,6 +596,7 @@ impl TuiState {
         if self.palette_active() {
             return self.handle_palette_key(key);
         }
+        self.ctrl_c_pending = false;
         if key.modifiers.contains(KeyModifiers::CONTROL)
             && matches!(key.code, KeyCode::Char('l'))
         {
@@ -519,6 +660,54 @@ impl TuiState {
                 if self.input.is_empty() && !self.is_streaming() {
                     self.quit = true;
                     return vec![Effect::Quit];
+                }
+            }
+            _ => {}
+        }
+        Vec::new()
+    }
+
+    fn handle_approval_key(&mut self, key: KeyEvent) -> Vec<Effect> {
+        let Some(prompt) = self.approval.clone() else {
+            return Vec::new();
+        };
+        let decision = match key.code {
+            KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => ApprovalDecision::AllowOnce,
+            KeyCode::Char('a') | KeyCode::Char('A') => ApprovalDecision::AlwaysAllow,
+            KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => ApprovalDecision::Deny,
+            _ => return Vec::new(),
+        };
+        self.approval = None;
+        vec![Effect::Approve {
+            request_id: prompt.request_id,
+            decision,
+        }]
+    }
+
+    fn handle_session_picker_key(&mut self, key: KeyEvent) -> Vec<Effect> {
+        let total = self.sessions.len() + 1;
+        let selected = self.session_picker_index();
+        match key.code {
+            KeyCode::Esc => {
+                self.session_picker = None;
+            }
+            KeyCode::Up => {
+                if let Some(picker) = self.session_picker.as_mut() {
+                    picker.selected = selected.saturating_sub(1);
+                }
+            }
+            KeyCode::Down => {
+                if let Some(picker) = self.session_picker.as_mut() {
+                    picker.selected = (selected + 1).min(total.saturating_sub(1));
+                }
+            }
+            KeyCode::Enter => {
+                self.session_picker = None;
+                if selected == 0 {
+                    return vec![Effect::NewSession];
+                }
+                if let Some(entry) = self.sessions.get(selected - 1) {
+                    return vec![Effect::ResumeSession(entry.id.clone())];
                 }
             }
             _ => {}
@@ -592,9 +781,10 @@ impl TuiState {
                     .get(index)
                     .map(|model| (model.provider.clone(), model.id.clone()));
                 if let Some((provider, id)) = chosen {
-                    self.provider = provider;
-                    self.model = id;
+                    self.provider = provider.clone();
+                    self.model = id.clone();
                     self.model_picker = None;
+                    return vec![Effect::SwitchModel { provider, model: id }];
                 }
             }
             KeyCode::Backspace => {
@@ -627,6 +817,13 @@ impl TuiState {
                     filter: String::new(),
                     selected: 0,
                 });
+            }
+            "/sessions" => {
+                self.session_picker = Some(SessionPicker { selected: 0 });
+                return vec![Effect::RefreshSessions];
+            }
+            "/new" => {
+                return vec![Effect::NewSession];
             }
             "/clear" => {
                 self.messages.clear();
@@ -1131,7 +1328,7 @@ mod tests {
         let mut state = TuiState::new();
         typed(&mut state, "/");
         assert!(state.palette_active());
-        assert_eq!(state.palette_matches().len(), 4);
+        assert_eq!(state.palette_matches().len(), 6);
         typed(&mut state, "he");
         assert_eq!(state.palette_matches().len(), 1);
         assert_eq!(state.palette_matches()[0].0, "/help");

@@ -84,8 +84,13 @@ fn draw_tab_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
         Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
     );
     let separator = Span::styled("│ ", Style::default().fg(Color::DarkGray));
+    let session_label = if state.session_id.is_empty() {
+        "mock".to_string()
+    } else {
+        state.session_id.clone()
+    };
     let session = Span::styled(
-        format!("session: mock · {}/{}", state.provider, state.model),
+        format!("session: {session_label} · {}/{}", state.provider, state.model),
         Style::default().fg(Color::Gray),
     );
     let hint = Span::styled(
@@ -784,6 +789,17 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
             format!("  {}/{}  ", state.provider, state.model),
             Style::default().fg(Color::Gray),
         ),
+        Span::styled(
+            format!(
+                "session {}  ",
+                if state.session_id.is_empty() {
+                    "new"
+                } else {
+                    state.session_id.as_str()
+                }
+            ),
+            Style::default().fg(Color::DarkGray),
+        ),
     ]);
     let right_line = Line::from(Span::styled(
         right.clone(),
@@ -844,7 +860,115 @@ fn centered_rect(area: Rect, width: u16, height: u16) -> Rect {
     Rect::new(x, y, width, height)
 }
 
+fn draw_approval_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
+    let Some(prompt) = &state.approval else {
+        return;
+    };
+    let width = area.width.saturating_sub(6).min(66);
+    let height = 9.min(area.height);
+    let overlay = centered_rect(area, width, height);
+    frame.render_widget(Clear, overlay);
+    let block = Block::bordered()
+        .border_style(Style::default().fg(Color::Yellow))
+        .title(Span::styled(
+            " Permission required ",
+            Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+        ));
+    let wrapped_input = wrap_text(&prompt.input, width.saturating_sub(4).max(8) as usize);
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    lines.push(Line::from(vec![
+        Span::styled("tool: ", Style::default().fg(Color::DarkGray)),
+        Span::styled(
+            prompt.tool.clone(),
+            Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+        ),
+    ]));
+    for preview in wrapped_input.into_iter().take(2) {
+        lines.push(Line::from(Span::styled(
+            format!("  {preview}"),
+            Style::default().fg(Color::Gray),
+        )));
+    }
+    lines.push(Line::from(""));
+    lines.push(Line::from(vec![
+        Span::styled("  y ", Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)),
+        Span::styled("allow once   ", Style::default().fg(Color::Gray)),
+        Span::styled("a ", Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)),
+        Span::styled("always allow   ", Style::default().fg(Color::Gray)),
+        Span::styled("n ", Style::default().fg(ACCENT).add_modifier(Modifier::BOLD)),
+        Span::styled("deny", Style::default().fg(Color::Gray)),
+    ]));
+    frame.render_widget(Paragraph::new(lines).block(block), overlay);
+}
+
+fn draw_session_picker(frame: &mut Frame, state: &TuiState, area: Rect) {
+    if state.session_picker.is_none() {
+        return;
+    }
+    let rows = state.sessions.len() + 1;
+    let height = (rows as u16 + 4).min(area.height);
+    let width = area.width.saturating_sub(6).min(64);
+    let overlay = centered_rect(area, width, height);
+    frame.render_widget(Clear, overlay);
+    let block = Block::bordered()
+        .border_style(Style::default().fg(ACCENT))
+        .title(Span::styled(
+            " Sessions ",
+            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+        ));
+    let selected = state.session_picker_index();
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    let new_selected = selected == 0;
+    lines.push(Line::from(Span::styled(
+        format!(
+            "{}＋ New session",
+            if new_selected { "▸ " } else { "  " }
+        ),
+        if new_selected {
+            Style::default()
+                .fg(Color::Black)
+                .bg(ACCENT)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(Color::Gray)
+        },
+    )));
+    if state.sessions.is_empty() {
+        lines.push(Line::from(Span::styled(
+            "  no saved sessions yet",
+            Style::default().fg(Color::DarkGray),
+        )));
+    }
+    for (index, entry) in state.sessions.iter().enumerate() {
+        let is_selected = selected == index + 1;
+        let style = if is_selected {
+            Style::default()
+                .fg(Color::Black)
+                .bg(ACCENT)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(Color::Gray)
+        };
+        let marker = if is_selected { "▸ " } else { "  " };
+        lines.push(Line::from(Span::styled(
+            format!(
+                "{marker}{} · {} · {} msgs",
+                entry.id, entry.model, entry.messages
+            ),
+            style,
+        )));
+    }
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(
+        " ↑↓ move · Enter open · Esc cancel",
+        Style::default().fg(Color::DarkGray),
+    )));
+    frame.render_widget(Paragraph::new(lines).block(block), overlay);
+}
+
 fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRects) {
+    draw_approval_overlay(frame, state, area);
+    draw_session_picker(frame, state, area);
     if state.palette_active() && state.model_picker.is_none() && !state.help_open {
         let matches = state.palette_matches();
         let height = (matches.len().max(1) as u16) + 2;
@@ -958,12 +1082,13 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
             ("Ctrl+U / Ctrl+K", "kill line / kill to end"),
             ("/", "open command palette"),
             ("Tab", "complete command / toggle focus"),
+            ("y / a / n", "approve once / always / deny tool"),
             ("j k / PgUp PgDn", "scroll transcript"),
             ("g / G", "top / follow tail"),
             ("r / t", "toggle reasoning / tool output"),
             ("Ctrl+B", "toggle side panel"),
             ("Esc", "clear, interrupt, then quit"),
-            ("Ctrl+C", "quit"),
+            ("Ctrl+C", "cancel turn, press twice to quit"),
         ];
         let mut lines: Vec<Line<'static>> = Vec::new();
         for (key, description) in entries {

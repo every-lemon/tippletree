@@ -1,0 +1,798 @@
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+
+use serde_json::Value;
+use tokio::sync::{mpsc, oneshot};
+use tipple_config::{Config, Permission};
+use tipple_loop::{AgentEvent, AgentLoop, Cancellation, LoopConfig, LoopOutcome};
+use tipple_provider::{Message, ProviderRegistry, Role as ProviderRole};
+use tipple_session::{Session, SessionStore};
+use tipple_tools::{
+    all_builtin_tools, permission_for_config, Tool, ToolContext, ToolError, ToolOutput,
+    ToolRegistry, ToolKind,
+};
+
+use crate::state::{
+    AppEvent, ApprovalDecision, ModelOption, RestoredMessage, Role, SessionEntry,
+};
+
+pub const MAX_TOOL_OUTPUT: usize = 4000;
+
+#[derive(Debug, Clone)]
+pub enum CoreCommand {
+    Submit(String),
+    Cancel,
+    Approve { request_id: u64, decision: ApprovalDecision },
+    SwitchModel { provider: String, model: String },
+    NewSession,
+    ResumeSession(String),
+    RefreshSessions,
+    Quit,
+}
+
+pub struct ApprovalState {
+    next_id: AtomicU64,
+    events: std::sync::mpsc::Sender<AppEvent>,
+    allowed: Mutex<HashSet<String>>,
+    pending: Mutex<HashMap<u64, oneshot::Sender<ApprovalDecision>>>,
+}
+
+impl ApprovalState {
+    fn new(events: std::sync::mpsc::Sender<AppEvent>) -> Self {
+        Self {
+            next_id: AtomicU64::new(1),
+            events,
+            allowed: Mutex::new(HashSet::new()),
+            pending: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn request(&self, tool: &str, input: &Value) -> oneshot::Receiver<ApprovalDecision> {
+        let request_id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        let (tx, rx) = oneshot::channel();
+        self.pending.lock().unwrap().insert(request_id, tx);
+        let summary = compact_value(input, 160);
+        let _ = self.events.send(AppEvent::PermissionRequested {
+            request_id,
+            tool: tool.to_string(),
+            input: summary,
+        });
+        rx
+    }
+
+    pub fn resolve(&self, request_id: u64, decision: ApprovalDecision) {
+        if let Some(tx) = self.pending.lock().unwrap().remove(&request_id) {
+            let _ = tx.send(decision);
+        }
+    }
+
+    fn is_allowed(&self, tool: &str) -> bool {
+        self.allowed.lock().unwrap().contains(tool)
+    }
+
+    fn allow_always(&self, tool: &str) {
+        self.allowed.lock().unwrap().insert(tool.to_string());
+    }
+}
+
+struct GatedTool {
+    inner: Arc<dyn Tool>,
+    permission: Permission,
+    approvals: Arc<ApprovalState>,
+}
+
+#[async_trait::async_trait]
+impl Tool for GatedTool {
+    fn name(&self) -> &str {
+        self.inner.name()
+    }
+
+    fn description(&self) -> &str {
+        self.inner.description()
+    }
+
+    fn input_schema(&self) -> Value {
+        self.inner.input_schema()
+    }
+
+    async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        match self.permission {
+            Permission::Allow => self.inner.execute(input, ctx).await,
+            Permission::Deny => Ok(ToolOutput::error(
+                ToolKind::Other,
+                self.inner.name().to_string(),
+                format!("permission denied for tool {}", self.inner.name()),
+            )),
+            Permission::Ask => {
+                if self.approvals.is_allowed(self.inner.name()) {
+                    return self.inner.execute(input, ctx).await;
+                }
+                let rx = self.approvals.request(self.inner.name(), &input);
+                match rx.await {
+                    Ok(ApprovalDecision::AllowOnce) => self.inner.execute(input, ctx).await,
+                    Ok(ApprovalDecision::AlwaysAllow) => {
+                        self.approvals.allow_always(self.inner.name());
+                        self.inner.execute(input, ctx).await
+                    }
+                    _ => Ok(ToolOutput::error(
+                        ToolKind::Other,
+                        self.inner.name().to_string(),
+                        format!("permission denied for tool {}", self.inner.name()),
+                    )),
+                }
+            }
+        }
+    }
+}
+
+pub fn build_tool_registry(config: &Config, approvals: Arc<ApprovalState>) -> Arc<ToolRegistry> {
+    let mut registry = ToolRegistry::new();
+    for tool in all_builtin_tools() {
+        let permission = permission_for_config(config, tool.name());
+        registry.register(Arc::new(GatedTool {
+            inner: tool,
+            permission,
+            approvals: approvals.clone(),
+        }));
+    }
+    registry.set_default_permission(Permission::Allow);
+    Arc::new(registry)
+}
+
+pub fn agent_event_to_app_events(event: AgentEvent) -> Vec<AppEvent> {
+    match event {
+        AgentEvent::TurnStarted { .. } => Vec::new(),
+        AgentEvent::TextDelta { text } => vec![AppEvent::Delta(text)],
+        AgentEvent::ReasoningDelta { text } => vec![AppEvent::ReasoningDelta(text)],
+        AgentEvent::ToolStart { name, input, .. } => vec![AppEvent::ToolCallStarted {
+            name,
+            summary: compact_value(&input, 80),
+        }],
+        AgentEvent::ToolOutput {
+            content, is_error, ..
+        } => {
+            let clipped: String = content.chars().take(MAX_TOOL_OUTPUT).collect();
+            vec![
+                AppEvent::ToolCallProgress(clipped),
+                AppEvent::ToolCallCompleted { ok: !is_error },
+            ]
+        }
+        AgentEvent::ToolEnd { .. } => Vec::new(),
+        AgentEvent::PermissionRequired { tool, .. } => vec![AppEvent::TurnError(format!(
+            "tool {tool} requires permission; allow it in config"
+        ))],
+        AgentEvent::Usage {
+            total_usage,
+            cost_usd,
+            ..
+        } => vec![AppEvent::Usage {
+            tokens: total_usage.input_tokens as u64 + total_usage.output_tokens as u64,
+            cost_micros: cost_usd.map(|cost| (cost * 1_000_000.0) as u64).unwrap_or(0),
+        }],
+        AgentEvent::Done { .. } => Vec::new(),
+        AgentEvent::Error { message } => vec![AppEvent::TurnError(message)],
+    }
+}
+
+fn compact_value(value: &Value, limit: usize) -> String {
+    let text = serde_json::to_string(value).unwrap_or_else(|_| "{}".to_string());
+    if text.chars().count() > limit {
+        let head: String = text.chars().take(limit).collect();
+        format!("{head}…")
+    } else {
+        text
+    }
+}
+
+fn catalog_models() -> Vec<ModelOption> {
+    tipple_provider::static_catalog()
+        .into_iter()
+        .flat_map(|catalog| {
+            catalog.models.into_iter().map(|model| ModelOption {
+                provider: model.provider,
+                id: model.id,
+            })
+        })
+        .collect()
+}
+
+fn to_restored(message: &Message) -> Option<RestoredMessage> {
+    let text = message.text();
+    if text.trim().is_empty() {
+        return None;
+    }
+    let role = match message.role {
+        ProviderRole::User => Role::User,
+        ProviderRole::Assistant => Role::Assistant,
+        ProviderRole::Tool => Role::Tool,
+        ProviderRole::System => Role::System,
+    };
+    Some(RestoredMessage { role, text })
+}
+
+struct ActiveTurn {
+    events: mpsc::UnboundedReceiver<AgentEvent>,
+    handle: tokio::task::JoinHandle<LoopOutcome>,
+    history_len: usize,
+}
+
+struct Worker {
+    config: Config,
+    registry: ProviderRegistry,
+    store: SessionStore,
+    session: Option<Session>,
+    provider: String,
+    model: String,
+    cwd: PathBuf,
+    history: Vec<Message>,
+    events: std::sync::mpsc::Sender<AppEvent>,
+    approvals: Arc<ApprovalState>,
+}
+
+impl Worker {
+    fn new(config: Config, events: std::sync::mpsc::Sender<AppEvent>) -> Self {
+        let registry = ProviderRegistry::from_config(&config);
+        let available = registry.names();
+        let provider = select_provider(&config, &available);
+        let model = select_model(&config, &provider);
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let approvals = Arc::new(ApprovalState::new(events.clone()));
+        Self {
+            config,
+            registry,
+            store: SessionStore::default_store(),
+            session: None,
+            provider,
+            model,
+            cwd,
+            history: Vec::new(),
+            events,
+            approvals,
+        }
+    }
+
+    fn emit(&self, event: AppEvent) {
+        let _ = self.events.send(event);
+    }
+
+    fn ensure_session(&mut self) {
+        if self.session.is_some() {
+            return;
+        }
+        match self
+            .store
+            .create(self.cwd.display().to_string(), self.model.clone())
+        {
+            Ok(session) => {
+                let id = session.id().to_string();
+                self.session = Some(session);
+                self.emit(AppEvent::SessionChanged { id });
+            }
+            Err(err) => {
+                self.emit(AppEvent::TurnError(format!("session create failed: {err}")));
+            }
+        }
+    }
+
+    fn append_message(&self, message: &Message) {
+        if let Some(session) = &self.session {
+            if let Err(err) = session.append_message(message) {
+                self.emit(AppEvent::TurnError(format!("session write failed: {err}")));
+            }
+        }
+    }
+
+    fn start_turn(&mut self, text: String) -> Option<(ActiveTurn, Cancellation)> {
+        self.ensure_session();
+        let provider = match self.registry.resolve(&self.provider) {
+            Ok(provider) => provider,
+            Err(err) => {
+                self.emit(AppEvent::TurnError(format!(
+                    "{err}. Configure a key with `tipple auth set <provider> <key>`"
+                )));
+                return None;
+            }
+        };
+        let user_message = Message::user(text);
+        self.append_message(&user_message);
+        self.history.push(user_message);
+        let tools = build_tool_registry(&self.config, self.approvals.clone());
+        let loop_config = LoopConfig::for_provider(&self.provider, &self.model);
+        let agent = AgentLoop::new(provider, tools, loop_config, self.cwd.clone());
+        let cancellation = Cancellation::new();
+        let (events, handle) =
+            agent.run_in_background(self.history.clone(), cancellation.clone());
+        self.emit(AppEvent::MessageStarted(Role::Assistant));
+        Some((
+            ActiveTurn {
+                events,
+                handle,
+                history_len: self.history.len(),
+            },
+            cancellation,
+        ))
+    }
+
+    fn handle_agent_event(&mut self, event: AgentEvent) {
+        for app_event in agent_event_to_app_events(event) {
+            self.emit(app_event);
+        }
+    }
+
+    async fn finish_turn(&mut self, turn: ActiveTurn) {
+        let outcome = match turn.handle.await {
+            Ok(outcome) => outcome,
+            Err(err) => {
+                self.emit(AppEvent::TurnError(format!("agent task failed: {err}")));
+                self.emit(AppEvent::MessageCompleted);
+                return;
+            }
+        };
+        for message in outcome.messages.iter().skip(turn.history_len) {
+            self.append_message(message);
+        }
+        if let Some(session) = &self.session {
+            let _ = session.append_usage(&outcome.usage, outcome.cost_usd);
+        }
+        self.history = outcome.messages;
+        self.emit(AppEvent::MessageCompleted);
+    }
+
+    fn switch_model(&mut self, provider: String, model: String) {
+        if let Err(err) = self.registry.resolve(&provider) {
+            self.emit(AppEvent::TurnError(format!("cannot switch model: {err}")));
+            return;
+        }
+        self.provider = provider.clone();
+        self.model = model.clone();
+        self.config.general.default_provider = Some(provider.clone());
+        self.config.general.default_model = Some(model.clone());
+        if let Err(err) = tipple_config::save(&self.config) {
+            self.emit(AppEvent::Info(format!(
+                "model set to {provider}/{model}; config save failed: {err}"
+            )));
+        }
+    }
+
+    fn new_session(&mut self) {
+        self.session = None;
+        self.history.clear();
+        match self
+            .store
+            .create(self.cwd.display().to_string(), self.model.clone())
+        {
+            Ok(session) => {
+                let id = session.id().to_string();
+                self.session = Some(session);
+                self.emit(AppEvent::SessionRestored {
+                    id,
+                    messages: Vec::new(),
+                    tokens: 0,
+                    cost_micros: 0,
+                });
+            }
+            Err(err) => self.emit(AppEvent::TurnError(format!("session create failed: {err}"))),
+        }
+    }
+
+    fn resume_session(&mut self, id: &str) {
+        match self.store.resume(id) {
+            Ok(state) => {
+                self.history = state.messages.clone();
+                let messages: Vec<RestoredMessage> =
+                    state.messages.iter().filter_map(to_restored).collect();
+                let tokens = state.usage.input_tokens as u64 + state.usage.output_tokens as u64;
+                let cost_micros = state
+                    .cost_usd
+                    .map(|cost| (cost * 1_000_000.0) as u64)
+                    .unwrap_or(0);
+                if !state.model.is_empty() {
+                    self.model = state.model.clone();
+                }
+                self.session = None;
+                self.emit(AppEvent::SessionRestored {
+                    id: state.id,
+                    messages,
+                    tokens,
+                    cost_micros,
+                });
+            }
+            Err(err) => self.emit(AppEvent::TurnError(format!("session resume failed: {err}"))),
+        }
+    }
+
+    fn refresh_sessions(&self) {
+        let entries = match self.store.list() {
+            Ok(list) => list
+                .into_iter()
+                .map(|summary| SessionEntry {
+                    id: summary.id,
+                    model: summary.model,
+                    messages: summary.message_count,
+                    updated_at: summary.updated_at,
+                })
+                .collect(),
+            Err(err) => {
+                self.emit(AppEvent::TurnError(format!("session list failed: {err}")));
+                Vec::new()
+            }
+        };
+        self.emit(AppEvent::SessionsLoaded(entries));
+    }
+}
+
+fn select_provider(config: &Config, available: &[String]) -> String {
+    if let Some(provider) = &config.general.default_provider {
+        return provider.to_ascii_lowercase();
+    }
+    for preferred in ["anthropic", "openai", "openrouter"] {
+        if available.iter().any(|name| name == preferred) {
+            return preferred.to_string();
+        }
+    }
+    available
+        .first()
+        .cloned()
+        .unwrap_or_else(|| "anthropic".to_string())
+}
+
+fn select_model(config: &Config, provider: &str) -> String {
+    if let Some(model) = &config.general.default_model {
+        return model.clone();
+    }
+    tipple_provider::curated_models_for(provider)
+        .first()
+        .map(|model| model.id.clone())
+        .unwrap_or_else(|| "default".to_string())
+}
+
+async fn run_worker(
+    config: Config,
+    mut commands: mpsc::UnboundedReceiver<CoreCommand>,
+    events: std::sync::mpsc::Sender<AppEvent>,
+) {
+    let mut worker = Worker::new(config, events.clone());
+    worker.emit(AppEvent::RuntimeReady {
+        provider: worker.provider.clone(),
+        model: worker.model.clone(),
+        models: catalog_models(),
+    });
+    if worker.registry.names().is_empty() {
+        worker.emit(AppEvent::Info(
+            "no provider configured; run `tipple auth set <provider> <key>`".to_string(),
+        ));
+    }
+    worker.ensure_session();
+    let mut active: Option<ActiveTurn> = None;
+    let mut cancel: Option<Cancellation> = None;
+
+    loop {
+        if let Some(turn) = active.as_mut() {
+            tokio::select! {
+                next = turn.events.recv() => {
+                    match next {
+                        Some(event) => worker.handle_agent_event(event),
+                        None => {
+                            if let Some(turn) = active.take() {
+                                cancel = None;
+                                worker.finish_turn(turn).await;
+                            }
+                        }
+                    }
+                }
+                command = commands.recv() => {
+                    match command {
+                        Some(CoreCommand::Cancel) => {
+                            if let Some(token) = &cancel {
+                                token.cancel();
+                            }
+                        }
+                        Some(CoreCommand::Approve { request_id, decision }) => {
+                            worker.approvals.resolve(request_id, decision);
+                        }
+                        Some(CoreCommand::SwitchModel { provider, model }) => {
+                            worker.switch_model(provider, model);
+                        }
+                        Some(CoreCommand::Quit) | None => {
+                            if let Some(token) = &cancel {
+                                token.cancel();
+                            }
+                            return;
+                        }
+                        Some(CoreCommand::Submit(_))
+                        | Some(CoreCommand::NewSession)
+                        | Some(CoreCommand::ResumeSession(_))
+                        | Some(CoreCommand::RefreshSessions) => {}
+                    }
+                }
+            }
+        } else {
+            match commands.recv().await {
+                Some(CoreCommand::Submit(text)) => {
+                    if let Some((turn, token)) = worker.start_turn(text) {
+                        active = Some(turn);
+                        cancel = Some(token);
+                    }
+                }
+                Some(CoreCommand::Cancel) => {}
+                Some(CoreCommand::Approve { request_id, decision }) => {
+                    worker.approvals.resolve(request_id, decision);
+                }
+                Some(CoreCommand::SwitchModel { provider, model }) => {
+                    worker.switch_model(provider, model);
+                }
+                Some(CoreCommand::NewSession) => worker.new_session(),
+                Some(CoreCommand::ResumeSession(id)) => worker.resume_session(&id),
+                Some(CoreCommand::RefreshSessions) => worker.refresh_sessions(),
+                Some(CoreCommand::Quit) | None => return,
+            }
+        }
+    }
+}
+
+pub struct CoreRuntime {
+    commands: mpsc::UnboundedSender<CoreCommand>,
+    events: std::sync::mpsc::Receiver<AppEvent>,
+    worker: Option<JoinHandle<()>>,
+}
+
+impl CoreRuntime {
+    pub fn start(config: Config) -> Result<Self, String> {
+        let (command_tx, command_rx) = mpsc::unbounded_channel();
+        let (event_tx, event_rx) = std::sync::mpsc::channel();
+        let worker = std::thread::Builder::new()
+            .name("tipple-core".to_string())
+            .spawn(move || {
+                let runtime = match tokio::runtime::Builder::new_multi_thread()
+                    .enable_all()
+                    .build()
+                {
+                    Ok(runtime) => runtime,
+                    Err(_) => return,
+                };
+                runtime.block_on(run_worker(config, command_rx, event_tx));
+            })
+            .map_err(|err| err.to_string())?;
+        Ok(Self {
+            commands: command_tx,
+            events: event_rx,
+            worker: Some(worker),
+        })
+    }
+
+    pub fn send(&self, command: CoreCommand) {
+        let _ = self.commands.send(command);
+    }
+
+    pub fn try_recv(&self) -> Option<AppEvent> {
+        self.events.try_recv().ok()
+    }
+
+    pub fn shutdown(&mut self) {
+        let _ = self.commands.send(CoreCommand::Quit);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+impl Drop for CoreRuntime {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::{Effect, Event as TuiEvent, Status, TuiState};
+    use std::collections::VecDeque;
+    use futures_util::stream;
+    use tipple_provider::{ChatRequest, ChatStream, ModelInfo, Provider, TokenUsage, StreamEvent};
+    use tipple_tools::ToolError;
+
+    struct ScriptedProvider {
+        events: Mutex<VecDeque<Vec<Result<StreamEvent, ProviderError>>>>,
+    }
+
+    type ProviderError = tipple_provider::ProviderError;
+
+    impl ScriptedProvider {
+        fn new(responses: Vec<Vec<Result<StreamEvent, ProviderError>>>) -> Self {
+            Self {
+                events: Mutex::new(responses.into()),
+            }
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl Provider for ScriptedProvider {
+        fn name(&self) -> &str {
+            "mock"
+        }
+
+        async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {
+            Ok(vec![ModelInfo::new("mock-1", "mock", 4096)])
+        }
+
+        async fn stream_chat(&self, _request: ChatRequest) -> Result<ChatStream, ProviderError> {
+            let events: Vec<Result<StreamEvent, ProviderError>> = self
+                .events
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or_default();
+            Ok(Box::pin(stream::iter(events)))
+        }
+    }
+
+    fn text_turn(text: &str) -> Vec<Result<StreamEvent, ProviderError>> {
+        vec![
+            Ok(StreamEvent::TextDelta {
+                text: text.to_string(),
+            }),
+            Ok(StreamEvent::Usage(TokenUsage {
+                input_tokens: 12,
+                output_tokens: 6,
+                cache_creation_input_tokens: 0,
+                cache_read_input_tokens: 0,
+            })),
+            Ok(StreamEvent::Done {
+                stop_reason: tipple_provider::StopReason::EndTurn,
+            }),
+        ]
+    }
+
+    fn block_on<F: std::future::Future>(future: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(future)
+    }
+
+    #[test]
+    fn mock_provider_streams_through_the_reducer() {
+        let provider = Arc::new(ScriptedProvider::new(vec![text_turn("hello from core")]));
+        let tools = Arc::new(ToolRegistry::new());
+        let agent = AgentLoop::new(
+            provider,
+            tools,
+            LoopConfig::for_provider("mock", "mock-1"),
+            PathBuf::from("."),
+        );
+        let mut state = TuiState::new();
+        state.apply(TuiEvent::App(AppEvent::MessageStarted(Role::Assistant)));
+        block_on(async {
+            let (mut rx, handle) = agent.run_in_background(
+                vec![Message::user("hi")],
+                Cancellation::new(),
+            );
+            while let Some(event) = rx.recv().await {
+                for app_event in agent_event_to_app_events(event) {
+                    state.apply(TuiEvent::App(app_event));
+                }
+            }
+            let _ = handle.await;
+        });
+        state.apply(TuiEvent::App(AppEvent::MessageCompleted));
+        let text = state.messages[0].text();
+        assert!(text.contains("hello from core"));
+        assert_eq!(state.status, Status::Idle);
+        assert_eq!(state.tokens, 18);
+    }
+
+    #[test]
+    fn gated_tool_waits_for_approval_and_reports_through_reducer() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let approvals = Arc::new(ApprovalState::new(tx));
+        let mut config = Config::default();
+        config.tools.permissions.insert(
+            "read".to_string(),
+            Permission::Ask,
+        );
+        let registry = build_tool_registry(&config, approvals.clone());
+        let input = serde_json::json!({"path": "Cargo.toml"});
+        let mut state = TuiState::new();
+        let result = std::thread::scope(|scope| {
+            let exec = scope.spawn(|| {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap();
+                runtime.block_on(async {
+                    registry
+                        .execute("read", input.clone(), &ToolContext::new("."))
+                        .await
+                })
+            });
+            let request = rx.recv().expect("approval request");
+            let (request_id, tool) = match request {
+                AppEvent::PermissionRequested {
+                    request_id, tool, ..
+                } => (request_id, tool),
+                other => panic!("unexpected event: {other:?}"),
+            };
+            assert_eq!(tool, "read");
+            state.apply(TuiEvent::App(AppEvent::PermissionRequested {
+                request_id,
+                tool: tool.clone(),
+                input: "{}".to_string(),
+            }));
+            assert!(state.approval.is_some());
+            let effects = state.apply(TuiEvent::Key(crossterm::event::KeyEvent::new(
+                crossterm::event::KeyCode::Char('y'),
+                crossterm::event::KeyModifiers::NONE,
+            )));
+            assert_eq!(effects.len(), 1);
+            if let Effect::Approve {
+                request_id,
+                decision,
+            } = effects[0]
+            {
+                approvals.resolve(request_id, decision);
+            } else {
+                panic!("expected approve effect");
+            }
+            exec.join().unwrap()
+        });
+        assert!(!state.quit);
+        if let tipple_tools::Execution::Completed(output) = result {
+            assert!(!output.is_error, "tool output: {}", output.content);
+        } else {
+            panic!("expected completed execution");
+        }
+    }
+
+    #[test]
+    fn denied_tool_returns_error_output() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let (tx, _rx) = std::sync::mpsc::channel();
+            let approvals = Arc::new(ApprovalState::new(tx));
+            let mut config = Config::default();
+            config.tools.default = Permission::Deny;
+            let registry = build_tool_registry(&config, approvals);
+            let result = registry
+                .execute(
+                    "read",
+                    serde_json::json!({"path": "Cargo.toml"}),
+                    &ToolContext::new("."),
+                )
+                .await;
+            match result {
+                tipple_tools::Execution::Completed(output) => assert!(output.is_error),
+                other => panic!("unexpected execution: {other:?}"),
+            }
+        });
+    }
+
+    #[test]
+    fn restored_messages_convert_roles_and_skip_empty() {
+        let msg = Message::user("hello");
+        let restored = to_restored(&msg).unwrap();
+        assert_eq!(restored.role, Role::User);
+        assert_eq!(restored.text, "hello");
+        let tool_only = Message::new(
+            ProviderRole::Assistant,
+            vec![tipple_provider::Content::tool_use("1", "read", serde_json::json!({}))],
+        );
+        assert!(to_restored(&tool_only).is_none());
+    }
+
+    #[test]
+    fn catalog_models_covers_known_providers() {
+        let models = catalog_models();
+        assert!(models.iter().any(|model| model.provider == "anthropic"));
+        assert!(models.iter().any(|model| model.id == "gpt-5"));
+    }
+
+    #[allow(dead_code)]
+    fn unused_tool_error(_: ToolError) {}
+}

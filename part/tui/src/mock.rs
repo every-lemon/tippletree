@@ -108,6 +108,7 @@ impl MockFeed {
                 self.steps.clear();
                 self.index = 0;
             }
+            _ => {}
         }
     }
 

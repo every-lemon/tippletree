@@ -1,4 +1,5 @@
 pub mod app;
+pub mod core;
 pub mod mock;
 pub mod state;
 pub mod terminal;

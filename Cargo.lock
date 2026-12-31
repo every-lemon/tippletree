@@ -1603,9 +1603,18 @@ dependencies = [
 name = "tipple-tui"
 version = "0.0.1"
 dependencies = [
+ "async-trait",
  "crossterm",
+ "futures-util",
  "ratatui",
+ "serde_json",
+ "tipple-config",
  "tipple-core",
+ "tipple-loop",
+ "tipple-provider",
+ "tipple-session",
+ "tipple-tools",
+ "tokio",
 ]
 
 [[package]]
