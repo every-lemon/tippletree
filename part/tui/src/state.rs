@@ -29,8 +29,10 @@ pub const BUILTIN_AGENTS: [(&str, &str); 3] = [
     ("explore", "Read-only exploration agent"),
 ];
 
-pub const COMMANDS: [(&str, &str); 14] = [
+pub const COMMANDS: [(&str, &str); 16] = [
     ("/agent", "Switch agent mode (general, plan, explore)"),
+    ("/checkpoints", "Browse and revert file checkpoints"),
+    ("/undo", "Revert the most recent checkpoint"),
     ("/diff", "Open the diff panel for workspace changes"),
     ("/compact", "Compact the conversation now"),
     ("/model", "Switch the active model"),
@@ -71,6 +73,7 @@ pub struct ToolCall {
     pub output: String,
     pub expanded: bool,
     pub started_ms: u64,
+    pub checkpoint_id: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -321,6 +324,20 @@ pub struct Onboarding {
 
 pub const MAX_MENTION_MATCHES: usize = 8;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckpointEntry {
+    pub id: u64,
+    pub tool: String,
+    pub path: String,
+    pub timestamp: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckpointsOverlay {
+    pub entries: Vec<CheckpointEntry>,
+    pub selected: usize,
+}
+
 pub fn short_path(path: &str) -> String {
     let trimmed = path.trim_end_matches('/');
     if trimmed.is_empty() {
@@ -401,6 +418,10 @@ pub enum AppEvent {
     AgentChanged(String),
     PermissionMode(String),
     GitContext { cwd: String, branch: Option<String>, dirty: usize },
+    ToolCheckpoint(u64),
+    CheckpointsUpdated(usize),
+    CheckpointsList(Vec<CheckpointEntry>),
+    CheckpointsReverted { count: usize, paths: Vec<String> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -422,6 +443,9 @@ pub enum Effect {
     SetAgent(String),
     Compact,
     RefreshWorkspace,
+    UndoLast,
+    ListCheckpoints,
+    RevertToCheckpoint(u64),
     Interrupt,
     Approve { request_id: u64, decision: ApprovalDecision },
     SwitchModel { provider: String, model: String },
@@ -518,6 +542,8 @@ pub struct TuiState {
     pub git_dirty: usize,
     pub message_cache_key: Option<MessageCacheKey>,
     pub message_cache: Vec<CachedMessage>,
+    pub checkpoints: usize,
+    pub checkpoints_overlay: Option<CheckpointsOverlay>,
 }
 
 impl Default for TuiState {
@@ -599,6 +625,8 @@ impl TuiState {
             git_dirty: 0,
             message_cache_key: None,
             message_cache: Vec::new(),
+            checkpoints: 0,
+            checkpoints_overlay: None,
         }
     }
 
@@ -1101,6 +1129,7 @@ impl TuiState {
                     output: String::new(),
                     expanded: false,
                     started_ms,
+                    checkpoint_id: None,
                 }));
                 self.status = Status::Streaming;
                 self.scroll_from_bottom = 0;
@@ -1283,6 +1312,41 @@ impl TuiState {
                 self.git_branch = branch;
                 self.git_dirty = dirty;
             }
+            AppEvent::ToolCheckpoint(id) => {
+                let message = self.current_message();
+                for part in message.parts.iter_mut().rev() {
+                    if let Part::Tool(call) = part {
+                        call.checkpoint_id = Some(id);
+                        break;
+                    }
+                }
+                self.checkpoints = self.checkpoints.saturating_add(1);
+            }
+            AppEvent::CheckpointsUpdated(count) => {
+                self.checkpoints = count;
+            }
+            AppEvent::CheckpointsList(entries) => {
+                self.checkpoints_overlay = Some(CheckpointsOverlay {
+                    entries,
+                    selected: 0,
+                });
+            }
+            AppEvent::CheckpointsReverted { count, paths } => {
+                self.checkpoints = self.checkpoints.saturating_sub(count);
+                let detail = if paths.is_empty() {
+                    "no files changed".to_string()
+                } else {
+                    paths.join(", ")
+                };
+                self.messages.push(Message::new(
+                    Role::System,
+                    format!(
+                        "undo · reverted {count} checkpoint{} · {detail}",
+                        if count == 1 { "" } else { "s" }
+                    ),
+                ));
+                self.scroll_from_bottom = 0;
+            }
             AppEvent::TurnError(message) => {
                 self.messages.push(Message::new(Role::System, format!("error: {message}")));
                 self.status = Status::Idle;
@@ -1377,6 +1441,9 @@ impl TuiState {
         if self.help_open {
             self.help_open = false;
             return Vec::new();
+        }
+        if self.checkpoints_overlay.is_some() {
+            return self.handle_checkpoints_key(key);
         }
         if self.mention.is_some() {
             return self.handle_mention_key(key);
@@ -1848,6 +1915,34 @@ impl TuiState {
         Vec::new()
     }
 
+    fn handle_checkpoints_key(&mut self, key: KeyEvent) -> Vec<Effect> {
+        let Some(mut overlay) = self.checkpoints_overlay.take() else {
+            return Vec::new();
+        };
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => return Vec::new(),
+            KeyCode::Up | KeyCode::Char('k') => {
+                overlay.selected = overlay.selected.saturating_sub(1);
+                self.checkpoints_overlay = Some(overlay);
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                if overlay.selected + 1 < overlay.entries.len() {
+                    overlay.selected += 1;
+                }
+                self.checkpoints_overlay = Some(overlay);
+            }
+            KeyCode::Enter => {
+                if let Some(entry) = overlay.entries.get(overlay.selected) {
+                    return vec![Effect::RevertToCheckpoint(entry.id)];
+                }
+            }
+            _ => {
+                self.checkpoints_overlay = Some(overlay);
+            }
+        }
+        Vec::new()
+    }
+
     fn handle_mention_key(&mut self, key: KeyEvent) -> Vec<Effect> {
         let matches = self.mention_matches();
         match key.code {
@@ -2032,6 +2127,12 @@ impl TuiState {
                 self.tab = SideTab::Diff;
                 self.sidebar_open = true;
                 return vec![Effect::RefreshWorkspace];
+            }
+            "/undo" => {
+                return vec![Effect::UndoLast];
+            }
+            "/checkpoints" => {
+                return vec![Effect::ListCheckpoints];
             }
             "/model" => {
                 self.model_picker = Some(ModelPicker {
@@ -2766,7 +2867,7 @@ mod tests {
         let mut state = TuiState::new();
         typed(&mut state, "/");
         assert!(state.palette_active());
-        assert_eq!(state.palette_matches().len(), 14);
+        assert_eq!(state.palette_matches().len(), 16);
         typed(&mut state, "he");
         assert_eq!(state.palette_matches().len(), 1);
         assert_eq!(state.palette_matches()[0].0, "/help");
@@ -3657,5 +3758,79 @@ mod tests {
         assert_eq!(state.tab, SideTab::Diff);
         assert!(state.sidebar_open);
         assert_eq!(state.input, "");
+    }
+
+    #[test]
+    fn tool_checkpoint_is_recorded_on_the_latest_tool_card() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(AppEvent::ToolCallStarted {
+            name: "write".to_string(),
+            summary: "demo.txt".to_string(),
+        }));
+        state.apply(Event::App(AppEvent::ToolCheckpoint(7)));
+        match &state.messages[0].parts[0] {
+            Part::Tool(call) => assert_eq!(call.checkpoint_id, Some(7)),
+            _ => panic!("expected tool part"),
+        }
+        assert_eq!(state.checkpoints, 1);
+        state.apply(Event::App(AppEvent::CheckpointsUpdated(4)));
+        assert_eq!(state.checkpoints, 4);
+    }
+
+    #[test]
+    fn undo_command_and_notice_update_checkpoint_count() {
+        let mut state = TuiState::new();
+        state.checkpoints = 2;
+        typed(&mut state, "/undo");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(effects, vec![Effect::UndoLast]);
+        state.apply(Event::App(AppEvent::CheckpointsReverted {
+            count: 1,
+            paths: vec!["/tmp/demo.txt".to_string()],
+        }));
+        assert_eq!(state.checkpoints, 1);
+        let last = state.messages.last().unwrap();
+        assert_eq!(last.role, Role::System);
+        assert!(last.text().contains("undo · reverted 1 checkpoint"));
+        assert!(last.text().contains("/tmp/demo.txt"));
+    }
+
+    #[test]
+    fn checkpoints_overlay_selects_and_reverts() {
+        let mut state = TuiState::new();
+        typed(&mut state, "/checkpoints");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(effects, vec![Effect::ListCheckpoints]);
+        state.apply(Event::App(AppEvent::CheckpointsList(vec![
+            CheckpointEntry {
+                id: 3,
+                tool: "edit".to_string(),
+                path: "/tmp/a.rs".to_string(),
+                timestamp: 10,
+            },
+            CheckpointEntry {
+                id: 2,
+                tool: "write".to_string(),
+                path: "/tmp/b.rs".to_string(),
+                timestamp: 9,
+            },
+        ])));
+        assert!(state.checkpoints_overlay.is_some());
+        state.apply(key(KeyCode::Down));
+        assert_eq!(state.checkpoints_overlay.as_ref().unwrap().selected, 1);
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(effects, vec![Effect::RevertToCheckpoint(2)]);
+        assert!(state.checkpoints_overlay.is_none());
+
+        state.apply(Event::App(AppEvent::CheckpointsList(vec![CheckpointEntry {
+            id: 1,
+            tool: "write".to_string(),
+            path: "/tmp/c.rs".to_string(),
+            timestamp: 1,
+        }])));
+        let effects = state.apply(key(KeyCode::Esc));
+        assert!(effects.is_empty());
+        assert!(state.checkpoints_overlay.is_none());
     }
 }

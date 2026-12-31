@@ -605,6 +605,13 @@ fn tool_lines(
             Style::default().fg(theme.muted),
         ),
         Span::styled(
+            match call.checkpoint_id {
+                Some(id) => format!(" · #{id}"),
+                None => String::new(),
+            },
+            Style::default().fg(theme.muted),
+        ),
+        Span::styled(
             tool_elapsed_label(call, state),
             Style::default().fg(theme.muted),
         ),
@@ -1245,6 +1252,14 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
                     format!("{branch}  ")
                 },
                 Style::default().fg(theme.tool),
+            )
+        } else {
+            Span::raw("")
+        },
+        if state.checkpoints > 0 {
+            Span::styled(
+                format!("↩ {} undo  ", state.checkpoints),
+                Style::default().fg(theme.warning),
             )
         } else {
             Span::raw("")
@@ -1945,6 +1960,54 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
             lines.push(Line::from(Span::styled(format!("{marker}{label}"), style)));
         }
         frame.render_widget(Paragraph::new(lines).block(block), popup_area);
+    }
+
+    if let Some(overlay) = &state.checkpoints_overlay {
+        let height = (overlay.entries.len().max(1) as u16 + 4).min(area.height);
+        let width = area.width.saturating_sub(8).min(84);
+        let rect = animated_rect(area, width, height, progress);
+        frame.render_widget(Clear, rect);
+        let block = Block::bordered()
+            .border_style(Style::default().fg(fade_color(theme.accent, progress)))
+            .title(Span::styled(
+                " Checkpoints ",
+                overlay_title_style(progress, theme.accent),
+            ));
+        let mut lines: Vec<Line<'static>> = Vec::new();
+        if overlay.entries.is_empty() {
+            lines.push(Line::from(Span::styled(
+                "  no checkpoints yet",
+                Style::default().fg(theme.muted),
+            )));
+        }
+        for (index, entry) in overlay.entries.iter().enumerate() {
+            let selected = index == overlay.selected;
+            let style = if selected {
+                Style::default()
+                    .fg(theme.selected_fg)
+                    .bg(theme.accent)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(theme.foreground)
+            };
+            let marker = if selected { "▸ " } else { "  " };
+            lines.push(Line::from(Span::styled(
+                format!(
+                    "{marker}#{}  {}  {}  {}",
+                    entry.id,
+                    format_timestamp(entry.timestamp),
+                    entry.tool,
+                    entry.path
+                ),
+                style,
+            )));
+        }
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            "  ↑↓ select · Enter revert to checkpoint · Esc close",
+            Style::default().fg(theme.muted),
+        )));
+        frame.render_widget(Paragraph::new(lines).block(block), rect);
     }
 
     if let Some(picker) = &state.model_picker {
@@ -2728,5 +2791,41 @@ mod tests {
         let text = render(&mut state, 100, 30);
         assert!(text.contains("T I P P L E T R E E"));
         assert!(text.contains("────"));
+    }
+
+    #[test]
+    fn tool_card_and_status_bar_show_checkpoint_details() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.apply(Event::App(crate::state::AppEvent::MessageStarted(
+            Role::Assistant,
+        )));
+        state.apply(Event::App(crate::state::AppEvent::ToolCallStarted {
+            name: "edit".to_string(),
+            summary: "src/lib.rs".to_string(),
+        }));
+        state.apply(Event::App(crate::state::AppEvent::ToolCheckpoint(4)));
+        let text = render(&mut state, 140, 30);
+        assert!(text.contains("#4"));
+        assert!(text.contains("↩ 1 undo"));
+    }
+
+    #[test]
+    fn checkpoints_overlay_lists_entries() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(crate::state::AppEvent::CheckpointsList(vec![
+            crate::state::CheckpointEntry {
+                id: 5,
+                tool: "write".to_string(),
+                path: "/tmp/notes.md".to_string(),
+                timestamp: 1_700_000_000_000,
+            },
+        ])));
+        let text = render(&mut state, 140, 34);
+        assert!(text.contains("Checkpoints"));
+        assert!(text.contains("#5"));
+        assert!(text.contains("write"));
+        assert!(text.contains("/tmp/notes.md"));
+        assert!(text.contains("Enter revert to checkpoint"));
     }
 }

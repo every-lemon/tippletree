@@ -96,6 +96,16 @@ pub enum HooksAction {
 }
 
 #[derive(Args, Debug)]
+pub struct UndoArgs {
+    #[arg(long, help = "Revert every checkpoint for the session")]
+    pub all: bool,
+    #[arg(long, help = "List checkpoints without reverting anything")]
+    pub list: bool,
+    #[arg(long, help = "Session id (defaults to the most recent session)")]
+    pub session: Option<String>,
+}
+
+#[derive(Args, Debug)]
 pub struct HooksArgs {
     #[command(subcommand)]
     pub action: Option<HooksAction>,
@@ -125,6 +135,8 @@ pub enum Command {
     Doctor,
     #[command(about = "Inspect lifecycle hooks")]
     Hooks(HooksArgs),
+    #[command(about = "List or revert file checkpoints")]
+    Undo(UndoArgs),
     #[command(about = "Generate shell completions")]
     Completions {
         #[arg(help = "Target shell")]
@@ -610,6 +622,73 @@ fn sessions_command() -> Output {
     }
 }
 
+pub fn format_checkpoints(records: &[tipple_tools::CheckpointRecord]) -> String {
+    if records.is_empty() {
+        return "no checkpoints\n".to_string();
+    }
+    let mut out = String::new();
+    for record in records {
+        out.push_str(&format!(
+            "#{}  {}  {}  {}  ({})\n",
+            record.id,
+            format_timestamp(record.timestamp),
+            record.tool,
+            record.path,
+            if record.existed {
+                "restores original"
+            } else {
+                "removes created file"
+            }
+        ));
+    }
+    out
+}
+
+pub fn format_undo(records: &[tipple_tools::CheckpointRecord]) -> String {
+    if records.is_empty() {
+        return "nothing reverted\n".to_string();
+    }
+    let mut out = String::new();
+    for record in records {
+        if record.existed {
+            out.push_str(&format!("restored {} (#{})\n", record.path, record.id));
+        } else {
+            out.push_str(&format!("removed {} (#{})\n", record.path, record.id));
+        }
+    }
+    out
+}
+
+fn undo_command(args: UndoArgs) -> Output {
+    let store = tipple_session::SessionStore::default_store();
+    let session_id = match &args.session {
+        Some(id) => id.clone(),
+        None => match store.list() {
+            Ok(summaries) => match summaries.first() {
+                Some(summary) => summary.id.clone(),
+                None => return Output::ok("no sessions found\n".to_string()),
+            },
+            Err(err) => return Output::error(format!("tipple undo: {err}")),
+        },
+    };
+    let checkpoints = tipple_tools::CheckpointStore::default_state();
+    let records = match checkpoints.list_checkpoints(&session_id) {
+        Ok(records) => records,
+        Err(err) => return Output::error(format!("tipple undo: {err}")),
+    };
+    if args.list {
+        return Output::ok(format_checkpoints(&records));
+    }
+    if records.is_empty() {
+        return Output::ok("no checkpoints to undo\n".to_string());
+    }
+    let count = if args.all { records.len() } else { 1 };
+    match checkpoints.undo_last(&session_id, count) {
+        Ok(reverted) => Output::ok(format_undo(&reverted)),
+        Err(err) => Output::error(format!("tipple undo: {err}")),
+    }
+}
+
 fn config_command() -> Output {
     let paths = tipple_config::paths();
     let exists = paths.config_file.is_file();
@@ -645,6 +724,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Hooks(args)) => match args.action {
             None | Some(HooksAction::List) => hooks_command(),
         },
+        Some(Command::Undo(args)) => undo_command(args),
         Some(Command::Update(args)) => with_runtime(update_command(args)),
         Some(Command::Config) => config_command(),
         Some(Command::Doctor) => {
@@ -1004,6 +1084,7 @@ mod tests {
             "config",
             "doctor",
             "hooks",
+            "undo",
             "completions",
         ] {
             assert!(names.contains(&expected));
@@ -1112,5 +1193,42 @@ mod tests {
         assert_eq!(output.code, 1);
         assert!(output.stderr.contains("unknown theme: neon-pink"));
         assert!(output.stderr.contains("dark"));
+    }
+
+    #[test]
+    fn undo_args_parse_and_checkpoint_formats_read_well() {
+        let cli = Cli::try_parse_from(["tipple", "undo", "--all", "--session", "abc"])
+            .expect("parse undo");
+        match cli.command {
+            Some(Command::Undo(args)) => {
+                assert!(args.all);
+                assert!(!args.list);
+                assert_eq!(args.session.as_deref(), Some("abc"));
+            }
+            _ => panic!("expected undo"),
+        }
+        let list = Cli::try_parse_from(["tipple", "undo", "--list"]).expect("parse undo list");
+        match list.command {
+            Some(Command::Undo(args)) => assert!(args.list),
+            _ => panic!("expected undo list"),
+        }
+        let record = tipple_tools::CheckpointRecord {
+            id: 2,
+            session: "abc".to_string(),
+            tool_call_id: "call_1".to_string(),
+            tool: "write".to_string(),
+            path: "/tmp/demo.txt".to_string(),
+            timestamp: 1_700_000_000_000,
+            existed: false,
+            prior_content: None,
+        };
+        let listing = format_checkpoints(&[record.clone()]);
+        assert!(listing.contains("#2"));
+        assert!(listing.contains("write"));
+        assert!(listing.contains("/tmp/demo.txt"));
+        assert!(listing.contains("removes created file"));
+        assert!(format_checkpoints(&[]).contains("no checkpoints"));
+        assert!(format_undo(&[record]).contains("removed /tmp/demo.txt (#2)"));
+        assert!(format_undo(&[]).contains("nothing reverted"));
     }
 }
