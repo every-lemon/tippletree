@@ -70,6 +70,18 @@ pub enum AuthAction {
     Status,
 }
 
+#[derive(Subcommand, Debug)]
+pub enum HooksAction {
+    #[command(about = "List the loaded hooks")]
+    List,
+}
+
+#[derive(Args, Debug)]
+pub struct HooksArgs {
+    #[command(subcommand)]
+    pub action: Option<HooksAction>,
+}
+
 #[derive(Args, Debug)]
 pub struct UpdateArgs {
     #[arg(long, help = "Only check for a newer release")]
@@ -92,6 +104,8 @@ pub enum Command {
     Config,
     #[command(about = "Diagnose the installation and environment")]
     Doctor,
+    #[command(about = "Inspect lifecycle hooks")]
+    Hooks(HooksArgs),
     #[command(about = "Generate shell completions")]
     Completions {
         #[arg(help = "Target shell")]
@@ -467,14 +481,27 @@ async fn update_command(args: UpdateArgs) -> Output {
 }
 
 pub fn format_sessions(summaries: &[tipple_session::SessionSummary]) -> String {
+    format_sessions_with_titles(summaries, &std::collections::HashMap::new())
+}
+
+pub fn format_sessions_with_titles(
+    summaries: &[tipple_session::SessionSummary],
+    titles: &std::collections::HashMap<String, String>,
+) -> String {
     if summaries.is_empty() {
         return "no saved sessions\n".to_string();
     }
     let mut out = String::new();
     for summary in summaries {
+        let title = titles.get(&summary.id).map(String::as_str).unwrap_or("");
+        let prefix = if title.is_empty() {
+            summary.id.clone()
+        } else {
+            format!("{title}  {}", summary.id)
+        };
         out.push_str(&format!(
             "{}  {}  {} msgs  {}  {}\n",
-            summary.id,
+            prefix,
             summary.model,
             summary.message_count,
             format_timestamp(summary.updated_at),
@@ -482,6 +509,66 @@ pub fn format_sessions(summaries: &[tipple_session::SessionSummary]) -> String {
         ));
     }
     out
+}
+
+pub fn session_title_from_file(path: &Path) -> Option<String> {
+    let contents = std::fs::read_to_string(path).ok()?;
+    for line in contents.lines().take(40) {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        if let Some(title) = value.get("title").and_then(|title| title.as_str()) {
+            let title = title.trim();
+            if !title.is_empty() {
+                return Some(title.to_string());
+            }
+        }
+        if value.get("name").and_then(|name| name.as_str()) == Some("title") {
+            if let Some(title) = value
+                .get("data")
+                .and_then(|data| data.get("title"))
+                .and_then(|title| title.as_str())
+            {
+                let title = title.trim();
+                if !title.is_empty() {
+                    return Some(title.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+pub fn format_hooks(entries: &[tipple_config::HookEntry]) -> String {
+    if entries.is_empty() {
+        return "no hooks configured\n".to_string();
+    }
+    let mut out = String::new();
+    for entry in entries {
+        let matcher = if entry.matcher.trim().is_empty() {
+            "*"
+        } else {
+            entry.matcher.trim()
+        };
+        out.push_str(&format!(
+            "{:<16} {:<14} {:>6}ms  {}\n",
+            entry.event.as_str(),
+            matcher,
+            entry.timeout,
+            entry.command
+        ));
+    }
+    out
+}
+
+fn hooks_command() -> Output {
+    let paths = tipple_config::paths();
+    let config = match tipple_config::load_from(&paths.config_file) {
+        Ok(config) => config,
+        Err(err) => return Output::error(format!("tipple hooks: {err}")),
+    };
+    let engine = tipple_loop::HookEngine::from_config(&config.hooks);
+    Output::ok(format_hooks(&engine.list()))
 }
 
 fn format_timestamp(ms: u64) -> String {
@@ -506,7 +593,16 @@ fn format_timestamp(ms: u64) -> String {
 fn sessions_command() -> Output {
     let store = tipple_session::SessionStore::default_store();
     match store.list() {
-        Ok(summaries) => Output::ok(format_sessions(&summaries)),
+        Ok(summaries) => {
+            let titles: std::collections::HashMap<String, String> = summaries
+                .iter()
+                .filter_map(|summary| {
+                    session_title_from_file(&store.session_path(&summary.id))
+                        .map(|title| (summary.id.clone(), title))
+                })
+                .collect();
+            Output::ok(format_sessions_with_titles(&summaries, &titles))
+        }
         Err(err) => Output::error(format!("tipple sessions: {err}")),
     }
 }
@@ -533,6 +629,9 @@ pub fn execute(cli: Cli) -> Output {
             Some(AuthAction::Set { provider, key }) => auth_set_command(&provider, key),
         },
         Some(Command::Sessions) => sessions_command(),
+        Some(Command::Hooks(args)) => match args.action {
+            None | Some(HooksAction::List) => hooks_command(),
+        },
         Some(Command::Update(args)) => with_runtime(update_command(args)),
         Some(Command::Config) => config_command(),
         Some(Command::Doctor) => {
@@ -869,9 +968,73 @@ mod tests {
             "update",
             "config",
             "doctor",
+            "hooks",
             "completions",
         ] {
             assert!(names.contains(&expected));
         }
+    }
+
+    #[test]
+    fn hooks_list_parses_and_formats_rows() {
+        let output = run(["tipple", "hooks", "list"]);
+        assert_eq!(output.code, 0);
+        assert!(
+            output.stdout.contains("pre_tool_use")
+                || output.stdout.contains("no hooks configured")
+                || output.stdout.contains("session_start")
+                || output.stdout.contains("user_prompt_submit")
+                || output.stdout.contains("post_tool_use")
+                || output.stdout.contains("agent_stop")
+        );
+        let entries = vec![
+            tipple_config::HookEntry {
+                event: tipple_config::HookEvent::PreToolUse,
+                matcher: "write*".to_string(),
+                command: "echo deny".to_string(),
+                timeout: 2000,
+            },
+            tipple_config::HookEntry {
+                event: tipple_config::HookEvent::AgentStop,
+                matcher: String::new(),
+                command: "notify-send done".to_string(),
+                timeout: 500,
+            },
+        ];
+        let text = format_hooks(&entries);
+        assert!(text.contains("pre_tool_use"));
+        assert!(text.contains("write*"));
+        assert!(text.contains("2000ms"));
+        assert!(text.contains("echo deny"));
+        assert!(text.contains("agent_stop"));
+        assert!(text.contains("  500ms"));
+        assert!(format_hooks(&[]).contains("no hooks configured"));
+    }
+
+    #[test]
+    fn session_titles_render_before_the_id_when_present() {
+        let summaries = vec![tipple_session::SessionSummary {
+            id: "abc123".to_string(),
+            created_at: 1_700_000_000_000,
+            updated_at: 1_700_000_000_000,
+            cwd: "/tmp/project".to_string(),
+            model: "claude-sonnet-4-5".to_string(),
+            parent_id: None,
+            message_count: 4,
+        }];
+        let mut titles = std::collections::HashMap::new();
+        titles.insert("abc123".to_string(), "Fix compile".to_string());
+        let text = format_sessions_with_titles(&summaries, &titles);
+        assert!(text.starts_with("Fix compile  abc123"));
+        assert!(format_sessions(&summaries).starts_with("abc123"));
+
+        let dir = std::env::temp_dir().join(format!("tipple-title-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let file = dir.join("session.jsonl");
+        std::fs::write(&file, "{\"id\":\"abc\",\"title\":\"Named run\"}\n").unwrap();
+        assert_eq!(session_title_from_file(&file).as_deref(), Some("Named run"));
+        std::fs::write(&file, "{\"id\":\"abc\"}\n").unwrap();
+        assert!(session_title_from_file(&file).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

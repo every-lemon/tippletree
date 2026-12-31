@@ -6,7 +6,9 @@ use std::thread::JoinHandle;
 
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
-use tipple_config::{CommandLoader, CommandResolver, Config, Permission, ProviderConfig};
+use tipple_config::{
+    CommandLoader, CommandResolver, Config, HookEvent, Permission, ProviderConfig,
+};
 use tipple_loop::{AgentEvent, AgentLoop, Cancellation, LoopConfig, LoopOutcome};
 use tipple_provider::{Message, ProviderRegistry, Role as ProviderRole};
 use tipple_session::{Session, SessionStore};
@@ -28,6 +30,7 @@ pub enum CoreCommand {
     Cancel,
     Approve { request_id: u64, decision: ApprovalDecision },
     SwitchModel { provider: String, model: String },
+    RenameSession { id: String, title: String },
     NewSession,
     ResumeSession(String),
     RefreshSessions,
@@ -287,6 +290,7 @@ struct Worker {
     events: std::sync::mpsc::Sender<AppEvent>,
     approvals: Arc<ApprovalState>,
     commands: CommandResolver,
+    titles: HashMap<String, String>,
 }
 
 impl Worker {
@@ -310,6 +314,7 @@ impl Worker {
             events,
             approvals,
             commands,
+            titles: HashMap::new(),
         }
     }
 
@@ -403,9 +408,34 @@ impl Worker {
     }
 
     fn handle_agent_event(&mut self, event: AgentEvent) {
+        let hook_denied = match &event {
+            AgentEvent::ToolOutput {
+                name,
+                content,
+                is_error: true,
+                ..
+            } if self.has_pre_tool_hooks() => content
+                .strip_prefix("permission denied for tool ")
+                .and_then(|rest| rest.split_once(": "))
+                .filter(|(tool, _)| *tool == name)
+                .map(|(tool, reason)| (tool.to_string(), reason.to_string())),
+            _ => None,
+        };
+        if let Some((tool, reason)) = hook_denied {
+            self.emit(AppEvent::HookDenied { tool, reason });
+        }
         for app_event in agent_event_to_app_events(event) {
             self.emit(app_event);
         }
+    }
+
+    fn has_pre_tool_hooks(&self) -> bool {
+        !self.config.hooks.entries_for(HookEvent::PreToolUse).is_empty()
+    }
+
+    fn rename_session(&mut self, id: String, title: String) {
+        self.titles.insert(id.clone(), title.clone());
+        self.emit(AppEvent::SessionTitleChanged { id, title });
     }
 
     async fn finish_turn(&mut self, turn: ActiveTurn) {
@@ -553,11 +583,19 @@ impl Worker {
         let entries = match self.store.list() {
             Ok(list) => list
                 .into_iter()
-                .map(|summary| SessionEntry {
-                    id: summary.id,
-                    model: summary.model,
-                    messages: summary.message_count,
-                    updated_at: summary.updated_at,
+                .map(|summary| {
+                    let title = self
+                        .titles
+                        .get(&summary.id)
+                        .cloned()
+                        .or_else(|| read_session_title(&self.store, &summary.id));
+                    SessionEntry {
+                        id: summary.id,
+                        title,
+                        model: summary.model,
+                        messages: summary.message_count,
+                        updated_at: summary.updated_at,
+                    }
                 })
                 .collect(),
             Err(err) => {
@@ -567,6 +605,34 @@ impl Worker {
         };
         self.emit(AppEvent::SessionsLoaded(entries));
     }
+}
+
+fn read_session_title(store: &SessionStore, id: &str) -> Option<String> {
+    let contents = std::fs::read_to_string(store.session_path(id)).ok()?;
+    for line in contents.lines().take(40) {
+        let Ok(value) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if let Some(title) = value.get("title").and_then(Value::as_str) {
+            let title = title.trim();
+            if !title.is_empty() {
+                return Some(title.to_string());
+            }
+        }
+        if value.get("name").and_then(Value::as_str) == Some("title") {
+            if let Some(title) = value
+                .get("data")
+                .and_then(|data| data.get("title"))
+                .and_then(Value::as_str)
+            {
+                let title = title.trim();
+                if !title.is_empty() {
+                    return Some(title.to_string());
+                }
+            }
+        }
+    }
+    None
 }
 
 fn select_provider(config: &Config, available: &[String]) -> String {
@@ -614,6 +680,7 @@ async fn run_worker(
         });
     }
     worker.emit(AppEvent::TemplatesLoaded(worker.template_commands()));
+    worker.emit(AppEvent::HooksLoaded(worker.config.hooks.entries.len()));
     worker.ensure_session();
     worker.refresh_workspace();
     let mut active: Option<ActiveTurn> = None;
@@ -645,6 +712,9 @@ async fn run_worker(
                         }
                         Some(CoreCommand::SwitchModel { provider, model }) => {
                             worker.switch_model(provider, model);
+                        }
+                        Some(CoreCommand::RenameSession { id, title }) => {
+                            worker.rename_session(id, title);
                         }
                         Some(CoreCommand::Quit) | None => {
                             if let Some(token) = &cancel {
@@ -683,6 +753,9 @@ async fn run_worker(
                 }
                 Some(CoreCommand::SwitchModel { provider, model }) => {
                     worker.switch_model(provider, model);
+                }
+                Some(CoreCommand::RenameSession { id, title }) => {
+                    worker.rename_session(id, title);
                 }
                 Some(CoreCommand::NewSession) => worker.new_session(),
                 Some(CoreCommand::ResumeSession(id)) => worker.resume_session(&id),
