@@ -1,8 +1,6 @@
-//! Terminal frontend for Tippletree.
 
 use tt_protocol::Hello;
 
-/// Banner shown when the terminal frontend starts.
 pub fn banner() -> String {
     format!(
         "{} (protocol v{})",

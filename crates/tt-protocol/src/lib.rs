@@ -1,8 +1,6 @@
-//! Wire protocol shared between the core engine and frontends.
 
 use tt_core::VERSION;
 
-/// Protocol revision spoken by this build.
 pub const PROTOCOL_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

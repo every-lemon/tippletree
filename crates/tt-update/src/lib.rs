@@ -1,9 +1,6 @@
-//! Self-update support for the Tippletree binary.
 
-/// Channel the updater follows by default.
 pub const DEFAULT_CHANNEL: &str = "stable";
 
-/// Current build version the updater compares against.
 pub fn current_version() -> &'static str {
     tt_core::VERSION
 }
