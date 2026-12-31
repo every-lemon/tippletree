@@ -240,6 +240,7 @@ mod tests {
             subagents: Default::default(),
             hooks: Default::default(),
             sessions: Default::default(),
+            budget: Default::default(),
         };
         for (name, entry) in providers {
             config.providers.insert(name.to_string(), entry);

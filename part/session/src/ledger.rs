@@ -1,0 +1,255 @@
+use std::collections::BTreeMap;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::SessionError;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UsageRecord {
+    pub timestamp: u64,
+    pub session: Option<String>,
+    pub provider: String,
+    pub model: String,
+    pub input_tokens: u32,
+    pub output_tokens: u32,
+    pub cache_creation_input_tokens: u32,
+    pub cache_read_input_tokens: u32,
+    pub cost_usd: f64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct UsageTotals {
+    pub cost_usd: f64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub requests: u64,
+}
+
+impl UsageTotals {
+    fn add(&mut self, record: &UsageRecord) {
+        self.cost_usd += record.cost_usd;
+        self.input_tokens += record.input_tokens as u64;
+        self.output_tokens += record.output_tokens as u64;
+        self.requests += 1;
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct DailyUsage {
+    pub day: String,
+    pub cost_usd: f64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub requests: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct UsageSummary {
+    pub total: UsageTotals,
+    pub by_day: BTreeMap<String, UsageTotals>,
+    pub by_model: BTreeMap<String, UsageTotals>,
+    pub by_provider: BTreeMap<String, UsageTotals>,
+    pub last_days: Vec<DailyUsage>,
+}
+
+#[derive(Debug, Clone)]
+pub struct UsageLedger {
+    path: PathBuf,
+}
+
+impl UsageLedger {
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        Self { path: path.into() }
+    }
+
+    pub fn default_state() -> Self {
+        let paths = tipple_config::paths();
+        Self::new(paths.state_dir.join("usage").join("ledger.jsonl"))
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn record(&self, record: &UsageRecord) -> Result<(), SessionError> {
+        if let Some(parent) = self.path.parent() {
+            fs::create_dir_all(parent).map_err(|err| SessionError::Io(err.to_string()))?;
+        }
+        let mut line = serde_json::to_string(record)
+            .map_err(|err| SessionError::Parse(err.to_string()))?;
+        line.push('\n');
+        let mut file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)
+            .map_err(|err| SessionError::Io(err.to_string()))?;
+        file.write_all(line.as_bytes())
+            .map_err(|err| SessionError::Io(err.to_string()))?;
+        file.sync_data()
+            .map_err(|err| SessionError::Io(err.to_string()))?;
+        Ok(())
+    }
+
+    pub fn entries(&self) -> Result<Vec<UsageRecord>, SessionError> {
+        let contents = match fs::read_to_string(&self.path) {
+            Ok(contents) => contents,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(err) => return Err(SessionError::Io(err.to_string())),
+        };
+        let mut records = Vec::new();
+        for line in contents.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if let Ok(record) = serde_json::from_str::<UsageRecord>(trimmed) {
+                records.push(record);
+            }
+        }
+        Ok(records)
+    }
+
+    pub fn summary(&self, last_days: usize, now_ms: u64) -> Result<UsageSummary, SessionError> {
+        let records = self.entries()?;
+        let mut summary = UsageSummary::default();
+        for record in &records {
+            summary.total.add(record);
+            let day = day_string(record.timestamp);
+            summary.by_day.entry(day).or_default().add(record);
+            summary
+                .by_model
+                .entry(record.model.clone())
+                .or_default()
+                .add(record);
+            summary
+                .by_provider
+                .entry(record.provider.clone())
+                .or_default()
+                .add(record);
+        }
+        let today = day_index(now_ms);
+        let days = last_days.max(1);
+        for offset in (0..days).rev() {
+            let index = today.saturating_sub(offset as i64);
+            let day = day_string_from_index(index);
+            let totals = summary.by_day.get(&day).cloned().unwrap_or_default();
+            summary.last_days.push(DailyUsage {
+                day,
+                cost_usd: totals.cost_usd,
+                input_tokens: totals.input_tokens,
+                output_tokens: totals.output_tokens,
+                requests: totals.requests,
+            });
+        }
+        Ok(summary)
+    }
+
+    pub fn today_cost(&self, now_ms: u64) -> Result<f64, SessionError> {
+        let today = day_string(now_ms);
+        Ok(self
+            .summary(1, now_ms)?
+            .by_day
+            .get(&today)
+            .map(|totals| totals.cost_usd)
+            .unwrap_or(0.0))
+    }
+}
+
+pub fn now_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn day_index(ms: u64) -> i64 {
+    (ms / 86_400_000) as i64
+}
+
+fn day_string(ms: u64) -> String {
+    day_string_from_index(day_index(ms))
+}
+
+fn day_string_from_index(days: i64) -> String {
+    let (year, month, day) = civil_from_days(days);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = mp + if mp < 10 { 3 } else { -9 };
+    (
+        year + if month <= 2 { 1 } else { 0 },
+        month as u32,
+        day as u32,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+    fn temp_path(label: &str) -> PathBuf {
+        let id = COUNTER.fetch_add(1, Ordering::SeqCst);
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-ledger-{label}-{}-{id}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let path = dir.join("ledger.jsonl");
+        path
+    }
+
+    fn record(ts: u64, provider: &str, model: &str, cost: f64) -> UsageRecord {
+        UsageRecord {
+            timestamp: ts,
+            session: Some("s1".to_string()),
+            provider: provider.to_string(),
+            model: model.to_string(),
+            input_tokens: 100,
+            output_tokens: 50,
+            cache_creation_input_tokens: 0,
+            cache_read_input_tokens: 0,
+            cost_usd: cost,
+        }
+    }
+
+    #[test]
+    fn persists_and_aggregates_records() {
+        let path = temp_path("agg");
+        let ledger = UsageLedger::new(&path);
+        let day1 = 1_700_000_000_000u64;
+        let day2 = day1 + 86_400_000;
+        ledger.record(&record(day1, "anthropic", "model-a", 0.25)).unwrap();
+        ledger.record(&record(day1, "anthropic", "model-b", 0.50)).unwrap();
+        ledger.record(&record(day2, "openai", "model-a", 1.00)).unwrap();
+        let reopened = UsageLedger::new(&path);
+        assert_eq!(reopened.entries().unwrap().len(), 3);
+        let now = day2 + 10_000;
+        let summary = reopened.summary(3, now).unwrap();
+        assert_eq!(summary.total.requests, 3);
+        assert!((summary.total.cost_usd - 1.75).abs() < 1e-9);
+        assert_eq!(summary.by_model.get("model-a").unwrap().requests, 2);
+        assert!((summary.by_model.get("model-a").unwrap().cost_usd - 1.25).abs() < 1e-9);
+        assert_eq!(summary.by_provider.get("anthropic").unwrap().requests, 2);
+        assert_eq!(summary.by_provider.get("openai").unwrap().requests, 1);
+        assert_eq!(summary.last_days.len(), 3);
+        assert!((summary.last_days[2].cost_usd - 1.0).abs() < 1e-9);
+        assert!((summary.last_days[1].cost_usd - 0.75).abs() < 1e-9);
+        assert!((reopened.today_cost(now).unwrap() - 1.0).abs() < 1e-9);
+    }
+}
