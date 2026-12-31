@@ -55,6 +55,8 @@ impl Backend {
                         Effect::RenameSession { id, title } => {
                             CoreCommand::RenameSession { id, title }
                         }
+                        Effect::SetAgent(name) => CoreCommand::SetAgent(name),
+                        Effect::Compact => CoreCommand::Compact,
                         Effect::SwitchModel { provider, model } => {
                             CoreCommand::SwitchModel { provider, model }
                         }

@@ -7,9 +7,10 @@ use std::thread::JoinHandle;
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
 use tipple_config::{
-    CommandLoader, CommandResolver, Config, HookEvent, Permission, ProviderConfig,
+    AgentDefinition, AgentLoader, CommandLoader, CommandResolver, Config, HookEvent, Permission,
+    ProviderConfig,
 };
-use tipple_loop::{AgentEvent, AgentLoop, Cancellation, LoopConfig, LoopOutcome};
+use tipple_loop::{AgentEvent, AgentLoop, Cancellation, LoopConfig, LoopOutcome, SubagentType};
 use tipple_provider::{Message, ProviderRegistry, Role as ProviderRole};
 use tipple_session::{Session, SessionStore};
 use tipple_tools::{
@@ -31,6 +32,8 @@ pub enum CoreCommand {
     Approve { request_id: u64, decision: ApprovalDecision },
     SwitchModel { provider: String, model: String },
     RenameSession { id: String, title: String },
+    SetAgent(String),
+    Compact,
     NewSession,
     ResumeSession(String),
     RefreshSessions,
@@ -294,6 +297,9 @@ struct Worker {
     approvals: Arc<ApprovalState>,
     commands: CommandResolver,
     titles: HashMap<String, String>,
+    agent: String,
+    custom_agents: Vec<AgentDefinition>,
+    agent_warnings: Vec<String>,
 }
 
 impl Worker {
@@ -305,6 +311,7 @@ impl Worker {
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let approvals = Arc::new(ApprovalState::new(events.clone()));
         let commands = CommandLoader::from_env(&cwd).resolver();
+        let agent_report = AgentLoader::from_env(&cwd).load();
         Self {
             config,
             registry,
@@ -318,6 +325,9 @@ impl Worker {
             approvals,
             commands,
             titles: HashMap::new(),
+            agent: "general".to_string(),
+            custom_agents: agent_report.agents,
+            agent_warnings: agent_report.warnings,
         }
     }
 
@@ -393,8 +403,8 @@ impl Worker {
         let user_message = Message::user(text);
         self.append_message(&user_message);
         self.history.push(user_message);
-        let tools = build_tool_registry(&self.config, self.approvals.clone());
-        let loop_config = LoopConfig::for_provider(&self.provider, &self.model);
+        let tools = self.agent_tools(&self.agent);
+        let loop_config = self.agent_loop_config(&self.agent, tools.as_ref());
         let agent = AgentLoop::new(provider, tools, loop_config, self.cwd.clone());
         let cancellation = Cancellation::new();
         let (events, handle) =
@@ -408,6 +418,149 @@ impl Worker {
             },
             cancellation,
         ))
+    }
+
+    fn resolve_agent_spec(&self, name: &str) -> AgentSpec {
+        if let Some(custom) = self.custom_agents.iter().find(|agent| agent.name == name) {
+            let prompt = custom.prompt.trim();
+            let instructions = if prompt.is_empty() {
+                format!(
+                    "You are the {} agent. Complete the assigned task using the available tools and return a concise final answer.",
+                    custom.name
+                )
+            } else {
+                prompt.to_string()
+            };
+            return AgentSpec {
+                instructions: Some(instructions),
+                allowlist: custom.tools.clone(),
+                read_only: false,
+            };
+        }
+        match SubagentType::parse(name) {
+            Some(SubagentType::Plan) => AgentSpec {
+                instructions: Some(
+                    "You are in plan mode. Inspect the workspace with the available read-only tools and return a concrete step-by-step plan. Do not modify files or run commands that change the workspace.".to_string(),
+                ),
+                allowlist: None,
+                read_only: true,
+            },
+            Some(SubagentType::Explore) => AgentSpec {
+                instructions: Some(
+                    "You are in explore mode. Search and read the workspace with the available read-only tools and report what you found. Do not modify files or run commands that change the workspace.".to_string(),
+                ),
+                allowlist: None,
+                read_only: true,
+            },
+            _ => AgentSpec {
+                instructions: None,
+                allowlist: None,
+                read_only: false,
+            },
+        }
+    }
+
+    fn agent_tools(&self, name: &str) -> Arc<ToolRegistry> {
+        let base = build_tool_registry(&self.config, self.approvals.clone());
+        let spec = self.resolve_agent_spec(name);
+        let include: Option<Vec<&str>> = match &spec.allowlist {
+            Some(list) => Some(list.iter().map(String::as_str).collect()),
+            None if spec.read_only => Some(vec!["read", "glob", "grep"]),
+            None => None,
+        };
+        match include {
+            Some(include) => {
+                let sandbox = base.sandbox().clone();
+                Arc::new(base.subset(Some(&include), &[], sandbox))
+            }
+            None => base,
+        }
+    }
+
+    fn agent_loop_config(&self, name: &str, tools: &ToolRegistry) -> LoopConfig {
+        let mut loop_config = LoopConfig::for_provider(&self.provider, &self.model);
+        let spec = self.resolve_agent_spec(name);
+        if let Some(extra) = spec.instructions {
+            let base = tipple_loop::default_system_prompt(&tools.names());
+            loop_config = loop_config.with_system(format!("{base}\n\n{extra}"));
+        }
+        loop_config
+    }
+
+    fn permission_mode(&self, name: &str) -> String {
+        if self.resolve_agent_spec(name).read_only {
+            return "plan".to_string();
+        }
+        let asks = all_builtin_tools()
+            .iter()
+            .any(|tool| permission_for_config(&self.config, tool.name()) == Permission::Ask);
+        if asks {
+            "ask".to_string()
+        } else {
+            "auto".to_string()
+        }
+    }
+
+    fn agent_options(&self) -> Vec<(String, String)> {
+        let mut agents: Vec<(String, String)> = vec![
+            ("general".to_string(), "Full read/write agent".to_string()),
+            ("plan".to_string(), "Read-only planning agent".to_string()),
+            ("explore".to_string(), "Read-only exploration agent".to_string()),
+        ];
+        for custom in &self.custom_agents {
+            if agents.iter().any(|(name, _)| name == &custom.name) {
+                continue;
+            }
+            agents.push((custom.name.clone(), custom.description.clone()));
+        }
+        agents
+    }
+
+    fn set_agent(&mut self, name: String) {
+        let name = name.trim().to_ascii_lowercase();
+        let known = !self
+            .agent_options()
+            .iter()
+            .any(|(agent, _)| agent == &name);
+        if known {
+            let available: Vec<String> = self
+                .agent_options()
+                .into_iter()
+                .map(|(agent, _)| agent)
+                .collect();
+            self.emit(AppEvent::TurnError(format!(
+                "unknown agent: {name} (available: {})",
+                available.join(", ")
+            )));
+            return;
+        }
+        self.agent = name.clone();
+        let mode = self.permission_mode(&name);
+        self.emit(AppEvent::AgentChanged(name));
+        self.emit(AppEvent::PermissionMode(mode));
+    }
+
+    async fn compact_history(&mut self) {
+        let provider = match self.registry.resolve(&self.provider) {
+            Ok(provider) => provider,
+            Err(err) => {
+                self.emit(AppEvent::TurnError(format!(
+                    "{err}. Configure a key with `tipple auth set <provider> <key>`"
+                )));
+                return;
+            }
+        };
+        let tools = self.agent_tools(&self.agent);
+        let loop_config = self.agent_loop_config(&self.agent, tools.as_ref());
+        let agent = AgentLoop::new(provider, tools, loop_config, self.cwd.clone());
+        let (sink, _rx) = mpsc::unbounded_channel();
+        match agent.compact_now(&mut self.history, &sink).await {
+            Ok(outcome) if outcome.compacted => self.emit(AppEvent::Compacted {
+                saved_tokens: outcome.saved_tokens,
+            }),
+            Ok(_) => self.emit(AppEvent::Info("nothing to compact".to_string())),
+            Err(err) => self.emit(AppEvent::TurnError(format!("compact failed: {err}"))),
+        }
     }
 
     fn handle_agent_event(&mut self, event: AgentEvent) {
@@ -647,6 +800,13 @@ fn hook_denied_notice(
     Some((tool.to_string(), reason.to_string()))
 }
 
+#[derive(Debug, Clone, Default)]
+struct AgentSpec {
+    instructions: Option<String>,
+    allowlist: Option<Vec<String>>,
+    read_only: bool,
+}
+
 fn select_provider(config: &Config, available: &[String]) -> String {
     if let Some(provider) = &config.general.default_provider {
         return provider.to_ascii_lowercase();
@@ -693,6 +853,13 @@ async fn run_worker(
     }
     worker.emit(AppEvent::TemplatesLoaded(worker.template_commands()));
     worker.emit(AppEvent::HooksLoaded(worker.config.hooks.entries.len()));
+    for warning in std::mem::take(&mut worker.agent_warnings) {
+        worker.emit(AppEvent::TurnError(format!("agent file: {warning}")));
+    }
+    worker.emit(AppEvent::AgentsLoaded(worker.agent_options()));
+    worker.emit(AppEvent::AgentChanged(worker.agent.clone()));
+    let mode = worker.permission_mode(&worker.agent.clone());
+    worker.emit(AppEvent::PermissionMode(mode));
     worker.ensure_session();
     worker.refresh_workspace();
     let mut active: Option<ActiveTurn> = None;
@@ -728,6 +895,10 @@ async fn run_worker(
                         Some(CoreCommand::RenameSession { id, title }) => {
                             worker.rename_session(id, title);
                         }
+                        Some(CoreCommand::SetAgent(name)) => {
+                            worker.set_agent(name);
+                        }
+                        Some(CoreCommand::Compact) => {}
                         Some(CoreCommand::Quit) | None => {
                             if let Some(token) = &cancel {
                                 token.cancel();
@@ -769,6 +940,8 @@ async fn run_worker(
                 Some(CoreCommand::RenameSession { id, title }) => {
                     worker.rename_session(id, title);
                 }
+                Some(CoreCommand::SetAgent(name)) => worker.set_agent(name),
+                Some(CoreCommand::Compact) => worker.compact_history().await,
                 Some(CoreCommand::NewSession) => worker.new_session(),
                 Some(CoreCommand::ResumeSession(id)) => worker.resume_session(&id),
                 Some(CoreCommand::RefreshSessions) => worker.refresh_sessions(),

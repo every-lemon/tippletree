@@ -22,7 +22,15 @@ pub const SIDEBAR_MIN_WIDTH: u16 = 100;
 pub const SIDEBAR_MIN_PANE: u16 = 20;
 pub const SIDEBAR_MAX_PANE: u16 = 60;
 
-pub const COMMANDS: [(&str, &str); 11] = [
+pub const BUILTIN_AGENTS: [(&str, &str); 3] = [
+    ("general", "Full read/write agent"),
+    ("plan", "Read-only planning agent"),
+    ("explore", "Read-only exploration agent"),
+];
+
+pub const COMMANDS: [(&str, &str); 13] = [
+    ("/agent", "Switch agent mode (general, plan, explore)"),
+    ("/compact", "Compact the conversation now"),
     ("/model", "Switch the active model"),
     ("/sessions", "New fetch, resume, or delete sessions"),
     ("/new", "Start a new session"),
@@ -357,6 +365,9 @@ pub enum AppEvent {
     ModelFallback { from: String, to: String, reason: String },
     HookDenied { tool: String, reason: String },
     HooksLoaded(usize),
+    AgentsLoaded(Vec<(String, String)>),
+    AgentChanged(String),
+    PermissionMode(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -375,6 +386,8 @@ pub enum Effect {
     Submit(String),
     SubmitTemplate(String),
     RenameSession { id: String, title: String },
+    SetAgent(String),
+    Compact,
     Interrupt,
     Approve { request_id: u64, decision: ApprovalDecision },
     SwitchModel { provider: String, model: String },
@@ -446,6 +459,9 @@ pub struct TuiState {
     pub wrap: bool,
     pub hooks_count: usize,
     pub session_rename: Option<String>,
+    pub agent: String,
+    pub agents: Vec<(String, String)>,
+    pub permission_mode: String,
 }
 
 impl Default for TuiState {
@@ -516,6 +532,12 @@ impl TuiState {
             wrap: true,
             hooks_count: 0,
             session_rename: None,
+            agent: "general".to_string(),
+            agents: BUILTIN_AGENTS
+                .iter()
+                .map(|(name, description)| ((*name).to_string(), (*description).to_string()))
+                .collect(),
+            permission_mode: "auto".to_string(),
         }
     }
 
@@ -711,6 +733,21 @@ impl TuiState {
         } else {
             selected.min(len - 1)
         }
+    }
+
+    pub fn cycle_agent(&mut self) -> Vec<Effect> {
+        if self.agents.is_empty() {
+            return Vec::new();
+        }
+        let index = self
+            .agents
+            .iter()
+            .position(|(name, _)| name == &self.agent)
+            .map(|position| (position + 1) % self.agents.len())
+            .unwrap_or(0);
+        let name = self.agents[index].0.clone();
+        self.agent = name.clone();
+        vec![Effect::SetAgent(name)]
     }
 
     pub fn session_title(&self) -> Option<String> {
@@ -1165,6 +1202,17 @@ impl TuiState {
             AppEvent::HooksLoaded(count) => {
                 self.hooks_count = count;
             }
+            AppEvent::AgentsLoaded(agents) => {
+                if !agents.is_empty() {
+                    self.agents = agents;
+                }
+            }
+            AppEvent::AgentChanged(name) => {
+                self.agent = name;
+            }
+            AppEvent::PermissionMode(mode) => {
+                self.permission_mode = mode;
+            }
             AppEvent::TurnError(message) => {
                 self.messages.push(Message::new(Role::System, format!("error: {message}")));
                 self.status = Status::Idle;
@@ -1229,6 +1277,12 @@ impl TuiState {
         {
             self.sidebar_open = !self.sidebar_open;
             return Vec::new();
+        }
+        if key.modifiers.contains(KeyModifiers::CONTROL)
+            && matches!(key.code, KeyCode::Char('g'))
+            && self.model_picker.is_none()
+        {
+            return self.cycle_agent();
         }
         if key.modifiers.contains(KeyModifiers::CONTROL)
             && matches!(key.code, KeyCode::Char('f'))
@@ -1443,7 +1497,7 @@ impl TuiState {
                 self.settings_selected = self.settings_selected.saturating_sub(1);
             }
             KeyCode::Down => {
-                self.settings_selected = (self.settings_selected + 1).min(5);
+                self.settings_selected = (self.settings_selected + 1).min(6);
             }
             KeyCode::Left | KeyCode::Right => {
                 if self.settings_selected == 0 {
@@ -1474,7 +1528,7 @@ impl TuiState {
                     self.wrap = !self.wrap;
                     self.prefs_dirty = true;
                 }
-                4 => {}
+                4 | 5 => {}
                 _ => self.settings_open = false,
             },
             _ => {}
@@ -1803,7 +1857,8 @@ impl TuiState {
             KeyCode::Enter => {
                 if let Some((name, _)) = matches.get(self.palette_index()) {
                     if is_builtin_command(name) {
-                        return self.execute_command(name);
+                        let input = self.input.trim().to_string();
+                        return self.execute_command(&input);
                     }
                     let input = self.input.trim().to_string();
                     self.input.clear();
@@ -1887,11 +1942,22 @@ impl TuiState {
         Vec::new()
     }
 
-    fn execute_command(&mut self, command: &str) -> Vec<Effect> {
+    fn execute_command(&mut self, input: &str) -> Vec<Effect> {
+        let input = input.trim();
+        let (command, argument) = match input.split_once(char::is_whitespace) {
+            Some((name, rest)) => (name, rest.trim()),
+            None => (input, ""),
+        };
         self.input.clear();
         self.cursor = 0;
         self.palette_selected = 0;
         match command {
+            "/agent" => {
+                return self.set_agent_from_command(argument);
+            }
+            "/compact" => {
+                return vec![Effect::Compact];
+            }
             "/model" => {
                 self.model_picker = Some(ModelPicker {
                     filter: String::new(),
@@ -1945,6 +2011,30 @@ impl TuiState {
             _ => {}
         }
         Vec::new()
+    }
+
+    fn set_agent_from_command(&mut self, argument: &str) -> Vec<Effect> {
+        let name = argument.trim().to_ascii_lowercase();
+        if name.is_empty() {
+            let available: Vec<&str> = self.agents.iter().map(|(name, _)| name.as_str()).collect();
+            self.messages.push(Message::new(
+                Role::System,
+                format!("agent: {} (available: {})", self.agent, available.join(", ")),
+            ));
+            self.scroll_from_bottom = 0;
+            return Vec::new();
+        }
+        if !self.agents.iter().any(|(agent, _)| agent == &name) {
+            let available: Vec<&str> = self.agents.iter().map(|(name, _)| name.as_str()).collect();
+            self.messages.push(Message::new(
+                Role::System,
+                format!("unknown agent: {name} (available: {})", available.join(", ")),
+            ));
+            self.scroll_from_bottom = 0;
+            return Vec::new();
+        }
+        self.agent = name.clone();
+        vec![Effect::SetAgent(name)]
     }
 
     fn handle_composer_key(&mut self, key: KeyEvent) -> Vec<Effect> {
@@ -2601,7 +2691,7 @@ mod tests {
         let mut state = TuiState::new();
         typed(&mut state, "/");
         assert!(state.palette_active());
-        assert_eq!(state.palette_matches().len(), 11);
+        assert_eq!(state.palette_matches().len(), 13);
         typed(&mut state, "he");
         assert_eq!(state.palette_matches().len(), 1);
         assert_eq!(state.palette_matches()[0].0, "/help");
@@ -2941,7 +3031,7 @@ mod tests {
         for _ in 0..3 {
             state.apply(key(KeyCode::Down));
         }
-        assert_eq!(state.settings_selected, 5);
+        assert_eq!(state.settings_selected, 6);
     }
 
     #[test]
@@ -3393,5 +3483,77 @@ mod tests {
         assert!(effects.is_empty());
         assert!(state.session_rename.is_none());
         assert!(state.sessions[0].title.is_none());
+    }
+
+    #[test]
+    fn agent_command_switches_modes_and_reports_unknown_names() {
+        let mut state = TuiState::new();
+        assert_eq!(state.agent, "general");
+        typed(&mut state, "/agent plan");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(effects, vec![Effect::SetAgent("plan".to_string())]);
+        assert_eq!(state.agent, "plan");
+        state.apply(Event::App(AppEvent::PermissionMode("plan".to_string())));
+        assert_eq!(state.permission_mode, "plan");
+
+        typed(&mut state, "/agent nope");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(effects.is_empty());
+        assert_eq!(state.agent, "plan");
+        assert!(state.messages.last().unwrap().text().contains("unknown agent: nope"));
+
+        typed(&mut state, "/agent");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(effects.is_empty());
+        assert!(state.messages.last().unwrap().text().contains("general, plan, explore"));
+    }
+
+    #[test]
+    fn ctrl_g_cycles_agent_modes() {
+        let mut state = TuiState::new();
+        let ctrl_g = KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL);
+        assert_eq!(
+            state.apply(Event::Key(ctrl_g)),
+            vec![Effect::SetAgent("plan".to_string())]
+        );
+        assert_eq!(state.agent, "plan");
+        assert_eq!(
+            state.apply(Event::Key(ctrl_g)),
+            vec![Effect::SetAgent("explore".to_string())]
+        );
+        assert_eq!(state.agent, "explore");
+        assert_eq!(
+            state.apply(Event::Key(ctrl_g)),
+            vec![Effect::SetAgent("general".to_string())]
+        );
+    }
+
+    #[test]
+    fn custom_agents_join_the_cycle_and_are_selectable() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::AgentsLoaded(vec![
+            ("general".to_string(), "Full".to_string()),
+            ("plan".to_string(), "Plan".to_string()),
+            ("explore".to_string(), "Explore".to_string()),
+            ("reviewer".to_string(), "Reviews diffs".to_string()),
+        ])));
+        assert_eq!(state.agents.len(), 4);
+        typed(&mut state, "/agent reviewer");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(effects, vec![Effect::SetAgent("reviewer".to_string())]);
+        assert_eq!(state.agent, "reviewer");
+        assert_eq!(
+            state.cycle_agent(),
+            vec![Effect::SetAgent("general".to_string())]
+        );
+    }
+
+    #[test]
+    fn compact_command_emits_compact_effect() {
+        let mut state = TuiState::new();
+        typed(&mut state, "/compact");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(effects, vec![Effect::Compact]);
+        assert_eq!(state.input, "");
     }
 }
