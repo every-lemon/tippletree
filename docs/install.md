@@ -81,5 +81,6 @@ Run `tipple config` to print the resolved path and defaults for your machine.
 tipple auth set anthropic <key>   # store a provider key in config
 tipple models                     # list the model catalog
 tipple run "explain this repo"    # one-shot agent run
+tipple run --demo "hello"         # offline demo mode, no API key (or TIPPLETREE_DEMO=1)
 tipple                            # interactive TUI
 ```

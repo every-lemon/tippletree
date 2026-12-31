@@ -25,6 +25,7 @@ tipple auth set anthropic <key>   # persist a provider key in config.toml
 tipple models                     # browse the model catalog
 tipple run "explain this repo"    # one-shot agent run, streams to stdout
 tipple                            # interactive TUI
+tipple run --demo "show me"       # offline demo, no API key needed (TIPPLETREE_DEMO=1)
 ```
 
 On first launch with no provider key, the TUI opens an onboarding wizard:
@@ -36,13 +37,14 @@ writes `config.toml` for you.
 | Command | What it does |
 | --- | --- |
 | `tipple` | Launch the interactive TUI (alternate screen, mouse, themes) |
-| `tipple run [prompt]` | One-shot agent run; flags `--model`, `--provider`, `--cwd`, `--max-turns`, `--resume <session>`, `--json` |
+| `tipple run [prompt]` | One-shot agent run; flags `--model`, `--provider`, `--cwd`, `--max-turns`, `--resume <session>`, `--agent <name>`, `--demo`, `--json` |
 | `tipple models [provider]` | List the provider catalog and mark the configured default |
 | `tipple auth set <provider> [key]` | Save a provider API key to config (prompts on a TTY) |
 | `tipple auth status` | Show which providers resolve from config, env, or not at all |
 | `tipple sessions` | List saved sessions with model, message count, and time |
 | `tipple config` | Print the resolved config path and effective defaults |
 | `tipple doctor` | Diagnose config, providers, state dir, sandbox, update reachability, terminal |
+| `tipple hooks list` | Show configured lifecycle hooks (event, matcher, timeout, command) |
 | `tipple update [--check-only]` | Check for, verify, stage, and apply a new release |
 | `tipple completions <shell>` | Generate bash/zsh/fish completions |
 | `tipple --version` | Print `tippletree 0.0.1` |
@@ -53,8 +55,10 @@ writes `config.toml` for you.
   collapsible reasoning and subagent transcripts, tool cards with status,
   and sticky-tail scrolling (`j/k`, `PgUp/PgDn`, `g/G`).
 - Composer with full editing keys, history, `Shift+Enter` newlines, and a
-  `/` command palette (`/model`, `/sessions`, `/new`, `/settings`, `/theme`,
-  `/find`, `/mouse`, `/animations`, `/clear`, `/help`, `/quit`).
+  `/` command palette (`/agent`, `/compact`, `/model`, `/sessions`, `/new`,
+  `/settings`, `/theme`, `/find`, `/mouse`, `/animations`, `/clear`, `/help`,
+  `/quit`) plus command templates from `.tippletree/commands` and
+  `~/.config/tippletree/commands`, and an `@` file mention picker.
 - Side panel (`Ctrl+B`) with Files, Diff, Todo, and Usage tabs.
 - Approval overlay for tool permission prompts (`y` allow once, `a` always
   allow, `n` deny); `Esc` cancels a running turn, `Ctrl+C` twice exits.
@@ -62,7 +66,19 @@ writes `config.toml` for you.
   transcript focus, copied with OSC 52 — no external clipboard tool).
 - Five themes and a settings overlay (`Ctrl+,`) with live theme preview,
   mouse capture, and reduced-motion toggles.
-- Session picker (`/sessions`): resume, create, or delete saved sessions.
+- Session picker (`/sessions`): resume, create, rename, or delete saved
+  sessions; titles show in the picker and status bar.
+- Agent modes (`Ctrl+G` or `/agent <name>`): `general`, `plan`, `explore`
+  (read-only), or a custom agent; the status bar shows the mode and the
+  active permission mode (`auto` / `ask` / `plan`).
+
+### Offline demo mode
+
+Set `TIPPLETREE_DEMO=1` (or pass `--demo`) to run TippleTree with an
+in-process scripted provider: no API key and no network are needed. Both
+`tipple --demo` and `tipple run --demo "prompt"` stream a reasoning block,
+a couple of tool calls (writing and reading `tipple-demo.md`), and a
+markdown answer.
 
 ## Configuration
 

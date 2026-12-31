@@ -11,7 +11,7 @@ use tipple_provider::{known_providers, static_catalog, ProviderCatalog};
 
 use crate::run::{
     apply_agent_instructions, apply_agent_tools, loop_config, resolve_agent, select_model,
-    select_provider, stream_agent_with_history, tool_registry,
+    select_provider, stream_agent_with_history, tool_registry_in,
 };
 
 #[derive(Parser, Debug)]
@@ -30,6 +30,12 @@ pub struct Cli {
         help = "Agent to run as: general, plan, explore, or a custom agent name"
     )]
     pub agent: Option<String>,
+    #[arg(
+        long,
+        global = true,
+        help = "Use the offline scripted provider (same as TIPPLETREE_DEMO=1)"
+    )]
+    pub demo: bool,
     #[command(subcommand)]
     pub command: Option<Command>,
 }
@@ -303,7 +309,7 @@ fn load_config() -> Result<Config, Output> {
     tipple_config::load().map_err(|err| Output::error(format!("tipple: {err}")))
 }
 
-async fn run_command(args: RunArgs, agent: Option<String>) -> Output {
+async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output {
     let config = match load_config() {
         Ok(config) => config,
         Err(output) => return output,
@@ -317,19 +323,29 @@ async fn run_command(args: RunArgs, agent: Option<String>) -> Output {
         Ok(selection) => selection,
         Err(err) => return Output::error(format!("tipple: {err}")),
     };
-    let registry = tipple_provider::ProviderRegistry::from_config(&config);
-    let available = registry.names();
-    let provider_name = select_provider(&config, &available, args.provider.as_deref());
-    let provider = match registry.resolve(&provider_name) {
-        Ok(provider) => provider,
-        Err(err) => {
-            return Output::error(format!(
-                "tipple: {err}. Set a key with `tipple auth set {provider_name} <key>` or export {}",
-                tipple_config::env_var_for_provider(&provider_name)
-            ))
-        }
+    let (provider_name, provider, model) = if demo {
+        (
+            tipple_tui::demo::DEMO_PROVIDER.to_string(),
+            std::sync::Arc::new(tipple_tui::demo::DemoProvider)
+                as std::sync::Arc<dyn tipple_provider::Provider>,
+            tipple_tui::demo::DEMO_MODEL.to_string(),
+        )
+    } else {
+        let registry = tipple_provider::ProviderRegistry::from_config(&config);
+        let available = registry.names();
+        let provider_name = select_provider(&config, &available, args.provider.as_deref());
+        let provider = match registry.resolve(&provider_name) {
+            Ok(provider) => provider,
+            Err(err) => {
+                return Output::error(format!(
+                    "tipple: {err}. Set a key with `tipple auth set {provider_name} <key>` or export {}",
+                    tipple_config::env_var_for_provider(&provider_name)
+                ))
+            }
+        };
+        let model = select_model(&config, &provider_name, args.model.as_deref());
+        (provider_name, provider, model)
     };
-    let model = select_model(&config, &provider_name, args.model.as_deref());
     let max_turns = args.max_turns.unwrap_or(tipple_loop::DEFAULT_MAX_TURNS);
     let prompt = args.prompt.join(" ");
     if prompt.trim().is_empty() {
@@ -342,7 +358,7 @@ async fn run_command(args: RunArgs, agent: Option<String>) -> Output {
         },
         None => Vec::new(),
     };
-    let tools = apply_agent_tools(tool_registry(&config), &selection);
+    let tools = apply_agent_tools(tool_registry_in(&config, &cwd), &selection);
     let loop_config = apply_agent_instructions(
         loop_config(&provider_name, &model, max_turns),
         &tools,
@@ -350,6 +366,12 @@ async fn run_command(args: RunArgs, agent: Option<String>) -> Output {
     );
     let mut stdout = io::stdout().lock();
     let mut stderr = io::stderr().lock();
+    let session = match tipple_session::SessionStore::default_store()
+        .create(cwd.display().to_string(), model.clone())
+    {
+        Ok(session) => Some(std::sync::Arc::new(session)),
+        Err(_) => None,
+    };
     let code = stream_agent_with_history(
         provider,
         tools,
@@ -358,6 +380,7 @@ async fn run_command(args: RunArgs, agent: Option<String>) -> Output {
         history,
         prompt,
         args.json,
+        session,
         &mut stdout,
         &mut stderr,
     )
@@ -595,9 +618,13 @@ pub fn execute(cli: Cli) -> Output {
         return Output::ok(tipple_core::version_string());
     }
     let agent = cli.agent.clone();
+    let demo = cli.demo || tipple_tui::demo::demo_enabled();
+    if cli.demo {
+        std::env::set_var("TIPPLETREE_DEMO", "1");
+    }
     match cli.command {
         None => Output::ok(splash()),
-        Some(Command::Run(args)) => with_runtime(run_command(args, agent)),
+        Some(Command::Run(args)) => with_runtime(run_command(args, agent, demo)),
         Some(Command::Models(args)) => models_command(args),
         Some(Command::Auth(args)) => match args.action {
             None | Some(AuthAction::Status) => auth_status_command(),
@@ -633,6 +660,9 @@ where
 {
     match Cli::try_parse_from(args) {
         Ok(cli) => {
+            if cli.demo {
+                std::env::set_var("TIPPLETREE_DEMO", "1");
+            }
             if !cli.version
                 && cli.command.is_none()
                 && io::stdout().is_terminal()
@@ -1031,5 +1061,15 @@ mod tests {
         let output = run(["tipple", "run", "--agent", "missing-agent", "hello"]);
         assert_eq!(output.code, 1);
         assert!(output.stderr.contains("unknown agent: missing-agent"));
+    }
+
+    #[test]
+    fn demo_flag_parses_globally_and_for_run() {
+        let top = Cli::try_parse_from(["tipple", "--demo"]).expect("parse top level demo");
+        assert!(top.demo);
+        let run = Cli::try_parse_from(["tipple", "run", "--demo", "hello"]).expect("parse run demo");
+        assert!(run.demo);
+        let plain = Cli::try_parse_from(["tipple", "run", "hello"]).expect("parse plain");
+        assert!(!plain.demo);
     }
 }
