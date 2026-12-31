@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 
 use crate::registry::Tool;
 use crate::types::{ToolContext, ToolDisplay, ToolError, ToolKind, ToolOutput};
+use tipple_sandbox::PathMode;
 use crate::util::{first_lines, path_to_display};
 
 pub struct WriteTool;
@@ -38,7 +39,7 @@ impl Tool for WriteTool {
             .get("content")
             .and_then(Value::as_str)
             .ok_or_else(|| ToolError::InvalidArgs("missing content".to_string()))?;
-        let full_path = ctx.resolve(path);
+        let full_path = ctx.check_path(path, PathMode::Write)?;
         if let Some(parent) = full_path.parent() {
             fs::create_dir_all(parent).map_err(|err| ToolError::Io(err.to_string()))?;
         }

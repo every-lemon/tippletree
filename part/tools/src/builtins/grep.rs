@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 
 use crate::registry::Tool;
 use crate::types::{ToolContext, ToolDisplay, ToolError, ToolKind, ToolOutput};
+use tipple_sandbox::PathMode;
 use crate::util::{first_lines, path_to_display, walk_files};
 
 const MAX_MATCHES: usize = 500;
@@ -47,11 +48,12 @@ impl Tool for GrepTool {
             ),
             None => None,
         };
-        let target = input
+        let target_text = input
             .get("path")
             .and_then(Value::as_str)
-            .map(|path| ctx.resolve(path))
-            .unwrap_or_else(|| ctx.cwd.clone());
+            .map(str::to_string)
+            .unwrap_or_else(|| ctx.cwd.to_string_lossy().to_string());
+        let target = ctx.check_path(&target_text, PathMode::Read)?;
 
         let mut files = if target.is_file() {
             vec![target.clone()]

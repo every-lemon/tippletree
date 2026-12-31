@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 use crate::registry::Tool;
 use crate::types::{ToolContext, ToolDisplay, ToolError, ToolKind, ToolOutput};
 use crate::util::{first_lines, truncate_output};
+use tipple_sandbox::{apply_limits, kill_process_group, PathMode};
 
 pub const DEFAULT_TIMEOUT_MS: u64 = 120_000;
 const MAX_OUTPUT_CHARS: usize = 100_000;
@@ -39,17 +40,24 @@ impl Tool for ShellTool {
             .get("command")
             .and_then(Value::as_str)
             .ok_or_else(|| ToolError::InvalidArgs("missing command".to_string()))?;
-        let cwd = input
+        let requested_cwd = input
             .get("cwd")
             .and_then(Value::as_str)
             .map(|path| ctx.resolve(path))
             .unwrap_or_else(|| ctx.cwd.clone());
+        let cwd = match &ctx.sandbox {
+            Some(sandbox) => sandbox
+                .check_path(&requested_cwd.to_string_lossy(), PathMode::Read)
+                .map_err(|err| ToolError::Denied(err.to_string()))?,
+            None => requested_cwd,
+        };
         let timeout_ms = input
             .get("timeout_ms")
             .and_then(Value::as_u64)
             .unwrap_or(DEFAULT_TIMEOUT_MS);
 
-        let child = tokio::process::Command::new("bash")
+        let mut command_builder = tokio::process::Command::new("bash");
+        command_builder
             .arg("-c")
             .arg(command)
             .current_dir(&cwd)
@@ -57,8 +65,27 @@ impl Tool for ShellTool {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true)
+            .process_group(0);
+        if let Some(sandbox) = &ctx.sandbox {
+            command_builder.env_clear();
+            for (key, value) in sandbox.scrubbed_env() {
+                command_builder.env(key, value);
+            }
+            let limits = *sandbox.limits();
+            if !limits.is_empty() {
+                unsafe {
+                    command_builder.pre_exec(move || {
+                        apply_limits(&limits);
+                        Ok(())
+                    });
+                }
+            }
+        }
+
+        let child = command_builder
             .spawn()
             .map_err(|err| ToolError::Io(err.to_string()))?;
+        let process_id = child.id();
 
         let output = match tokio::time::timeout(
             Duration::from_millis(timeout_ms),
@@ -69,6 +96,9 @@ impl Tool for ShellTool {
             Ok(Ok(output)) => output,
             Ok(Err(err)) => return Err(ToolError::Io(err.to_string())),
             Err(_) => {
+                if let Some(pid) = process_id {
+                    kill_process_group(pid);
+                }
                 let message = format!("command timed out after {timeout_ms} ms");
                 return Ok(ToolOutput {
                     content: message.clone(),

@@ -412,7 +412,7 @@ impl AgentLoop {
                         messages.push(tool_message.clone());
                         self.persist_message(sink, &tool_message);
                     }
-                    Execution::PermissionRequired { tool, input } => {
+                    Execution::PermissionRequired { tool, input, .. } => {
                         let _ = sink.send(AgentEvent::PermissionRequired {
                             id: call.id.clone(),
                             tool: tool.clone(),
@@ -427,8 +427,8 @@ impl AgentLoop {
                         }
                         stop_reason = StopReason::PauseTurn;
                     }
-                    Execution::Denied { tool } => {
-                        let message = format!("permission denied for tool {tool}");
+                    Execution::Denied { tool, reason } => {
+                        let message = format!("permission denied for tool {tool}: {reason}");
                         let display = ToolDisplay::new(ToolKind::Other, call.name.clone())
                             .with_preview(message.clone());
                         let _ = sink.send(AgentEvent::ToolOutput {

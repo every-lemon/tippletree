@@ -1,8 +1,10 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use tipple_sandbox::{PathMode, Sandbox, SandboxError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -78,14 +80,23 @@ pub struct ToolDefinition {
     pub input_schema: Value,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct ToolContext {
     pub cwd: PathBuf,
+    pub sandbox: Option<Arc<Sandbox>>,
 }
 
 impl ToolContext {
     pub fn new(cwd: impl Into<PathBuf>) -> Self {
-        Self { cwd: cwd.into() }
+        Self {
+            cwd: cwd.into(),
+            sandbox: None,
+        }
+    }
+
+    pub fn with_sandbox(mut self, sandbox: Arc<Sandbox>) -> Self {
+        self.sandbox = Some(sandbox);
+        self
     }
 
     pub fn resolve(&self, path: &str) -> PathBuf {
@@ -96,6 +107,16 @@ impl ToolContext {
             self.cwd.join(candidate)
         }
     }
+
+    pub fn check_path(&self, path: &str, mode: PathMode) -> Result<PathBuf, ToolError> {
+        match &self.sandbox {
+            Some(sandbox) => sandbox.check_path(path, mode).map_err(|err| match err {
+                SandboxError::InvalidPath(message) => ToolError::InvalidArgs(message),
+                other => ToolError::Denied(other.to_string()),
+            }),
+            None => Ok(self.resolve(path)),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -104,6 +125,7 @@ pub enum ToolError {
     Io(String),
     NotFound(String),
     Timeout(String),
+    Denied(String),
     Other(String),
 }
 
@@ -114,6 +136,7 @@ impl fmt::Display for ToolError {
             Self::Io(message) => write!(f, "io error: {message}"),
             Self::NotFound(message) => write!(f, "not found: {message}"),
             Self::Timeout(message) => write!(f, "timed out: {message}"),
+            Self::Denied(message) => write!(f, "permission denied: {message}"),
             Self::Other(message) => write!(f, "{message}"),
         }
     }
