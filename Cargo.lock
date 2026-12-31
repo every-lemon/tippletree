@@ -3,35 +3,75 @@
 version = 3
 
 [[package]]
-name = "tt-cli"
+name = "tipple-cli"
 version = "0.0.1"
 dependencies = [
- "tt-core",
- "tt-protocol",
+ "tipple-core",
+ "tipple-tui",
 ]
 
 [[package]]
-name = "tt-core"
-version = "0.0.1"
-
-[[package]]
-name = "tt-protocol"
+name = "tipple-config"
 version = "0.0.1"
 dependencies = [
- "tt-core",
+ "tipple-core",
 ]
 
 [[package]]
-name = "tt-tui"
+name = "tipple-core"
+version = "0.0.1"
+
+[[package]]
+name = "tipple-loop"
 version = "0.0.1"
 dependencies = [
- "tt-core",
- "tt-protocol",
+ "tipple-config",
+ "tipple-core",
+ "tipple-provider",
+ "tipple-session",
+ "tipple-tools",
 ]
 
 [[package]]
-name = "tt-update"
+name = "tipple-provider"
 version = "0.0.1"
 dependencies = [
- "tt-core",
+ "tipple-config",
+ "tipple-core",
+]
+
+[[package]]
+name = "tipple-sandbox"
+version = "0.0.1"
+dependencies = [
+ "tipple-core",
+]
+
+[[package]]
+name = "tipple-session"
+version = "0.0.1"
+dependencies = [
+ "tipple-core",
+]
+
+[[package]]
+name = "tipple-tools"
+version = "0.0.1"
+dependencies = [
+ "tipple-core",
+ "tipple-sandbox",
+]
+
+[[package]]
+name = "tipple-tui"
+version = "0.0.1"
+dependencies = [
+ "tipple-core",
+]
+
+[[package]]
+name = "tipple-updater"
+version = "0.0.1"
+dependencies = [
+ "tipple-core",
 ]

@@ -1,0 +1,14 @@
+[package]
+name = "tipple-cli"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "tipple"
+path = "src/main.rs"
+
+[dependencies]
+tipple-core.workspace = true
+tipple-tui.workspace = true

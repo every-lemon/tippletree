@@ -1,11 +1,16 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/tt-core",
-    "crates/tt-protocol",
-    "crates/tt-cli",
-    "crates/tt-tui",
-    "crates/tt-update",
+    "part/core",
+    "part/config",
+    "part/provider",
+    "part/loop",
+    "part/tools",
+    "part/session",
+    "part/tui",
+    "part/cli",
+    "part/updater",
+    "part/sandbox",
 ]
 
 [workspace.package]
@@ -15,8 +20,13 @@ repository = "https://github.com/every-lemon/tippletree"
 rust-version = "1.80"
 
 [workspace.dependencies]
-tt-core = { path = "crates/tt-core" }
-tt-protocol = { path = "crates/tt-protocol" }
-tt-cli = { path = "crates/tt-cli" }
-tt-tui = { path = "crates/tt-tui" }
-tt-update = { path = "crates/tt-update" }
+tipple-core = { path = "part/core" }
+tipple-config = { path = "part/config" }
+tipple-provider = { path = "part/provider" }
+tipple-loop = { path = "part/loop" }
+tipple-tools = { path = "part/tools" }
+tipple-session = { path = "part/session" }
+tipple-tui = { path = "part/tui" }
+tipple-cli = { path = "part/cli" }
+tipple-updater = { path = "part/updater" }
+tipple-sandbox = { path = "part/sandbox" }
