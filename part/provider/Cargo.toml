@@ -9,6 +9,7 @@ rust-version.workspace = true
 tipple-core.workspace = true
 tipple-config.workspace = true
 async-trait = "0.1"
+base64 = "0.22"
 bytes = "1"
 crc32fast = "1"
 futures-util = "0.3"

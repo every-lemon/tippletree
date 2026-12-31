@@ -83,6 +83,14 @@ fn content_parts(
                     "functionResponse": {"name": name, "response": Value::Object(response)}
                 }));
             }
+            Content::Image(image) => {
+                parts.push(json!({
+                    "inlineData": {
+                        "mimeType": image.media_type,
+                        "data": image.base64().unwrap_or_default(),
+                    }
+                }));
+            }
         }
     }
     parts

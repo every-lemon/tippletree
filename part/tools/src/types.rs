@@ -52,6 +52,7 @@ pub struct ToolOutput {
     pub content: String,
     pub is_error: bool,
     pub display: ToolDisplay,
+    pub images: Vec<tipple_provider::ImageContent>,
 }
 
 impl ToolOutput {
@@ -60,6 +61,7 @@ impl ToolOutput {
             content: content.into(),
             is_error: false,
             display,
+            images: Vec::new(),
         }
     }
 
@@ -69,6 +71,7 @@ impl ToolOutput {
             content: message.clone(),
             is_error: true,
             display: ToolDisplay::new(kind, title).with_preview(message),
+            images: Vec::new(),
         }
     }
 }

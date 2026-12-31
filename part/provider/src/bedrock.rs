@@ -222,6 +222,20 @@ fn convertible_content(block: &Content) -> Option<Value> {
         Content::ToolUse { id, name, input } => Some(json!({
             "toolUse": {"toolUseId": id, "name": name, "input": input}
         })),
+        Content::Image(image) => Some(json!({
+            "image": {
+                "format": match image.media_type.as_str() {
+                    "image/png" => "png",
+                    "image/jpeg" | "image/jpg" => "jpeg",
+                    "image/gif" => "gif",
+                    "image/webp" => "webp",
+                    _ => "png",
+                },
+                "source": {
+                    "bytes": image.base64().unwrap_or_default(),
+                }
+            }
+        })),
         Content::ToolResult {
             tool_use_id,
             content,

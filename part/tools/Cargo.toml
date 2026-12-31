@@ -8,6 +8,7 @@ rust-version.workspace = true
 [dependencies]
 tipple-core.workspace = true
 tipple-config.workspace = true
+tipple-provider.workspace = true
 tipple-sandbox.workspace = true
 async-trait = "0.1"
 glob = "0.3"

@@ -4,6 +4,7 @@ pub mod catalog;
 pub mod copilot;
 pub mod eventstream;
 pub mod gemini;
+pub mod image;
 pub mod openai;
 pub mod provider;
 pub mod registry;
@@ -17,6 +18,10 @@ pub use bedrock::{BedrockDecoder, BedrockProvider};
 pub use copilot::CopilotProvider;
 pub use eventstream::EventStreamDecoder;
 pub use gemini::{GeminiDecoder, GeminiProvider};
+pub use image::{
+    content_hash, ImageContent, ImageMediaType, ImageSource, MAX_IMAGE_BYTES,
+    MAX_SESSION_INLINE_BYTES,
+};
 pub use sigv4::{sign_headers, AwsCredentials};
 pub use catalog::{
     curated_models, curated_models_for, enrich_model, model_with_fallback, static_catalog,

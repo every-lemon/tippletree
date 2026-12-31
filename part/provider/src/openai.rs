@@ -118,9 +118,24 @@ fn message_values(request: &ChatRequest) -> Vec<Value> {
             }
             Role::User => {
                 let mut text_parts = Vec::new();
+                let mut parts = Vec::new();
+                let mut has_image = false;
                 for block in &message.content {
                     match block {
-                        Content::Text { text } => text_parts.push(text.clone()),
+                        Content::Text { text } => {
+                            text_parts.push(text.clone());
+                            parts.push(json!({"type": "text", "text": text}));
+                        }
+                        Content::Image(image) => {
+                            has_image = true;
+                            let data = image.base64().unwrap_or_default();
+                            parts.push(json!({
+                                "type": "image_url",
+                                "image_url": {
+                                    "url": format!("data:{};base64,{}", image.media_type, data)
+                                }
+                            }));
+                        }
                         Content::ToolResult {
                             tool_use_id,
                             content,
@@ -146,7 +161,11 @@ fn message_values(request: &ChatRequest) -> Vec<Value> {
                         Content::Thinking { .. } => {}
                     }
                 }
-                if !text_parts.is_empty() {
+                if has_image {
+                    if !parts.is_empty() {
+                        messages.push(json!({"role": "user", "content": parts}));
+                    }
+                } else if !text_parts.is_empty() {
                     messages.push(json!({"role": "user", "content": text_parts.join("\n")}));
                 }
             }
@@ -181,17 +200,31 @@ fn message_values(request: &ChatRequest) -> Vec<Value> {
             }
             Role::Tool => {
                 for block in &message.content {
-                    if let Content::ToolResult {
-                        tool_use_id,
-                        content,
-                        ..
-                    } = block
-                    {
-                        messages.push(json!({
-                            "role": "tool",
-                            "tool_call_id": tool_use_id,
-                            "content": content,
-                        }));
+                    match block {
+                        Content::ToolResult {
+                            tool_use_id,
+                            content,
+                            ..
+                        } => {
+                            messages.push(json!({
+                                "role": "tool",
+                                "tool_call_id": tool_use_id,
+                                "content": content,
+                            }));
+                        }
+                        Content::Image(image) => {
+                            let data = image.base64().unwrap_or_default();
+                            messages.push(json!({
+                                "role": "user",
+                                "content": [{
+                                    "type": "image_url",
+                                    "image_url": {
+                                        "url": format!("data:{};base64,{}", image.media_type, data)
+                                    }
+                                }]
+                            }));
+                        }
+                        _ => {}
                     }
                 }
             }

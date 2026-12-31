@@ -331,6 +331,20 @@ impl SessionStore {
     }
 }
 
+fn sanitize_message(message: &Message) -> Message {
+    let content = message
+        .content
+        .iter()
+        .map(|block| match block {
+            tipple_provider::Content::Image(image) => {
+                tipple_provider::Content::Image(image.sanitize_for_session())
+            }
+            other => other.clone(),
+        })
+        .collect();
+    Message::new(message.role, content)
+}
+
 fn parse_state(id: &str, contents: &str) -> Result<SessionState, SessionError> {
     let lines: Vec<&str> = contents
         .lines()
@@ -487,7 +501,7 @@ impl Session {
     }
 
     pub fn append_message(&self, message: &Message) -> Result<(), SessionError> {
-        self.append_event(&SessionEvent::message(message.clone()))
+        self.append_event(&SessionEvent::message(sanitize_message(message)))
     }
 
     pub fn append_usage(
