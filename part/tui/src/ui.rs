@@ -6,32 +6,28 @@ use ratatui::widgets::{Block, Clear, Paragraph};
 use ratatui::Frame;
 
 use crate::state::{
-    Focus, Message, Part, Role, ToolCall, ToolStatus, TuiState, COMMANDS,
+    Focus, Hit, HitKind, Message, Part, PaneRects, Role, SideTab, ToolCall, ToolStatus, TuiState,
+    COMMANDS,
 };
 
+pub use crate::state::PaneRects as PaneRectsExport;
+
 pub const SIDEBAR_MIN_WIDTH: u16 = 100;
-pub const SIDEBAR_WIDTH: u16 = 38;
+pub const SIDEBAR_DEFAULT_WIDTH: u16 = 38;
 pub const PROMPT_SYMBOL: &str = "▸ ";
 pub const CURSOR_BLOCK: &str = "▊";
 const ACCENT: Color = Color::Rgb(140, 200, 255);
 const CODE_BG: Color = Color::Rgb(40, 44, 52);
 const CODE_FG: Color = Color::Rgb(230, 190, 120);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PaneRects {
-    pub tab_bar: Rect,
-    pub transcript: Rect,
-    pub composer: Rect,
-    pub status_bar: Rect,
-    pub sidebar: Option<Rect>,
-}
+const SHIMMER_BASE: (u8, u8, u8) = (90, 140, 200);
+const SHIMMER_PEAK: (u8, u8, u8) = (255, 240, 200);
 
 pub fn composer_height(state: &TuiState) -> u16 {
     let lines = state.input.split('\n').count().max(1) as u16;
     (lines + 2).clamp(3, 8)
 }
 
-pub fn layout(area: Rect, composer_height: u16, sidebar_open: bool) -> PaneRects {
+pub fn layout(area: Rect, composer_height: u16, sidebar_open: bool, sidebar_width: u16) -> PaneRects {
     let composer_height = composer_height
         .clamp(3, 8)
         .min(area.height.saturating_sub(5).max(3));
@@ -44,8 +40,11 @@ pub fn layout(area: Rect, composer_height: u16, sidebar_open: bool) -> PaneRects
     let [tab_bar, body, composer, status_bar] = vertical.areas(area);
     let sidebar_visible = sidebar_open && area.width >= SIDEBAR_MIN_WIDTH;
     let (transcript, sidebar) = if sidebar_visible {
+        let width = sidebar_width
+            .clamp(crate::state::SIDEBAR_MIN_PANE, area.width / 2)
+            .min(area.width.saturating_sub(30));
         let horizontal =
-            Layout::horizontal([Constraint::Min(30), Constraint::Length(SIDEBAR_WIDTH)]);
+            Layout::horizontal([Constraint::Min(24), Constraint::Length(width)]);
         let [left, right] = horizontal.areas(body);
         (left, Some(right))
     } else {
@@ -60,22 +59,61 @@ pub fn layout(area: Rect, composer_height: u16, sidebar_open: bool) -> PaneRects
     }
 }
 
-pub fn draw(frame: &mut Frame, state: &TuiState) {
+pub fn draw(frame: &mut Frame, state: &mut TuiState) {
     let area = frame.area();
     if area.width < 20 || area.height < 6 {
         let line = Line::from("TippleTree: terminal too small");
         frame.render_widget(Paragraph::new(line), area);
         return;
     }
-    let rects = layout(area, composer_height(state), state.sidebar_open);
+    let rects = layout(area, composer_height(state), state.sidebar_open, state.sidebar_width);
+    state.pane_rects = Some(rects);
+    state.hits.clear();
     draw_tab_bar(frame, state, rects.tab_bar);
     draw_transcript(frame, state, rects.transcript);
     draw_composer(frame, state, rects.composer);
     draw_status_bar(frame, state, rects.status_bar);
     if let Some(sidebar) = rects.sidebar {
-        draw_sidebar(frame, sidebar);
+        draw_sidebar(frame, state, sidebar);
     }
     draw_overlays(frame, state, area, rects);
+}
+
+fn shimmer_spans(text: &str, phase: f32) -> Vec<Span<'static>> {
+    let chars: Vec<char> = text.chars().collect();
+    let sweep = phase * (chars.len() as f32 + 8.0) - 4.0;
+    chars
+        .iter()
+        .enumerate()
+        .map(|(index, ch)| {
+            let distance = (index as f32 - sweep).abs();
+            let intensity = if distance <= 4.0 {
+                1.0 - distance / 4.0
+            } else {
+                0.0
+            };
+            let r = SHIMMER_BASE.0 as f32 + (SHIMMER_PEAK.0 as f32 - SHIMMER_BASE.0 as f32) * intensity;
+            let g = SHIMMER_BASE.1 as f32 + (SHIMMER_PEAK.1 as f32 - SHIMMER_BASE.1 as f32) * intensity;
+            let b = SHIMMER_BASE.2 as f32 + (SHIMMER_PEAK.2 as f32 - SHIMMER_BASE.2 as f32) * intensity;
+            Span::styled(
+                ch.to_string(),
+                Style::default()
+                    .fg(Color::Rgb(r as u8, g as u8, b as u8))
+                    .add_modifier(Modifier::BOLD),
+            )
+        })
+        .collect()
+}
+
+fn fade_color(target: Color, progress: f32) -> Color {
+    let Color::Rgb(tr, tg, tb) = target else {
+        return target;
+    };
+    let base = (60.0, 64.0, 72.0);
+    let r = base.0 + (tr as f32 - base.0) * progress;
+    let g = base.1 + (tg as f32 - base.1) * progress;
+    let b = base.2 + (tb as f32 - base.2) * progress;
+    Color::Rgb(r as u8, g as u8, b as u8)
 }
 
 fn draw_tab_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
@@ -125,6 +163,7 @@ fn role_style(role: Role) -> Style {
         Role::System => Style::default()
             .fg(Color::DarkGray)
             .add_modifier(Modifier::ITALIC),
+        Role::Divider => Style::default().fg(Color::DarkGray),
     }
 }
 
@@ -134,22 +173,27 @@ fn role_label(role: Role) -> &'static str {
         Role::Assistant => "tipple ▸ ",
         Role::Tool => "tool ▸ ",
         Role::System => "system ▸ ",
+        Role::Divider => "",
     }
 }
 
-fn transcript_lines(state: &TuiState, width: usize) -> Vec<Line<'static>> {
+fn transcript_lines(
+    state: &TuiState,
+    width: usize,
+) -> (Vec<Line<'static>>, Vec<(usize, Hit)>) {
     let width = width.max(8);
     let mut lines: Vec<Line<'static>> = Vec::new();
+    let mut pending: Vec<(usize, Hit)> = Vec::new();
     let last_index = state.messages.len().saturating_sub(1);
     for (index, message) in state.messages.iter().enumerate() {
-        lines.extend(message_lines(
-            message,
-            width,
-            state,
-            index == last_index,
-        ));
+        let (mut message_lines_out, hits) =
+            message_lines(message, width, state, index == last_index, index);
+        for hit in hits {
+            pending.push((lines.len() + hit.0, hit.1));
+        }
+        lines.append(&mut message_lines_out);
     }
-    lines
+    (lines, pending)
 }
 
 fn message_lines(
@@ -157,15 +201,31 @@ fn message_lines(
     width: usize,
     state: &TuiState,
     is_last: bool,
-) -> Vec<Line<'static>> {
+    message_index: usize,
+) -> (Vec<Line<'static>>, Vec<(usize, Hit)>) {
+    if message.role == Role::Divider {
+        let text = format!("── {} ──", message.text());
+        return (
+            vec![Line::from(Span::styled(
+                text,
+                Style::default()
+                    .fg(Color::DarkGray)
+                    .add_modifier(Modifier::ITALIC),
+            ))],
+            Vec::new(),
+        );
+    }
     let prefix = role_label(message.role);
     let prefix_style = role_style(message.role);
     let prefix_width = prefix.chars().count();
     let indent = " ".repeat(prefix_width);
     let mut lines: Vec<Line<'static>> = Vec::new();
+    let mut hits: Vec<(usize, Hit)> = Vec::new();
     let mut used_prefix = false;
+    let streaming_prefix = message.streaming && is_last && message.role == Role::Assistant;
+    let phase = state.shimmer_phase();
 
-    for part in &message.parts {
+    for (part_index, part) in message.parts.iter().enumerate() {
         match part {
             Part::Text(text) => {
                 let render_width = if used_prefix {
@@ -175,13 +235,20 @@ fn message_lines(
                 };
                 let rendered = markdown_lines(text, render_width.max(8));
                 for rendered_line in rendered {
-                    lines.push(attach_prefix(
-                        rendered_line,
-                        &mut used_prefix,
-                        prefix,
-                        prefix_style,
-                        &indent,
-                    ));
+                    if !used_prefix && streaming_prefix {
+                        let mut spans = shimmer_spans(prefix, phase);
+                        spans.extend(rendered_line.spans);
+                        used_prefix = true;
+                        lines.push(Line::from(spans));
+                    } else {
+                        lines.push(attach_prefix(
+                            rendered_line,
+                            &mut used_prefix,
+                            prefix,
+                            prefix_style,
+                            &indent,
+                        ));
+                    }
                 }
             }
             Part::Reasoning(text) => {
@@ -193,41 +260,48 @@ fn message_lines(
                 } else {
                     format!("{marker}thinking · {chars} chars · r to expand")
                 };
-                let header = Line::from(vec![Span::styled(
-                    label,
-                    Style::default()
-                        .fg(Color::DarkGray)
-                        .add_modifier(Modifier::ITALIC),
-                )]);
-                lines.push(attach_prefix(
-                    header,
-                    &mut used_prefix,
-                    prefix,
-                    prefix_style,
-                    &indent,
-                ));
+                let style = Style::default()
+                    .fg(Color::DarkGray)
+                    .add_modifier(Modifier::ITALIC);
+                let header = if streaming_prefix {
+                    let mut spans: Vec<Span<'static>> = if used_prefix {
+                        vec![Span::raw(indent.clone())]
+                    } else {
+                        let spans = shimmer_spans(prefix, phase);
+                        used_prefix = true;
+                        spans
+                    };
+                    spans.extend(shimmer_spans(&label, phase));
+                    Line::from(spans)
+                } else {
+                    attach_prefix(
+                        Line::from(vec![Span::styled(label, style)]),
+                        &mut used_prefix,
+                        prefix,
+                        prefix_style,
+                        &indent,
+                    )
+                };
+                lines.push(header);
                 if expanded {
                     let body = wrap_text(text, width.saturating_sub(4).max(8));
                     for text_line in body {
-                        let line = Line::from(vec![
+                        lines.push(Line::from(vec![
                             Span::raw(indent.clone()),
-                            Span::styled(
-                                "  │ ",
-                                Style::default().fg(Color::DarkGray),
-                            ),
+                            Span::styled("  │ ", Style::default().fg(Color::DarkGray)),
                             Span::styled(
                                 text_line,
                                 Style::default()
                                     .fg(Color::Gray)
                                     .add_modifier(Modifier::ITALIC),
                             ),
-                        ]);
-                        lines.push(line);
+                        ]));
                     }
                 }
             }
             Part::Tool(call) => {
-                lines.extend(tool_lines(
+                let line_index = lines.len();
+                let rendered = tool_lines(
                     call,
                     width,
                     state,
@@ -235,6 +309,62 @@ fn message_lines(
                     prefix,
                     prefix_style,
                     &indent,
+                );
+                lines.extend(rendered);
+                hits.push((
+                    line_index,
+                    Hit {
+                        x: 0,
+                        y: 0,
+                        width: width as u16,
+                        message: message_index,
+                        part: part_index,
+                        kind: HitKind::Tool,
+                    },
+                ));
+            }
+            Part::Subagent(subagent) => {
+                let line_index = lines.len();
+                let expanded = state.subagents_expanded || subagent.expanded;
+                let marker = if expanded { "▾ " } else { "▸ " };
+                let header = format!(
+                    "{marker}subagent {} · {} chars · s to expand",
+                    subagent.id,
+                    subagent.text.chars().count()
+                );
+                lines.push(attach_prefix(
+                    Line::from(Span::styled(
+                        header,
+                        Style::default()
+                            .fg(Color::Magenta)
+                            .add_modifier(Modifier::ITALIC),
+                    )),
+                    &mut used_prefix,
+                    prefix,
+                    prefix_style,
+                    &indent,
+                ));
+                if expanded {
+                    for raw in subagent.text.split('\n') {
+                        for wrapped in wrap_text(raw, width.saturating_sub(4).max(8)) {
+                            lines.push(Line::from(vec![
+                                Span::raw(indent.clone()),
+                                Span::styled("  ┆ ", Style::default().fg(Color::DarkGray)),
+                                Span::styled(wrapped, Style::default().fg(Color::Gray)),
+                            ]));
+                        }
+                    }
+                }
+                hits.push((
+                    line_index,
+                    Hit {
+                        x: 0,
+                        y: 0,
+                        width: width as u16,
+                        message: message_index,
+                        part: part_index,
+                        kind: HitKind::Subagent,
+                    },
                 ));
             }
         }
@@ -247,7 +377,7 @@ fn message_lines(
     if message.streaming && is_last && state.cursor_visible() {
         append_cursor(&mut lines);
     }
-    lines
+    (lines, hits)
 }
 
 fn attach_prefix(
@@ -311,10 +441,11 @@ fn tool_lines(
     indent: &str,
 ) -> Vec<Line<'static>> {
     let (icon, icon_style) = status_icon(call.status, state);
-    let hint = if state.tools_expanded {
-        "  (t collapses)"
+    let expanded = state.tools_expanded || call.expanded;
+    let hint = if expanded {
+        "  (click/t collapses)"
     } else {
-        "  (t expands)"
+        "  (click/t expands)"
     };
     let mut spans = vec![
         Span::styled(format!("{icon} "), icon_style),
@@ -341,7 +472,7 @@ fn tool_lines(
     header_spans.append(&mut spans);
     let mut out = vec![Line::from(header_spans)];
 
-    if state.tools_expanded && !call.output.is_empty() {
+    if expanded && !call.output.is_empty() {
         for raw in call.output.lines() {
             for wrapped in wrap_text(raw, width.saturating_sub(4).max(8)) {
                 out.push(Line::from(vec![
@@ -618,25 +749,8 @@ pub fn markdown_lines(text: &str, width: usize) -> Vec<Line<'static>> {
 fn splash_lines(state: &TuiState, width: u16) -> Vec<Line<'static>> {
     let title = "T I P P L E T R E E";
     let phase = state.shimmer_phase();
-    let sweep = (phase * (title.len() as f32 + 8.0)) - 4.0;
     let mut spans: Vec<Span<'static>> = vec![Span::raw("   ✻  ")];
-    for (index, ch) in title.chars().enumerate() {
-        let distance = (index as f32 - sweep).abs();
-        let intensity = if distance <= 5.0 {
-            1.0 - distance / 5.0
-        } else {
-            0.0
-        };
-        let base = (90.0, 140.0, 200.0);
-        let peak = (255.0, 240.0, 200.0);
-        let r = base.0 + (peak.0 - base.0) * intensity;
-        let g = base.1 + (peak.1 - base.1) * intensity;
-        let b = base.2 + (peak.2 - base.2) * intensity;
-        let style = Style::default()
-            .fg(Color::Rgb(r as u8, g as u8, b as u8))
-            .add_modifier(Modifier::BOLD);
-        spans.push(Span::styled(ch.to_string(), style));
-    }
+    spans.extend(shimmer_spans(title, phase));
     let subtitle = format!(
         "   {}  TippleTree · protocol v{} · mock feed streaming",
         state.spinner_frame(),
@@ -652,7 +766,7 @@ fn splash_lines(state: &TuiState, width: u16) -> Vec<Line<'static>> {
     ]
 }
 
-fn draw_transcript(frame: &mut Frame, state: &TuiState, area: Rect) {
+fn draw_transcript(frame: &mut Frame, state: &mut TuiState, area: Rect) {
     let block = Block::bordered()
         .border_style(Style::default().fg(if state.focus == Focus::Transcript {
             ACCENT
@@ -670,9 +784,9 @@ fn draw_transcript(frame: &mut Frame, state: &TuiState, area: Rect) {
     if state.is_splash() {
         lines.extend(splash_lines(state, inner.width));
     }
-    let body_start = lines.len();
-    let body = transcript_lines(state, inner.width as usize);
-    let total = body_start + body.len();
+    let body_offset = lines.len();
+    let (body, pending_hits) = transcript_lines(state, inner.width as usize);
+    let total = body_offset + body.len();
     let viewport = inner.height as usize;
     let max_scroll = total.saturating_sub(viewport);
     let scroll = state.scroll_from_bottom.min(max_scroll);
@@ -685,8 +799,18 @@ fn draw_transcript(frame: &mut Frame, state: &TuiState, area: Rect) {
         frame.render_widget(Paragraph::new(visible), inner);
     }
 
+    for (line_index, mut hit) in pending_hits {
+        let absolute = body_offset + line_index;
+        if absolute >= start && absolute < end {
+            hit.y = inner.y + (absolute - start) as u16;
+            hit.x = inner.x;
+            hit.width = inner.width;
+            state.hits.push(hit);
+        }
+    }
+
     if !state.follow_tail_active() {
-        let hint = format!(" ↓ new output · G to follow ({}) ", scroll);
+        let hint = format!(" ↓ new output · G to follow ({scroll}) ");
         if inner.height >= 1 {
             let y = inner.y + inner.height - 1;
             let width = (hint.chars().count() as u16).min(inner.width);
@@ -720,8 +844,7 @@ fn draw_composer(frame: &mut Frame, state: &TuiState, area: Rect) {
     let cursor = state.cursor.min(cursor_chars.len());
     let mut line_index = 0usize;
     let mut col = 0usize;
-    for (index, ch) in cursor_chars.iter().take(cursor).enumerate() {
-        let _ = index;
+    for ch in cursor_chars.iter().take(cursor) {
         if *ch == '\n' {
             line_index += 1;
             col = 0;
@@ -776,7 +899,8 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
     let cost = state.cost_micros as f64 / 1_000_000.0;
     let right = format!(
         " {} tok  ${:.4}  [Tab] focus  [Ctrl+C] quit ",
-        state.tokens, cost
+        state.tokens(),
+        cost
     );
     let left = Line::from(vec![
         Span::styled(
@@ -822,34 +946,158 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
     frame.render_widget(Paragraph::new(right_line), right_area);
 }
 
-fn draw_sidebar(frame: &mut Frame, area: Rect) {
+fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line<'static>> {
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    match state.tab {
+        SideTab::Files => {
+            if state.files.is_empty() {
+                lines.push(Line::from(Span::styled(
+                    "  no workspace files loaded",
+                    Style::default().fg(Color::DarkGray),
+                )));
+            }
+            for entry in &state.files {
+                let mark = entry.status.unwrap_or(' ');
+                let mark_style = match mark {
+                    'M' => Style::default().fg(Color::Yellow),
+                    '?' | 'A' => Style::default().fg(Color::Green),
+                    'D' => Style::default().fg(Color::Red),
+                    _ => Style::default().fg(Color::DarkGray),
+                };
+                for (index, chunk) in wrap_text(&entry.path, width.max(4)).into_iter().enumerate() {
+                    if index == 0 {
+                        lines.push(Line::from(vec![
+                            Span::styled(format!(" {mark} "), mark_style),
+                            Span::styled(chunk, Style::default().fg(Color::Gray)),
+                        ]));
+                    } else {
+                        lines.push(Line::from(format!("   {chunk}")));
+                    }
+                }
+            }
+        }
+        SideTab::Diff => {
+            if state.diff.is_empty() {
+                lines.push(Line::from(Span::styled(
+                    "  working tree clean",
+                    Style::default().fg(Color::DarkGray),
+                )));
+            }
+            for line in &state.diff {
+                let style = match line.kind {
+                    '+' => Style::default().fg(Color::Green),
+                    '-' => Style::default().fg(Color::Red),
+                    '@' => Style::default().fg(ACCENT),
+                    _ => Style::default().fg(Color::Gray),
+                };
+                for (index, chunk) in wrap_text(&line.text, width.max(4)).into_iter().enumerate() {
+                    if index == 0 {
+                        lines.push(Line::from(Span::styled(
+                            format!(" {}{chunk}", line.kind),
+                            style,
+                        )));
+                    } else {
+                        lines.push(Line::from(Span::styled(format!("  {chunk}"), style)));
+                    }
+                }
+            }
+        }
+        SideTab::Todo => {
+            if state.todos.is_empty() {
+                lines.push(Line::from(Span::styled(
+                    "  no todos yet",
+                    Style::default().fg(Color::DarkGray),
+                )));
+            }
+            for item in &state.todos {
+                let marker = if item.done { "[x]" } else { "[ ]" };
+                let style = if item.done {
+                    Style::default()
+                        .fg(Color::DarkGray)
+                        .add_modifier(Modifier::CROSSED_OUT)
+                } else {
+                    Style::default().fg(Color::Gray)
+                };
+                for (index, chunk) in wrap_text(&item.text, width.saturating_sub(5).max(4))
+                    .into_iter()
+                    .enumerate()
+                {
+                    if index == 0 {
+                        lines.push(Line::from(Span::styled(
+                            format!(" {marker} {chunk}"),
+                            style,
+                        )));
+                    } else {
+                        lines.push(Line::from(Span::styled(format!("       {chunk}"), style)));
+                    }
+                }
+            }
+        }
+        SideTab::Usage => {
+            let cost = state.cost_micros as f64 / 1_000_000.0;
+            let rows = [
+                ("provider", state.provider.clone()),
+                ("model", state.model.clone()),
+                ("input tokens", state.input_tokens.to_string()),
+                ("output tokens", state.output_tokens.to_string()),
+                ("total tokens", state.tokens().to_string()),
+                ("cost", format!("${cost:.4}")),
+            ];
+            lines.push(Line::from(""));
+            for (label, value) in rows {
+                lines.push(Line::from(vec![
+                    Span::styled(format!("  {label:<14}"), Style::default().fg(Color::DarkGray)),
+                    Span::styled(value, Style::default().fg(Color::Gray)),
+                ]));
+            }
+        }
+    }
+    lines
+}
+
+fn draw_sidebar(frame: &mut Frame, state: &TuiState, area: Rect) {
     let block = Block::bordered()
         .border_style(Style::default().fg(Color::DarkGray))
         .title(Span::styled(
-            " Files │ Diff │ Todo ",
+            " Side panel ",
             Style::default().fg(Color::Gray),
         ));
-    let text = vec![
-        Line::from(""),
-        Line::from(Span::styled(
-            "  Side panel placeholder",
-            Style::default().fg(Color::Gray).add_modifier(Modifier::BOLD),
-        )),
-        Line::from(Span::styled(
-            "  Files, diff and todo views land",
-            Style::default().fg(Color::DarkGray),
-        )),
-        Line::from(Span::styled(
-            "  once the core protocol is wired.",
-            Style::default().fg(Color::DarkGray),
-        )),
-        Line::from(""),
-        Line::from(Span::styled(
-            "  Ctrl+B toggles this panel",
-            Style::default().fg(Color::DarkGray),
-        )),
-    ];
-    frame.render_widget(Paragraph::new(text).block(block), area);
+    let inner = block.inner(area);
+    frame.render_widget(block, area);
+    if inner.height == 0 || inner.width == 0 {
+        return;
+    }
+    let active = state.tab;
+    let mut tab_spans: Vec<Span<'static>> = Vec::new();
+    for tab in [SideTab::Files, SideTab::Diff, SideTab::Todo, SideTab::Usage] {
+        let style = if tab == active {
+            Style::default()
+                .fg(Color::Black)
+                .bg(ACCENT)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(Color::Gray)
+        };
+        tab_spans.push(Span::styled(format!(" {} ", tab.label()), style));
+        tab_spans.push(Span::styled("│", Style::default().fg(Color::DarkGray)));
+    }
+    let tab_area = Rect::new(inner.x, inner.y, inner.width, 1);
+    frame.render_widget(Paragraph::new(Line::from(tab_spans)), tab_area);
+    if inner.height <= 1 {
+        return;
+    }
+    let content_area = Rect::new(inner.x, inner.y + 1, inner.width, inner.height - 1);
+    let content = sidebar_content(state, inner.width as usize);
+    let total = content.len();
+    let viewport = content_area.height as usize;
+    let max_scroll = total.saturating_sub(viewport);
+    let scroll = state.sidebar_scroll.min(max_scroll);
+    let visible: Vec<Line<'static>> = content
+        .into_iter()
+        .skip(scroll)
+        .take(viewport)
+        .collect();
+    frame.render_widget(Paragraph::new(visible), content_area);
 }
 
 fn centered_rect(area: Rect, width: u16, height: u16) -> Rect {
@@ -860,19 +1108,33 @@ fn centered_rect(area: Rect, width: u16, height: u16) -> Rect {
     Rect::new(x, y, width, height)
 }
 
+fn animated_rect(area: Rect, width: u16, height: u16, progress: f32) -> Rect {
+    let rect = centered_rect(area, width, height);
+    let slide = ((1.0 - progress) * 3.0).round() as u16;
+    let max_y = area.y + area.height.saturating_sub(rect.height);
+    Rect::new(rect.x, (rect.y + slide).min(max_y), rect.width, rect.height)
+}
+
+fn overlay_title_style(progress: f32, target: Color) -> Style {
+    Style::default()
+        .fg(fade_color(target, progress))
+        .add_modifier(Modifier::BOLD)
+}
+
 fn draw_approval_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
     let Some(prompt) = &state.approval else {
         return;
     };
+    let progress = state.overlay_progress();
     let width = area.width.saturating_sub(6).min(66);
     let height = 9.min(area.height);
-    let overlay = centered_rect(area, width, height);
+    let overlay = animated_rect(area, width, height, progress);
     frame.render_widget(Clear, overlay);
     let block = Block::bordered()
-        .border_style(Style::default().fg(Color::Yellow))
+        .border_style(Style::default().fg(fade_color(Color::Yellow, progress)))
         .title(Span::styled(
             " Permission required ",
-            Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+            overlay_title_style(progress, Color::Yellow),
         ));
     let wrapped_input = wrap_text(&prompt.input, width.saturating_sub(4).max(8) as usize);
     let mut lines: Vec<Line<'static>> = Vec::new();
@@ -905,16 +1167,17 @@ fn draw_session_picker(frame: &mut Frame, state: &TuiState, area: Rect) {
     if state.session_picker.is_none() {
         return;
     }
+    let progress = state.overlay_progress();
     let rows = state.sessions.len() + 1;
     let height = (rows as u16 + 4).min(area.height);
     let width = area.width.saturating_sub(6).min(64);
-    let overlay = centered_rect(area, width, height);
+    let overlay = animated_rect(area, width, height, progress);
     frame.render_widget(Clear, overlay);
     let block = Block::bordered()
-        .border_style(Style::default().fg(ACCENT))
+        .border_style(Style::default().fg(fade_color(ACCENT, progress)))
         .title(Span::styled(
             " Sessions ",
-            Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+            overlay_title_style(progress, ACCENT),
         ));
     let selected = state.session_picker_index();
     let mut lines: Vec<Line<'static>> = Vec::new();
@@ -967,6 +1230,7 @@ fn draw_session_picker(frame: &mut Frame, state: &TuiState, area: Rect) {
 }
 
 fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRects) {
+    let progress = state.overlay_progress();
     draw_approval_overlay(frame, state, area);
     draw_session_picker(frame, state, area);
     if state.palette_active() && state.model_picker.is_none() && !state.help_open {
@@ -974,13 +1238,19 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
         let height = (matches.len().max(1) as u16) + 2;
         let width = rects.composer.width.min(64);
         let y = rects.composer.y.saturating_sub(height);
-        let palette_area = Rect::new(rects.composer.x, y.max(area.y), width, height);
+        let slide = ((1.0 - progress) * 3.0).round() as u16;
+        let palette_area = Rect::new(
+            rects.composer.x,
+            y.saturating_sub(slide).max(area.y),
+            width,
+            height,
+        );
         frame.render_widget(Clear, palette_area);
         let block = Block::bordered()
-            .border_style(Style::default().fg(ACCENT))
+            .border_style(Style::default().fg(fade_color(ACCENT, progress)))
             .title(Span::styled(
                 " Commands ",
-                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                overlay_title_style(progress, ACCENT),
             ));
         let mut lines: Vec<Line<'static>> = Vec::new();
         if matches.is_empty() {
@@ -1002,7 +1272,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
             };
             let marker = if is_selected { "▸ " } else { "  " };
             lines.push(Line::from(Span::styled(
-                format!("{marker}{name:<10} {description}"),
+                format!("{marker}{name:<11} {description}"),
                 style,
             )));
         }
@@ -1013,13 +1283,13 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
         let models = state.filtered_models();
         let height = (models.len().max(1) as u16 + 5).min(area.height);
         let width = area.width.saturating_sub(4).min(58);
-        let picker_area = centered_rect(area, width, height);
+        let picker_area = animated_rect(area, width, height, progress);
         frame.render_widget(Clear, picker_area);
         let block = Block::bordered()
-            .border_style(Style::default().fg(ACCENT))
+            .border_style(Style::default().fg(fade_color(ACCENT, progress)))
             .title(Span::styled(
                 " Model switcher ",
-                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
+                overlay_title_style(progress, ACCENT),
             ));
         let mut lines: Vec<Line<'static>> = Vec::new();
         lines.push(Line::from(vec![
@@ -1064,14 +1334,11 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
     }
 
     if state.help_open {
-        let help_area = centered_rect(area, 62, 18);
+        let help_area = animated_rect(area, 62, 20, progress);
         frame.render_widget(Clear, help_area);
         let block = Block::bordered()
-            .border_style(Style::default().fg(ACCENT))
-            .title(Span::styled(
-                " Help ",
-                Style::default().fg(ACCENT).add_modifier(Modifier::BOLD),
-            ));
+            .border_style(Style::default().fg(fade_color(ACCENT, progress)))
+            .title(Span::styled(" Help ", overlay_title_style(progress, ACCENT)));
         let entries = [
             ("Enter", "send prompt (or pick command)"),
             ("Shift+Enter", "insert newline"),
@@ -1085,7 +1352,8 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
             ("y / a / n", "approve once / always / deny tool"),
             ("j k / PgUp PgDn", "scroll transcript"),
             ("g / G", "top / follow tail"),
-            ("r / t", "toggle reasoning / tool output"),
+            ("r / t / s", "toggle reasoning / tool / subagent"),
+            ("1 2 3 4", "side panel tab (focus transcript)"),
             ("Ctrl+B", "toggle side panel"),
             ("Esc", "clear, interrupt, then quit"),
             ("Ctrl+C", "cancel turn, press twice to quit"),
@@ -1128,11 +1396,11 @@ pub fn buffer_text(buf: &Buffer) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::{AppEvent, Event, TuiState};
+    use crate::state::{AppEvent, DiffLine, Event, FileEntry, TodoItem, TuiState};
     use ratatui::backend::TestBackend;
     use ratatui::Terminal;
 
-    fn render(state: &TuiState, width: u16, height: u16) -> String {
+    fn render(state: &mut TuiState, width: u16, height: u16) -> String {
         let backend = TestBackend::new(width, height);
         let mut terminal = Terminal::new(backend).unwrap();
         terminal.draw(|frame| draw(frame, state)).unwrap();
@@ -1149,7 +1417,7 @@ mod tests {
     #[test]
     fn layout_shows_required_panes_at_full_size() {
         let area = Rect::new(0, 0, 120, 40);
-        let rects = layout(area, 3, false);
+        let rects = layout(area, 3, false, 38);
         assert!(rects.transcript.height > 20);
         assert_eq!(rects.tab_bar.height, 1);
         assert_eq!(rects.status_bar.height, 1);
@@ -1160,11 +1428,13 @@ mod tests {
     #[test]
     fn layout_hides_sidebar_below_threshold() {
         let area = Rect::new(0, 0, 90, 30);
-        let rects = layout(area, 3, true);
+        let rects = layout(area, 3, true, 38);
         assert!(rects.sidebar.is_none());
-        let wide = layout(Rect::new(0, 0, 110, 30), 3, true);
+        let wide = layout(Rect::new(0, 0, 110, 30), 3, true, 38);
         assert!(wide.sidebar.is_some());
-        assert_eq!(wide.sidebar.unwrap().width, SIDEBAR_WIDTH);
+        assert_eq!(wide.sidebar.unwrap().width, 38);
+        let resized = layout(Rect::new(0, 0, 120, 30), 3, true, 44);
+        assert_eq!(resized.sidebar.unwrap().width, 44);
     }
 
     #[test]
@@ -1181,7 +1451,7 @@ mod tests {
     fn renders_splash_header_composer_and_status() {
         let mut state = TuiState::new();
         state.apply(Event::Tick(500));
-        let text = render(&state, 100, 30);
+        let text = render(&mut state, 100, 30);
         assert!(text.contains("T I P P L E T R E E"));
         assert!(text.contains("TippleTree"));
         assert!(text.contains("Prompt"));
@@ -1199,7 +1469,7 @@ mod tests {
             "streaming reply body".to_string(),
         )));
         state.apply(Event::Tick(240));
-        let text = render(&state, 100, 30);
+        let text = render(&mut state, 100, 30);
         assert!(text.contains("streaming reply body"));
         assert!(text.contains("streaming"));
         assert!(text.contains("⠸"));
@@ -1214,7 +1484,7 @@ mod tests {
             name: "read_file".to_string(),
             summary: "src/lib.rs".to_string(),
         }));
-        let text = render(&state, 100, 30);
+        let text = render(&mut state, 100, 30);
         assert!(text.contains("read_file"));
         assert!(text.contains("running"));
         assert!(text.contains("src/lib.rs"));
@@ -1222,17 +1492,48 @@ mod tests {
             "fn main() {}".to_string(),
         )));
         state.apply(Event::App(AppEvent::ToolCallCompleted { ok: true }));
-        state.tools_expanded = true;
-        let text = render(&state, 100, 30);
+        let text = render(&mut state, 100, 30);
         assert!(text.contains("done"));
+        assert!(!text.contains("fn main() {}"));
+        if let Some(message) = state.messages.last_mut() {
+            if let Some(Part::Tool(call)) = message.parts.first_mut() {
+                call.expanded = true;
+            }
+        }
+        let text = render(&mut state, 100, 30);
         assert!(text.contains("fn main() {}"));
         state.apply(Event::App(AppEvent::ToolCallStarted {
             name: "cargo test".to_string(),
             summary: "".to_string(),
         }));
         state.apply(Event::App(AppEvent::ToolCallCompleted { ok: false }));
-        let text = render(&state, 100, 30);
+        let text = render(&mut state, 100, 30);
         assert!(text.contains("failed"));
+    }
+
+    #[test]
+    fn tool_card_hits_are_recorded_for_click_toggling() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(AppEvent::ToolCallStarted {
+            name: "read_file".to_string(),
+            summary: "x".to_string(),
+        }));
+        let _ = render(&mut state, 100, 30);
+        assert_eq!(state.hits.len(), 1);
+        let hit = state.hits[0];
+        assert_eq!(hit.kind, HitKind::Tool);
+        state.apply(Event::Mouse(crossterm::event::MouseEvent {
+            kind: crossterm::event::MouseEventKind::Down(crossterm::event::MouseButton::Left),
+            column: hit.x + 3,
+            row: hit.y,
+            modifiers: crossterm::event::KeyModifiers::NONE,
+        }));
+        match &state.messages[0].parts[0] {
+            Part::Tool(call) => assert!(call.expanded),
+            _ => panic!("expected tool"),
+        }
     }
 
     #[test]
@@ -1243,12 +1544,12 @@ mod tests {
         state.apply(Event::App(AppEvent::ReasoningDelta(
             "secret chain of thought".to_string(),
         )));
-        let text = render(&state, 100, 30);
+        let text = render(&mut state, 100, 30);
         assert!(text.contains("thinking"));
         assert!(text.contains("r to expand"));
         assert!(!text.contains("secret chain of thought"));
         state.reasoning_expanded = true;
-        let text = render(&state, 100, 30);
+        let text = render(&mut state, 100, 30);
         assert!(text.contains("secret chain of thought"));
     }
 
@@ -1260,7 +1561,7 @@ mod tests {
             Role::Assistant,
             "# Title\n- item one\nUse `inline` here\n```rust\nlet x = 1;\n```",
         ));
-        let text = render(&state, 100, 30);
+        let text = render(&mut state, 100, 30);
         assert!(text.contains("Title"));
         assert!(text.contains("• item one"));
         assert!(text.contains("inline"));
@@ -1278,7 +1579,7 @@ mod tests {
                 format!("line-{index:03} filler"),
             ));
         }
-        let text = render(&state, 80, 16);
+        let text = render(&mut state, 80, 16);
         assert!(text.contains("line-079"));
         assert!(!text.contains("line-000"));
     }
@@ -1294,18 +1595,77 @@ mod tests {
             ));
         }
         state.scroll_up(60);
-        let text = render(&state, 80, 16);
+        let text = render(&mut state, 80, 16);
         assert!(!text.contains("line-079"));
         assert!(text.contains("to follow"));
     }
 
     #[test]
-    fn sidebar_renders_when_toggled_on_wide_terminal() {
+    fn compacted_divider_and_subagent_render() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.apply(Event::App(AppEvent::Compacted { saved_tokens: 900 }));
+        let text = render(&mut state, 100, 30);
+        assert!(text.contains("context compacted · saved 900 tokens"));
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(AppEvent::SubagentEvent {
+            subagent_id: "sub-1".to_string(),
+            text: "child transcript".to_string(),
+        }));
+        let text = render(&mut state, 100, 30);
+        assert!(text.contains("subagent sub-1"));
+        assert!(!text.contains("child transcript"));
+        state.subagents_expanded = true;
+        let text = render(&mut state, 100, 30);
+        assert!(text.contains("child transcript"));
+    }
+
+    #[test]
+    fn sidebar_tabs_render_files_diff_todo_and_usage() {
         let mut state = TuiState::new();
         state.had_user_message = true;
         state.sidebar_open = true;
-        let text = render(&state, 120, 30);
-        assert!(text.contains("Side panel placeholder"));
+        let text = render(&mut state, 120, 30);
+        assert!(text.contains("Files"));
+        assert!(text.contains("Diff"));
+        assert!(text.contains("Todo"));
+        assert!(text.contains("Usage"));
+        assert!(text.contains("no workspace files loaded"));
+
+        state.apply(Event::App(AppEvent::FilesUpdated(vec![FileEntry {
+            path: "src/lib.rs".to_string(),
+            status: Some('M'),
+        }])));
+        let text = render(&mut state, 120, 30);
+        assert!(text.contains("M src/lib.rs"));
+
+        state.tab = SideTab::Diff;
+        state.apply(Event::App(AppEvent::DiffUpdated(vec![DiffLine {
+            kind: '+',
+            text: "added".to_string(),
+        }])));
+        let text = render(&mut state, 120, 30);
+        assert!(text.contains("+added"));
+
+        state.tab = SideTab::Todo;
+        state.apply(Event::App(AppEvent::TodoUpdated(vec![TodoItem {
+            text: "ship it".to_string(),
+            done: false,
+        }])));
+        let text = render(&mut state, 120, 30);
+        assert!(text.contains("[ ] ship it"));
+
+        state.tab = SideTab::Usage;
+        state.apply(Event::App(AppEvent::Usage {
+            input_tokens: 100,
+            output_tokens: 20,
+            cost_micros: 5000,
+        }));
+        let text = render(&mut state, 120, 30);
+        assert!(text.contains("input tokens"));
+        assert!(text.contains("100"));
+        assert!(text.contains("total tokens"));
+        assert!(text.contains("120"));
     }
 
     #[test]
@@ -1313,7 +1673,7 @@ mod tests {
         let mut state = TuiState::new();
         state.had_user_message = true;
         state.input = "hello tipple".to_string();
-        let text = render(&state, 100, 30);
+        let text = render(&mut state, 100, 30);
         assert!(text.contains("hello tipple"));
     }
 
@@ -1322,7 +1682,7 @@ mod tests {
         let mut state = TuiState::new();
         state.had_user_message = true;
         state.apply(pressed(crossterm::event::KeyCode::Char('/')));
-        let text = render(&state, 100, 30);
+        let text = render(&mut state, 100, 30);
         assert!(text.contains("/model"));
         assert!(text.contains("/clear"));
         assert!(text.contains("/help"));
@@ -1330,7 +1690,7 @@ mod tests {
         for ch in "mo".chars() {
             state.apply(pressed(crossterm::event::KeyCode::Char(ch)));
         }
-        let text = render(&state, 100, 30);
+        let text = render(&mut state, 100, 30);
         assert!(text.contains("/model"));
         assert!(!text.contains("/clear"));
     }
@@ -1343,7 +1703,7 @@ mod tests {
             filter: String::new(),
             selected: 0,
         });
-        let text = render(&state, 100, 30);
+        let text = render(&mut state, 100, 30);
         assert!(text.contains("Model switcher"));
         assert!(text.contains("claude-sonnet"));
         assert!(text.contains("gpt-5-codex"));
@@ -1354,15 +1714,15 @@ mod tests {
         let mut state = TuiState::new();
         state.had_user_message = true;
         state.help_open = true;
-        let text = render(&state, 100, 30);
+        let text = render(&mut state, 100, 30);
         assert!(text.contains("Help"));
         assert!(text.contains("Shift+Enter"));
     }
 
     #[test]
     fn tiny_terminal_degrades_gracefully() {
-        let state = TuiState::new();
-        let text = render(&state, 10, 4);
+        let mut state = TuiState::new();
+        let text = render(&mut state, 10, 4);
         assert!(text.contains("TippleTree"));
     }
 

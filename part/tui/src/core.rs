@@ -169,13 +169,55 @@ pub fn agent_event_to_app_events(event: AgentEvent) -> Vec<AppEvent> {
             cost_usd,
             ..
         } => vec![AppEvent::Usage {
-            tokens: total_usage.input_tokens as u64 + total_usage.output_tokens as u64,
+            input_tokens: total_usage.input_tokens as u64,
+            output_tokens: total_usage.output_tokens as u64,
             cost_micros: cost_usd.map(|cost| (cost * 1_000_000.0) as u64).unwrap_or(0),
         }],
         AgentEvent::Done { .. } => Vec::new(),
-        AgentEvent::Compacted { .. } => Vec::new(),
-        AgentEvent::SubagentEvent { .. } => Vec::new(),
+        AgentEvent::Compacted { saved_tokens } => vec![AppEvent::Compacted { saved_tokens }],
+        AgentEvent::SubagentEvent {
+            subagent_id,
+            event,
+        } => {
+            let text = subagent_text(&event);
+            if text.is_empty() {
+                Vec::new()
+            } else {
+                vec![AppEvent::SubagentEvent { subagent_id, text }]
+            }
+        }
         AgentEvent::Error { message } => vec![AppEvent::TurnError(message)],
+    }
+}
+
+fn subagent_text(event: &AgentEvent) -> String {
+    match event {
+        AgentEvent::TextDelta { text } | AgentEvent::ReasoningDelta { text } => text.clone(),
+        AgentEvent::ToolStart { name, input, .. } => {
+            format!("\n→ {name} {}\n", compact_value(input, 80))
+        }
+        AgentEvent::ToolOutput {
+            name,
+            content,
+            is_error,
+            ..
+        } => {
+            let marker = if *is_error { "✗" } else { "✓" };
+            let line: String = content.lines().next().unwrap_or("").chars().take(100).collect();
+            format!("{marker} {name}: {line}\n")
+        }
+        AgentEvent::ToolEnd { .. } => String::new(),
+        AgentEvent::Done { .. } => "\n■ done\n".to_string(),
+        AgentEvent::Compacted { saved_tokens } => {
+            format!("\n(context compacted, saved {saved_tokens} tokens)\n")
+        }
+        AgentEvent::Error { message } => format!("\n! {message}\n"),
+        AgentEvent::SubagentEvent {
+            subagent_id,
+            event,
+        } => format!("[{subagent_id}] {}", subagent_text(event)),
+        AgentEvent::PermissionRequired { tool, .. } => format!("\npermission required: {tool}\n"),
+        AgentEvent::Usage { .. } | AgentEvent::TurnStarted { .. } => String::new(),
     }
 }
 
@@ -340,7 +382,14 @@ impl Worker {
             let _ = session.append_usage(&outcome.usage, outcome.cost_usd);
         }
         self.history = outcome.messages;
+        self.refresh_workspace();
         self.emit(AppEvent::MessageCompleted);
+    }
+
+    fn refresh_workspace(&self) {
+        let (files, diff) = crate::workspace::scan(&self.cwd);
+        self.emit(AppEvent::FilesUpdated(files));
+        self.emit(AppEvent::DiffUpdated(diff));
     }
 
     fn switch_model(&mut self, provider: String, model: String) {
@@ -468,6 +517,7 @@ async fn run_worker(
         ));
     }
     worker.ensure_session();
+    worker.refresh_workspace();
     let mut active: Option<ActiveTurn> = None;
     let mut cancel: Option<Cancellation> = None;
 
@@ -684,7 +734,7 @@ mod tests {
         let text = state.messages[0].text();
         assert!(text.contains("hello from core"));
         assert_eq!(state.status, Status::Idle);
-        assert_eq!(state.tokens, 18);
+        assert_eq!(state.tokens(), 18);
     }
 
     #[test]

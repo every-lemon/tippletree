@@ -1,0 +1,123 @@
+use std::fs;
+use std::path::PathBuf;
+
+use crate::state::{DEFAULT_SIDEBAR_WIDTH, SIDEBAR_MAX_PANE, SIDEBAR_MIN_PANE};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TuiPrefs {
+    pub sidebar_width: u16,
+    pub mouse_enabled: bool,
+    pub reduced_motion: bool,
+}
+
+impl Default for TuiPrefs {
+    fn default() -> Self {
+        Self {
+            sidebar_width: DEFAULT_SIDEBAR_WIDTH,
+            mouse_enabled: true,
+            reduced_motion: false,
+        }
+    }
+}
+
+pub fn prefs_path() -> PathBuf {
+    tipple_config::paths().config_dir.join("tui.toml")
+}
+
+pub fn parse_prefs(contents: &str) -> TuiPrefs {
+    let mut prefs = TuiPrefs::default();
+    for line in contents.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        let value = value.trim().trim_matches('"');
+        match key {
+            "sidebar_width" => {
+                if let Ok(width) = value.parse::<u16>() {
+                    prefs.sidebar_width = width.clamp(SIDEBAR_MIN_PANE, SIDEBAR_MAX_PANE);
+                }
+            }
+            "mouse" => prefs.mouse_enabled = parse_bool(value, true),
+            "animations" => prefs.reduced_motion = !parse_bool(value, true),
+            _ => {}
+        }
+    }
+    prefs
+}
+
+fn parse_bool(value: &str, default: bool) -> bool {
+    match value.to_ascii_lowercase().as_str() {
+        "true" | "on" | "1" | "yes" => true,
+        "false" | "off" | "0" | "no" => false,
+        _ => default,
+    }
+}
+
+pub fn render_prefs(prefs: &TuiPrefs) -> String {
+    format!(
+        "sidebar_width = {}\nmouse = {}\nanimations = {}\n",
+        prefs.sidebar_width, prefs.mouse_enabled, !prefs.reduced_motion
+    )
+}
+
+pub fn load_prefs() -> TuiPrefs {
+    let mut prefs = match fs::read_to_string(prefs_path()) {
+        Ok(contents) => parse_prefs(&contents),
+        Err(_) => TuiPrefs::default(),
+    };
+    if let Ok(value) = std::env::var("TIPPLETREE_MOUSE") {
+        prefs.mouse_enabled = parse_bool(value.trim(), prefs.mouse_enabled);
+    }
+    if let Ok(value) = std::env::var("TIPPLETREE_ANIMATIONS") {
+        prefs.reduced_motion = !parse_bool(value.trim(), !prefs.reduced_motion);
+    }
+    prefs
+}
+
+pub fn save_prefs(prefs: &TuiPrefs) -> std::io::Result<()> {
+    let path = prefs_path();
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(path, render_prefs(prefs))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_are_sensible() {
+        let prefs = TuiPrefs::default();
+        assert_eq!(prefs.sidebar_width, DEFAULT_SIDEBAR_WIDTH);
+        assert!(prefs.mouse_enabled);
+        assert!(!prefs.reduced_motion);
+    }
+
+    #[test]
+    fn render_and_parse_round_trip() {
+        let prefs = TuiPrefs {
+            sidebar_width: 44,
+            mouse_enabled: false,
+            reduced_motion: true,
+        };
+        let rendered = render_prefs(&prefs);
+        let parsed = parse_prefs(&rendered);
+        assert_eq!(parsed, prefs);
+    }
+
+    #[test]
+    fn parse_clamps_width_and_ignores_garbage() {
+        let parsed = parse_prefs("sidebar_width = 500\nmouse = maybe\n# comment\nanimations = off\n");
+        assert_eq!(parsed.sidebar_width, SIDEBAR_MAX_PANE);
+        assert!(parsed.mouse_enabled);
+        assert!(parsed.reduced_motion);
+        let tiny = parse_prefs("sidebar_width = 1");
+        assert_eq!(tiny.sidebar_width, SIDEBAR_MIN_PANE);
+    }
+}

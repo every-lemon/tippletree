@@ -45,7 +45,8 @@ impl MockFeed {
         steps.extend(chunk_steps(GREETING, 3, false));
         steps.push(Step::Emit(AppEvent::MessageCompleted));
         steps.push(Step::Emit(AppEvent::Usage {
-            tokens: 48,
+            input_tokens: 32,
+            output_tokens: 16,
             cost_micros: 1200,
         }));
         steps
@@ -53,6 +54,10 @@ impl MockFeed {
 
     fn reply_steps(turn: usize, prompt: &str) -> Vec<Step> {
         let mut steps = vec![Step::Emit(AppEvent::MessageStarted(Role::Assistant))];
+        steps.push(Step::Emit(AppEvent::SubagentEvent {
+            subagent_id: "plan".to_string(),
+            text: "inspecting the workspace...".to_string(),
+        }));
         steps.extend(chunk_steps(REASONING, 4, true));
         steps.push(Step::Emit(AppEvent::ToolCallStarted {
             name: "read_file".to_string(),
@@ -83,9 +88,11 @@ impl MockFeed {
             summarize(prompt)
         ))));
         steps.extend(chunk_steps(MOCK_REPLY, 3, false));
+        steps.push(Step::Emit(AppEvent::Compacted { saved_tokens: 640 }));
         steps.push(Step::Emit(AppEvent::MessageCompleted));
         steps.push(Step::Emit(AppEvent::Usage {
-            tokens: 128 + turn as u64 * 32,
+            input_tokens: 96 + turn as u64 * 24,
+            output_tokens: 32 + turn as u64 * 8,
             cost_micros: 3200 + turn as u64 * 800,
         }));
         steps
@@ -206,7 +213,7 @@ mod tests {
         assert!(state.messages[0].text().contains("Welcome to TippleTree"));
         assert!(!state.messages[0].streaming);
         assert_eq!(state.status, Status::Idle);
-        assert!(state.tokens > 0);
+        assert!(state.tokens() > 0);
     }
 
     #[test]
@@ -238,7 +245,8 @@ mod tests {
             feed.on_effect(effect);
         }
         pump(&mut state, &mut feed, 6000, 45);
-        assert_eq!(state.messages.len(), 3);
+        assert_eq!(state.messages.len(), 4);
+        assert_eq!(state.messages[3].role, Role::Divider);
         assert_eq!(state.messages[1].role, Role::User);
         assert_eq!(state.messages[1].text(), "hello");
         let reply = &state.messages[2];
