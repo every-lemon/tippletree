@@ -10,5 +10,8 @@ name = "tipple"
 path = "src/main.rs"
 
 [dependencies]
+clap = { version = "4.5", features = ["derive"] }
+clap_complete = "4.5"
 tipple-core.workspace = true
 tipple-tui.workspace = true
+tipple-updater.workspace = true
