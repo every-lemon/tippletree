@@ -1,0 +1,266 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+use tipple_config::{resolve_api_key_in, Config};
+
+use crate::anthropic::AnthropicProvider;
+use crate::catalog::curated_models_for;
+use crate::openai::OpenAiProvider;
+use crate::provider::Provider;
+use crate::types::{ModelInfo, ProviderError};
+
+pub const KNOWN_PROVIDERS: &[&str] = &[
+    "anthropic",
+    "openai",
+    "openrouter",
+    "groq",
+    "deepseek",
+    "xai",
+    "mistral",
+    "together",
+    "gemini",
+    "azure",
+    "ollama",
+];
+
+pub fn known_providers() -> &'static [&'static str] {
+    KNOWN_PROVIDERS
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProviderCatalog {
+    pub provider: String,
+    pub live: bool,
+    pub models: Vec<ModelInfo>,
+    pub error: Option<String>,
+}
+
+pub struct ProviderRegistry {
+    config: Config,
+    adapters: BTreeMap<String, Arc<dyn Provider>>,
+}
+
+impl ProviderRegistry {
+    pub fn from_config(config: &Config) -> Self {
+        Self::from_config_with_env(config, &|key| std::env::var(key).ok())
+    }
+
+    pub fn from_config_with_env(
+        config: &Config,
+        lookup: &dyn Fn(&str) -> Option<String>,
+    ) -> Self {
+        let mut adapters: BTreeMap<String, Arc<dyn Provider>> = BTreeMap::new();
+        let mut names: BTreeSet<String> = known_providers()
+            .iter()
+            .map(|name| (*name).to_string())
+            .collect();
+        names.extend(config.providers.keys().map(|name| name.to_lowercase()));
+        for name in names {
+            let entry = config
+                .providers
+                .get(&name)
+                .or_else(|| config.providers.get(&name.to_lowercase()));
+            let api_key = resolve_api_key_in(config, &name, lookup);
+            let base_url = entry.and_then(|provider| provider.base_url.clone());
+            if name == "anthropic" {
+                if let Some(api_key) = api_key {
+                    adapters.insert(
+                        name,
+                        Arc::new(AnthropicProvider::with_base_url(api_key, base_url)),
+                    );
+                }
+                continue;
+            }
+            let requires_key = name != "ollama";
+            let has_custom_endpoint = base_url.is_some();
+            if requires_key && api_key.is_none() && !has_custom_endpoint {
+                continue;
+            }
+            if let Ok(provider) = OpenAiProvider::new(name.clone(), api_key, base_url) {
+                adapters.insert(name, Arc::new(provider));
+            }
+        }
+        Self { config: config.clone(), adapters }
+    }
+
+    pub fn config(&self) -> &Config {
+        &self.config
+    }
+
+    pub fn names(&self) -> Vec<String> {
+        self.adapters.keys().cloned().collect()
+    }
+
+    pub fn get(&self, name: &str) -> Option<Arc<dyn Provider>> {
+        self.adapters
+            .get(name)
+            .or_else(|| self.adapters.get(&name.to_lowercase()))
+            .cloned()
+    }
+
+    pub fn resolve(&self, name: &str) -> Result<Arc<dyn Provider>, ProviderError> {
+        self.get(name).ok_or_else(|| {
+            ProviderError::Config(format!(
+                "provider {name} is not configured; set an API key or base_url"
+            ))
+        })
+    }
+
+    pub fn has_known_provider(&self, name: &str) -> bool {
+        known_providers().contains(&name)
+    }
+
+    pub async fn catalog(&self) -> Vec<ProviderCatalog> {
+        let mut entries = Vec::new();
+        let mut seen: BTreeSet<String> = BTreeSet::new();
+        for (name, provider) in &self.adapters {
+            seen.insert(name.clone());
+            match provider.list_models().await {
+                Ok(models) if !models.is_empty() => entries.push(ProviderCatalog {
+                    provider: name.clone(),
+                    live: true,
+                    models,
+                    error: None,
+                }),
+                Ok(_) => entries.push(ProviderCatalog {
+                    provider: name.clone(),
+                    live: false,
+                    models: curated_models_for(name),
+                    error: None,
+                }),
+                Err(err) => entries.push(ProviderCatalog {
+                    provider: name.clone(),
+                    live: false,
+                    models: curated_models_for(name),
+                    error: Some(err.to_string()),
+                }),
+            }
+        }
+        for name in known_providers() {
+            if seen.contains(*name) {
+                continue;
+            }
+            entries.push(ProviderCatalog {
+                provider: (*name).to_string(),
+                live: false,
+                models: curated_models_for(name),
+                error: None,
+            });
+        }
+        entries.sort_by(|left, right| left.provider.cmp(&right.provider));
+        entries
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tipple_config::{ProviderConfig, ToolsConfig, GeneralConfig};
+
+    fn config_with(providers: Vec<(&str, ProviderConfig)>) -> Config {
+        let mut config = Config {
+            general: GeneralConfig::default(),
+            providers: BTreeMap::new(),
+            tools: ToolsConfig::default(),
+        };
+        for (name, entry) in providers {
+            config.providers.insert(name.to_string(), entry);
+        }
+        config
+    }
+
+    fn no_env(_: &str) -> Option<String> {
+        None
+    }
+
+    #[test]
+    fn builds_adapters_for_configured_providers() {
+        let config = config_with(vec![
+            (
+                "anthropic",
+                ProviderConfig {
+                    api_key: Some("sk-ant".to_string()),
+                    base_url: None,
+                },
+            ),
+            (
+                "openrouter",
+                ProviderConfig {
+                    api_key: Some("sk-or".to_string()),
+                    base_url: None,
+                },
+            ),
+            (
+                "ollama",
+                ProviderConfig {
+                    api_key: None,
+                    base_url: None,
+                },
+            ),
+        ]);
+        let registry = ProviderRegistry::from_config_with_env(&config, &no_env);
+        let names = registry.names();
+        assert!(names.contains(&"anthropic".to_string()));
+        assert!(names.contains(&"openrouter".to_string()));
+        assert!(names.contains(&"ollama".to_string()));
+        assert!(!names.contains(&"openai".to_string()));
+        assert!(registry.resolve("anthropic").is_ok());
+        assert!(registry.resolve("openai").is_err());
+    }
+
+    #[test]
+    fn env_key_enables_provider_without_config_entry() {
+        let config = Config::default();
+        let env = |key: &str| {
+            if key == "OPENAI_API_KEY" {
+                Some("sk-env".to_string())
+            } else {
+                None
+            }
+        };
+        let registry = ProviderRegistry::from_config_with_env(&config, &env);
+        assert!(registry.get("openai").is_some());
+        assert!(registry.get("anthropic").is_none());
+    }
+
+    #[test]
+    fn unknown_configured_provider_uses_openai_compatible_adapter() {
+        let config = config_with(vec![(
+            "local-llm",
+            ProviderConfig {
+                api_key: Some("key".to_string()),
+                base_url: Some("http://127.0.0.1:8080/v1".to_string()),
+            },
+        )]);
+        let registry = ProviderRegistry::from_config_with_env(&config, &no_env);
+        assert!(registry.get("local-llm").is_some());
+    }
+
+    #[test]
+    fn custom_base_url_without_key_is_allowed() {
+        let config = config_with(vec![(
+            "custom",
+            ProviderConfig {
+                api_key: None,
+                base_url: Some("http://127.0.0.1:8080/v1".to_string()),
+            },
+        )]);
+        let registry = ProviderRegistry::from_config_with_env(&config, &no_env);
+        assert!(registry.get("custom").is_some());
+    }
+
+    #[test]
+    fn provider_names_match_lookup_case() {
+        let config = config_with(vec![(
+            "anthropic",
+            ProviderConfig {
+                api_key: Some("k".to_string()),
+                base_url: None,
+            },
+        )]);
+        let registry = ProviderRegistry::from_config_with_env(&config, &no_env);
+        assert!(registry.get("Anthropic").is_some());
+        assert!(registry.has_known_provider("openai"));
+        assert!(!registry.has_known_provider("nope"));
+    }
+}
