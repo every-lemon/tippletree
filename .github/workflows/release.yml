@@ -1,0 +1,45 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Build release binary
+        run: cargo build --release --locked -p tipple-cli
+
+      - name: Package archive and checksums
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp target/release/tipple dist/tipple
+          cp LICENSE README.md dist/
+          tar -czf tipple-linux-x86_64.tar.gz -C dist tipple LICENSE README.md
+          sha256sum tipple-linux-x86_64.tar.gz > tipple-linux-x86_64.tar.gz.sha256
+          sha256sum tipple-linux-x86_64.tar.gz > SHA256SUMS
+          cat tipple-linux-x86_64.tar.gz.sha256
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          gh release view "$TAG" >/dev/null 2>&1 || \
+            gh release create "$TAG" --title "Tippletree ${TAG}" --generate-notes
+          gh release upload "$TAG" \
+            tipple-linux-x86_64.tar.gz \
+            tipple-linux-x86_64.tar.gz.sha256 \
+            SHA256SUMS \
+            --clobber

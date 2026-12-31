@@ -15,7 +15,10 @@ pub use release::{
     evaluate_release, parse_checksum_file, select_binary_asset, select_checksum_asset,
     GitHubClient, Release, ReleaseAsset, ReleaseClient, UpdateCandidate, LATEST_RELEASE_URL, REPO,
 };
-pub use staging::{cleanup_staging, sha256_hex, stage, staging_paths, verify_sha256, StagingManifest};
+pub use staging::{
+    cleanup_staging, extract_binary, is_archive, sha256_hex, stage, staging_paths, verify_sha256,
+    StagingManifest,
+};
 pub use version::Version;
 
 pub const DEFAULT_CHANNEL: &str = "stable";
@@ -136,11 +139,12 @@ pub async fn prepare_update<C: ReleaseClient + ?Sized>(
         ))
     })?;
     let _ = writeln!(out, "downloading {}", candidate.asset.name);
-    let binary = client
+    let downloaded = client
         .download(&candidate.asset.browser_download_url)
         .await?;
     let _ = writeln!(out, "verifying sha256");
-    let sha256 = verify_sha256(&binary, &expected)?;
+    let sha256 = verify_sha256(&downloaded, &expected)?;
+    let binary = extract_binary(&candidate.asset.name, &downloaded)?;
     let manifest = StagingManifest {
         version: candidate.version.to_string(),
         tag: candidate.tag.clone(),
@@ -287,13 +291,31 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    fn archive_with(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        use flate2::write::GzEncoder;
+        use flate2::Compression;
+        let mut builder = tar::Builder::new(Vec::new());
+        for (name, content) in entries {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(content.len() as u64);
+            header.set_mode(0o755);
+            header.set_cksum();
+            builder.append_data(&mut header, *name, *content).unwrap();
+        }
+        let tar_bytes = builder.into_inner().unwrap();
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        std::io::Write::write_all(&mut encoder, &tar_bytes).unwrap();
+        encoder.finish().unwrap()
+    }
+
     #[test]
-    fn staged_update_verifies_checksum_and_layout() {
-        let hash = sha256_hex(b"new-binary");
+    fn staged_update_verifies_checksum_and_extracts_archive() {
+        let archive = archive_with(&[("tipple", b"new-binary"), ("LICENSE", b"mit")]);
+        let hash = sha256_hex(&archive);
         let client = FakeClient::new(
             release_fixture("v0.0.2"),
             format!("{hash}  tipple-linux-x86_64.tar.gz\n"),
-            b"new-binary".to_vec(),
+            archive.clone(),
         );
         let mut out: Vec<u8> = Vec::new();
         let dir = temp_dir("staged");
