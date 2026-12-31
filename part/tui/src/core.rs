@@ -34,6 +34,7 @@ pub enum CoreCommand {
     RenameSession { id: String, title: String },
     SetAgent(String),
     Compact,
+    RefreshWorkspace,
     NewSession,
     ResumeSession(String),
     RefreshSessions,
@@ -582,8 +583,19 @@ impl Worker {
         if let Some((tool, reason)) = hook_denied {
             self.emit(AppEvent::HookDenied { tool, reason });
         }
+        let mutated_workspace = matches!(
+            &event,
+            AgentEvent::ToolOutput {
+                name,
+                is_error: false,
+                ..
+            } if matches!(name.as_str(), "write" | "edit" | "apply_patch")
+        );
         for app_event in agent_event_to_app_events(event) {
             self.emit(app_event);
+        }
+        if mutated_workspace {
+            self.refresh_workspace();
         }
     }
 
@@ -635,6 +647,12 @@ impl Worker {
             &self.cwd,
             crate::workspace::MAX_WORKSPACE_FILES,
         )));
+        let context = crate::workspace::git_context(&self.cwd);
+        self.emit(AppEvent::GitContext {
+            cwd: self.cwd.display().to_string(),
+            branch: context.branch,
+            dirty: context.dirty,
+        });
     }
 
     fn switch_model(&mut self, provider: String, model: String) {
@@ -921,6 +939,7 @@ async fn run_worker(
                             worker.set_agent(name);
                         }
                         Some(CoreCommand::Compact) => {}
+                        Some(CoreCommand::RefreshWorkspace) => worker.refresh_workspace(),
                         Some(CoreCommand::Quit) | None => {
                             if let Some(token) = &cancel {
                                 token.cancel();
@@ -964,6 +983,7 @@ async fn run_worker(
                 }
                 Some(CoreCommand::SetAgent(name)) => worker.set_agent(name),
                 Some(CoreCommand::Compact) => worker.compact_history().await,
+                Some(CoreCommand::RefreshWorkspace) => worker.refresh_workspace(),
                 Some(CoreCommand::NewSession) => worker.new_session(),
                 Some(CoreCommand::ResumeSession(id)) => worker.resume_session(&id),
                 Some(CoreCommand::RefreshSessions) => worker.refresh_sessions(),

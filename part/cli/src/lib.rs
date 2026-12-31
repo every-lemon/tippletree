@@ -36,6 +36,12 @@ pub struct Cli {
         help = "Use the offline scripted provider (same as TIPPLETREE_DEMO=1)"
     )]
     pub demo: bool,
+    #[arg(
+        long,
+        global = true,
+        help = "Colour theme for the TUI: dark, light, high-contrast, forest, sunset"
+    )]
+    pub theme: Option<String>,
     #[command(subcommand)]
     pub command: Option<Command>,
 }
@@ -622,6 +628,11 @@ pub fn execute(cli: Cli) -> Output {
     if cli.demo {
         std::env::set_var("TIPPLETREE_DEMO", "1");
     }
+    if let Some(theme) = &cli.theme {
+        if let Err(output) = apply_theme_override(theme) {
+            return output;
+        }
+    }
     match cli.command {
         None => Output::ok(splash()),
         Some(Command::Run(args)) => with_runtime(run_command(args, agent, demo)),
@@ -653,6 +664,19 @@ pub fn execute(cli: Cli) -> Output {
     }
 }
 
+pub fn apply_theme_override(theme: &str) -> Result<String, Output> {
+    let name = theme.trim().to_ascii_lowercase();
+    let available = tipple_tui::theme::theme_names();
+    if !available.contains(&name.as_str()) {
+        return Err(Output::error(format!(
+            "tipple: unknown theme: {theme} (available: {})",
+            available.join(", ")
+        )));
+    }
+    std::env::set_var("TIPPLE_TREE_THEME", &name);
+    Ok(name)
+}
+
 pub fn run<I, T>(args: I) -> Output
 where
     I: IntoIterator<Item = T>,
@@ -662,6 +686,11 @@ where
         Ok(cli) => {
             if cli.demo {
                 std::env::set_var("TIPPLETREE_DEMO", "1");
+            }
+            if let Some(theme) = &cli.theme {
+                if let Err(output) = apply_theme_override(theme) {
+                    return output;
+                }
             }
             if !cli.version
                 && cli.command.is_none()
@@ -1071,5 +1100,17 @@ mod tests {
         assert!(run.demo);
         let plain = Cli::try_parse_from(["tipple", "run", "hello"]).expect("parse plain");
         assert!(!plain.demo);
+    }
+
+    #[test]
+    fn theme_flag_parses_and_rejects_unknown_names() {
+        let cli = Cli::try_parse_from(["tipple", "--theme", "forest"]).expect("parse theme");
+        assert_eq!(cli.theme.as_deref(), Some("forest"));
+        let none = Cli::try_parse_from(["tipple"]).expect("parse none");
+        assert!(none.theme.is_none());
+        let output = run(["tipple", "--theme", "neon-pink"]);
+        assert_eq!(output.code, 1);
+        assert!(output.stderr.contains("unknown theme: neon-pink"));
+        assert!(output.stderr.contains("dark"));
     }
 }

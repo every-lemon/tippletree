@@ -61,6 +61,47 @@ fn walk_workspace(dir: &Path, depth: u8, limit: usize, prefix: &str) -> Vec<Stri
     files
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GitContext {
+    pub branch: Option<String>,
+    pub dirty: usize,
+}
+
+pub fn git_context(cwd: &Path) -> GitContext {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(cwd)
+        .args(["rev-parse", "--abbrev-ref", "HEAD"])
+        .output();
+    let branch = match output {
+        Ok(output) if output.status.success() => {
+            let name = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if name.is_empty() {
+                None
+            } else {
+                Some(name)
+            }
+        }
+        _ => None,
+    };
+    if branch.is_none() {
+        return GitContext::default();
+    }
+    let status = Command::new("git")
+        .arg("-C")
+        .arg(cwd)
+        .args(["status", "--porcelain"])
+        .output();
+    let dirty = match status {
+        Ok(output) if output.status.success() => String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .count(),
+        _ => 0,
+    };
+    GitContext { branch, dirty }
+}
+
 pub fn scan(cwd: &Path) -> (Vec<FileEntry>, Vec<DiffLine>) {
     (scan_files(cwd), scan_diff(cwd))
 }
@@ -212,6 +253,17 @@ mod tests {
         assert_eq!(find("new.txt").status, Some('?'));
         assert_eq!(find("added.rs").status, Some('A'));
         assert_eq!(find("new.rs").status, Some('R'));
+    }
+
+    #[test]
+    fn git_context_is_graceful_outside_a_repo() {
+        let dir = std::env::temp_dir().join(format!("tipple-git-ctx-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let context = git_context(&dir);
+        assert!(context.branch.is_none());
+        assert_eq!(context.dirty, 0);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
