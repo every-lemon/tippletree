@@ -1264,6 +1264,14 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
         } else {
             Span::raw("")
         },
+        if let Some(notice) = &state.update_notice {
+            Span::styled(
+                format!("{notice}  "),
+                Style::default().fg(theme.warning),
+            )
+        } else {
+            Span::raw("")
+        },
     ]);
     let right_line = Line::from(Span::styled(
         right.clone(),
@@ -3021,5 +3029,16 @@ mod tests {
         state.session_import = Some("/tmp/dump.json".to_string());
         let importing = render(&mut state, 120, 34);
         assert!(importing.contains("Import path: /tmp/dump.json"));
+    }
+
+    #[test]
+    fn status_bar_shows_update_notice() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(crate::state::AppEvent::UpdateAvailable(
+            "update available: v0.0.2 — run tipple update".to_string(),
+        )));
+        let text = render(&mut state, 160, 30);
+        assert!(text.contains("update available: v0.0.2"));
+        assert!(text.contains("run tipple update"));
     }
 }

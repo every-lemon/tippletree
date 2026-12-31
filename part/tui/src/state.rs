@@ -444,6 +444,7 @@ pub enum AppEvent {
     CheckpointsReverted { count: usize, paths: Vec<String> },
     SkillsLoaded(Vec<(String, String)>),
     SessionSearchResults(Vec<SessionSearchEntry>),
+    UpdateAvailable(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -580,6 +581,7 @@ pub struct TuiState {
     pub session_search: String,
     pub session_search_results: Vec<SessionSearchEntry>,
     pub session_import: Option<String>,
+    pub update_notice: Option<String>,
 }
 
 impl Default for TuiState {
@@ -672,6 +674,7 @@ impl TuiState {
             session_search: String::new(),
             session_search_results: Vec::new(),
             session_import: None,
+            update_notice: None,
         }
     }
 
@@ -1651,6 +1654,9 @@ impl TuiState {
             }
             AppEvent::SessionSearchResults(results) => {
                 self.session_search_results = results;
+            }
+            AppEvent::UpdateAvailable(notice) => {
+                self.update_notice = Some(notice);
             }
             AppEvent::CheckpointsReverted { count, paths } => {
                 self.checkpoints = self.checkpoints.saturating_sub(count);

@@ -44,6 +44,11 @@ First release of TippleTree, a terminal coding agent.
   reply (`Ctrl+Shift+Y`), and markdown export.
 - Terminal integration: window title follows the session, and a long turn
   finishing while unfocused rings the bell and sends an OSC 777 notification.
+- Update notice: a daily GitHub release check cached in the state dir and
+  a status bar hint when a newer version is available (disable with
+  `[general] check_for_updates = false`).
+- pty-driven TUI tests covering the demo flow, the help overlay, and
+  terminal restore.
 - Status bar with provider/model, agent and permission chips, session
   title, short workspace path, git branch and dirty count, and undo hint.
 - Five themes, onboarding wizard, and per-message render caching that keeps

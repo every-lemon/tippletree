@@ -15,6 +15,7 @@ every section has defaults, so an empty file behaves like no file at all.
 | `$XDG_STATE_HOME/tippletree/sessions/<id>.jsonl` (default `~/.local/state/tippletree/`) | session transcripts |
 | `$XDG_STATE_HOME/tippletree/checkpoints/<session>.json` | file checkpoints for `/undo` |
 | `$XDG_STATE_HOME/tippletree/updates/` | staged self-update downloads |
+| `$XDG_STATE_HOME/tippletree/update-check.json` | last TUI update-check result (`checked_at`, `latest`) |
 | `.tippletree/agents/`, `.tippletree/commands/`, `.tippletree/skills/` in the workspace | project-scoped definitions (project wins over global on name clashes) |
 | `AGENTS.md` in the workspace or any ancestor, plus `~/.config/tippletree/AGENTS.md` | context appended to the system prompt |
 
@@ -35,6 +36,7 @@ update staging. No XDG or home-directory paths are used.
 | `default_provider` | string | unset | provider used when `--provider` is not passed |
 | `default_model` | string | unset | model used when `--model` is not passed |
 | `fallback_models` | array of strings | `[]` | models tried in order when the primary model errors |
+| `check_for_updates` | bool | `true` | check GitHub releases for a newer version on TUI start (cached daily, shown in the status bar) |
 
 ```toml
 [general]
@@ -42,7 +44,14 @@ theme = "dark"
 default_provider = "anthropic"
 default_model = "claude-sonnet-4-5"
 fallback_models = ["claude-haiku-4-5"]
+check_for_updates = true
 ```
+
+The TUI asks the GitHub releases API for the latest tag at most once a day,
+caches the answer in the state directory (never blocking startup), and shows
+`update available: vX.Y.Z — run tipple update` in the status bar when a newer
+release exists. Offline checks fail silently and are retried the next day.
+Set `check_for_updates = false` to turn the check off.
 
 ### `[providers.<name>]`
 

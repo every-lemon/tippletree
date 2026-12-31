@@ -239,6 +239,48 @@ fn event_loop(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> io::Resu
     if let Some(theme) = initial_theme() {
         state.set_theme(&theme);
     }
+    let mut update_rx: Option<std::sync::mpsc::Receiver<AppEvent>> = None;
+    let update_config = tipple_config::load().unwrap_or_default();
+    if update_config.general.check_for_updates {
+        let state_dir = tipple_config::paths().state_dir;
+        let current = tipple_core::VERSION;
+        let now = crate::update::now_millis();
+        match crate::update::load_cache(&state_dir) {
+            Some(cache) if crate::update::is_fresh(&cache, now) => {
+                if let Some(notice) = crate::update::notice_for(&cache, current) {
+                    state.apply(Event::App(AppEvent::UpdateAvailable(notice)));
+                }
+            }
+            cached => {
+                if let Some(notice) = cached
+                    .as_ref()
+                    .and_then(|cache| crate::update::notice_for(cache, current))
+                {
+                    state.apply(Event::App(AppEvent::UpdateAvailable(notice)));
+                }
+                let (tx, rx) = std::sync::mpsc::channel();
+                update_rx = Some(rx);
+                std::thread::spawn(move || {
+                    match crate::update::check_for_update(current) {
+                        Ok(cache) => {
+                            let notice = crate::update::notice_for(&cache, current);
+                            let _ = crate::update::save_cache(&state_dir, &cache);
+                            if let Some(notice) = notice {
+                                let _ = tx.send(AppEvent::UpdateAvailable(notice));
+                            }
+                        }
+                        Err(_) => {
+                            let cache = crate::update::UpdateCache {
+                                checked_at: crate::update::now_millis(),
+                                latest: None,
+                            };
+                            let _ = crate::update::save_cache(&state_dir, &cache);
+                        }
+                    }
+                });
+            }
+        }
+    }
     let mut mouse_captured = true;
     let mut backend = Backend::launch();
     backend.drain(&mut state);
@@ -292,6 +334,11 @@ fn event_loop(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> io::Resu
             }
         }
         backend.drain(&mut state);
+        if let Some(rx) = &update_rx {
+            while let Ok(event) = rx.try_recv() {
+                state.apply(Event::App(event));
+            }
+        }
         let now = Instant::now();
         let dt = now.duration_since(last).as_millis() as u64;
         last = now;
