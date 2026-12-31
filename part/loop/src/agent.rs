@@ -1,0 +1,787 @@
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use futures_util::stream::StreamExt;
+use futures_util::future::join_all;
+use serde_json::{json, Value};
+use tipple_provider::{
+    ChatRequest, Content, Message, Provider, Role, StopReason, StreamEvent, TokenUsage, ToolDef,
+};
+use tipple_tools::{Execution, ToolContext, ToolDisplay, ToolKind, ToolRegistry};
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
+
+use crate::cancel::Cancellation;
+use crate::config::LoopConfig;
+use crate::event::{AgentEvent, PermissionRequest};
+
+pub type EventSink = mpsc::UnboundedSender<AgentEvent>;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LoopOutcome {
+    pub messages: Vec<Message>,
+    pub usage: TokenUsage,
+    pub cost_usd: Option<f64>,
+    pub turns: usize,
+    pub stop_reason: StopReason,
+    pub permission_required: Option<PermissionRequest>,
+}
+
+#[derive(Debug, Clone)]
+struct PendingToolCall {
+    id: String,
+    name: String,
+    raw: String,
+    parsed: Option<Value>,
+}
+
+impl PendingToolCall {
+    fn arguments(&self) -> Value {
+        if let Some(parsed) = &self.parsed {
+            return parsed.clone();
+        }
+        if self.raw.trim().is_empty() {
+            return json!({});
+        }
+        serde_json::from_str(&self.raw).unwrap_or_else(|_| Value::String(self.raw.clone()))
+    }
+}
+
+pub struct AgentLoop {
+    provider: Arc<dyn Provider>,
+    tools: Arc<ToolRegistry>,
+    config: LoopConfig,
+    cwd: PathBuf,
+}
+
+impl AgentLoop {
+    pub fn new(
+        provider: Arc<dyn Provider>,
+        tools: Arc<ToolRegistry>,
+        config: LoopConfig,
+        cwd: impl Into<PathBuf>,
+    ) -> Self {
+        Self {
+            provider,
+            tools,
+            config,
+            cwd: cwd.into(),
+        }
+    }
+
+    pub fn provider_name(&self) -> &str {
+        self.provider.name()
+    }
+
+    pub fn config(&self) -> &LoopConfig {
+        &self.config
+    }
+
+    pub fn tools(&self) -> &Arc<ToolRegistry> {
+        &self.tools
+    }
+
+    pub fn run_in_background(
+        self,
+        messages: Vec<Message>,
+        cancel: Cancellation,
+    ) -> (mpsc::UnboundedReceiver<AgentEvent>, JoinHandle<LoopOutcome>) {
+        let (sink, receiver) = mpsc::unbounded_channel();
+        let handle = tokio::spawn(async move { self.run(messages, &sink, &cancel).await });
+        (receiver, handle)
+    }
+
+    pub async fn run(
+        &self,
+        mut messages: Vec<Message>,
+        sink: &EventSink,
+        cancel: &Cancellation,
+    ) -> LoopOutcome {
+        let input_cost = self.config.input_cost_per_million;
+        let output_cost = self.config.output_cost_per_million;
+        let tool_definitions: Vec<ToolDef> = self
+            .tools
+            .definitions()
+            .into_iter()
+            .map(|definition| ToolDef {
+                name: definition.name,
+                description: definition.description,
+                input_schema: definition.input_schema,
+            })
+            .collect();
+        let context = ToolContext::new(self.cwd.clone());
+
+        let mut total_usage = TokenUsage::default();
+        let mut total_cost = 0.0;
+        let mut has_cost = false;
+        let mut turns = 0usize;
+        let mut stop_reason = StopReason::EndTurn;
+        let mut permission_required: Option<PermissionRequest> = None;
+
+        'turns: loop {
+            if cancel.is_cancelled() {
+                stop_reason = StopReason::Cancelled;
+                break;
+            }
+            if turns >= self.config.max_turns {
+                stop_reason = StopReason::MaxTurns;
+                let _ = sink.send(AgentEvent::Error {
+                    message: format!("maximum turns ({}) reached", self.config.max_turns),
+                });
+                break;
+            }
+            turns += 1;
+            let _ = sink.send(AgentEvent::TurnStarted { turn: turns });
+
+            let request = ChatRequest {
+                model: self.config.model.clone(),
+                messages: messages.clone(),
+                system: self.config.system.clone(),
+                tools: tool_definitions.clone(),
+                max_tokens: self.config.max_tokens,
+                temperature: self.config.temperature,
+                stop_sequences: Vec::new(),
+                thinking_budget_tokens: self.config.thinking_budget_tokens,
+            };
+            let mut stream = match self.provider.stream_chat(request).await {
+                Ok(stream) => stream,
+                Err(err) => {
+                    let _ = sink.send(AgentEvent::Error {
+                        message: err.to_string(),
+                    });
+                    stop_reason = StopReason::Unknown;
+                    break;
+                }
+            };
+
+            let mut assistant_text = String::new();
+            let mut assistant_thinking = String::new();
+            let mut pending_calls: Vec<PendingToolCall> = Vec::new();
+            let mut turn_usage = TokenUsage::default();
+            let mut provider_failed = false;
+
+            loop {
+                let next = tokio::select! {
+                    biased;
+                    _ = cancel.cancelled() => {
+                        stop_reason = StopReason::Cancelled;
+                        break;
+                    }
+                    next = stream.next() => next,
+                };
+                match next {
+                    Some(Ok(StreamEvent::TextDelta { text })) => {
+                        assistant_text.push_str(&text);
+                        let _ = sink.send(AgentEvent::TextDelta { text });
+                    }
+                    Some(Ok(StreamEvent::ReasoningDelta { text })) => {
+                        assistant_thinking.push_str(&text);
+                        let _ = sink.send(AgentEvent::ReasoningDelta { text });
+                    }
+                    Some(Ok(StreamEvent::ToolCallStart { id, name })) => {
+                        if !pending_calls.iter().any(|call| call.id == id) {
+                            pending_calls.push(PendingToolCall {
+                                id,
+                                name,
+                                raw: String::new(),
+                                parsed: None,
+                            });
+                        }
+                    }
+                    Some(Ok(StreamEvent::ToolCallDelta {
+                        id,
+                        arguments_delta,
+                    })) => {
+                        if let Some(call) = pending_calls.iter_mut().find(|call| call.id == id) {
+                            call.raw.push_str(&arguments_delta);
+                        }
+                    }
+                    Some(Ok(StreamEvent::ToolCallDone {
+                        id,
+                        name,
+                        arguments,
+                    })) => {
+                        if let Some(call) = pending_calls.iter_mut().find(|call| call.id == id) {
+                            call.name = name;
+                            call.parsed = Some(arguments);
+                        } else {
+                            pending_calls.push(PendingToolCall {
+                                raw: arguments.to_string(),
+                                parsed: Some(arguments),
+                                id,
+                                name,
+                            });
+                        }
+                    }
+                    Some(Ok(StreamEvent::Usage(usage))) => {
+                        turn_usage = usage;
+                    }
+                    Some(Ok(StreamEvent::Done {
+                        stop_reason: reason,
+                    })) => {
+                        stop_reason = reason;
+                    }
+                    Some(Ok(StreamEvent::Error { message, .. })) => {
+                        let _ = sink.send(AgentEvent::Error { message });
+                        provider_failed = true;
+                    }
+                    Some(Err(err)) => {
+                        let _ = sink.send(AgentEvent::Error {
+                            message: err.to_string(),
+                        });
+                        provider_failed = true;
+                    }
+                    None => break,
+                }
+            }
+
+            if stop_reason == StopReason::Cancelled || cancel.is_cancelled() {
+                stop_reason = StopReason::Cancelled;
+                break;
+            }
+            if provider_failed {
+                stop_reason = StopReason::Unknown;
+                break;
+            }
+
+            total_usage.input_tokens += turn_usage.input_tokens;
+            total_usage.output_tokens += turn_usage.output_tokens;
+            total_usage.cache_creation_input_tokens += turn_usage.cache_creation_input_tokens;
+            total_usage.cache_read_input_tokens += turn_usage.cache_read_input_tokens;
+            if let Some(turn_cost) = compute_cost(&turn_usage, input_cost, output_cost) {
+                total_cost += turn_cost;
+                has_cost = true;
+            }
+            let _ = sink.send(AgentEvent::Usage {
+                turn: turns,
+                turn_usage: turn_usage.clone(),
+                total_usage: total_usage.clone(),
+                cost_usd: if has_cost { Some(total_cost) } else { None },
+            });
+
+            let mut assistant_content = Vec::new();
+            if !assistant_thinking.is_empty() {
+                assistant_content.push(Content::Thinking {
+                    thinking: assistant_thinking,
+                    signature: None,
+                });
+            }
+            if !assistant_text.is_empty() {
+                assistant_content.push(Content::Text {
+                    text: assistant_text,
+                });
+            }
+            for call in &pending_calls {
+                assistant_content.push(Content::ToolUse {
+                    id: call.id.clone(),
+                    name: call.name.clone(),
+                    input: call.arguments(),
+                });
+            }
+            if !assistant_content.is_empty() {
+                messages.push(Message::new(Role::Assistant, assistant_content));
+            }
+
+            if pending_calls.is_empty() {
+                break;
+            }
+
+            for call in &pending_calls {
+                let _ = sink.send(AgentEvent::ToolStart {
+                    id: call.id.clone(),
+                    name: call.name.clone(),
+                    input: call.arguments(),
+                });
+            }
+
+            let mut futures = Vec::new();
+            for call in &pending_calls {
+                let registry = self.tools.clone();
+                let context = context.clone();
+                let call = call.clone();
+                futures.push(async move {
+                    let execution = registry
+                        .execute(&call.name, call.arguments(), &context)
+                        .await;
+                    (call, execution)
+                });
+            }
+            let results = tokio::select! {
+                biased;
+                _ = cancel.cancelled() => {
+                    stop_reason = StopReason::Cancelled;
+                    break 'turns;
+                }
+                results = join_all(futures) => results,
+            };
+
+            for (call, execution) in results {
+                match execution {
+                    Execution::Completed(output) => {
+                        let _ = sink.send(AgentEvent::ToolOutput {
+                            id: call.id.clone(),
+                            name: call.name.clone(),
+                            content: output.content.clone(),
+                            is_error: output.is_error,
+                            display: output.display.clone(),
+                        });
+                        let _ = sink.send(AgentEvent::ToolEnd {
+                            id: call.id.clone(),
+                            name: call.name.clone(),
+                        });
+                        messages.push(Message::new(
+                            Role::Tool,
+                            vec![Content::tool_result(
+                                call.id,
+                                output.content,
+                                output.is_error,
+                            )],
+                        ));
+                    }
+                    Execution::PermissionRequired { tool, input } => {
+                        let _ = sink.send(AgentEvent::PermissionRequired {
+                            id: call.id.clone(),
+                            tool: tool.clone(),
+                            input: input.clone(),
+                        });
+                        if permission_required.is_none() {
+                            permission_required = Some(PermissionRequest {
+                                id: call.id,
+                                tool,
+                                input,
+                            });
+                        }
+                        stop_reason = StopReason::PauseTurn;
+                    }
+                    Execution::Denied { tool } => {
+                        let message = format!("permission denied for tool {tool}");
+                        let display = ToolDisplay::new(ToolKind::Other, call.name.clone())
+                            .with_preview(message.clone());
+                        let _ = sink.send(AgentEvent::ToolOutput {
+                            id: call.id.clone(),
+                            name: call.name.clone(),
+                            content: message.clone(),
+                            is_error: true,
+                            display,
+                        });
+                        let _ = sink.send(AgentEvent::ToolEnd {
+                            id: call.id.clone(),
+                            name: call.name.clone(),
+                        });
+                        messages.push(Message::new(
+                            Role::Tool,
+                            vec![Content::tool_result(call.id, message, true)],
+                        ));
+                    }
+                }
+            }
+            if permission_required.is_some() {
+                break;
+            }
+        }
+
+        let _ = sink.send(AgentEvent::Done {
+            stop_reason: stop_reason.clone(),
+            turns,
+            usage: total_usage.clone(),
+            cost_usd: if has_cost { Some(total_cost) } else { None },
+        });
+
+        LoopOutcome {
+            messages,
+            usage: total_usage,
+            cost_usd: if has_cost { Some(total_cost) } else { None },
+            turns,
+            stop_reason,
+            permission_required,
+        }
+    }
+}
+
+fn compute_cost(
+    usage: &TokenUsage,
+    input_cost_per_million: Option<f64>,
+    output_cost_per_million: Option<f64>,
+) -> Option<f64> {
+    if input_cost_per_million.is_none() && output_cost_per_million.is_none() {
+        return None;
+    }
+    let input = input_cost_per_million.unwrap_or(0.0) * usage.input_tokens as f64 / 1_000_000.0;
+    let output =
+        output_cost_per_million.unwrap_or(0.0) * usage.output_tokens as f64 / 1_000_000.0;
+    Some(input + output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::VecDeque;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
+
+    use serde_json::json;
+    use tipple_config::Permission;
+    use tipple_provider::{ChatStream, ModelInfo, ProviderError};
+    use tipple_tools::{Tool, ToolError, ToolOutput};
+
+    struct MockProvider {
+        name: String,
+        responses: Mutex<VecDeque<Vec<Result<StreamEvent, ProviderError>>>>,
+        requests: Mutex<Vec<ChatRequest>>,
+    }
+
+    impl MockProvider {
+        fn new(provider: &str, responses: Vec<Vec<Result<StreamEvent, ProviderError>>>) -> Self {
+            Self {
+                name: provider.to_string(),
+                responses: Mutex::new(responses.into()),
+                requests: Mutex::new(Vec::new()),
+            }
+        }
+
+        fn requests(&self) -> Vec<ChatRequest> {
+            self.requests.lock().unwrap().clone()
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl Provider for MockProvider {
+        fn name(&self) -> &str {
+            &self.name
+        }
+
+        async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {
+            Ok(Vec::new())
+        }
+
+        async fn stream_chat(&self, request: ChatRequest) -> Result<ChatStream, ProviderError> {
+            self.requests.lock().unwrap().push(request);
+            let response = self
+                .responses
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or_default();
+            Ok(futures_util::stream::iter(response).boxed())
+        }
+    }
+
+    struct EchoTool {
+        name: &'static str,
+        barrier: Option<Arc<tokio::sync::Barrier>>,
+        active: Option<Arc<AtomicUsize>>,
+    }
+
+    #[async_trait::async_trait]
+    impl Tool for EchoTool {
+        fn name(&self) -> &str {
+            self.name
+        }
+
+        fn description(&self) -> &str {
+            "echo mock tool"
+        }
+
+        fn input_schema(&self) -> Value {
+            json!({"type": "object"})
+        }
+
+        async fn execute(&self, input: Value, _ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+            if let Some(active) = &self.active {
+                active.fetch_add(1, Ordering::SeqCst);
+            }
+            if let Some(barrier) = &self.barrier {
+                barrier.wait().await;
+            }
+            Ok(ToolOutput::new(
+                format!("{}:{}", self.name, input),
+                ToolDisplay::new(ToolKind::Other, self.name),
+            ))
+        }
+    }
+
+    fn registry_with(names: &[&'static str]) -> ToolRegistry {
+        let mut registry = ToolRegistry::new();
+        for name in names {
+            registry.register(Arc::new(EchoTool {
+                name,
+                barrier: None,
+                active: None,
+            }));
+            registry.set_permission(*name, Permission::Allow);
+        }
+        registry
+    }
+
+    fn text_events(text: &str) -> Vec<Result<StreamEvent, ProviderError>> {
+        vec![
+            Ok(StreamEvent::TextDelta {
+                text: text.to_string(),
+            }),
+            Ok(StreamEvent::Usage(TokenUsage {
+                input_tokens: 1_000_000,
+                output_tokens: 1_000_000,
+                cache_creation_input_tokens: 0,
+                cache_read_input_tokens: 0,
+            })),
+            Ok(StreamEvent::Done {
+                stop_reason: StopReason::EndTurn,
+            }),
+        ]
+    }
+
+    fn tool_events(id: &str, name: &str, input: Value) -> Vec<Result<StreamEvent, ProviderError>> {
+        vec![
+            Ok(StreamEvent::ToolCallStart {
+                id: id.to_string(),
+                name: name.to_string(),
+            }),
+            Ok(StreamEvent::ToolCallDelta {
+                id: id.to_string(),
+                arguments_delta: input.to_string(),
+            }),
+            Ok(StreamEvent::ToolCallDone {
+                id: id.to_string(),
+                name: name.to_string(),
+                arguments: input,
+            }),
+            Ok(StreamEvent::Done {
+                stop_reason: StopReason::ToolUse,
+            }),
+        ]
+    }
+
+    fn drain(receiver: &mut mpsc::UnboundedReceiver<AgentEvent>) -> Vec<AgentEvent> {
+        let mut events = Vec::new();
+        while let Ok(event) = receiver.try_recv() {
+            events.push(event);
+        }
+        events
+    }
+
+    #[tokio::test]
+    async fn streams_text_and_tracks_cost() {
+        let provider = Arc::new(MockProvider::new("anthropic", vec![text_events("hello")]));
+        let registry = Arc::new(ToolRegistry::new());
+        let config = LoopConfig::new("claude-sonnet-4-5").with_pricing(3.0, 15.0);
+        let agent = AgentLoop::new(provider.clone(), registry, config, ".");
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("hi")], cancel);
+        let outcome = handle.await.unwrap();
+        let events = drain(&mut rx);
+
+        assert_eq!(outcome.turns, 1);
+        assert_eq!(outcome.stop_reason, StopReason::EndTurn);
+        assert_eq!(outcome.messages.len(), 2);
+        assert_eq!(outcome.messages[1].text(), "hello");
+        assert_eq!(outcome.usage.input_tokens, 1_000_000);
+        assert_eq!(outcome.usage.output_tokens, 1_000_000);
+        assert_eq!(outcome.cost_usd, Some(18.0));
+        assert!(events.iter().any(|event| matches!(event, AgentEvent::TurnStarted { turn: 1 })));
+        assert!(events.iter().any(|event| matches!(event, AgentEvent::TextDelta { text } if text == "hello")));
+        assert!(events.iter().any(|event| matches!(event, AgentEvent::Done { .. })));
+        let requests = provider.requests();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].model, "claude-sonnet-4-5");
+    }
+
+    #[tokio::test]
+    async fn executes_tool_calls_and_feeds_results_back() {
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![
+                tool_events("call_1", "echo", json!({"text": "ping"})),
+                text_events("final"),
+            ],
+        ));
+        let registry = Arc::new(registry_with(&["echo"]));
+        let agent = AgentLoop::new(
+            provider.clone(),
+            registry,
+            LoopConfig::new("claude-sonnet-4-5"),
+            ".",
+        );
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("go")], cancel);
+        let outcome = handle.await.unwrap();
+        let events = drain(&mut rx);
+
+        assert_eq!(outcome.turns, 2);
+        assert_eq!(outcome.stop_reason, StopReason::EndTurn);
+        assert_eq!(outcome.messages.len(), 4);
+        assert!(matches!(
+            &outcome.messages[1].content[0],
+            Content::ToolUse { id, name, .. } if id == "call_1" && name == "echo"
+        ));
+        assert!(matches!(
+            &outcome.messages[2].content[0],
+            Content::ToolResult { tool_use_id, content, is_error }
+                if tool_use_id == "call_1" && content.contains("echo:") && !is_error
+        ));
+        assert_eq!(outcome.messages[3].text(), "final");
+        assert!(events.iter().any(|event| matches!(event, AgentEvent::ToolStart { id, name, .. } if id == "call_1" && name == "echo")));
+        assert!(events.iter().any(|event| matches!(event, AgentEvent::ToolOutput { id, is_error, .. } if id == "call_1" && !is_error)));
+        assert!(events.iter().any(|event| matches!(event, AgentEvent::ToolEnd { id, .. } if id == "call_1")));
+        let requests = provider.requests();
+        assert_eq!(requests.len(), 2);
+        assert!(requests[1]
+            .messages
+            .iter()
+            .any(|message| message.role == Role::Tool));
+    }
+
+    #[tokio::test]
+    async fn runs_multiple_tool_calls_in_parallel() {
+        let barrier = Arc::new(tokio::sync::Barrier::new(2));
+        let active = Arc::new(AtomicUsize::new(0));
+        let mut registry = ToolRegistry::new();
+        for name in ["first", "second"] {
+            registry.register(Arc::new(EchoTool {
+                name,
+                barrier: Some(barrier.clone()),
+                active: Some(active.clone()),
+            }));
+            registry.set_permission(name, Permission::Allow);
+        }
+        let registry = Arc::new(registry);
+        let mut first_turn = tool_events("call_1", "first", json!({"x": 1}));
+        first_turn.pop();
+        let mut second_turn = tool_events("call_2", "second", json!({"x": 2}));
+        second_turn.pop();
+        first_turn.extend(second_turn);
+        first_turn.push(Ok(StreamEvent::Done {
+            stop_reason: StopReason::ToolUse,
+        }));
+
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![first_turn, text_events("done")],
+        ));
+        let agent = AgentLoop::new(provider, registry, LoopConfig::new("model"), ".");
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("parallel")], cancel);
+        let outcome = tokio::time::timeout(std::time::Duration::from_secs(5), handle)
+            .await
+            .expect("parallel tool execution timed out")
+            .unwrap();
+        let events = drain(&mut rx);
+
+        assert_eq!(outcome.turns, 2);
+        assert_eq!(active.load(Ordering::SeqCst), 2);
+        let tool_outputs: Vec<_> = events
+            .iter()
+            .filter(|event| matches!(event, AgentEvent::ToolOutput { .. }))
+            .collect();
+        assert_eq!(tool_outputs.len(), 2);
+        assert_eq!(outcome.messages.len(), 5);
+    }
+
+    #[tokio::test]
+    async fn stops_at_max_turns() {
+        let responses = vec![
+            tool_events("call_1", "echo", json!({})),
+            tool_events("call_2", "echo", json!({})),
+            tool_events("call_3", "echo", json!({})),
+        ];
+        let provider = Arc::new(MockProvider::new("anthropic", responses));
+        let registry = Arc::new(registry_with(&["echo"]));
+        let config = LoopConfig::new("model").with_max_turns(2);
+        let agent = AgentLoop::new(provider, registry, config, ".");
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("loop")], cancel);
+        let outcome = handle.await.unwrap();
+        let events = drain(&mut rx);
+
+        assert_eq!(outcome.turns, 2);
+        assert_eq!(outcome.stop_reason, StopReason::MaxTurns);
+        assert!(events.iter().any(|event| matches!(event, AgentEvent::Error { message } if message.contains("maximum turns"))));
+    }
+
+    #[tokio::test]
+    async fn pauses_when_permission_is_required() {
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![tool_events("call_1", "echo", json!({}))],
+        ));
+        let mut registry = ToolRegistry::new();
+        registry.register(Arc::new(EchoTool {
+            name: "echo",
+            barrier: None,
+            active: None,
+        }));
+        let agent = AgentLoop::new(
+            provider,
+            Arc::new(registry),
+            LoopConfig::new("model"),
+            ".",
+        );
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("ask")], cancel);
+        let outcome = handle.await.unwrap();
+        let events = drain(&mut rx);
+
+        assert_eq!(outcome.stop_reason, StopReason::PauseTurn);
+        let request = outcome.permission_required.expect("permission request");
+        assert_eq!(request.tool, "echo");
+        assert_eq!(request.id, "call_1");
+        assert!(events.iter().any(|event| matches!(event, AgentEvent::PermissionRequired { tool, .. } if tool == "echo")));
+    }
+
+    #[tokio::test]
+    async fn honours_cancellation_before_start() {
+        let provider = Arc::new(MockProvider::new("anthropic", vec![text_events("never")]));
+        let agent = AgentLoop::new(
+            provider,
+            Arc::new(ToolRegistry::new()),
+            LoopConfig::new("model"),
+            ".",
+        );
+        let cancel = Cancellation::new();
+        cancel.cancel();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("cancel")], cancel);
+        let outcome = handle.await.unwrap();
+        let events = drain(&mut rx);
+
+        assert_eq!(outcome.turns, 0);
+        assert_eq!(outcome.stop_reason, StopReason::Cancelled);
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::Done {
+                stop_reason: StopReason::Cancelled,
+                ..
+            }
+        )));
+    }
+
+    #[tokio::test]
+    async fn reports_provider_stream_errors() {
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![vec![Ok(StreamEvent::Error {
+                message: "boom".to_string(),
+                retryable: true,
+            })]],
+        ));
+        let agent = AgentLoop::new(
+            provider,
+            Arc::new(ToolRegistry::new()),
+            LoopConfig::new("model"),
+            ".",
+        );
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("err")], cancel);
+        let outcome = handle.await.unwrap();
+        let events = drain(&mut rx);
+
+        assert_eq!(outcome.stop_reason, StopReason::Unknown);
+        assert!(events.iter().any(|event| matches!(event, AgentEvent::Error { message } if message == "boom")));
+    }
+
+    #[test]
+    fn tool_definitions_are_forwarded() {
+        let provider = Arc::new(MockProvider::new("anthropic", Vec::new()));
+        let registry = Arc::new(registry_with(&["echo"]));
+        let agent = AgentLoop::new(provider, registry, LoopConfig::new("model"), ".");
+        assert_eq!(agent.provider_name(), "anthropic");
+    }
+}

@@ -1,0 +1,60 @@
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use tipple_provider::{StopReason, TokenUsage};
+use tipple_tools::ToolDisplay;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PermissionRequest {
+    pub id: String,
+    pub tool: String,
+    pub input: Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum AgentEvent {
+    TurnStarted {
+        turn: usize,
+    },
+    TextDelta {
+        text: String,
+    },
+    ReasoningDelta {
+        text: String,
+    },
+    ToolStart {
+        id: String,
+        name: String,
+        input: Value,
+    },
+    ToolOutput {
+        id: String,
+        name: String,
+        content: String,
+        is_error: bool,
+        display: ToolDisplay,
+    },
+    ToolEnd {
+        id: String,
+        name: String,
+    },
+    PermissionRequired {
+        id: String,
+        tool: String,
+        input: Value,
+    },
+    Usage {
+        turn: usize,
+        turn_usage: TokenUsage,
+        total_usage: TokenUsage,
+        cost_usd: Option<f64>,
+    },
+    Done {
+        stop_reason: StopReason,
+        turns: usize,
+        usage: TokenUsage,
+        cost_usd: Option<f64>,
+    },
+    Error {
+        message: String,
+    },
+}
