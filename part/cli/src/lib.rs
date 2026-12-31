@@ -1,8 +1,14 @@
-use std::io::IsTerminal;
-use std::path::PathBuf;
+pub mod run;
 
-use clap::{CommandFactory, Parser, Subcommand};
+use std::io::{self, IsTerminal, Write};
+use std::path::{Path, PathBuf};
+
+use clap::{Args, CommandFactory, Parser, Subcommand};
 use clap_complete::Shell;
+use tipple_config::{Config, ProviderConfig};
+use tipple_provider::{known_providers, static_catalog, ProviderCatalog};
+
+use crate::run::{loop_config, select_model, select_provider, stream_agent, tool_registry};
 
 #[derive(Parser, Debug)]
 #[command(
@@ -18,24 +24,60 @@ pub struct Cli {
     pub command: Option<Command>,
 }
 
+#[derive(Args, Debug)]
+pub struct RunArgs {
+    #[arg(help = "Prompt to send")]
+    pub prompt: Vec<String>,
+    #[arg(short, long, help = "Model to use")]
+    pub model: Option<String>,
+    #[arg(long, help = "Provider to use")]
+    pub provider: Option<String>,
+    #[arg(long, help = "Working directory for tools")]
+    pub cwd: Option<PathBuf>,
+    #[arg(long, help = "Maximum agent turns")]
+    pub max_turns: Option<usize>,
+    #[arg(long, help = "Emit agent events as JSON lines")]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct ModelsArgs {
+    #[arg(help = "Only list models for this provider")]
+    pub provider: Option<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct AuthArgs {
+    #[command(subcommand)]
+    pub action: Option<AuthAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum AuthAction {
+    #[command(about = "Store an API key for a provider")]
+    Set {
+        #[arg(help = "Provider name")]
+        provider: String,
+        #[arg(help = "API key (prompted when omitted)")]
+        key: Option<String>,
+    },
+    #[command(about = "Show which providers resolve from config or env")]
+    Status,
+}
+
 #[derive(Subcommand, Debug)]
 pub enum Command {
     #[command(about = "Run a prompt in one shot")]
-    Run {
-        #[arg(help = "Prompt to send")]
-        prompt: Option<String>,
-        #[arg(short, long, help = "Model to use")]
-        model: Option<String>,
-    },
+    Run(RunArgs),
     #[command(about = "List available models")]
-    Models,
+    Models(ModelsArgs),
     #[command(about = "Manage provider authentication")]
-    Auth,
+    Auth(AuthArgs),
     #[command(about = "List saved sessions")]
     Sessions,
     #[command(about = "Check for and apply updates")]
     Update,
-    #[command(about = "Print the resolved config path")]
+    #[command(about = "Print the resolved config path and defaults")]
     Config,
     #[command(about = "Generate shell completions")]
     Completions {
@@ -59,6 +101,14 @@ impl Output {
             code: 0,
         }
     }
+
+    fn error(message: String) -> Self {
+        Self {
+            stdout: String::new(),
+            stderr: format!("{message}\n"),
+            code: 1,
+        }
+    }
 }
 
 pub fn splash() -> String {
@@ -69,55 +119,126 @@ pub fn splash() -> String {
 }
 
 pub fn default_config_path() -> PathBuf {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))
-        .unwrap_or_else(|| PathBuf::from(".config"));
-    base.join("tippletree").join("config.toml")
+    tipple_config::paths().config_file
 }
 
-pub fn execute(cli: Cli) -> Output {
-    if cli.version {
-        return Output::ok(tipple_core::version_string());
-    }
-    match cli.command {
-        None => Output::ok(splash()),
-        Some(Command::Run { prompt, model }) => {
-            let prompt = prompt.unwrap_or_default();
-            let model = model.unwrap_or_else(|| "default".to_string());
-            Output::ok(format!(
-                "tipple run: prompt queued for core (model: {model}): {prompt}\nThe agent loop is not wired yet."
-            ))
+pub fn format_models(
+    catalogs: &[ProviderCatalog],
+    default_provider: Option<&str>,
+    default_model: Option<&str>,
+    filter: Option<&str>,
+) -> String {
+    let mut out = String::new();
+    let mut matched = false;
+    for catalog in catalogs {
+        if let Some(filter) = filter {
+            if !catalog.provider.eq_ignore_ascii_case(filter) {
+                continue;
+            }
         }
-        Some(Command::Models) => Output::ok(
-            "tipple models: model listing is not wired yet. Providers land with the provider crate."
-                .to_string(),
-        ),
-        Some(Command::Auth) => Output::ok(
-            "tipple auth: authentication is not wired yet. Credentials will be managed by the provider crate."
-                .to_string(),
-        ),
-        Some(Command::Sessions) => Output::ok(
-            "tipple sessions: session listing is not wired yet. Persistence lands with the session crate."
-                .to_string(),
-        ),
-        Some(Command::Update) => Output::ok(format!(
-            "tipple update: current version {} (channel {}). Update checks are not wired yet.",
-            tipple_updater::current_version(),
-            tipple_updater::DEFAULT_CHANNEL
-        )),
-        Some(Command::Config) => Output::ok(format!(
-            "tipple config: {}\nConfig loading is not wired yet; this is the default location.",
-            default_config_path().display()
-        )),
-        Some(Command::Completions { shell }) => {
-            let mut buffer: Vec<u8> = Vec::new();
-            let mut command = Cli::command();
-            clap_complete::generate(shell, &mut command, "tipple", &mut buffer);
-            Output::ok(String::from_utf8_lossy(&buffer).into_owned())
+        matched = true;
+        let live = if catalog.live { " (live)" } else { "" };
+        out.push_str(&format!("{}{live}\n", catalog.provider));
+        for model in &catalog.models {
+            let is_default = default_provider
+                .map(|provider| provider.eq_ignore_ascii_case(&catalog.provider))
+                .unwrap_or(false)
+                && default_model.map(|model_id| model_id == model.id).unwrap_or(false);
+            let mark = if is_default { "*" } else { " " };
+            let context = if model.context_window > 0 {
+                format!("  {}k ctx", model.context_window / 1000)
+            } else {
+                String::new()
+            };
+            out.push_str(&format!("  {mark} {}{context}\n", model.id));
         }
     }
+    if !matched {
+        if let Some(filter) = filter {
+            out.push_str(&format!("no models known for provider: {filter}\n"));
+        }
+    }
+    out
+}
+
+pub fn auth_status_rows(
+    config: &Config,
+    lookup: &dyn Fn(&str) -> Option<String>,
+) -> Vec<(String, String)> {
+    let mut rows = Vec::new();
+    for provider in known_providers() {
+        let env_var = tipple_config::env_var_for_provider(provider);
+        let env_set = lookup(&env_var)
+            .map(|value| !value.trim().is_empty())
+            .unwrap_or(false);
+        let config_set = config
+            .providers
+            .get(*provider)
+            .and_then(|entry| entry.api_key.as_deref())
+            .map(|key| !key.trim().is_empty())
+            .unwrap_or(false);
+        let source = if env_set {
+            format!("env ({env_var})")
+        } else if config_set {
+            "config".to_string()
+        } else {
+            "not set".to_string()
+        };
+        rows.push(((*provider).to_string(), source));
+    }
+    rows
+}
+
+pub fn format_auth_status(rows: &[(String, String)]) -> String {
+    let mut out = String::new();
+    for (provider, source) in rows {
+        out.push_str(&format!("{provider:<12} {source}\n"));
+    }
+    out
+}
+
+pub fn format_config_report(path: &Path, exists: bool, config: &Config) -> String {
+    let mut out = String::new();
+    out.push_str(&format!("config: {}\n", path.display()));
+    out.push_str(&format!(
+        "exists: {}\n",
+        if exists { "yes" } else { "no (defaults in use)" }
+    ));
+    out.push_str(&format!("theme: {}\n", config.general.theme));
+    out.push_str(&format!(
+        "default_provider: {}\n",
+        config.general.default_provider.as_deref().unwrap_or("(unset)")
+    ));
+    out.push_str(&format!(
+        "default_model: {}\n",
+        config.general.default_model.as_deref().unwrap_or("(unset)")
+    ));
+    out.push_str(&format!(
+        "tools.default: {}\n",
+        match config.tools.default {
+            tipple_config::Permission::Allow => "allow",
+            tipple_config::Permission::Ask => "ask",
+            tipple_config::Permission::Deny => "deny",
+        }
+    ));
+    if config.providers.is_empty() {
+        out.push_str("providers: none configured\n");
+    } else {
+        for (name, entry) in &config.providers {
+            let mut parts: Vec<&str> = Vec::new();
+            if entry.api_key.as_deref().map(|k| !k.trim().is_empty()).unwrap_or(false) {
+                parts.push("key set");
+            }
+            if entry.base_url.is_some() {
+                parts.push("base_url");
+            }
+            if parts.is_empty() {
+                parts.push("empty");
+            }
+            out.push_str(&format!("providers: {name} ({})\n", parts.join(", ")));
+        }
+    }
+    out
 }
 
 pub fn launch_tui() -> Output {
@@ -127,11 +248,189 @@ pub fn launch_tui() -> Output {
             stderr: String::new(),
             code: 0,
         },
-        Err(err) => Output {
-            stdout: String::new(),
-            stderr: format!("tipple: failed to start TUI: {err}\n"),
-            code: 1,
+        Err(err) => Output::error(format!("tipple: failed to start TUI: {err}")),
+    }
+}
+
+fn with_runtime<F>(future: F) -> Output
+where
+    F: std::future::Future<Output = Output>,
+{
+    match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime.block_on(future),
+        Err(err) => Output::error(format!("tipple: failed to start runtime: {err}")),
+    }
+}
+
+fn load_config() -> Result<Config, Output> {
+    tipple_config::load().map_err(|err| Output::error(format!("tipple: {err}")))
+}
+
+async fn run_command(args: RunArgs) -> Output {
+    let config = match load_config() {
+        Ok(config) => config,
+        Err(output) => return output,
+    };
+    let registry = tipple_provider::ProviderRegistry::from_config(&config);
+    let available = registry.names();
+    let provider_name = select_provider(&config, &available, args.provider.as_deref());
+    let provider = match registry.resolve(&provider_name) {
+        Ok(provider) => provider,
+        Err(err) => {
+            return Output::error(format!(
+                "tipple: {err}. Set a key with `tipple auth set {provider_name} <key>` or export {}",
+                tipple_config::env_var_for_provider(&provider_name)
+            ))
+        }
+    };
+    let model = select_model(&config, &provider_name, args.model.as_deref());
+    let max_turns = args.max_turns.unwrap_or(tipple_loop::DEFAULT_MAX_TURNS);
+    let cwd = args
+        .cwd
+        .clone()
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from("."));
+    let prompt = args.prompt.join(" ");
+    if prompt.trim().is_empty() {
+        return Output::error("tipple: run requires a prompt".to_string());
+    }
+    let tools = tool_registry(&config);
+    let loop_config = loop_config(&provider_name, &model, max_turns);
+    let mut stdout = io::stdout().lock();
+    let mut stderr = io::stderr().lock();
+    let code = stream_agent(
+        provider,
+        tools,
+        loop_config,
+        cwd,
+        prompt,
+        args.json,
+        &mut stdout,
+        &mut stderr,
+    )
+    .await;
+    Output {
+        stdout: String::new(),
+        stderr: String::new(),
+        code,
+    }
+}
+
+fn models_command(args: ModelsArgs) -> Output {
+    let config = match load_config() {
+        Ok(config) => config,
+        Err(output) => return output,
+    };
+    let provider_names = tipple_provider::ProviderRegistry::from_config(&config).names();
+    let default_provider = select_provider(&config, &provider_names, None);
+    let filter = args.provider.as_deref();
+    if let Some(filter) = filter {
+        if !known_providers()
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(filter))
+        {
+            return Output::error(format!("tipple: unknown provider: {filter}"));
+        }
+    }
+    let default_model = select_model(&config, &default_provider, None);
+    let catalogs = static_catalog();
+    Output::ok(format_models(
+        &catalogs,
+        Some(&default_provider),
+        Some(&default_model),
+        filter,
+    ))
+}
+
+fn auth_status_command() -> Output {
+    let config = match load_config() {
+        Ok(config) => config,
+        Err(output) => return output,
+    };
+    let rows = auth_status_rows(&config, &|key| std::env::var(key).ok());
+    Output::ok(format_auth_status(&rows))
+}
+
+fn auth_set_command(provider: &str, key: Option<String>) -> Output {
+    let provider = provider.to_ascii_lowercase();
+    let key = match key {
+        Some(key) => key,
+        None => {
+            if !io::stdin().is_terminal() {
+                return Output::error(format!(
+                    "tipple: pass the key for {provider} as an argument (stdin is not a terminal)"
+                ));
+            }
+            eprint!("API key for {provider}: ");
+            let _ = io::stderr().flush();
+            let mut line = String::new();
+            if io::stdin().read_line(&mut line).is_err() {
+                return Output::error("tipple: failed to read API key".to_string());
+            }
+            line.trim().to_string()
+        }
+    };
+    if key.trim().is_empty() {
+        return Output::error("tipple: API key must not be empty".to_string());
+    }
+    let mut config = match load_config() {
+        Ok(config) => config,
+        Err(output) => return output,
+    };
+    let entry = config
+        .providers
+        .entry(provider.clone())
+        .or_insert_with(ProviderConfig::default);
+    entry.api_key = Some(key.trim().to_string());
+    if let Err(err) = tipple_config::save(&config) {
+        return Output::error(format!("tipple: {err}"));
+    }
+    Output::ok(format!(
+        "saved API key for {provider} in {}",
+        tipple_config::paths().config_file.display()
+    ))
+}
+
+fn config_command() -> Output {
+    let paths = tipple_config::paths();
+    let exists = paths.config_file.is_file();
+    match tipple_config::load_from(&paths.config_file) {
+        Ok(config) => Output::ok(format_config_report(&paths.config_file, exists, &config)),
+        Err(err) => Output::error(format!("tipple: {err}")),
+    }
+}
+
+pub fn execute(cli: Cli) -> Output {
+    if cli.version {
+        return Output::ok(tipple_core::version_string());
+    }
+    match cli.command {
+        None => Output::ok(splash()),
+        Some(Command::Run(args)) => with_runtime(run_command(args)),
+        Some(Command::Models(args)) => models_command(args),
+        Some(Command::Auth(args)) => match args.action {
+            None | Some(AuthAction::Status) => auth_status_command(),
+            Some(AuthAction::Set { provider, key }) => auth_set_command(&provider, key),
         },
+        Some(Command::Sessions) => Output::ok(
+            "tipple sessions: session listing is not wired yet. Persistence lands with the session crate."
+                .to_string(),
+        ),
+        Some(Command::Update) => Output::ok(format!(
+            "tipple update: current version {} (channel {}). Update checks are not wired yet.",
+            tipple_updater::current_version(),
+            tipple_updater::DEFAULT_CHANNEL
+        )),
+        Some(Command::Config) => config_command(),
+        Some(Command::Completions { shell }) => {
+            let mut buffer: Vec<u8> = Vec::new();
+            let mut command = Cli::command();
+            clap_complete::generate(shell, &mut command, "tipple", &mut buffer);
+            Output::ok(String::from_utf8_lossy(&buffer).into_owned())
+        }
     }
 }
 
@@ -144,8 +443,8 @@ where
         Ok(cli) => {
             if !cli.version
                 && cli.command.is_none()
-                && std::io::stdout().is_terminal()
-                && std::io::stdin().is_terminal()
+                && io::stdout().is_terminal()
+                && io::stdin().is_terminal()
             {
                 launch_tui()
             } else {
@@ -175,6 +474,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tipple_provider::ModelInfo;
 
     #[test]
     fn version_prints_name_and_version() {
@@ -204,32 +504,16 @@ mod tests {
     }
 
     #[test]
-    fn run_captures_prompt_and_model() {
-        let output = run(["tipple", "run", "fix the build", "--model", "demo"]);
+    fn help_lists_subcommands_and_run_flags() {
+        let output = run(["tipple", "--help"]);
         assert_eq!(output.code, 0);
-        assert!(output.stdout.contains("fix the build"));
-        assert!(output.stdout.contains("demo"));
-    }
-
-    #[test]
-    fn run_without_prompt_is_ok() {
-        let output = run(["tipple", "run"]);
-        assert_eq!(output.code, 0);
-    }
-
-    #[test]
-    fn every_subcommand_parses_and_exits_zero() {
-        for args in [
-            vec!["tipple", "models"],
-            vec!["tipple", "auth"],
-            vec!["tipple", "sessions"],
-            vec!["tipple", "update"],
-            vec!["tipple", "config"],
-            vec!["tipple", "completions", "bash"],
-        ] {
-            let output = run(args);
-            assert_eq!(output.code, 0);
-            assert!(output.stderr.is_empty());
+        for needle in ["run", "models", "auth", "sessions", "update", "config", "completions"] {
+            assert!(output.stdout.contains(needle), "missing {needle}");
+        }
+        let run_help = run(["tipple", "run", "--help"]);
+        assert_eq!(run_help.code, 0);
+        for flag in ["--model", "--provider", "--cwd", "--max-turns", "--json"] {
+            assert!(run_help.stdout.contains(flag), "missing {flag}");
         }
     }
 
@@ -249,14 +533,6 @@ mod tests {
     }
 
     #[test]
-    fn help_exits_zero_on_stdout() {
-        let output = run(["tipple", "--help"]);
-        assert_eq!(output.code, 0);
-        assert!(output.stdout.contains("Usage"));
-        assert!(output.stdout.contains("run"));
-    }
-
-    #[test]
     fn completions_generate_for_each_shell() {
         for shell in ["bash", "zsh", "fish"] {
             let output = run(["tipple", "completions", shell]);
@@ -266,9 +542,158 @@ mod tests {
     }
 
     #[test]
-    fn config_prints_a_toml_path() {
+    fn config_reports_path_and_defaults() {
+        let config = Config::default();
+        let report = format_config_report(Path::new("/tmp/conf.toml"), false, &config);
+        assert!(report.contains("/tmp/conf.toml"));
+        assert!(report.contains("defaults in use"));
+        assert!(report.contains("theme: default"));
+        assert!(report.contains("default_provider: (unset)"));
+        assert!(report.contains("tools.default: ask"));
+        assert!(report.contains("providers: none configured"));
+    }
+
+    #[test]
+    fn config_report_masks_credentials() {
+        let mut config = Config::default();
+        config.providers.insert(
+            "anthropic".to_string(),
+            ProviderConfig {
+                api_key: Some("sk-secret".to_string()),
+                base_url: None,
+            },
+        );
+        let report = format_config_report(Path::new("/tmp/conf.toml"), true, &config);
+        assert!(report.contains("anthropic (key set)"));
+        assert!(!report.contains("sk-secret"));
+        assert!(report.contains("exists: yes"));
+    }
+
+    #[test]
+    fn config_command_prints_toml_path() {
         let output = run(["tipple", "config"]);
+        assert_eq!(output.code, 0);
         assert!(output.stdout.contains("config.toml"));
+    }
+
+    fn fake_catalogs() -> Vec<ProviderCatalog> {
+        vec![
+            ProviderCatalog {
+                provider: "anthropic".to_string(),
+                live: false,
+                models: vec![
+                    ModelInfo::new("claude-opus", "anthropic", 200_000),
+                    ModelInfo::new("claude-sonnet", "anthropic", 200_000),
+                ],
+                error: None,
+            },
+            ProviderCatalog {
+                provider: "openai".to_string(),
+                live: true,
+                models: vec![ModelInfo::new("gpt-5", "openai", 400_000)],
+                error: None,
+            },
+        ]
+    }
+
+    #[test]
+    fn models_listing_marks_the_default() {
+        let catalogs = fake_catalogs();
+        let text = format_models(
+            &catalogs,
+            Some("anthropic"),
+            Some("claude-sonnet"),
+            None,
+        );
+        assert!(text.contains("anthropic\n"));
+        assert!(text.contains("  * claude-sonnet"));
+        assert!(text.contains("   claude-opus"));
+        assert!(text.contains("openai (live)"));
+        assert!(text.contains("200k ctx"));
+    }
+
+    #[test]
+    fn models_listing_filters_by_provider() {
+        let catalogs = fake_catalogs();
+        let text = format_models(&catalogs, Some("anthropic"), Some("claude-sonnet"), Some("openai"));
+        assert!(text.contains("gpt-5"));
+        assert!(!text.contains("claude-sonnet"));
+        let missing = format_models(&catalogs, None, None, Some("nope"));
+        assert!(missing.contains("no models known for provider: nope"));
+    }
+
+    #[test]
+    fn unknown_provider_filter_is_an_error() {
+        let output = run(["tipple", "models", "nonexistent"]);
+        assert_eq!(output.code, 1);
+        assert!(output.stderr.contains("unknown provider"));
+    }
+
+    #[test]
+    fn models_command_lists_static_catalog() {
+        let output = run(["tipple", "models", "anthropic"]);
+        assert_eq!(output.code, 0);
+        assert!(output.stdout.contains("claude-sonnet-4-5"));
+        assert!(!output.stdout.contains("gpt-5"));
+    }
+
+    #[test]
+    fn auth_status_reports_config_env_and_unset() {
+        let mut config = Config::default();
+        config.providers.insert(
+            "anthropic".to_string(),
+            ProviderConfig {
+                api_key: Some("sk-config".to_string()),
+                base_url: None,
+            },
+        );
+        let rows = auth_status_rows(&config, &|key| {
+            if key == "OPENAI_API_KEY" {
+                Some("sk-env".to_string())
+            } else {
+                None
+            }
+        });
+        let find = |name: &str| {
+            rows.iter()
+                .find(|(provider, _)| provider == name)
+                .map(|(_, source)| source.clone())
+                .unwrap()
+        };
+        assert_eq!(find("anthropic"), "config");
+        assert!(find("openai").starts_with("env (OPENAI_API_KEY)"));
+        assert_eq!(find("groq"), "not set");
+        let text = format_auth_status(&rows);
+        assert!(text.contains("anthropic"));
+    }
+
+    #[test]
+    fn auth_status_command_runs() {
+        let output = run(["tipple", "auth", "status"]);
+        assert_eq!(output.code, 0);
+        assert!(output.stdout.contains("anthropic"));
+    }
+
+    #[test]
+    fn auth_set_rejects_empty_key() {
+        let output = run(["tipple", "auth", "set", "anthropic", "   "]);
+        assert_eq!(output.code, 1);
+        assert!(output.stderr.contains("empty"));
+    }
+
+    #[test]
+    fn run_without_prompt_is_an_error() {
+        let output = run(["tipple", "run"]);
+        assert_eq!(output.code, 1);
+        assert!(output.stderr.contains("requires a prompt"));
+    }
+
+    #[test]
+    fn sessions_and_update_still_parse() {
+        assert_eq!(run(["tipple", "sessions"]).code, 0);
+        let update = run(["tipple", "update"]);
+        assert_eq!(update.code, 0);
+        assert!(update.stdout.contains("tippletree") || update.stdout.contains("0.0.1"));
     }
 
     #[test]
