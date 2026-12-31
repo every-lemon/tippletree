@@ -57,6 +57,14 @@ pub fn tool_registry(config: &Config) -> Arc<ToolRegistry> {
     Arc::new(registry)
 }
 
+pub fn tool_registry_in(config: &Config, cwd: &std::path::Path) -> Arc<ToolRegistry> {
+    let mut registry = ToolRegistry::from_config_in(config, cwd);
+    if config.tools.default == Permission::Ask {
+        registry.set_default_permission(Permission::Allow);
+    }
+    Arc::new(registry)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentSelection {
     pub name: String,
@@ -195,6 +203,7 @@ pub async fn stream_agent(
         Vec::new(),
         prompt,
         json,
+        None,
         out,
         err,
     )
@@ -209,10 +218,14 @@ pub async fn stream_agent_with_history(
     mut history: Vec<Message>,
     prompt: String,
     json: bool,
+    session: Option<Arc<tipple_session::Session>>,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> i32 {
-    let agent = AgentLoop::new(provider, tools, config, cwd);
+    let mut agent = AgentLoop::new(provider, tools, config, cwd);
+    if let Some(session) = session {
+        agent = agent.with_session(session);
+    }
     let cancel = Cancellation::new();
     history.push(Message::user(prompt));
     let (mut rx, handle) = agent.run_in_background(history, cancel);

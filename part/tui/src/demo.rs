@@ -1,0 +1,197 @@
+use futures_util::stream;
+use tipple_provider::{
+    ChatRequest, ChatStream, ModelInfo, Provider, ProviderError, Role, StopReason, StreamEvent,
+    TokenUsage,
+};
+
+pub const DEMO_PROVIDER: &str = "demo";
+pub const DEMO_MODEL: &str = "demo-model";
+pub const DEMO_FILE: &str = "tipple-demo.md";
+
+pub fn demo_enabled() -> bool {
+    match std::env::var("TIPPLETREE_DEMO") {
+        Ok(value) => matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes" | "on"
+        ),
+        Err(_) => false,
+    }
+}
+
+pub struct DemoProvider;
+
+#[async_trait::async_trait]
+impl Provider for DemoProvider {
+    fn name(&self) -> &str {
+        DEMO_PROVIDER
+    }
+
+    async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {
+        Ok(vec![ModelInfo::new(DEMO_MODEL, DEMO_PROVIDER, 32_000)])
+    }
+
+    async fn stream_chat(&self, request: ChatRequest) -> Result<ChatStream, ProviderError> {
+        let tool_results = request
+            .messages
+            .iter()
+            .filter(|message| message.role == Role::Tool)
+            .count();
+        let events = script(tool_results);
+        Ok(Box::pin(stream::iter(events)))
+    }
+}
+
+fn usage(input: u32, output: u32) -> StreamEvent {
+    StreamEvent::Usage(TokenUsage {
+        input_tokens: input,
+        output_tokens: output,
+        cache_creation_input_tokens: 0,
+        cache_read_input_tokens: 0,
+    })
+}
+
+fn tool_call(id: &str, name: &str, arguments: serde_json::Value) -> Vec<Result<StreamEvent, ProviderError>> {
+    vec![
+        Ok(StreamEvent::ToolCallStart {
+            id: id.to_string(),
+            name: name.to_string(),
+        }),
+        Ok(StreamEvent::ToolCallDone {
+            id: id.to_string(),
+            name: name.to_string(),
+            arguments,
+        }),
+    ]
+}
+
+fn script(tool_results: usize) -> Vec<Result<StreamEvent, ProviderError>> {
+    let mut events: Vec<Result<StreamEvent, ProviderError>> = Vec::new();
+    match tool_results {
+        0 => {
+            events.push(Ok(StreamEvent::ReasoningDelta {
+                text: "No API key needed: planning a small demo file, writing it, then reading it back."
+                    .to_string(),
+            }));
+            events.push(Ok(StreamEvent::TextDelta {
+                text: "Demo mode: writing a sample file first.\n".to_string(),
+            }));
+            events.extend(tool_call(
+                "demo_call_1",
+                "write",
+                serde_json::json!({
+                    "path": DEMO_FILE,
+                    "content": "# TippleTree demo\n\nThis file was written by the offline demo provider.\n"
+                }),
+            ));
+            events.push(Ok(usage(64, 24)));
+            events.push(Ok(StreamEvent::Done {
+                stop_reason: StopReason::ToolUse,
+            }));
+        }
+        1 => {
+            events.push(Ok(StreamEvent::ReasoningDelta {
+                text: "The write succeeded, so read it back to confirm the contents.".to_string(),
+            }));
+            events.extend(tool_call(
+                "demo_call_2",
+                "read",
+                serde_json::json!({ "path": DEMO_FILE }),
+            ));
+            events.push(Ok(usage(96, 16)));
+            events.push(Ok(StreamEvent::Done {
+                stop_reason: StopReason::ToolUse,
+            }));
+        }
+        _ => {
+            events.push(Ok(StreamEvent::ReasoningDelta {
+                text: "Both tool calls finished; summarizing what happened.".to_string(),
+            }));
+            events.push(Ok(StreamEvent::TextDelta {
+                text: format!(
+                    "## Demo complete\n\n- Wrote `{DEMO_FILE}` with the offline provider\n- Read it back to confirm the write\n\nNo network or API key was used.\n"
+                ),
+            }));
+            events.push(Ok(usage(128, 48)));
+            events.push(Ok(StreamEvent::Done {
+                stop_reason: StopReason::EndTurn,
+            }));
+        }
+    }
+    events
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tipple_provider::{Message, ToolDef};
+
+    fn request_with_tool_results(count: usize) -> ChatRequest {
+        let mut messages = vec![Message::user("hello")];
+        for index in 0..count {
+            messages.push(Message::new(
+                Role::Tool,
+                vec![tipple_provider::Content::tool_result(
+                    format!("call_{index}"),
+                    "ok",
+                    false,
+                )],
+            ));
+        }
+        ChatRequest {
+            model: DEMO_MODEL.to_string(),
+            messages,
+            system: None,
+            tools: Vec::<ToolDef>::new(),
+            max_tokens: None,
+            temperature: None,
+            stop_sequences: Vec::new(),
+            thinking_budget_tokens: None,
+        }
+    }
+
+    #[test]
+    fn demo_script_emits_reasoning_tools_and_markdown_answer() {
+        let provider = DemoProvider;
+        let collect = |events: Vec<Result<StreamEvent, ProviderError>>| {
+            events
+                .into_iter()
+                .filter_map(|event| event.ok())
+                .collect::<Vec<_>>()
+        };
+
+        let first = collect(script(0));
+        assert!(matches!(&first[0], StreamEvent::ReasoningDelta { .. }));
+        assert!(first
+            .iter()
+            .any(|event| matches!(event, StreamEvent::ToolCallDone { name, .. } if name == "write")));
+        assert!(matches!(
+            first.last(),
+            Some(StreamEvent::Done {
+                stop_reason: StopReason::ToolUse
+            })
+        ));
+
+        let second = collect(script(1));
+        assert!(second
+            .iter()
+            .any(|event| matches!(event, StreamEvent::ToolCallDone { name, .. } if name == "read")));
+
+        let final_turn = collect(script(2));
+        let text: String = final_turn
+            .iter()
+            .filter_map(|event| match event {
+                StreamEvent::TextDelta { text } => Some(text.clone()),
+                _ => None,
+            })
+            .collect();
+        assert!(text.contains("## Demo complete"));
+        assert!(matches!(
+            final_turn.last(),
+            Some(StreamEvent::Done {
+                stop_reason: StopReason::EndTurn
+            })
+        ));
+        let _ = provider;
+        let _ = request_with_tool_results(1);
+    }
+}

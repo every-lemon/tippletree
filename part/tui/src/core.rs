@@ -300,14 +300,20 @@ struct Worker {
     agent: String,
     custom_agents: Vec<AgentDefinition>,
     agent_warnings: Vec<String>,
+    demo: bool,
 }
 
 impl Worker {
     fn new(config: Config, events: std::sync::mpsc::Sender<AppEvent>) -> Self {
+        let demo = crate::demo::demo_enabled();
         let registry = ProviderRegistry::from_config(&config);
         let available = registry.names();
-        let provider = select_provider(&config, &available);
-        let model = select_model(&config, &provider);
+        let mut provider = select_provider(&config, &available);
+        let mut model = select_model(&config, &provider);
+        if demo {
+            provider = crate::demo::DEMO_PROVIDER.to_string();
+            model = crate::demo::DEMO_MODEL.to_string();
+        }
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let approvals = Arc::new(ApprovalState::new(events.clone()));
         let commands = CommandLoader::from_env(&cwd).resolver();
@@ -328,6 +334,7 @@ impl Worker {
             agent: "general".to_string(),
             custom_agents: agent_report.agents,
             agent_warnings: agent_report.warnings,
+            demo,
         }
     }
 
@@ -391,7 +398,7 @@ impl Worker {
     fn start_turn(&mut self, text: String) -> Option<(ActiveTurn, Cancellation)> {
         let text = crate::mentions::resolve_mentions(&text, &self.cwd);
         self.ensure_session();
-        let provider = match self.registry.resolve(&self.provider) {
+        let provider = match self.resolve_provider() {
             Ok(provider) => provider,
             Err(err) => {
                 self.emit(AppEvent::TurnError(format!(
@@ -418,6 +425,13 @@ impl Worker {
             },
             cancellation,
         ))
+    }
+
+    fn resolve_provider(&self) -> Result<Arc<dyn tipple_provider::Provider>, tipple_provider::ProviderError> {
+        if self.demo {
+            return Ok(Arc::new(crate::demo::DemoProvider));
+        }
+        self.registry.resolve(&self.provider)
     }
 
     fn resolve_agent_spec(&self, name: &str) -> AgentSpec {
@@ -541,7 +555,7 @@ impl Worker {
     }
 
     async fn compact_history(&mut self) {
-        let provider = match self.registry.resolve(&self.provider) {
+        let provider = match self.resolve_provider() {
             Ok(provider) => provider,
             Err(err) => {
                 self.emit(AppEvent::TurnError(format!(
@@ -838,12 +852,20 @@ async fn run_worker(
     events: std::sync::mpsc::Sender<AppEvent>,
 ) {
     let mut worker = Worker::new(config, events.clone());
+    let models = if worker.demo {
+        vec![ModelOption {
+            provider: crate::demo::DEMO_PROVIDER.to_string(),
+            id: crate::demo::DEMO_MODEL.to_string(),
+        }]
+    } else {
+        catalog_models()
+    };
     worker.emit(AppEvent::RuntimeReady {
         provider: worker.provider.clone(),
         model: worker.model.clone(),
-        models: catalog_models(),
+        models,
     });
-    if worker.registry.names().is_empty() {
+    if !worker.demo && worker.registry.names().is_empty() {
         worker.emit(AppEvent::OnboardingRequired {
             providers: tipple_provider::known_providers()
                 .iter()
