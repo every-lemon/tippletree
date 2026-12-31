@@ -1,0 +1,360 @@
+use std::collections::BTreeMap;
+use std::fmt;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crate::frontmatter::parse_document;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillDefinition {
+    pub name: String,
+    pub description: String,
+    pub instructions: String,
+    pub source: PathBuf,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SkillLoadReport {
+    pub skills: Vec<SkillDefinition>,
+    pub warnings: Vec<String>,
+}
+
+impl SkillLoadReport {
+    pub fn get(&self, name: &str) -> Option<&SkillDefinition> {
+        self.skills.iter().find(|skill| skill.name == name)
+    }
+
+    pub fn prompt_listing(&self) -> String {
+        if self.skills.is_empty() {
+            return String::new();
+        }
+        let mut listing = String::from("Available skills (use the skill tool to load one by name):");
+        for skill in &self.skills {
+            listing.push_str(&format!(
+                "\n- {}: {}",
+                skill.name,
+                skill.description.trim()
+            ));
+        }
+        listing
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct SkillLoader {
+    home: PathBuf,
+    cwd: PathBuf,
+}
+
+impl SkillLoader {
+    pub fn new(home: impl Into<PathBuf>, cwd: impl Into<PathBuf>) -> Self {
+        Self {
+            home: home.into(),
+            cwd: cwd.into(),
+        }
+    }
+
+    pub fn from_env(cwd: impl Into<PathBuf>) -> Self {
+        let home = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."));
+        Self::new(home, cwd)
+    }
+
+    pub fn global_dir(&self) -> PathBuf {
+        self.home.join(".config").join("tippletree").join("skills")
+    }
+
+    pub fn project_dir(&self) -> PathBuf {
+        self.cwd.join(".tippletree").join("skills")
+    }
+
+    pub fn load(&self) -> SkillLoadReport {
+        let mut warnings = Vec::new();
+        let mut skills: BTreeMap<String, SkillDefinition> = BTreeMap::new();
+        self.load_dir(&self.global_dir(), &mut skills, &mut warnings);
+        self.load_dir(&self.project_dir(), &mut skills, &mut warnings);
+        SkillLoadReport {
+            skills: skills.into_values().collect(),
+            warnings,
+        }
+    }
+
+    fn load_dir(
+        &self,
+        dir: &Path,
+        skills: &mut BTreeMap<String, SkillDefinition>,
+        warnings: &mut Vec<String>,
+    ) {
+        let entries = match fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return,
+            Err(err) => {
+                warnings.push(format!("failed to read {}: {err}", dir.display()));
+                return;
+            }
+        };
+        let mut paths: Vec<PathBuf> = entries
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.path())
+            .filter(|path| path.is_dir())
+            .collect();
+        paths.sort();
+        for path in paths {
+            let file = path.join("SKILL.md");
+            if !file.exists() {
+                warnings.push(format!("{}: missing SKILL.md", path.display()));
+                continue;
+            }
+            match load_skill_file(&file) {
+                Ok(skill) => {
+                    skills.insert(skill.name.clone(), skill);
+                }
+                Err(message) => warnings.push(format!("{}: {message}", file.display())),
+            }
+        }
+    }
+}
+
+pub fn load_skill_file(path: &Path) -> Result<SkillDefinition, String> {
+    let text = fs::read_to_string(path).map_err(|err| format!("read failed: {err}"))?;
+    let fallback_name = path
+        .parent()
+        .and_then(|parent| parent.file_name())
+        .and_then(|name| name.to_str())
+        .unwrap_or("");
+    parse_skill(&text, &fallback_name.to_string(), path)
+}
+
+pub fn parse_skill(
+    text: &str,
+    fallback_name: &str,
+    source: &Path,
+) -> Result<SkillDefinition, String> {
+    let (front, body) = parse_document(text)?;
+    let name = front
+        .scalar("name")
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(fallback_name)
+        .trim()
+        .to_string();
+    if name.is_empty() {
+        return Err("skill needs a name".to_string());
+    }
+    if !name
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err(format!("invalid skill name: {name}"));
+    }
+    let description = front
+        .scalar("description")
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| "skill needs a description".to_string())?
+        .to_string();
+    if body.trim().is_empty() {
+        return Err("skill has no instructions".to_string());
+    }
+    Ok(SkillDefinition {
+        name,
+        description,
+        instructions: body.trim().to_string(),
+        source: source.to_path_buf(),
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkillInvocation {
+    pub name: String,
+    pub description: String,
+    pub instructions: String,
+    pub source: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SkillError {
+    Unknown(String),
+}
+
+impl fmt::Display for SkillError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unknown(name) => write!(f, "unknown skill: {name}"),
+        }
+    }
+}
+
+impl std::error::Error for SkillError {}
+
+#[derive(Debug, Clone, Default)]
+pub struct SkillResolver {
+    skills: BTreeMap<String, SkillDefinition>,
+}
+
+impl SkillResolver {
+    pub fn load(home: impl Into<PathBuf>, cwd: impl Into<PathBuf>) -> Self {
+        Self::from_report(SkillLoader::new(home, cwd).load())
+    }
+
+    pub fn from_env(cwd: impl Into<PathBuf>) -> Self {
+        Self::from_report(SkillLoader::from_env(cwd).load())
+    }
+
+    pub fn from_report(report: SkillLoadReport) -> Self {
+        let skills = report
+            .skills
+            .into_iter()
+            .map(|skill| (skill.name.clone(), skill))
+            .collect();
+        Self { skills }
+    }
+
+    pub fn from_skills(skills: Vec<SkillDefinition>) -> Self {
+        Self {
+            skills: skills
+                .into_iter()
+                .map(|skill| (skill.name.clone(), skill))
+                .collect(),
+        }
+    }
+
+    pub fn list(&self) -> Vec<SkillDefinition> {
+        self.skills.values().cloned().collect()
+    }
+
+    pub fn names(&self) -> Vec<String> {
+        self.skills.keys().cloned().collect()
+    }
+
+    pub fn get(&self, name: &str) -> Option<&SkillDefinition> {
+        self.skills.get(name)
+    }
+
+    pub fn expand(&self, name: &str) -> Result<String, SkillError> {
+        let skill = self
+            .skills
+            .get(name)
+            .ok_or_else(|| SkillError::Unknown(name.to_string()))?;
+        Ok(format!(
+            "# Skill: {}\n\n{}\n\n{}",
+            skill.name, skill.description, skill.instructions
+        ))
+    }
+
+    pub fn resolve(&self, name: &str) -> Result<SkillInvocation, SkillError> {
+        let skill = self
+            .skills
+            .get(name)
+            .ok_or_else(|| SkillError::Unknown(name.to_string()))?;
+        Ok(SkillInvocation {
+            name: skill.name.clone(),
+            description: skill.description.clone(),
+            instructions: skill.instructions.clone(),
+            source: skill.source.clone(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+    struct TempDir {
+        path: PathBuf,
+    }
+
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            let id = COUNTER.fetch_add(1, Ordering::SeqCst);
+            let path = std::env::temp_dir().join(format!(
+                "tipple-skills-{label}-{}-{id}",
+                std::process::id()
+            ));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).unwrap();
+            Self { path }
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+
+    fn write_skill(dir: &Path, name: &str, content: &str) {
+        let folder = dir.join(name);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("SKILL.md"), content).unwrap();
+    }
+
+    #[test]
+    fn discovers_project_over_global_and_reports_malformed() {
+        let root = TempDir::new("precedence");
+        let home = root.path.join("home");
+        let cwd = root.path.join("project");
+        let global = home.join(".config").join("tippletree").join("skills");
+        let project = cwd.join(".tippletree").join("skills");
+        write_skill(
+            &global,
+            "deploy",
+            "---\nname: deploy\ndescription: global deploy\n---\nglobal steps\n",
+        );
+        write_skill(
+            &global,
+            "review",
+            "---\nname: review\ndescription: code review\n---\nreview steps\n",
+        );
+        write_skill(
+            &project,
+            "deploy",
+            "---\nname: deploy\ndescription: project deploy\n---\nproject steps\n",
+        );
+        write_skill(&project, "broken", "no frontmatter");
+        write_skill(
+            &project,
+            "nodesc",
+            "---\nname: nodesc\n---\nbody\n",
+        );
+        fs::create_dir_all(project.join("empty")).unwrap();
+        let report = SkillLoader::new(&home, &cwd).load();
+        assert_eq!(report.skills.len(), 2);
+        assert_eq!(report.get("deploy").unwrap().description, "project deploy");
+        assert_eq!(report.get("deploy").unwrap().instructions, "project steps");
+        assert!(report.get("review").is_some());
+        assert_eq!(report.warnings.len(), 3);
+        assert!(report.warnings.iter().any(|warning| warning.contains("broken")));
+        assert!(report.warnings.iter().any(|warning| warning.contains("nodesc")));
+        assert!(report.warnings.iter().any(|warning| warning.contains("empty")));
+    }
+
+    #[test]
+    fn resolver_lists_and_expands_skills() {
+        let root = TempDir::new("resolver");
+        let home = root.path.join("home");
+        let cwd = root.path.join("project");
+        let project = cwd.join(".tippletree").join("skills");
+        write_skill(
+            &project,
+            "deploy",
+            "---\nname: deploy\ndescription: deploy app\n---\nRun the deploy steps.\n",
+        );
+        let resolver = SkillResolver::load(&home, &cwd);
+        assert_eq!(resolver.names(), vec!["deploy".to_string()]);
+        let invocation = resolver.resolve("deploy").unwrap();
+        assert_eq!(invocation.description, "deploy app");
+        assert!(invocation.instructions.contains("Run the deploy steps."));
+        let expanded = resolver.expand("deploy").unwrap();
+        assert!(expanded.contains("# Skill: deploy"));
+        assert!(resolver.expand("missing").is_err());
+        let report = SkillLoader::new(&home, &cwd).load();
+        let listing = report.prompt_listing();
+        assert!(listing.contains("deploy"));
+        assert!(listing.contains("deploy app"));
+    }
+}

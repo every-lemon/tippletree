@@ -348,6 +348,13 @@ impl AgentLoop {
         let hooks = HookEngine::from_config(&hooks_config);
         let session_id_text = self.session_id().map(str::to_string);
         let mut hook_context: Vec<String> = Vec::new();
+        let skill_report = tipple_config::SkillLoader::from_env(&self.cwd).load();
+        for warning in &skill_report.warnings {
+            let _ = sink.send(AgentEvent::Error {
+                message: format!("skill file: {warning}"),
+            });
+        }
+        let skills_prompt = skill_report.prompt_listing();
         let checkpoint_store = self
             .config
             .checkpoint_dir
@@ -461,6 +468,20 @@ impl AgentLoop {
             hook_context.extend(outcome.context);
         }
 
+        if !skill_report.skills.is_empty() && !self.tools.contains("skill") {
+            crate::skills::register_skill_tool(&self.tools, skill_report.skills.clone());
+            tool_definitions = self
+                .tools
+                .definitions()
+                .into_iter()
+                .map(|definition| ToolDef {
+                    name: definition.name,
+                    description: definition.description,
+                    input_schema: definition.input_schema,
+                })
+                .collect();
+        }
+
         'turns: loop {
             let current_todos = self.tools.todo_list().items();
             if current_todos != last_todos {
@@ -547,6 +568,12 @@ impl AgentLoop {
                 if let Some(system) = effective_system.as_mut() {
                     system.push_str("\n\nHook context:\n");
                     system.push_str(context_text);
+                }
+            }
+            if !skills_prompt.is_empty() {
+                if let Some(system) = effective_system.as_mut() {
+                    system.push_str("\n\n");
+                    system.push_str(&skills_prompt);
                 }
             }
             let auto_continue_max = self.config.auto_continue_max;
@@ -2211,6 +2238,57 @@ mod tests {
             })
             .collect();
         assert_eq!(attempts, vec![1, 2]);
+    }
+
+    #[tokio::test]
+    async fn skills_are_listed_and_loaded_by_skill_tool() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-loop-skills-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let skill_dir = dir.join(".tippletree").join("skills").join("deploy");
+        std::fs::create_dir_all(&skill_dir).unwrap();
+        std::fs::write(
+            skill_dir.join("SKILL.md"),
+            "---\nname: deploy\ndescription: deploy app\n---\nrun deploy steps\n",
+        )
+        .unwrap();
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![
+                tool_events("c1", "skill", json!({"name": "deploy"})),
+                text_events("done"),
+            ],
+        ));
+        let registry = Arc::new(registry_with(&["echo"]));
+        let agent = AgentLoop::new(provider.clone(), registry, LoopConfig::new("model"), dir.clone());
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("deploy it")], cancel);
+        let outcome = handle.await.unwrap();
+        let _ = drain(&mut rx);
+        assert_eq!(outcome.stop_reason, StopReason::EndTurn);
+        let requests = provider.requests();
+        let system = requests[0].system.as_deref().unwrap_or("");
+        assert!(system.contains("Available skills"));
+        assert!(system.contains("deploy: deploy app"));
+        assert!(requests[0]
+            .tools
+            .iter()
+            .any(|tool| tool.name == "skill"));
+        let tool_text = outcome
+            .messages
+            .iter()
+            .filter(|message| message.role == Role::Tool)
+            .flat_map(|message| message.content.iter())
+            .filter_map(|block| match block {
+                Content::ToolResult { content, .. } => Some(content.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(tool_text.contains("run deploy steps"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
