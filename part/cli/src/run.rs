@@ -142,6 +142,7 @@ pub async fn stream_agent(
                 }
                 AgentEvent::Usage { .. } => {}
                 AgentEvent::Compacted { .. } => {}
+                AgentEvent::SubagentEvent { .. } => {}
                 AgentEvent::Done {
                     stop_reason,
                     turns,

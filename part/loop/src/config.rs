@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use tipple_provider::enrich_model;
 
 pub const DEFAULT_MAX_TURNS: usize = 25;
@@ -16,6 +18,10 @@ pub struct LoopConfig {
     pub compaction_threshold: f64,
     pub compaction_keep_recent_turns: usize,
     pub context_window: Option<u32>,
+    pub subagents_enabled: bool,
+    pub subagent_max_turns: usize,
+    pub subagent_models: BTreeMap<String, String>,
+    pub subagent_type_max_turns: BTreeMap<String, usize>,
 }
 
 impl LoopConfig {
@@ -33,6 +39,10 @@ impl LoopConfig {
             compaction_threshold: 0.8,
             compaction_keep_recent_turns: 2,
             context_window: None,
+            subagents_enabled: true,
+            subagent_max_turns: 8,
+            subagent_models: BTreeMap::new(),
+            subagent_type_max_turns: BTreeMap::new(),
         }
     }
 
@@ -101,6 +111,27 @@ impl LoopConfig {
         self.compaction_enabled = compaction.enabled;
         self.compaction_threshold = compaction.threshold;
         self.compaction_keep_recent_turns = compaction.keep_recent_turns;
+        self
+    }
+
+    pub fn with_subagents_enabled(mut self, enabled: bool) -> Self {
+        self.subagents_enabled = enabled;
+        self
+    }
+
+    pub fn with_subagent_config(mut self, subagents: &tipple_config::SubagentsConfig) -> Self {
+        self.subagents_enabled = subagents.enabled;
+        self.subagent_max_turns = subagents.max_turns.max(1);
+        self.subagent_models.clear();
+        self.subagent_type_max_turns.clear();
+        for (name, config) in &subagents.types {
+            if let Some(model) = &config.model {
+                self.subagent_models.insert(name.clone(), model.clone());
+            }
+            if let Some(max_turns) = config.max_turns {
+                self.subagent_type_max_turns.insert(name.clone(), max_turns.max(1));
+            }
+        }
         self
     }
 }

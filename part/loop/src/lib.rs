@@ -3,6 +3,7 @@ pub mod cancel;
 pub mod compaction;
 pub mod config;
 pub mod event;
+pub mod subagent;
 
 pub use agent::{AgentLoop, CompactionOutcome, EventSink, LoopOutcome};
 pub use cancel::Cancellation;
@@ -12,3 +13,4 @@ pub use compaction::{
 };
 pub use config::{LoopConfig, DEFAULT_MAX_TURNS};
 pub use event::{AgentEvent, PermissionRequest};
+pub use subagent::{SubagentTool, SubagentType};

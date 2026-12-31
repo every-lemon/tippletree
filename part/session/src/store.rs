@@ -47,6 +47,7 @@ pub struct SessionMeta {
     pub created_at: u64,
     pub cwd: String,
     pub model: String,
+    pub parent_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -116,6 +117,8 @@ enum RawLine {
         created_at: u64,
         cwd: String,
         model: String,
+        #[serde(default)]
+        parent_id: Option<String>,
     },
     Message {
         ts: u64,
@@ -140,6 +143,7 @@ pub struct SessionState {
     pub updated_at: u64,
     pub cwd: String,
     pub model: String,
+    pub parent_id: Option<String>,
     pub messages: Vec<Message>,
     pub usage: TokenUsage,
     pub cost_usd: Option<f64>,
@@ -152,6 +156,7 @@ pub struct SessionSummary {
     pub updated_at: u64,
     pub cwd: String,
     pub model: String,
+    pub parent_id: Option<String>,
     pub message_count: usize,
 }
 
@@ -195,7 +200,25 @@ impl SessionStore {
         cwd: impl Into<String>,
         model: impl Into<String>,
     ) -> Result<Session, SessionError> {
-        let id = id.into();
+        self.create_internal(id.into(), cwd, model, None)
+    }
+
+    pub fn create_child(
+        &self,
+        cwd: impl Into<String>,
+        model: impl Into<String>,
+        parent_id: impl Into<String>,
+    ) -> Result<Session, SessionError> {
+        self.create_internal(next_id(), cwd, model, Some(parent_id.into()))
+    }
+
+    fn create_internal(
+        &self,
+        id: String,
+        cwd: impl Into<String>,
+        model: impl Into<String>,
+        parent_id: Option<String>,
+    ) -> Result<Session, SessionError> {
         validate_id(&id)?;
         fs::create_dir_all(&self.root).map_err(|err| SessionError::Io(err.to_string()))?;
         let path = self.session_path(&id);
@@ -207,12 +230,14 @@ impl SessionStore {
             created_at: now_millis(),
             cwd: cwd.into(),
             model: model.into(),
+            parent_id,
         };
         let header = RawLine::Meta {
             id: meta.id.clone(),
             created_at: meta.created_at,
             cwd: meta.cwd.clone(),
             model: meta.model.clone(),
+            parent_id: meta.parent_id.clone(),
         };
         let mut line = serde_json::to_string(&header)
             .map_err(|err| SessionError::Parse(err.to_string()))?;
@@ -273,6 +298,7 @@ impl SessionStore {
                     updated_at: state.updated_at,
                     cwd: state.cwd,
                     model: state.model,
+                    parent_id: state.parent_id,
                     message_count: state.messages.len(),
                 });
             }
@@ -316,6 +342,7 @@ fn parse_state(id: &str, contents: &str) -> Result<SessionState, SessionError> {
                 created_at,
                 cwd,
                 model,
+                parent_id,
             }) => {
                 if meta.is_none() {
                     meta = Some(SessionMeta {
@@ -323,6 +350,7 @@ fn parse_state(id: &str, contents: &str) -> Result<SessionState, SessionError> {
                         created_at,
                         cwd,
                         model,
+                        parent_id,
                     });
                     updated_at = created_at;
                 }
@@ -366,6 +394,7 @@ fn parse_state(id: &str, contents: &str) -> Result<SessionState, SessionError> {
         updated_at,
         cwd: meta.cwd,
         model: meta.model,
+        parent_id: meta.parent_id,
         messages,
         usage,
         cost_usd,
@@ -451,6 +480,10 @@ impl Session {
 
     pub fn state(&self) -> Result<SessionState, SessionError> {
         self.store.load(&self.meta.id)
+    }
+
+    pub fn store(&self) -> &SessionStore {
+        &self.store
     }
 }
 
@@ -650,6 +683,21 @@ mod tests {
         assert_eq!(state.messages[0].text(), "summary of earlier turns");
         assert_eq!(state.messages[1].text(), "recent");
         assert_eq!(state.messages[2].text(), "after");
+    }
+
+    #[test]
+    fn child_sessions_record_parent_id() {
+        let dir = TestDir::new("child");
+        let store = SessionStore::new(&dir.path);
+        let parent = store.create("proj", "model").unwrap();
+        let child = store
+            .create_child("proj", "child-model", parent.id())
+            .unwrap();
+        let state = store.load(child.id()).unwrap();
+        assert_eq!(state.parent_id.as_deref(), Some(parent.id()));
+        assert_eq!(state.model, "child-model");
+        let parent_state = store.load(parent.id()).unwrap();
+        assert_eq!(parent_state.parent_id, None);
     }
 
     #[test]

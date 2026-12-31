@@ -113,6 +113,31 @@ impl Default for CompactionConfig {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SubagentTypeConfig {
+    pub model: Option<String>,
+    pub max_turns: Option<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SubagentsConfig {
+    pub enabled: bool,
+    pub max_turns: usize,
+    pub types: BTreeMap<String, SubagentTypeConfig>,
+}
+
+impl Default for SubagentsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_turns: 8,
+            types: BTreeMap::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -121,6 +146,7 @@ pub struct Config {
     pub tools: ToolsConfig,
     pub mcp: McpConfig,
     pub compaction: CompactionConfig,
+    pub subagents: SubagentsConfig,
 }
 
 impl Default for Config {
@@ -131,6 +157,7 @@ impl Default for Config {
             tools: ToolsConfig::default(),
             mcp: McpConfig::default(),
             compaction: CompactionConfig::default(),
+            subagents: SubagentsConfig::default(),
         }
     }
 }
@@ -392,6 +419,25 @@ mod tests {
         assert!(server.enabled);
         let defaults = McpServerConfig::default();
         assert!(defaults.enabled);
+    }
+
+    #[test]
+    fn subagent_config_parses() {
+        let defaults = Config::default();
+        assert!(defaults.subagents.enabled);
+        assert_eq!(defaults.subagents.max_turns, 8);
+        let dir = TempDir::new("subagents");
+        let path = dir.path.join("config.toml");
+        fs::write(
+            &path,
+            "[subagents]\nmax_turns = 5\n[subagents.types.explore]\nmodel = \"cheap-model\"\nmax_turns = 3\n",
+        )
+        .unwrap();
+        let loaded = load_from(&path).unwrap();
+        assert_eq!(loaded.subagents.max_turns, 5);
+        let explore = loaded.subagents.types.get("explore").unwrap();
+        assert_eq!(explore.model.as_deref(), Some("cheap-model"));
+        assert_eq!(explore.max_turns, Some(3));
     }
 
     #[test]
