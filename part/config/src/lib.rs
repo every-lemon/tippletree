@@ -9,6 +9,7 @@ pub mod agents;
 pub mod commands;
 pub mod context;
 pub mod frontmatter;
+pub mod hooks;
 
 pub use agents::{AgentDefinition, AgentLoadReport, AgentLoader, AgentMode};
 pub use commands::{
@@ -16,6 +17,7 @@ pub use commands::{
     CommandLoader, CommandResolver, CommandTemplate,
 };
 pub use context::{ConfigLoader, ContextBundle, ContextDocument, ContextLoader, ContextScope};
+pub use hooks::{HookEntry, HookEvent, HooksConfig, HOOK_EVENTS};
 
 
 pub const APP_NAME: &str = "tippletree";
@@ -160,6 +162,7 @@ pub struct Config {
     pub mcp: McpConfig,
     pub compaction: CompactionConfig,
     pub subagents: SubagentsConfig,
+    pub hooks: HooksConfig,
 }
 
 impl Default for Config {
@@ -171,6 +174,7 @@ impl Default for Config {
             mcp: McpConfig::default(),
             compaction: CompactionConfig::default(),
             subagents: SubagentsConfig::default(),
+            hooks: HooksConfig::default(),
         }
     }
 }

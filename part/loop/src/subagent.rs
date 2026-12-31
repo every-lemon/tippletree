@@ -352,7 +352,7 @@ mod tests {
 
     use futures_util::StreamExt;
     use serde_json::json;
-    use tipple_config::{AgentDefinition, AgentLoader, Permission};
+    use tipple_config::Permission;
     use tipple_provider::{ChatRequest, ChatStream, ModelInfo, ProviderError, StreamEvent, TokenUsage};
     use tipple_tools::{Execution, ToolRegistry};
 

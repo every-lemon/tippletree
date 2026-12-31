@@ -19,6 +19,7 @@ use crate::cancel::Cancellation;
 use crate::compaction::{self, SUMMARY_SYSTEM_PROMPT};
 use crate::config::LoopConfig;
 use crate::event::{AgentEvent, PermissionRequest};
+use crate::hooks::HookEngine;
 
 pub type EventSink = mpsc::UnboundedSender<AgentEvent>;
 
@@ -282,6 +283,16 @@ impl AgentLoop {
             });
         }
         let context_prompt = context_bundle.prompt();
+        let hooks_config = if self.config.hooks.entries.is_empty() {
+            tipple_config::load()
+                .map(|config| config.hooks)
+                .unwrap_or_default()
+        } else {
+            self.config.hooks.clone()
+        };
+        let hooks = HookEngine::from_config(&hooks_config);
+        let session_id_text = self.session_id().map(str::to_string);
+        let mut hook_context: Vec<String> = Vec::new();
 
         let mut total_usage = TokenUsage::default();
         let mut total_cost = 0.0;
@@ -352,6 +363,41 @@ impl AgentLoop {
                     input_schema: definition.input_schema,
                 })
                 .collect();
+        }
+
+        if !hooks.is_empty() {
+            let outcome = hooks
+                .run(
+                    tipple_config::HookEvent::SessionStart,
+                    session_id_text.as_deref(),
+                    tipple_config::HookEvent::SessionStart.as_str(),
+                    json!({}),
+                    self.tools.sandbox(),
+                )
+                .await;
+            for warning in outcome.warnings {
+                let _ = sink.send(AgentEvent::Error { message: warning });
+            }
+            hook_context.extend(outcome.context);
+            let prompt_text = messages
+                .iter()
+                .rev()
+                .find(|message| message.role == Role::User)
+                .map(Message::text)
+                .unwrap_or_default();
+            let outcome = hooks
+                .run(
+                    tipple_config::HookEvent::UserPromptSubmit,
+                    session_id_text.as_deref(),
+                    tipple_config::HookEvent::UserPromptSubmit.as_str(),
+                    json!({"prompt": prompt_text}),
+                    self.tools.sandbox(),
+                )
+                .await;
+            for warning in outcome.warnings {
+                let _ = sink.send(AgentEvent::Error { message: warning });
+            }
+            hook_context.extend(outcome.context);
         }
 
         'turns: loop {
@@ -427,6 +473,12 @@ impl AgentLoop {
                     system.push_str(&context_prompt);
                 } else {
                     effective_system = Some(context_prompt.clone());
+                }
+            }
+            for context_text in &hook_context {
+                if let Some(system) = effective_system.as_mut() {
+                    system.push_str("\n\nHook context:\n");
+                    system.push_str(context_text);
                 }
             }
             let request = ChatRequest {
@@ -595,14 +647,42 @@ impl AgentLoop {
             }
 
             let mut futures = Vec::new();
+            let mut hook_results: Vec<(PendingToolCall, Execution)> = Vec::new();
             for call in &pending_calls {
                 let registry = self.tools.clone();
                 let context = context.clone();
                 let call = call.clone();
-                futures.push(async move {
-                    let execution = registry
-                        .execute(&call.name, call.arguments(), &context)
+                let mut args = call.arguments();
+                if !hooks.is_empty() {
+                    let outcome = hooks
+                        .run(
+                            tipple_config::HookEvent::PreToolUse,
+                            session_id_text.as_deref(),
+                            &call.name,
+                            json!({"tool_name": call.name, "tool_args": args}),
+                            self.tools.sandbox(),
+                        )
                         .await;
+                    for warning in outcome.warnings {
+                        let _ = sink.send(AgentEvent::Error { message: warning });
+                    }
+                    hook_context.extend(outcome.context);
+                    if let Some(modified) = outcome.args {
+                        args = modified;
+                    }
+                    if let Some(reason) = outcome.denied {
+                        hook_results.push((
+                            call.clone(),
+                            Execution::Denied {
+                                tool: call.name.clone(),
+                                reason,
+                            },
+                        ));
+                        continue;
+                    }
+                }
+                futures.push(async move {
+                    let execution = registry.execute(&call.name, args, &context).await;
                     (call, execution)
                 });
             }
@@ -614,10 +694,30 @@ impl AgentLoop {
                 }
                 results = join_all(futures) => results,
             };
+            hook_results.extend(results);
 
-            for (call, execution) in results {
+            for (call, execution) in hook_results {
                 match execution {
                     Execution::Completed(output) => {
+                        if !hooks.is_empty() {
+                            let outcome = hooks
+                                .run(
+                                    tipple_config::HookEvent::PostToolUse,
+                                    session_id_text.as_deref(),
+                                    &call.name,
+                                    json!({
+                                        "tool_name": call.name,
+                                        "tool_result": output.content,
+                                        "tool_is_error": output.is_error
+                                    }),
+                                    self.tools.sandbox(),
+                                )
+                                .await;
+                            for warning in outcome.warnings {
+                                let _ = sink.send(AgentEvent::Error { message: warning });
+                            }
+                            hook_context.extend(outcome.context);
+                        }
                         let _ = sink.send(AgentEvent::ToolOutput {
                             id: call.id.clone(),
                             name: call.name.clone(),
@@ -656,6 +756,25 @@ impl AgentLoop {
                         stop_reason = StopReason::PauseTurn;
                     }
                     Execution::Denied { tool, reason } => {
+                        if !hooks.is_empty() {
+                            let outcome = hooks
+                                .run(
+                                    tipple_config::HookEvent::PostToolUse,
+                                    session_id_text.as_deref(),
+                                    &call.name,
+                                    json!({
+                                        "tool_name": call.name,
+                                        "tool_result": reason,
+                                        "tool_is_error": true
+                                    }),
+                                    self.tools.sandbox(),
+                                )
+                                .await;
+                            for warning in outcome.warnings {
+                                let _ = sink.send(AgentEvent::Error { message: warning });
+                            }
+                            hook_context.extend(outcome.context);
+                        }
                         let message = format!("permission denied for tool {tool}: {reason}");
                         let display = ToolDisplay::new(ToolKind::Other, call.name.clone())
                             .with_preview(message.clone());
@@ -681,6 +800,21 @@ impl AgentLoop {
             }
             if permission_required.is_some() {
                 break;
+            }
+        }
+
+        if !hooks.is_empty() {
+            let outcome = hooks
+                .run(
+                    tipple_config::HookEvent::AgentStop,
+                    session_id_text.as_deref(),
+                    tipple_config::HookEvent::AgentStop.as_str(),
+                    json!({"stop_reason": format!("{:?}", stop_reason)}),
+                    self.tools.sandbox(),
+                )
+                .await;
+            for warning in outcome.warnings {
+                let _ = sink.send(AgentEvent::Error { message: warning });
             }
         }
 

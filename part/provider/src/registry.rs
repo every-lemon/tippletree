@@ -227,6 +227,7 @@ mod tests {
             mcp: Default::default(),
             compaction: Default::default(),
             subagents: Default::default(),
+            hooks: Default::default(),
         };
         for (name, entry) in providers {
             config.providers.insert(name.to_string(), entry);
