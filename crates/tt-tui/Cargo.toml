@@ -1,0 +1,10 @@
+[package]
+name = "tt-tui"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+tt-core.workspace = true
+tt-protocol.workspace = true
