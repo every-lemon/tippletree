@@ -200,11 +200,16 @@ impl BedrockProvider {
         let response = builder
             .send()
             .await
-            .map_err(|err| ProviderError::Http(err.to_string()))?;
+            .map_err(|err| ProviderError::Network(err.to_string()))?;
         if !response.status().is_success() {
             let status = response.status().as_u16();
+            let retry_after = response
+                .headers()
+                .get("retry-after")
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_string);
             let body = response.text().await.unwrap_or_default();
-            return Err(ProviderError::Status { status, body });
+            return Err(crate::provider::status_error(status, body, retry_after.as_deref()));
         }
         Ok(response)
     }
@@ -542,7 +547,7 @@ where
                         }
                     }
                     Some(Err(err)) => {
-                        pending.push_back(Err(ProviderError::Http(err.to_string())));
+                        pending.push_back(Err(ProviderError::Network(err.to_string())));
                         finished = true;
                     }
                     None => {

@@ -926,6 +926,7 @@ mod tests {
             cwd: "/tmp/project".to_string(),
             model: "claude-sonnet-4-5".to_string(),
             parent_id: None,
+            title: None,
             message_count: 4,
         }];
         let text = format_sessions(&summaries);

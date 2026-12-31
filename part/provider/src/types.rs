@@ -236,6 +236,17 @@ pub enum StreamEvent {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProviderError {
+    Auth(String),
+    RateLimit {
+        message: String,
+        retry_after_ms: Option<u64>,
+    },
+    ContextOverflow(String),
+    Network(String),
+    Protocol {
+        status: Option<u16>,
+        message: String,
+    },
     Http(String),
     Status { status: u16, body: String },
     Parse(String),
@@ -243,12 +254,62 @@ pub enum ProviderError {
     Unsupported(String),
 }
 
+pub fn is_context_overflow_text(body: &str) -> bool {
+    let lower = body.to_ascii_lowercase();
+    [
+        "context_length_exceeded",
+        "context length",
+        "maximum context length",
+        "context window",
+        "prompt is too long",
+        "input is too long",
+        "too many tokens",
+        "token limit",
+        "max_tokens too large",
+        "request too large",
+    ]
+    .iter()
+    .any(|marker| lower.contains(marker))
+}
+
 impl ProviderError {
     pub fn retryable(&self) -> bool {
         match self {
-            Self::Status { status, .. } => *status == 429 || *status >= 500,
+            Self::Auth(_) | Self::ContextOverflow(_) => false,
+            Self::RateLimit { .. } | Self::Network(_) => true,
+            Self::Protocol { status, .. } => match status {
+                Some(status) => *status == 408 || *status == 429 || *status >= 500,
+                None => false,
+            },
+            Self::Status { status, .. } => {
+                *status == 408 || *status == 429 || *status >= 500
+            }
             Self::Http(_) => true,
+            Self::Parse(_) | Self::Config(_) | Self::Unsupported(_) => false,
+        }
+    }
+
+    pub fn is_auth(&self) -> bool {
+        matches!(self, Self::Auth(_))
+    }
+
+    pub fn is_rate_limit(&self) -> bool {
+        matches!(self, Self::RateLimit { .. })
+    }
+
+    pub fn is_context_overflow(&self) -> bool {
+        match self {
+            Self::ContextOverflow(_) => true,
+            Self::Status { body, .. } => is_context_overflow_text(body),
+            Self::Protocol { message, .. } => is_context_overflow_text(message),
             _ => false,
+        }
+    }
+
+    pub fn retry_after_ms(&self) -> Option<u64> {
+        match self {
+            Self::RateLimit { retry_after_ms, .. } => *retry_after_ms,
+            _ => None,
         }
     }
 }
@@ -256,6 +317,16 @@ impl ProviderError {
 impl fmt::Display for ProviderError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Auth(message) => write!(f, "provider authentication error: {message}"),
+            Self::RateLimit { message, .. } => write!(f, "provider rate limit: {message}"),
+            Self::ContextOverflow(message) => {
+                write!(f, "provider context overflow: {message}")
+            }
+            Self::Network(message) => write!(f, "provider network error: {message}"),
+            Self::Protocol { status, message } => match status {
+                Some(status) => write!(f, "provider protocol error (status {status}): {message}"),
+                None => write!(f, "provider protocol error: {message}"),
+            },
             Self::Http(message) => write!(f, "provider request failed: {message}"),
             Self::Status { status, body } => {
                 write!(f, "provider returned status {status}: {body}")

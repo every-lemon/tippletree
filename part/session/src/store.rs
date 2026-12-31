@@ -119,6 +119,8 @@ enum RawLine {
         model: String,
         #[serde(default)]
         parent_id: Option<String>,
+        #[serde(default)]
+        title: Option<String>,
     },
     Message {
         ts: u64,
@@ -144,6 +146,7 @@ pub struct SessionState {
     pub cwd: String,
     pub model: String,
     pub parent_id: Option<String>,
+    pub title: Option<String>,
     pub messages: Vec<Message>,
     pub usage: TokenUsage,
     pub cost_usd: Option<f64>,
@@ -157,6 +160,7 @@ pub struct SessionSummary {
     pub cwd: String,
     pub model: String,
     pub parent_id: Option<String>,
+    pub title: Option<String>,
     pub message_count: usize,
 }
 
@@ -238,6 +242,7 @@ impl SessionStore {
             cwd: meta.cwd.clone(),
             model: meta.model.clone(),
             parent_id: meta.parent_id.clone(),
+            title: None,
         };
         let mut line = serde_json::to_string(&header)
             .map_err(|err| SessionError::Parse(err.to_string()))?;
@@ -299,6 +304,7 @@ impl SessionStore {
                     cwd: state.cwd,
                     model: state.model,
                     parent_id: state.parent_id,
+                    title: state.title,
                     message_count: state.messages.len(),
                 });
             }
@@ -334,6 +340,7 @@ fn parse_state(id: &str, contents: &str) -> Result<SessionState, SessionError> {
     let mut messages = Vec::new();
     let mut usage = TokenUsage::default();
     let mut cost_usd: Option<f64> = None;
+    let mut title: Option<String> = None;
     let mut updated_at = 0u64;
     for line in lines.iter() {
         match serde_json::from_str::<RawLine>(line) {
@@ -343,6 +350,7 @@ fn parse_state(id: &str, contents: &str) -> Result<SessionState, SessionError> {
                 cwd,
                 model,
                 parent_id,
+                title: header_title,
             }) => {
                 if meta.is_none() {
                     meta = Some(SessionMeta {
@@ -352,6 +360,9 @@ fn parse_state(id: &str, contents: &str) -> Result<SessionState, SessionError> {
                         model,
                         parent_id,
                     });
+                    if let Some(header_title) = header_title {
+                        title = Some(header_title);
+                    }
                     updated_at = created_at;
                 }
             }
@@ -381,6 +392,14 @@ fn parse_state(id: &str, contents: &str) -> Result<SessionState, SessionError> {
                         }
                     }
                 }
+                if name == "title" {
+                    if let Some(value) = data.get("title").and_then(Value::as_str) {
+                        let value = value.trim();
+                        if !value.is_empty() {
+                            title = Some(value.to_string());
+                        }
+                    }
+                }
             }
             Err(_) => continue,
         }
@@ -395,6 +414,7 @@ fn parse_state(id: &str, contents: &str) -> Result<SessionState, SessionError> {
         cwd: meta.cwd,
         model: meta.model,
         parent_id: meta.parent_id,
+        title,
         messages,
         usage,
         cost_usd,
@@ -480,6 +500,21 @@ impl Session {
 
     pub fn state(&self) -> Result<SessionState, SessionError> {
         self.store.load(&self.meta.id)
+    }
+
+    pub fn set_title(&self, title: &str) -> Result<(), SessionError> {
+        let title = title.trim();
+        if title.is_empty() {
+            return Ok(());
+        }
+        self.append_event(&SessionEvent::custom(
+            "title",
+            serde_json::json!({"title": title}),
+        ))
+    }
+
+    pub fn title(&self) -> Result<Option<String>, SessionError> {
+        Ok(self.state()?.title)
     }
 
     pub fn store(&self) -> &SessionStore {

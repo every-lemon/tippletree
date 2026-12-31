@@ -215,6 +215,43 @@ impl AgentLoop {
         self.session.as_ref().map(|session| session.id())
     }
 
+    fn ensure_session_title(&self) {
+        let Some(session) = &self.session else {
+            return;
+        };
+        let state = match session.state() {
+            Ok(state) => state,
+            Err(_) => return,
+        };
+        if state.title.is_some() {
+            return;
+        }
+        let has_assistant = state
+            .messages
+            .iter()
+            .any(|message| message.role == Role::Assistant && !message.text().trim().is_empty());
+        if !has_assistant {
+            return;
+        }
+        let seed = state
+            .messages
+            .iter()
+            .find(|message| message.role == Role::User)
+            .map(Message::text)
+            .filter(|text| !text.trim().is_empty())
+            .or_else(|| {
+                state
+                    .messages
+                    .iter()
+                    .rev()
+                    .find(|message| message.role == Role::Assistant)
+                    .map(Message::text)
+            })
+            .unwrap_or_default();
+        let title = heuristic_title(&seed);
+        let _ = session.set_title(&title);
+    }
+
     fn persist_message(&self, sink: &EventSink, message: &Message) {
         if let Some(session) = &self.session {
             if let Err(err) = session.append_message(message) {
@@ -283,6 +320,23 @@ impl AgentLoop {
             });
         }
         let context_prompt = context_bundle.prompt();
+        let configured_fallback = if self.config.fallback_models.is_empty() {
+            tipple_config::load()
+                .map(|config| config.general.fallback_models)
+                .unwrap_or_default()
+        } else {
+            self.config.fallback_models.clone()
+        };
+        let mut model_chain = vec![self.config.model.clone()];
+        for model in configured_fallback {
+            let model = model.trim().to_string();
+            if !model.is_empty() && !model_chain.contains(&model) {
+                model_chain.push(model);
+            }
+        }
+        let mut model_index = 0usize;
+        let mut active_model = model_chain[0].clone();
+        let mut context_overflow_retries = 0usize;
         let hooks_config = if self.config.hooks.entries.is_empty() {
             tipple_config::load()
                 .map(|config| config.hooks)
@@ -482,7 +536,7 @@ impl AgentLoop {
                 }
             }
             let request = ChatRequest {
-                model: self.config.model.clone(),
+                model: active_model.clone(),
                 messages: messages.clone(),
                 system: effective_system,
                 tools: tool_definitions.clone(),
@@ -494,8 +548,39 @@ impl AgentLoop {
             let mut stream = match self.provider.stream_chat(request).await {
                 Ok(stream) => stream,
                 Err(err) => {
+                    let error = tipple_provider::normalize_error(err);
+                    if error.is_context_overflow() && context_overflow_retries == 0 {
+                        context_overflow_retries += 1;
+                        match self.compact_now(&mut messages, sink).await {
+                            Ok(outcome) if outcome.compacted => {
+                                continue 'turns;
+                            }
+                            Ok(_) => {
+                                compaction_blocked = true;
+                            }
+                            Err(compact_err) => {
+                                compaction_blocked = true;
+                                let _ = sink.send(AgentEvent::Error {
+                                    message: format!("context overflow compaction failed: {compact_err}"),
+                                });
+                            }
+                        }
+                    }
+                    let can_fallback = error.is_context_overflow() || error.retryable();
+                    if can_fallback && model_index + 1 < model_chain.len() {
+                        let from = active_model.clone();
+                        model_index += 1;
+                        active_model = model_chain[model_index].clone();
+                        context_overflow_retries = 0;
+                        let _ = sink.send(AgentEvent::ModelFallback {
+                            from,
+                            to: active_model.clone(),
+                            reason: error.to_string(),
+                        });
+                        continue 'turns;
+                    }
                     let _ = sink.send(AgentEvent::Error {
-                        message: err.to_string(),
+                        message: error.to_string(),
                     });
                     stop_reason = StopReason::Unknown;
                     break;
@@ -803,6 +888,8 @@ impl AgentLoop {
             }
         }
 
+        self.ensure_session_title();
+
         if !hooks.is_empty() {
             let outcome = hooks
                 .run(
@@ -838,6 +925,18 @@ impl AgentLoop {
             permission_required,
             session_id: self.session_id().map(str::to_string),
         }
+    }
+}
+
+fn heuristic_title(text: &str) -> String {
+    let words: Vec<&str> = text.split_whitespace().take(8).collect();
+    let joined = words.join(" ");
+    let title: String = joined.chars().take(60).collect();
+    let title = title.trim().to_string();
+    if title.is_empty() {
+        "Untitled session".to_string()
+    } else {
+        title
     }
 }
 
@@ -906,6 +1005,53 @@ mod tests {
                 .pop_front()
                 .unwrap_or_default();
             Ok(futures_util::stream::iter(response).boxed())
+        }
+    }
+
+    struct FallibleProvider {
+        responses: Mutex<
+            VecDeque<Result<Vec<Result<StreamEvent, ProviderError>>, ProviderError>>,
+        >,
+        requests: Mutex<Vec<ChatRequest>>,
+    }
+
+    impl FallibleProvider {
+        fn new(
+            responses: Vec<Result<Vec<Result<StreamEvent, ProviderError>>, ProviderError>>,
+        ) -> Self {
+            Self {
+                responses: Mutex::new(responses.into()),
+                requests: Mutex::new(Vec::new()),
+            }
+        }
+
+        fn requests(&self) -> Vec<ChatRequest> {
+            self.requests.lock().unwrap().clone()
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl Provider for FallibleProvider {
+        fn name(&self) -> &str {
+            "anthropic"
+        }
+
+        async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {
+            Ok(Vec::new())
+        }
+
+        async fn stream_chat(&self, request: ChatRequest) -> Result<ChatStream, ProviderError> {
+            self.requests.lock().unwrap().push(request);
+            let next = self
+                .responses
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or_else(|| Ok(text_events("done")));
+            match next {
+                Ok(events) => Ok(futures_util::stream::iter(events).boxed()),
+                Err(error) => Err(error),
+            }
         }
     }
 
@@ -1569,6 +1715,102 @@ mod tests {
             Execution::Denied { reason, .. } => assert!(reason.contains("local or private")),
             other => panic!("unexpected execution: {other:?}"),
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn retryable_error_falls_back_to_next_model() {
+        let provider = Arc::new(FallibleProvider::new(vec![
+            Err(ProviderError::RateLimit {
+                message: "rate limited".to_string(),
+                retry_after_ms: Some(0),
+            }),
+            Ok(text_events("fallback answer")),
+        ]));
+        let registry = Arc::new(registry_with(&["echo"]));
+        let config = LoopConfig::new("primary-model")
+            .with_fallback_models(vec!["backup-model".to_string()]);
+        let agent = AgentLoop::new(provider.clone(), registry, config, ".");
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("hello")], cancel);
+        let outcome = handle.await.unwrap();
+        let events = drain(&mut rx);
+        assert_eq!(outcome.stop_reason, StopReason::EndTurn);
+        assert_eq!(
+            outcome.messages.last().map(Message::text).unwrap_or_default(),
+            "fallback answer"
+        );
+        let requests = provider.requests();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0].model, "primary-model");
+        assert_eq!(requests[1].model, "backup-model");
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::ModelFallback { from, to, .. }
+                if from == "primary-model" && to == "backup-model"
+        )));
+    }
+
+    #[tokio::test]
+    async fn context_overflow_compacts_and_retries_turn_once() {
+        let provider = Arc::new(FallibleProvider::new(vec![
+            Err(ProviderError::ContextOverflow("prompt is too long".to_string())),
+            Ok(text_events("summary of earlier work")),
+            Ok(text_events("after compaction")),
+        ]));
+        let registry = Arc::new(registry_with(&["echo"]));
+        let config = LoopConfig::new("primary-model").with_keep_recent_turns(1);
+        let agent = AgentLoop::new(provider.clone(), registry, config, ".");
+        let cancel = Cancellation::new();
+        let messages = vec![
+            Message::user("first question"),
+            Message::assistant("first answer"),
+            Message::user("second question"),
+        ];
+        let (mut rx, handle) = agent.run_in_background(messages, cancel);
+        let outcome = handle.await.unwrap();
+        let events = drain(&mut rx);
+        assert_eq!(outcome.stop_reason, StopReason::EndTurn);
+        assert_eq!(
+            outcome.messages.last().map(Message::text).unwrap_or_default(),
+            "after compaction"
+        );
+        let requests = provider.requests();
+        assert_eq!(requests.len(), 3);
+        assert_eq!(requests[0].model, "primary-model");
+        assert_eq!(requests[1].model, "primary-model");
+        assert_eq!(requests[2].model, "primary-model");
+        assert!(!events.iter().any(|event| matches!(
+            event,
+            AgentEvent::ModelFallback { .. }
+        )));
+    }
+
+    #[tokio::test]
+    async fn session_title_is_generated_after_first_reply() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-loop-title-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = tipple_session::SessionStore::new(&dir);
+        let session = Arc::new(store.create(".", "model").unwrap());
+        let provider = Arc::new(MockProvider::new("anthropic", vec![text_events("hello")]));
+        let registry = Arc::new(registry_with(&["echo"]));
+        let agent = AgentLoop::new(provider, registry, LoopConfig::new("model"), dir.clone())
+            .with_session(session.clone());
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(
+            vec![Message::user("Fix the login redirect bug please")],
+            cancel,
+        );
+        let _ = handle.await.unwrap();
+        let _ = drain(&mut rx);
+        let title = session.title().unwrap();
+        assert_eq!(title.as_deref(), Some("Fix the login redirect bug please"));
+        let summaries = store.list().unwrap();
+        assert_eq!(summaries[0].title, title);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
