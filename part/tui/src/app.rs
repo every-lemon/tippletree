@@ -52,6 +52,9 @@ impl Backend {
                             request_id,
                             decision,
                         },
+                        Effect::RenameSession { id, title } => {
+                            CoreCommand::RenameSession { id, title }
+                        }
                         Effect::SwitchModel { provider, model } => {
                             CoreCommand::SwitchModel { provider, model }
                         }
@@ -359,6 +362,7 @@ mod tests {
         state.apply(Event::App(AppEvent::SessionsLoaded(vec![
             crate::state::SessionEntry {
                 id: "abc".to_string(),
+                title: None,
                 model: "m".to_string(),
                 messages: 2,
                 updated_at: 10,

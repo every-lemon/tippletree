@@ -274,6 +274,7 @@ pub struct ApprovalPrompt {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionEntry {
     pub id: String,
+    pub title: Option<String>,
     pub model: String,
     pub messages: usize,
     pub updated_at: u64,
@@ -352,6 +353,10 @@ pub enum AppEvent {
     OnboardingRequired { providers: Vec<String> },
     WorkspaceFiles(Vec<String>),
     TemplatesLoaded(Vec<(String, String)>),
+    SessionTitleChanged { id: String, title: String },
+    ModelFallback { from: String, to: String, reason: String },
+    HookDenied { tool: String, reason: String },
+    HooksLoaded(usize),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -369,6 +374,7 @@ pub enum Effect {
     Quit,
     Submit(String),
     SubmitTemplate(String),
+    RenameSession { id: String, title: String },
     Interrupt,
     Approve { request_id: u64, decision: ApprovalDecision },
     SwitchModel { provider: String, model: String },
@@ -438,6 +444,8 @@ pub struct TuiState {
     pub templates: Vec<(String, String)>,
     pub pasted_note: Option<String>,
     pub wrap: bool,
+    pub hooks_count: usize,
+    pub session_rename: Option<String>,
 }
 
 impl Default for TuiState {
@@ -506,6 +514,8 @@ impl TuiState {
             templates: Vec::new(),
             pasted_note: None,
             wrap: true,
+            hooks_count: 0,
+            session_rename: None,
         }
     }
 
@@ -701,6 +711,18 @@ impl TuiState {
         } else {
             selected.min(len - 1)
         }
+    }
+
+    pub fn session_title(&self) -> Option<String> {
+        let current = self.session_id.as_str();
+        if current.is_empty() {
+            return None;
+        }
+        self.sessions
+            .iter()
+            .find(|entry| entry.id == current)
+            .and_then(|entry| entry.title.clone())
+            .filter(|title| !title.trim().is_empty())
     }
 
     pub fn session_picker_index(&self) -> usize {
@@ -1115,6 +1137,34 @@ impl TuiState {
             AppEvent::TemplatesLoaded(templates) => {
                 self.templates = templates;
             }
+            AppEvent::SessionTitleChanged { id, title } => {
+                if let Some(entry) = self.sessions.iter_mut().find(|entry| entry.id == id) {
+                    entry.title = Some(title);
+                }
+            }
+            AppEvent::ModelFallback { from, to, reason } => {
+                self.model = to.clone();
+                let suffix = if reason.trim().is_empty() {
+                    String::new()
+                } else {
+                    format!(" · {}", reason.trim())
+                };
+                self.messages.push(Message::new(
+                    Role::Divider,
+                    format!("model fallback · {from} → {to}{suffix}"),
+                ));
+                self.scroll_from_bottom = 0;
+            }
+            AppEvent::HookDenied { tool, reason } => {
+                self.messages.push(Message::new(
+                    Role::System,
+                    format!("hook denied {tool}: {}", reason.trim()),
+                ));
+                self.scroll_from_bottom = 0;
+            }
+            AppEvent::HooksLoaded(count) => {
+                self.hooks_count = count;
+            }
             AppEvent::TurnError(message) => {
                 self.messages.push(Message::new(Role::System, format!("error: {message}")));
                 self.status = Status::Idle;
@@ -1393,7 +1443,7 @@ impl TuiState {
                 self.settings_selected = self.settings_selected.saturating_sub(1);
             }
             KeyCode::Down => {
-                self.settings_selected = (self.settings_selected + 1).min(4);
+                self.settings_selected = (self.settings_selected + 1).min(5);
             }
             KeyCode::Left | KeyCode::Right => {
                 if self.settings_selected == 0 {
@@ -1424,6 +1474,7 @@ impl TuiState {
                     self.wrap = !self.wrap;
                     self.prefs_dirty = true;
                 }
+                4 => {}
                 _ => self.settings_open = false,
             },
             _ => {}
@@ -1564,6 +1615,42 @@ impl TuiState {
     fn handle_session_picker_key(&mut self, key: KeyEvent) -> Vec<Effect> {
         let total = self.sessions.len() + 1;
         let selected = self.session_picker_index();
+        if let Some(mut buffer) = self.session_rename.clone() {
+            match key.code {
+                KeyCode::Esc => {
+                    self.session_rename = None;
+                }
+                KeyCode::Backspace => {
+                    buffer.pop();
+                    self.session_rename = Some(buffer);
+                }
+                KeyCode::Char(ch)
+                    if !key.modifiers.contains(KeyModifiers::CONTROL)
+                        && !key.modifiers.contains(KeyModifiers::ALT) =>
+                {
+                    if buffer.chars().count() < 80 {
+                        buffer.push(ch);
+                    }
+                    self.session_rename = Some(buffer);
+                }
+                KeyCode::Enter => {
+                    self.session_rename = None;
+                    let title = buffer.trim().to_string();
+                    if title.is_empty() || selected == 0 {
+                        return Vec::new();
+                    }
+                    if let Some(entry) = self.sessions.get_mut(selected - 1) {
+                        entry.title = Some(title.clone());
+                        return vec![Effect::RenameSession {
+                            id: entry.id.clone(),
+                            title,
+                        }];
+                    }
+                }
+                _ => {}
+            }
+            return Vec::new();
+        }
         let confirm = self
             .session_picker
             .as_ref()
@@ -1590,6 +1677,17 @@ impl TuiState {
         match key.code {
             KeyCode::Esc => {
                 self.session_picker = None;
+                self.session_rename = None;
+            }
+            KeyCode::Char('r') => {
+                if selected > 0 {
+                    let existing = self
+                        .sessions
+                        .get(selected - 1)
+                        .and_then(|entry| entry.title.clone())
+                        .unwrap_or_default();
+                    self.session_rename = Some(existing);
+                }
             }
             KeyCode::Up => {
                 if let Some(picker) = self.session_picker.as_mut() {
@@ -2843,7 +2941,7 @@ mod tests {
         for _ in 0..3 {
             state.apply(key(KeyCode::Down));
         }
-        assert_eq!(state.settings_selected, 4);
+        assert_eq!(state.settings_selected, 5);
     }
 
     #[test]
@@ -3099,6 +3197,7 @@ mod tests {
         let mut state = TuiState::new();
         state.apply(Event::App(AppEvent::SessionsLoaded(vec![SessionEntry {
             id: "abc".to_string(),
+            title: None,
             model: "m".to_string(),
             messages: 2,
             updated_at: 10,
@@ -3195,5 +3294,104 @@ mod tests {
         typed(&mut state, "/find");
         state.apply(key(KeyCode::Enter));
         assert!(state.find.is_some());
+    }
+
+    #[test]
+    fn model_fallback_updates_model_and_adds_notice() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::ModelFallback {
+            from: "claude-sonnet".to_string(),
+            to: "claude-haiku".to_string(),
+            reason: "overloaded".to_string(),
+        }));
+        assert_eq!(state.model, "claude-haiku");
+        assert_eq!(state.messages.len(), 1);
+        assert_eq!(state.messages[0].role, Role::Divider);
+        assert!(state.messages[0].text().contains("claude-sonnet → claude-haiku"));
+        assert!(state.messages[0].text().contains("overloaded"));
+    }
+
+    #[test]
+    fn hook_denied_adds_a_transcript_line() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::HookDenied {
+            tool: "write".to_string(),
+            reason: "blocked by policy".to_string(),
+        }));
+        assert_eq!(state.messages.len(), 1);
+        assert_eq!(state.messages[0].role, Role::System);
+        assert_eq!(
+            state.messages[0].text(),
+            "hook denied write: blocked by policy"
+        );
+    }
+
+    #[test]
+    fn hooks_loaded_sets_the_settings_indicator() {
+        let mut state = TuiState::new();
+        assert_eq!(state.hooks_count, 0);
+        state.apply(Event::App(AppEvent::HooksLoaded(2)));
+        assert_eq!(state.hooks_count, 2);
+    }
+
+    #[test]
+    fn session_titles_show_up_and_can_be_renamed_from_the_picker() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::SessionsLoaded(vec![SessionEntry {
+            id: "abc".to_string(),
+            title: Some("Fix compile".to_string()),
+            model: "m".to_string(),
+            messages: 2,
+            updated_at: 10,
+        }])));
+        state.session_id = "abc".to_string();
+        assert_eq!(state.session_title().as_deref(), Some("Fix compile"));
+        state.apply(Event::App(AppEvent::SessionTitleChanged {
+            id: "abc".to_string(),
+            title: "Build green".to_string(),
+        }));
+        assert_eq!(state.session_title().as_deref(), Some("Build green"));
+
+        state.session_picker = Some(SessionPicker {
+            selected: 1,
+            confirm_delete: false,
+        });
+        state.apply(key(KeyCode::Char('r')));
+        assert_eq!(state.session_rename.as_deref(), Some("Build green"));
+        for ch in " v2".chars() {
+            state.apply(key(KeyCode::Char(ch)));
+        }
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(
+            effects,
+            vec![Effect::RenameSession {
+                id: "abc".to_string(),
+                title: "Build green v2".to_string(),
+            }]
+        );
+        assert!(state.session_rename.is_none());
+        assert_eq!(state.session_title().as_deref(), Some("Build green v2"));
+    }
+
+    #[test]
+    fn session_rename_esc_cancels_without_effect() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::SessionsLoaded(vec![SessionEntry {
+            id: "abc".to_string(),
+            title: None,
+            model: "m".to_string(),
+            messages: 2,
+            updated_at: 10,
+        }])));
+        state.session_picker = Some(SessionPicker {
+            selected: 1,
+            confirm_delete: false,
+        });
+        state.apply(key(KeyCode::Char('r')));
+        state.apply(key(KeyCode::Char('x')));
+        let effects = state.apply(key(KeyCode::Esc));
+        assert!(effects.is_empty());
+        assert!(state.session_rename.is_none());
+        assert!(state.sessions[0].title.is_none());
     }
 }

@@ -6,7 +6,9 @@ use std::thread::JoinHandle;
 
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
-use tipple_config::{CommandLoader, CommandResolver, Config, Permission, ProviderConfig};
+use tipple_config::{
+    CommandLoader, CommandResolver, Config, HookEvent, Permission, ProviderConfig,
+};
 use tipple_loop::{AgentEvent, AgentLoop, Cancellation, LoopConfig, LoopOutcome};
 use tipple_provider::{Message, ProviderRegistry, Role as ProviderRole};
 use tipple_session::{Session, SessionStore};
@@ -28,6 +30,7 @@ pub enum CoreCommand {
     Cancel,
     Approve { request_id: u64, decision: ApprovalDecision },
     SwitchModel { provider: String, model: String },
+    RenameSession { id: String, title: String },
     NewSession,
     ResumeSession(String),
     RefreshSessions,
@@ -197,7 +200,9 @@ pub fn agent_event_to_app_events(event: AgentEvent) -> Vec<AppEvent> {
             }
         }
         AgentEvent::TodoUpdated { .. } => Vec::new(),
-        AgentEvent::ModelFallback { .. } => Vec::new(),
+        AgentEvent::ModelFallback { from, to, reason } => {
+            vec![AppEvent::ModelFallback { from, to, reason }]
+        }
         AgentEvent::Error { message } => vec![AppEvent::TurnError(message)],
     }
 }
@@ -288,6 +293,7 @@ struct Worker {
     events: std::sync::mpsc::Sender<AppEvent>,
     approvals: Arc<ApprovalState>,
     commands: CommandResolver,
+    titles: HashMap<String, String>,
 }
 
 impl Worker {
@@ -311,6 +317,7 @@ impl Worker {
             events,
             approvals,
             commands,
+            titles: HashMap::new(),
         }
     }
 
@@ -404,9 +411,33 @@ impl Worker {
     }
 
     fn handle_agent_event(&mut self, event: AgentEvent) {
+        let hook_denied = hook_denied_notice(self.has_pre_tool_hooks(), &event);
+        if let Some((tool, reason)) = hook_denied {
+            self.emit(AppEvent::HookDenied { tool, reason });
+        }
         for app_event in agent_event_to_app_events(event) {
             self.emit(app_event);
         }
+    }
+
+    fn has_pre_tool_hooks(&self) -> bool {
+        !self.config.hooks.entries_for(HookEvent::PreToolUse).is_empty()
+    }
+
+    fn rename_session(&mut self, id: String, title: String) {
+        let title = title.trim().to_string();
+        if title.is_empty() {
+            return;
+        }
+        let path = self.store.session_path(&id);
+        if let Err(err) = append_session_title(&path, &title) {
+            self.emit(AppEvent::TurnError(format!(
+                "session rename failed for {id}: {err}"
+            )));
+            return;
+        }
+        self.titles.insert(id.clone(), title.clone());
+        self.emit(AppEvent::SessionTitleChanged { id, title });
     }
 
     async fn finish_turn(&mut self, turn: ActiveTurn) {
@@ -554,11 +585,18 @@ impl Worker {
         let entries = match self.store.list() {
             Ok(list) => list
                 .into_iter()
-                .map(|summary| SessionEntry {
-                    id: summary.id,
-                    model: summary.model,
-                    messages: summary.message_count,
-                    updated_at: summary.updated_at,
+                .map(|summary| {
+                    let title = summary
+                        .title
+                        .clone()
+                        .or_else(|| self.titles.get(&summary.id).cloned());
+                    SessionEntry {
+                        id: summary.id,
+                        title,
+                        model: summary.model,
+                        messages: summary.message_count,
+                        updated_at: summary.updated_at,
+                    }
                 })
                 .collect(),
             Err(err) => {
@@ -568,6 +606,45 @@ impl Worker {
         };
         self.emit(AppEvent::SessionsLoaded(entries));
     }
+}
+
+fn append_session_title(path: &std::path::Path, title: &str) -> Result<(), String> {
+    let line = serde_json::to_string(&tipple_session::SessionEvent::custom(
+        "title",
+        serde_json::json!({ "title": title }),
+    ))
+    .map_err(|err| err.to_string())?;
+    use std::io::Write;
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(path)
+        .map_err(|err| err.to_string())?;
+    file.write_all(format!("{line}\n").as_bytes())
+        .map_err(|err| err.to_string())
+}
+
+fn hook_denied_notice(
+    has_pre_tool_hooks: bool,
+    event: &AgentEvent,
+) -> Option<(String, String)> {
+    if !has_pre_tool_hooks {
+        return None;
+    }
+    let AgentEvent::ToolOutput {
+        name,
+        content,
+        is_error: true,
+        ..
+    } = event
+    else {
+        return None;
+    };
+    let rest = content.strip_prefix("permission denied for tool ")?;
+    let (tool, reason) = rest.split_once(": ")?;
+    if tool != name {
+        return None;
+    }
+    Some((tool.to_string(), reason.to_string()))
 }
 
 fn select_provider(config: &Config, available: &[String]) -> String {
@@ -615,6 +692,7 @@ async fn run_worker(
         });
     }
     worker.emit(AppEvent::TemplatesLoaded(worker.template_commands()));
+    worker.emit(AppEvent::HooksLoaded(worker.config.hooks.entries.len()));
     worker.ensure_session();
     worker.refresh_workspace();
     let mut active: Option<ActiveTurn> = None;
@@ -646,6 +724,9 @@ async fn run_worker(
                         }
                         Some(CoreCommand::SwitchModel { provider, model }) => {
                             worker.switch_model(provider, model);
+                        }
+                        Some(CoreCommand::RenameSession { id, title }) => {
+                            worker.rename_session(id, title);
                         }
                         Some(CoreCommand::Quit) | None => {
                             if let Some(token) = &cancel {
@@ -684,6 +765,9 @@ async fn run_worker(
                 }
                 Some(CoreCommand::SwitchModel { provider, model }) => {
                     worker.switch_model(provider, model);
+                }
+                Some(CoreCommand::RenameSession { id, title }) => {
+                    worker.rename_session(id, title);
                 }
                 Some(CoreCommand::NewSession) => worker.new_session(),
                 Some(CoreCommand::ResumeSession(id)) => worker.resume_session(&id),
@@ -963,4 +1047,70 @@ mod tests {
 
     #[allow(dead_code)]
     fn unused_tool_error(_: ToolError) {}
+
+    #[test]
+    fn model_fallback_event_maps_to_app_event() {
+        let events = agent_event_to_app_events(AgentEvent::ModelFallback {
+            from: "claude-sonnet".to_string(),
+            to: "claude-haiku".to_string(),
+            reason: "overloaded".to_string(),
+        });
+        assert_eq!(
+            events,
+            vec![AppEvent::ModelFallback {
+                from: "claude-sonnet".to_string(),
+                to: "claude-haiku".to_string(),
+                reason: "overloaded".to_string(),
+            }]
+        );
+    }
+
+    #[test]
+    fn hook_denied_notice_matches_tool_and_matcher() {
+        let event = AgentEvent::ToolOutput {
+            id: "c1".to_string(),
+            name: "write".to_string(),
+            content: "permission denied for tool write: blocked by policy".to_string(),
+            is_error: true,
+            display: tipple_tools::ToolDisplay::new(
+                tipple_tools::ToolKind::Other,
+                "write".to_string(),
+            ),
+        };
+        assert_eq!(
+            hook_denied_notice(true, &event),
+            Some(("write".to_string(), "blocked by policy".to_string()))
+        );
+        assert!(hook_denied_notice(false, &event).is_none());
+        let other = AgentEvent::ToolOutput {
+            id: "c2".to_string(),
+            name: "shell".to_string(),
+            content: "permission denied for tool write: blocked by policy".to_string(),
+            is_error: true,
+            display: tipple_tools::ToolDisplay::new(
+                tipple_tools::ToolKind::Other,
+                "shell".to_string(),
+            ),
+        };
+        assert!(hook_denied_notice(true, &other).is_none());
+    }
+
+    #[test]
+    fn append_session_title_round_trips_through_the_store() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-core-title-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = SessionStore::new(&dir);
+        let session = store
+            .create(dir.display().to_string(), "m".to_string())
+            .unwrap();
+        let id = session.id().to_string();
+        append_session_title(&store.session_path(&id), "Build green").unwrap();
+        let listed = store.list().unwrap();
+        assert_eq!(listed[0].title.as_deref(), Some("Build green"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

@@ -1043,11 +1043,13 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
         Span::styled(
             format!(
                 "session {}  ",
-                if state.session_id.is_empty() {
-                    "new"
-                } else {
-                    state.session_id.as_str()
-                }
+                state.session_title().unwrap_or_else(|| {
+                    if state.session_id.is_empty() {
+                        "new".to_string()
+                    } else {
+                        state.session_id.clone()
+                    }
+                })
             ),
             Style::default().fg(theme.muted),
         ),
@@ -1363,10 +1365,13 @@ fn draw_session_picker(frame: &mut Frame, state: &TuiState, area: Rect) {
             Style::default().fg(theme.foreground)
         };
         let marker = if is_selected { "▸ " } else { "  " };
+        let label = match entry.title.as_deref().filter(|title| !title.trim().is_empty()) {
+            Some(title) => format!("{title}  {}", entry.id),
+            None => entry.id.clone(),
+        };
         lines.push(Line::from(Span::styled(
             format!(
-                "{marker}{}  {} · {} msgs · {}",
-                entry.id,
+                "{marker}{label}  {} · {} msgs · {}",
                 entry.model,
                 entry.messages,
                 format_timestamp(entry.updated_at)
@@ -1375,7 +1380,19 @@ fn draw_session_picker(frame: &mut Frame, state: &TuiState, area: Rect) {
         )));
     }
     lines.push(Line::from(""));
-    if picker.confirm_delete {
+    if let Some(buffer) = &state.session_rename {
+        let id = state
+            .sessions
+            .get(selected.saturating_sub(1))
+            .map(|entry| entry.id.clone())
+            .unwrap_or_default();
+        lines.push(Line::from(Span::styled(
+            format!("  Rename {id}: {buffer}▊  Enter save · Esc cancel"),
+            Style::default()
+                .fg(theme.accent)
+                .add_modifier(Modifier::BOLD),
+        )));
+    } else if picker.confirm_delete {
         let id = state
             .sessions
             .get(selected.saturating_sub(1))
@@ -1389,7 +1406,7 @@ fn draw_session_picker(frame: &mut Frame, state: &TuiState, area: Rect) {
         )));
     } else {
         lines.push(Line::from(Span::styled(
-            " ↑↓ move · Enter resume · n new · d delete · Esc cancel",
+            " ↑↓ move · Enter resume · n new · r rename · d delete · Esc cancel",
             Style::default().fg(theme.muted),
         )));
     }
@@ -1520,6 +1537,14 @@ fn draw_settings_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
         (
             "Word wrap",
             if state.wrap { "on" } else { "off" }.to_string(),
+        ),
+        (
+            "Hooks",
+            match state.hooks_count {
+                0 => "none".to_string(),
+                1 => "1 configured".to_string(),
+                count => format!("{count} configured"),
+            },
         ),
         ("Close", "Esc".to_string()),
     ];
@@ -2213,6 +2238,7 @@ mod tests {
         state.apply(Event::App(AppEvent::SessionsLoaded(vec![
             crate::state::SessionEntry {
                 id: "abc".to_string(),
+                title: Some("Fix compile".to_string()),
                 model: "claude-sonnet".to_string(),
                 messages: 3,
                 updated_at: 1_700_000_000_000,
@@ -2324,5 +2350,54 @@ mod tests {
         let text = render(&mut state, 100, 30);
         assert!(text.contains("Word wrap"));
         assert!(text.contains("on"));
+    }
+
+    #[test]
+    fn session_picker_and_status_bar_show_titles() {
+        let mut state = TuiState::new();
+        state.session_id = "abc".to_string();
+        state.apply(Event::App(crate::state::AppEvent::SessionsLoaded(vec![
+            crate::state::SessionEntry {
+                id: "abc".to_string(),
+                title: Some("Fix compile".to_string()),
+                model: "claude-sonnet".to_string(),
+                messages: 3,
+                updated_at: 1_700_000_000_000,
+            },
+        ])));
+        state.session_picker = Some(crate::state::SessionPicker {
+            selected: 1,
+            confirm_delete: false,
+        });
+        let text = render(&mut state, 100, 30);
+        assert!(text.contains("Fix compile"));
+        assert!(text.contains("r rename"));
+        state.session_rename = Some("Build green".to_string());
+        let renaming = render(&mut state, 100, 30);
+        assert!(renaming.contains("Rename abc: Build green"));
+    }
+
+    #[test]
+    fn settings_and_transcript_render_hook_and_fallback_states() {
+        let mut state = TuiState::new();
+        state.settings_open = true;
+        state.apply(Event::App(crate::state::AppEvent::HooksLoaded(2)));
+        let settings = render(&mut state, 100, 30);
+        assert!(settings.contains("Hooks"));
+        assert!(settings.contains("2 configured"));
+        state.settings_open = false;
+        state.apply(Event::App(crate::state::AppEvent::ModelFallback {
+            from: "a".to_string(),
+            to: "b".to_string(),
+            reason: "rate limited".to_string(),
+        }));
+        state.apply(Event::App(crate::state::AppEvent::HookDenied {
+            tool: "write".to_string(),
+            reason: "blocked by policy".to_string(),
+        }));
+        let text = render(&mut state, 100, 30);
+        assert!(text.contains("model fallback"));
+        assert!(text.contains("rate limited"));
+        assert!(text.contains("hook denied write"));
     }
 }
