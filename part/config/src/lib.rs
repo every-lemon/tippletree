@@ -160,6 +160,12 @@ impl Default for SubagentsConfig {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SessionsConfig {
+    pub auto_prune_days: Option<u64>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -170,6 +176,7 @@ pub struct Config {
     pub compaction: CompactionConfig,
     pub subagents: SubagentsConfig,
     pub hooks: HooksConfig,
+    pub sessions: SessionsConfig,
 }
 
 impl Default for Config {
@@ -182,6 +189,7 @@ impl Default for Config {
             compaction: CompactionConfig::default(),
             subagents: SubagentsConfig::default(),
             hooks: HooksConfig::default(),
+            sessions: SessionsConfig::default(),
         }
     }
 }
