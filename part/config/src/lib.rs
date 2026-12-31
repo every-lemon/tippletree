@@ -74,11 +74,49 @@ pub struct ProviderConfig {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum CustomCommand {
+    Argv(Vec<String>),
+    Shell(String),
+}
+
+impl Default for CustomCommand {
+    fn default() -> Self {
+        Self::Shell(String::new())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CustomToolConfig {
+    pub description: String,
+    pub command: CustomCommand,
+    pub parameters: serde_json::Value,
+    pub timeout: u64,
+    pub permission: Permission,
+    pub env_allowlist: Vec<String>,
+}
+
+impl Default for CustomToolConfig {
+    fn default() -> Self {
+        Self {
+            description: String::new(),
+            command: CustomCommand::default(),
+            parameters: serde_json::json!({"type": "object"}),
+            timeout: 30_000,
+            permission: Permission::Ask,
+            env_allowlist: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ToolsConfig {
     pub default: Permission,
     pub permissions: BTreeMap<String, Permission>,
     pub rules: BTreeMap<String, BTreeMap<String, Permission>>,
+    pub custom: BTreeMap<String, CustomToolConfig>,
 }
 
 impl Default for ToolsConfig {
@@ -87,6 +125,7 @@ impl Default for ToolsConfig {
             default: Permission::Ask,
             permissions: BTreeMap::new(),
             rules: BTreeMap::new(),
+            custom: BTreeMap::new(),
         }
     }
 }
