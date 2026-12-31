@@ -1,4 +1,7 @@
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{
+    KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
+use ratatui::layout::Rect;
 
 pub const SPINNER_FRAMES: [&str; 10] = [
     "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏",
@@ -9,11 +12,19 @@ pub const CURSOR_BLINK_MS: u64 = 500;
 pub const SHIMMER_PERIOD_MS: u64 = 2000;
 pub const ACTIVE_FRAME_MS: u64 = 33;
 pub const IDLE_FRAME_MS: u64 = 250;
+pub const OVERLAY_ANIM_MS: u64 = 150;
 
-pub const COMMANDS: [(&str, &str); 6] = [
+pub const DEFAULT_SIDEBAR_WIDTH: u16 = 38;
+pub const SIDEBAR_MIN_WIDTH: u16 = 100;
+pub const SIDEBAR_MIN_PANE: u16 = 20;
+pub const SIDEBAR_MAX_PANE: u16 = 60;
+
+pub const COMMANDS: [(&str, &str); 8] = [
     ("/model", "Switch the active model"),
     ("/sessions", "New or resume a session"),
     ("/new", "Start a new session"),
+    ("/mouse", "Toggle mouse capture"),
+    ("/animations", "Toggle reduced motion"),
     ("/clear", "Clear the transcript"),
     ("/help", "Show keys and commands"),
     ("/quit", "Exit TippleTree"),
@@ -25,6 +36,7 @@ pub enum Role {
     Assistant,
     Tool,
     System,
+    Divider,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +53,14 @@ pub struct ToolCall {
     pub summary: String,
     pub status: ToolStatus,
     pub output: String,
+    pub expanded: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SubagentPart {
+    pub id: String,
+    pub text: String,
+    pub expanded: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +68,7 @@ pub enum Part {
     Text(String),
     Reasoning(String),
     Tool(ToolCall),
+    Subagent(SubagentPart),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,6 +116,16 @@ impl Message {
             })
             .collect()
     }
+
+    pub fn subagents(&self) -> Vec<&SubagentPart> {
+        self.parts
+            .iter()
+            .filter_map(|part| match part {
+                Part::Subagent(subagent) => Some(subagent),
+                _ => None,
+            })
+            .collect()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,6 +138,92 @@ pub struct ModelOption {
 pub struct ModelPicker {
     pub filter: String,
     pub selected: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SideTab {
+    Files,
+    Diff,
+    Todo,
+    Usage,
+}
+
+impl SideTab {
+    pub fn from_index(index: usize) -> Self {
+        match index % 4 {
+            0 => SideTab::Files,
+            1 => SideTab::Diff,
+            2 => SideTab::Todo,
+            _ => SideTab::Usage,
+        }
+    }
+
+    pub fn index(&self) -> usize {
+        match self {
+            SideTab::Files => 0,
+            SideTab::Diff => 1,
+            SideTab::Todo => 2,
+            SideTab::Usage => 3,
+        }
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            SideTab::Files => "Files",
+            SideTab::Diff => "Diff",
+            SideTab::Todo => "Todo",
+            SideTab::Usage => "Usage",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileEntry {
+    pub path: String,
+    pub status: Option<char>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiffLine {
+    pub kind: char,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TodoItem {
+    pub text: String,
+    pub done: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HitKind {
+    Tool,
+    Subagent,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Hit {
+    pub x: u16,
+    pub y: u16,
+    pub width: u16,
+    pub message: usize,
+    pub part: usize,
+    pub kind: HitKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PaneRects {
+    pub tab_bar: Rect,
+    pub transcript: Rect,
+    pub composer: Rect,
+    pub status_bar: Rect,
+    pub sidebar: Option<Rect>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DragState {
+    pub start_x: u16,
+    pub start_width: u16,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -163,7 +280,7 @@ pub enum AppEvent {
     ToolCallProgress(String),
     ToolCallCompleted { ok: bool },
     MessageCompleted,
-    Usage { tokens: u64, cost_micros: u64 },
+    Usage { input_tokens: u64, output_tokens: u64, cost_micros: u64 },
     Info(String),
     PermissionRequested { request_id: u64, tool: String, input: String },
     SessionChanged { id: String },
@@ -171,12 +288,18 @@ pub enum AppEvent {
     SessionRestored { id: String, messages: Vec<RestoredMessage>, tokens: u64, cost_micros: u64 },
     RuntimeReady { provider: String, model: String, models: Vec<ModelOption> },
     TurnError(String),
+    Compacted { saved_tokens: u32 },
+    SubagentEvent { subagent_id: String, text: String },
+    TodoUpdated(Vec<TodoItem>),
+    FilesUpdated(Vec<FileEntry>),
+    DiffUpdated(Vec<DiffLine>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     Tick(u64),
     Key(KeyEvent),
+    Mouse(MouseEvent),
     Paste(String),
     Resize(u16, u16),
     App(AppEvent),
@@ -202,6 +325,12 @@ pub struct TuiState {
     pub history_pos: Option<usize>,
     pub focus: Focus,
     pub sidebar_open: bool,
+    pub sidebar_width: u16,
+    pub sidebar_scroll: usize,
+    pub tab: SideTab,
+    pub files: Vec<FileEntry>,
+    pub diff: Vec<DiffLine>,
+    pub todos: Vec<TodoItem>,
     pub scroll_from_bottom: usize,
     pub status: Status,
     pub provider: String,
@@ -217,12 +346,21 @@ pub struct TuiState {
     pub help_open: bool,
     pub reasoning_expanded: bool,
     pub tools_expanded: bool,
-    pub tokens: u64,
+    pub subagents_expanded: bool,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
     pub cost_micros: u64,
     pub elapsed_ms: u64,
     pub quit: bool,
     pub had_user_message: bool,
     pub info: Option<String>,
+    pub mouse_enabled: bool,
+    pub reduced_motion: bool,
+    pub prefs_dirty: bool,
+    pub pane_rects: Option<PaneRects>,
+    pub hits: Vec<Hit>,
+    pub drag: Option<DragState>,
+    pub overlay_since: Option<u64>,
 }
 
 impl Default for TuiState {
@@ -241,6 +379,12 @@ impl TuiState {
             history_pos: None,
             focus: Focus::Composer,
             sidebar_open: false,
+            sidebar_width: DEFAULT_SIDEBAR_WIDTH,
+            sidebar_scroll: 0,
+            tab: SideTab::Files,
+            files: Vec::new(),
+            diff: Vec::new(),
+            todos: Vec::new(),
             scroll_from_bottom: 0,
             status: Status::Idle,
             provider: "anthropic".to_string(),
@@ -256,13 +400,26 @@ impl TuiState {
             help_open: false,
             reasoning_expanded: false,
             tools_expanded: false,
-            tokens: 0,
+            subagents_expanded: false,
+            input_tokens: 0,
+            output_tokens: 0,
             cost_micros: 0,
             elapsed_ms: 0,
             quit: false,
             had_user_message: false,
             info: None,
+            mouse_enabled: true,
+            reduced_motion: false,
+            prefs_dirty: false,
+            pane_rects: None,
+            hits: Vec::new(),
+            drag: None,
+            overlay_since: None,
         }
+    }
+
+    pub fn tokens(&self) -> u64 {
+        self.input_tokens + self.output_tokens
     }
 
     pub fn is_streaming(&self) -> bool {
@@ -274,7 +431,27 @@ impl TuiState {
     }
 
     pub fn is_animating(&self) -> bool {
-        self.is_streaming() || self.is_splash()
+        !self.reduced_motion && (self.is_streaming() || self.is_splash() || self.overlay_animating())
+    }
+
+    pub fn overlay_animating(&self) -> bool {
+        match self.overlay_since {
+            Some(started) => self.elapsed_ms.saturating_sub(started) < OVERLAY_ANIM_MS,
+            None => false,
+        }
+    }
+
+    pub fn overlay_progress(&self) -> f32 {
+        if self.reduced_motion {
+            return 1.0;
+        }
+        match self.overlay_since {
+            Some(started) => {
+                let elapsed = self.elapsed_ms.saturating_sub(started);
+                (elapsed as f32 / OVERLAY_ANIM_MS as f32).clamp(0.0, 1.0)
+            }
+            None => 1.0,
+        }
     }
 
     pub fn frame_timeout_ms(&self) -> u64 {
@@ -286,15 +463,21 @@ impl TuiState {
     }
 
     pub fn spinner_frame(&self) -> &'static str {
+        if self.reduced_motion {
+            return SPINNER_FRAMES[0];
+        }
         let index = (self.elapsed_ms / SPINNER_FRAME_MS) as usize % SPINNER_FRAMES.len();
         SPINNER_FRAMES[index]
     }
 
     pub fn cursor_visible(&self) -> bool {
-        (self.elapsed_ms / CURSOR_BLINK_MS) % 2 == 0 || self.is_streaming()
+        self.reduced_motion || (self.elapsed_ms / CURSOR_BLINK_MS) % 2 == 0 || self.is_streaming()
     }
 
     pub fn shimmer_phase(&self) -> f32 {
+        if self.reduced_motion {
+            return 0.25;
+        }
         (self.elapsed_ms % SHIMMER_PERIOD_MS) as f32 / SHIMMER_PERIOD_MS as f32
     }
 
@@ -374,13 +557,61 @@ impl TuiState {
         }
     }
 
+    pub fn session_picker_index(&self) -> usize {
+        let selected = self
+            .session_picker
+            .as_ref()
+            .map(|picker| picker.selected)
+            .unwrap_or(0);
+        selected.min(self.sessions.len())
+    }
+
+    pub fn set_models(&mut self, models: Vec<ModelOption>) {
+        if !models.is_empty() {
+            self.models = models;
+        }
+    }
+
+    pub fn update_layout(&mut self, area: Rect) {
+        self.pane_rects = Some(crate::ui::layout(
+            area,
+            crate::ui::composer_height(self),
+            self.sidebar_open,
+            self.sidebar_width,
+        ));
+    }
+
+    fn mark_overlay(&mut self, open: bool) {
+        if open {
+            if self.overlay_since.is_none() {
+                self.overlay_since = Some(self.elapsed_ms);
+            }
+        } else {
+            self.overlay_since = None;
+        }
+    }
+
+    fn sync_overlay(&mut self) {
+        let open = self.approval.is_some()
+            || self.model_picker.is_some()
+            || self.help_open
+            || self.session_picker.is_some()
+            || self.palette_active();
+        self.mark_overlay(open);
+    }
+
     pub fn apply(&mut self, event: Event) -> Vec<Effect> {
         match event {
             Event::Tick(dt) => {
                 self.elapsed_ms = self.elapsed_ms.saturating_add(dt);
                 Vec::new()
             }
-            Event::Key(key) => self.handle_key(key),
+            Event::Key(key) => {
+                let effects = self.handle_key(key);
+                self.sync_overlay();
+                effects
+            }
+            Event::Mouse(mouse) => self.handle_mouse(mouse),
             Event::Paste(text) => {
                 if self.focus == Focus::Composer && self.model_picker.is_none() {
                     self.insert_str(&text.replace(['\r', '\n'], " "));
@@ -390,6 +621,7 @@ impl TuiState {
             Event::Resize(_, _) => Vec::new(),
             Event::App(app) => {
                 self.apply_app(app);
+                self.sync_overlay();
                 Vec::new()
             }
         }
@@ -430,6 +662,7 @@ impl TuiState {
                     summary,
                     status: ToolStatus::Running,
                     output: String::new(),
+                    expanded: false,
                 }));
                 self.status = Status::Streaming;
                 self.scroll_from_bottom = 0;
@@ -456,14 +689,52 @@ impl TuiState {
                     }
                 }
             }
+            AppEvent::SubagentEvent { subagent_id, text } => {
+                let message = self.current_message();
+                let existing = message.parts.iter_mut().rev().find_map(|part| match part {
+                    Part::Subagent(subagent) if subagent.id == subagent_id => Some(subagent),
+                    _ => None,
+                });
+                match existing {
+                    Some(subagent) => subagent.text.push_str(&text),
+                    None => message.parts.push(Part::Subagent(SubagentPart {
+                        id: subagent_id,
+                        text,
+                        expanded: false,
+                    })),
+                }
+                self.status = Status::Streaming;
+                self.scroll_from_bottom = 0;
+            }
+            AppEvent::Compacted { saved_tokens } => {
+                self.messages.push(Message::new(
+                    Role::Divider,
+                    format!("context compacted · saved {saved_tokens} tokens"),
+                ));
+                self.scroll_from_bottom = 0;
+            }
+            AppEvent::TodoUpdated(items) => {
+                self.todos = items;
+            }
+            AppEvent::FilesUpdated(files) => {
+                self.files = files;
+            }
+            AppEvent::DiffUpdated(lines) => {
+                self.diff = lines;
+            }
             AppEvent::MessageCompleted => {
                 if let Some(message) = self.messages.last_mut() {
                     message.streaming = false;
                 }
                 self.status = Status::Idle;
             }
-            AppEvent::Usage { tokens, cost_micros } => {
-                self.tokens = tokens;
+            AppEvent::Usage {
+                input_tokens,
+                output_tokens,
+                cost_micros,
+            } => {
+                self.input_tokens = input_tokens;
+                self.output_tokens = output_tokens;
                 self.cost_micros = cost_micros;
             }
             AppEvent::Info(text) => {
@@ -504,7 +775,8 @@ impl TuiState {
                 for entry in messages {
                     self.messages.push(Message::new(entry.role, entry.text));
                 }
-                self.tokens = tokens;
+                self.input_tokens = tokens;
+                self.output_tokens = 0;
                 self.cost_micros = cost_micros;
                 self.status = Status::Idle;
                 self.approval = None;
@@ -526,21 +798,6 @@ impl TuiState {
                 self.scroll_from_bottom = 0;
             }
         }
-    }
-
-    pub fn set_models(&mut self, models: Vec<ModelOption>) {
-        if !models.is_empty() {
-            self.models = models;
-        }
-    }
-
-    pub fn session_picker_index(&self) -> usize {
-        let selected = self
-            .session_picker
-            .as_ref()
-            .map(|picker| picker.selected)
-            .unwrap_or(0);
-        selected.min(self.sessions.len())
     }
 
     fn current_message(&mut self) -> &mut Message {
@@ -655,6 +912,11 @@ impl TuiState {
             KeyCode::Char('k') => self.scroll_up(1),
             KeyCode::Char('r') => self.reasoning_expanded = !self.reasoning_expanded,
             KeyCode::Char('t') => self.tools_expanded = !self.tools_expanded,
+            KeyCode::Char('s') => self.subagents_expanded = !self.subagents_expanded,
+            KeyCode::Char('1') => self.tab = SideTab::Files,
+            KeyCode::Char('2') => self.tab = SideTab::Diff,
+            KeyCode::Char('3') => self.tab = SideTab::Todo,
+            KeyCode::Char('4') => self.tab = SideTab::Usage,
             KeyCode::Char('?') => self.help_open = true,
             KeyCode::Char('q') => {
                 if self.input.is_empty() && !self.is_streaming() {
@@ -825,6 +1087,14 @@ impl TuiState {
             "/new" => {
                 return vec![Effect::NewSession];
             }
+            "/mouse" => {
+                self.mouse_enabled = !self.mouse_enabled;
+                self.prefs_dirty = true;
+            }
+            "/animations" => {
+                self.reduced_motion = !self.reduced_motion;
+                self.prefs_dirty = true;
+            }
             "/clear" => {
                 self.messages.clear();
                 self.info = Some("cleared".to_string());
@@ -899,6 +1169,109 @@ impl TuiState {
             _ => {}
         }
         Vec::new()
+    }
+
+    pub fn handle_mouse(&mut self, mouse: MouseEvent) -> Vec<Effect> {
+        if !self.mouse_enabled {
+            return Vec::new();
+        }
+        let Some(rects) = self.pane_rects else {
+            return Vec::new();
+        };
+        let col = mouse.column;
+        let row = mouse.row;
+        match mouse.kind {
+            MouseEventKind::Down(MouseButton::Left) => {
+                if let Some(sidebar) = rects.sidebar {
+                    let edge = sidebar.x;
+                    if (col == edge || col + 1 == edge)
+                        && row >= sidebar.y
+                        && row < sidebar.y + sidebar.height
+                    {
+                        self.drag = Some(DragState {
+                            start_x: col,
+                            start_width: sidebar.width,
+                        });
+                        return Vec::new();
+                    }
+                    if point_in(sidebar, col, row) {
+                        let tab_row = sidebar.y + 1;
+                        if row == tab_row && sidebar.width > 2 {
+                            let inner_x = col.saturating_sub(sidebar.x + 1);
+                            let inner_w = sidebar.width.saturating_sub(2).max(1);
+                            let index = (inner_x as usize * 4 / inner_w as usize).min(3);
+                            self.tab = SideTab::from_index(index);
+                        }
+                        return Vec::new();
+                    }
+                }
+                if let Some(hit) = self
+                    .hits
+                    .iter()
+                    .find(|hit| point_in(hit_rect(hit), col, row))
+                    .copied()
+                {
+                    self.toggle_hit(hit);
+                    return Vec::new();
+                }
+                if point_in(rects.composer, col, row) {
+                    self.focus = Focus::Composer;
+                } else if point_in(rects.transcript, col, row) {
+                    self.focus = Focus::Transcript;
+                }
+            }
+            MouseEventKind::Drag(MouseButton::Left) => {
+                if let Some(drag) = self.drag {
+                    let delta = col as i32 - drag.start_x as i32;
+                    let next = drag.start_width as i32 - delta;
+                    let max_width = rects
+                        .transcript
+                        .width
+                        .saturating_add(1)
+                        .min(SIDEBAR_MAX_PANE) as i32;
+                    let clamped = next.clamp(SIDEBAR_MIN_PANE as i32, max_width.max(SIDEBAR_MIN_PANE as i32));
+                    self.sidebar_width = clamped as u16;
+                    self.prefs_dirty = true;
+                }
+            }
+            MouseEventKind::Up(MouseButton::Left) => {
+                self.drag = None;
+            }
+            MouseEventKind::ScrollUp => {
+                if let Some(sidebar) = rects.sidebar {
+                    if point_in(sidebar, col, row) {
+                        self.sidebar_scroll = self.sidebar_scroll.saturating_sub(3);
+                        return Vec::new();
+                    }
+                }
+                self.scroll_up(3);
+            }
+            MouseEventKind::ScrollDown => {
+                if let Some(sidebar) = rects.sidebar {
+                    if point_in(sidebar, col, row) {
+                        self.sidebar_scroll = self.sidebar_scroll.saturating_add(3);
+                        return Vec::new();
+                    }
+                }
+                self.scroll_down(3);
+            }
+            _ => {}
+        }
+        Vec::new()
+    }
+
+    fn toggle_hit(&mut self, hit: Hit) {
+        if let Some(message) = self.messages.get_mut(hit.message) {
+            if let Some(part) = message.parts.get_mut(hit.part) {
+                match (hit.kind, part) {
+                    (HitKind::Tool, Part::Tool(call)) => call.expanded = !call.expanded,
+                    (HitKind::Subagent, Part::Subagent(subagent)) => {
+                        subagent.expanded = !subagent.expanded
+                    }
+                    _ => {}
+                }
+            }
+        }
     }
 
     pub fn char_len(&self) -> usize {
@@ -1081,6 +1454,17 @@ impl TuiState {
     }
 }
 
+pub fn point_in(rect: Rect, x: u16, y: u16) -> bool {
+    x >= rect.x
+        && x < rect.x.saturating_add(rect.width)
+        && y >= rect.y
+        && y < rect.y.saturating_add(rect.height)
+}
+
+pub fn hit_rect(hit: &Hit) -> Rect {
+    Rect::new(hit.x, hit.y, hit.width, 1)
+}
+
 pub fn default_models() -> Vec<ModelOption> {
     vec![
         ModelOption {
@@ -1126,6 +1510,15 @@ mod tests {
         for ch in text.chars() {
             state.apply(key(KeyCode::Char(ch)));
         }
+    }
+
+    fn mouse(kind: MouseEventKind, column: u16, row: u16) -> Event {
+        Event::Mouse(MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        })
     }
 
     #[test]
@@ -1305,7 +1698,7 @@ mod tests {
     }
 
     #[test]
-    fn transcript_toggles_expand_reasoning_and_tools() {
+    fn transcript_toggles_expand_reasoning_tools_subagents_and_tabs() {
         let mut state = TuiState::new();
         state.apply(key(KeyCode::Tab));
         assert!(!state.reasoning_expanded);
@@ -1313,6 +1706,16 @@ mod tests {
         assert!(state.reasoning_expanded);
         state.apply(key(KeyCode::Char('t')));
         assert!(state.tools_expanded);
+        state.apply(key(KeyCode::Char('s')));
+        assert!(state.subagents_expanded);
+        state.apply(key(KeyCode::Char('2')));
+        assert_eq!(state.tab, SideTab::Diff);
+        state.apply(key(KeyCode::Char('3')));
+        assert_eq!(state.tab, SideTab::Todo);
+        state.apply(key(KeyCode::Char('4')));
+        assert_eq!(state.tab, SideTab::Usage);
+        state.apply(key(KeyCode::Char('1')));
+        assert_eq!(state.tab, SideTab::Files);
     }
 
     #[test]
@@ -1328,7 +1731,7 @@ mod tests {
         let mut state = TuiState::new();
         typed(&mut state, "/");
         assert!(state.palette_active());
-        assert_eq!(state.palette_matches().len(), 6);
+        assert_eq!(state.palette_matches().len(), 8);
         typed(&mut state, "he");
         assert_eq!(state.palette_matches().len(), 1);
         assert_eq!(state.palette_matches()[0].0, "/help");
@@ -1350,6 +1753,22 @@ mod tests {
         typed(&mut state, "/clear");
         state.apply(key(KeyCode::Enter));
         assert!(state.messages.is_empty());
+    }
+
+    #[test]
+    fn palette_toggles_mouse_and_animations() {
+        let mut state = TuiState::new();
+        assert!(state.mouse_enabled);
+        assert!(!state.reduced_motion);
+        typed(&mut state, "/mouse");
+        state.apply(key(KeyCode::Enter));
+        assert!(!state.mouse_enabled);
+        assert!(state.prefs_dirty);
+        state.prefs_dirty = false;
+        typed(&mut state, "/animations");
+        state.apply(key(KeyCode::Enter));
+        assert!(state.reduced_motion);
+        assert!(state.prefs_dirty);
     }
 
     #[test]
@@ -1431,6 +1850,54 @@ mod tests {
     }
 
     #[test]
+    fn compacted_and_subagent_events_update_transcript() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::Compacted { saved_tokens: 1200 }));
+        assert_eq!(state.messages.len(), 1);
+        assert_eq!(state.messages[0].role, Role::Divider);
+        assert!(state.messages[0].text().contains("saved 1200 tokens"));
+
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(AppEvent::SubagentEvent {
+            subagent_id: "sub-1".to_string(),
+            text: "working on it".to_string(),
+        }));
+        state.apply(Event::App(AppEvent::SubagentEvent {
+            subagent_id: "sub-1".to_string(),
+            text: " done".to_string(),
+        }));
+        state.apply(Event::App(AppEvent::SubagentEvent {
+            subagent_id: "sub-2".to_string(),
+            text: "second".to_string(),
+        }));
+        let subagents = state.messages[1].subagents();
+        assert_eq!(subagents.len(), 2);
+        assert_eq!(subagents[0].id, "sub-1");
+        assert_eq!(subagents[0].text, "working on it done");
+        assert_eq!(subagents[1].id, "sub-2");
+    }
+
+    #[test]
+    fn side_panel_data_events_populate_state() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::FilesUpdated(vec![FileEntry {
+            path: "src/lib.rs".to_string(),
+            status: Some('M'),
+        }])));
+        state.apply(Event::App(AppEvent::DiffUpdated(vec![DiffLine {
+            kind: '+',
+            text: "added line".to_string(),
+        }])));
+        state.apply(Event::App(AppEvent::TodoUpdated(vec![TodoItem {
+            text: "ship slice".to_string(),
+            done: false,
+        }])));
+        assert_eq!(state.files.len(), 1);
+        assert_eq!(state.diff[0].kind, '+');
+        assert_eq!(state.todos[0].text, "ship slice");
+    }
+
+    #[test]
     fn ticks_advance_animation_clocks() {
         let mut state = TuiState::new();
         state.apply(Event::Tick(240));
@@ -1440,6 +1907,33 @@ mod tests {
         state.apply_app(AppEvent::Info("x".to_string()));
         state.had_user_message = true;
         assert_eq!(state.frame_timeout_ms(), IDLE_FRAME_MS);
+    }
+
+    #[test]
+    fn reduced_motion_freezes_animation_clock() {
+        let mut state = TuiState::new();
+        state.reduced_motion = true;
+        state.apply(Event::Tick(240));
+        assert_eq!(state.spinner_frame(), SPINNER_FRAMES[0]);
+        assert_eq!(state.shimmer_phase(), 0.25);
+        assert_eq!(state.overlay_progress(), 1.0);
+        assert_eq!(state.frame_timeout_ms(), IDLE_FRAME_MS);
+    }
+
+    #[test]
+    fn overlay_animation_progresses_to_completion() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.apply(key(KeyCode::Tab));
+        state.apply(key(KeyCode::Char('?')));
+        assert!(state.help_open);
+        assert_eq!(state.overlay_progress(), 0.0);
+        state.apply(Event::Tick(75));
+        let progress = state.overlay_progress();
+        assert!(progress > 0.4 && progress < 0.6);
+        state.apply(Event::Tick(200));
+        assert_eq!(state.overlay_progress(), 1.0);
+        assert!(!state.overlay_animating());
     }
 
     #[test]
@@ -1453,10 +1947,144 @@ mod tests {
     fn usage_events_update_counters() {
         let mut state = TuiState::new();
         state.apply(Event::App(AppEvent::Usage {
-            tokens: 1200,
+            input_tokens: 1200,
+            output_tokens: 300,
             cost_micros: 30000,
         }));
-        assert_eq!(state.tokens, 1200);
+        assert_eq!(state.input_tokens, 1200);
+        assert_eq!(state.output_tokens, 300);
+        assert_eq!(state.tokens(), 1500);
         assert_eq!(state.cost_micros, 30000);
+    }
+
+    #[test]
+    fn mouse_click_focuses_panes_and_switches_sidebar_tabs() {
+        let mut state = TuiState::new();
+        state.sidebar_open = true;
+        state.update_layout(Rect::new(0, 0, 120, 40));
+        let rects = state.pane_rects.unwrap();
+        let sidebar = rects.sidebar.unwrap();
+        state.apply(mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            sidebar.x + 2,
+            sidebar.y + 1,
+        ));
+        assert_eq!(state.tab, SideTab::Files);
+        state.apply(mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            sidebar.x + sidebar.width / 2 + 1,
+            sidebar.y + 1,
+        ));
+        assert_eq!(state.tab, SideTab::Todo);
+        state.apply(mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            rects.composer.x + 1,
+            rects.composer.y,
+        ));
+        assert_eq!(state.focus, Focus::Composer);
+        state.apply(mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            rects.transcript.x + 2,
+            rects.transcript.y + 2,
+        ));
+        assert_eq!(state.focus, Focus::Transcript);
+    }
+
+    #[test]
+    fn mouse_drag_resizes_sidebar_and_marks_prefs_dirty() {
+        let mut state = TuiState::new();
+        state.sidebar_open = true;
+        state.update_layout(Rect::new(0, 0, 120, 40));
+        let rects = state.pane_rects.unwrap();
+        let sidebar = rects.sidebar.unwrap();
+        let divider = sidebar.x;
+        state.apply(mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            divider,
+            sidebar.y + 5,
+        ));
+        assert!(state.drag.is_some());
+        state.apply(mouse(
+            MouseEventKind::Drag(MouseButton::Left),
+            divider - 6,
+            sidebar.y + 5,
+        ));
+        assert_eq!(state.sidebar_width, DEFAULT_SIDEBAR_WIDTH + 6);
+        assert!(state.prefs_dirty);
+        state.apply(mouse(
+            MouseEventKind::Up(MouseButton::Left),
+            divider - 6,
+            sidebar.y + 5,
+        ));
+        assert!(state.drag.is_none());
+    }
+
+    #[test]
+    fn mouse_wheel_scrolls_hovered_pane() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.sidebar_open = true;
+        state.update_layout(Rect::new(0, 0, 120, 40));
+        let rects = state.pane_rects.unwrap();
+        state.apply(mouse(
+            MouseEventKind::ScrollUp,
+            rects.transcript.x + 2,
+            rects.transcript.y + 2,
+        ));
+        assert_eq!(state.scroll_from_bottom, 3);
+        let sidebar = rects.sidebar.unwrap();
+        state.apply(mouse(
+            MouseEventKind::ScrollDown,
+            sidebar.x + 2,
+            sidebar.y + 3,
+        ));
+        assert_eq!(state.sidebar_scroll, 3);
+        assert_eq!(state.scroll_from_bottom, 3);
+    }
+
+    #[test]
+    fn mouse_click_toggles_tool_card_hit() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(AppEvent::ToolCallStarted {
+            name: "read_file".to_string(),
+            summary: "x".to_string(),
+        }));
+        state.update_layout(Rect::new(0, 0, 120, 40));
+        state.hits = vec![Hit {
+            x: 2,
+            y: 4,
+            width: 20,
+            message: 0,
+            part: 0,
+            kind: HitKind::Tool,
+        }];
+        state.apply(mouse(MouseEventKind::Down(MouseButton::Left), 5, 4));
+        match &state.messages[0].parts[0] {
+            Part::Tool(call) => assert!(call.expanded),
+            _ => panic!("expected tool part"),
+        }
+    }
+
+    #[test]
+    fn mouse_disabled_ignores_events() {
+        let mut state = TuiState::new();
+        state.sidebar_open = true;
+        state.update_layout(Rect::new(0, 0, 120, 40));
+        state.mouse_enabled = false;
+        let rects = state.pane_rects.unwrap();
+        let sidebar = rects.sidebar.unwrap();
+        state.apply(mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            sidebar.x + 2,
+            sidebar.y + 1,
+        ));
+        assert_eq!(state.tab, SideTab::Files);
+        state.apply(mouse(
+            MouseEventKind::ScrollUp,
+            rects.transcript.x + 1,
+            rects.transcript.y + 1,
+        ));
+        assert_eq!(state.scroll_from_bottom, 0);
     }
 }

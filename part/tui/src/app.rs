@@ -1,13 +1,17 @@
-use std::io;
+use std::io::{self, stdout};
 use std::time::{Duration, Instant};
 
-use crossterm::event::{self as ct_event, Event as CtEvent, KeyEventKind};
+use crossterm::event::{
+    self as ct_event, DisableMouseCapture, EnableMouseCapture, Event as CtEvent, KeyEventKind,
+};
+use crossterm::execute;
 use ratatui::backend::CrosstermBackend;
 use ratatui::Terminal;
 
 use crate::core::{CoreCommand, CoreRuntime};
 use crate::mock::MockFeed;
-use crate::state::{Effect, Event, TuiState};
+use crate::prefs::{load_prefs, save_prefs, TuiPrefs};
+use crate::state::{AppEvent, Effect, Event, TuiState};
 use crate::terminal::TerminalGuard;
 use crate::ui;
 
@@ -141,17 +145,30 @@ pub fn run() -> io::Result<()> {
 }
 
 fn event_loop(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> io::Result<()> {
+    let prefs = load_prefs();
     let mut state = TuiState::new();
+    state.sidebar_width = prefs.sidebar_width;
+    state.mouse_enabled = prefs.mouse_enabled;
+    state.reduced_motion = prefs.reduced_motion;
+    let mut mouse_captured = true;
     let mut backend = Backend::launch();
     backend.drain(&mut state);
+    if let Ok(cwd) = std::env::current_dir() {
+        let (files, diff) = crate::workspace::scan(&cwd);
+        state.apply(Event::App(AppEvent::FilesUpdated(files)));
+        state.apply(Event::App(AppEvent::DiffUpdated(diff)));
+    }
     let mut last = Instant::now();
     loop {
-        terminal.draw(|frame| ui::draw(frame, &state))?;
+        terminal.draw(|frame| ui::draw(frame, &mut state))?;
         let timeout = Duration::from_millis(state.frame_timeout_ms());
         if ct_event::poll(timeout)? {
             match ct_event::read()? {
                 CtEvent::Key(key) if key.kind == KeyEventKind::Press => {
                     drive(&mut state, &mut backend, Event::Key(key));
+                }
+                CtEvent::Mouse(mouse) => {
+                    drive(&mut state, &mut backend, Event::Mouse(mouse));
                 }
                 CtEvent::Resize(width, height) => {
                     drive(&mut state, &mut backend, Event::Resize(width, height));
@@ -168,6 +185,24 @@ fn event_loop(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> io::Resu
         last = now;
         if dt > 0 {
             backend.tick(&mut state, dt);
+        }
+        if mouse_captured != state.mouse_enabled {
+            let mut out = stdout();
+            if state.mouse_enabled {
+                let _ = execute!(out, EnableMouseCapture);
+            } else {
+                let _ = execute!(out, DisableMouseCapture);
+            }
+            mouse_captured = state.mouse_enabled;
+        }
+        if state.prefs_dirty {
+            let prefs = TuiPrefs {
+                sidebar_width: state.sidebar_width,
+                mouse_enabled: state.mouse_enabled,
+                reduced_motion: state.reduced_motion,
+            };
+            let _ = save_prefs(&prefs);
+            state.prefs_dirty = false;
         }
         if state.quit {
             backend.shutdown();
@@ -202,7 +237,8 @@ mod tests {
         for _ in 0..200 {
             session.apply(Event::Tick(45));
         }
-        assert_eq!(session.state.messages.len(), 3);
+        assert_eq!(session.state.messages.len(), 4);
+        assert_eq!(session.state.messages[3].role, crate::state::Role::Divider);
         assert!(session.state.messages[2]
             .text()
             .contains("mocked plan"));

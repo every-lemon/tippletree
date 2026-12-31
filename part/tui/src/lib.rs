@@ -1,9 +1,11 @@
 pub mod app;
 pub mod core;
 pub mod mock;
+pub mod prefs;
 pub mod state;
 pub mod terminal;
 pub mod ui;
+pub mod workspace;
 
 use tipple_core::protocol::Hello;
 
