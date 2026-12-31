@@ -2,8 +2,8 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use tipple_config::{Config, Permission};
-use tipple_loop::{AgentEvent, AgentLoop, Cancellation, LoopConfig};
+use tipple_config::{AgentLoader, Config, Permission};
+use tipple_loop::{AgentEvent, AgentLoop, Cancellation, LoopConfig, SubagentType};
 use tipple_provider::{curated_models_for, Message, Provider, StopReason};
 use tipple_tools::ToolRegistry;
 
@@ -55,6 +55,102 @@ pub fn tool_registry(config: &Config) -> Arc<ToolRegistry> {
         registry.set_default_permission(Permission::Allow);
     }
     Arc::new(registry)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentSelection {
+    pub name: String,
+    pub instructions: Option<String>,
+    pub allowlist: Option<Vec<String>>,
+    pub read_only: bool,
+}
+
+pub const BUILTIN_AGENTS: [&str; 3] = ["general", "plan", "explore"];
+
+pub fn builtin_agent_instructions(kind: SubagentType) -> Option<&'static str> {
+    match kind {
+        SubagentType::General => None,
+        SubagentType::Plan => Some(
+            "You are in plan mode. Inspect the workspace with the available read-only tools and return a concrete step-by-step plan. Do not modify files or run commands that change the workspace.",
+        ),
+        SubagentType::Explore => Some(
+            "You are in explore mode. Search and read the workspace with the available read-only tools and report what you found. Do not modify files or run commands that change the workspace.",
+        ),
+    }
+}
+
+pub fn resolve_agent(cwd: &std::path::Path, requested: Option<&str>) -> Result<AgentSelection, String> {
+    let requested = requested.map(str::trim).unwrap_or("");
+    let name = if requested.is_empty() { "general" } else { requested };
+    if let Some(kind) = SubagentType::parse(name) {
+        return Ok(AgentSelection {
+            name: kind.as_str().to_string(),
+            instructions: builtin_agent_instructions(kind).map(str::to_string),
+            allowlist: None,
+            read_only: kind.read_only(),
+        });
+    }
+    let report = AgentLoader::from_env(cwd).load();
+    if let Some(agent) = report.get(name) {
+        let instructions = {
+            let prompt = agent.prompt.trim();
+            if prompt.is_empty() {
+                Some(format!(
+                    "You are the {} agent. Complete the assigned task using the available tools and return a concise final answer.",
+                    agent.name
+                ))
+            } else {
+                Some(prompt.to_string())
+            }
+        };
+        return Ok(AgentSelection {
+            name: agent.name.clone(),
+            instructions,
+            allowlist: agent.tools.clone(),
+            read_only: false,
+        });
+    }
+    let mut available: Vec<String> = BUILTIN_AGENTS.iter().map(|name| (*name).to_string()).collect();
+    for name in report.names() {
+        if !available.contains(&name) {
+            available.push(name);
+        }
+    }
+    Err(format!(
+        "unknown agent: {name} (available: {})",
+        available.join(", ")
+    ))
+}
+
+pub fn apply_agent_tools(
+    tools: Arc<ToolRegistry>,
+    selection: &AgentSelection,
+) -> Arc<ToolRegistry> {
+    let include: Option<Vec<&str>> = match &selection.allowlist {
+        Some(list) => Some(list.iter().map(String::as_str).collect()),
+        None if selection.read_only => Some(vec!["read", "glob", "grep"]),
+        None => None,
+    };
+    match include {
+        Some(include) => {
+            let sandbox = tools.sandbox().clone();
+            Arc::new(tools.subset(Some(&include), &[], sandbox))
+        }
+        None => tools,
+    }
+}
+
+pub fn apply_agent_instructions(
+    mut config: LoopConfig,
+    tools: &ToolRegistry,
+    selection: &AgentSelection,
+) -> LoopConfig {
+    let Some(extra) = &selection.instructions else {
+        return config;
+    };
+    let base = tipple_loop::default_system_prompt(&tools.names());
+    config.system = Some(format!("{base}\n\n{extra}"));
+    config
 }
 
 pub fn loop_config(provider: &str, model: &str, max_turns: usize) -> LoopConfig {
@@ -462,5 +558,53 @@ mod tests {
         assert_eq!(max_turns, Some(3));
         assert!(json);
         assert_eq!(resume, None);
+    }
+
+    #[test]
+    fn agent_resolution_handles_builtins_and_unknown_names() {
+        let cwd = std::path::Path::new(".");
+        let general = resolve_agent(cwd, None).unwrap();
+        assert_eq!(general.name, "general");
+        assert!(!general.read_only);
+        assert!(general.instructions.is_none());
+
+        let plan = resolve_agent(cwd, Some("plan")).unwrap();
+        assert_eq!(plan.name, "plan");
+        assert!(plan.read_only);
+        assert!(plan.instructions.unwrap().contains("plan mode"));
+
+        let explore = resolve_agent(cwd, Some("explore")).unwrap();
+        assert!(explore.read_only);
+        assert!(explore.instructions.unwrap().contains("explore mode"));
+
+        let err = resolve_agent(cwd, Some("nonexistent-agent")).unwrap_err();
+        assert!(err.contains("unknown agent"));
+        assert!(err.contains("general"));
+    }
+
+    #[test]
+    fn read_only_agents_restrict_tools_to_the_read_set() {
+        let config = tipple_config::Config::default();
+        let selection = resolve_agent(std::path::Path::new("."), Some("plan")).unwrap();
+        let tools = apply_agent_tools(tool_registry(&config), &selection);
+        let names = tools.names();
+        assert!(names.contains(&"read".to_string()));
+        assert!(names.contains(&"glob".to_string()));
+        assert!(names.contains(&"grep".to_string()));
+        assert!(!names.contains(&"write".to_string()));
+        assert!(!names.contains(&"bash".to_string()));
+
+        let general = resolve_agent(std::path::Path::new("."), None).unwrap();
+        let full = apply_agent_tools(tool_registry(&config), &general);
+        assert!(full.names().contains(&"write".to_string()));
+
+        let loop_config = apply_agent_instructions(
+            loop_config("anthropic", "model", 3),
+            &tools,
+            &selection,
+        );
+        let system = loop_config.system.unwrap();
+        assert!(system.contains("plan mode"));
+        assert!(system.contains("Available tools:"));
     }
 }

@@ -10,7 +10,8 @@ use tipple_config::{Config, ProviderConfig};
 use tipple_provider::{known_providers, static_catalog, ProviderCatalog};
 
 use crate::run::{
-    loop_config, select_model, select_provider, stream_agent_with_history, tool_registry,
+    apply_agent_instructions, apply_agent_tools, loop_config, resolve_agent, select_model,
+    select_provider, stream_agent_with_history, tool_registry,
 };
 
 #[derive(Parser, Debug)]
@@ -23,6 +24,12 @@ use crate::run::{
 pub struct Cli {
     #[arg(short = 'V', long = "version", help = "Print version")]
     pub version: bool,
+    #[arg(
+        long,
+        global = true,
+        help = "Agent to run as: general, plan, explore, or a custom agent name"
+    )]
+    pub agent: Option<String>,
     #[command(subcommand)]
     pub command: Option<Command>,
 }
@@ -296,10 +303,19 @@ fn load_config() -> Result<Config, Output> {
     tipple_config::load().map_err(|err| Output::error(format!("tipple: {err}")))
 }
 
-async fn run_command(args: RunArgs) -> Output {
+async fn run_command(args: RunArgs, agent: Option<String>) -> Output {
     let config = match load_config() {
         Ok(config) => config,
         Err(output) => return output,
+    };
+    let cwd = args
+        .cwd
+        .clone()
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from("."));
+    let selection = match resolve_agent(&cwd, agent.as_deref()) {
+        Ok(selection) => selection,
+        Err(err) => return Output::error(format!("tipple: {err}")),
     };
     let registry = tipple_provider::ProviderRegistry::from_config(&config);
     let available = registry.names();
@@ -315,11 +331,6 @@ async fn run_command(args: RunArgs) -> Output {
     };
     let model = select_model(&config, &provider_name, args.model.as_deref());
     let max_turns = args.max_turns.unwrap_or(tipple_loop::DEFAULT_MAX_TURNS);
-    let cwd = args
-        .cwd
-        .clone()
-        .or_else(|| std::env::current_dir().ok())
-        .unwrap_or_else(|| PathBuf::from("."));
     let prompt = args.prompt.join(" ");
     if prompt.trim().is_empty() {
         return Output::error("tipple: run requires a prompt".to_string());
@@ -331,8 +342,12 @@ async fn run_command(args: RunArgs) -> Output {
         },
         None => Vec::new(),
     };
-    let tools = tool_registry(&config);
-    let loop_config = loop_config(&provider_name, &model, max_turns);
+    let tools = apply_agent_tools(tool_registry(&config), &selection);
+    let loop_config = apply_agent_instructions(
+        loop_config(&provider_name, &model, max_turns),
+        &tools,
+        &selection,
+    );
     let mut stdout = io::stdout().lock();
     let mut stderr = io::stderr().lock();
     let code = stream_agent_with_history(
@@ -579,9 +594,10 @@ pub fn execute(cli: Cli) -> Output {
     if cli.version {
         return Output::ok(tipple_core::version_string());
     }
+    let agent = cli.agent.clone();
     match cli.command {
         None => Output::ok(splash()),
-        Some(Command::Run(args)) => with_runtime(run_command(args)),
+        Some(Command::Run(args)) => with_runtime(run_command(args, agent)),
         Some(Command::Models(args)) => models_command(args),
         Some(Command::Auth(args)) => match args.action {
             None | Some(AuthAction::Status) => auth_status_command(),
@@ -996,5 +1012,24 @@ mod tests {
             ..untitled[0].clone()
         }];
         assert!(format_sessions(&blank).starts_with("abc123"));
+    }
+
+    #[test]
+    fn agent_flag_parses_before_and_after_the_subcommand() {
+        let before = Cli::try_parse_from(["tipple", "--agent", "plan", "run", "hello"])
+            .expect("parse before");
+        assert_eq!(before.agent.as_deref(), Some("plan"));
+        let after = Cli::try_parse_from(["tipple", "run", "--agent", "explore", "hello"])
+            .expect("parse after");
+        assert_eq!(after.agent.as_deref(), Some("explore"));
+        let none = Cli::try_parse_from(["tipple", "run", "hello"]).expect("parse none");
+        assert!(none.agent.is_none());
+    }
+
+    #[test]
+    fn unknown_agent_fails_before_provider_resolution() {
+        let output = run(["tipple", "run", "--agent", "missing-agent", "hello"]);
+        assert_eq!(output.code, 1);
+        assert!(output.stderr.contains("unknown agent: missing-agent"));
     }
 }

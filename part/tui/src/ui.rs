@@ -1041,6 +1041,24 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
             Style::default().fg(theme.foreground),
         ),
         Span::styled(
+            format!("{} ", state.agent),
+            Style::default()
+                .fg(theme.background)
+                .bg(theme.accent)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled(
+            format!("{} ", state.permission_mode),
+            Style::default()
+                .fg(theme.background)
+                .bg(match state.permission_mode.as_str() {
+                    "auto" => theme.success,
+                    _ => theme.warning,
+                })
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::raw(" "),
+        Span::styled(
             format!(
                 "session {}  ",
                 state.session_title().unwrap_or_else(|| {
@@ -1516,7 +1534,7 @@ fn draw_settings_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
     }
     let theme = state.theme;
     let progress = state.overlay_progress();
-    let overlay = animated_rect(area, 58, 14, progress);
+    let overlay = animated_rect(area, 72, 16, progress);
     frame.render_widget(Clear, overlay);
     let block = Block::bordered()
         .border_style(Style::default().fg(fade_color(theme.accent, progress)))
@@ -1537,6 +1555,10 @@ fn draw_settings_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
         (
             "Word wrap",
             if state.wrap { "on" } else { "off" }.to_string(),
+        ),
+        (
+            "Permission mode",
+            state.permission_mode.clone(),
         ),
         (
             "Hooks",
@@ -1567,6 +1589,10 @@ fn draw_settings_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
         )));
     }
     lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(
+        "  auto: runs freely · ask: prompts on risky tools · plan: read-only",
+        Style::default().fg(theme.muted),
+    )));
     lines.push(Line::from(Span::styled(
         "  ↑↓ select · ←→/Enter change · live preview",
         Style::default().fg(theme.muted),
@@ -1821,7 +1847,8 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
             ("r / t / s", "toggle reasoning / tool / subagent"),
             ("1 2 3 4", "side panel tab (focus transcript)"),
             ("Ctrl+B", "toggle side panel"),
-            ("Ctrl+,", "open settings (theme, mouse, motion)"),
+            ("Ctrl+G", "cycle agent mode (general / plan / explore)"),
+            ("Ctrl+,", "open settings (theme, mouse, motion, wrap)"),
             ("Esc", "clear, interrupt, then quit"),
             ("Ctrl+C", "cancel turn, press twice to quit"),
         ];
@@ -2399,5 +2426,32 @@ mod tests {
         assert!(text.contains("model fallback"));
         assert!(text.contains("rate limited"));
         assert!(text.contains("hook denied write"));
+    }
+
+    #[test]
+    fn status_bar_shows_agent_and_permission_mode_chips() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(crate::state::AppEvent::AgentChanged(
+            "plan".to_string(),
+        )));
+        state.apply(Event::App(crate::state::AppEvent::PermissionMode(
+            "plan".to_string(),
+        )));
+        let text = render(&mut state, 120, 30);
+        assert!(text.contains(" plan "));
+        assert!(text.contains("session new"));
+    }
+
+    #[test]
+    fn settings_overlay_shows_permission_mode_and_legend() {
+        let mut state = TuiState::new();
+        state.settings_open = true;
+        state.apply(Event::App(crate::state::AppEvent::PermissionMode(
+            "ask".to_string(),
+        )));
+        let text = render(&mut state, 120, 34);
+        assert!(text.contains("Permission mode"));
+        assert!(text.contains("auto: runs freely"));
+        assert!(text.contains("plan: read-only"));
     }
 }
