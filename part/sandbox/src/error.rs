@@ -5,6 +5,7 @@ pub enum SandboxError {
     Escape(String),
     Sensitive(String),
     InvalidPath(String),
+    Network(String),
 }
 
 impl fmt::Display for SandboxError {
@@ -13,6 +14,7 @@ impl fmt::Display for SandboxError {
             Self::Escape(message) => write!(f, "path escapes the workspace: {message}"),
             Self::Sensitive(message) => write!(f, "protected path: {message}"),
             Self::InvalidPath(message) => write!(f, "invalid path: {message}"),
+            Self::Network(message) => write!(f, "network request blocked: {message}"),
         }
     }
 }

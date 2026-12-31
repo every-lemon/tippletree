@@ -283,6 +283,7 @@ impl AgentLoop {
         let mut stop_reason = StopReason::EndTurn;
         let mut permission_required: Option<PermissionRequest> = None;
         let mut compaction_blocked = false;
+        let mut last_todos = self.tools.todo_list().items();
 
         if let Some(session) = &self.session {
             match session.state() {
@@ -347,6 +348,13 @@ impl AgentLoop {
         }
 
         'turns: loop {
+            let current_todos = self.tools.todo_list().items();
+            if current_todos != last_todos {
+                last_todos = current_todos.clone();
+                let _ = sink.send(AgentEvent::TodoUpdated {
+                    items: current_todos,
+                });
+            }
             let dropped = self.tools.prune_unavailable();
             for name in dropped {
                 let _ = sink.send(AgentEvent::Error {
@@ -398,10 +406,18 @@ impl AgentLoop {
                 session_id: self.session_id().map(str::to_string),
             });
 
+            let effective_system = self.config.system.clone().or_else(|| {
+                Some(crate::config::default_system_prompt(
+                    &tool_definitions
+                        .iter()
+                        .map(|tool| tool.name.clone())
+                        .collect::<Vec<_>>(),
+                ))
+            });
             let request = ChatRequest {
                 model: self.config.model.clone(),
                 messages: messages.clone(),
-                system: self.config.system.clone(),
+                system: effective_system,
                 tools: tool_definitions.clone(),
                 max_tokens: self.config.max_tokens,
                 temperature: self.config.temperature,
@@ -1299,6 +1315,84 @@ mod tests {
         assert!(state.messages[0].text().contains("PERSISTED SUMMARY"));
         assert_eq!(state.messages[1].text(), "recent");
         assert_eq!(state.messages[2].text(), "final");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn todo_and_apply_patch_tools_work_with_mock_provider() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-loop-native-tools-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let config = tipple_config::Config::default();
+        let registry = Arc::new(ToolRegistry::from_config_in(&config, &dir));
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![
+                tool_events(
+                    "c1",
+                    "todo",
+                    json!({"todos": [
+                        {"content": "step one", "status": "in_progress"},
+                        {"content": "step two"}
+                    ]}),
+                ),
+                tool_events(
+                    "c2",
+                    "apply_patch",
+                    json!({"patch": "--- /dev/null\n+++ b/patch.txt\n@@ -0,0 +1,1 @@\n+patched\n"}),
+                ),
+                text_events("all done"),
+            ],
+        ));
+        let agent = AgentLoop::new(provider, registry.clone(), LoopConfig::new("model"), dir.clone());
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("go")], cancel);
+        let outcome = handle.await.unwrap();
+        let events = drain(&mut rx);
+        assert_eq!(outcome.stop_reason, StopReason::EndTurn);
+        assert_eq!(
+            outcome.messages.last().map(Message::text).unwrap_or_default(),
+            "all done"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("patch.txt")).unwrap(),
+            "patched\n"
+        );
+        assert_eq!(registry.todo_list().items().len(), 2);
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::TodoUpdated { items }
+                if items.len() == 2 && items[0].status == tipple_tools::TodoStatus::InProgress
+        )));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn web_fetch_is_ask_by_default_and_blocks_localhost_when_allowed() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-loop-webfetch-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let config = tipple_config::Config::default();
+        let mut registry = ToolRegistry::from_config_in(&config, &dir);
+        let context = ToolContext::new(&dir);
+        let asked = registry
+            .execute("web_fetch", json!({"url": "https://example.com"}), &context)
+            .await;
+        assert!(matches!(asked, Execution::PermissionRequired { .. }));
+        registry.set_permission("web_fetch", tipple_config::Permission::Allow);
+        let blocked = registry
+            .execute("web_fetch", json!({"url": "http://127.0.0.1:1/"}), &context)
+            .await;
+        match blocked {
+            Execution::Denied { reason, .. } => assert!(reason.contains("local or private")),
+            other => panic!("unexpected execution: {other:?}"),
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

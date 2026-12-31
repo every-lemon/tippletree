@@ -62,6 +62,9 @@ pub enum AgentEvent {
         subagent_id: String,
         event: Box<AgentEvent>,
     },
+    TodoUpdated {
+        items: Vec<tipple_tools::TodoItem>,
+    },
     Error {
         message: String,
     },

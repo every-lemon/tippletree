@@ -1,0 +1,386 @@
+use std::fs;
+
+use serde_json::{json, Value};
+use tipple_config::Permission;
+use tipple_sandbox::PathMode;
+
+use crate::registry::Tool;
+use crate::types::{ToolContext, ToolDisplay, ToolError, ToolKind, ToolOutput};
+use crate::util::first_lines;
+
+struct PatchFile {
+    old_path: Option<String>,
+    new_path: Option<String>,
+    hunks: Vec<Hunk>,
+}
+
+struct Hunk {
+    old_start: usize,
+    lines: Vec<HunkLine>,
+}
+
+enum HunkLine {
+    Context(String),
+    Remove(String),
+    Add(String),
+}
+
+pub struct ApplyPatchTool;
+
+fn parse_patch_path(raw: &str) -> Option<String> {
+    let path = raw.split('\t').next().unwrap_or(raw).trim();
+    if path == "/dev/null" || path.is_empty() {
+        return None;
+    }
+    let stripped = path
+        .strip_prefix("a/")
+        .or_else(|| path.strip_prefix("b/"))
+        .unwrap_or(path);
+    Some(stripped.to_string())
+}
+
+fn parse_hunk_header(line: &str) -> Result<(usize, usize, usize, usize), String> {
+    let body = line
+        .strip_prefix("@@ ")
+        .ok_or_else(|| format!("invalid hunk header: {line}"))?;
+    let body = body
+        .split(" @@")
+        .next()
+        .ok_or_else(|| format!("invalid hunk header: {line}"))?;
+    let mut parts = body.split_whitespace();
+    let old = parts
+        .next()
+        .and_then(|part| part.strip_prefix('-'))
+        .ok_or_else(|| format!("invalid hunk header: {line}"))?;
+    let new = parts
+        .next()
+        .and_then(|part| part.strip_prefix('+'))
+        .ok_or_else(|| format!("invalid hunk header: {line}"))?;
+    let (old_start, old_count) = parse_range(old)?;
+    let (new_start, new_count) = parse_range(new)?;
+    Ok((old_start, old_count, new_start, new_count))
+}
+
+fn parse_range(raw: &str) -> Result<(usize, usize), String> {
+    let mut parts = raw.split(',');
+    let start = parts
+        .next()
+        .and_then(|value| value.parse::<usize>().ok())
+        .ok_or_else(|| format!("invalid range: {raw}"))?;
+    let count = match parts.next() {
+        Some(value) => value
+            .parse::<usize>()
+            .map_err(|_| format!("invalid range: {raw}"))?,
+        None => 1,
+    };
+    Ok((start, count))
+}
+
+fn parse_patch(text: &str) -> Result<Vec<PatchFile>, String> {
+    let raw_lines: Vec<&str> = text.lines().collect();
+    let mut files = Vec::new();
+    let mut index = 0usize;
+    while index < raw_lines.len() {
+        let line = raw_lines[index];
+        if line.starts_with("diff --git ") || line.starts_with("index ") {
+            index += 1;
+            continue;
+        }
+        if line.starts_with("--- ") {
+            let old_path = parse_patch_path(&line[4..]);
+            index += 1;
+            if index >= raw_lines.len() || !raw_lines[index].starts_with("+++ ") {
+                return Err("expected +++ header".to_string());
+            }
+            let new_path = parse_patch_path(&raw_lines[index][4..]);
+            index += 1;
+            let mut hunks = Vec::new();
+            while index < raw_lines.len() && raw_lines[index].starts_with("@@ ") {
+                let (old_start, old_count, _new_start, new_count) =
+                    parse_hunk_header(raw_lines[index])?;
+                index += 1;
+                let mut lines = Vec::new();
+                while index < raw_lines.len() {
+                    let hunk_line = raw_lines[index];
+                    if hunk_line.starts_with("@@ ")
+                        || hunk_line.starts_with("--- ")
+                        || hunk_line.starts_with("diff --git ")
+                    {
+                        break;
+                    }
+                    if let Some(rest) = hunk_line.strip_prefix('+') {
+                        lines.push(HunkLine::Add(rest.to_string()));
+                    } else if let Some(rest) = hunk_line.strip_prefix('-') {
+                        lines.push(HunkLine::Remove(rest.to_string()));
+                    } else if let Some(rest) = hunk_line.strip_prefix(' ') {
+                        lines.push(HunkLine::Context(rest.to_string()));
+                    } else if hunk_line.is_empty() {
+                        lines.push(HunkLine::Context(String::new()));
+                    } else {
+                        return Err(format!("invalid hunk line: {hunk_line}"));
+                    }
+                    index += 1;
+                }
+                let old_actual = lines
+                    .iter()
+                    .filter(|line| matches!(line, HunkLine::Context(_) | HunkLine::Remove(_)))
+                    .count();
+                let new_actual = lines
+                    .iter()
+                    .filter(|line| matches!(line, HunkLine::Context(_) | HunkLine::Add(_)))
+                    .count();
+                if old_actual != old_count || new_actual != new_count {
+                    return Err(format!(
+                        "hunk line counts do not match header (-{old_count} +{new_count})"
+                    ));
+                }
+                hunks.push(Hunk { old_start, lines });
+            }
+            if hunks.is_empty() && old_path.is_some() && new_path.is_some() {
+                return Err("file section has no hunks".to_string());
+            }
+            files.push(PatchFile {
+                old_path,
+                new_path,
+                hunks,
+            });
+        } else if line.trim().is_empty() {
+            index += 1;
+        } else {
+            return Err(format!("unexpected patch line: {line}"));
+        }
+    }
+    if files.is_empty() {
+        return Err("patch contains no file sections".to_string());
+    }
+    Ok(files)
+}
+
+fn apply_hunks(content: &str, hunks: &[Hunk], force_trailing_newline: bool) -> Result<String, String> {
+    let had_trailing = content.ends_with('\n') || content.is_empty() || force_trailing_newline;
+    let mut lines: Vec<String> = if content.is_empty() {
+        Vec::new()
+    } else {
+        content
+            .strip_suffix('\n')
+            .unwrap_or(content)
+            .split('\n')
+            .map(str::to_string)
+            .collect()
+    };
+    for hunk in hunks {
+        let expected: Vec<String> = hunk
+            .lines
+            .iter()
+            .filter_map(|line| match line {
+                HunkLine::Context(value) | HunkLine::Remove(value) => Some(value.clone()),
+                HunkLine::Add(_) => None,
+            })
+            .collect();
+        let replacement: Vec<String> = hunk
+            .lines
+            .iter()
+            .filter_map(|line| match line {
+                HunkLine::Context(value) | HunkLine::Add(value) => Some(value.clone()),
+                HunkLine::Remove(_) => None,
+            })
+            .collect();
+        let preferred = hunk.old_start.saturating_sub(1);
+        let position = if expected.is_empty() {
+            Some(preferred.min(lines.len()))
+        } else if expected.len() > lines.len() {
+            None
+        } else {
+            let max_start = lines.len() - expected.len();
+            let mut order: Vec<usize> = Vec::new();
+            if preferred <= max_start {
+                order.push(preferred);
+            }
+            for candidate in 0..=max_start {
+                if candidate != preferred {
+                    order.push(candidate);
+                }
+            }
+            order
+                .into_iter()
+                .find(|start| lines[*start..*start + expected.len()] == expected[..])
+        };
+        let start = position.ok_or_else(|| "hunk context not found".to_string())?;
+        lines.splice(start..start + expected.len(), replacement);
+    }
+    let mut result = lines.join("\n");
+    if had_trailing && !result.is_empty() {
+        result.push('\n');
+    }
+    Ok(result)
+}
+
+fn apply_file(file: &PatchFile, ctx: &ToolContext) -> Result<(String, String), ToolError> {
+    match (&file.old_path, &file.new_path) {
+        (None, Some(new_path)) => {
+            let resolved = ctx.check_path(new_path, PathMode::Write)?;
+            if let Some(parent) = resolved.parent() {
+                fs::create_dir_all(parent).map_err(|err| ToolError::Io(err.to_string()))?;
+            }
+            let content = apply_hunks("", &file.hunks, true)
+                .map_err(|err| ToolError::InvalidArgs(err))?;
+            fs::write(&resolved, content).map_err(|err| ToolError::Io(err.to_string()))?;
+            Ok(("added".to_string(), new_path.clone()))
+        }
+        (Some(old_path), None) => {
+            let resolved = ctx.check_path(old_path, PathMode::Write)?;
+            match fs::remove_file(&resolved) {
+                Ok(()) => Ok(("deleted".to_string(), old_path.clone())),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                    Err(ToolError::NotFound(format!("file not found: {old_path}")))
+                }
+                Err(err) => Err(ToolError::Io(err.to_string())),
+            }
+        }
+        (Some(old_path), Some(new_path)) => {
+            let old_resolved = ctx.check_path(old_path, PathMode::Write)?;
+            let new_resolved = ctx.check_path(new_path, PathMode::Write)?;
+            let original = fs::read_to_string(&old_resolved)
+                .map_err(|err| ToolError::Io(err.to_string()))?;
+            let updated = apply_hunks(&original, &file.hunks, false)
+                .map_err(|err| ToolError::InvalidArgs(err))?;
+            if let Some(parent) = new_resolved.parent() {
+                fs::create_dir_all(parent).map_err(|err| ToolError::Io(err.to_string()))?;
+            }
+            fs::write(&new_resolved, updated).map_err(|err| ToolError::Io(err.to_string()))?;
+            if old_resolved != new_resolved {
+                let _ = fs::remove_file(&old_resolved);
+            }
+            Ok((
+                if old_resolved == new_resolved {
+                    "updated".to_string()
+                } else {
+                    "renamed".to_string()
+                },
+                new_path.clone(),
+            ))
+        }
+        (None, None) => Err(ToolError::InvalidArgs(
+            "patch file section has no paths".to_string(),
+        )),
+    }
+}
+
+#[async_trait::async_trait]
+impl Tool for ApplyPatchTool {
+    fn name(&self) -> &str {
+        "apply_patch"
+    }
+
+    fn description(&self) -> &str {
+        "Apply a unified diff patch that adds, updates, or deletes workspace files"
+    }
+
+    fn input_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "patch": {"type": "string", "description": "Unified diff text"}
+            },
+            "required": ["patch"]
+        })
+    }
+
+    fn default_permission(&self) -> Option<Permission> {
+        Some(Permission::Allow)
+    }
+
+    async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let patch = input
+            .get("patch")
+            .and_then(Value::as_str)
+            .ok_or_else(|| ToolError::InvalidArgs("missing patch".to_string()))?;
+        let files = parse_patch(patch).map_err(ToolError::InvalidArgs)?;
+        let mut summary = Vec::new();
+        for file in &files {
+            let (action, path) = apply_file(file, ctx)?;
+            summary.push(format!("{action} {path}"));
+        }
+        let content = summary.join("\n");
+        let display = ToolDisplay::new(ToolKind::Edit, "apply_patch")
+            .with_preview(first_lines(&content, 20))
+            .with_diff(patch.to_string());
+        Ok(ToolOutput::new(content, display))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(label: &str) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "tipple-patch-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    #[tokio::test]
+    async fn applies_add_update_delete() {
+        let dir = temp_dir("apply");
+        let tool = ApplyPatchTool;
+        let ctx = ToolContext::new(&dir);
+        let add = "--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1,2 @@\n+hello\n+world\n";
+        let output = tool
+            .execute(json!({"patch": add}), &ctx)
+            .await
+            .unwrap();
+        assert!(!output.is_error);
+        assert_eq!(fs::read_to_string(dir.join("new.txt")).unwrap(), "hello\nworld\n");
+
+        let update = "--- a/new.txt\n+++ b/new.txt\n@@ -1,2 +1,2 @@\n hello\n-world\n+tipple\n";
+        let output = tool
+            .execute(json!({"patch": update}), &ctx)
+            .await
+            .unwrap();
+        assert!(output.content.contains("updated new.txt"));
+        assert_eq!(fs::read_to_string(dir.join("new.txt")).unwrap(), "hello\ntipple\n");
+
+        let delete = "--- a/new.txt\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-hello\n-tipple\n";
+        let output = tool
+            .execute(json!({"patch": delete}), &ctx)
+            .await
+            .unwrap();
+        assert!(output.content.contains("deleted new.txt"));
+        assert!(!dir.join("new.txt").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn rejects_malformed_and_escaping_patches() {
+        let dir = temp_dir("reject");
+        let workspace = dir.join("workspace");
+        fs::create_dir_all(&workspace).unwrap();
+        let tool = ApplyPatchTool;
+        let sandbox = std::sync::Arc::new(tipple_sandbox::Sandbox::new(&workspace));
+        let ctx = ToolContext::new(&workspace).with_sandbox(sandbox);
+        let malformed = tool
+            .execute(json!({"patch": "--- a/x\n+++ b/x\n@@ -1,1 +1,1 @@\n+only add\n"}), &ctx)
+            .await;
+        assert!(malformed.is_err());
+
+        let escaping = "--- /dev/null\n+++ b/../escape.txt\n@@ -0,0 +1,1 @@\n+pwn\n";
+        let output = tool
+            .execute(json!({"patch": escaping}), &ctx)
+            .await;
+        assert!(matches!(output, Err(ToolError::Denied(_))));
+        assert!(!dir.join("escape.txt").exists());
+
+        let escaping_via_patch = tool
+            .execute(json!({"patch": "not a patch"}), &ctx)
+            .await;
+        assert!(escaping_via_patch.is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

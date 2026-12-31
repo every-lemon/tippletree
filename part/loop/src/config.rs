@@ -135,3 +135,14 @@ impl LoopConfig {
         self
     }
 }
+
+pub fn default_system_prompt(tool_names: &[String]) -> String {
+    let tools = if tool_names.is_empty() {
+        "none".to_string()
+    } else {
+        tool_names.join(", ")
+    };
+    format!(
+        "You are Tippletree, a terminal coding agent. Use the available tools carefully: read, glob, and grep inspect the workspace; write, edit, and apply_patch modify it; todo tracks multi-step tasks; web_fetch reads public web pages; task delegates self-contained work to subagents. Tool calls may require user permission; if a tool is denied, report the reason instead of retrying the same call. Available tools: {tools}."
+    )
+}

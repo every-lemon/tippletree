@@ -1592,6 +1592,7 @@ dependencies = [
  "async-trait",
  "glob",
  "regex",
+ "reqwest",
  "serde",
  "serde_json",
  "tipple-config",

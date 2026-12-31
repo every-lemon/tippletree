@@ -6,7 +6,7 @@ use serde_json::Value;
 use tipple_config::{Config, Permission};
 
 use crate::error::SandboxError;
-use crate::types::{Decision, PathMode, ResourceLimits, Rule};
+use crate::types::{Decision, PathMode, ResourceLimits, Rule, WebPolicy};
 
 #[derive(Debug)]
 pub struct Sandbox {
@@ -20,6 +20,7 @@ pub struct Sandbox {
     grants: Mutex<Vec<Rule>>,
     limits: ResourceLimits,
     ask_as_deny: bool,
+    web: WebPolicy,
 }
 
 impl Sandbox {
@@ -36,6 +37,7 @@ impl Sandbox {
             grants: Mutex::new(Vec::new()),
             limits: ResourceLimits::default(),
             ask_as_deny: false,
+            web: WebPolicy::default(),
         }
     }
 
@@ -51,7 +53,21 @@ impl Sandbox {
             grants: Mutex::new(self.grants.lock().unwrap().clone()),
             limits: self.limits,
             ask_as_deny: true,
+            web: self.web.clone(),
         }
+    }
+
+    pub fn with_web_policy(mut self, policy: WebPolicy) -> Self {
+        self.web = policy;
+        self
+    }
+
+    pub fn web_policy(&self) -> &WebPolicy {
+        &self.web
+    }
+
+    pub fn check_url(&self, url: &str) -> Result<(), SandboxError> {
+        self.web.check_url(url)
     }
 
     pub fn from_config(config: &Config, workspace_root: impl Into<PathBuf>) -> Self {

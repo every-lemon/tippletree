@@ -73,3 +73,116 @@ impl ResourceLimits {
         self
     }
 }
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WebPolicy {
+    pub allowed_hosts: Option<Vec<String>>,
+    pub denied_hosts: Vec<String>,
+    pub allow_private: bool,
+}
+
+impl WebPolicy {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn allow_hosts(mut self, hosts: Vec<String>) -> Self {
+        self.allowed_hosts = Some(
+            hosts
+                .into_iter()
+                .map(|host| host.to_ascii_lowercase())
+                .collect(),
+        );
+        self
+    }
+
+    pub fn deny_host(mut self, host: impl Into<String>) -> Self {
+        self.denied_hosts.push(host.into().to_ascii_lowercase());
+        self
+    }
+
+    pub fn allow_private(mut self, allow: bool) -> Self {
+        self.allow_private = allow;
+        self
+    }
+
+    pub fn check_url(&self, raw_url: &str) -> Result<(), crate::error::SandboxError> {
+        let url = raw_url.trim();
+        let (scheme, rest) = url
+            .split_once("://")
+            .ok_or_else(|| crate::error::SandboxError::InvalidPath("missing url scheme".to_string()))?;
+        let scheme = scheme.to_ascii_lowercase();
+        if scheme != "http" && scheme != "https" {
+            return Err(crate::error::SandboxError::Network(format!(
+                "scheme {scheme} is not allowed"
+            )));
+        }
+        let authority = rest
+            .split(['/', '?', '#'])
+            .next()
+            .unwrap_or("")
+            .rsplit('@')
+            .next()
+            .unwrap_or("");
+        let host_port = authority;
+        let host = if host_port.starts_with('[') {
+            host_port
+                .trim_start_matches('[')
+                .split(']')
+                .next()
+                .unwrap_or("")
+        } else {
+            host_port.split(':').next().unwrap_or("")
+        };
+        let host = host.trim_end_matches('.').to_ascii_lowercase();
+        if host.is_empty() {
+            return Err(crate::error::SandboxError::Network(
+                "missing host".to_string(),
+            ));
+        }
+        if self.denied_hosts.iter().any(|denied| denied == &host) {
+            return Err(crate::error::SandboxError::Network(format!(
+                "host {host} is denied"
+            )));
+        }
+        if let Some(allowed) = &self.allowed_hosts {
+            if !allowed.iter().any(|allowed| allowed == &host) {
+                return Err(crate::error::SandboxError::Network(format!(
+                    "host {host} is not in the allowlist"
+                )));
+            }
+        }
+        if !self.allow_private && is_private_host(&host) {
+            return Err(crate::error::SandboxError::Network(format!(
+                "host {host} is a local or private address"
+            )));
+        }
+        Ok(())
+    }
+}
+
+fn is_private_host(host: &str) -> bool {
+    if host == "localhost"
+        || host.ends_with(".localhost")
+        || host == "metadata.google.internal"
+        || host.ends_with(".local")
+    {
+        return true;
+    }
+    if let Ok(ipv4) = host.parse::<std::net::Ipv4Addr>() {
+        return ipv4.is_loopback()
+            || ipv4.is_private()
+            || ipv4.is_link_local()
+            || ipv4.is_unspecified()
+            || ipv4.is_multicast()
+            || ipv4.is_broadcast();
+    }
+    if let Ok(ipv6) = host.parse::<std::net::Ipv6Addr>() {
+        return ipv6.is_loopback()
+            || ipv6.is_unspecified()
+            || ipv6.is_multicast()
+            || (ipv6.segments()[0] & 0xfe00) == 0xfc00
+            || (ipv6.segments()[0] & 0xffc0) == 0xfe80;
+    }
+    false
+}
