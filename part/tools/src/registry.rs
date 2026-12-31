@@ -21,6 +21,10 @@ pub trait Tool: Send + Sync {
     fn is_available(&self) -> bool {
         true
     }
+
+    fn default_permission(&self) -> Option<Permission> {
+        None
+    }
 }
 
 #[async_trait::async_trait]
@@ -119,6 +123,40 @@ impl ToolRegistry {
         &self.sandbox
     }
 
+    pub fn snapshot(&self) -> Self {
+        let tools = self.tools.read().unwrap().clone();
+        Self {
+            tools: RwLock::new(tools),
+            sandbox: self.sandbox.clone(),
+            mcp_clients: RwLock::new(Vec::new()),
+        }
+    }
+
+    pub fn subset(
+        &self,
+        include: Option<&[&str]>,
+        exclude: &[&str],
+        sandbox: Arc<Sandbox>,
+    ) -> Self {
+        let mut tools = BTreeMap::new();
+        for (name, tool) in self.tools.read().unwrap().iter() {
+            if exclude.iter().any(|blocked| *blocked == name) {
+                continue;
+            }
+            if let Some(include) = include {
+                if !include.iter().any(|allowed| *allowed == name) {
+                    continue;
+                }
+            }
+            tools.insert(name.clone(), tool.clone());
+        }
+        Self {
+            tools: RwLock::new(tools),
+            sandbox,
+            mcp_clients: RwLock::new(Vec::new()),
+        }
+    }
+
     pub fn register(&mut self, tool: Arc<dyn Tool>) -> &mut Self {
         self.register_dynamic(tool);
         self
@@ -215,7 +253,10 @@ impl ToolRegistry {
                 ));
             }
         };
-        match self.sandbox.resolve(name, &input) {
+        let fallback = tool
+            .default_permission()
+            .unwrap_or_else(|| self.sandbox.permission_for(name));
+        match self.sandbox.resolve_with_default(name, &input, fallback) {
             Decision::Allow => {}
             Decision::Ask => {
                 return Execution::PermissionRequired {

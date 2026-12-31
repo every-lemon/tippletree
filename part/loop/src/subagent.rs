@@ -1,0 +1,635 @@
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+
+use serde_json::{json, Value};
+use tipple_config::Permission;
+use tipple_provider::{Message, Provider, Role, StopReason};
+use tipple_session::{Session, SessionStore};
+use tipple_tools::{
+    Tool, ToolContext, ToolDisplay, ToolError, ToolKind, ToolOutput, ToolRegistry,
+};
+use tipple_sandbox::Sandbox;
+
+use crate::agent::{AgentLoop, EventSink};
+use crate::cancel::Cancellation;
+use crate::config::LoopConfig;
+use crate::event::AgentEvent;
+
+static SUBAGENT_COUNTER: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SubagentType {
+    General,
+    Explore,
+    Plan,
+}
+
+impl SubagentType {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "" | "general" => Some(Self::General),
+            "explore" => Some(Self::Explore),
+            "plan" => Some(Self::Plan),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::General => "general",
+            Self::Explore => "explore",
+            Self::Plan => "plan",
+        }
+    }
+
+    pub fn read_only(&self) -> bool {
+        !matches!(self, Self::General)
+    }
+
+    pub fn system_prompt(&self) -> &'static str {
+        match self {
+            Self::General => {
+                "You are a general-purpose subagent. Complete the assigned task using the available tools and return a concise final answer."
+            }
+            Self::Explore => {
+                "You are an explore subagent. Search and read the codebase with the available read-only tools and return a concise report of what you found. Do not attempt to modify files."
+            }
+            Self::Plan => {
+                "You are a planning subagent. Inspect the codebase with the available read-only tools and return a concrete step-by-step plan. Do not attempt to modify files."
+            }
+        }
+    }
+}
+
+pub struct SubagentTool {
+    provider: Arc<dyn Provider>,
+    tools: ToolRegistry,
+    parent_sandbox: Arc<Sandbox>,
+    config: LoopConfig,
+    cwd: PathBuf,
+    sink: EventSink,
+    cancel: Cancellation,
+    parent_session: Option<Arc<Session>>,
+    session_store: Arc<SessionStore>,
+}
+
+impl SubagentTool {
+    pub fn new(
+        provider: Arc<dyn Provider>,
+        parent_tools: ToolRegistry,
+        config: LoopConfig,
+        cwd: PathBuf,
+        sink: EventSink,
+        cancel: Cancellation,
+        parent_session: Option<Arc<Session>>,
+    ) -> Self {
+        let parent_sandbox = parent_tools.sandbox().clone();
+        let tools = parent_tools.subset(None, &["task"], parent_sandbox.clone());
+        let session_store = Arc::new(match &parent_session {
+            Some(session) => session.store().clone(),
+            None => SessionStore::default_store(),
+        });
+        Self {
+            provider,
+            tools,
+            parent_sandbox,
+            config,
+            cwd,
+            sink,
+            cancel,
+            parent_session,
+            session_store,
+        }
+    }
+
+    fn child_config(&self, kind: SubagentType, model: &str, max_turns: usize) -> LoopConfig {
+        let mut child = LoopConfig::for_provider(self.provider.name(), model);
+        child.system = Some(format!(
+            "{}\n\nYou are a {} subagent working for a parent agent. Return a concise final answer and do not ask follow-up questions.",
+            kind.system_prompt(),
+            kind.as_str()
+        ));
+        child.max_tokens = self.config.max_tokens;
+        child.temperature = self.config.temperature;
+        child.thinking_budget_tokens = self.config.thinking_budget_tokens;
+        child.max_turns = max_turns;
+        child.compaction_enabled = self.config.compaction_enabled;
+        child.compaction_threshold = self.config.compaction_threshold;
+        child.compaction_keep_recent_turns = self.config.compaction_keep_recent_turns;
+        child.context_window = self.config.context_window;
+        child.subagents_enabled = false;
+        child
+    }
+}
+
+#[async_trait::async_trait]
+impl Tool for SubagentTool {
+    fn name(&self) -> &str {
+        "task"
+    }
+
+    fn description(&self) -> &str {
+        "Run a subagent on a self-contained task and return its final answer plus token usage. Agent types: general, explore, plan."
+    }
+
+    fn input_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "prompt": {"type": "string", "description": "Task for the subagent"},
+                "type": {
+                    "type": "string",
+                    "enum": ["general", "explore", "plan"],
+                    "default": "general"
+                }
+            },
+            "required": ["prompt"]
+        })
+    }
+
+    fn default_permission(&self) -> Option<Permission> {
+        Some(Permission::Allow)
+    }
+
+    async fn execute(&self, input: Value, _ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let prompt = input
+            .get("prompt")
+            .and_then(Value::as_str)
+            .ok_or_else(|| ToolError::InvalidArgs("missing prompt".to_string()))?;
+        let kind_text = input
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or("general");
+        let kind = SubagentType::parse(kind_text).ok_or_else(|| {
+            ToolError::InvalidArgs(format!("unknown subagent type: {kind_text}"))
+        })?;
+        let subagent_id = format!(
+            "subagent-{}",
+            SUBAGENT_COUNTER.fetch_add(1, Ordering::SeqCst)
+        );
+        let model = self
+            .config
+            .subagent_models
+            .get(kind.as_str())
+            .cloned()
+            .unwrap_or_else(|| self.config.model.clone());
+        let max_turns = self
+            .config
+            .subagent_type_max_turns
+            .get(kind.as_str())
+            .copied()
+            .unwrap_or(self.config.subagent_max_turns);
+
+        let child_sandbox = Arc::new(self.parent_sandbox.subagent_view());
+        let include: Option<&[&str]> = if kind.read_only() {
+            Some(&["read", "glob", "grep"])
+        } else {
+            None
+        };
+        let child_tools = Arc::new(self.tools.subset(include, &["task"], child_sandbox));
+        let child_config = self.child_config(kind, &model, max_turns);
+        let cwd_text = self.cwd.to_string_lossy().to_string();
+        let child_session = match &self.parent_session {
+            Some(parent) => self
+                .session_store
+                .create_child(&cwd_text, &model, parent.id())
+                .ok()
+                .map(Arc::new),
+            None => self
+                .session_store
+                .create(&cwd_text, &model)
+                .ok()
+                .map(Arc::new),
+        };
+        let mut child_loop = AgentLoop::new(
+            self.provider.clone(),
+            child_tools,
+            child_config,
+            self.cwd.clone(),
+        );
+        if let Some(session) = child_session {
+            child_loop = child_loop.with_session(session);
+        }
+
+        let (child_sink, mut child_receiver) = tokio::sync::mpsc::unbounded_channel();
+        let parent_sink = self.sink.clone();
+        let tag = subagent_id.clone();
+        let forwarder = tokio::spawn(async move {
+            while let Some(event) = child_receiver.recv().await {
+                let _ = parent_sink.send(AgentEvent::SubagentEvent {
+                    subagent_id: tag.clone(),
+                    event: Box::new(event),
+                });
+            }
+        });
+
+        let messages = vec![Message::user(prompt)];
+        let outcome = child_loop.run(messages, &child_sink, &self.cancel).await;
+        drop(child_sink);
+        let _ = forwarder.await;
+
+        let mut final_text = outcome
+            .messages
+            .iter()
+            .rev()
+            .find(|message| message.role == Role::Assistant)
+            .map(Message::text)
+            .unwrap_or_default();
+        let cancelled = outcome.stop_reason == StopReason::Cancelled;
+        if final_text.trim().is_empty() && cancelled {
+            final_text = "subagent cancelled".to_string();
+        }
+        let usage = &outcome.usage;
+        let cost = outcome
+            .cost_usd
+            .map(|value| format!(" · ${value:.4}"))
+            .unwrap_or_default();
+        let content = format!(
+            "{final_text}\n\n[subagent {subagent_id} · {} turns · {} in / {} out tokens{cost}]",
+            outcome.turns, usage.input_tokens, usage.output_tokens
+        );
+        let preview: String = final_text.chars().take(200).collect();
+        let display = ToolDisplay::new(
+            ToolKind::Other,
+            format!("task:{} ({subagent_id})", kind.as_str()),
+        )
+        .with_preview(preview);
+        let is_error = matches!(
+            outcome.stop_reason,
+            StopReason::Cancelled | StopReason::Unknown | StopReason::PauseTurn
+        );
+        Ok(ToolOutput {
+            content,
+            is_error,
+            display,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::VecDeque;
+    use std::sync::Mutex;
+
+    use futures_util::StreamExt;
+    use serde_json::json;
+    use tipple_config::Permission;
+    use tipple_provider::{ChatRequest, ChatStream, ModelInfo, ProviderError, StreamEvent, TokenUsage};
+    use tipple_tools::{Execution, ToolRegistry};
+
+    use crate::agent::AgentLoop;
+    use crate::config::LoopConfig;
+
+    struct MockProvider {
+        responses: Mutex<VecDeque<Vec<Result<StreamEvent, ProviderError>>>>,
+        requests: Mutex<Vec<ChatRequest>>,
+    }
+
+    impl MockProvider {
+        fn new(responses: Vec<Vec<Result<StreamEvent, ProviderError>>>) -> Self {
+            Self {
+                responses: Mutex::new(responses.into()),
+                requests: Mutex::new(Vec::new()),
+            }
+        }
+
+        fn requests(&self) -> Vec<ChatRequest> {
+            self.requests.lock().unwrap().clone()
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl Provider for MockProvider {
+        fn name(&self) -> &str {
+            "anthropic"
+        }
+
+        async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {
+            Ok(Vec::new())
+        }
+
+        async fn stream_chat(&self, request: ChatRequest) -> Result<ChatStream, ProviderError> {
+            self.requests.lock().unwrap().push(request);
+            let response = self
+                .responses
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or_default();
+            Ok(futures_util::stream::iter(response).boxed())
+        }
+    }
+
+    struct NamedTool {
+        name: &'static str,
+    }
+
+    #[async_trait::async_trait]
+    impl Tool for NamedTool {
+        fn name(&self) -> &str {
+            self.name
+        }
+
+        fn description(&self) -> &str {
+            "named mock"
+        }
+
+        fn input_schema(&self) -> Value {
+            json!({"type": "object"})
+        }
+
+        async fn execute(&self, _input: Value, _ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+            Ok(ToolOutput::new(
+                format!("{} ran", self.name),
+                ToolDisplay::new(ToolKind::Other, self.name),
+            ))
+        }
+    }
+
+    fn text_events(text: &str) -> Vec<Result<StreamEvent, ProviderError>> {
+        vec![
+            Ok(StreamEvent::TextDelta {
+                text: text.to_string(),
+            }),
+            Ok(StreamEvent::Usage(TokenUsage {
+                input_tokens: 100,
+                output_tokens: 50,
+                cache_creation_input_tokens: 0,
+                cache_read_input_tokens: 0,
+            })),
+            Ok(StreamEvent::Done {
+                stop_reason: StopReason::EndTurn,
+            }),
+        ]
+    }
+
+    fn tool_events(id: &str, name: &str, input: Value) -> Vec<Result<StreamEvent, ProviderError>> {
+        vec![
+            Ok(StreamEvent::ToolCallDone {
+                id: id.to_string(),
+                name: name.to_string(),
+                arguments: input,
+            }),
+            Ok(StreamEvent::Done {
+                stop_reason: StopReason::ToolUse,
+            }),
+        ]
+    }
+
+    fn registry_with(names: &[&'static str]) -> ToolRegistry {
+        let mut registry = ToolRegistry::new();
+        for name in names {
+            registry.register(Arc::new(NamedTool { name }));
+            registry.set_permission(*name, Permission::Allow);
+        }
+        registry
+    }
+
+    fn drain(receiver: &mut tokio::sync::mpsc::UnboundedReceiver<AgentEvent>) -> Vec<AgentEvent> {
+        let mut events = Vec::new();
+        while let Ok(event) = receiver.try_recv() {
+            events.push(event);
+        }
+        events
+    }
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "tipple-subagent-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    #[tokio::test]
+    async fn subagent_runs_restricted_and_reports_usage() {
+        let dir = temp_dir("usage");
+        let store = SessionStore::new(&dir);
+        let parent = Arc::new(store.create(".", "parent-model").unwrap());
+        let provider = Arc::new(MockProvider::new(vec![text_events("child answer")]));
+        let mut config = LoopConfig::new("parent-model");
+        config
+            .subagent_models
+            .insert("general".to_string(), "child-model".to_string());
+        let (sink, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let tool = SubagentTool::new(
+            provider.clone(),
+            registry_with(&["echo", "write"]),
+            config,
+            PathBuf::from("."),
+            sink,
+            Cancellation::new(),
+            Some(parent.clone()),
+        );
+        let context = ToolContext::new(".");
+        let output = tool
+            .execute(json!({"prompt": "do the thing", "type": "general"}), &context)
+            .await
+            .unwrap();
+        assert!(!output.is_error);
+        assert!(output.content.contains("child answer"));
+        assert!(output.content.contains("100 in / 50 out tokens"));
+        let requests = provider.requests();
+        assert_eq!(requests[0].model, "child-model");
+        assert!(requests[0]
+            .system
+            .as_deref()
+            .unwrap()
+            .contains("general subagent"));
+        let tool_names: Vec<String> = requests[0]
+            .tools
+            .iter()
+            .map(|tool| tool.name.clone())
+            .collect();
+        assert!(tool_names.contains(&"echo".to_string()));
+        assert!(!tool_names.contains(&"task".to_string()));
+
+        let events = drain(&mut rx);
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::SubagentEvent { subagent_id, event }
+                if subagent_id.starts_with("subagent-")
+                    && matches!(event.as_ref(), AgentEvent::TextDelta { text } if text == "child answer")
+        )));
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::SubagentEvent { event, .. }
+                if matches!(event.as_ref(), AgentEvent::Done { .. })
+        )));
+
+        let listed = store.list().unwrap();
+        assert_eq!(listed.len(), 2);
+        let child = listed
+            .iter()
+            .find(|summary| summary.id != parent.id())
+            .unwrap();
+        assert_eq!(child.parent_id.as_deref(), Some(parent.id()));
+        assert_eq!(child.model, "child-model");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn explore_agent_gets_read_only_tools() {
+        let provider = Arc::new(MockProvider::new(vec![text_events("report")]));
+        let (sink, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let tool = SubagentTool::new(
+            provider.clone(),
+            registry_with(&["read", "write", "echo"]),
+            LoopConfig::new("parent-model"),
+            PathBuf::from("."),
+            sink,
+            Cancellation::new(),
+            None,
+        );
+        let context = ToolContext::new(".");
+        let output = tool
+            .execute(json!({"prompt": "explore", "type": "explore"}), &context)
+            .await
+            .unwrap();
+        assert!(!output.is_error);
+        let names: Vec<String> = provider.requests()[0]
+            .tools
+            .iter()
+            .map(|tool| tool.name.clone())
+            .collect();
+        assert_eq!(names, vec!["read".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn cancellation_of_parent_cancels_subagent() {
+        let provider = Arc::new(MockProvider::new(vec![text_events("never")]));
+        let (sink, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let cancel = Cancellation::new();
+        cancel.cancel();
+        let tool = SubagentTool::new(
+            provider.clone(),
+            registry_with(&["echo"]),
+            LoopConfig::new("parent-model"),
+            PathBuf::from("."),
+            sink,
+            cancel,
+            None,
+        );
+        let context = ToolContext::new(".");
+        let output = tool
+            .execute(json!({"prompt": "cancel me"}), &context)
+            .await
+            .unwrap();
+        assert!(output.is_error);
+        assert!(output.content.contains("cancelled"));
+        assert!(provider.requests().is_empty());
+    }
+
+    #[tokio::test]
+    async fn ask_rules_degrade_to_deny_inside_subagent() {
+        let provider = Arc::new(MockProvider::new(vec![text_events("final")]));
+        let mut registry = ToolRegistry::new();
+        let sandbox = registry.sandbox().clone();
+        let child_sandbox = Arc::new(sandbox.subagent_view());
+        let subset = registry.subset(None, &["task"], child_sandbox);
+        registry.register(Arc::new(NamedTool { name: "echo" }));
+        let _ = subset;
+        let sandbox_decision = registry.sandbox().resolve("echo", &json!({}));
+        assert_eq!(sandbox_decision, tipple_sandbox::Decision::Ask);
+        let child_view = sandbox.subagent_view();
+        assert_eq!(
+            child_view.resolve("echo", &json!({})),
+            tipple_sandbox::Decision::Deny
+        );
+        let _ = provider;
+    }
+
+    #[tokio::test]
+    async fn loop_registers_task_tool_and_runs_subagent() {
+        let provider = Arc::new(MockProvider::new(vec![
+            tool_events("call_1", "task", json!({"prompt": "sub", "type": "general"})),
+            text_events("child done"),
+            text_events("parent final"),
+        ]));
+        let registry = Arc::new(ToolRegistry::new());
+        let agent = AgentLoop::new(
+            provider.clone(),
+            registry.clone(),
+            LoopConfig::new("parent-model"),
+            PathBuf::from("."),
+        );
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("go")], cancel);
+        let outcome = handle.await.unwrap();
+        let events = drain(&mut rx);
+        assert_eq!(outcome.stop_reason, StopReason::EndTurn);
+        assert_eq!(
+            outcome
+                .messages
+                .last()
+                .map(Message::text)
+                .unwrap_or_default(),
+            "parent final"
+        );
+        let tool_result = outcome
+            .messages
+            .iter()
+            .find(|message| message.role == Role::Tool)
+            .and_then(|message| message.content.first())
+            .and_then(|content| match content {
+                tipple_provider::Content::ToolResult { content, .. } => Some(content.clone()),
+                _ => None,
+            })
+            .unwrap_or_default();
+        assert!(tool_result.contains("child done"));
+        assert!(tool_result.contains("in /"));
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::SubagentEvent { .. }
+        )));
+        assert!(registry.get("task").is_some());
+        let requests = provider.requests();
+        assert_eq!(requests.len(), 3);
+        let parent_tools: Vec<String> = requests[0]
+            .tools
+            .iter()
+            .map(|tool| tool.name.clone())
+            .collect();
+        assert!(parent_tools.contains(&"task".to_string()));
+        let child_tools: Vec<String> = requests[1]
+            .tools
+            .iter()
+            .map(|tool| tool.name.clone())
+            .collect();
+        assert!(!child_tools.contains(&"task".to_string()));
+    }
+
+    #[tokio::test]
+    async fn task_tool_defaults_to_allow() {
+        let provider = Arc::new(MockProvider::new(vec![text_events("ok")]));
+        let mut registry = ToolRegistry::new();
+        let snapshot = registry.snapshot();
+        let (sink, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let tool = Arc::new(SubagentTool::new(
+            provider,
+            snapshot,
+            LoopConfig::new("model"),
+            PathBuf::from("."),
+            sink,
+            Cancellation::new(),
+            None,
+        ));
+        assert_eq!(tool.default_permission(), Some(Permission::Allow));
+        registry.register(tool);
+        let context = ToolContext::new(".");
+        let execution = registry
+            .execute("task", json!({"prompt": "hi"}), &context)
+            .await;
+        match execution {
+            Execution::Completed(output) => assert!(!output.is_error),
+            other => panic!("unexpected execution: {other:?}"),
+        }
+    }
+}

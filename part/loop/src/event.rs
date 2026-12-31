@@ -58,6 +58,10 @@ pub enum AgentEvent {
     Compacted {
         saved_tokens: u32,
     },
+    SubagentEvent {
+        subagent_id: String,
+        event: Box<AgentEvent>,
+    },
     Error {
         message: String,
     },

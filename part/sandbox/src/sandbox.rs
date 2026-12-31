@@ -19,6 +19,7 @@ pub struct Sandbox {
     rules: Vec<Rule>,
     grants: Mutex<Vec<Rule>>,
     limits: ResourceLimits,
+    ask_as_deny: bool,
 }
 
 impl Sandbox {
@@ -34,6 +35,22 @@ impl Sandbox {
             rules: Vec::new(),
             grants: Mutex::new(Vec::new()),
             limits: ResourceLimits::default(),
+            ask_as_deny: false,
+        }
+    }
+
+    pub fn subagent_view(&self) -> Self {
+        Self {
+            workspace_root: self.workspace_root.clone(),
+            config_file: self.config_file.clone(),
+            home_dir: self.home_dir.clone(),
+            allowed_paths: self.allowed_paths.clone(),
+            permissions: RwLock::new(self.permissions.read().unwrap().clone()),
+            default_permission: RwLock::new(*self.default_permission.read().unwrap()),
+            rules: self.rules.clone(),
+            grants: Mutex::new(self.grants.lock().unwrap().clone()),
+            limits: self.limits,
+            ask_as_deny: true,
         }
     }
 
@@ -128,6 +145,11 @@ impl Sandbox {
     }
 
     pub fn resolve(&self, tool: &str, args: &Value) -> Decision {
+        let fallback = *self.default_permission.read().unwrap();
+        self.resolve_with_default(tool, args, fallback)
+    }
+
+    pub fn resolve_with_default(&self, tool: &str, args: &Value, fallback: Permission) -> Decision {
         let candidates = argument_candidates(tool, args, &self.workspace_root);
         let best = self.best_matching_rule(tool, &candidates);
         if let Some(rule) = &best {
@@ -144,10 +166,23 @@ impl Sandbox {
         if granted {
             return Decision::Allow;
         }
-        if let Some(rule) = best {
-            return rule.decision;
+        let decision = if let Some(rule) = best {
+            rule.decision
+        } else {
+            let configured = self
+                .permissions
+                .read()
+                .unwrap()
+                .get(tool)
+                .copied()
+                .unwrap_or(fallback);
+            Decision::from_permission(configured)
+        };
+        if self.ask_as_deny && decision == Decision::Ask {
+            Decision::Deny
+        } else {
+            decision
         }
-        Decision::from_permission(self.permission_for(tool))
     }
 
     fn best_matching_rule(&self, tool: &str, candidates: &[String]) -> Option<Rule> {
@@ -632,6 +667,30 @@ mod tests {
         assert_eq!(limits.address_space_bytes, Some(1024));
         assert_eq!(limits.open_files, Some(64));
         assert!(ResourceLimits::default().is_empty());
+    }
+
+    #[test]
+    fn subagent_view_degrades_ask_to_deny() {
+        let config = config_with_rules(&[("shell", "git *", Permission::Allow)]);
+        let dir = TempDir::new("subagent-view");
+        let sandbox = Sandbox::from_config(&config, &dir.path);
+        assert_eq!(
+            sandbox.resolve("shell", &json!({"command": "ls"})),
+            Decision::Ask
+        );
+        let child = sandbox.subagent_view();
+        assert_eq!(
+            child.resolve("shell", &json!({"command": "ls"})),
+            Decision::Deny
+        );
+        assert_eq!(
+            child.resolve("shell", &json!({"command": "git status"})),
+            Decision::Allow
+        );
+        assert_eq!(
+            sandbox.resolve("shell", &json!({"command": "ls"})),
+            Decision::Ask
+        );
     }
 
     #[test]

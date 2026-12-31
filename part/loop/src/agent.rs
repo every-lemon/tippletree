@@ -264,7 +264,7 @@ impl AgentLoop {
     ) -> LoopOutcome {
         let input_cost = self.config.input_cost_per_million;
         let output_cost = self.config.output_cost_per_million;
-        let tool_definitions: Vec<ToolDef> = self
+        let mut tool_definitions: Vec<ToolDef> = self
             .tools
             .definitions()
             .into_iter()
@@ -320,6 +320,30 @@ impl AgentLoop {
                     message: format!("mcp server {server}: {message}"),
                 });
             }
+        }
+
+        if self.config.subagents_enabled && !self.tools.contains("task") {
+            let snapshot = self.tools.snapshot();
+            let subagent_tool = crate::subagent::SubagentTool::new(
+                self.provider.clone(),
+                snapshot,
+                self.config.clone(),
+                self.cwd.clone(),
+                sink.clone(),
+                cancel.clone(),
+                self.session.clone(),
+            );
+            self.tools.register_dynamic(Arc::new(subagent_tool));
+            tool_definitions = self
+                .tools
+                .definitions()
+                .into_iter()
+                .map(|definition| ToolDef {
+                    name: definition.name,
+                    description: definition.description,
+                    input_schema: definition.input_schema,
+                })
+                .collect();
         }
 
         'turns: loop {

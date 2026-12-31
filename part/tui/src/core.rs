@@ -174,6 +174,7 @@ pub fn agent_event_to_app_events(event: AgentEvent) -> Vec<AppEvent> {
         }],
         AgentEvent::Done { .. } => Vec::new(),
         AgentEvent::Compacted { .. } => Vec::new(),
+        AgentEvent::SubagentEvent { .. } => Vec::new(),
         AgentEvent::Error { message } => vec![AppEvent::TurnError(message)],
     }
 }
