@@ -1765,6 +1765,14 @@ fn draw_settings_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
                 count => format!("{count} configured"),
             },
         ),
+        (
+            "Skills",
+            match state.skills.len() {
+                0 => "none".to_string(),
+                1 => "1 loaded".to_string(),
+                count => format!("{count} loaded"),
+            },
+        ),
         ("Close", "Esc".to_string()),
     ];
     let mut lines: Vec<Line<'static>> = Vec::new();
@@ -1964,6 +1972,66 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
             lines.push(Line::from(Span::styled(format!("{marker}{label}"), style)));
         }
         frame.render_widget(Paragraph::new(lines).block(block), popup_area);
+    }
+
+    if state.skill_picker.is_some()
+        && !state.palette_active()
+        && state.model_picker.is_none()
+        && !state.help_open
+        && state.approval.is_none()
+    {
+        let matches = state.filtered_skills();
+        let height = (matches.len().max(1) as u16 + 4).min(area.height);
+        let width = rects.composer.width.min(70);
+        let y = rects.composer.y.saturating_sub(height);
+        let popup = Rect::new(
+            rects.composer.x,
+            y.max(area.y),
+            width,
+            height.min(area.height.saturating_sub(area.y)),
+        );
+        frame.render_widget(Clear, popup);
+        let query = state
+            .skill_picker
+            .as_ref()
+            .map(|picker| picker.query.clone())
+            .unwrap_or_default();
+        let block = Block::bordered()
+            .border_style(Style::default().fg(fade_color(theme.accent, progress)))
+            .title(Span::styled(
+                format!(" Skills · {query}▊ "),
+                overlay_title_style(progress, theme.accent),
+            ));
+        let mut lines: Vec<Line<'static>> = Vec::new();
+        if matches.is_empty() {
+            lines.push(Line::from(Span::styled(
+                "  no matching skills",
+                Style::default().fg(theme.muted),
+            )));
+        }
+        let selected = state.skill_picker_index();
+        for (index, (name, description)) in matches.iter().enumerate() {
+            let is_selected = index == selected;
+            let style = if is_selected {
+                Style::default()
+                    .fg(theme.selected_fg)
+                    .bg(theme.accent)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(theme.foreground)
+            };
+            let marker = if is_selected { "▸ " } else { "  " };
+            lines.push(Line::from(Span::styled(
+                format!("{marker}{name:<14} {description}"),
+                style,
+            )));
+        }
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            "  type to filter · ↑↓ move · Enter run · Esc cancel",
+            Style::default().fg(theme.muted),
+        )));
+        frame.render_widget(Paragraph::new(lines).block(block), popup);
     }
 
     if let Some(overlay) = &state.checkpoints_overlay {
@@ -2832,5 +2900,27 @@ mod tests {
         assert!(text.contains("write"));
         assert!(text.contains("/tmp/notes.md"));
         assert!(text.contains("Enter revert to checkpoint"));
+    }
+
+    #[test]
+    fn skill_picker_overlay_and_settings_row_render() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(crate::state::AppEvent::SkillsLoaded(vec![
+            ("reviewer".to_string(), "Review a diff".to_string()),
+            ("deploy".to_string(), "Ship a release".to_string()),
+        ])));
+        state.skill_picker = Some(crate::state::SkillPicker {
+            query: "rev".to_string(),
+            selected: 0,
+        });
+        let text = render(&mut state, 120, 30);
+        assert!(text.contains("Skills · rev"));
+        assert!(text.contains("reviewer"));
+        assert!(text.contains("Enter run"));
+
+        state.skill_picker = None;
+        state.settings_open = true;
+        let settings = render(&mut state, 120, 36);
+        assert!(settings.contains("2 loaded"));
     }
 }

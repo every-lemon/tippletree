@@ -46,6 +46,7 @@ writes `config.toml` for you.
 | `tipple doctor` | Diagnose config, providers, state dir, sandbox, update reachability, terminal |
 | `tipple hooks list` | Show configured lifecycle hooks (event, matcher, timeout, command) |
 | `tipple undo [--list|--all] [--session <id>]` | List or revert file checkpoints from write/edit tools |
+| `tipple skills [show <name>]` | List loaded skills (name, description, path, project/user) or print one's instructions |
 | `tipple update [--check-only]` | Check for, verify, stage, and apply a new release |
 | `tipple completions <shell>` | Generate bash/zsh/fish completions |
 | `tipple --version` | Print `tippletree 0.0.1` |
@@ -58,7 +59,7 @@ writes `config.toml` for you.
 - Composer with full editing keys, history, `Shift+Enter` newlines, and a
   `/` command palette (`/agent`, `/compact`, `/model`, `/sessions`, `/new`,
   `/settings`, `/theme`, `/find`, `/mouse`, `/animations`, `/clear`, `/help`,
-  `/undo`, `/checkpoints`, `/copy`, `/tool`, `/export`, `/quit`) plus command templates from `.tippletree/commands` and
+  `/undo`, `/checkpoints`, `/copy`, `/tool`, `/export`, `/skill`, `/quit`) plus command templates from `.tippletree/commands` and
   `~/.config/tippletree/commands`, and an `@` file mention picker.
 - Side panel (`Ctrl+B`) with Files, Diff, Todo, and Usage tabs; `/diff`
   jumps to the Diff tab for the current workspace changes and the Files
@@ -67,6 +68,8 @@ writes `config.toml` for you.
   agent mode, permission mode, and an undo hint when checkpoints exist.
 - `/undo` reverts the latest file checkpoint; `/checkpoints` lists them
   (time, tool, path) and lets you pick one to revert to.
+- Skills: `/skill <name>` runs a loaded skill (fuzzy picker when the name is
+  omitted); the settings overlay shows how many skills are loaded.
 - Terminal integration: window title follows the session title or first
   prompt (restored on exit), `Ctrl+Shift+Y` copies the last assistant
   reply, `/tool` expands the last tool output, and `/export [path]` writes
