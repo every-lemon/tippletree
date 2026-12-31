@@ -6,6 +6,15 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+async-trait = "0.1"
 crossterm = "0.28"
+futures-util = "0.3"
 ratatui = "0.29"
+serde_json = "1"
+tipple-config.workspace = true
 tipple-core.workspace = true
+tipple-loop.workspace = true
+tipple-provider.workspace = true
+tipple-session.workspace = true
+tipple-tools.workspace = true
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }
