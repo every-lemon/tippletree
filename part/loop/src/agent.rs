@@ -399,6 +399,7 @@ impl AgentLoop {
             }
         }
 
+        let mut mcp_context = String::new();
         if let Some(config) = &self.mcp_config {
             let report =
                 tipple_tools::load_mcp_servers(&self.tools, config, Duration::from_secs(10)).await;
@@ -406,6 +407,20 @@ impl AgentLoop {
                 let _ = sink.send(AgentEvent::Error {
                     message: format!("mcp server {server}: {message}"),
                 });
+            }
+            let mut lines = Vec::new();
+            for (server, resources) in &report.resources {
+                for resource in resources {
+                    lines.push(format!("- {} ({}): {}", resource.uri, server, resource.name));
+                }
+            }
+            let candidate = if lines.is_empty() {
+                String::new()
+            } else {
+                format!("Available MCP resources:\n{}", lines.join("\n"))
+            };
+            if candidate.chars().count() <= 2_000 {
+                mcp_context = candidate;
             }
         }
 
@@ -574,6 +589,12 @@ impl AgentLoop {
                 if let Some(system) = effective_system.as_mut() {
                     system.push_str("\n\n");
                     system.push_str(&skills_prompt);
+                }
+            }
+            if !mcp_context.is_empty() {
+                if let Some(system) = effective_system.as_mut() {
+                    system.push_str("\n\n");
+                    system.push_str(&mcp_context);
                 }
             }
             let auto_continue_max = self.config.auto_continue_max;
@@ -1581,6 +1602,7 @@ mod tests {
                 args: Vec::new(),
                 env: Default::default(),
                 enabled: true,
+                ..Default::default()
             },
         );
         let agent = agent.with_mcp_config(config);
