@@ -342,8 +342,17 @@ fn parse_state(id: &str, contents: &str) -> Result<SessionState, SessionError> {
                     cost_usd = record_cost;
                 }
             }
-            Ok(RawLine::Custom { ts, .. }) => {
+            Ok(RawLine::Custom { ts, name, data }) => {
                 updated_at = updated_at.max(ts);
+                if name == "compaction" {
+                    if let Some(snapshot) = data.get("messages") {
+                        if let Ok(compacted) =
+                            serde_json::from_value::<Vec<Message>>(snapshot.clone())
+                        {
+                            messages = compacted;
+                        }
+                    }
+                }
             }
             Err(_) => continue,
         }
@@ -615,6 +624,32 @@ mod tests {
             store.create_with_id("bad id", "cwd", "model"),
             Err(SessionError::InvalidId(_))
         ));
+    }
+
+    #[test]
+    fn compaction_snapshot_replaces_history_on_resume() {
+        let dir = TestDir::new("compaction");
+        let store = SessionStore::new(&dir.path);
+        let session = store.create("proj", "model").unwrap();
+        session.append_message(&Message::user("old one")).unwrap();
+        session.append_message(&Message::assistant("old reply")).unwrap();
+        session.append_message(&Message::user("recent")).unwrap();
+        let compacted = vec![
+            Message::user("summary of earlier turns"),
+            Message::user("recent"),
+        ];
+        session
+            .append_event(&SessionEvent::custom(
+                "compaction",
+                serde_json::json!({"saved_tokens": 42, "messages": compacted}),
+            ))
+            .unwrap();
+        session.append_message(&Message::assistant("after")).unwrap();
+        let state = store.resume(session.id()).unwrap();
+        assert_eq!(state.messages.len(), 3);
+        assert_eq!(state.messages[0].text(), "summary of earlier turns");
+        assert_eq!(state.messages[1].text(), "recent");
+        assert_eq!(state.messages[2].text(), "after");
     }
 
     #[test]

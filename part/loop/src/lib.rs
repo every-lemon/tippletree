@@ -1,9 +1,14 @@
 pub mod agent;
 pub mod cancel;
+pub mod compaction;
 pub mod config;
 pub mod event;
 
-pub use agent::{AgentLoop, EventSink, LoopOutcome};
+pub use agent::{AgentLoop, CompactionOutcome, EventSink, LoopOutcome};
 pub use cancel::Cancellation;
+pub use compaction::{
+    context_window_for, estimate_messages_tokens, estimate_text_tokens, plan_compaction,
+    should_compact, DEFAULT_CONTEXT_WINDOW,
+};
 pub use config::{LoopConfig, DEFAULT_MAX_TURNS};
 pub use event::{AgentEvent, PermissionRequest};

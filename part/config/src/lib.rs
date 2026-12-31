@@ -95,13 +95,32 @@ pub struct McpConfig {
     pub servers: BTreeMap<String, McpServerConfig>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CompactionConfig {
+    pub enabled: bool,
+    pub threshold: f64,
+    pub keep_recent_turns: usize,
+}
+
+impl Default for CompactionConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            threshold: 0.8,
+            keep_recent_turns: 2,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub general: GeneralConfig,
     pub providers: BTreeMap<String, ProviderConfig>,
     pub tools: ToolsConfig,
     pub mcp: McpConfig,
+    pub compaction: CompactionConfig,
 }
 
 impl Default for Config {
@@ -111,6 +130,7 @@ impl Default for Config {
             providers: BTreeMap::new(),
             tools: ToolsConfig::default(),
             mcp: McpConfig::default(),
+            compaction: CompactionConfig::default(),
         }
     }
 }
@@ -372,6 +392,21 @@ mod tests {
         assert!(server.enabled);
         let defaults = McpServerConfig::default();
         assert!(defaults.enabled);
+    }
+
+    #[test]
+    fn compaction_defaults_and_overrides_parse() {
+        let defaults = Config::default();
+        assert!(defaults.compaction.enabled);
+        assert!((defaults.compaction.threshold - 0.8).abs() < f64::EPSILON);
+        assert_eq!(defaults.compaction.keep_recent_turns, 2);
+        let dir = TempDir::new("compaction");
+        let path = dir.path.join("config.toml");
+        fs::write(&path, "[compaction]\nthreshold = 0.6\nkeep_recent_turns = 4\n").unwrap();
+        let loaded = load_from(&path).unwrap();
+        assert!(loaded.compaction.enabled);
+        assert!((loaded.compaction.threshold - 0.6).abs() < f64::EPSILON);
+        assert_eq!(loaded.compaction.keep_recent_turns, 4);
     }
 
     #[test]

@@ -12,6 +12,10 @@ pub struct LoopConfig {
     pub max_turns: usize,
     pub input_cost_per_million: Option<f64>,
     pub output_cost_per_million: Option<f64>,
+    pub compaction_enabled: bool,
+    pub compaction_threshold: f64,
+    pub compaction_keep_recent_turns: usize,
+    pub context_window: Option<u32>,
 }
 
 impl LoopConfig {
@@ -25,6 +29,10 @@ impl LoopConfig {
             max_turns: DEFAULT_MAX_TURNS,
             input_cost_per_million: None,
             output_cost_per_million: None,
+            compaction_enabled: true,
+            compaction_threshold: 0.8,
+            compaction_keep_recent_turns: 2,
+            context_window: None,
         }
     }
 
@@ -66,6 +74,33 @@ impl LoopConfig {
     pub fn with_pricing(mut self, input_cost_per_million: f64, output_cost_per_million: f64) -> Self {
         self.input_cost_per_million = Some(input_cost_per_million);
         self.output_cost_per_million = Some(output_cost_per_million);
+        self
+    }
+
+    pub fn with_compaction_enabled(mut self, enabled: bool) -> Self {
+        self.compaction_enabled = enabled;
+        self
+    }
+
+    pub fn with_compaction_threshold(mut self, threshold: f64) -> Self {
+        self.compaction_threshold = threshold;
+        self
+    }
+
+    pub fn with_keep_recent_turns(mut self, turns: usize) -> Self {
+        self.compaction_keep_recent_turns = turns;
+        self
+    }
+
+    pub fn with_context_window(mut self, context_window: u32) -> Self {
+        self.context_window = Some(context_window);
+        self
+    }
+
+    pub fn with_compaction_config(mut self, compaction: &tipple_config::CompactionConfig) -> Self {
+        self.compaction_enabled = compaction.enabled;
+        self.compaction_threshold = compaction.threshold;
+        self.compaction_keep_recent_turns = compaction.keep_recent_turns;
         self
     }
 }

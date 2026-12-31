@@ -16,10 +16,18 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
 use crate::cancel::Cancellation;
+use crate::compaction::{self, SUMMARY_SYSTEM_PROMPT};
 use crate::config::LoopConfig;
 use crate::event::{AgentEvent, PermissionRequest};
 
 pub type EventSink = mpsc::UnboundedSender<AgentEvent>;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CompactionOutcome {
+    pub compacted: bool,
+    pub saved_tokens: u32,
+    pub removed_messages: usize,
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct LoopOutcome {
@@ -86,6 +94,116 @@ impl AgentLoop {
     pub fn with_mcp_config(mut self, config: TippleConfig) -> Self {
         self.mcp_config = Some(config);
         self
+    }
+
+    pub fn with_compaction_config(
+        mut self,
+        compaction: &tipple_config::CompactionConfig,
+    ) -> Self {
+        self.config = self.config.with_compaction_config(compaction);
+        self
+    }
+
+    pub fn effective_context_window(&self) -> u32 {
+        self.config
+            .context_window
+            .unwrap_or_else(|| compaction::context_window_for(self.provider.name(), &self.config.model))
+    }
+
+    pub async fn summarize_history(
+        &self,
+        old_messages: &[Message],
+        context_window: u32,
+    ) -> Result<String, tipple_provider::ProviderError> {
+        let max_chars = ((context_window as f64) * self.config.compaction_threshold * 4.0) as usize;
+        let transcript = compaction::transcript(old_messages, max_chars.max(4_000));
+        let request = ChatRequest {
+            model: self.config.model.clone(),
+            messages: vec![Message::user(format!(
+                "Summarize the conversation so far.\n\n{transcript}"
+            ))],
+            system: Some(SUMMARY_SYSTEM_PROMPT.to_string()),
+            tools: Vec::new(),
+            max_tokens: Some(1024),
+            temperature: None,
+            stop_sequences: Vec::new(),
+            thinking_budget_tokens: None,
+        };
+        let mut stream = self.provider.stream_chat(request).await?;
+        let mut summary = String::new();
+        while let Some(event) = stream.next().await {
+            match event {
+                Ok(StreamEvent::TextDelta { text }) => summary.push_str(&text),
+                Ok(StreamEvent::Error { message, .. }) => {
+                    return Err(tipple_provider::ProviderError::Parse(message));
+                }
+                Ok(_) => {}
+                Err(err) => return Err(err),
+            }
+        }
+        let summary = summary.trim().to_string();
+        if summary.is_empty() {
+            return Err(tipple_provider::ProviderError::Parse(
+                "compaction returned an empty summary".to_string(),
+            ));
+        }
+        Ok(summary)
+    }
+
+    pub async fn compact_now(
+        &self,
+        messages: &mut Vec<Message>,
+        sink: &EventSink,
+    ) -> Result<CompactionOutcome, tipple_provider::ProviderError> {
+        let keep_start = match compaction::plan_compaction(
+            messages,
+            self.config.compaction_keep_recent_turns,
+        ) {
+            Some(index) => index,
+            None => {
+                return Ok(CompactionOutcome {
+                    compacted: false,
+                    saved_tokens: 0,
+                    removed_messages: 0,
+                });
+            }
+        };
+        let old_messages = messages[..keep_start].to_vec();
+        let window = self.effective_context_window();
+        let summary = self.summarize_history(&old_messages, window).await?;
+        let before_tokens =
+            compaction::estimate_messages_tokens(messages, self.config.system.as_deref(), &[]);
+        let mut compacted_messages = Vec::with_capacity(messages.len() - keep_start + 1);
+        compacted_messages.push(compaction::summary_message(&summary));
+        compacted_messages.extend_from_slice(&messages[keep_start..]);
+        let after_tokens = compaction::estimate_messages_tokens(
+            &compacted_messages,
+            self.config.system.as_deref(),
+            &[],
+        );
+        let saved_tokens = before_tokens.saturating_sub(after_tokens);
+        *messages = compacted_messages;
+        if let Some(session) = &self.session {
+            let event = tipple_session::SessionEvent::custom(
+                "compaction",
+                json!({
+                    "saved_tokens": saved_tokens,
+                    "removed_messages": keep_start,
+                    "messages": messages,
+                }),
+            );
+            if let Err(err) = session.append_event(&event) {
+                let _ = sink.send(AgentEvent::Error {
+                    message: format!("session write failed: {err}"),
+                });
+            }
+        }
+        let _ = sink.send(AgentEvent::Compacted { saved_tokens });
+        Ok(CompactionOutcome {
+            compacted: true,
+            saved_tokens,
+            removed_messages: keep_start,
+        })
     }
 
     pub fn session(&self) -> Option<&Arc<Session>> {
@@ -164,6 +282,7 @@ impl AgentLoop {
         let mut turns = 0usize;
         let mut stop_reason = StopReason::EndTurn;
         let mut permission_required: Option<PermissionRequest> = None;
+        let mut compaction_blocked = false;
 
         if let Some(session) = &self.session {
             match session.state() {
@@ -221,6 +340,34 @@ impl AgentLoop {
                 });
                 break;
             }
+            if self.config.compaction_enabled && !compaction_blocked {
+                let window = self.effective_context_window();
+                let estimated = compaction::estimate_messages_tokens(
+                    &messages,
+                    self.config.system.as_deref(),
+                    &tool_definitions,
+                );
+                if compaction::should_compact(
+                    estimated,
+                    window,
+                    self.config.compaction_threshold,
+                ) {
+                    match self.compact_now(&mut messages, sink).await {
+                        Ok(outcome) => {
+                            if !outcome.compacted {
+                                compaction_blocked = true;
+                            }
+                        }
+                        Err(err) => {
+                            compaction_blocked = true;
+                            let _ = sink.send(AgentEvent::Error {
+                                message: format!("compaction failed: {err}"),
+                            });
+                        }
+                    }
+                }
+            }
+
             turns += 1;
             let _ = sink.send(AgentEvent::TurnStarted {
                 turn: turns,
@@ -972,6 +1119,163 @@ mod tests {
             event,
             AgentEvent::Error { message } if message.contains("mcp server broken")
         )));
+    }
+
+    #[tokio::test]
+    async fn compacts_history_when_context_threshold_reached() {
+        let old_user = format!("old context {}", "x".repeat(2000));
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![text_events("SUMMARY TEXT"), text_events("final answer")],
+        ));
+        let config = LoopConfig::new("custom-model")
+            .with_context_window(200)
+            .with_compaction_threshold(0.5)
+            .with_keep_recent_turns(1);
+        let agent = AgentLoop::new(
+            provider.clone(),
+            Arc::new(ToolRegistry::new()),
+            config,
+            ".",
+        );
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(
+            vec![
+                Message::user(old_user),
+                Message::assistant("past reply"),
+                Message::user("recent question"),
+            ],
+            cancel,
+        );
+        let outcome = handle.await.unwrap();
+        let events = drain(&mut rx);
+        assert_eq!(outcome.messages.len(), 3);
+        assert!(outcome.messages[0].text().contains("SUMMARY TEXT"));
+        assert_eq!(outcome.messages[1].text(), "recent question");
+        assert_eq!(outcome.messages[2].text(), "final answer");
+        assert!(events
+            .iter()
+            .any(|event| matches!(event, AgentEvent::Compacted { saved_tokens } if *saved_tokens > 0)));
+        let requests = provider.requests();
+        assert_eq!(requests.len(), 2);
+        assert!(requests[0]
+            .system
+            .as_deref()
+            .unwrap()
+            .contains("summarize"));
+        assert!(requests[0].tools.is_empty());
+        assert_eq!(requests[1].messages.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn manual_compaction_replaces_old_turns() {
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![text_events("manual summary")],
+        ));
+        let config = LoopConfig::new("custom-model").with_keep_recent_turns(1);
+        let agent = AgentLoop::new(provider, Arc::new(ToolRegistry::new()), config, ".");
+        let (sink, mut rx) = mpsc::unbounded_channel();
+        let mut messages = vec![
+            Message::user("a".repeat(1000)),
+            Message::assistant("b".repeat(1000)),
+            Message::user("last question"),
+        ];
+        let outcome = agent.compact_now(&mut messages, &sink).await.unwrap();
+        assert!(outcome.compacted);
+        assert_eq!(outcome.removed_messages, 2);
+        assert_eq!(messages.len(), 2);
+        assert!(messages[0].text().contains("manual summary"));
+        assert_eq!(messages[1].text(), "last question");
+        let events = drain(&mut rx);
+        assert!(events
+            .iter()
+            .any(|event| matches!(event, AgentEvent::Compacted { saved_tokens } if *saved_tokens > 0)));
+    }
+
+    #[tokio::test]
+    async fn compaction_failure_keeps_history_and_continues() {
+        let old_user = format!("old context {}", "y".repeat(2000));
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![
+                vec![Ok(StreamEvent::Error {
+                    message: "summary boom".to_string(),
+                    retryable: true,
+                })],
+                text_events("answer"),
+            ],
+        ));
+        let config = LoopConfig::new("custom-model")
+            .with_context_window(200)
+            .with_compaction_threshold(0.5)
+            .with_keep_recent_turns(1);
+        let agent = AgentLoop::new(provider, Arc::new(ToolRegistry::new()), config, ".");
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(
+            vec![
+                Message::user(old_user),
+                Message::assistant("past reply"),
+                Message::user("recent question"),
+            ],
+            cancel,
+        );
+        let outcome = handle.await.unwrap();
+        let events = drain(&mut rx);
+        assert_eq!(outcome.messages.len(), 4);
+        assert_eq!(outcome.messages[3].text(), "answer");
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::Error { message } if message.contains("compaction failed")
+        )));
+        assert!(!events
+            .iter()
+            .any(|event| matches!(event, AgentEvent::Compacted { .. })));
+    }
+
+    #[tokio::test]
+    async fn compaction_is_persisted_to_session() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-loop-compaction-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = tipple_session::SessionStore::new(&dir);
+        let session = Arc::new(store.create(".", "custom-model").unwrap());
+        let old_user = format!("old context {}", "z".repeat(2000));
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![text_events("PERSISTED SUMMARY"), text_events("final")],
+        ));
+        let config = LoopConfig::new("custom-model")
+            .with_context_window(200)
+            .with_compaction_threshold(0.5)
+            .with_keep_recent_turns(1);
+        let agent = AgentLoop::new(
+            provider,
+            Arc::new(ToolRegistry::new()),
+            config,
+            ".",
+        )
+        .with_session(session.clone());
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(
+            vec![
+                Message::user(old_user),
+                Message::assistant("past"),
+                Message::user("recent"),
+            ],
+            cancel,
+        );
+        let _ = handle.await.unwrap();
+        let _ = drain(&mut rx);
+        let state = store.resume(session.id()).unwrap();
+        assert_eq!(state.messages.len(), 3);
+        assert!(state.messages[0].text().contains("PERSISTED SUMMARY"));
+        assert_eq!(state.messages[1].text(), "recent");
+        assert_eq!(state.messages[2].text(), "final");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
