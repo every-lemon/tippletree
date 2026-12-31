@@ -68,11 +68,15 @@ impl ProviderRegistry {
                 .or_else(|| config.providers.get(&name.to_lowercase()));
             let api_key = resolve_api_key_in(config, &name, lookup);
             let base_url = entry.and_then(|provider| provider.base_url.clone());
+            let prompt_cache = entry.map(|provider| provider.prompt_cache).unwrap_or(true);
             if name == "anthropic" {
                 if let Some(api_key) = api_key {
                     adapters.insert(
                         name,
-                        Arc::new(AnthropicProvider::with_base_url(api_key, base_url)),
+                        Arc::new(
+                            AnthropicProvider::with_base_url(api_key, base_url)
+                                .with_prompt_cache(prompt_cache),
+                        ),
                     );
                 }
                 continue;
@@ -258,6 +262,7 @@ mod tests {
             (
                 "anthropic",
                 ProviderConfig {
+                    prompt_cache: true,
                     api_key: Some("sk-ant".to_string()),
                     base_url: None,
                 },
@@ -265,6 +270,7 @@ mod tests {
             (
                 "openrouter",
                 ProviderConfig {
+                    prompt_cache: true,
                     api_key: Some("sk-or".to_string()),
                     base_url: None,
                 },
@@ -272,6 +278,7 @@ mod tests {
             (
                 "ollama",
                 ProviderConfig {
+                    prompt_cache: true,
                     api_key: None,
                     base_url: None,
                 },
@@ -307,6 +314,7 @@ mod tests {
         let config = config_with(vec![(
             "local-llm",
             ProviderConfig {
+                prompt_cache: true,
                 api_key: Some("key".to_string()),
                 base_url: Some("http://127.0.0.1:8080/v1".to_string()),
             },
@@ -320,6 +328,7 @@ mod tests {
         let config = config_with(vec![(
             "custom",
             ProviderConfig {
+                prompt_cache: true,
                 api_key: None,
                 base_url: Some("http://127.0.0.1:8080/v1".to_string()),
             },
@@ -374,6 +383,7 @@ mod tests {
         let config = config_with(vec![(
             "bedrock",
             ProviderConfig {
+                prompt_cache: true,
                 api_key: Some("AK:SK".to_string()),
                 base_url: Some("us-east-2".to_string()),
             },
@@ -387,6 +397,7 @@ mod tests {
         let config = config_with(vec![(
             "anthropic",
             ProviderConfig {
+                prompt_cache: true,
                 api_key: Some("k".to_string()),
                 base_url: None,
             },

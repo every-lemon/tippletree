@@ -366,20 +366,22 @@ impl StreamDecoder for OpenAiDecoder {
         }
         if let Some(usage) = payload.get("usage") {
             if !usage.is_null() {
+                let cached = usage
+                    .pointer("/prompt_tokens_details/cached_tokens")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0) as u32;
+                let prompt = usage
+                    .get("prompt_tokens")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0) as u32;
                 let usage = TokenUsage {
-                    input_tokens: usage
-                        .get("prompt_tokens")
-                        .and_then(Value::as_u64)
-                        .unwrap_or(0) as u32,
+                    input_tokens: prompt.saturating_sub(cached),
                     output_tokens: usage
                         .get("completion_tokens")
                         .and_then(Value::as_u64)
                         .unwrap_or(0) as u32,
                     cache_creation_input_tokens: 0,
-                    cache_read_input_tokens: usage
-                        .pointer("/prompt_tokens_details/cached_tokens")
-                        .and_then(Value::as_u64)
-                        .unwrap_or(0) as u32,
+                    cache_read_input_tokens: cached,
                 };
                 out.push(Ok(StreamEvent::Usage(usage)));
             }
@@ -637,7 +639,7 @@ mod tests {
         assert!(matches!(&events[0], StreamEvent::ReasoningDelta { text } if text == "thinking"));
         assert!(matches!(&events[1], StreamEvent::TextDelta { text } if text == "Hello"));
         assert!(matches!(&events[2], StreamEvent::TextDelta { text } if text == " world"));
-        assert!(matches!(&events[3], StreamEvent::Usage(usage) if usage.input_tokens == 10 && usage.output_tokens == 4 && usage.cache_read_input_tokens == 2));
+        assert!(matches!(&events[3], StreamEvent::Usage(usage) if usage.input_tokens == 8 && usage.output_tokens == 4 && usage.cache_read_input_tokens == 2));
         assert!(matches!(&events[4], StreamEvent::Done { stop_reason: StopReason::EndTurn }));
     }
 

@@ -26,6 +26,8 @@ pub struct UsageTotals {
     pub cost_usd: f64,
     pub input_tokens: u64,
     pub output_tokens: u64,
+    pub cache_creation_input_tokens: u64,
+    pub cache_read_input_tokens: u64,
     pub requests: u64,
 }
 
@@ -34,6 +36,8 @@ impl UsageTotals {
         self.cost_usd += record.cost_usd;
         self.input_tokens += record.input_tokens as u64;
         self.output_tokens += record.output_tokens as u64;
+        self.cache_creation_input_tokens += record.cache_creation_input_tokens as u64;
+        self.cache_read_input_tokens += record.cache_read_input_tokens as u64;
         self.requests += 1;
     }
 }
@@ -44,6 +48,8 @@ pub struct DailyUsage {
     pub cost_usd: f64,
     pub input_tokens: u64,
     pub output_tokens: u64,
+    pub cache_creation_input_tokens: u64,
+    pub cache_read_input_tokens: u64,
     pub requests: u64,
 }
 
@@ -142,6 +148,8 @@ impl UsageLedger {
                 cost_usd: totals.cost_usd,
                 input_tokens: totals.input_tokens,
                 output_tokens: totals.output_tokens,
+                cache_creation_input_tokens: totals.cache_creation_input_tokens,
+                cache_read_input_tokens: totals.cache_read_input_tokens,
                 requests: totals.requests,
             });
         }
