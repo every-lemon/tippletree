@@ -549,175 +549,212 @@ impl AgentLoop {
                     system.push_str(context_text);
                 }
             }
-            let request = ChatRequest {
-                model: active_model.clone(),
-                messages: messages.clone(),
-                system: effective_system,
-                tools: tool_definitions.clone(),
-                max_tokens: self.config.max_tokens,
-                temperature: self.config.temperature,
-                stop_sequences: Vec::new(),
-                thinking_budget_tokens: self.config.thinking_budget_tokens,
-            };
-            let mut stream = match self.provider.stream_chat(request).await {
-                Ok(stream) => stream,
-                Err(err) => {
-                    let error = tipple_provider::normalize_error(err);
-                    if error.is_context_overflow() && context_overflow_retries == 0 {
-                        context_overflow_retries += 1;
-                        match self.compact_now(&mut messages, sink).await {
-                            Ok(outcome) if outcome.compacted => {
-                                continue 'turns;
+            let auto_continue_max = self.config.auto_continue_max;
+            let mut stitched_text = String::new();
+            let mut stitched_thinking = String::new();
+            let mut continuation_attempts = 0usize;
+            let mut pending_calls: Vec<PendingToolCall> = Vec::new();
+            loop {
+                let mut request_messages = messages.clone();
+                if !stitched_text.is_empty() || !stitched_thinking.is_empty() {
+                    let mut blocks = Vec::new();
+                    if !stitched_thinking.is_empty() {
+                        blocks.push(Content::Thinking {
+                            thinking: stitched_thinking.clone(),
+                            signature: None,
+                        });
+                    }
+                    if !stitched_text.is_empty() {
+                        blocks.push(Content::text(stitched_text.clone()));
+                    }
+                    request_messages.push(Message::new(Role::Assistant, blocks));
+                    request_messages.push(Message::user("continue"));
+                }
+                let request = ChatRequest {
+                    model: active_model.clone(),
+                    messages: request_messages,
+                    system: effective_system.clone(),
+                    tools: tool_definitions.clone(),
+                    max_tokens: self.config.max_tokens,
+                    temperature: self.config.temperature,
+                    stop_sequences: Vec::new(),
+                    thinking_budget_tokens: self.config.thinking_budget_tokens,
+                };
+                let mut stream = match self.provider.stream_chat(request).await {
+                    Ok(stream) => stream,
+                    Err(err) => {
+                        let error = tipple_provider::normalize_error(err);
+                        if error.is_context_overflow() && context_overflow_retries == 0 {
+                            context_overflow_retries += 1;
+                            match self.compact_now(&mut messages, sink).await {
+                                Ok(outcome) if outcome.compacted => {
+                                    continue 'turns;
+                                }
+                                Ok(_) => {
+                                    compaction_blocked = true;
+                                }
+                                Err(compact_err) => {
+                                    compaction_blocked = true;
+                                    let _ = sink.send(AgentEvent::Error {
+                                        message: format!("context overflow compaction failed: {compact_err}"),
+                                    });
+                                }
                             }
-                            Ok(_) => {
-                                compaction_blocked = true;
-                            }
-                            Err(compact_err) => {
-                                compaction_blocked = true;
-                                let _ = sink.send(AgentEvent::Error {
-                                    message: format!("context overflow compaction failed: {compact_err}"),
+                        }
+                        let can_fallback = error.is_context_overflow() || error.retryable();
+                        if can_fallback && model_index + 1 < model_chain.len() {
+                            let from = active_model.clone();
+                            model_index += 1;
+                            active_model = model_chain[model_index].clone();
+                            context_overflow_retries = 0;
+                            let _ = sink.send(AgentEvent::ModelFallback {
+                                from,
+                                to: active_model.clone(),
+                                reason: error.to_string(),
+                            });
+                            continue 'turns;
+                        }
+                        let _ = sink.send(AgentEvent::Error {
+                            message: error.to_string(),
+                        });
+                        stop_reason = StopReason::Unknown;
+                        break 'turns;
+                    }
+                };
+
+                let mut assistant_text = String::new();
+                let mut assistant_thinking = String::new();
+                pending_calls.clear();
+                let mut turn_usage = TokenUsage::default();
+                let mut provider_failed = false;
+
+                loop {
+                    let next = tokio::select! {
+                        biased;
+                        _ = cancel.cancelled() => {
+                            stop_reason = StopReason::Cancelled;
+                            break;
+                        }
+                        next = stream.next() => next,
+                    };
+                    match next {
+                        Some(Ok(StreamEvent::TextDelta { text })) => {
+                            assistant_text.push_str(&text);
+                            let _ = sink.send(AgentEvent::TextDelta { text });
+                        }
+                        Some(Ok(StreamEvent::ReasoningDelta { text })) => {
+                            assistant_thinking.push_str(&text);
+                            let _ = sink.send(AgentEvent::ReasoningDelta { text });
+                        }
+                        Some(Ok(StreamEvent::ToolCallStart { id, name })) => {
+                            if !pending_calls.iter().any(|call| call.id == id) {
+                                pending_calls.push(PendingToolCall {
+                                    id,
+                                    name,
+                                    raw: String::new(),
+                                    parsed: None,
                                 });
                             }
                         }
+                        Some(Ok(StreamEvent::ToolCallDelta {
+                            id,
+                            arguments_delta,
+                        })) => {
+                            if let Some(call) = pending_calls.iter_mut().find(|call| call.id == id) {
+                                call.raw.push_str(&arguments_delta);
+                            }
+                        }
+                        Some(Ok(StreamEvent::ToolCallDone {
+                            id,
+                            name,
+                            arguments,
+                        })) => {
+                            if let Some(call) = pending_calls.iter_mut().find(|call| call.id == id) {
+                                call.name = name;
+                                call.parsed = Some(arguments);
+                            } else {
+                                pending_calls.push(PendingToolCall {
+                                    raw: arguments.to_string(),
+                                    parsed: Some(arguments),
+                                    id,
+                                    name,
+                                });
+                            }
+                        }
+                        Some(Ok(StreamEvent::Usage(usage))) => {
+                            turn_usage = usage;
+                        }
+                        Some(Ok(StreamEvent::Done {
+                            stop_reason: reason,
+                        })) => {
+                            stop_reason = reason;
+                        }
+                        Some(Ok(StreamEvent::Error { message, .. })) => {
+                            let _ = sink.send(AgentEvent::Error { message });
+                            provider_failed = true;
+                        }
+                        Some(Err(err)) => {
+                            let _ = sink.send(AgentEvent::Error {
+                                message: err.to_string(),
+                            });
+                            provider_failed = true;
+                        }
+                        None => break,
                     }
-                    let can_fallback = error.is_context_overflow() || error.retryable();
-                    if can_fallback && model_index + 1 < model_chain.len() {
-                        let from = active_model.clone();
-                        model_index += 1;
-                        active_model = model_chain[model_index].clone();
-                        context_overflow_retries = 0;
-                        let _ = sink.send(AgentEvent::ModelFallback {
-                            from,
-                            to: active_model.clone(),
-                            reason: error.to_string(),
-                        });
-                        continue 'turns;
-                    }
-                    let _ = sink.send(AgentEvent::Error {
-                        message: error.to_string(),
-                    });
+                }
+
+                if stop_reason == StopReason::Cancelled || cancel.is_cancelled() {
+                    stop_reason = StopReason::Cancelled;
+                    break 'turns;
+                }
+                if provider_failed {
                     stop_reason = StopReason::Unknown;
-                    break;
+                    break 'turns;
                 }
-            };
 
-            let mut assistant_text = String::new();
-            let mut assistant_thinking = String::new();
-            let mut pending_calls: Vec<PendingToolCall> = Vec::new();
-            let mut turn_usage = TokenUsage::default();
-            let mut provider_failed = false;
-
-            loop {
-                let next = tokio::select! {
-                    biased;
-                    _ = cancel.cancelled() => {
-                        stop_reason = StopReason::Cancelled;
-                        break;
-                    }
-                    next = stream.next() => next,
-                };
-                match next {
-                    Some(Ok(StreamEvent::TextDelta { text })) => {
-                        assistant_text.push_str(&text);
-                        let _ = sink.send(AgentEvent::TextDelta { text });
-                    }
-                    Some(Ok(StreamEvent::ReasoningDelta { text })) => {
-                        assistant_thinking.push_str(&text);
-                        let _ = sink.send(AgentEvent::ReasoningDelta { text });
-                    }
-                    Some(Ok(StreamEvent::ToolCallStart { id, name })) => {
-                        if !pending_calls.iter().any(|call| call.id == id) {
-                            pending_calls.push(PendingToolCall {
-                                id,
-                                name,
-                                raw: String::new(),
-                                parsed: None,
-                            });
-                        }
-                    }
-                    Some(Ok(StreamEvent::ToolCallDelta {
-                        id,
-                        arguments_delta,
-                    })) => {
-                        if let Some(call) = pending_calls.iter_mut().find(|call| call.id == id) {
-                            call.raw.push_str(&arguments_delta);
-                        }
-                    }
-                    Some(Ok(StreamEvent::ToolCallDone {
-                        id,
-                        name,
-                        arguments,
-                    })) => {
-                        if let Some(call) = pending_calls.iter_mut().find(|call| call.id == id) {
-                            call.name = name;
-                            call.parsed = Some(arguments);
-                        } else {
-                            pending_calls.push(PendingToolCall {
-                                raw: arguments.to_string(),
-                                parsed: Some(arguments),
-                                id,
-                                name,
-                            });
-                        }
-                    }
-                    Some(Ok(StreamEvent::Usage(usage))) => {
-                        turn_usage = usage;
-                    }
-                    Some(Ok(StreamEvent::Done {
-                        stop_reason: reason,
-                    })) => {
-                        stop_reason = reason;
-                    }
-                    Some(Ok(StreamEvent::Error { message, .. })) => {
-                        let _ = sink.send(AgentEvent::Error { message });
-                        provider_failed = true;
-                    }
-                    Some(Err(err)) => {
-                        let _ = sink.send(AgentEvent::Error {
-                            message: err.to_string(),
-                        });
-                        provider_failed = true;
-                    }
-                    None => break,
+                total_usage.input_tokens += turn_usage.input_tokens;
+                total_usage.output_tokens += turn_usage.output_tokens;
+                total_usage.cache_creation_input_tokens += turn_usage.cache_creation_input_tokens;
+                total_usage.cache_read_input_tokens += turn_usage.cache_read_input_tokens;
+                if let Some(turn_cost) = compute_cost(&turn_usage, input_cost, output_cost) {
+                    total_cost += turn_cost;
+                    has_cost = true;
                 }
-            }
+                let cost_so_far = if has_cost { Some(total_cost) } else { None };
+                let _ = sink.send(AgentEvent::Usage {
+                    turn: turns,
+                    turn_usage: turn_usage.clone(),
+                    total_usage: total_usage.clone(),
+                    cost_usd: cost_so_far,
+                });
+                self.persist_usage(sink, &total_usage, cost_so_far);
 
-            if stop_reason == StopReason::Cancelled || cancel.is_cancelled() {
-                stop_reason = StopReason::Cancelled;
+                stitched_text.push_str(&assistant_text);
+                stitched_thinking.push_str(&assistant_thinking);
+                if pending_calls.is_empty()
+                    && stop_reason == StopReason::MaxTokens
+                    && continuation_attempts < auto_continue_max
+                {
+                    continuation_attempts += 1;
+                    let _ = sink.send(AgentEvent::AutoContinue {
+                        attempt: continuation_attempts,
+                        max: auto_continue_max,
+                    });
+                    continue;
+                }
                 break;
             }
-            if provider_failed {
-                stop_reason = StopReason::Unknown;
-                break;
-            }
-
-            total_usage.input_tokens += turn_usage.input_tokens;
-            total_usage.output_tokens += turn_usage.output_tokens;
-            total_usage.cache_creation_input_tokens += turn_usage.cache_creation_input_tokens;
-            total_usage.cache_read_input_tokens += turn_usage.cache_read_input_tokens;
-            if let Some(turn_cost) = compute_cost(&turn_usage, input_cost, output_cost) {
-                total_cost += turn_cost;
-                has_cost = true;
-            }
-            let cost_so_far = if has_cost { Some(total_cost) } else { None };
-            let _ = sink.send(AgentEvent::Usage {
-                turn: turns,
-                turn_usage: turn_usage.clone(),
-                total_usage: total_usage.clone(),
-                cost_usd: cost_so_far,
-            });
-            self.persist_usage(sink, &total_usage, cost_so_far);
 
             let mut assistant_content = Vec::new();
-            if !assistant_thinking.is_empty() {
+            if !stitched_thinking.is_empty() {
                 assistant_content.push(Content::Thinking {
-                    thinking: assistant_thinking,
+                    thinking: stitched_thinking,
                     signature: None,
                 });
             }
-            if !assistant_text.is_empty() {
+            if !stitched_text.is_empty() {
                 assistant_content.push(Content::Text {
-                    text: assistant_text,
+                    text: stitched_text,
                 });
             }
             for call in &pending_calls {
@@ -2089,6 +2126,91 @@ mod tests {
         let stored = std::fs::read_to_string(session.path()).unwrap();
         assert!(stored.contains("checkpoint_revert"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn max_tokens_events(text: &str) -> Vec<Result<StreamEvent, ProviderError>> {
+        vec![
+            Ok(StreamEvent::TextDelta {
+                text: text.to_string(),
+            }),
+            Ok(StreamEvent::Done {
+                stop_reason: StopReason::MaxTokens,
+            }),
+        ]
+    }
+
+    #[tokio::test]
+    async fn max_tokens_auto_continues_and_stitches_text() {
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![max_tokens_events("Hello "), text_events("world")],
+        ));
+        let registry = Arc::new(registry_with(&["echo"]));
+        let agent = AgentLoop::new(
+            provider.clone(),
+            registry,
+            LoopConfig::new("model").with_auto_continue(2),
+            ".",
+        );
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("say hi")], cancel);
+        let outcome = handle.await.unwrap();
+        let events = drain(&mut rx);
+        assert_eq!(outcome.stop_reason, StopReason::EndTurn);
+        assert_eq!(
+            outcome.messages.last().map(Message::text).unwrap_or_default(),
+            "Hello world"
+        );
+        let requests = provider.requests();
+        assert_eq!(requests.len(), 2);
+        assert!(requests[1].messages.iter().any(|message| {
+            message.role == Role::Assistant && message.text() == "Hello "
+        }));
+        assert!(requests[1]
+            .messages
+            .last()
+            .is_some_and(|message| message.role == Role::User && message.text() == "continue"));
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::AutoContinue { attempt: 1, max: 2 }
+        )));
+    }
+
+    #[tokio::test]
+    async fn auto_continue_respects_configured_cap() {
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![
+                max_tokens_events("a"),
+                max_tokens_events("b"),
+                max_tokens_events("c"),
+            ],
+        ));
+        let registry = Arc::new(registry_with(&["echo"]));
+        let agent = AgentLoop::new(
+            provider.clone(),
+            registry,
+            LoopConfig::new("model").with_auto_continue(2),
+            ".",
+        );
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("go")], cancel);
+        let outcome = handle.await.unwrap();
+        let events = drain(&mut rx);
+        assert_eq!(provider.requests().len(), 3);
+        assert_eq!(outcome.stop_reason, StopReason::MaxTokens);
+        assert_eq!(
+            outcome.messages.last().map(Message::text).unwrap_or_default(),
+            "abc"
+        );
+        let attempts: Vec<usize> = events
+            .iter()
+            .filter_map(|event| match event {
+                AgentEvent::AutoContinue { attempt, .. } => Some(*attempt),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(attempts, vec![1, 2]);
     }
 
     #[test]

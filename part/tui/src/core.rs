@@ -207,6 +207,7 @@ pub fn agent_event_to_app_events(event: AgentEvent) -> Vec<AppEvent> {
         AgentEvent::ModelFallback { from, to, reason } => {
             vec![AppEvent::ModelFallback { from, to, reason }]
         }
+        AgentEvent::AutoContinue { .. } => Vec::new(),
         AgentEvent::Error { message } => vec![AppEvent::TurnError(message)],
     }
 }
@@ -239,7 +240,9 @@ fn subagent_text(event: &AgentEvent) -> String {
         } => format!("[{subagent_id}] {}", subagent_text(event)),
         AgentEvent::PermissionRequired { tool, .. } => format!("\npermission required: {tool}\n"),
         AgentEvent::Usage { .. } | AgentEvent::TurnStarted { .. } => String::new(),
-        AgentEvent::TodoUpdated { .. } | AgentEvent::ModelFallback { .. } => String::new(),
+        AgentEvent::TodoUpdated { .. }
+        | AgentEvent::ModelFallback { .. }
+        | AgentEvent::AutoContinue { .. } => String::new(),
     }
 }
 

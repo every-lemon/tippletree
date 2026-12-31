@@ -25,6 +25,7 @@ pub struct LoopConfig {
     pub hooks: tipple_config::HooksConfig,
     pub fallback_models: Vec<String>,
     pub checkpoint_dir: Option<std::path::PathBuf>,
+    pub auto_continue_max: usize,
 }
 
 impl LoopConfig {
@@ -49,6 +50,7 @@ impl LoopConfig {
             hooks: tipple_config::HooksConfig::default(),
             fallback_models: Vec::new(),
             checkpoint_dir: None,
+            auto_continue_max: 2,
         }
     }
 
@@ -122,6 +124,11 @@ impl LoopConfig {
 
     pub fn with_subagents_enabled(mut self, enabled: bool) -> Self {
         self.subagents_enabled = enabled;
+        self
+    }
+
+    pub fn with_auto_continue(mut self, max: usize) -> Self {
+        self.auto_continue_max = max;
         self
     }
 
