@@ -1,0 +1,214 @@
+# Configuration reference
+
+TippleTree reads one TOML file at startup. Everything in it is optional and
+every section has defaults, so an empty file behaves like no file at all.
+
+## Where files live
+
+| Path | What it holds |
+| --- | --- |
+| `$XDG_CONFIG_HOME/tippletree/config.toml` (default `~/.config/tippletree/config.toml`) | main configuration |
+| `$XDG_CONFIG_HOME/tippletree/tui.toml` | TUI preferences (written by the settings overlay) |
+| `$XDG_CONFIG_HOME/tippletree/agents/*.md` | global custom agents |
+| `$XDG_CONFIG_HOME/tippletree/commands/*.md` | global command templates (`/name`) |
+| `$XDG_CONFIG_HOME/tippletree/skills/<name>/SKILL.md` | global skills |
+| `$XDG_STATE_HOME/tippletree/sessions/<id>.jsonl` (default `~/.local/state/tippletree/`) | session transcripts |
+| `$XDG_STATE_HOME/tippletree/checkpoints/<session>.json` | file checkpoints for `/undo` |
+| `$XDG_STATE_HOME/tippletree/updates/` | staged self-update downloads |
+| `.tippletree/agents/`, `.tippletree/commands/`, `.tippletree/skills/` in the workspace | project-scoped definitions (project wins over global on name clashes) |
+| `AGENTS.md` in the workspace or any ancestor, plus `~/.config/tippletree/AGENTS.md` | context appended to the system prompt |
+
+### Portable mode
+
+If a directory named `tippletree-data/` sits next to the `tipple` binary,
+TippleTree runs in portable mode: `tippletree-data/config.toml` is the
+config and `tippletree-data/state/` holds sessions, checkpoints, and
+update staging. No XDG or home-directory paths are used.
+
+## `config.toml`
+
+### `[general]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `theme` | string | `"default"` | TUI theme: `dark`, `light`, `high-contrast`, `forest`, `sunset` |
+| `default_provider` | string | unset | provider used when `--provider` is not passed |
+| `default_model` | string | unset | model used when `--model` is not passed |
+| `fallback_models` | array of strings | `[]` | models tried in order when the primary model errors |
+
+```toml
+[general]
+theme = "dark"
+default_provider = "anthropic"
+default_model = "claude-sonnet-4-5"
+fallback_models = ["claude-haiku-4-5"]
+```
+
+### `[providers.<name>]`
+
+One table per provider. Known providers: `anthropic`, `openai`,
+`openrouter`, `groq`, `deepseek`, `xai`, `mistral`, `together`, `gemini`,
+`azure`, `ollama`, `bedrock`, `copilot`.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `api_key` | string | unset | credential; an environment variable `<PROVIDER>_API_KEY` takes precedence |
+| `base_url` | string | provider preset | override the API endpoint (proxies, gateways, local servers) |
+
+```toml
+[providers.anthropic]
+api_key = "sk-ant-..."
+
+[providers.openai]
+base_url = "http://127.0.0.1:8080/v1"
+```
+
+### `[tools]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `default` | `"allow"` \| `"ask"` \| `"deny"` | `"ask"` | fallback permission for any tool without a specific entry |
+| `permissions` | table of tool → permission | `{}` | per-tool permission override |
+| `rules` | table of tool → pattern → permission | `{}` | path/argument-scoped rules; the most specific matching pattern wins |
+| `custom` | table of tool name → custom tool | `{}` | user-defined tools executed as a subprocess |
+
+```toml
+[tools]
+default = "ask"
+
+[tools.permissions]
+read = "allow"
+shell = "ask"
+
+[tools.rules.write]
+"src/**" = "allow"
+"**" = "ask"
+```
+
+#### Custom tools: `[tools.custom.<name>]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `description` | string | `""` | what the model sees about the tool |
+| `command` | string or array of strings | `""` | shell command line, or argv array |
+| `parameters` | JSON schema | `{"type":"object"}` | argument schema for the tool input |
+| `timeout` | milliseconds | `30000` | subprocess timeout |
+| `permission` | permission | `"ask"` | how calls are approved |
+| `env_allowlist` | array of strings | `[]` | environment variables passed through to the command |
+
+```toml
+[tools.custom.hello]
+description = "Print a greeting"
+command = ["echo", "hello"]
+parameters = { type = "object", properties = { name = { type = "string" } } }
+timeout = 5000
+permission = "allow"
+```
+
+### `[mcp.servers.<name>]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `command` | string | `""` | executable used to start the MCP server |
+| `args` | array of strings | `[]` | arguments for the command |
+| `env` | table of strings | `{}` | extra environment for the server process |
+| `enabled` | bool | `true` | set to `false` to keep the entry but skip it |
+
+```toml
+[mcp.servers.docs]
+command = "npx"
+args = ["-y", "@modelcontextprotocol/server-filesystem", "/tmp"]
+enabled = true
+```
+
+### Hooks: `[[hooks.entries]]`
+
+Lifecycle hooks run shell commands at loop events. Each entry is a table:
+`event` (`session_start`, `user_prompt_submit`, `pre_tool_use`,
+`post_tool_use`, `agent_stop`), `matcher` (glob against the tool name for
+tool hooks, empty matches everything), `command`, and `timeout` in
+milliseconds (default `10000`). A `pre_tool_use` hook can deny a tool call;
+`tipple hooks list` shows what is loaded.
+
+```toml
+[[hooks.entries]]
+event = "pre_tool_use"
+matcher = "write*"
+command = "/home/me/.config/tippletree/hooks/deny-secrets.sh"
+timeout = 2000
+```
+
+### `[subagents]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `enabled` | bool | `true` | allow the `task` tool to delegate work |
+| `max_turns` | integer | `8` | turn budget for a subagent |
+| `types` | table | `{}` | per-type overrides: `[subagents.types.<name>] model = "..."`, `max_turns = 4` |
+
+### `[compaction]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `enabled` | bool | `true` | compact old turns automatically near the context window |
+| `threshold` | float `0..1` | `0.8` | fraction of the context window that triggers compaction |
+| `keep_recent_turns` | integer | `2` | recent turns kept verbatim alongside the summary |
+
+`/compact` in the TUI runs the same routine on demand.
+
+### `[sessions]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `auto_prune_days` | integer | unset | delete sessions not updated in this many days |
+
+```toml
+[sessions]
+auto_prune_days = 30
+```
+
+## `tui.toml`
+
+Written by the settings overlay (`Ctrl+,`). Keys:
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `sidebar_width` | integer (20–60) | `38` | side panel width in columns |
+| `mouse` | bool | `true` | mouse capture |
+| `animations` | bool | `true` | shimmer and motion effects; `false` is reduced motion |
+| `wrap` | bool | `true` | wrap long transcript lines |
+| `notify` | bool | `true` | bell + OSC 777 notification when a long turn ends while unfocused |
+
+## Markdown definition files
+
+Agents, commands, and skills share the same shape: a folder (or markdown
+file) with YAML frontmatter and a body.
+
+```markdown
+---
+name: reviewer
+description: Review the current diff
+model: claude-sonnet-4-5   # optional, agents only
+tools: [read, grep, glob]  # optional, agents only
+---
+Read the diff and report concrete issues.
+```
+
+- Agents live in `agents/<name>.md` and are selectable with `/agent <name>`
+  or `tipple run --agent <name>`; a tool allowlist makes them read-only in
+  practice.
+- Command templates live in `commands/<name>.md`; `/name args` expands
+  `$ARGUMENTS` and the body into a prompt.
+- Skills live in `skills/<name>/SKILL.md`; run one with `/skill <name>` or
+  `tipple skills show <name>`.
+
+## Environment variables
+
+| Variable | Effect |
+| --- | --- |
+| `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, … (`<PROVIDER>_API_KEY`) | provider credentials, overriding config.toml |
+| `TIPPLETREE_DEMO=1` | offline demo provider (same as `--demo`) |
+| `TIPPLETREE_MOUSE=0` | disable mouse capture for this run |
+| `TIPPLETREE_ANIMATIONS=0` | reduced motion for this run |
+| `TIPPLE_TREE_THEME=<name>` (or `TIPPLETREE_THEME`) | TUI theme override (same as `--theme`) |
+| `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `HOME` | change where config and state are read and written |

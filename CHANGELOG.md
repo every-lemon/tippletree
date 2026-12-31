@@ -1,0 +1,67 @@
+# Changelog
+
+## 0.0.1
+
+First release of TippleTree, a terminal coding agent.
+
+### CLI
+
+- `tipple run` one-shot agent runs with `--model`, `--provider`, `--cwd`,
+  `--max-turns`, `--resume`, `--agent`, `--demo`, and `--json` event output,
+  streaming text, tool activity, and per-run token usage.
+- `tipple` interactive TUI, `tipple models`, `tipple auth set|status`,
+  `tipple config`, `tipple doctor`, `tipple update [--check-only]`, and
+  `tipple completions`.
+- Session management: `tipple sessions` with `--search` and `--cwd` /
+  `--model` / `--since` filters, `sessions export` (JSON or markdown),
+  `sessions import`, and `sessions prune --older-than <days>`.
+- `tipple skills [show <name>]` and `tipple hooks list`.
+- File checkpoints: `tipple undo [--list|--all] [--session <id>]`.
+- Global `--agent`, `--demo`, and `--theme` flags.
+
+### TUI
+
+- Streaming transcript with markdown rendering, syntax-highlighted code,
+  collapsible reasoning, tool cards with status and elapsed time, and
+  sticky-tail scrolling.
+- Composer with full line editing, history, multiline input, bracketed
+  paste handling, `/` command palette, command templates, and `@` file
+  mention picker with capped `<file-context>` injection.
+- Agent modes (`general`, `plan`, `explore`, plus custom agents) via
+  `Ctrl+G` or `/agent`, with read-only plan/explore behaviour and a
+  permission mode chip (`auto` / `ask` / `plan`).
+- Slash commands: `/agent`, `/skill`, `/compact`, `/undo`, `/checkpoints`,
+  `/diff`, `/copy`, `/tool`, `/export`, `/model`, `/sessions`, `/new`,
+  `/settings`, `/theme`, `/find`, `/mouse`, `/animations`, `/clear`,
+  `/help`, `/quit`.
+- Session picker with titles, rename (`r`), delete (`d`), search with
+  snippets, and export/import (`e` / `i`).
+- Side panel (`Ctrl+B`) with Files, Diff, Todo, and Usage tabs, refreshed
+  after workspace mutations.
+- Settings overlay (`Ctrl+,`): theme, mouse capture, reduced motion,
+  word wrap, notifications, permission mode legend, hooks and skills counts.
+- Transcript find (`Ctrl+F`), visual copy mode (`y` via OSC 52), copy last
+  reply (`Ctrl+Shift+Y`), and markdown export.
+- Terminal integration: window title follows the session, and a long turn
+  finishing while unfocused rings the bell and sends an OSC 777 notification.
+- Status bar with provider/model, agent and permission chips, session
+  title, short workspace path, git branch and dirty count, and undo hint.
+- Five themes, onboarding wizard, and per-message render caching that keeps
+  long transcripts responsive.
+
+### Core features
+
+- Multi-provider support (Anthropic, OpenAI-compatible endpoints, Gemini,
+  Bedrock, Copilot, and local providers) with retries, streaming, model
+  fallback, and context-overflow recovery.
+- Agent loop with tool permissions (`allow` / `ask` / `deny`), argument
+  scoped rules, custom subprocess tools, MCP servers, subagents, lifecycle
+  hooks, compaction, and file checkpoints with undo.
+- Markdown-based agents, command templates, and skills, plus `AGENTS.md`
+  context discovery.
+- Session store with titles, search, JSON/markdown export, JSON import,
+  and pruning.
+- Offline demo provider (`--demo` / `TIPPLETREE_DEMO=1`) for API-key-free
+  demos and end-to-end tests.
+- Self-updater with checksum verification, portable mode, and shell
+  completions.

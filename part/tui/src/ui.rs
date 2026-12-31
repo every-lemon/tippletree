@@ -2218,7 +2218,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
             ("Ctrl+B", "toggle side panel"),
             ("Ctrl+G", "cycle agent mode (general / plan / explore)"),
             ("Ctrl+Shift+Y", "copy the last assistant reply"),
-            ("Ctrl+,", "open settings (theme, mouse, motion, wrap)"),
+            ("Ctrl+,", "open settings (theme, motion, wrap, notifications, modes)"),
             ("Esc", "clear, interrupt, then quit"),
             ("Ctrl+C", "cancel turn, press twice to quit"),
         ];

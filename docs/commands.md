@@ -1,0 +1,185 @@
+# Command reference
+
+Every CLI command and flag in the `tipple` binary, with examples. Global
+flags work before or after the subcommand.
+
+## Global options
+
+| Flag | Meaning |
+| --- | --- |
+| `-V`, `--version` | print the version |
+| `--agent <name>` | run as `general`, `plan`, `explore`, or a custom agent name (from `.tippletree/agents` or the config dir) |
+| `--demo` | use the offline scripted provider (same as `TIPPLETREE_DEMO=1`) |
+| `--theme <name>` | TUI colour theme: `dark`, `light`, `high-contrast`, `forest`, `sunset` |
+| `-h`, `--help` | print help |
+
+`tipple` with no subcommand launches the interactive TUI when stdin/stdout
+are a terminal.
+
+## `tipple` (interactive TUI)
+
+```sh
+tipple
+tipple --theme forest
+tipple --demo
+```
+
+The TUI has a `/` palette (`/agent`, `/skill`, `/compact`, `/undo`,
+`/checkpoints`, `/diff`, `/copy`, `/tool`, `/export`, `/model`, `/sessions`,
+`/new`, `/settings`, `/theme`, `/find`, `/mouse`, `/animations`, `/clear`,
+`/help`, `/quit`), `@` file mentions, command templates, and an `@`-mention
+context injector. Press `Ctrl+,` for settings and `Ctrl+G` to cycle agent
+modes.
+
+## `tipple run`
+
+One-shot agent run; streams text to stdout until the turn ends.
+
+| Flag | Meaning |
+| --- | --- |
+| `-m`, `--model <model>` | model to use |
+| `--provider <provider>` | provider to use |
+| `--cwd <dir>` | working directory for tools and relative paths |
+| `--max-turns <n>` | maximum agent turns |
+| `--resume <session-id>` | prepend the history of a saved session |
+| `--json` | emit one JSON line per agent event instead of formatted text |
+| `--agent <name>` | run as a built-in or custom agent |
+| `--demo` | offline scripted provider |
+
+```sh
+tipple run "explain this repo"
+tipple run --provider anthropic --model claude-sonnet-4-5 "fix the failing test"
+tipple run --cwd /tmp/playground --json "write hello.txt"
+tipple run --agent plan "map out the refactor"
+tipple run --demo "show me the offline demo"
+```
+
+Every run persists a session in the state dir; find it with `tipple sessions`.
+
+## `tipple models [provider]`
+
+List the static model catalog, marking the configured default. Pass a
+provider name to filter.
+
+```sh
+tipple models
+tipple models openai
+```
+
+## `tipple auth`
+
+| Command | Meaning |
+| --- | --- |
+| `tipple auth set <provider> [key]` | save a provider key to config.toml (prompts on a TTY when omitted) |
+| `tipple auth status` | show which providers resolve from config, env, or not at all |
+
+```sh
+tipple auth set anthropic sk-ant-...
+tipple auth status
+```
+
+## `tipple sessions`
+
+Without options, lists saved sessions (title, id, model, message count,
+time, cwd).
+
+| Flag | Meaning |
+| --- | --- |
+| `--search <text>` | search message text; prints title/id, time, message number, and the matching snippet |
+| `--cwd <dir>` | with `--search`, only sessions from that working directory |
+| `--model <model>` | with `--search`, only sessions using that model |
+| `--since <days>` | with `--search`, only sessions updated in the last N days |
+
+### `tipple sessions export <id>`
+
+| Flag | Meaning |
+| --- | --- |
+| `--format <json\|md>` | output format, default `md` |
+| `-o`, `--output <file>` | write to a file instead of stdout |
+
+### `tipple sessions import <file>`
+
+Import a session previously exported as JSON; prints the new session id.
+
+### `tipple sessions prune --older-than <days>`
+
+Delete sessions not updated in the given number of days; prints the pruned ids.
+
+```sh
+tipple sessions
+tipple sessions --search "render cache" --since 7
+tipple sessions export 1a2cd91e9c3f34405 --format md -o session.md
+tipple sessions export 1a2cd91e9c3f34405 --format json -o dump.json
+tipple sessions import dump.json
+tipple sessions prune --older-than 30
+```
+
+## `tipple skills`
+
+`tipple skills` lists loaded skills with name, description, path, and
+whether each came from the project or user directory.
+
+`tipple skills show <name>` prints the resolved instructions
+(`# Skill: <name>` plus its description and body). Unknown names exit 1 and
+list what is available.
+
+```sh
+tipple skills
+tipple skills show reviewer
+```
+
+## `tipple hooks list`
+
+Print the lifecycle hooks loaded from `[[hooks.entries]]`, one per line:
+event, matcher, timeout, and command. Prints `no hooks configured` when
+none are set.
+
+```sh
+tipple hooks list
+```
+
+## `tipple undo`
+
+File checkpoints from `write`, `edit`, and `apply_patch` can be reverted.
+
+| Flag | Meaning |
+| --- | --- |
+| `--list` | list checkpoints (id, time, tool, path, effect) without changing files |
+| `--all` | revert every checkpoint for the session |
+| `--session <id>` | target a specific session (defaults to the most recent) |
+
+```sh
+tipple undo --list
+tipple undo
+tipple undo --all --session 1a2cd91e9c3f34405
+```
+
+## `tipple doctor`
+
+Diagnose config, providers, state directory, sandbox, update reachability,
+and terminal support. Exits non-zero when a required check fails.
+
+## `tipple config`
+
+Print the resolved config path, whether it exists, and the effective
+defaults (theme, default provider/model, tool permissions, providers).
+
+## `tipple update [--check-only]`
+
+Check for a newer release, verify its checksum, stage it, and apply it.
+`--check-only` reports without applying.
+
+## `tipple completions <shell>`
+
+Generate shell completions for `bash`, `zsh`, `fish`, `elvish`, or
+`powershell`.
+
+```sh
+tipple completions zsh > ~/.zfunc/_tipple
+```
+
+## Related docs
+
+- [Configuration reference](configuration.md)
+- [Install guide](install.md)
+- [README](../README.md)
