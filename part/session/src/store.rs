@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tipple_config::Paths;
-use tipple_provider::{Message, TokenUsage};
+use tipple_provider::{Message, Role, TokenUsage};
 
 use crate::error::SessionError;
 
@@ -164,6 +164,34 @@ pub struct SessionSummary {
     pub message_count: usize,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SessionSearchFilter {
+    pub cwd: Option<String>,
+    pub model: Option<String>,
+    pub since: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionSearchResult {
+    pub session_id: String,
+    pub title: Option<String>,
+    pub last_used: u64,
+    pub snippet: String,
+    pub message_index: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionExport {
+    pub version: u32,
+    pub exported_at: u64,
+    pub title: Option<String>,
+    pub cwd: String,
+    pub model: String,
+    pub messages: Vec<Message>,
+    pub usage: TokenUsage,
+    pub cost_usd: Option<f64>,
+}
+
 #[derive(Debug, Clone)]
 pub struct SessionStore {
     root: PathBuf,
@@ -318,6 +346,149 @@ impl SessionStore {
         Ok(summaries)
     }
 
+    pub fn search(&self, query: &str) -> Result<Vec<SessionSearchResult>, SessionError> {
+        self.search_with(query, &SessionSearchFilter::default())
+    }
+
+    pub fn search_with(
+        &self,
+        query: &str,
+        filter: &SessionSearchFilter,
+    ) -> Result<Vec<SessionSearchResult>, SessionError> {
+        let query = query.trim();
+        if query.is_empty() {
+            return Ok(Vec::new());
+        }
+        let needle = query.to_lowercase();
+        let mut results = Vec::new();
+        for summary in self.list()? {
+            if let Some(cwd) = &filter.cwd {
+                if summary.cwd != *cwd {
+                    continue;
+                }
+            }
+            if let Some(model) = &filter.model {
+                if summary.model != *model {
+                    continue;
+                }
+            }
+            if let Some(since) = filter.since {
+                if summary.updated_at < since {
+                    continue;
+                }
+            }
+            let state = match self.load(&summary.id) {
+                Ok(state) => state,
+                Err(_) => continue,
+            };
+            for (index, message) in state.messages.iter().enumerate() {
+                let text = searchable_text(message);
+                if let Some(snippet) = extract_snippet(&text, &needle) {
+                    results.push(SessionSearchResult {
+                        session_id: state.id.clone(),
+                        title: state.title.clone(),
+                        last_used: state.updated_at,
+                        snippet,
+                        message_index: index,
+                    });
+                    break;
+                }
+            }
+        }
+        results.sort_by(|left, right| {
+            right
+                .last_used
+                .cmp(&left.last_used)
+                .then_with(|| left.session_id.cmp(&right.session_id))
+        });
+        Ok(results)
+    }
+
+    pub fn export_json(&self, id: &str) -> Result<String, SessionError> {
+        let state = self.load(id)?;
+        let export = SessionExport {
+            version: 1,
+            exported_at: now_millis(),
+            title: state.title,
+            cwd: state.cwd,
+            model: state.model,
+            messages: state.messages,
+            usage: state.usage,
+            cost_usd: state.cost_usd,
+        };
+        serde_json::to_string_pretty(&export)
+            .map_err(|err| SessionError::Parse(err.to_string()))
+    }
+
+    pub fn export_json_to(&self, id: &str, path: &Path) -> Result<(), SessionError> {
+        let contents = self.export_json(id)?;
+        write_export(path, &contents)
+    }
+
+    pub fn export_markdown(&self, id: &str) -> Result<String, SessionError> {
+        let state = self.load(id)?;
+        Ok(render_markdown(&state))
+    }
+
+    pub fn export_markdown_to(&self, id: &str, path: &Path) -> Result<(), SessionError> {
+        let contents = self.export_markdown(id)?;
+        write_export(path, &contents)
+    }
+
+    pub fn import_json(&self, contents: &str) -> Result<Session, SessionError> {
+        let export: SessionExport = serde_json::from_str(contents)
+            .map_err(|err| SessionError::Parse(err.to_string()))?;
+        if export.messages.is_empty() && export.cwd.trim().is_empty() {
+            return Err(SessionError::Parse("import is missing session data".to_string()));
+        }
+        let session = self.create(&export.cwd, &export.model)?;
+        for message in &export.messages {
+            session.append_message(message)?;
+        }
+        if export.usage.input_tokens > 0
+            || export.usage.output_tokens > 0
+            || export.cost_usd.is_some()
+        {
+            session.append_usage(&export.usage, export.cost_usd)?;
+        }
+        if let Some(title) = export.title.as_deref() {
+            session.set_title(title)?;
+        }
+        Ok(session)
+    }
+
+    pub fn import_json_from(&self, path: &Path) -> Result<Session, SessionError> {
+        let contents = fs::read_to_string(path).map_err(|err| SessionError::Io(err.to_string()))?;
+        self.import_json(&contents)
+    }
+
+    pub fn prune_older_than(&self, older_than: u64) -> Result<Vec<String>, SessionError> {
+        let mut removed = Vec::new();
+        for summary in self.list()? {
+            if summary.updated_at < older_than {
+                self.delete(&summary.id)?;
+                removed.push(summary.id);
+            }
+        }
+        Ok(removed)
+    }
+
+    pub fn prune(&self, older_than: u64) -> Result<Vec<String>, SessionError> {
+        self.prune_older_than(older_than)
+    }
+
+    pub fn prune_days(&self, days: u64) -> Result<Vec<String>, SessionError> {
+        let cutoff = now_millis().saturating_sub(days.saturating_mul(86_400_000));
+        self.prune_older_than(cutoff)
+    }
+
+    pub fn auto_prune(&self, sessions: &tipple_config::SessionsConfig) -> Result<Vec<String>, SessionError> {
+        match sessions.auto_prune_days {
+            Some(days) => self.prune_days(days),
+            None => Ok(Vec::new()),
+        }
+    }
+
     pub fn delete(&self, id: &str) -> Result<(), SessionError> {
         validate_id(id)?;
         let path = self.session_path(id);
@@ -329,6 +500,123 @@ impl SessionStore {
             Err(err) => Err(SessionError::Io(err.to_string())),
         }
     }
+}
+
+fn write_export(path: &Path, contents: &str) -> Result<(), SessionError> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent).map_err(|err| SessionError::Io(err.to_string()))?;
+        }
+    }
+    fs::write(path, contents).map_err(|err| SessionError::Io(err.to_string()))
+}
+
+fn searchable_text(message: &Message) -> String {
+    let mut text = String::new();
+    for block in &message.content {
+        match block {
+            tipple_provider::Content::Text { text: content } => {
+                if !text.is_empty() {
+                    text.push('\n');
+                }
+                text.push_str(content);
+            }
+            tipple_provider::Content::ToolResult { content, .. } => {
+                if !text.is_empty() {
+                    text.push('\n');
+                }
+                text.push_str(content);
+            }
+            _ => {}
+        }
+    }
+    text
+}
+
+fn extract_snippet(text: &str, needle_lower: &str) -> Option<String> {
+    let lower = text.to_lowercase();
+    let byte_pos = lower.find(needle_lower)?;
+    let char_pos = lower[..byte_pos].chars().count();
+    let chars: Vec<char> = text.chars().collect();
+    let needle_chars = needle_lower.chars().count();
+    let start = char_pos.saturating_sub(60);
+    let end = (char_pos + needle_chars + 60).min(chars.len());
+    let mut snippet = String::new();
+    if start > 0 {
+        snippet.push('…');
+    }
+    let slice: String = chars[start..end].iter().collect();
+    snippet.push_str(&slice.split_whitespace().collect::<Vec<_>>().join(" "));
+    if end < chars.len() {
+        snippet.push('…');
+    }
+    Some(snippet)
+}
+
+fn summarize_input(input: &serde_json::Value, limit: usize) -> String {
+    let text = serde_json::to_string(input).unwrap_or_else(|_| "{}".to_string());
+    let compact: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let truncated: String = compact.chars().take(limit).collect();
+    if compact.chars().count() > limit {
+        format!("{truncated}…")
+    } else {
+        truncated
+    }
+}
+
+fn render_markdown(state: &SessionState) -> String {
+    let mut output = String::new();
+    let title = state.title.as_deref().unwrap_or("Session");
+    output.push_str(&format!("# {title}\n\n"));
+    output.push_str(&format!("- Session: {}\n", state.id));
+    output.push_str(&format!("- Model: {}\n", state.model));
+    output.push_str(&format!("- CWD: {}\n", state.cwd));
+    output.push_str(&format!("- Created: {}\n", state.created_at));
+    output.push_str(&format!("- Updated: {}\n\n", state.updated_at));
+    for message in &state.messages {
+        let heading = match message.role {
+            Role::User => "User",
+            Role::Assistant => "Assistant",
+            Role::System => "System",
+            Role::Tool => "Tool",
+        };
+        output.push_str(&format!("## {heading}\n\n"));
+        for block in &message.content {
+            match block {
+                tipple_provider::Content::Text { text } => {
+                    output.push_str(text.trim());
+                    output.push_str("\n\n");
+                }
+                tipple_provider::Content::Thinking { .. } => {}
+                tipple_provider::Content::ToolUse { name, input, .. } => {
+                    output.push_str(&format!(
+                        "- Tool call `{name}`: {}\n",
+                        summarize_input(input, 120)
+                    ));
+                }
+                tipple_provider::Content::ToolResult {
+                    content, is_error, ..
+                } => {
+                    let preview: String = content
+                        .lines()
+                        .take(4)
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    let preview: String = preview.chars().take(200).collect();
+                    let marker = if *is_error { "error" } else { "result" };
+                    output.push_str(&format!("- Tool {marker}: {preview}\n"));
+                }
+                tipple_provider::Content::Image(image) => {
+                    output.push_str(&format!("- Image: {}\n", image.media_type));
+                }
+            }
+        }
+        if output.ends_with("\n\n") {
+            continue;
+        }
+        output.push('\n');
+    }
+    output
 }
 
 fn sanitize_message(message: &Message) -> Message {
@@ -747,6 +1035,125 @@ mod tests {
         assert_eq!(state.model, "child-model");
         let parent_state = store.load(parent.id()).unwrap();
         assert_eq!(parent_state.parent_id, None);
+    }
+
+    #[test]
+    fn search_matches_case_insensitively_with_filters_and_snippets() {
+        let dir = TestDir::new("search");
+        let store = SessionStore::new(&dir.path);
+        let alpha = store.create("/work/alpha", "model-a").unwrap();
+        alpha.append_message(&Message::user("Please fix the Login Bug now")).unwrap();
+        alpha.append_message(&Message::assistant("I will inspect login flow")).unwrap();
+        alpha.set_title("Login bug fix").unwrap();
+        let beta = store.create("/work/beta", "model-b").unwrap();
+        beta.append_message(&Message::user("unrelated content")).unwrap();
+        let results = store.search("login bug").unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].session_id, alpha.id());
+        assert_eq!(results[0].title.as_deref(), Some("Login bug fix"));
+        assert!(results[0].snippet.contains("Login Bug"));
+        assert!(results[0].last_used >= alpha.meta().created_at);
+        let filtered = store
+            .search_with(
+                "login",
+                &SessionSearchFilter {
+                    cwd: Some("/work/alpha".to_string()),
+                    model: Some("model-a".to_string()),
+                    since: Some(alpha.meta().created_at),
+                },
+            )
+            .unwrap();
+        assert_eq!(filtered.len(), 1);
+        let wrong = store
+            .search_with(
+                "login",
+                &SessionSearchFilter {
+                    cwd: Some("/work/beta".to_string()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert!(wrong.is_empty());
+        assert!(store.search("missing phrase").unwrap().is_empty());
+        assert!(store.search("   ").unwrap().is_empty());
+    }
+
+    #[test]
+    fn export_import_round_trip_and_markdown() {
+        let dir = TestDir::new("export");
+        let store = SessionStore::new(&dir.path);
+        let session = store.create("/work/project", "model-x").unwrap();
+        session
+            .append_message(&Message::user("inspect main"))
+            .unwrap();
+        session
+            .append_message(&Message::new(
+                Role::Assistant,
+                vec![
+                    Content::text("checking the file"),
+                    Content::tool_use("call_1", "shell", serde_json::json!({"command": "ls"})),
+                ],
+            ))
+            .unwrap();
+        session
+            .append_message(&Message::new(
+                Role::Tool,
+                vec![Content::tool_result("call_1", "file.txt", false)],
+            ))
+            .unwrap();
+        session
+            .append_usage(
+                &TokenUsage {
+                    input_tokens: 10,
+                    output_tokens: 5,
+                    cache_creation_input_tokens: 0,
+                    cache_read_input_tokens: 0,
+                },
+                Some(0.001),
+            )
+            .unwrap();
+        session.set_title("Inspect main").unwrap();
+        let json = store.export_json(session.id()).unwrap();
+        assert!(json.contains("inspect main"));
+        let exported_path = dir.path.join("export.json");
+        store
+            .export_json_to(session.id(), &exported_path)
+            .unwrap();
+        let imported = store.import_json_from(&exported_path).unwrap();
+        assert_ne!(imported.id(), session.id());
+        let state = store.load(imported.id()).unwrap();
+        assert_eq!(state.title.as_deref(), Some("Inspect main"));
+        assert_eq!(state.model, "model-x");
+        assert_eq!(state.cwd, "/work/project");
+        assert_eq!(state.messages.len(), 3);
+        assert_eq!(state.messages[0].text(), "inspect main");
+        assert_eq!(state.usage.input_tokens, 10);
+        assert_eq!(state.cost_usd, Some(0.001));
+        let markdown = store.export_markdown(session.id()).unwrap();
+        assert!(markdown.contains("# Inspect main"));
+        assert!(markdown.contains("## User"));
+        assert!(markdown.contains("## Assistant"));
+        assert!(markdown.contains("Tool call `shell`"));
+        assert!(markdown.contains("inspect main"));
+        let md_path = dir.path.join("session.md");
+        store.export_markdown_to(session.id(), &md_path).unwrap();
+        assert!(std::fs::read_to_string(md_path).unwrap().contains("## User"));
+    }
+
+    #[test]
+    fn prune_removes_old_sessions_and_respects_auto_prune_config() {
+        let dir = TestDir::new("prune");
+        let store = SessionStore::new(&dir.path);
+        let first = store.create("proj", "model").unwrap();
+        let second = store.create("proj", "model").unwrap();
+        let config = tipple_config::SessionsConfig::default();
+        assert!(store.auto_prune(&config).unwrap().is_empty());
+        assert!(store.prune(0).unwrap().is_empty());
+        let removed = store.prune_older_than(u64::MAX).unwrap();
+        assert_eq!(removed.len(), 2);
+        assert!(store.list().unwrap().is_empty());
+        assert!(store.load(first.id()).is_err());
+        assert!(store.load(second.id()).is_err());
     }
 
     #[test]

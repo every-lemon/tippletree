@@ -239,6 +239,7 @@ mod tests {
             compaction: Default::default(),
             subagents: Default::default(),
             hooks: Default::default(),
+            sessions: Default::default(),
         };
         for (name, entry) in providers {
             config.providers.insert(name.to_string(), entry);
