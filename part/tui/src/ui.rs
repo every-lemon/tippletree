@@ -1750,6 +1750,10 @@ fn draw_settings_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
             if state.wrap { "on" } else { "off" }.to_string(),
         ),
         (
+            "Notifications",
+            if state.notify { "on" } else { "off" }.to_string(),
+        ),
+        (
             "Permission mode",
             state.permission_mode.clone(),
         ),
@@ -2089,6 +2093,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
             ("1 2 3 4", "side panel tab (focus transcript)"),
             ("Ctrl+B", "toggle side panel"),
             ("Ctrl+G", "cycle agent mode (general / plan / explore)"),
+            ("Ctrl+Shift+Y", "copy the last assistant reply"),
             ("Ctrl+,", "open settings (theme, mouse, motion, wrap)"),
             ("Esc", "clear, interrupt, then quit"),
             ("Ctrl+C", "cancel turn, press twice to quit"),

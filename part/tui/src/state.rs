@@ -29,10 +29,15 @@ pub const BUILTIN_AGENTS: [(&str, &str); 3] = [
     ("explore", "Read-only exploration agent"),
 ];
 
-pub const COMMANDS: [(&str, &str); 16] = [
+pub const LONG_TURN_MS: u64 = 1500;
+
+pub const COMMANDS: [(&str, &str); 19] = [
     ("/agent", "Switch agent mode (general, plan, explore)"),
     ("/checkpoints", "Browse and revert file checkpoints"),
+    ("/copy", "Copy the last assistant reply"),
     ("/undo", "Revert the most recent checkpoint"),
+    ("/tool", "Expand the last tool output"),
+    ("/export", "Write the transcript as markdown"),
     ("/diff", "Open the diff panel for workspace changes"),
     ("/compact", "Compact the conversation now"),
     ("/model", "Switch the active model"),
@@ -431,6 +436,7 @@ pub enum Event {
     Mouse(MouseEvent),
     Paste(String),
     Resize(u16, u16),
+    Focus(bool),
     App(AppEvent),
 }
 
@@ -544,6 +550,10 @@ pub struct TuiState {
     pub message_cache: Vec<CachedMessage>,
     pub checkpoints: usize,
     pub checkpoints_overlay: Option<CheckpointsOverlay>,
+    pub notify: bool,
+    pub focused: bool,
+    pub turn_started_ms: u64,
+    pub pending_completion: Option<String>,
 }
 
 impl Default for TuiState {
@@ -627,6 +637,10 @@ impl TuiState {
             message_cache: Vec::new(),
             checkpoints: 0,
             checkpoints_overlay: None,
+            notify: true,
+            focused: true,
+            turn_started_ms: 0,
+            pending_completion: None,
         }
     }
 
@@ -822,6 +836,129 @@ impl TuiState {
         } else {
             selected.min(len - 1)
         }
+    }
+
+    pub fn last_assistant_text(&self) -> Option<String> {
+        self.messages
+            .iter()
+            .rev()
+            .find(|message| message.role == Role::Assistant)
+            .map(|message| message.text())
+            .filter(|text| !text.trim().is_empty())
+    }
+
+    fn copy_last_reply(&mut self) {
+        match self.last_assistant_text() {
+            Some(text) => {
+                self.copy_selection(text);
+                self.info = Some("copied last reply".to_string());
+            }
+            None => {
+                self.info = Some("no assistant reply to copy".to_string());
+            }
+        }
+    }
+
+    pub fn terminal_title(&self) -> String {
+        if let Some(title) = self.session_title() {
+            return format!("TippleTree · {title}");
+        }
+        if let Some(prompt) = self
+            .messages
+            .iter()
+            .find(|message| message.role == Role::User)
+            .map(|message| message.text())
+        {
+            let snippet: String = prompt
+                .lines()
+                .find(|line| !line.trim().is_empty())
+                .unwrap_or("")
+                .trim()
+                .chars()
+                .take(40)
+                .collect();
+            if !snippet.is_empty() {
+                return format!("TippleTree · {snippet}");
+            }
+        }
+        "TippleTree".to_string()
+    }
+
+    pub fn transcript_markdown(&self) -> String {
+        let mut out = String::from("# TippleTree transcript\n\n");
+        if let Some(title) = self.session_title() {
+            out.push_str(&format!("Session: {title}\n\n"));
+        }
+        for message in &self.messages {
+            let heading = match message.role {
+                Role::User => "## User",
+                Role::Assistant => "## Assistant",
+                Role::Tool => "## Tool",
+                Role::System => "## System",
+                Role::Divider => continue,
+            };
+            out.push_str(heading);
+            out.push_str("\n\n");
+            for part in &message.parts {
+                match part {
+                    Part::Text(text) => {
+                        out.push_str(text.trim_end());
+                        out.push_str("\n\n");
+                    }
+                    Part::Reasoning(text) => {
+                        out.push_str("<details><summary>reasoning</summary>\n\n");
+                        out.push_str(text.trim_end());
+                        out.push_str("\n\n</details>\n\n");
+                    }
+                    Part::Tool(call) => {
+                        out.push_str(&format!("- `{}` {}\n", call.name, call.summary));
+                    }
+                    Part::Subagent(subagent) => {
+                        out.push_str(&format!(
+                            "- subagent `{}`: {}\n",
+                            subagent.id,
+                            subagent.text.lines().next().unwrap_or("")
+                        ));
+                    }
+                }
+            }
+            out.push('\n');
+        }
+        out
+    }
+
+    fn export_transcript(&mut self, argument: &str) {
+        let path = if argument.trim().is_empty() {
+            "tipple-transcript.md".to_string()
+        } else {
+            argument.trim().to_string()
+        };
+        let markdown = self.transcript_markdown();
+        let resolved = if std::path::Path::new(&path).is_absolute() || self.cwd.is_empty() {
+            std::path::PathBuf::from(&path)
+        } else {
+            std::path::Path::new(&self.cwd).join(&path)
+        };
+        match std::fs::write(&resolved, markdown) {
+            Ok(()) => {
+                self.messages.push(Message::new(
+                    Role::System,
+                    format!("exported transcript to {}", resolved.display()),
+                ));
+                self.scroll_from_bottom = 0;
+            }
+            Err(err) => {
+                self.messages.push(Message::new(
+                    Role::System,
+                    format!("export failed: {err}"),
+                ));
+                self.scroll_from_bottom = 0;
+            }
+        }
+    }
+
+    pub fn take_completion_notice(&mut self) -> Option<String> {
+        self.pending_completion.take()
     }
 
     pub fn cwd_label(&self) -> String {
@@ -1083,6 +1220,13 @@ impl TuiState {
                 Vec::new()
             }
             Event::Resize(_, _) => Vec::new(),
+            Event::Focus(focused) => {
+                self.focused = focused;
+                if focused {
+                    self.pending_completion = None;
+                }
+                Vec::new()
+            }
             Event::App(app) => {
                 self.apply_app(app);
                 self.sync_overlay();
@@ -1190,10 +1334,21 @@ impl TuiState {
                 self.diff = lines;
             }
             AppEvent::MessageCompleted => {
+                let was_streaming = self.status == Status::Streaming;
                 if let Some(message) = self.messages.last_mut() {
                     message.streaming = false;
                 }
                 self.status = Status::Idle;
+                if was_streaming
+                    && self.notify
+                    && !self.focused
+                    && self.elapsed_ms.saturating_sub(self.turn_started_ms) >= LONG_TURN_MS
+                {
+                    self.pending_completion = Some(format!(
+                        "TippleTree finished after {:.1}s",
+                        self.elapsed_ms.saturating_sub(self.turn_started_ms) as f64 / 1000.0
+                    ));
+                }
             }
             AppEvent::Usage {
                 input_tokens,
@@ -1419,6 +1574,13 @@ impl TuiState {
             return self.cycle_agent();
         }
         if key.modifiers.contains(KeyModifiers::CONTROL)
+            && key.modifiers.contains(KeyModifiers::SHIFT)
+            && matches!(key.code, KeyCode::Char('y') | KeyCode::Char('Y'))
+        {
+            self.copy_last_reply();
+            return Vec::new();
+        }
+        if key.modifiers.contains(KeyModifiers::CONTROL)
             && matches!(key.code, KeyCode::Char('f'))
         {
             self.find = Some(FindState {
@@ -1634,7 +1796,7 @@ impl TuiState {
                 self.settings_selected = self.settings_selected.saturating_sub(1);
             }
             KeyCode::Down => {
-                self.settings_selected = (self.settings_selected + 1).min(6);
+                self.settings_selected = (self.settings_selected + 1).min(7);
             }
             KeyCode::Left | KeyCode::Right => {
                 if self.settings_selected == 0 {
@@ -1648,6 +1810,9 @@ impl TuiState {
                     self.prefs_dirty = true;
                 } else if self.settings_selected == 3 {
                     self.wrap = !self.wrap;
+                    self.prefs_dirty = true;
+                } else if self.settings_selected == 4 {
+                    self.notify = !self.notify;
                     self.prefs_dirty = true;
                 }
             }
@@ -1665,7 +1830,11 @@ impl TuiState {
                     self.wrap = !self.wrap;
                     self.prefs_dirty = true;
                 }
-                4 | 5 => {}
+                4 => {
+                    self.notify = !self.notify;
+                    self.prefs_dirty = true;
+                }
+                5 | 6 => {}
                 _ => self.settings_open = false,
             },
             _ => {}
@@ -2134,6 +2303,18 @@ impl TuiState {
             "/checkpoints" => {
                 return vec![Effect::ListCheckpoints];
             }
+            "/copy" => {
+                self.copy_last_reply();
+            }
+            "/tool" => {
+                self.tools_expanded = true;
+                self.focus = Focus::Transcript;
+                self.scroll_from_bottom = 0;
+                self.info = Some("tool output expanded".to_string());
+            }
+            "/export" => {
+                self.export_transcript(argument);
+            }
             "/model" => {
                 self.model_picker = Some(ModelPicker {
                     filter: String::new(),
@@ -2231,6 +2412,7 @@ impl TuiState {
                         self.cursor = 0;
                         self.mention = None;
                         self.pasted_note = None;
+                        self.turn_started_ms = self.elapsed_ms;
                         self.had_user_message = true;
                         self.messages.push(Message {
                             role: Role::User,
@@ -2867,7 +3049,7 @@ mod tests {
         let mut state = TuiState::new();
         typed(&mut state, "/");
         assert!(state.palette_active());
-        assert_eq!(state.palette_matches().len(), 16);
+        assert_eq!(state.palette_matches().len(), 19);
         typed(&mut state, "he");
         assert_eq!(state.palette_matches().len(), 1);
         assert_eq!(state.palette_matches()[0].0, "/help");
@@ -3832,5 +4014,136 @@ mod tests {
         let effects = state.apply(key(KeyCode::Esc));
         assert!(effects.is_empty());
         assert!(state.checkpoints_overlay.is_none());
+    }
+
+    #[test]
+    fn terminal_title_uses_session_title_or_prompt_snippet() {
+        let mut state = TuiState::new();
+        assert_eq!(state.terminal_title(), "TippleTree");
+        let effects = {
+            typed(&mut state, "explain the render cache please");
+            state.apply(key(KeyCode::Enter))
+        };
+        assert!(matches!(effects.first(), Some(Effect::Submit(_))));
+        let title = state.terminal_title();
+        assert!(title.starts_with("TippleTree · explain the render cache"));
+        assert!(title.chars().count() <= "TippleTree · ".chars().count() + 40);
+        state.apply(Event::App(AppEvent::SessionTitleChanged {
+            id: "abc".to_string(),
+            title: "Cache pass".to_string(),
+        }));
+        state.session_id = "abc".to_string();
+        state.apply(Event::App(AppEvent::SessionsLoaded(vec![SessionEntry {
+            id: "abc".to_string(),
+            title: Some("Cache pass".to_string()),
+            model: "m".to_string(),
+            messages: 1,
+            updated_at: 1,
+        }])));
+        assert_eq!(state.terminal_title(), "TippleTree · Cache pass");
+    }
+
+    #[test]
+    fn copy_command_and_shortcut_copy_last_assistant_reply() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(AppEvent::Delta("final answer text".to_string())));
+        typed(&mut state, "/copy");
+        state.apply(key(KeyCode::Enter));
+        assert_eq!(state.take_clipboard().as_deref(), Some("final answer text"));
+
+        let shortcut = KeyEvent::new(
+            KeyCode::Char('Y'),
+            KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+        );
+        state.apply(Event::Key(shortcut));
+        assert_eq!(state.take_clipboard().as_deref(), Some("final answer text"));
+    }
+
+    #[test]
+    fn tool_command_expands_tool_output() {
+        let mut state = TuiState::new();
+        assert!(!state.tools_expanded);
+        typed(&mut state, "/tool");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(effects.is_empty());
+        assert!(state.tools_expanded);
+        assert_eq!(state.focus, Focus::Transcript);
+    }
+
+    #[test]
+    fn export_command_writes_markdown_transcript() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::MessageStarted(Role::User)));
+        state.apply(Event::App(AppEvent::Delta("hello there".to_string())));
+        state.apply(Event::App(AppEvent::MessageCompleted));
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(AppEvent::ReasoningDelta(
+            "thinking it over".to_string(),
+        )));
+        state.apply(Event::App(AppEvent::Delta("Hi!".to_string())));
+        state.apply(Event::App(AppEvent::ToolCallStarted {
+            name: "read".to_string(),
+            summary: "src/lib.rs".to_string(),
+        }));
+        state.apply(Event::App(AppEvent::ToolCallCompleted { ok: true }));
+        let markdown = state.transcript_markdown();
+        assert!(markdown.starts_with("# TippleTree transcript"));
+        assert!(markdown.contains("## User"));
+        assert!(markdown.contains("hello there"));
+        assert!(markdown.contains("## Assistant"));
+        assert!(markdown.contains("Hi!"));
+        assert!(markdown.contains("<details><summary>reasoning</summary>"));
+        assert!(markdown.contains("- `read` src/lib.rs"));
+
+        let path = std::env::temp_dir().join(format!("tipple-export-{}.md", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        typed(&mut state, &format!("/export {}", path.display()));
+        state.apply(key(KeyCode::Enter));
+        let written = std::fs::read_to_string(&path).unwrap();
+        assert!(written.contains("# TippleTree transcript"));
+        assert!(written.contains("Hi!"));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn completion_notice_fires_for_long_unfocused_turns() {
+        let mut state = TuiState::new();
+        state.apply(Event::Focus(false));
+        typed(&mut state, "do work");
+        state.apply(key(KeyCode::Enter));
+        state.apply(Event::Tick(2000));
+        state.apply(Event::App(AppEvent::MessageCompleted));
+        let notice = state.take_completion_notice().expect("expected notice");
+        assert!(notice.contains("TippleTree finished"));
+        assert!(state.take_completion_notice().is_none());
+
+        state.notify = false;
+        typed(&mut state, "again");
+        state.apply(key(KeyCode::Enter));
+        state.apply(Event::Tick(4000));
+        state.apply(Event::App(AppEvent::MessageCompleted));
+        assert!(state.take_completion_notice().is_none());
+
+        state.notify = true;
+        state.apply(Event::Focus(true));
+        typed(&mut state, "focused");
+        state.apply(key(KeyCode::Enter));
+        state.apply(Event::Tick(4000));
+        state.apply(Event::App(AppEvent::MessageCompleted));
+        assert!(state.take_completion_notice().is_none());
+    }
+
+    #[test]
+    fn settings_toggle_notifications() {
+        let mut state = TuiState::new();
+        assert!(state.notify);
+        state.settings_open = true;
+        state.settings_selected = 4;
+        state.apply(key(KeyCode::Enter));
+        assert!(!state.notify);
+        assert!(state.prefs_dirty);
+        state.apply(key(KeyCode::Enter));
+        assert!(state.notify);
     }
 }
