@@ -6,7 +6,7 @@ use std::thread::JoinHandle;
 
 use serde_json::Value;
 use tokio::sync::{mpsc, oneshot};
-use tipple_config::{Config, Permission};
+use tipple_config::{Config, Permission, ProviderConfig};
 use tipple_loop::{AgentEvent, AgentLoop, Cancellation, LoopConfig, LoopOutcome};
 use tipple_provider::{Message, ProviderRegistry, Role as ProviderRole};
 use tipple_session::{Session, SessionStore};
@@ -30,6 +30,15 @@ pub enum CoreCommand {
     NewSession,
     ResumeSession(String),
     RefreshSessions,
+    DeleteSession(String),
+    SaveProvider {
+        provider: String,
+        api_key: String,
+        model: String,
+    },
+    SaveTheme {
+        theme: String,
+    },
     Quit,
 }
 
@@ -457,6 +466,54 @@ impl Worker {
         }
     }
 
+    fn save_provider(&mut self, provider: String, api_key: String, model: String) {
+        let provider = provider.to_ascii_lowercase();
+        let entry = self
+            .config
+            .providers
+            .entry(provider.clone())
+            .or_insert_with(ProviderConfig::default);
+        entry.api_key = Some(api_key.trim().to_string());
+        self.config.general.default_provider = Some(provider.clone());
+        self.config.general.default_model = Some(model.clone());
+        if let Err(err) = tipple_config::save(&self.config) {
+            self.emit(AppEvent::TurnError(format!("config save failed: {err}")));
+            return;
+        }
+        self.registry = ProviderRegistry::from_config(&self.config);
+        self.provider = provider.clone();
+        self.model = model.clone();
+        self.emit(AppEvent::Info(format!(
+            "saved provider and key for {}; model set to {}",
+            provider, model
+        )));
+        self.emit(AppEvent::RuntimeReady {
+            provider,
+            model,
+            models: catalog_models(),
+        });
+    }
+
+    fn save_theme(&mut self, theme: String) {
+        self.config.general.theme = theme;
+        let _ = tipple_config::save(&self.config);
+    }
+
+    fn delete_session(&mut self, id: &str) {
+        match self.store.delete(id) {
+            Ok(()) => {
+                if self.session.as_ref().map(|session| session.id()) == Some(id) {
+                    self.session = None;
+                    self.history.clear();
+                    self.ensure_session();
+                }
+                self.emit(AppEvent::Info(format!("deleted session {id}")));
+            }
+            Err(err) => self.emit(AppEvent::TurnError(format!("session delete failed: {err}"))),
+        }
+        self.refresh_sessions();
+    }
+
     fn refresh_sessions(&self) {
         let entries = match self.store.list() {
             Ok(list) => list
@@ -514,9 +571,12 @@ async fn run_worker(
         models: catalog_models(),
     });
     if worker.registry.names().is_empty() {
-        worker.emit(AppEvent::Info(
-            "no provider configured; run `tipple auth set <provider> <key>`".to_string(),
-        ));
+        worker.emit(AppEvent::OnboardingRequired {
+            providers: tipple_provider::known_providers()
+                .iter()
+                .map(|name| (*name).to_string())
+                .collect(),
+        });
     }
     worker.ensure_session();
     worker.refresh_workspace();
@@ -559,7 +619,10 @@ async fn run_worker(
                         Some(CoreCommand::Submit(_))
                         | Some(CoreCommand::NewSession)
                         | Some(CoreCommand::ResumeSession(_))
-                        | Some(CoreCommand::RefreshSessions) => {}
+                        | Some(CoreCommand::RefreshSessions)
+                        | Some(CoreCommand::DeleteSession(_))
+                        | Some(CoreCommand::SaveProvider { .. })
+                        | Some(CoreCommand::SaveTheme { .. }) => {}
                     }
                 }
             }
@@ -581,6 +644,13 @@ async fn run_worker(
                 Some(CoreCommand::NewSession) => worker.new_session(),
                 Some(CoreCommand::ResumeSession(id)) => worker.resume_session(&id),
                 Some(CoreCommand::RefreshSessions) => worker.refresh_sessions(),
+                Some(CoreCommand::DeleteSession(id)) => worker.delete_session(&id),
+                Some(CoreCommand::SaveProvider {
+                    provider,
+                    api_key,
+                    model,
+                }) => worker.save_provider(provider, api_key, model),
+                Some(CoreCommand::SaveTheme { theme }) => worker.save_theme(theme),
                 Some(CoreCommand::Quit) | None => return,
             }
         }

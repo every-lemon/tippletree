@@ -4,6 +4,7 @@ pub mod mock;
 pub mod prefs;
 pub mod state;
 pub mod terminal;
+pub mod theme;
 pub mod ui;
 pub mod workspace;
 

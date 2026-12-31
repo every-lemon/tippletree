@@ -8,7 +8,9 @@ use clap_complete::Shell;
 use tipple_config::{Config, ProviderConfig};
 use tipple_provider::{known_providers, static_catalog, ProviderCatalog};
 
-use crate::run::{loop_config, select_model, select_provider, stream_agent, tool_registry};
+use crate::run::{
+    loop_config, select_model, select_provider, stream_agent_with_history, tool_registry,
+};
 
 #[derive(Parser, Debug)]
 #[command(
@@ -38,6 +40,8 @@ pub struct RunArgs {
     pub max_turns: Option<usize>,
     #[arg(long, help = "Emit agent events as JSON lines")]
     pub json: bool,
+    #[arg(long, help = "Resume a saved session id")]
+    pub resume: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -303,15 +307,23 @@ async fn run_command(args: RunArgs) -> Output {
     if prompt.trim().is_empty() {
         return Output::error("tipple: run requires a prompt".to_string());
     }
+    let history = match &args.resume {
+        Some(id) => match tipple_session::SessionStore::default_store().resume(id) {
+            Ok(state) => state.messages,
+            Err(err) => return Output::error(format!("tipple: cannot resume {id}: {err}")),
+        },
+        None => Vec::new(),
+    };
     let tools = tool_registry(&config);
     let loop_config = loop_config(&provider_name, &model, max_turns);
     let mut stdout = io::stdout().lock();
     let mut stderr = io::stderr().lock();
-    let code = stream_agent(
+    let code = stream_agent_with_history(
         provider,
         tools,
         loop_config,
         cwd,
+        history,
         prompt,
         args.json,
         &mut stdout,
@@ -451,6 +463,51 @@ async fn update_command(args: UpdateArgs) -> Output {
     }
 }
 
+pub fn format_sessions(summaries: &[tipple_session::SessionSummary]) -> String {
+    if summaries.is_empty() {
+        return "no saved sessions\n".to_string();
+    }
+    let mut out = String::new();
+    for summary in summaries {
+        out.push_str(&format!(
+            "{}  {}  {} msgs  {}  {}\n",
+            summary.id,
+            summary.model,
+            summary.message_count,
+            format_timestamp(summary.updated_at),
+            summary.cwd
+        ));
+    }
+    out
+}
+
+fn format_timestamp(ms: u64) -> String {
+    let secs = (ms / 1000) as i64;
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    let hour = rem / 3600;
+    let minute = (rem % 3600) / 60;
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    format!("{year:04}-{m:02}-{d:02} {hour:02}:{minute:02}")
+}
+
+fn sessions_command() -> Output {
+    let store = tipple_session::SessionStore::default_store();
+    match store.list() {
+        Ok(summaries) => Output::ok(format_sessions(&summaries)),
+        Err(err) => Output::error(format!("tipple sessions: {err}")),
+    }
+}
+
 fn config_command() -> Output {
     let paths = tipple_config::paths();
     let exists = paths.config_file.is_file();
@@ -472,10 +529,7 @@ pub fn execute(cli: Cli) -> Output {
             None | Some(AuthAction::Status) => auth_status_command(),
             Some(AuthAction::Set { provider, key }) => auth_set_command(&provider, key),
         },
-        Some(Command::Sessions) => Output::ok(
-            "tipple sessions: session listing is not wired yet. Persistence lands with the session crate."
-                .to_string(),
-        ),
+        Some(Command::Sessions) => sessions_command(),
         Some(Command::Update(args)) => with_runtime(update_command(args)),
         Some(Command::Config) => config_command(),
         Some(Command::Completions { shell }) => {
@@ -565,7 +619,9 @@ mod tests {
         }
         let run_help = run(["tipple", "run", "--help"]);
         assert_eq!(run_help.code, 0);
-        for flag in ["--model", "--provider", "--cwd", "--max-turns", "--json"] {
+        for flag in [
+            "--model", "--provider", "--cwd", "--max-turns", "--json", "--resume",
+        ] {
             assert!(run_help.stdout.contains(flag), "missing {flag}");
         }
     }
@@ -747,6 +803,37 @@ mod tests {
         let update = run(["tipple", "update", "--help"]);
         assert_eq!(update.code, 0);
         assert!(update.stdout.contains("--check-only"));
+    }
+
+    #[test]
+    fn sessions_listing_formats_rows() {
+        let summaries = vec![tipple_session::SessionSummary {
+            id: "abc123".to_string(),
+            created_at: 1_700_000_000_000,
+            updated_at: 1_700_000_000_000,
+            cwd: "/tmp/project".to_string(),
+            model: "claude-sonnet-4-5".to_string(),
+            parent_id: None,
+            message_count: 4,
+        }];
+        let text = format_sessions(&summaries);
+        assert!(text.contains("abc123"));
+        assert!(text.contains("claude-sonnet-4-5"));
+        assert!(text.contains("4 msgs"));
+        assert!(text.contains("/tmp/project"));
+        assert!(format_sessions(&[]).contains("no saved sessions"));
+    }
+
+    #[test]
+    fn run_resume_flag_parses() {
+        let cli = Cli::try_parse_from(["tipple", "run", "hello", "--resume", "abc"]);
+        match cli {
+            Ok(parsed) => match parsed.command {
+                Some(Command::Run(args)) => assert_eq!(args.resume.as_deref(), Some("abc")),
+                _ => panic!("expected run"),
+            },
+            Err(err) => panic!("parse failed: {err}"),
+        }
     }
 
     #[test]
