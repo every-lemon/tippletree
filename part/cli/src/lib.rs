@@ -481,23 +481,19 @@ async fn update_command(args: UpdateArgs) -> Output {
 }
 
 pub fn format_sessions(summaries: &[tipple_session::SessionSummary]) -> String {
-    format_sessions_with_titles(summaries, &std::collections::HashMap::new())
-}
-
-pub fn format_sessions_with_titles(
-    summaries: &[tipple_session::SessionSummary],
-    titles: &std::collections::HashMap<String, String>,
-) -> String {
     if summaries.is_empty() {
         return "no saved sessions\n".to_string();
     }
     let mut out = String::new();
     for summary in summaries {
-        let title = titles.get(&summary.id).map(String::as_str).unwrap_or("");
-        let prefix = if title.is_empty() {
-            summary.id.clone()
-        } else {
-            format!("{title}  {}", summary.id)
+        let title = summary
+            .title
+            .as_deref()
+            .map(str::trim)
+            .filter(|title| !title.is_empty());
+        let prefix = match title {
+            Some(title) => format!("{title}  {}", summary.id),
+            None => summary.id.clone(),
         };
         out.push_str(&format!(
             "{}  {}  {} msgs  {}  {}\n",
@@ -509,34 +505,6 @@ pub fn format_sessions_with_titles(
         ));
     }
     out
-}
-
-pub fn session_title_from_file(path: &Path) -> Option<String> {
-    let contents = std::fs::read_to_string(path).ok()?;
-    for line in contents.lines().take(40) {
-        let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
-            continue;
-        };
-        if let Some(title) = value.get("title").and_then(|title| title.as_str()) {
-            let title = title.trim();
-            if !title.is_empty() {
-                return Some(title.to_string());
-            }
-        }
-        if value.get("name").and_then(|name| name.as_str()) == Some("title") {
-            if let Some(title) = value
-                .get("data")
-                .and_then(|data| data.get("title"))
-                .and_then(|title| title.as_str())
-            {
-                let title = title.trim();
-                if !title.is_empty() {
-                    return Some(title.to_string());
-                }
-            }
-        }
-    }
-    None
 }
 
 pub fn format_hooks(entries: &[tipple_config::HookEntry]) -> String {
@@ -593,16 +561,7 @@ fn format_timestamp(ms: u64) -> String {
 fn sessions_command() -> Output {
     let store = tipple_session::SessionStore::default_store();
     match store.list() {
-        Ok(summaries) => {
-            let titles: std::collections::HashMap<String, String> = summaries
-                .iter()
-                .filter_map(|summary| {
-                    session_title_from_file(&store.session_path(&summary.id))
-                        .map(|title| (summary.id.clone(), title))
-                })
-                .collect();
-            Output::ok(format_sessions_with_titles(&summaries, &titles))
-        }
+        Ok(summaries) => Output::ok(format_sessions(&summaries)),
         Err(err) => Output::error(format!("tipple sessions: {err}")),
     }
 }
@@ -1014,28 +973,28 @@ mod tests {
 
     #[test]
     fn session_titles_render_before_the_id_when_present() {
-        let summaries = vec![tipple_session::SessionSummary {
+        let untitled = vec![tipple_session::SessionSummary {
             id: "abc123".to_string(),
             created_at: 1_700_000_000_000,
             updated_at: 1_700_000_000_000,
             cwd: "/tmp/project".to_string(),
             model: "claude-sonnet-4-5".to_string(),
             parent_id: None,
+            title: None,
             message_count: 4,
         }];
-        let mut titles = std::collections::HashMap::new();
-        titles.insert("abc123".to_string(), "Fix compile".to_string());
-        let text = format_sessions_with_titles(&summaries, &titles);
+        assert!(format_sessions(&untitled).starts_with("abc123"));
+        let titled = vec![tipple_session::SessionSummary {
+            title: Some("Fix compile".to_string()),
+            ..untitled[0].clone()
+        }];
+        let text = format_sessions(&titled);
         assert!(text.starts_with("Fix compile  abc123"));
-        assert!(format_sessions(&summaries).starts_with("abc123"));
-
-        let dir = std::env::temp_dir().join(format!("tipple-title-{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&dir);
-        let file = dir.join("session.jsonl");
-        std::fs::write(&file, "{\"id\":\"abc\",\"title\":\"Named run\"}\n").unwrap();
-        assert_eq!(session_title_from_file(&file).as_deref(), Some("Named run"));
-        std::fs::write(&file, "{\"id\":\"abc\"}\n").unwrap();
-        assert!(session_title_from_file(&file).is_none());
-        let _ = std::fs::remove_dir_all(&dir);
+        assert!(text.contains("claude-sonnet-4-5"));
+        let blank = vec![tipple_session::SessionSummary {
+            title: Some("   ".to_string()),
+            ..untitled[0].clone()
+        }];
+        assert!(format_sessions(&blank).starts_with("abc123"));
     }
 }
