@@ -1,0 +1,496 @@
+use std::collections::BTreeMap;
+use std::fmt;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+pub const APP_NAME: &str = "tippletree";
+pub const PORTABLE_DIR: &str = "tippletree-data";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Permission {
+    Allow,
+    Ask,
+    Deny,
+}
+
+impl Default for Permission {
+    fn default() -> Self {
+        Self::Ask
+    }
+}
+
+fn default_theme() -> String {
+    "default".to_string()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GeneralConfig {
+    pub theme: String,
+    pub default_provider: Option<String>,
+    pub default_model: Option<String>,
+}
+
+impl Default for GeneralConfig {
+    fn default() -> Self {
+        Self {
+            theme: default_theme(),
+            default_provider: None,
+            default_model: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProviderConfig {
+    pub api_key: Option<String>,
+    pub base_url: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ToolsConfig {
+    pub default: Permission,
+    pub permissions: BTreeMap<String, Permission>,
+}
+
+impl Default for ToolsConfig {
+    fn default() -> Self {
+        Self {
+            default: Permission::Ask,
+            permissions: BTreeMap::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Config {
+    pub general: GeneralConfig,
+    pub providers: BTreeMap<String, ProviderConfig>,
+    pub tools: ToolsConfig,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            general: GeneralConfig::default(),
+            providers: BTreeMap::new(),
+            tools: ToolsConfig::default(),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum ConfigError {
+    Io { path: PathBuf, source: std::io::Error },
+    Parse { path: PathBuf, message: String },
+    Serialize(String),
+}
+
+impl fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io { path, source } => write!(f, "config io error at {}: {source}", path.display()),
+            Self::Parse { path, message } => write!(f, "config parse error at {}: {message}", path.display()),
+            Self::Serialize(message) => write!(f, "config serialize error: {message}"),
+        }
+    }
+}
+
+impl std::error::Error for ConfigError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Io { source, .. } => Some(source),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Paths {
+    pub portable: bool,
+    pub config_dir: PathBuf,
+    pub config_file: PathBuf,
+    pub state_dir: PathBuf,
+    pub sessions_dir: PathBuf,
+    pub update_staging_dir: PathBuf,
+}
+
+impl Paths {
+    pub fn resolve(exe_path: &Path, lookup: &dyn Fn(&str) -> Option<String>) -> Self {
+        let exe_dir = exe_path
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."));
+        let portable_root = exe_dir.join(PORTABLE_DIR);
+        if portable_root.is_dir() {
+            let state_dir = portable_root.join("state");
+            return Self {
+                portable: true,
+                config_file: portable_root.join("config.toml"),
+                sessions_dir: state_dir.join("sessions"),
+                update_staging_dir: state_dir.join("updates"),
+                config_dir: portable_root,
+                state_dir,
+            };
+        }
+
+        let home = lookup("HOME")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("."));
+        let config_base = lookup("XDG_CONFIG_HOME")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".config"));
+        let state_base = lookup("XDG_STATE_HOME")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".local").join("state"));
+
+        let config_dir = config_base.join(APP_NAME);
+        let state_dir = state_base.join(APP_NAME);
+        Self {
+            portable: false,
+            config_file: config_dir.join("config.toml"),
+            sessions_dir: state_dir.join("sessions"),
+            update_staging_dir: state_dir.join("updates"),
+            config_dir,
+            state_dir,
+        }
+    }
+}
+
+pub fn paths() -> Paths {
+    let exe = std::env::current_exe().unwrap_or_else(|_| PathBuf::from(APP_NAME));
+    Paths::resolve(&exe, &|key| std::env::var(key).ok())
+}
+
+pub fn load() -> Result<Config, ConfigError> {
+    load_from(&paths().config_file)
+}
+
+pub fn load_from(path: &Path) -> Result<Config, ConfigError> {
+    match fs::read_to_string(path) {
+        Ok(contents) => parse(&contents, path),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
+        Err(err) => Err(ConfigError::Io {
+            path: path.to_path_buf(),
+            source: err,
+        }),
+    }
+}
+
+fn parse(contents: &str, path: &Path) -> Result<Config, ConfigError> {
+    toml::from_str(contents).map_err(|err| ConfigError::Parse {
+        path: path.to_path_buf(),
+        message: err.to_string(),
+    })
+}
+
+pub fn save(config: &Config) -> Result<(), ConfigError> {
+    save_to(config, &paths().config_file)
+}
+
+pub fn save_to(config: &Config, path: &Path) -> Result<(), ConfigError> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|source| ConfigError::Io {
+            path: parent.to_path_buf(),
+            source,
+        })?;
+    }
+    let contents = toml::to_string_pretty(config)
+        .map_err(|err| ConfigError::Serialize(err.to_string()))?;
+    fs::write(path, contents).map_err(|source| ConfigError::Io {
+        path: path.to_path_buf(),
+        source,
+    })
+}
+
+pub fn env_var_for_provider(provider: &str) -> String {
+    let normalized: String = provider
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_uppercase()
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    format!("{normalized}_API_KEY")
+}
+
+pub fn resolve_api_key(provider: &str) -> Option<String> {
+    let config = load().unwrap_or_default();
+    resolve_api_key_in(&config, provider, &|key| std::env::var(key).ok())
+}
+
+pub fn resolve_api_key_in(
+    config: &Config,
+    provider: &str,
+    lookup: &dyn Fn(&str) -> Option<String>,
+) -> Option<String> {
+    let env_key = env_var_for_provider(provider);
+    if let Some(value) = lookup(&env_key) {
+        let trimmed = value.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+    let lowered = provider.to_lowercase();
+    config
+        .providers
+        .get(provider)
+        .or_else(|| config.providers.get(&lowered))
+        .and_then(|entry| entry.api_key.as_deref())
+        .map(str::trim)
+        .filter(|key| !key.is_empty())
+        .map(str::to_string)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+    struct TempDir {
+        path: PathBuf,
+    }
+
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            let id = COUNTER.fetch_add(1, Ordering::SeqCst);
+            let path = std::env::temp_dir().join(format!(
+                "tipple-config-{label}-{}-{id}",
+                std::process::id()
+            ));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).unwrap();
+            Self { path }
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+
+    fn no_env(_: &str) -> Option<String> {
+        None
+    }
+
+    #[test]
+    fn defaults_are_sensible() {
+        let config = Config::default();
+        assert_eq!(config.general.theme, "default");
+        assert_eq!(config.general.default_provider, None);
+        assert_eq!(config.general.default_model, None);
+        assert!(config.providers.is_empty());
+        assert_eq!(config.tools.default, Permission::Ask);
+        assert!(config.tools.permissions.is_empty());
+    }
+
+    #[test]
+    fn missing_file_loads_defaults() {
+        let dir = TempDir::new("missing");
+        let loaded = load_from(&dir.path.join("config.toml")).unwrap();
+        assert_eq!(loaded, Config::default());
+    }
+
+    #[test]
+    fn partial_file_uses_defaults() {
+        let dir = TempDir::new("partial");
+        let path = dir.path.join("config.toml");
+        fs::write(
+            &path,
+            "[general]\ntheme = \"dark\"\n[providers.anthropic]\napi_key = \"sk-file\"\n",
+        )
+        .unwrap();
+        let loaded = load_from(&path).unwrap();
+        assert_eq!(loaded.general.theme, "dark");
+        assert_eq!(loaded.general.default_provider, None);
+        assert_eq!(
+            loaded.providers.get("anthropic").and_then(|p| p.api_key.as_deref()),
+            Some("sk-file")
+        );
+        assert_eq!(loaded.tools.default, Permission::Ask);
+    }
+
+    #[test]
+    fn invalid_file_reports_error() {
+        let dir = TempDir::new("invalid");
+        let path = dir.path.join("config.toml");
+        fs::write(&path, "[general\ntheme = ").unwrap();
+        assert!(matches!(load_from(&path), Err(ConfigError::Parse { .. })));
+    }
+
+    #[test]
+    fn round_trip_save_load() {
+        let dir = TempDir::new("roundtrip");
+        let path = dir.path.join("nested").join("config.toml");
+        let mut config = Config::default();
+        config.general.theme = "solarized".to_string();
+        config.general.default_provider = Some("anthropic".to_string());
+        config.general.default_model = Some("claude-sonnet".to_string());
+        config.providers.insert(
+            "anthropic".to_string(),
+            ProviderConfig {
+                api_key: Some("sk-test".to_string()),
+                base_url: Some("https://api.example.test".to_string()),
+            },
+        );
+        config.tools.permissions.insert("shell".to_string(), Permission::Allow);
+
+        save_to(&config, &path).unwrap();
+        assert!(path.is_file());
+        let loaded = load_from(&path).unwrap();
+        assert_eq!(loaded, config);
+    }
+
+    #[test]
+    fn default_home_paths_are_used() {
+        let exe = PathBuf::from("/opt/tipple/bin/tipple");
+        let paths = Paths::resolve(&exe, &|key| match key {
+            "HOME" => Some("/home/tester".to_string()),
+            _ => None,
+        });
+        assert!(!paths.portable);
+        assert_eq!(
+            paths.config_file,
+            PathBuf::from("/home/tester/.config/tippletree/config.toml")
+        );
+        assert_eq!(
+            paths.state_dir,
+            PathBuf::from("/home/tester/.local/state/tippletree")
+        );
+        assert_eq!(
+            paths.sessions_dir,
+            PathBuf::from("/home/tester/.local/state/tippletree/sessions")
+        );
+        assert_eq!(
+            paths.update_staging_dir,
+            PathBuf::from("/home/tester/.local/state/tippletree/updates")
+        );
+    }
+
+    #[test]
+    fn xdg_overrides_are_respected() {
+        let exe = PathBuf::from("/opt/tipple/bin/tipple");
+        let paths = Paths::resolve(&exe, &|key| match key {
+            "HOME" => Some("/home/tester".to_string()),
+            "XDG_CONFIG_HOME" => Some("/xdg/config".to_string()),
+            "XDG_STATE_HOME" => Some("/xdg/state".to_string()),
+            _ => None,
+        });
+        assert_eq!(
+            paths.config_file,
+            PathBuf::from("/xdg/config/tippletree/config.toml")
+        );
+        assert_eq!(paths.state_dir, PathBuf::from("/xdg/state/tippletree"));
+    }
+
+    #[test]
+    fn portable_mode_uses_data_dir_next_to_exe() {
+        let dir = TempDir::new("portable");
+        let bin = dir.path.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let exe = bin.join("tipple");
+        fs::write(&exe, "").unwrap();
+        let data_root = bin.join(PORTABLE_DIR);
+        fs::create_dir_all(&data_root).unwrap();
+
+        let paths = Paths::resolve(&exe, &|key| match key {
+            "HOME" => Some("/home/tester".to_string()),
+            _ => None,
+        });
+        assert!(paths.portable);
+        assert_eq!(paths.config_file, data_root.join("config.toml"));
+        assert_eq!(paths.state_dir, data_root.join("state"));
+        assert_eq!(paths.sessions_dir, data_root.join("state").join("sessions"));
+        assert_eq!(
+            paths.update_staging_dir,
+            data_root.join("state").join("updates")
+        );
+
+        let config = Config::default();
+        save_to(&config, &paths.config_file).unwrap();
+        assert_eq!(load_from(&paths.config_file).unwrap(), config);
+        assert!(!PathBuf::from("/home/tester/.config/tippletree/config.toml").exists());
+    }
+
+    #[test]
+    fn env_key_wins_over_config() {
+        let mut config = Config::default();
+        config.providers.insert(
+            "anthropic".to_string(),
+            ProviderConfig {
+                api_key: Some("file-key".to_string()),
+                base_url: None,
+            },
+        );
+        let env = |key: &str| {
+            if key == "ANTHROPIC_API_KEY" {
+                Some("env-key".to_string())
+            } else {
+                None
+            }
+        };
+        assert_eq!(
+            resolve_api_key_in(&config, "anthropic", &env),
+            Some("env-key".to_string())
+        );
+    }
+
+    #[test]
+    fn config_key_used_when_env_missing_or_empty() {
+        let mut config = Config::default();
+        config.providers.insert(
+            "openai".to_string(),
+            ProviderConfig {
+                api_key: Some("file-key".to_string()),
+                base_url: None,
+            },
+        );
+        assert_eq!(
+            resolve_api_key_in(&config, "openai", &no_env),
+            Some("file-key".to_string())
+        );
+        let empty_env = |_: &str| Some(String::new());
+        assert_eq!(
+            resolve_api_key_in(&config, "openai", &empty_env),
+            Some("file-key".to_string())
+        );
+    }
+
+    #[test]
+    fn missing_key_resolves_to_none() {
+        let mut config = Config::default();
+        config.providers.insert(
+            "gemini".to_string(),
+            ProviderConfig {
+                api_key: None,
+                base_url: None,
+            },
+        );
+        assert_eq!(resolve_api_key_in(&config, "gemini", &no_env), None);
+        assert_eq!(resolve_api_key_in(&config, "unknown", &no_env), None);
+    }
+
+    #[test]
+    fn env_var_names_are_provider_based() {
+        assert_eq!(env_var_for_provider("anthropic"), "ANTHROPIC_API_KEY");
+        assert_eq!(env_var_for_provider("openai"), "OPENAI_API_KEY");
+        assert_eq!(env_var_for_provider("gemini"), "GEMINI_API_KEY");
+        assert_eq!(env_var_for_provider("openrouter"), "OPENROUTER_API_KEY");
+        assert_eq!(env_var_for_provider("azure-openai"), "AZURE_OPENAI_API_KEY");
+    }
+}
