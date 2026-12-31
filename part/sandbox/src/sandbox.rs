@@ -150,6 +150,13 @@ impl Sandbox {
     }
 
     pub fn resolve_with_default(&self, tool: &str, args: &Value, fallback: Permission) -> Decision {
+        if tool == "shell" {
+            if let Some(command) = args.get("command").and_then(Value::as_str) {
+                if forbidden_shell_reason(command).is_some() {
+                    return Decision::Deny;
+                }
+            }
+        }
         let candidates = argument_candidates(tool, args, &self.workspace_root);
         let best = self.best_matching_rule(tool, &candidates);
         if let Some(rule) = &best {
@@ -370,6 +377,34 @@ fn canonicalize_best(path: &Path) -> PathBuf {
         current = parent;
     }
     path.to_path_buf()
+}
+
+fn forbidden_shell_reason(command: &str) -> Option<String> {
+    const BLOCKED: [&str; 10] = [
+        "kill",
+        "pkill",
+        "killall",
+        "shutdown",
+        "reboot",
+        "halt",
+        "poweroff",
+        "mkfs",
+        "dd",
+        "init",
+    ];
+    for token in command.split(|character: char| {
+        character.is_whitespace()
+            || matches!(
+                character,
+                ';' | '|' | '&' | '(' | ')' | '$' | '`' | '"' | '\'' | '<' | '>' | '=' | '\n'
+            )
+    }) {
+        let program = token.rsplit('/').next().unwrap_or(token);
+        if BLOCKED.contains(&program) {
+            return Some(program.to_string());
+        }
+    }
+    None
 }
 
 fn pattern_matches(pattern: &str, candidates: &[String]) -> bool {
@@ -690,6 +725,42 @@ mod tests {
         assert_eq!(
             sandbox.resolve("shell", &json!({"command": "ls"})),
             Decision::Ask
+        );
+    }
+
+    #[test]
+    fn blocks_dangerous_shell_commands_even_when_allowed() {
+        let mut config = Config::default();
+        config.tools.default = Permission::Allow;
+        let dir = TempDir::new("dangerous-shell");
+        let sandbox = Sandbox::from_config(&config, &dir.path);
+        assert_eq!(
+            sandbox.resolve("shell", &json!({"command": "kill -9 $PPID"})),
+            Decision::Deny
+        );
+        assert_eq!(
+            sandbox.resolve("shell", &json!({"command": "echo ok; pkill -f tipple"})),
+            Decision::Deny
+        );
+        assert_eq!(
+            sandbox.resolve("shell", &json!({"command": "sudo reboot"})),
+            Decision::Deny
+        );
+        assert_eq!(
+            sandbox.resolve("shell", &json!({"command": "bash -c 'kill -9 $PPID'"})),
+            Decision::Deny
+        );
+        assert_eq!(
+            sandbox.resolve("shell", &json!({"command": "/bin/kill -9 1"})),
+            Decision::Deny
+        );
+        assert_eq!(
+            sandbox.resolve("shell", &json!({"command": "git status"})),
+            Decision::Allow
+        );
+        assert_eq!(
+            sandbox.resolve("shell", &json!({"command": "echo hello"})),
+            Decision::Allow
         );
     }
 
