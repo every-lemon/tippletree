@@ -170,6 +170,14 @@ pub struct UpdateArgs {
     pub check_only: bool,
 }
 
+#[derive(Args, Debug)]
+pub struct UsageArgs {
+    #[arg(long, default_value_t = 7, help = "Days to include in the daily breakdown")]
+    pub days: u64,
+    #[arg(long, help = "Emit usage totals as JSON")]
+    pub json: bool,
+}
+
 #[derive(Subcommand, Debug)]
 pub enum Command {
     #[command(about = "Run a prompt in one shot")]
@@ -180,6 +188,8 @@ pub enum Command {
     Auth(AuthArgs),
     #[command(about = "List, search, export, import, or prune saved sessions")]
     Sessions(SessionsArgs),
+    #[command(about = "Show usage totals by day, model, and provider")]
+    Usage(UsageArgs),
     #[command(about = "Check for and apply updates")]
     Update(UpdateArgs),
     #[command(about = "Print the resolved config path and defaults")]
@@ -884,6 +894,70 @@ fn skills_command(args: SkillsArgs) -> Output {
     }
 }
 
+fn usage_totals_json(totals: &tipple_tui::usage::UsageTotalsView) -> serde_json::Value {
+    serde_json::json!({
+        "cost_usd": totals.cost_micros as f64 / 1_000_000.0,
+        "input_tokens": totals.input_tokens,
+        "output_tokens": totals.output_tokens,
+        "requests": totals.requests,
+    })
+}
+
+pub fn usage_json_value(view: &tipple_tui::usage::UsageView, days: u64) -> serde_json::Value {
+    let by_model: serde_json::Map<String, serde_json::Value> = view
+        .by_model
+        .iter()
+        .map(|(name, totals)| (name.clone(), usage_totals_json(totals)))
+        .collect();
+    let by_provider: serde_json::Map<String, serde_json::Value> = view
+        .by_provider
+        .iter()
+        .map(|(name, totals)| (name.clone(), usage_totals_json(totals)))
+        .collect();
+    let last_days: Vec<serde_json::Value> = view
+        .last_days
+        .iter()
+        .map(|day| {
+            serde_json::json!({
+                "day": day.day,
+                "cost_usd": day.totals.cost_micros as f64 / 1_000_000.0,
+                "input_tokens": day.totals.input_tokens,
+                "output_tokens": day.totals.output_tokens,
+                "requests": day.totals.requests,
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "days": days,
+        "total": usage_totals_json(&view.total),
+        "today": usage_totals_json(&view.today),
+        "last_days": last_days,
+        "by_model": by_model,
+        "by_provider": by_provider,
+    })
+}
+
+pub fn format_usage_report(view: &tipple_tui::usage::UsageView, days: usize) -> String {
+    tipple_tui::usage::summary_lines(view, days, 12).join("\n")
+}
+
+pub fn format_usage_json(view: &tipple_tui::usage::UsageView, days: u64) -> String {
+    serde_json::to_string_pretty(&usage_json_value(view, days)).unwrap_or_default()
+}
+
+fn usage_command(args: UsageArgs) -> Output {
+    let days = args.days.max(1) as usize;
+    let view = match tipple_tui::usage::load_default(days) {
+        Ok(view) => view,
+        Err(err) => return Output::error(format!("tipple: usage: {err}")),
+    };
+    if args.json {
+        Output::ok(format_usage_json(&view, args.days.max(1)))
+    } else {
+        Output::ok(format_usage_report(&view, days))
+    }
+}
+
 fn config_command() -> Output {
     let paths = tipple_config::paths();
     let exists = paths.config_file.is_file();
@@ -916,6 +990,7 @@ pub fn execute(cli: Cli) -> Output {
             Some(AuthAction::Set { provider, key }) => auth_set_command(&provider, key),
         },
         Some(Command::Sessions(args)) => sessions_command(args),
+        Some(Command::Usage(args)) => usage_command(args),
         Some(Command::Hooks(args)) => match args.action {
             None | Some(HooksAction::List) => hooks_command(),
         },
@@ -1523,4 +1598,70 @@ mod tests {
         assert!(text.contains("render cache is warm"));
         assert!(format_session_search(&[]).contains("no matching sessions"));
     }
+    #[test]
+    fn usage_args_parse_days_and_json_flag() {
+        let parsed = Cli::try_parse_from(["tipple", "usage", "--days", "3", "--json"]).expect("usage");
+        match parsed.command {
+            Some(Command::Usage(args)) => {
+                assert_eq!(args.days, 3);
+                assert!(args.json);
+            }
+            _ => panic!("expected usage args"),
+        }
+        let defaults = Cli::try_parse_from(["tipple", "usage"]).expect("usage default");
+        match defaults.command {
+            Some(Command::Usage(args)) => {
+                assert_eq!(args.days, 7);
+                assert!(!args.json);
+            }
+            _ => panic!("expected usage args"),
+        }
+    }
+
+    #[test]
+    fn usage_report_and_json_cover_totals_groups_and_days() {
+        use tipple_tui::usage::{UsageDayView, UsageTotalsView, UsageView};
+        let totals = UsageTotalsView {
+            cost_micros: 1_250_000,
+            input_tokens: 100,
+            output_tokens: 50,
+            requests: 3,
+        };
+        let view = UsageView {
+            total: totals.clone(),
+            today: UsageTotalsView {
+                cost_micros: 1_000_000,
+                input_tokens: 80,
+                output_tokens: 40,
+                requests: 2,
+            },
+            last_days: vec![UsageDayView {
+                day: "2027-01-01".to_string(),
+                totals: UsageTotalsView {
+                    cost_micros: 1_000_000,
+                    input_tokens: 80,
+                    output_tokens: 40,
+                    requests: 2,
+                },
+            }],
+            by_model: vec![("demo-model".to_string(), totals.clone())],
+            by_provider: vec![("demo".to_string(), totals)],
+        };
+        let report = format_usage_report(&view, 7);
+        assert!(report.contains("Usage (last 7 days)"));
+        assert!(report.contains("Today"));
+        assert!(report.contains("2027-01-01"));
+        assert!(report.contains("demo-model"));
+        assert!(report.contains("$1.2500"));
+        let json: serde_json::Value =
+            serde_json::from_str(&format_usage_json(&view, 7)).expect("usage json");
+        assert_eq!(json["days"], 7);
+        assert_eq!(json["total"]["requests"], 3);
+        assert_eq!(json["total"]["cost_usd"], 1.25);
+        assert_eq!(json["today"]["requests"], 2);
+        assert_eq!(json["last_days"][0]["day"], "2027-01-01");
+        assert_eq!(json["by_model"]["demo-model"]["input_tokens"], 100);
+        assert_eq!(json["by_provider"]["demo"]["requests"], 3);
+    }
+
 }

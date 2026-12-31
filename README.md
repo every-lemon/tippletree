@@ -43,6 +43,7 @@ writes `config.toml` for you.
 | `tipple auth status` | Show which providers resolve from config, env, or not at all |
 | `tipple sessions [--search <q>]` | List saved sessions, or search them with `--cwd`, `--model`, `--since <days>` filters |
 | `tipple sessions export\|import\|prune` | Export a session (`--format json\|md`, `-o file`), import a JSON export, or prune sessions older than `--older-than <days>` |
+| `tipple usage [--days N] [--json]` | Show spend totals by day, model, and provider from the usage ledger |
 | `tipple config` | Print the resolved config path and effective defaults |
 | `tipple doctor` | Diagnose config, providers, state dir, sandbox, update reachability, terminal |
 | `tipple hooks list` | Show configured lifecycle hooks (event, matcher, timeout, command) |
@@ -70,6 +71,11 @@ writes `config.toml` for you.
 - Update notice: the TUI checks GitHub releases at most once a day (cached
   in the state dir, never blocking startup) and shows an `update available`
   hint in the status bar; turn it off with `[general] check_for_updates = false`.
+- Usage and budgets: `/usage` opens the Usage side panel (today, last seven
+  days, by model, by provider, with bar charts) from the real usage ledger;
+  `[budget] session_usd` / `daily_usd` caps show a warning notice at 80% and
+  stop the turn at the cap. `tipple usage` prints the same breakdown and
+  `tipple doctor` lists configured caps.
 - `/undo` reverts the latest file checkpoint; `/checkpoints` lists them
   (time, tool, path) and lets you pick one to revert to.
 - Skills: `/skill <name>` runs a loaded skill (fuzzy picker when the name is

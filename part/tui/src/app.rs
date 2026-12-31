@@ -11,7 +11,7 @@ use ratatui::Terminal;
 use crate::core::{CoreCommand, CoreRuntime};
 use crate::mock::MockFeed;
 use crate::prefs::{load_prefs, save_prefs, TuiPrefs};
-use crate::state::{AppEvent, Effect, Event, TuiState};
+use crate::state::{AppEvent, Effect, Event, SideTab, TuiState};
 use crate::terminal::TerminalGuard;
 use crate::ui;
 
@@ -82,6 +82,7 @@ impl Backend {
                             model,
                         },
                         Effect::SaveTheme { theme } => CoreCommand::SaveTheme { theme },
+                        Effect::RefreshUsage => continue,
                     };
                     runtime.send(command);
                 }
@@ -89,15 +90,15 @@ impl Backend {
         }
     }
 
-    pub fn drain(&mut self, state: &mut TuiState) {
-        match self {
-            Backend::Mock(_) => {}
-            Backend::Core(runtime) => {
-                while let Some(event) = runtime.try_recv() {
-                    state.apply(Event::App(event));
-                }
+    pub fn drain(&mut self, state: &mut TuiState) -> bool {
+        let mut drained = false;
+        if let Backend::Core(runtime) = self {
+            while let Some(event) = runtime.try_recv() {
+                state.apply(Event::App(event));
+                drained = true;
             }
         }
+        drained
     }
 
     pub fn tick(&mut self, state: &mut TuiState, dt: u64) {
@@ -155,10 +156,23 @@ impl Session {
     }
 }
 
+pub fn refresh_usage(state: &mut TuiState) {
+    if let Ok(view) = crate::usage::load_default(crate::usage::DEFAULT_DAYS) {
+        state.apply(Event::App(AppEvent::UsageLedger(view)));
+    }
+}
+
 pub fn drive(state: &mut TuiState, backend: &mut Backend, event: Event) {
-    let effects = state.apply(event);
+    let mut effects = state.apply(event);
+    let refresh = effects.iter().any(|effect| *effect == Effect::RefreshUsage);
+    effects.retain(|effect| *effect != Effect::RefreshUsage);
     backend.dispatch(effects);
-    backend.drain(state);
+    let drained = backend.drain(state);
+    if refresh
+        || (drained && state.tab == SideTab::Usage && state.sidebar_open)
+    {
+        refresh_usage(state);
+    }
 }
 
 pub fn osc_title_sequence(title: &str) -> String {
@@ -283,7 +297,7 @@ fn event_loop(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> io::Resu
     }
     let mut mouse_captured = true;
     let mut backend = Backend::launch();
-    backend.drain(&mut state);
+    let _ = backend.drain(&mut state);
     if let Ok(cwd) = std::env::current_dir() {
         let (files, diff) = crate::workspace::scan(&cwd);
         state.apply(Event::App(AppEvent::FilesUpdated(files)));
@@ -333,7 +347,10 @@ fn event_loop(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> io::Resu
                 _ => {}
             }
         }
-        backend.drain(&mut state);
+        let drained = backend.drain(&mut state);
+        if drained && state.tab == SideTab::Usage && state.sidebar_open {
+            refresh_usage(&mut state);
+        }
         if let Some(rx) = &update_rx {
             while let Ok(event) = rx.try_recv() {
                 state.apply(Event::App(event));

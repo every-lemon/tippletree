@@ -47,6 +47,10 @@ First release of TippleTree, a terminal coding agent.
 - Update notice: a daily GitHub release check cached in the state dir and
   a status bar hint when a newer version is available (disable with
   `[general] check_for_updates = false`).
+- Budget notices: an 80% warning notice with a tinted status-bar cost, and
+  a stop notice naming the cap and how to raise it when a budget is hit.
+- `/usage` command and Usage side-panel tab wired to the usage ledger, with
+  today, last seven days, by-model, and by-provider totals and bar charts.
 - pty-driven TUI tests covering the demo flow, the help overlay, and
   terminal restore.
 - Status bar with provider/model, agent and permission chips, session
