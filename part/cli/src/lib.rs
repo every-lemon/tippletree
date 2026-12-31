@@ -1,3 +1,4 @@
+use std::io::IsTerminal;
 use std::path::PathBuf;
 
 use clap::{CommandFactory, Parser, Subcommand};
@@ -119,13 +120,38 @@ pub fn execute(cli: Cli) -> Output {
     }
 }
 
+pub fn launch_tui() -> Output {
+    match tipple_tui::run() {
+        Ok(()) => Output {
+            stdout: String::new(),
+            stderr: String::new(),
+            code: 0,
+        },
+        Err(err) => Output {
+            stdout: String::new(),
+            stderr: format!("tipple: failed to start TUI: {err}\n"),
+            code: 1,
+        },
+    }
+}
+
 pub fn run<I, T>(args: I) -> Output
 where
     I: IntoIterator<Item = T>,
     T: Into<std::ffi::OsString> + Clone,
 {
     match Cli::try_parse_from(args) {
-        Ok(cli) => execute(cli),
+        Ok(cli) => {
+            if !cli.version
+                && cli.command.is_none()
+                && std::io::stdout().is_terminal()
+                && std::io::stdin().is_terminal()
+            {
+                launch_tui()
+            } else {
+                execute(cli)
+            }
+        }
         Err(err) => {
             let code = err.exit_code();
             let rendered = err.render().to_string();
