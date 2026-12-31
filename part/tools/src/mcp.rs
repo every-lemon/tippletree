@@ -425,6 +425,7 @@ impl Tool for McpTool {
                     content: result.content,
                     is_error: result.is_error,
                     display,
+                    images: Vec::new(),
                 })
             }
             Err(err) => Ok(ToolOutput::error(

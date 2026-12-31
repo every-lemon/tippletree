@@ -3,6 +3,7 @@ pub mod edit;
 pub mod glob;
 pub mod grep;
 pub mod read;
+pub mod read_image;
 pub mod shell;
 pub mod todo;
 pub mod web_fetch;
@@ -22,6 +23,7 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
     vec![
         Arc::new(shell::ShellTool),
         Arc::new(read::ReadTool),
+        Arc::new(read_image::ReadImageTool),
         Arc::new(write::WriteTool),
         Arc::new(edit::EditTool),
         Arc::new(glob::GlobTool),

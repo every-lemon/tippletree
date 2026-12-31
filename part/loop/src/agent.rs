@@ -814,14 +814,15 @@ impl AgentLoop {
                             id: call.id.clone(),
                             name: call.name.clone(),
                         });
-                        let tool_message = Message::new(
-                            Role::Tool,
-                            vec![Content::tool_result(
-                                call.id,
-                                output.content,
-                                output.is_error,
-                            )],
-                        );
+                        let mut blocks = vec![Content::tool_result(
+                            call.id,
+                            output.content,
+                            output.is_error,
+                        )];
+                        for image in &output.images {
+                            blocks.push(Content::Image(image.sanitize_for_session()));
+                        }
+                        let tool_message = Message::new(Role::Tool, blocks);
                         messages.push(tool_message.clone());
                         self.persist_message(sink, &tool_message);
                     }
@@ -1784,6 +1785,62 @@ mod tests {
             event,
             AgentEvent::ModelFallback { .. }
         )));
+    }
+
+    #[tokio::test]
+    async fn read_image_tool_attaches_image_block_and_session_keeps_reference() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-loop-image-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let png: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
+        std::fs::write(dir.join("pixel.png"), png).unwrap();
+        let config = tipple_config::Config::default();
+        let mut config = config;
+        config.tools.default = Permission::Allow;
+        let registry = Arc::new(ToolRegistry::from_config_in(&config, &dir));
+        let store = tipple_session::SessionStore::new(dir.join("sessions"));
+        let session = Arc::new(store.create(".", "model").unwrap());
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![
+                tool_events("call_1", "read_image", json!({"path": "pixel.png"})),
+                text_events("I see it"),
+            ],
+        ));
+        let agent = AgentLoop::new(provider.clone(), registry, LoopConfig::new("model"), dir.clone())
+            .with_session(session.clone());
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("what is this?")], cancel);
+        let outcome = handle.await.unwrap();
+        let _ = drain(&mut rx);
+        assert_eq!(outcome.stop_reason, StopReason::EndTurn);
+        let requests = provider.requests();
+        let tool_message = requests[1]
+            .messages
+            .iter()
+            .find(|message| message.role == Role::Tool)
+            .unwrap();
+        let image = tool_message
+            .content
+            .iter()
+            .find_map(|block| match block {
+                Content::Image(image) => Some(image),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(image.media_type, "image/png");
+        assert!(matches!(
+            image.source,
+            tipple_provider::ImageSource::Path { ref path } if path == "pixel.png"
+        ));
+        let stored = std::fs::read_to_string(session.path()).unwrap();
+        assert!(stored.contains("\"hash\""));
+        assert!(stored.contains("\"type\":\"path\""));
+        assert!(!stored.contains("\"base64\""));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

@@ -19,6 +19,7 @@ fn content_tokens(content: &Content) -> u32 {
             estimate_text_tokens(name) + estimate_text_tokens(&input.to_string())
         }
         Content::ToolResult { content, .. } => estimate_text_tokens(content),
+        Content::Image(_) => 512,
     }
 }
 
@@ -110,6 +111,9 @@ pub fn transcript(messages: &[Message], max_chars: usize) -> String {
                 } => {
                     let marker = if *is_error { "error" } else { "result" };
                     text.push_str(&format!("[tool {marker} {tool_use_id}] {content}\n"));
+                }
+                Content::Image(image) => {
+                    text.push_str(&format!("[image {}]\n", image.media_type));
                 }
             }
         }

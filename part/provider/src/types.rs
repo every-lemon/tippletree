@@ -31,6 +31,7 @@ pub enum Content {
         content: String,
         is_error: bool,
     },
+    Image(crate::image::ImageContent),
 }
 
 impl Content {
@@ -67,6 +68,10 @@ impl Content {
             content: content.into(),
             is_error,
         }
+    }
+
+    pub fn image(image: crate::image::ImageContent) -> Self {
+        Self::Image(image)
     }
 }
 

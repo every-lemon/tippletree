@@ -78,6 +78,14 @@ fn convert_content(block: &Content) -> Value {
             "content": content,
             "is_error": is_error,
         }),
+        Content::Image(image) => json!({
+            "type": "image",
+            "source": {
+                "type": "base64",
+                "media_type": image.media_type,
+                "data": image.base64().unwrap_or_default(),
+            }
+        }),
     }
 }
 

@@ -1640,6 +1640,7 @@ name = "tipple-provider"
 version = "0.0.1"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
  "bytes",
  "crc32fast",
  "futures-util",
@@ -1688,6 +1689,7 @@ dependencies = [
  "serde_json",
  "tipple-config",
  "tipple-core",
+ "tipple-provider",
  "tipple-sandbox",
  "tokio",
 ]

@@ -105,6 +105,7 @@ impl Tool for ShellTool {
                     is_error: true,
                     display: ToolDisplay::new(ToolKind::Shell, command.to_string())
                         .with_preview(message),
+                    images: Vec::new(),
                 });
             }
         };
@@ -128,6 +129,7 @@ impl Tool for ShellTool {
             content,
             is_error,
             display: ToolDisplay::new(ToolKind::Shell, command.to_string()).with_preview(preview),
+            images: Vec::new(),
         })
     }
 }

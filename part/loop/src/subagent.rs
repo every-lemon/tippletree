@@ -340,6 +340,7 @@ impl Tool for SubagentTool {
             content,
             is_error,
             display,
+            images: Vec::new(),
         })
     }
 }
