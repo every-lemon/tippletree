@@ -28,7 +28,7 @@ tipple --demo
 
 The TUI has a `/` palette (`/agent`, `/skill`, `/compact`, `/undo`,
 `/checkpoints`, `/diff`, `/copy`, `/tool`, `/export`, `/usage`, `/cwd`, `/memory`, `/permissions`, `/model`, `/sessions`,
-`/new`, `/settings`, `/theme [name]`, `/edit`, `/rewind [n]`, `/open <path>[:line]`, `/find`, `/mouse`, `/animations`, `/clear`,
+`/new`, `/settings`, `/theme [name]`, `/edit`, `/rewind [n]`, `/open <path>[:line]`, `/search <query>`, `/find`, `/mouse`, `/animations`, `/clear`,
 `/help`, `/quit`), `@` file mentions, command templates, and an `@`-mention
 context injector. `/cwd [path]` switches the workspace (starting a new session
 rooted there); with no path it opens a workspace picker that browses from the
@@ -61,6 +61,14 @@ are selectable: `[`/`]` cycle references and `Enter` or `o` opens the chosen
 one in `[general] editor` / `$EDITOR` / `nvim`/`vim`/`nano`, suspending the
 TUI and redrawing on exit; `/open <path>[:line]` opens a path directly and the
 Files panel shows files touched this session for the same action.
+
+`Ctrl+Shift+F` or `/search <query>` opens the workspace search overlay: it
+runs a background content search (built-in ripgrep-style walk, no external
+`rg` required) with a short debounce after typing, shows matches grouped by
+file with line numbers and snippets, and caps results with a `… more matches`
+indicator. `Tab` moves between the query, include-glob filter, and case
+sensitive toggle (`Space`/`Enter` switches it); `↑↓` selects a match and
+`Enter` opens it at the line in your editor.
 
 Press `Ctrl+P` (or the leader chord `Ctrl+X` then `p`) to
 open the command palette: a fuzzy, recently-used-first list of app actions

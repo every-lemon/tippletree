@@ -18,6 +18,9 @@ First release of TippleTree, a terminal coding agent.
 - `tipple skills [show <name>]` and `tipple hooks list`.
 - File checkpoints: `tipple undo [--list|--all] [--session <id>]`.
 - Global `--agent`, `--demo`, and `--theme` flags.
+- Workspace search overlay (`Ctrl+Shift+F`, `/search <query>`) with
+  background search, glob/case filters, grouped capped results, and open at
+  line.
 - Open transcript file references (`Enter`/`o`) and `/open <path>[:line]` in
   the configured editor, plus a files-touched list in the Files panel.
 - Edit and resend the last user message (`Up` on empty composer, `/edit`),
