@@ -354,6 +354,18 @@ built-ins in the `/theme` picker (command palette and `/theme <name>`), the
 settings overlay cycle, `--theme <name>`, and `[general] theme`; selecting a
 theme persists the name in `[general] theme`.
 
+### Theme editor
+
+`/theme editor` (or the "Edit theme" command-palette entry) opens an
+interactive overlay over the 16 colour tokens with live preview. `↑`/`↓`
+select a token, `←`/`→` darken or lighten it, `Enter` applies an exact
+`#rrggbb` hex colour, `n` renames the theme, `r` resets the draft, and `s`
+saves `<name>.toml` into `$XDG_CONFIG_HOME/tippletree/themes/`, reloads the
+catalog, and switches to the new theme. `Esc` cancels and restores the
+previous theme. The saved file is a plain token table, so it can be shared by
+copying it into another machine's user themes folder or into
+`.tippletree/themes/` for a project.
+
 ### `[providers.<name>]`
 
 One table per provider. Known providers: `anthropic`, `openai`,

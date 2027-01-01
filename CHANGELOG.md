@@ -142,6 +142,10 @@ First release of TippleTree, a terminal coding agent.
   tabs, refreshed after workspace mutations, plus a background-jobs status chip.
 - Settings overlay (`Ctrl+,`): theme, mouse capture, reduced motion,
   word wrap, notifications, permission mode legend, hooks and skills counts.
+- Theme editor overlay (`/theme editor` or the palette's "Edit theme"): live
+  preview over the 16 colour tokens, arrow-key lighten/darken, exact `#rrggbb`
+  entry, rename, reset, and save to `themes/<name>.toml` with catalog reload
+  and persistence.
 - Transcript find (`Ctrl+F`), visual copy mode (`y` via OSC 52), copy last
   reply (`Ctrl+Shift+Y`), and markdown export.
 - Terminal integration: window title follows the session, and a long turn

@@ -43,7 +43,7 @@ tipple --demo
 
 The TUI has a `/` palette (`/agent`, `/skill`, `/compact`, `/undo`,
 `/checkpoints`, `/diff`, `/copy`, `/tool`, `/export`, `/usage`, `/cwd`, `/memory`, `/permissions`, `/model`, `/sessions`,
-`/new`, `/settings`, `/theme [name]`, `/edit`, `/rewind [n]`, `/open <path>[:line]`, `/search <query>`, `/find`, `/mouse`, `/animations`, `/clear`,
+`/new`, `/settings`, `/theme [name|editor]`, `/edit`, `/rewind [n]`, `/open <path>[:line]`, `/search <query>`, `/find`, `/mouse`, `/animations`, `/clear`,
 `/help`, `/quit`), `@` file mentions (including image attachments such as
 `@shot.png`), `Ctrl+V` clipboard image attachments (Linux `wl-paste`/`xclip`), command
 templates, and an `@`-mention context injector. Image chips show filename,
@@ -269,7 +269,9 @@ The first run writes a starter template to
 `$XDG_CONFIG_HOME/tippletree/themes/template.toml.example` so the full token
 list is discoverable. Copy it to `<name>.toml`, edit the hex colours, and pick
 the new theme with `/theme <name>`, the command palette, the settings overlay,
-`--theme <name>`, or `[general] theme`.
+`--theme <name>`, or `[general] theme`. In the TUI, `/theme editor` opens an
+overlay that edits the same tokens with live preview and saves the file for
+you.
 
 ## `tipple run --long`
 

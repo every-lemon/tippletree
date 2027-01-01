@@ -214,8 +214,10 @@ writes `config.toml` for you.
 - Five built-in themes plus custom TOML themes loaded from
   `~/.config/tippletree/themes/` and `.tippletree/themes/` (project overrides
   user; a starter template is written on first use; `tipple themes list` shows
-  what is available), and a settings overlay (`Ctrl+,`) with live theme
-  preview, mouse capture, and reduced-motion toggles.
+  what is available), a `/theme editor` overlay that tunes the 16 colour
+  tokens with live preview and saves a shareable `<name>.toml`, and a settings
+  overlay (`Ctrl+,`) with live theme preview, mouse capture, and
+  reduced-motion toggles.
 - Session picker (`/sessions`): resume, create, rename, delete, search (ranked
   results show the matching turn and jump straight to it)
   (type to filter through the core search with matching snippets), export
