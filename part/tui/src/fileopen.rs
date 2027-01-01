@@ -155,7 +155,7 @@ pub fn detect_in_tool(name: &str, summary: &str, output: &str, cwd: &Path) -> Ve
     let mut refs = Vec::new();
     if !matches!(
         name,
-        "read" | "write" | "edit" | "apply_patch" | "multi_edit" | "notebook_edit"
+        "read" | "write" | "edit" | "apply_patch" | "patch" | "multi_edit" | "notebook_edit"
     ) {
         return refs;
     }

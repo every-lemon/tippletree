@@ -107,7 +107,9 @@ image blocks.
 
 Built-in tools registered in `ToolRegistry`:
 
-- Files: `read`, `read_image`, `write`, `edit`, `apply_patch`
+- Files: `read`, `read_image`, `write`, `edit`, `apply_patch`, and `patch`
+  (review-first, conflict-checked, atomic multi-file unified diffs; see
+  [patch.md](patch.md))
 - Search: `glob`, `grep`
 - Execution: `shell`, `kernel` (long-lived python/node/ruby sessions with persistent state, timeouts, restart, and close)
 - Data: `sql` (SQLite via python3, PostgreSQL via `psql`, MySQL via `mysql`) and `csv` (summaries, previews, filters, sorting)

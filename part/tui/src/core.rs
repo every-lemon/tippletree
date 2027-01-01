@@ -1328,7 +1328,7 @@ impl Worker {
                 name,
                 is_error: false,
                 ..
-            } if matches!(name.as_str(), "write" | "edit" | "apply_patch")
+            } if matches!(name.as_str(), "write" | "edit" | "apply_patch" | "patch")
         );
         for app_event in agent_event_to_app_events(event) {
             self.emit(app_event);

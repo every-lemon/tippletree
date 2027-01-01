@@ -584,6 +584,14 @@ First release of TippleTree, a terminal coding agent.
   turn (new `CheckpointStore::revert_after`), and appending a `session_rewind`
   event; `--no-files` rewinds the conversation only and `--turn 0` rewinds
   before the first turn; documented in docs/commands.md.
+- Patch-based edit loop: new `patch` tool that previews a unified diff by
+  default (`apply` false returns per-file actions and the resulting diff),
+  detects conflicts up front (hunk context mismatch, missing or existing
+  targets, stale reads, sandbox escapes) and refuses the whole patch without
+  writing anything, then applies multi-file adds, updates, renames, and
+  deletes atomically with rollback of already-written files when a step
+  fails; the loop treats `patch` like `write`/`edit`/`apply_patch` for
+  checkpoints, diagnostics, and lint; documented in docs/patch.md.
 - Tool output compression: the agent loop saves any tool result over
   `[tools.tool_output] max_chars` (default 20,000) to the `tool-output` state
   directory and hands the model a head/tail summary with the omitted line and
