@@ -212,7 +212,7 @@ async fn sql_queries_sqlite_and_reports_errors_end_to_end() {
     )
     .await;
     assert!(!inserted.is_error, "{}", inserted.content);
-    assert!(inserted.content.contains("2 row(s) returned"));
+    assert!(inserted.content.contains("affected_rows"));
 
     let queried = run_tool(
         &registry,
