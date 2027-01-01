@@ -1731,6 +1731,7 @@ dependencies = [
  "tipple-tools",
  "tipple-updater",
  "tokio",
+ "toml",
 ]
 
 [[package]]
