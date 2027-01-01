@@ -1002,6 +1002,146 @@ mod tests {
         assert!(failure.is_empty(), "{failure}");
     }
 
+    fn route_request(method: &str, path: &str, token: Option<&str>) -> HubRequest {
+        let mut headers = BTreeMap::new();
+        if let Some(token) = token {
+            headers.insert("authorization".to_string(), format!("Bearer {token}"));
+        }
+        HubRequest {
+            method: method.to_string(),
+            path: path.to_string(),
+            query: BTreeMap::new(),
+            headers,
+            body: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn record_listing_route_returns_the_workspace_records() {
+        let store = HubStore::new(temp_root("route-records").join("hub"));
+        let mut put = route_request("PUT", "/v1/records", Some("right"));
+        put.body = br#"{"path":"settings/memory.md","content":"- a","updated_at":100}"#.to_vec();
+        let (status, body) = respond(&put, &store, "right");
+        assert_eq!(status, 200, "{body}");
+        assert!(body.contains("\"status\":\"stored\""), "{body}");
+
+        let mut list = route_request("GET", "/v1/records", Some("right"));
+        list.query
+            .insert("workspace".to_string(), "team".to_string());
+        let mut put_team = route_request("PUT", "/v1/records", Some("right"));
+        put_team
+            .query
+            .insert("workspace".to_string(), "team".to_string());
+        put_team.body =
+            br#"{"path":"settings/memory.md","content":"- team","updated_at":200}"#.to_vec();
+        assert_eq!(respond(&put_team, &store, "right").0, 200);
+
+        let (status, body) = respond(&list, &store, "right");
+        assert_eq!(status, 200, "{body}");
+        let payload: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(payload["workspace"], "team");
+        assert_eq!(payload["records"].as_array().unwrap().len(), 1);
+        assert_eq!(payload["records"][0]["path"], "settings/memory.md");
+        assert_eq!(payload["records"][0]["content"], "- team");
+        assert_eq!(payload["records"][0]["version"], 1);
+
+        let (status, body) = respond(
+            &route_request("GET", "/v1/records", Some("right")),
+            &store,
+            "right",
+        );
+        assert_eq!(status, 200, "{body}");
+        let payload: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(payload["workspace"], "default");
+        assert_eq!(payload["records"][0]["content"], "- a");
+    }
+
+    #[test]
+    fn conflict_listing_route_returns_the_lost_updates() {
+        let store = HubStore::new(temp_root("route-conflicts").join("hub"));
+        store
+            .put("default", "settings/memory.md", "- a", None, 100)
+            .unwrap();
+        store
+            .put("default", "settings/memory.md", "- b", Some(1), 200)
+            .unwrap();
+        let mut stale = route_request("PUT", "/v1/records", Some("right"));
+        stale.body =
+            br#"{"path":"settings/memory.md","content":"- c","base_version":1,"updated_at":300}"#
+                .to_vec();
+        let (status, body) = respond(&stale, &store, "right");
+        assert_eq!(status, 409, "{body}");
+        assert!(body.contains("\"status\":\"conflict\""), "{body}");
+
+        let (status, body) = respond(
+            &route_request("GET", "/v1/conflicts", Some("right")),
+            &store,
+            "right",
+        );
+        assert_eq!(status, 200, "{body}");
+        let payload: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(payload["workspace"], "default");
+        assert_eq!(payload["conflicts"][0]["path"], "settings/memory.md");
+        assert_eq!(payload["conflicts"][0]["base_version"], 1);
+        assert_eq!(payload["conflicts"][0]["hub_version"], 2);
+    }
+
+    #[test]
+    fn routes_reject_missing_and_wrong_tokens() {
+        let store = HubStore::new(temp_root("route-auth").join("hub"));
+        for (method, path) in [
+            ("GET", "/v1/health"),
+            ("GET", "/v1/records"),
+            ("GET", "/v1/conflicts"),
+            ("PUT", "/v1/records"),
+        ] {
+            let (status, body) = respond(&route_request(method, path, None), &store, "right");
+            assert_eq!(status, 401, "{method} {path}: {body}");
+            assert!(body.contains("unauthorized"), "{body}");
+            let (status, body) =
+                respond(&route_request(method, path, Some("wrong")), &store, "right");
+            assert_eq!(status, 401, "{method} {path}: {body}");
+            let (status, body) =
+                respond(&route_request(method, path, Some("righ")), &store, "right");
+            assert_eq!(status, 401, "{method} {path}: {body}");
+        }
+    }
+
+    #[test]
+    fn put_route_rejects_malformed_bodies() {
+        let store = HubStore::new(temp_root("route-body").join("hub"));
+        let mut broken = route_request("PUT", "/v1/records", Some("right"));
+        broken.body = b"{not json".to_vec();
+        let (status, body) = respond(&broken, &store, "right");
+        assert_eq!(status, 400, "{body}");
+        assert!(body.contains("\"error\""), "{body}");
+
+        let mut pathless = route_request("PUT", "/v1/records", Some("right"));
+        pathless.body = br#"{"content":"- a"}"#.to_vec();
+        let (status, body) = respond(&pathless, &store, "right");
+        assert_eq!(status, 400, "{body}");
+        assert!(body.contains("record path is empty"), "{body}");
+        assert!(store.records("default").unwrap().is_empty());
+    }
+
+    #[test]
+    fn routes_reject_bad_workspace_names_and_unknown_paths() {
+        let store = HubStore::new(temp_root("route-paths").join("hub"));
+        let mut escape = route_request("GET", "/v1/records", Some("right"));
+        escape
+            .query
+            .insert("workspace".to_string(), "../escape".to_string());
+        let (status, body) = respond(&escape, &store, "right");
+        assert_eq!(status, 400, "{body}");
+
+        let (status, body) = respond(
+            &route_request("GET", "/v1/unknown", Some("right")),
+            &store,
+            "right",
+        );
+        assert_eq!(status, 404, "{body}");
+    }
+
     #[test]
     fn token_matches_only_an_exact_bearer_header() {
         assert!(token_matches("Bearer right", "Bearer right"));
