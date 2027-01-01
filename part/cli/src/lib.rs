@@ -790,7 +790,11 @@ pub struct UndoArgs {
 
 #[derive(Args, Debug)]
 pub struct BisectArgs {
-    #[arg(long, value_name = "CMD", help = "Shell command that exits non-zero on the failing commit")]
+    #[arg(
+        long,
+        value_name = "CMD",
+        help = "Shell command that exits non-zero on the failing commit"
+    )]
     pub test: String,
     #[arg(long, help = "Known good revision (auto-searched when omitted)")]
     pub good: Option<String>,
@@ -798,7 +802,10 @@ pub struct BisectArgs {
     pub bad: Option<String>,
     #[arg(long, help = "Maximum commits tested (default 20)")]
     pub max_steps: Option<usize>,
-    #[arg(long, help = "Per-commit test timeout in milliseconds (default 120000)")]
+    #[arg(
+        long,
+        help = "Per-commit test timeout in milliseconds (default 120000)"
+    )]
     pub timeout_ms: Option<u64>,
     #[arg(long, help = "Print the bisect result as JSON")]
     pub json: bool,
@@ -3166,7 +3173,11 @@ async fn bisect_command(args: BisectArgs) -> Output {
                 out.push_str(&format!(
                     "  {} {} {}\n",
                     step["sha"].as_str().unwrap_or(""),
-                    if step["passed"].as_bool() == Some(true) { "pass" } else { "fail" },
+                    if step["passed"].as_bool() == Some(true) {
+                        "pass"
+                    } else {
+                        "fail"
+                    },
                     step["subject"].as_str().unwrap_or("")
                 ));
             }
@@ -3181,7 +3192,10 @@ async fn bisect_command(args: BisectArgs) -> Output {
                     result["culprit"]["author"].as_str().unwrap_or(""),
                     result["culprit"]["date"].as_str().unwrap_or("")
                 ));
-                out.push_str(&format!("revert: {}\n", result["revert_hint"].as_str().unwrap_or("")));
+                out.push_str(&format!(
+                    "revert: {}\n",
+                    result["revert_hint"].as_str().unwrap_or("")
+                ));
                 if let Some(diff) = result["diff"].as_str() {
                     if !diff.trim().is_empty() {
                         out.push_str("\n");

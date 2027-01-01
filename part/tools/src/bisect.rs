@@ -46,9 +46,12 @@ fn git(cwd: &Path, args: &[&str]) -> Result<String, String> {
 }
 
 fn resolve_commit(cwd: &Path, rev: &str) -> Result<String, String> {
-    Ok(git(cwd, &["rev-parse", "--verify", &format!("{rev}^{{commit}}")])?
-        .trim()
-        .to_string())
+    Ok(git(
+        cwd,
+        &["rev-parse", "--verify", &format!("{rev}^{{commit}}")],
+    )?
+    .trim()
+    .to_string())
 }
 
 fn commit_subject(cwd: &Path, sha: &str) -> String {
@@ -73,7 +76,12 @@ struct WorktreeGuard {
 impl Drop for WorktreeGuard {
     fn drop(&mut self) {
         let _ = Command::new("git")
-            .args(["worktree", "remove", "--force", &self.path.to_string_lossy()])
+            .args([
+                "worktree",
+                "remove",
+                "--force",
+                &self.path.to_string_lossy(),
+            ])
             .current_dir(&self.repo)
             .output();
         let _ = std::fs::remove_dir_all(&self.path);
@@ -121,7 +129,12 @@ async fn test_commit(
         .spawn()
         .map_err(|err| format!("test command failed to start: {err}"))?;
     let timeout = if timeout_ms == 0 { 120_000 } else { timeout_ms };
-    let passed = match tokio::time::timeout(Duration::from_millis(timeout), child.wait_with_output()).await {
+    let passed = match tokio::time::timeout(
+        Duration::from_millis(timeout),
+        child.wait_with_output(),
+    )
+    .await
+    {
         Ok(Ok(output)) => output.status.success(),
         Ok(Err(_)) => false,
         Err(_) => false,
@@ -129,10 +142,7 @@ async fn test_commit(
     Ok((passed, started.elapsed().as_millis()))
 }
 
-pub async fn run_bisect(
-    workspace: &Path,
-    options: &BisectOptions,
-) -> Result<Value, String> {
+pub async fn run_bisect(workspace: &Path, options: &BisectOptions) -> Result<Value, String> {
     if options.test.trim().is_empty() {
         return Err("bisect requires a test command".to_string());
     }
@@ -167,7 +177,11 @@ pub async fn run_bisect(
                 return Err("good and bad resolve to the same commit".to_string());
             }
             if !is_ancestor(workspace, &sha, &bad) {
-                return Err(format!("good commit {} is not an ancestor of bad {}", short(&sha), short(&bad)));
+                return Err(format!(
+                    "good commit {} is not an ancestor of bad {}",
+                    short(&sha),
+                    short(&bad)
+                ));
             }
             let (passed, duration) =
                 test_commit(workspace, &sha, &options.test, options.timeout_ms).await?;
@@ -192,7 +206,8 @@ pub async fn run_bisect(
             let mut cursor = bad.clone();
             let mut found = None;
             for _ in 0..max_steps.min(30) {
-                let parent = match git(workspace, &["rev-parse", "--verify", &format!("{cursor}^")]) {
+                let parent = match git(workspace, &["rev-parse", "--verify", &format!("{cursor}^")])
+                {
                     Ok(value) => value.trim().to_string(),
                     Err(_) => break,
                 };
@@ -230,7 +245,15 @@ pub async fn run_bisect(
         }
     };
 
-    let list_text = git(workspace, &["rev-list", "--first-parent", "--reverse", &format!("{good}..{bad}")])?;
+    let list_text = git(
+        workspace,
+        &[
+            "rev-list",
+            "--first-parent",
+            "--reverse",
+            &format!("{good}..{bad}"),
+        ],
+    )?;
     let commits: Vec<String> = list_text
         .lines()
         .map(|line| line.trim().to_string())
@@ -287,24 +310,32 @@ pub async fn run_bisect(
         converged = true;
     }
     let found = low > high || converged;
-    let detail = git(workspace, &["show", "-s", "--format=%H%x1f%an%x1f%ad%x1f%s", "--date=iso", &culprit])
-        .unwrap_or_default();
+    let detail = git(
+        workspace,
+        &[
+            "show",
+            "-s",
+            "--format=%H%x1f%an%x1f%ad%x1f%s",
+            "--date=iso",
+            &culprit,
+        ],
+    )
+    .unwrap_or_default();
     let mut fields = detail.trim().split('\x1f');
     let culprit_sha = fields.next().unwrap_or(&culprit).to_string();
     let culprit_author = fields.next().unwrap_or("").to_string();
     let culprit_date = fields.next().unwrap_or("").to_string();
     let culprit_subject = fields.next().unwrap_or("").to_string();
-    let patch = git(workspace, &["show", "--stat", "--patch", "--format=", &culprit])
-        .unwrap_or_default();
+    let patch = git(
+        workspace,
+        &["show", "--stat", "--patch", "--format=", &culprit],
+    )
+    .unwrap_or_default();
     let diff: String = patch.chars().take(4000).collect();
     let remaining: Vec<String> = if found {
         Vec::new()
     } else {
-        commits
-            .iter()
-            .skip(low)
-            .map(|sha| short(sha))
-            .collect()
+        commits.iter().skip(low).map(|sha| short(sha)).collect()
     };
     Ok(json!({
         "found": found,
@@ -331,7 +362,11 @@ mod tests {
     use super::*;
 
     fn run_git(dir: &Path, args: &[&str]) {
-        let output = Command::new("git").args(args).current_dir(dir).output().unwrap();
+        let output = Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
         assert!(
             output.status.success(),
             "git {:?} failed: {}",
@@ -380,7 +415,10 @@ mod tests {
         assert_eq!(result["culprit"]["sha"], commits[2]);
         assert_eq!(result["culprit"]["subject"], "introduce broken");
         assert!(result["diff"].as_str().unwrap().contains("broken"));
-        assert_eq!(result["revert_hint"], format!("git revert {}", &commits[2][..10]));
+        assert_eq!(
+            result["revert_hint"],
+            format!("git revert {}", &commits[2][..10])
+        );
         let branch_before = git(&dir, &["rev-parse", "HEAD"]).unwrap();
         assert_eq!(branch_before.trim(), commits[3]);
         let worktrees = git(&dir, &["worktree", "list"]).unwrap();

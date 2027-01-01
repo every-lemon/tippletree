@@ -15,7 +15,13 @@ fn workspace_root(ctx: &ToolContext) -> &Path {
 }
 
 fn preview_content(content: String) -> String {
-    content.lines().next().unwrap_or("").chars().take(120).collect()
+    content
+        .lines()
+        .next()
+        .unwrap_or("")
+        .chars()
+        .take(120)
+        .collect()
 }
 
 pub struct BisectTool;
@@ -55,7 +61,10 @@ impl Tool for BisectTool {
             .ok_or_else(|| ToolError::InvalidArgs("test is required".to_string()))?;
         let options = BisectOptions {
             test: test.to_string(),
-            good: input.get("good").and_then(Value::as_str).map(str::to_string),
+            good: input
+                .get("good")
+                .and_then(Value::as_str)
+                .map(str::to_string),
             bad: input.get("bad").and_then(Value::as_str).map(str::to_string),
             max_steps: input
                 .get("max_steps")
@@ -70,8 +79,8 @@ impl Tool for BisectTool {
         let root = workspace_root(ctx);
         match run_bisect(root, &options).await {
             Ok(result) => {
-                let content = serde_json::to_string_pretty(&result)
-                    .unwrap_or_else(|_| "{}".to_string());
+                let content =
+                    serde_json::to_string_pretty(&result).unwrap_or_else(|_| "{}".to_string());
                 let preview = if result.get("found").and_then(Value::as_bool) == Some(true) {
                     format!(
                         "culprit {} {}",
