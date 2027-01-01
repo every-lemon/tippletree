@@ -47,7 +47,7 @@ impl AstLanguage {
         }
     }
 
-    fn grammar(self, path: &Path) -> Language {
+    pub(crate) fn grammar(self, path: &Path) -> Language {
         match self {
             Self::Rust => tree_sitter_rust::LANGUAGE.into(),
             Self::TypeScript => {

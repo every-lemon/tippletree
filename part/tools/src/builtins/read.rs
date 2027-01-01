@@ -107,7 +107,7 @@ mod tests {
             .await
             .unwrap();
         assert!(!output.is_error);
-        assert!(output.content.contains("2\tone") == false);
+        assert!(!output.content.contains("2\tone"));
         assert!(output.content.contains("    2\ttwo"));
         assert!(output.content.contains("    3\tthree"));
         assert!(!output.content.contains("four"));

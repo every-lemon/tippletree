@@ -122,20 +122,12 @@ pub fn resolve_agent(
             name: agent.name.clone(),
             instructions,
             allowlist: agent.tools.clone(),
-            read_only: false,
+            read_only: agent.is_read_only(),
             model: agent.model.clone(),
             provider: agent.provider.clone(),
         });
     }
-    let mut available: Vec<String> = BUILTIN_AGENTS
-        .iter()
-        .map(|name| (*name).to_string())
-        .collect();
-    for name in report.names() {
-        if !available.contains(&name) {
-            available.push(name);
-        }
-    }
+    let available: Vec<String> = report.names();
     Err(format!(
         "unknown agent: {name} (available: {})",
         available.join(", ")
@@ -567,7 +559,7 @@ async fn stream_history_cancel(
                         let _ = writeln!(
                             err,
                             "safeguard {decision} ({rule}): {}",
-                            first_line(&message, 240)
+                            first_line(message, 240)
                         );
                     }
                 }

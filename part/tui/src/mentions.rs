@@ -78,11 +78,9 @@ pub fn active_mention_token(input: &str) -> Option<(usize, String)> {
         input.len()
     };
     let token = &input[token_start..end];
-    if let Some(rest) = token.strip_prefix('@') {
-        Some((token_start, rest.to_string()))
-    } else {
-        None
-    }
+    token
+        .strip_prefix('@')
+        .map(|rest| (token_start, rest.to_string()))
 }
 
 pub fn replace_mention_token(input: &str, token_start: usize, replacement: &str) -> String {
@@ -99,7 +97,7 @@ pub fn extract_mentions(text: &str) -> Vec<String> {
     for token in text.split_whitespace() {
         let candidate = token
             .trim_start_matches('@')
-            .trim_end_matches(|ch: char| matches!(ch, ',' | '.' | ';' | ':' | ')' | ']'));
+            .trim_end_matches([',', '.', ';', ':', ')', ']']);
         if token.starts_with('@')
             && !candidate.is_empty()
             && !found.contains(&candidate.to_string())
@@ -177,7 +175,7 @@ pub fn image_attachment_paths(text: &str, cwd: &Path) -> Vec<PathBuf> {
         let candidate = token
             .trim_start_matches('@')
             .trim_matches(['"', '\''])
-            .trim_end_matches(|ch: char| matches!(ch, ',' | '.' | ';' | ':' | ')' | ']'));
+            .trim_end_matches([',', '.', ';', ':', ')', ']']);
         if candidate.is_empty() || !is_image_path(candidate) {
             continue;
         }

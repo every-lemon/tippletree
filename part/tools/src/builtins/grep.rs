@@ -63,10 +63,7 @@ impl Tool for GrepTool {
         let mut files = if target.is_file() {
             vec![target.clone()]
         } else {
-            walk_files(&target)
-                .into_iter()
-                .map(|relative| relative)
-                .collect()
+            walk_files(&target).into_iter().collect()
         };
 
         let mut matches = Vec::new();

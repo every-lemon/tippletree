@@ -15,15 +15,11 @@ pub const DOC_TAG: &str = "doc";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[derive(Default)]
 pub enum KnowledgeScope {
     Global,
+    #[default]
     Project,
-}
-
-impl Default for KnowledgeScope {
-    fn default() -> Self {
-        Self::Project
-    }
 }
 
 impl KnowledgeScope {

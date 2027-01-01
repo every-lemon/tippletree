@@ -7,7 +7,7 @@ use std::thread::JoinHandle;
 use serde_json::{json, Value};
 use tipple_config::{
     AgentDefinition, AgentLoader, CommandLoader, CommandResolver, Config, HookEvent, Permission,
-    ProviderConfig, SkillResolver,
+    SkillResolver,
 };
 use tipple_loop::{AgentEvent, AgentLoop, Cancellation, LoopConfig, LoopOutcome, SubagentType};
 use tipple_provider::{Message, ProviderRegistry, Role as ProviderRole};
@@ -1089,7 +1089,7 @@ impl Worker {
             return AgentSpec {
                 instructions: Some(instructions),
                 allowlist: custom.tools.clone(),
-                read_only: false,
+                read_only: custom.is_read_only(),
                 provider: custom.provider.clone(),
                 model: custom.model.clone(),
             };
@@ -1271,6 +1271,7 @@ impl Worker {
                         id: item.id.clone(),
                         content: item.content.clone(),
                         status: item.status.as_str().to_string(),
+                        depends_on: item.depends_on.clone(),
                     })
                     .collect();
                 if let Err(err) = session.set_todos(&records) {
@@ -1683,7 +1684,7 @@ impl Worker {
         let tokens: Vec<&str> = raw.split_whitespace().collect();
         let timeout = self.config.tools.audit.timeout;
         let cwd = self.cwd.clone();
-        let fix = tokens.iter().any(|token| *token == "--fix");
+        let fix = tokens.contains(&"--fix");
         let command = if fix || tokens.is_empty() {
             if self.config.tools.audit.command.trim().is_empty() {
                 None
@@ -1900,11 +1901,7 @@ impl Worker {
                 }
             }
             Err(_) => {
-                let entry = self
-                    .config
-                    .providers
-                    .entry(provider.clone())
-                    .or_insert_with(ProviderConfig::default);
+                let entry = self.config.providers.entry(provider.clone()).or_default();
                 entry.api_key = Some(trimmed);
             }
         }

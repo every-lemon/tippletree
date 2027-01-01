@@ -808,8 +808,8 @@ impl ChatRuntime {
                         );
                         return true;
                     };
-                    let apply = tokens.iter().any(|value| *value == "--apply");
-                    let dry_run = tokens.iter().any(|value| *value == "--dry-run");
+                    let apply = tokens.contains(&"--apply");
+                    let dry_run = tokens.contains(&"--dry-run");
                     let max_comments = tokens
                         .windows(2)
                         .find(|pair| pair[0] == "--max-comments")
@@ -1103,7 +1103,7 @@ impl ChatRuntime {
                 let raw = raw.unwrap_or_default();
                 let tokens: Vec<&str> = raw.split_whitespace().collect();
                 let timeout = self.config.tools.audit.timeout;
-                if tokens.iter().any(|token| *token == "--fix") {
+                if tokens.contains(&"--fix") {
                     match tipple_tools::audit::run_audit_fix(&self.cwd, timeout).await {
                         Ok(value) => {
                             let text = tipple_tools::audit::format_audit_fix(&value);
