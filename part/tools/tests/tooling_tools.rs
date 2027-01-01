@@ -21,6 +21,17 @@ fn temp_dir(label: &str) -> PathBuf {
 fn registry_for(dir: &Path) -> ToolRegistry {
     let mut config = Config::default();
     config.tools.default = Permission::Allow;
+    for tool in [
+        "package_add",
+        "package_remove",
+        "fix_build",
+        "toolchain_bootstrap",
+    ] {
+        config
+            .tools
+            .permissions
+            .insert(tool.to_string(), Permission::Allow);
+    }
     ToolRegistry::from_config_in(&config, dir)
 }
 
