@@ -521,6 +521,13 @@ First release of TippleTree, a terminal coding agent.
 
 ### Core features
 
+- LSP client hardening and server map: `[[lsp.server]]` entries map file
+  extensions to language server commands, args, and env with a configurable
+  request timeout; the initialize handshake advertises references, rename, and
+  code-action capabilities; timed-out requests send `$/cancelRequest` while the
+  session stays usable; shutdown performs the `shutdown` request and `exit`
+  notification with a bounded wait before killing the process; files with no
+  configured or detected server get a message pointing at `[[lsp.server]]`.
 - Persistent interpreter kernels: the `kernel` tool keeps long-lived `python`,
   `node`, or `ruby` sessions so variables and imports persist across calls,
   with per-call timeouts that stop a stuck session, `restart`, `list`, and
