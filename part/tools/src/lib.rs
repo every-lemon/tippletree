@@ -33,6 +33,7 @@ pub mod mcp_registry;
 pub mod net;
 pub mod output;
 pub mod packages;
+pub mod perf;
 pub mod pr_narrative;
 pub mod pr_review;
 pub mod preview;
@@ -123,6 +124,12 @@ pub use mcp_registry::{
 };
 pub use net::{fetch_bytes, fetch_text};
 pub use output::{compress_output, CompressConfig, OutputStore, StoredOutput};
+pub use perf::{
+    build_run, compare_runs, format_comparison, format_hot_functions, format_hot_symbols,
+    format_run, list_baselines, load_baseline, parse_perf_report, percent_delta, rank_hot,
+    run_workloads, save_baseline, BenchSample, ComparisonRow, Delta, HotFunction, HotSymbol,
+    PerfComparison, PerfRun, DEFAULT_ITERATIONS, DEFAULT_THRESHOLD_PCT,
+};
 pub use pr_narrative::{
     build_narrative, format_narrative, issue_code_from_branch, ChangeGroup, ChangedFile,
     NarrativeOptions, PrNarrative,

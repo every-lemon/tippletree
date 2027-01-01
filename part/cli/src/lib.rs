@@ -27,6 +27,7 @@ pub mod marketplace_install;
 pub mod mcp_commands;
 pub mod multi_commands;
 pub mod notify;
+pub mod perf_commands;
 pub mod run;
 pub mod safeguard_commands;
 pub mod snippet_commands;
@@ -1039,6 +1040,62 @@ pub struct SkillsArgs {
 pub struct BenchArgs {
     #[command(subcommand)]
     pub action: Option<BenchAction>,
+}
+
+#[derive(Args, Debug)]
+pub struct PerfArgs {
+    #[command(subcommand)]
+    pub action: Option<PerfAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum PerfAction {
+    #[command(about = "Time hot-path workloads and compare against a stored baseline")]
+    Run {
+        #[arg(long, default_value_t = tipple_tools::DEFAULT_ITERATIONS, help = "Iterations per workload")]
+        iterations: u32,
+        #[arg(long, help = "Run only workloads whose name contains this text")]
+        filter: Option<String>,
+        #[arg(
+            long,
+            default_value = "main",
+            help = "Baseline label to compare against"
+        )]
+        baseline: String,
+        #[arg(
+            long,
+            value_name = "LABEL",
+            help = "Save this run as a baseline under this label"
+        )]
+        save_baseline: Option<String>,
+        #[arg(
+            long,
+            default_value_t = tipple_tools::DEFAULT_THRESHOLD_PCT,
+            help = "Fail when a workload regresses by more than this percent"
+        )]
+        threshold: f64,
+        #[arg(long, help = "Print the run and comparison as JSON")]
+        json: bool,
+    },
+    #[command(about = "Name the hottest functions of a run via perf or a timing wrapper")]
+    Sample {
+        #[arg(long, default_value_t = tipple_tools::DEFAULT_ITERATIONS, help = "Iterations per workload for the timing wrapper")]
+        iterations: u32,
+        #[arg(long, default_value_t = 8, help = "Maximum functions to report")]
+        top: usize,
+        #[arg(long, help = "Print the profile as JSON")]
+        json: bool,
+        #[arg(
+            last = true,
+            help = "Command to profile; omit for the built-in workloads"
+        )]
+        command: Vec<String>,
+    },
+    #[command(about = "List stored performance baselines")]
+    List {
+        #[arg(long, help = "Print the baseline list as JSON")]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -2077,6 +2134,10 @@ pub enum Command {
     Remote(RemoteArgs),
     #[command(about = "Benchmark models on your repo's eval tasks and pick a route per role")]
     Bench(BenchArgs),
+    #[command(
+        about = "Time hot paths against a stored baseline and profile the hottest functions"
+    )]
+    Perf(PerfArgs),
     #[command(about = "Search code semantically with a local index")]
     Search(SearchArgs),
     #[command(about = "Search the tree-sitter symbol and content index")]
@@ -8741,6 +8802,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Eval(args)) => with_runtime(eval_commands::eval_command(args, demo)),
         Some(Command::Remote(args)) => with_runtime(remote_command(args)),
         Some(Command::Bench(args)) => with_runtime(bench_commands::bench_command(args, demo)),
+        Some(Command::Perf(args)) => perf_commands::perf_command(args),
         Some(Command::Themes(args)) => themes_command(args),
         Some(Command::Git(args)) => git_command(args, cli.cwd.clone()),
         Some(Command::Jobs(args)) => jobs_command(args),
