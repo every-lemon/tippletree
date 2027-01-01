@@ -14,6 +14,7 @@ pub mod dap;
 pub mod failure_triage;
 pub mod fix_loop;
 pub mod git_ops;
+pub mod health;
 pub mod issues;
 pub mod last_error;
 pub mod lsp_support;

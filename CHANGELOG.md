@@ -5,6 +5,14 @@
 First release of TippleTree, a terminal coding agent.
 
 ### CLI
+
+- Repository health dashboard: `tipple health [path...]` and the `repo_health`
+  tool summarise test files and cases per language, coverage from existing
+  reports (`coverage/coverage-summary.json`, `coverage.json`, `coverage.out`,
+  `lcov.info`), dependency counts and lockfile age, open issues from `gh issue
+  list`, and git churn hotspots over a rolling window (`--days`, `--limit`,
+  `--no-issues`, `--json`, and `--html` for a self-contained multi-repo
+  dashboard); documented in docs/health.md.
 - "Fix my last command" shell helper: the shell tool records failing commands
   to `<state dir>/last-error.json` and `tipple fix-last [--dry-run] [--run]
   [--json]` explains the failure and proposes a corrected command; `tipple
