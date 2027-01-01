@@ -112,7 +112,11 @@ fn codemod_dry_run_shows_diff_and_apply_writes_files() {
 fn codemod_recipes_cover_macros_and_methods_across_languages() {
     let root = temp_root("macros");
     let project = root.join("project");
-    fs::write(project.join("main.rs"), "fn main() {\n    todo!();\n}\n").unwrap();
+    fs::write(
+        project.join("main.rs"),
+        "fn main() {\n    todo!();\n    std::todo!();\n}\n",
+    )
+    .unwrap();
     let output = run_tipple(
         &root,
         &[
@@ -129,7 +133,7 @@ fn codemod_recipes_cover_macros_and_methods_across_languages() {
     assert!(output.status.success(), "stderr: {}", stderr(&output));
     assert_eq!(
         fs::read_to_string(project.join("main.rs")).unwrap(),
-        "fn main() {\n    unimplemented!();\n}\n"
+        "fn main() {\n    unimplemented!();\n    std::unimplemented!();\n}\n"
     );
 
     let root = temp_root("methods");

@@ -9,6 +9,8 @@ First release of TippleTree, a terminal coding agent.
   workspace folder (or the served directory), answering the written path and
   byte count; viewers get 403 `requires editor` and the page only shows the
   Export button when `/api/whoami` reports `can_act`.
+
+- Patch policy rules no longer skip an `ask` decision when a patch touches one allowed path and one path with an `ask` rule; the tool now requires confirmation as expected.
 - `tipple dashboard serve` now follows the workspace role model: when the
   configured workspace has a `members.toml`, the caller's role is resolved
   per request (`/api/whoami` reports user, role and whether they can act),
@@ -113,6 +115,7 @@ First release of TippleTree, a terminal coding agent.
   the related docs pages, and `tipple init` prints where to find them.
 
 ### CLI
+- `grep` with an explicit file `path` now reports the file relative to the working directory and applies the `glob` filter to it, so `path: "src/main.rs", glob: "*.rs"` matches as expected instead of comparing the filter against an absolute path.
 - Anthropic export keeps thinking signatures: `tipple sessions export --format anthropic` now writes the `signature` of each thinking block, so re-importing the export restores the block the Anthropic API expects instead of a signature-less copy.
 - `grep` and `glob` honor the workspace `.gitignore`: ignored files and directories are skipped, with `!` negation rules re-including earlier matches, so search tools no longer return build output and generated directories outside the fixed skip list.
 - SSH remote runs keep the remote error message and exit code when the connection fails before reading the command from stdin: a broken stdin pipe no longer turns `Permission denied (publickey).` or an unreachable-host error into `Broken pipe`.
@@ -587,6 +590,7 @@ First release of TippleTree, a terminal coding agent.
 
 ### TUI
 
+- Up/Down composer cursor movement across multi-line input now targets display columns, so wide glyphs land on the matching visual column.
 - Composer history recall preserves and restores the in-progress draft when navigating back past the newest history entry.
 - Starting a new user turn clears the transient toast/notification banner so an old status message no longer outlives its turn.
 - Long lines inside transcript code blocks now wrap within the transcript width (accounting for wide glyphs and the code gutter) instead of clipping at the right edge.
