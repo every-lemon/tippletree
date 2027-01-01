@@ -170,7 +170,7 @@ fn draw_toast(frame: &mut Frame, state: &TuiState, area: Rect) {
     let theme = state.theme;
     let max_width = area.width.saturating_sub(4).clamp(8, 64) as usize;
     let text = format!(" {} ", truncate_display(info, max_width.saturating_sub(2)));
-    let width = (text.chars().count() as u16).min(area.width.max(1));
+    let width = (display_width(&text) as u16).min(area.width.max(1));
     let x = area.x + area.width.saturating_sub(width + 2);
     let y = area.y + 1;
     let toast = Rect::new(x, y, width, 1);
@@ -2373,6 +2373,53 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line> {
                             Style::default().fg(theme.muted),
                         ),
                     ]));
+                    if let Some(session) = &usage.session {
+                        lines.push(Line::from(Span::styled(
+                            "  session",
+                            Style::default().fg(theme.muted),
+                        )));
+                        lines.push(Line::from(vec![
+                            Span::styled(
+                                format!(
+                                    "    {}",
+                                    crate::usage::cost_text(session.totals.cost_micros)
+                                ),
+                                Style::default().fg(theme.foreground),
+                            ),
+                            Span::styled(
+                                format!(
+                                    "  {} req  {} turns",
+                                    session.totals.requests,
+                                    session.turns.len()
+                                ),
+                                Style::default().fg(theme.muted),
+                            ),
+                        ]));
+                        for turn in session
+                            .turns
+                            .iter()
+                            .rev()
+                            .take(5)
+                            .collect::<Vec<_>>()
+                            .into_iter()
+                            .rev()
+                        {
+                            lines.push(Line::from(vec![
+                                Span::styled(
+                                    format!("    turn {:<3} ", turn.turn),
+                                    Style::default().fg(theme.muted),
+                                ),
+                                Span::styled(
+                                    crate::usage::cost_text(turn.cost_micros),
+                                    Style::default().fg(theme.foreground),
+                                ),
+                                Span::styled(
+                                    format!("  {} req  {} tok", turn.requests, turn.tokens),
+                                    Style::default().fg(theme.muted),
+                                ),
+                            ]));
+                        }
+                    }
                     lines.push(Line::from(Span::styled(
                         format!("  last {} days", usage.last_days.len()),
                         Style::default().fg(theme.muted),
@@ -2679,7 +2726,7 @@ fn draw_approval_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
     let block = Block::bordered()
         .border_style(Style::default().fg(fade_color(theme.warning, progress)))
         .title(Span::styled(
-            " Permission required ",
+            format!(" {} ", state.language.t("overlay.approval")),
             overlay_title_style(progress, theme.warning),
         ));
     let mut lines: Vec<Line> = Vec::new();
@@ -3071,7 +3118,7 @@ fn draw_onboarding_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
     let block = Block::bordered()
         .border_style(Style::default().fg(fade_color(theme.accent, progress)))
         .title(Span::styled(
-            " Welcome to TippleTree ",
+            format!(" {} ", state.language.t("overlay.onboarding")),
             overlay_title_style(progress, theme.accent),
         ));
     let provider = onboarding
@@ -3177,30 +3224,36 @@ fn draw_settings_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
             overlay_title_style(progress, theme.accent),
         ));
     let rows = [
-        ("Theme", format!("◀ {} ▶", state.theme_name)),
         (
-            "Mouse capture",
+            state.language.t("settings.theme"),
+            format!("◀ {} ▶", state.theme_name),
+        ),
+        (
+            state.language.t("settings.mouse_capture"),
             if state.mouse_enabled { "on" } else { "off" }.to_string(),
         ),
         (
-            "Reduced motion",
+            state.language.t("settings.reduced_motion"),
             if state.reduced_motion { "on" } else { "off" }.to_string(),
         ),
         (
-            "Word wrap",
+            state.language.t("settings.word_wrap"),
             if state.wrap { "on" } else { "off" }.to_string(),
         ),
         (
-            "Notifications",
+            state.language.t("settings.notifications"),
             if state.notify { "on" } else { "off" }.to_string(),
         ),
         (
-            "Notification sound",
+            state.language.t("settings.notification_sound"),
             if state.notify_sound { "on" } else { "off" }.to_string(),
         ),
-        ("Permission mode", state.permission_mode.clone()),
         (
-            "Hooks",
+            state.language.t("settings.permission_mode"),
+            state.permission_mode.clone(),
+        ),
+        (
+            state.language.t("settings.hooks"),
             match state.hooks_count {
                 0 => "none".to_string(),
                 1 => "1 configured".to_string(),
@@ -3208,7 +3261,7 @@ fn draw_settings_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
             },
         ),
         (
-            "Skills",
+            state.language.t("settings.skills"),
             match state.skills.len() {
                 0 => "none".to_string(),
                 1 => "1 loaded".to_string(),
@@ -3216,14 +3269,14 @@ fn draw_settings_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
             },
         ),
         (
-            "Memory",
+            state.language.t("settings.memory"),
             match state.memory_entries.len() {
                 0 => "none".to_string(),
                 1 => "1 entry".to_string(),
                 count => format!("{count} entries"),
             },
         ),
-        ("Close", "Esc".to_string()),
+        (state.language.t("settings.close"), "Esc".to_string()),
     ];
     let mut lines: Vec<Line> = Vec::new();
     lines.push(Line::from(""));
@@ -3245,11 +3298,11 @@ fn draw_settings_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
     }
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
-        "  auto: runs freely · ask: prompts on risky tools · plan: read-only",
+        format!("  {}", state.language.t("settings.modes_hint")),
         Style::default().fg(theme.muted),
     )));
     lines.push(Line::from(Span::styled(
-        "  ↑↓ select · ←→/Enter change · live preview",
+        format!("  {}", state.language.t("settings.keys_hint")),
         Style::default().fg(theme.muted),
     )));
     frame.render_widget(Paragraph::new(lines).block(block), overlay);
@@ -3274,7 +3327,8 @@ fn draw_visual_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
         .border_style(Style::default().fg(theme.accent))
         .title(Span::styled(
             format!(
-                " Copy selection · blocks {}-{} of {} ",
+                " {} · blocks {}-{} of {} ",
+                state.language.t("overlay.visual"),
                 low + 1,
                 high + 1,
                 blocks.len()
@@ -3329,7 +3383,7 @@ fn draw_rewind_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
         let block = Block::bordered()
             .border_style(Style::default().fg(fade_color(theme.accent, progress)))
             .title(Span::styled(
-                " Rewind to a user message ",
+                format!(" {} ", state.language.t("overlay.rewind")),
                 overlay_title_style(progress, theme.accent),
             ));
         let mut lines: Vec<Line> = Vec::new();
@@ -3372,7 +3426,7 @@ fn draw_rewind_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
         let block = Block::bordered()
             .border_style(Style::default().fg(fade_color(theme.accent, progress)))
             .title(Span::styled(
-                " Rewind conversation ",
+                format!(" {} ", state.language.t("overlay.rewind_confirm")),
                 overlay_title_style(progress, theme.accent),
             ));
         let lines = vec![
@@ -3406,9 +3460,9 @@ fn draw_search_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
         .border_style(Style::default().fg(fade_color(theme.accent, progress)))
         .title(Span::styled(
             if search.semantic {
-                " Search workspace · semantic "
+                format!(" {} ", state.language.t("overlay.search_semantic"))
             } else {
-                " Search workspace "
+                format!(" {} ", state.language.t("overlay.search"))
             },
             overlay_title_style(progress, theme.accent),
         ));
@@ -3572,7 +3626,7 @@ fn draw_error_card(frame: &mut Frame, state: &TuiState, area: Rect) {
     let block = Block::bordered()
         .border_style(Style::default().fg(theme.error))
         .title(Span::styled(
-            " Error ",
+            format!(" {} ", state.language.t("overlay.error")),
             Style::default()
                 .fg(theme.error)
                 .add_modifier(Modifier::BOLD),
@@ -3720,7 +3774,7 @@ fn draw_review_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
     let block = Block::bordered()
         .border_style(Style::default().fg(fade_color(theme.warning, progress)))
         .title(Span::styled(
-            " Review file change ",
+            format!(" {} ", state.language.t("overlay.review")),
             overlay_title_style(progress, theme.warning),
         ));
     frame.render_widget(Paragraph::new(lines).block(block), overlay);
@@ -3739,7 +3793,7 @@ fn draw_second_opinion_overlay(frame: &mut Frame, state: &TuiState, area: Rect) 
     let block = Block::bordered()
         .border_style(Style::default().fg(fade_color(theme.warning, progress)))
         .title(Span::styled(
-            " Second opinion ",
+            format!(" {} ", state.language.t("overlay.second_opinion")),
             overlay_title_style(progress, theme.warning),
         ));
     let mut lines: Vec<Line> = Vec::new();
@@ -3845,7 +3899,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
         let block = Block::bordered()
             .border_style(Style::default().fg(fade_color(theme.accent, progress)))
             .title(Span::styled(
-                " Commands ",
+                format!(" {} ", state.language.t("overlay.commands")),
                 overlay_title_style(progress, theme.accent),
             ));
         let mut lines: Vec<Line> = Vec::new();
@@ -3894,7 +3948,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
         let block = Block::bordered()
             .border_style(Style::default().fg(fade_color(theme.accent, progress)))
             .title(Span::styled(
-                " Files ",
+                format!(" {} ", state.language.t("overlay.files")),
                 overlay_title_style(progress, theme.accent),
             ));
         let mut lines: Vec<Line> = Vec::new();
@@ -3953,7 +4007,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
         let block = Block::bordered()
             .border_style(Style::default().fg(fade_color(theme.accent, progress)))
             .title(Span::styled(
-                format!(" Skills · {query}▊ "),
+                format!(" {} · {query}▊ ", state.language.t("overlay.skills")),
                 overlay_title_style(progress, theme.accent),
             ));
         let mut lines: Vec<Line> = Vec::new();
@@ -3998,7 +4052,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
         let block = Block::bordered()
             .border_style(Style::default().fg(fade_color(theme.accent, progress)))
             .title(Span::styled(
-                " Checkpoints ",
+                format!(" {} ", state.language.t("overlay.checkpoints")),
                 overlay_title_style(progress, theme.accent),
             ));
         let mut lines: Vec<Line> = Vec::new();
@@ -4056,7 +4110,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
         let block = Block::bordered()
             .border_style(Style::default().fg(fade_color(theme.accent, progress)))
             .title(Span::styled(
-                " Model switcher ",
+                format!(" {} ", state.language.t("overlay.model_switcher")),
                 overlay_title_style(progress, theme.accent),
             ));
         let mut lines: Vec<Line> = Vec::new();
@@ -4564,7 +4618,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
         let block = Block::bordered()
             .border_style(Style::default().fg(fade_color(theme.accent, progress)))
             .title(Span::styled(
-                " Workspace ",
+                format!(" {} ", state.language.t("overlay.workspace")),
                 overlay_title_style(progress, theme.accent),
             ));
         let mut lines: Vec<Line> = Vec::new();
@@ -4663,7 +4717,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
         let block = Block::bordered()
             .border_style(Style::default().fg(fade_color(theme.accent, progress)))
             .title(Span::styled(
-                " Command palette ",
+                format!(" {} ", state.language.t("overlay.command_palette")),
                 overlay_title_style(progress, theme.accent),
             ));
         let mut lines: Vec<Line> = Vec::new();
@@ -5249,6 +5303,52 @@ mod tests {
         let mut state = TuiState::new();
         let text = render(&mut state, 10, 4);
         assert!(text.contains("TippleTree"));
+    }
+
+    #[test]
+    fn small_sizes_render_populated_state_without_panicking() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.sidebar_open = true;
+        state.input = "界".repeat(40);
+        state.cursor = state.input.chars().count();
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(AppEvent::ReasoningDelta("思考 ".repeat(40))));
+        state.apply(Event::App(AppEvent::Delta("你好世界 ".repeat(30))));
+        state.apply(Event::App(AppEvent::ToolCallStarted {
+            name: "read".to_string(),
+            summary: "界".repeat(30),
+        }));
+        for (width, height) in [(20u16, 6u16), (24, 8), (30, 10), (40, 12)] {
+            let text = render(&mut state, width, height);
+            assert!(!text.trim().is_empty(), "{width}x{height} rendered nothing");
+        }
+        for (width, height) in [(20u16, 6u16), (32, 10)] {
+            state.reasoning_expanded = true;
+            state.tools_expanded = true;
+            state.help_open = true;
+            let _ = render(&mut state, width, height);
+            state.help_open = false;
+            state.settings_open = true;
+            let _ = render(&mut state, width, height);
+            state.settings_open = false;
+            state.safeguard_banner = Some("界".repeat(30));
+            let _ = render(&mut state, width, height);
+            state.safeguard_banner = None;
+        }
+    }
+
+    #[test]
+    fn toast_uses_display_width_for_wide_text() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.info = Some("界界界".to_string());
+        let mut buffer = Buffer::new(40, 10);
+        let mut frame = Frame::new(&mut buffer);
+        draw(&mut frame, &mut state);
+        let text = buffer_text(&buffer);
+        let toast_row = text.lines().nth(1).unwrap_or_default();
+        assert_eq!(toast_row.matches('界').count(), 3, "{toast_row:?}");
     }
 
     #[test]
@@ -6070,9 +6170,35 @@ mod tests {
                     requests: 2,
                 },
             )],
+            session: Some(crate::usage::UsageSessionView {
+                session: "s-1".to_string(),
+                totals: crate::usage::UsageTotalsView {
+                    cost_micros: 1_000_000,
+                    input_tokens: 80,
+                    output_tokens: 40,
+                    requests: 2,
+                },
+                turns: vec![
+                    crate::usage::UsageTurnView {
+                        turn: 1,
+                        requests: 1,
+                        tokens: 60,
+                        cost_micros: 400_000,
+                    },
+                    crate::usage::UsageTurnView {
+                        turn: 2,
+                        requests: 1,
+                        tokens: 60,
+                        cost_micros: 600_000,
+                    },
+                ],
+            }),
         };
         state.apply(Event::App(AppEvent::UsageLedger(view)));
         let text = render(&mut state, 120, 40);
+        assert!(text.contains("session"));
+        assert!(text.contains("turn 1"));
+        assert!(text.contains("$0.6000"));
         assert!(text.contains("today"));
         assert!(text.contains("$1.0000"));
         assert!(text.contains("2 req"));
@@ -6422,6 +6548,43 @@ mod tests {
         assert!(text.contains("src/lib.rs"));
         assert!(text.contains("session"));
         assert!(text.contains("Enter toggle decision"));
+    }
+
+    #[test]
+    fn overlay_titles_and_settings_rows_follow_the_language() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.language = crate::i18n::Language::Es;
+        state.approval = Some(crate::state::ApprovalPrompt {
+            request_id: 1,
+            tool: "shell".to_string(),
+            input: "ls".to_string(),
+        });
+        let text = render(&mut state, 80, 24);
+        assert!(text.contains("Permiso requerido"), "approval title: {text}");
+        assert!(!text.contains("Permission required"));
+        state.approval = None;
+
+        state.model_picker = Some(crate::state::ModelPicker {
+            filter: String::new(),
+            selected: 0,
+        });
+        let text = render(&mut state, 80, 24);
+        assert!(
+            text.contains("Selector de modelo"),
+            "model switcher title: {text}"
+        );
+        state.model_picker = None;
+
+        state.settings_open = true;
+        let text = render(&mut state, 80, 24);
+        assert!(text.contains("Ajustes"), "settings title: {text}");
+        assert!(text.contains("Tema"), "settings theme row: {text}");
+        assert!(
+            text.contains("Ajuste de línea"),
+            "settings wrap row: {text}"
+        );
+        assert!(!text.contains("Word wrap"), "english row left: {text}");
     }
 
     #[test]

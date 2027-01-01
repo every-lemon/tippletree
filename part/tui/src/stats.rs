@@ -404,6 +404,7 @@ mod tests {
             cache_creation_input_tokens: 10,
             cache_read_input_tokens: 20,
             cost_usd: cost,
+            turn: None,
         }
     }
 

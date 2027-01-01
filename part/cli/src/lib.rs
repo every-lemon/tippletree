@@ -22,12 +22,14 @@ pub mod init_commands;
 pub mod local_commands;
 pub mod logging;
 pub mod man;
+pub mod marketplace_author;
 pub mod marketplace_commands;
 pub mod marketplace_install;
 pub mod mcp_commands;
 pub mod multi_commands;
 pub mod notify;
 pub mod perf_commands;
+pub mod replay_commands;
 pub mod run;
 pub mod safeguard_commands;
 pub mod snippet_commands;
@@ -1111,6 +1113,19 @@ pub struct SkillsArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct ReplayArgs {
+    #[arg(help = "Session fixture recorded from a previous run")]
+    pub fixture: PathBuf,
+    #[arg(
+        long,
+        help = "Prompt to replay instead of the one stored in the fixture"
+    )]
+    pub prompt: Option<String>,
+    #[arg(long, help = "Print the replay result as JSON")]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
 pub struct BenchArgs {
     #[command(subcommand)]
     pub action: Option<BenchAction>,
@@ -1291,6 +1306,38 @@ pub enum PluginsAction {
         )]
         index: Option<String>,
         #[arg(long, help = "Print the matching entries as JSON")]
+        json: bool,
+    },
+    #[command(about = "Update installed plugins from the marketplace index")]
+    Update {
+        #[arg(help = "Installed plugin to update (all installed plugins when omitted)")]
+        name: Option<String>,
+        #[arg(
+            long,
+            help = "Marketplace index path or URL (overrides [marketplace] index)"
+        )]
+        index: Option<String>,
+        #[arg(long, help = "Print the results as JSON")]
+        json: bool,
+    },
+    #[command(about = "Validate a plugin directory before publishing it")]
+    Validate {
+        #[arg(help = "Plugin directory holding .tipple-plugin.toml")]
+        dir: String,
+        #[arg(long, help = "Print the result as JSON")]
+        json: bool,
+    },
+    #[command(about = "Pack a plugin directory into a .tar.gz archive with its sha256")]
+    Pack {
+        #[arg(help = "Plugin directory holding .tipple-plugin.toml")]
+        dir: String,
+        #[arg(
+            long,
+            value_name = "FILE",
+            help = "Archive path (defaults to <name>-<version>.tar.gz)"
+        )]
+        output: Option<String>,
+        #[arg(long, help = "Print the archive path and sha256 as JSON")]
         json: bool,
     },
     #[command(about = "Install a plugin from the marketplace index")]
@@ -2096,6 +2143,8 @@ pub struct MigrateArgs {
 
 #[derive(Subcommand, Debug)]
 pub enum Command {
+    #[command(about = "Replay a recorded session fixture offline")]
+    Replay(ReplayArgs),
     #[command(about = "Initialize project or global TippleTree files")]
     Init(InitArgs),
     #[command(
@@ -2338,6 +2387,11 @@ pub enum DocsAction {
             help = "Documentation directory to write into"
         )]
         dir: PathBuf,
+        #[arg(
+            long,
+            help = "Report stale reference docs and exit 1 instead of writing them"
+        )]
+        check: bool,
     },
     #[command(
         about = "Report stale reference docs, broken links, and undocumented or unknown commands"
@@ -2681,6 +2735,28 @@ pub struct WatchArgs {
     pub fix: Option<String>,
     #[arg(long, help = "Do not run the agent to fix failures")]
     pub no_agent: bool,
+    #[arg(long, help = "Watch workspace files and re-run the command on changes")]
+    pub rerun: bool,
+    #[arg(
+        long,
+        default_value_t = 300,
+        help = "Debounce window in milliseconds before rerunning"
+    )]
+    pub debounce_ms: u64,
+    #[arg(
+        long,
+        default_value_t = 250,
+        help = "Filesystem poll interval in milliseconds"
+    )]
+    pub poll_ms: u64,
+    #[arg(
+        long,
+        default_value_t = 0,
+        help = "Stop after this many runs (0 = unlimited)"
+    )]
+    pub max_runs: usize,
+    #[arg(long, help = "Clear the screen before each run")]
+    pub clear: bool,
 }
 
 #[derive(Args, Debug)]
@@ -3000,6 +3076,14 @@ impl Output {
             stdout: String::new(),
             stderr: format!("{message}\n"),
             code: 1,
+        }
+    }
+
+    fn usage(message: String) -> Self {
+        Self {
+            stdout: String::new(),
+            stderr: format!("{message}\n"),
+            code: 2,
         }
     }
 }
@@ -4124,7 +4208,7 @@ async fn ship_command(args: ShipArgs, cwd: Option<PathBuf>) -> Output {
         match args.issue.clone() {
             Some(id) => id,
             None => {
-                return Output::error("tipple ship: pass an issue number or --pick".to_string())
+                return Output::usage("tipple ship: pass an issue number or --pick".to_string())
             }
         }
     };
@@ -4663,7 +4747,7 @@ async fn review_command(args: ReviewArgs) -> Output {
         return review_bots_command(args).await;
     }
     if !args.diff {
-        return Output::error("tipple: review supports --diff or --bots".to_string());
+        return Output::usage("tipple: review supports --diff or --bots".to_string());
     }
     let config = match load_config() {
         Ok(config) => config,
@@ -4919,10 +5003,10 @@ async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output
     };
     if let Some(count) = args.rewind {
         let Some(id) = args.resume.as_deref() else {
-            return Output::error("tipple: --rewind requires --resume <id>".to_string());
+            return Output::usage("tipple: --rewind requires --resume <id>".to_string());
         };
         if count == 0 {
-            return Output::error("tipple: --rewind expects a count of at least 1".to_string());
+            return Output::usage("tipple: --rewind expects a count of at least 1".to_string());
         }
         let user_messages = resumed_state
             .as_ref()
@@ -4977,7 +5061,7 @@ async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output
         .and_then(|state| tipple_session::detect_interrupted(&state.messages));
     let recovering = prompt.trim().is_empty() && args.images.is_empty() && interrupted.is_some();
     if prompt.trim().is_empty() && args.images.is_empty() && !recovering {
-        return Output::error("tipple: run requires a prompt".to_string());
+        return Output::usage("tipple: run requires a prompt".to_string());
     }
     let restored_agent = args
         .subagent
@@ -5273,7 +5357,7 @@ fn models_command(args: ModelsArgs) -> Output {
             .iter()
             .any(|name| name.eq_ignore_ascii_case(filter))
         {
-            return Output::error(format!("tipple: unknown provider: {filter}"));
+            return Output::usage(format!("tipple: unknown provider: {filter}"));
         }
     }
     let catalogs = static_catalog();
@@ -6936,7 +7020,15 @@ fn policy_command(args: PolicyCheckArgs) -> Output {
                 .map(PathBuf::from)
                 .or_else(|| std::env::current_dir().ok())
                 .unwrap_or_else(|| PathBuf::from("."));
-            let evaluation = rules.evaluate(parsed, &target, &workspace);
+            let mut evaluation = rules.evaluate(parsed, &target, &workspace);
+            if parsed == tipple_sandbox::PolicyAction::Exec
+                && evaluation.decision.is_none()
+                && config.policy.shell_allowlist_mode
+            {
+                let allowlist =
+                    tipple_sandbox::ShellAllowlist::new(true, &config.policy.shell_allowlist);
+                evaluation = allowlist.evaluate(&target);
+            }
             if json {
                 let body = serde_json::json!({
                     "action": evaluation.action.label(),
@@ -7879,6 +7971,26 @@ pub fn usage_json_value(view: &tipple_tui::usage::UsageView, days: u64) -> serde
             })
         })
         .collect();
+    let session = view.session.as_ref().map(|session| {
+        let turns: Vec<serde_json::Value> = session
+            .turns
+            .iter()
+            .map(|turn| {
+                serde_json::json!({
+                    "turn": turn.turn,
+                    "requests": turn.requests,
+                    "tokens": turn.tokens,
+                    "cost_usd": turn.cost_micros as f64 / 1_000_000.0,
+                })
+            })
+            .collect();
+        serde_json::json!({
+            "session": session.session,
+            "cost_usd": session.totals.cost_micros as f64 / 1_000_000.0,
+            "requests": session.totals.requests,
+            "turns": turns,
+        })
+    });
     serde_json::json!({
         "days": days,
         "total": usage_totals_json(&view.total),
@@ -7886,6 +7998,7 @@ pub fn usage_json_value(view: &tipple_tui::usage::UsageView, days: u64) -> serde
         "last_days": last_days,
         "by_model": by_model,
         "by_provider": by_provider,
+        "session": session,
     })
 }
 
@@ -7950,7 +8063,7 @@ fn worklog_command(args: WorklogArgs) -> Output {
             note,
         }) => {
             if !minutes.is_finite() || minutes <= 0.0 {
-                return Output::error("tipple worklog: minutes must be positive".to_string());
+                return Output::usage("tipple worklog: minutes must be positive".to_string());
             }
             let duration_ms = (minutes * 60_000.0).round() as u64;
             match store.add(&task, session.as_deref(), duration_ms, note.as_deref()) {
@@ -8479,7 +8592,7 @@ async fn remote_command(args: RemoteArgs) -> Output {
         }) => {
             let text = command.join(" ");
             if text.trim().is_empty() {
-                return Output::error("tipple remote run: command must not be empty".to_string());
+                return Output::usage("tipple remote run: command must not be empty".to_string());
             }
             let root = cwd
                 .as_deref()
@@ -8653,7 +8766,7 @@ pub fn format_semantic_json(
 fn search_command(args: SearchArgs) -> Output {
     let query = args.query.join(" ");
     if query.trim().is_empty() {
-        return Output::error("tipple: search query must not be empty".to_string());
+        return Output::usage("tipple: search query must not be empty".to_string());
     }
     let config = match load_config() {
         Ok(config) => config,
@@ -8684,7 +8797,7 @@ fn search_command(args: SearchArgs) -> Output {
 fn code_search_command(args: CodeSearchArgs) -> Output {
     let query = args.query.join(" ");
     if query.trim().is_empty() {
-        return Output::error("tipple: code-search query must not be empty".to_string());
+        return Output::usage("tipple: code-search query must not be empty".to_string());
     }
     let root = args.cwd.clone().unwrap_or_else(|| PathBuf::from("."));
     let state_dir = tipple_config::paths().state_dir;
@@ -8774,6 +8887,7 @@ fn command_label(command: Option<&Command>) -> &'static str {
         Some(Command::Skills(_)) => "skills",
         Some(Command::Plugins(_)) => "plugins",
         Some(Command::Eval(_)) => "eval",
+        Some(Command::Replay(_)) => "replay",
         Some(Command::Themes(_)) => "themes",
         Some(Command::Git(_)) => "git",
         Some(Command::Jobs(_)) => "jobs",
@@ -8880,6 +8994,9 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Search(args)) => search_command(args),
         Some(Command::CodeSearch(args)) => code_search_command(args),
         Some(Command::Eval(args)) => with_runtime(eval_commands::eval_command(args, demo)),
+        Some(Command::Replay(args)) => {
+            with_runtime(replay_commands::replay_command(args, cli.cwd.clone()))
+        }
         Some(Command::Remote(args)) => with_runtime(remote_command(args)),
         Some(Command::Bench(args)) => with_runtime(bench_commands::bench_command(args, demo)),
         Some(Command::Perf(args)) => perf_commands::perf_command(args),
@@ -9416,7 +9533,7 @@ mod tests {
     #[test]
     fn unknown_provider_filter_is_an_error() {
         let output = run(["tipple", "models", "nonexistent"]);
-        assert_eq!(output.code, 1);
+        assert_eq!(output.code, 2);
         assert!(output.stderr.contains("unknown provider"));
     }
 
@@ -9587,14 +9704,14 @@ mod tests {
     #[test]
     fn run_rewind_requires_resume() {
         let output = run(["tipple", "run", "--rewind", "1", "hello"]);
-        assert_eq!(output.code, 1);
+        assert_eq!(output.code, 2);
         assert!(output.stderr.contains("--rewind requires --resume"));
     }
 
     #[test]
     fn run_without_prompt_is_an_error() {
         let output = run(["tipple", "run"]);
-        assert_eq!(output.code, 1);
+        assert_eq!(output.code, 2);
         assert!(output.stderr.contains("requires a prompt"));
     }
 
@@ -10889,6 +11006,21 @@ mod tests {
             }],
             by_model: vec![("demo-model".to_string(), totals.clone())],
             by_provider: vec![("demo".to_string(), totals)],
+            session: Some(tipple_tui::usage::UsageSessionView {
+                session: "s-1".to_string(),
+                totals: UsageTotalsView {
+                    cost_micros: 1_000_000,
+                    input_tokens: 80,
+                    output_tokens: 40,
+                    requests: 2,
+                },
+                turns: vec![tipple_tui::usage::UsageTurnView {
+                    turn: 1,
+                    requests: 2,
+                    tokens: 120,
+                    cost_micros: 1_000_000,
+                }],
+            }),
         };
         let report = format_usage_report(&view, 7);
         assert!(report.contains("Usage (last 7 days)"));
@@ -10896,6 +11028,8 @@ mod tests {
         assert!(report.contains("2027-01-01"));
         assert!(report.contains("demo-model"));
         assert!(report.contains("$1.2500"));
+        assert!(report.contains("Session    $1.0000  2 requests  1 turns"));
+        assert!(report.contains("turn 1   $1.0000  2 req  120 tokens"));
         let json: serde_json::Value =
             serde_json::from_str(&format_usage_json(&view, 7)).expect("usage json");
         assert_eq!(json["days"], 7);
@@ -10905,6 +11039,10 @@ mod tests {
         assert_eq!(json["last_days"][0]["day"], "2027-01-01");
         assert_eq!(json["by_model"]["demo-model"]["input_tokens"], 100);
         assert_eq!(json["by_provider"]["demo"]["requests"], 3);
+        assert_eq!(json["session"]["session"], "s-1");
+        assert_eq!(json["session"]["cost_usd"], 1.0);
+        assert_eq!(json["session"]["turns"][0]["turn"], 1);
+        assert_eq!(json["session"]["turns"][0]["tokens"], 120);
     }
 
     #[test]
