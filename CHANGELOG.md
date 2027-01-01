@@ -6,6 +6,7 @@ First release of TippleTree, a terminal coding agent.
 
 ### CLI
 
+- Prompt snippet library: built-in `explain`, `review`, `tests`, `refactor`, and `commit` snippets plus user snippets from `$XDG_CONFIG_HOME/tippletree/snippets/*.md` and `.tippletree/snippets/*.md` (project overrides global/built-in), with `$ARGUMENTS` expansion, `tipple snippets list|show`, and chat/TUI `/snippet <name> [args]`.
 - Multi-workspace dashboard: `tipple dashboard [path...]` shows repositories
   side by side, combining each repo's health report with session activity
   (session count, messages, spend, tokens, last active time), hotspots, and

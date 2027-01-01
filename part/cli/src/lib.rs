@@ -1,6 +1,5 @@
 pub mod agent_commands;
 pub mod approval_commands;
-pub mod snippet_commands;
 pub mod attach_commands;
 pub mod audit_commands;
 pub mod bench_commands;
@@ -23,6 +22,7 @@ pub mod mcp_commands;
 pub mod notify;
 pub mod run;
 pub mod safeguard_commands;
+pub mod snippet_commands;
 pub mod swarm_commands;
 pub mod sync_commands;
 pub mod team_commands;
