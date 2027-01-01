@@ -315,6 +315,7 @@ fn event_loop(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> io::Resu
             branch: context.branch,
             dirty: context.dirty,
         }));
+        state.memory_entries = crate::memory::load_entries(&state.cwd);
     }
     let mut last = Instant::now();
     let mut last_title = String::new();

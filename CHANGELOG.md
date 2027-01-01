@@ -62,6 +62,9 @@ First release of TippleTree, a terminal coding agent.
 - Diagnostics tool cards render compactly with error/warning counts in the
   title, red error lines and yellow warning lines, and a status-bar marker
   for the last diagnostics run.
+- `/memory` overlay listing global and project memory entries with scope
+  tags, add (`a`, Tab toggles scope) and remove (`d`) keys, plus a Memory
+  row with the entry count in the settings overlay.
 - pty-driven TUI tests covering the demo flow, the help overlay, and
   terminal restore.
 - Status bar with provider/model, agent and permission chips, session
