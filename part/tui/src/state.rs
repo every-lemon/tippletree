@@ -379,6 +379,7 @@ pub struct VisualState {
 pub struct CopyBlock {
     pub label: String,
     pub text: String,
+    pub message_index: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -466,6 +467,9 @@ pub struct SessionEntry {
     pub model: String,
     pub messages: usize,
     pub updated_at: u64,
+    pub tags: Vec<String>,
+    pub pinned: bool,
+    pub folder: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1044,6 +1048,7 @@ pub enum AppEvent {
     SkillsLoaded(Vec<(String, String)>),
     SessionSearchResults(Vec<SessionSearchEntry>),
     JumpToTurn(usize),
+    SessionBookmarks(Vec<usize>),
     PrCreated {
         url: Option<String>,
         branch: String,
@@ -1164,6 +1169,25 @@ pub enum Effect {
     CommitCommand(String),
     RefreshSessions,
     DeleteSession(String),
+    SetSessionPinned {
+        id: String,
+        pinned: bool,
+    },
+    SetSessionTags {
+        id: String,
+        tags: Vec<String>,
+    },
+    SetSessionFolder {
+        id: String,
+        folder: Option<String>,
+    },
+    AddBookmark {
+        message_index: usize,
+        label: String,
+    },
+    RemoveBookmark {
+        message_index: usize,
+    },
     SaveProvider {
         provider: String,
         api_key: String,
@@ -1271,6 +1295,8 @@ pub struct TuiState {
     pub wrap: bool,
     pub hooks_count: usize,
     pub session_rename: Option<String>,
+    pub session_tagging: Option<String>,
+    pub session_folder_edit: Option<String>,
     pub agent: String,
     pub agents: Vec<(String, String)>,
     pub permission_mode: String,
@@ -1310,6 +1336,8 @@ pub struct TuiState {
     pub session_search: String,
     pub session_search_results: Vec<SessionSearchEntry>,
     pub jump_target: Option<usize>,
+    pub bookmarks: Vec<usize>,
+    pub bookmark_cursor: usize,
     pub last_pr: Option<String>,
     pub ci_watch: Option<String>,
     pub session_import: Option<String>,
@@ -1426,6 +1454,8 @@ impl TuiState {
             wrap: true,
             hooks_count: 0,
             session_rename: None,
+            session_tagging: None,
+            session_folder_edit: None,
             agent: "general".to_string(),
             agents: BUILTIN_AGENTS
                 .iter()
@@ -1468,6 +1498,8 @@ impl TuiState {
             session_search: String::new(),
             session_search_results: Vec::new(),
             jump_target: None,
+            bookmarks: Vec::new(),
+            bookmark_cursor: 0,
             last_pr: None,
             ci_watch: None,
             session_import: None,
@@ -2158,6 +2190,76 @@ impl TuiState {
             .filter(|text| !text.trim().is_empty())
     }
 
+    fn toggle_latest_bookmark(&mut self) -> Vec<Effect> {
+        let target = self.messages.iter().rposition(|message| {
+            message.role == Role::Assistant && !message.text().trim().is_empty()
+        });
+        match target {
+            Some(index) => self.toggle_bookmark(index),
+            None => {
+                self.info = Some("no assistant message to bookmark".to_string());
+                Vec::new()
+            }
+        }
+    }
+
+    fn toggle_bookmark(&mut self, index: usize) -> Vec<Effect> {
+        if index >= self.messages.len() {
+            return Vec::new();
+        }
+        if let Some(position) = self.bookmarks.iter().position(|value| *value == index) {
+            self.bookmarks.remove(position);
+            self.bookmark_cursor = 0;
+            self.info = Some(format!("removed bookmark on message {}", index + 1));
+            return vec![Effect::RemoveBookmark {
+                message_index: index,
+            }];
+        }
+        self.bookmarks.push(index);
+        self.bookmarks.sort_unstable();
+        self.bookmark_cursor = 0;
+        let label: String = self.messages[index]
+            .text()
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .chars()
+            .take(48)
+            .collect();
+        self.info = Some(format!("bookmarked message {}", index + 1));
+        vec![Effect::AddBookmark {
+            message_index: index,
+            label,
+        }]
+    }
+
+    fn jump_next_bookmark(&mut self) -> Vec<Effect> {
+        let valid: Vec<usize> = self
+            .bookmarks
+            .iter()
+            .copied()
+            .filter(|index| *index < self.messages.len())
+            .collect();
+        if valid.is_empty() {
+            self.info = Some("no bookmarks in this transcript (b to add one)".to_string());
+            return Vec::new();
+        }
+        let position = self.bookmark_cursor % valid.len();
+        let index = valid[position];
+        self.bookmark_cursor = position + 1;
+        self.jump_target = Some(index);
+        self.scroll_from_bottom = 0;
+        self.focus = Focus::Transcript;
+        self.info = Some(format!(
+            "bookmark {}/{} · message {}",
+            position + 1,
+            valid.len(),
+            index + 1
+        ));
+        Vec::new()
+    }
+
     fn copy_last_reply(&mut self) {
         match self.last_assistant_text() {
             Some(text) => {
@@ -2651,7 +2753,7 @@ impl TuiState {
 
     pub fn copy_blocks(&self) -> Vec<CopyBlock> {
         let mut blocks = Vec::new();
-        for message in &self.messages {
+        for (message_index, message) in self.messages.iter().enumerate() {
             for part in &message.parts {
                 match part {
                     Part::Text(text) => {
@@ -2659,6 +2761,7 @@ impl TuiState {
                             blocks.push(CopyBlock {
                                 label: role_label_for_copy(message.role),
                                 text: text.clone(),
+                                message_index,
                             });
                         }
                     }
@@ -2667,6 +2770,7 @@ impl TuiState {
                             blocks.push(CopyBlock {
                                 label: "thinking".to_string(),
                                 text: text.clone(),
+                                message_index,
                             });
                         }
                     }
@@ -2675,6 +2779,7 @@ impl TuiState {
                             blocks.push(CopyBlock {
                                 label: format!("tool:{}", call.name),
                                 text: call.output.clone(),
+                                message_index,
                             });
                         }
                     }
@@ -2683,6 +2788,7 @@ impl TuiState {
                             blocks.push(CopyBlock {
                                 label: format!("subagent:{}", subagent.id),
                                 text: subagent.text.clone(),
+                                message_index,
                             });
                         }
                     }
@@ -3195,6 +3301,10 @@ impl TuiState {
                 self.jump_target = Some(index);
                 self.scroll_from_bottom = 0;
                 self.focus = Focus::Transcript;
+            }
+            AppEvent::SessionBookmarks(indices) => {
+                self.bookmarks = indices;
+                self.bookmark_cursor = 0;
             }
             AppEvent::PrCreated {
                 url,
@@ -4393,6 +4503,8 @@ impl TuiState {
             KeyCode::Char('G') => self.follow_tail(),
             KeyCode::Char('j') => self.scroll_down(1),
             KeyCode::Char('k') => self.scroll_up(1),
+            KeyCode::Char('b') => return self.toggle_latest_bookmark(),
+            KeyCode::Char('B') => return self.jump_next_bookmark(),
             KeyCode::Char('[') => {
                 self.cycle_selection(false);
             }
@@ -4964,6 +5076,16 @@ impl TuiState {
                 }
                 self.visual = None;
             }
+            KeyCode::Char('b') => {
+                if let Some((low, _)) = self.visual_range() {
+                    let blocks = self.copy_blocks();
+                    if let Some(block) = blocks.get(low) {
+                        let index = block.message_index;
+                        self.visual = None;
+                        return self.toggle_bookmark(index);
+                    }
+                }
+            }
             _ => {}
         }
         Vec::new()
@@ -5251,6 +5373,83 @@ impl TuiState {
             }
             return Vec::new();
         }
+        if let Some(mut buffer) = self.session_tagging.clone() {
+            match key.code {
+                KeyCode::Esc => self.session_tagging = None,
+                KeyCode::Backspace => {
+                    buffer.pop();
+                    self.session_tagging = Some(buffer);
+                }
+                KeyCode::Char(ch)
+                    if !key.modifiers.contains(KeyModifiers::CONTROL)
+                        && !key.modifiers.contains(KeyModifiers::ALT) =>
+                {
+                    if buffer.chars().count() < 120 {
+                        buffer.push(ch);
+                    }
+                    self.session_tagging = Some(buffer);
+                }
+                KeyCode::Enter => {
+                    self.session_tagging = None;
+                    if selected == 0 {
+                        return Vec::new();
+                    }
+                    let tags: Vec<String> = buffer
+                        .split(|ch: char| ch == ',' || ch.is_whitespace())
+                        .map(|tag| tag.trim().trim_start_matches('#').to_string())
+                        .filter(|tag| !tag.is_empty())
+                        .collect();
+                    if let Some(entry) = self.sessions.get_mut(selected - 1) {
+                        entry.tags = tags.clone();
+                        return vec![Effect::SetSessionTags {
+                            id: entry.id.clone(),
+                            tags,
+                        }];
+                    }
+                }
+                _ => {}
+            }
+            return Vec::new();
+        }
+        if let Some(mut buffer) = self.session_folder_edit.clone() {
+            match key.code {
+                KeyCode::Esc => self.session_folder_edit = None,
+                KeyCode::Backspace => {
+                    buffer.pop();
+                    self.session_folder_edit = Some(buffer);
+                }
+                KeyCode::Char(ch)
+                    if !key.modifiers.contains(KeyModifiers::CONTROL)
+                        && !key.modifiers.contains(KeyModifiers::ALT) =>
+                {
+                    if buffer.chars().count() < 80 {
+                        buffer.push(ch);
+                    }
+                    self.session_folder_edit = Some(buffer);
+                }
+                KeyCode::Enter => {
+                    self.session_folder_edit = None;
+                    if selected == 0 {
+                        return Vec::new();
+                    }
+                    let folder = buffer.trim().to_string();
+                    let folder = if folder.is_empty() {
+                        None
+                    } else {
+                        Some(folder)
+                    };
+                    if let Some(entry) = self.sessions.get_mut(selected - 1) {
+                        entry.folder = folder.clone();
+                        return vec![Effect::SetSessionFolder {
+                            id: entry.id.clone(),
+                            folder,
+                        }];
+                    }
+                }
+                _ => {}
+            }
+            return Vec::new();
+        }
         if let Some(mut buffer) = self.session_rename.clone() {
             match key.code {
                 KeyCode::Esc => {
@@ -5314,9 +5513,43 @@ impl TuiState {
             KeyCode::Esc => {
                 self.session_picker = None;
                 self.session_rename = None;
+                self.session_tagging = None;
+                self.session_folder_edit = None;
                 self.session_search.clear();
                 self.session_search_results.clear();
                 self.session_import = None;
+            }
+            KeyCode::Char('p') => {
+                if selected > 0 {
+                    if let Some(entry) = self.sessions.get_mut(selected - 1) {
+                        entry.pinned = !entry.pinned;
+                        let pinned = entry.pinned;
+                        self.info = Some(if pinned {
+                            format!("pinned session {}", entry.id)
+                        } else {
+                            format!("unpinned session {}", entry.id)
+                        });
+                        return vec![Effect::SetSessionPinned {
+                            id: entry.id.clone(),
+                            pinned,
+                        }];
+                    }
+                }
+            }
+            KeyCode::Char('t') => {
+                if selected > 0 {
+                    if let Some(entry) = self.sessions.get(selected - 1) {
+                        self.session_tagging = Some(entry.tags.join(" "));
+                    }
+                }
+            }
+            KeyCode::Char('f') => {
+                if selected > 0 {
+                    if let Some(entry) = self.sessions.get(selected - 1) {
+                        self.session_folder_edit =
+                            Some(entry.folder.clone().unwrap_or_default());
+                    }
+                }
             }
             KeyCode::Char('e') => {
                 if selected > 0 {
