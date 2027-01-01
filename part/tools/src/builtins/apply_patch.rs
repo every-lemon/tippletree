@@ -86,8 +86,8 @@ fn parse_patch(text: &str) -> Result<Vec<PatchFile>, String> {
             index += 1;
             continue;
         }
-        if line.starts_with("--- ") {
-            let old_path = parse_patch_path(&line[4..]);
+        if let Some(rest) = line.strip_prefix("--- ") {
+            let old_path = parse_patch_path(rest);
             index += 1;
             if index >= raw_lines.len() || !raw_lines[index].starts_with("+++ ") {
                 return Err("expected +++ header".to_string());

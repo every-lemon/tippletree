@@ -2,17 +2,12 @@ use std::io::Read;
 
 use base64::Engine;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ImageProtocol {
+    #[default]
     Off,
     Kitty,
     Sixel,
-}
-
-impl Default for ImageProtocol {
-    fn default() -> Self {
-        Self::Off
-    }
 }
 
 impl ImageProtocol {

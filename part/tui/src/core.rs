@@ -224,10 +224,10 @@ impl tipple_safeguard::Confirmer for ApprovalConfirmer {
                 "tool": tool
             }),
         );
-        match rx.await {
-            Ok(ApprovalDecision::AllowOnce) | Ok(ApprovalDecision::AlwaysAllow) => true,
-            _ => false,
-        }
+        matches!(
+            rx.await,
+            Ok(ApprovalDecision::AllowOnce) | Ok(ApprovalDecision::AlwaysAllow)
+        )
     }
 }
 

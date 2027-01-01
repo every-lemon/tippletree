@@ -852,10 +852,6 @@ mod tests {
             std::env::set_var("TIPPLETREE_GH_LOG", &self.log);
             std::env::set_var("TIPPLETREE_CI_FIXTURES", &self.fixtures);
         }
-
-        fn write_check_runs(&self, checks: &str) {
-            fs::write(self.fixtures.join("check_runs.json"), checks).unwrap();
-        }
     }
 
     impl Drop for Fixture {
