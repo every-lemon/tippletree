@@ -89,7 +89,11 @@ fn write_bundle(out: Option<&Path>) -> Result<(PathBuf, Vec<String>), String> {
     let summary = telemetry.summary();
     let mut telemetry_text = format!(
         "telemetry: {}\nevents: {}\n",
-        if telemetry.enabled() { "enabled" } else { "disabled" },
+        if telemetry.enabled() {
+            "enabled"
+        } else {
+            "disabled"
+        },
         summary.total
     );
     for (kind, count) in &summary.kinds {

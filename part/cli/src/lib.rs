@@ -13,9 +13,9 @@ pub mod mcp_commands;
 pub mod notify;
 pub mod run;
 pub mod safeguard_commands;
-pub mod telemetry_commands;
 pub mod swarm_commands;
 pub mod team_commands;
+pub mod telemetry_commands;
 
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -1346,7 +1346,10 @@ pub struct BugArgs {
 pub enum BugAction {
     #[command(about = "Write a redacted diagnostic bundle archive")]
     Bundle {
-        #[arg(long, help = "Output archive path (default: <state dir>/bug-bundle.tar.gz)")]
+        #[arg(
+            long,
+            help = "Output archive path (default: <state dir>/bug-bundle.tar.gz)"
+        )]
         out: Option<PathBuf>,
     },
 }
@@ -4707,7 +4710,11 @@ pub fn execute(cli: Cli) -> Output {
     if let Err(output) = enter_workspace(&cli.cwd) {
         return output;
     }
-    tipple_config::Telemetry::from_env().record("command", command_label(cli.command.as_ref()), None);
+    tipple_config::Telemetry::from_env().record(
+        "command",
+        command_label(cli.command.as_ref()),
+        None,
+    );
     if cli.interactive && cli.command.is_none() {
         return with_runtime(chat_command(ChatArgs::default(), agent, demo));
     }
@@ -6261,7 +6268,8 @@ mod tests {
             }
             _ => panic!("expected telemetry command"),
         }
-        let cli = Cli::try_parse_from(["tipple", "bug", "bundle", "--out", "/tmp/b.tar.gz"]).unwrap();
+        let cli =
+            Cli::try_parse_from(["tipple", "bug", "bundle", "--out", "/tmp/b.tar.gz"]).unwrap();
         match cli.command {
             Some(Command::Bug(args)) => match args.action {
                 Some(BugAction::Bundle { out }) => {

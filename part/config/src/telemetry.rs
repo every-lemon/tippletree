@@ -185,7 +185,11 @@ mod tests {
         let _ = fs::remove_file(&path);
         let telemetry = Telemetry::with_path(&path);
         telemetry.record("command", "run", None);
-        telemetry.record("command", "env.run", Some(serde_json::json!({"recipe": "test"})));
+        telemetry.record(
+            "command",
+            "env.run",
+            Some(serde_json::json!({"recipe": "test"})),
+        );
         telemetry.record("tool", "shell", None);
         let summary = telemetry.summary();
         assert_eq!(summary.total, 3);
