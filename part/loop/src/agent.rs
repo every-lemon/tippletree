@@ -1213,6 +1213,40 @@ impl AgentLoop {
                 }
                 None => None,
             };
+            let rust_target = if self.cwd.join("Cargo.toml").exists() {
+                let mut target = None;
+                for (index, (call, execution, _)) in hook_results.iter().enumerate() {
+                    if matches!(call.name.as_str(), "write" | "edit" | "apply_patch") {
+                        if let Execution::Completed(output) = execution {
+                            if !output.is_error
+                                && checkpoint_paths(&call.name, &call.arguments(), &self.cwd)
+                                    .iter()
+                                    .any(|path| path.extension().and_then(|value| value.to_str()) == Some("rs"))
+                            {
+                                target = Some(index);
+                            }
+                        }
+                    }
+                }
+                target
+            } else {
+                None
+            };
+            let rust_summary = match rust_target {
+                Some(index) => {
+                    let execution = self
+                        .tools
+                        .execute("rust_check", json!({"files": []}), &context)
+                        .await;
+                    match execution {
+                        Execution::Completed(output) if !output.content.trim().is_empty() => {
+                            Some((index, output.content.chars().take(4000).collect::<String>()))
+                        }
+                        _ => None,
+                    }
+                }
+                None => None,
+            };
 
             for (index, (call, execution, checkpoint_ids)) in hook_results.into_iter().enumerate() {
                 match execution {
@@ -1243,6 +1277,15 @@ impl AgentLoop {
                                     output.content.push_str("\n\n");
                                 }
                                 output.content.push_str("[diagnostics]\n");
+                                output.content.push_str(summary);
+                            }
+                        }
+                        if let Some((target, summary)) = &rust_summary {
+                            if *target == index {
+                                if !output.content.trim().is_empty() {
+                                    output.content.push_str("\n\n");
+                                }
+                                output.content.push_str("[rust diagnostics]\n");
                                 output.content.push_str(summary);
                             }
                         }
