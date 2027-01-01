@@ -717,6 +717,32 @@ files; `tipple doctor` reports the current index size and points here.
 | `--format <json\|md>` | output format, default `md` |
 | `-o`, `--output <file>` | write to a file instead of stdout |
 
+### `tipple sessions diff <left> <right>`
+
+Compare the transcripts of two saved sessions, such as two runs of the same
+task. Each transcript is flattened into steps (text, tool calls, tool results,
+and image references; reasoning blocks only with `--include-thinking`) and
+aligned with a longest-common-subsequence diff. A changed step pairs with a
+step of the same role and kind into a `changed` entry; unpaired steps show as
+`removed` or `added`. The output starts with per-side headers (id, title,
+model, message/step/turn counts, tokens, cost) and a count of identical,
+changed, removed, and added steps, followed by `-`/`+` diff lines.
+
+| Flag | Meaning |
+| --- | --- |
+| `--json` | emit the full diff as JSON (`left`, `right`, `entries`, counts) |
+| `--only-changes` | hide identical steps in text output |
+| `--include-thinking` | also compare reasoning/thinking blocks |
+| `--ignore-whitespace` | collapse whitespace before comparing text |
+| `--max-chars <n>` | truncate each displayed side to N characters (default 500, `0` for no limit) |
+| `-o`, `--output <file>` | write the diff to a file instead of stdout |
+
+```sh
+tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1
+tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1 --only-changes --ignore-whitespace
+tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1 --json -o diff.json
+```
+
 ### `tipple sessions import <file>`
 
 Import a session previously exported as JSON; prints the new session id.
@@ -732,6 +758,7 @@ tipple sessions search "render cache" --since 7
 tipple sessions reindex
 tipple sessions export 1a2cd91e9c3f34405 --format md -o session.md
 tipple sessions export 1a2cd91e9c3f34405 --format json -o dump.json
+tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1 --only-changes
 tipple sessions import dump.json
 tipple sessions prune --older-than 30
 ```
