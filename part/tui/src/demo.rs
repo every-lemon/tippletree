@@ -65,13 +65,16 @@ impl Provider for DemoProvider {
             .find(|message| message.role == Role::User)
             .map(|message| message.text())
             .unwrap_or_default();
-        let events = if prompt.contains("result.txt")
+        let scenario = Scenario::from_prompt(&prompt);
+        let events = if scenario != Scenario::Standard {
+            script(tool_results, scenario)
+        } else if prompt.contains("result.txt")
             || prompt.contains("config.txt")
             || prompt.contains("check.sh")
         {
             eval_script(&prompt, tool_results)
         } else {
-            script(tool_results)
+            script(tool_results, Scenario::Standard)
         };
         Ok(Box::pin(stream::iter(events)))
     }
