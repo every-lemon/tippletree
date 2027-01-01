@@ -1722,9 +1722,13 @@ the pull requests linked to one another.
 | `--repo <path>` | repository directory (repeatable; defaults to `[multi_repo] repos`) |
 | `--no-pr` | run the prompt without opening pull requests |
 | `--json` | emit per-repository outcomes (`repo`, `run_exit`, `pr_url`, `error`) |
+| `--list` | list the repositories in the workspace manifest instead of running a prompt |
+| `--manifest <file>` | repository manifest to use (defaults to `.tippletree/repos.toml` found from the working directory upwards) |
 
 ```sh
 tipple multi "rename the retry flag to attempts" --repo ../api --repo ../web
+tipple multi --list
+tipple multi --list --json
 ```
 
 Each repository runs `tipple run` in its own directory, then `tipple pr` opens
@@ -1732,6 +1736,42 @@ a pull request titled from the prompt with the prompt in its body. Once every
 repository has a pull request, each body gets a `### Linked pull requests`
 list naming the others, updated through `gh pr edit`. A repository whose run
 exits non-zero is reported and skipped for pull request creation.
+
+### Workspace manifest
+
+`.tippletree/repos.toml` names the repositories that make up one workspace so
+several repositories can be worked on as a unit:
+
+```toml
+[workspace]
+name = "acme"
+base = "main"
+branch = "feature/retry-flag"
+
+[[repo]]
+name = "api"
+path = "../api"
+role = "service"
+
+[[repo]]
+name = "web"
+path = "../web"
+branch = "feature/web-retry"
+```
+
+- `repo.name` is required, unique (case-insensitively), and limited to
+  letters, digits, `-`, `_`, and `.`; `repo.path` is required and resolved
+  relative to the directory that holds `.tippletree/`.
+- `repo.branch` overrides `workspace.branch` for that repository, and
+  `workspace.base` names the branch pull requests target.
+- A manifest may list up to 32 repositories; an empty list, duplicate names,
+  or a missing path fails validation with the manifest path in the message.
+
+`tipple multi --list` resolves each entry and prints the repository name,
+directory, the configured branch, the branch the checkout is actually on (read
+from `.git/HEAD`), and `(missing)` for a path that is not a directory;
+`--json` emits the same fields as an array (`name`, `path`, `branch`,
+`current_branch`, `exists`, `role`).
 ## `tipple tools`
 
 Define custom tools in TOML without touching Rust or `config.toml`. A tool file

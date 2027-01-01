@@ -2617,6 +2617,17 @@ pub struct MultiArgs {
     pub no_pr: bool,
     #[arg(long, help = "Emit the summary as JSON")]
     pub json: bool,
+    #[arg(
+        long,
+        help = "List the repositories in the workspace manifest without running a prompt"
+    )]
+    pub list: bool,
+    #[arg(
+        long,
+        value_name = "FILE",
+        help = "Repository manifest (defaults to .tippletree/repos.toml in the workspace)"
+    )]
+    pub manifest: Option<PathBuf>,
 }
 
 #[derive(Args, Debug)]
