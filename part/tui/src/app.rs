@@ -106,6 +106,7 @@ impl Backend {
                         }
                         Effect::IssueCommand(raw) => CoreCommand::IssueCommand(raw),
                         Effect::CommitCommand(raw) => CoreCommand::CommitCommand(raw),
+                        Effect::AuditCommand(raw) => CoreCommand::AuditCommand(raw),
                         Effect::RefreshSessions => CoreCommand::RefreshSessions,
                         Effect::DeleteSession(id) => CoreCommand::DeleteSession(id),
                         Effect::SaveProvider {

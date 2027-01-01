@@ -818,6 +818,26 @@ Show spend and token totals from the usage ledger by day, model, and provider.
 | `--days <n>` | number of days in the daily breakdown (default 7) |
 | `--json` | emit totals as JSON: `total`, `today`, `last_days`, `by_model`, `by_provider` |
 
+## `tipple audit`
+
+Audit project dependencies for known vulnerabilities. The auditor is detected
+from the workspace: `cargo audit --json` for Cargo projects, `npm audit
+--json` for npm projects, `pip-audit --format json` for Python projects, or a
+custom command. Findings list severity, package, version, fixed version, and
+advisory link; the command exits 1 when vulnerabilities are found.
+
+| Flag | Meaning |
+| --- | --- |
+| `--fix` | run the ecosystem fixer (`npm audit fix`, `cargo audit fix`) and report its output |
+| `--command <cmd>` | override the audit command for this run |
+| `--json` | emit the result as JSON |
+
+```sh
+tipple audit
+tipple audit --json
+tipple audit --fix
+```
+
 ## `tipple skills`
 
 `tipple skills` or `tipple skills list` lists loaded skills with name,

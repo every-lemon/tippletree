@@ -1,4 +1,5 @@
 pub mod ast;
+pub mod audit;
 pub mod auto_pr;
 pub mod bisect;
 pub mod builtins;

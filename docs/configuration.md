@@ -507,7 +507,7 @@ permission = "allow"
 
 See [snapshots.md](snapshots.md).
 
-#### Lint and coverage: `[tools.lint]` and `[tools.coverage]`
+#### Lint, coverage, and audit: `[tools.lint]`, `[tools.coverage]`, `[tools.audit]`
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -516,6 +516,9 @@ See [snapshots.md](snapshots.md).
 | `lint.timeout` | milliseconds | `120000` | linter timeout |
 | `coverage.command` | string | `""` | override the auto-detected coverage command |
 | `coverage.timeout` | milliseconds | `120000` | coverage run timeout |
+| `audit.auto_after_edit` | bool | `false` | append `[audit]` findings when an edit touches a dependency manifest |
+| `audit.command` | string | `""` | override the auto-detected dependency audit command |
+| `audit.timeout` | milliseconds | `180000` | dependency audit run timeout |
 
 See [quality.md](quality.md).
 
