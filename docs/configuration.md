@@ -597,6 +597,32 @@ max_concurrent = 2
 base_url = "http://127.0.0.1:8080/v1"
 ```
 
+### `[databases.<name>]`
+
+Named database connections for `tipple db list|introspect|query|migrate`.
+Each entry has a `url` (a SQLite file path, `sqlite://`, or a
+`postgres://` / `postgresql://` URL) and a `read_only` flag.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `databases.<name>.url` | string | `""` | connection target; relative SQLite paths resolve from the working directory |
+| `databases.<name>.read_only` | bool | `true` | refuse modifying statements and migration `--apply` on this connection |
+
+```toml
+[databases.app]
+url = "data/app.db"
+read_only = false
+
+[databases.analytics]
+url = "postgres://reader:secret@db.internal:5432/analytics"
+read_only = true
+```
+
+Credentials in connection URLs are never printed: `tipple db list`,
+`tipple db introspect`, query output, and errors show `user:***@host` and mask
+`password=`/`token=` query parameters. Passwords in PostgreSQL URLs are moved
+to `PGPASSWORD` for the `psql` child process instead of appearing in argv.
+
 ### `[remote]`
 
 Run shell commands on a remote target instead of the local host. When

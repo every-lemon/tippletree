@@ -1416,6 +1416,22 @@ impl Default for SemanticSearchConfig {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DatabaseConfig {
+    pub url: String,
+    pub read_only: bool,
+}
+
+impl Default for DatabaseConfig {
+    fn default() -> Self {
+        Self {
+            url: String::new(),
+            read_only: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LocalConfig {
@@ -1455,6 +1471,7 @@ pub struct Config {
     pub config_version: u32,
     pub general: GeneralConfig,
     pub providers: BTreeMap<String, ProviderConfig>,
+    pub databases: BTreeMap<String, DatabaseConfig>,
     pub local: LocalConfig,
     pub tools: ToolsConfig,
     pub mcp: McpConfig,
@@ -1501,6 +1518,7 @@ impl Default for Config {
             config_version: CONFIG_VERSION,
             general: GeneralConfig::default(),
             providers: BTreeMap::new(),
+            databases: BTreeMap::new(),
             local: LocalConfig::default(),
             secrets: SecretsConfig::default(),
             tools: ToolsConfig::default(),

@@ -4,6 +4,15 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- Database clients: `tipple db list|introspect|query|migrate` for SQLite and
+  PostgreSQL with named `[databases.<name>]` connections (`url`, `read_only`);
+  introspection covers tables, columns, and indexes, queries run read-only by
+  default with row limits and table/json/csv output, and `migrate --schema`
+  drafts `CREATE TABLE`/`CREATE INDEX`/`ALTER TABLE ADD COLUMN` statements as a
+  dry run with `--apply`; credentials in connection URLs are redacted from
+  every output and error and PostgreSQL passwords are passed through
+  `PGPASSWORD`; documented in docs/data.md and docs/configuration.md.
+
 - Ready-made examples under `examples/`: a sample `TIPPLE.md`, `.tippletree/`
   environment recipes, agents, commands, a skill, a prompt snippet, a review
   checklist in `.tipple/review.md`, shell-hook and hook-script snippets, a
