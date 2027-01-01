@@ -444,3 +444,231 @@ impl JobRegistry {
         Ok(removed)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+    struct TempRoot {
+        path: PathBuf,
+    }
+
+    impl TempRoot {
+        fn new(label: &str) -> Self {
+            let id = COUNTER.fetch_add(1, Ordering::SeqCst);
+            let path = std::env::temp_dir()
+                .join(format!("tipple-jobs-{label}-{}-{id}", std::process::id()));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).unwrap();
+            Self { path }
+        }
+    }
+
+    impl Drop for TempRoot {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+
+    fn registry(label: &str) -> (TempRoot, JobRegistry) {
+        let root = TempRoot::new(label);
+        let registry = JobRegistry::new(root.path.join("jobs"));
+        (root, registry)
+    }
+
+    fn sample_record(id: &str, pid: u32, status: JobStatus) -> JobRecord {
+        JobRecord {
+            id: id.to_string(),
+            command: "echo hi".to_string(),
+            cwd: "/tmp".to_string(),
+            pid,
+            started_at_ms: 1000,
+            ended_at_ms: None,
+            status,
+            exit_code: None,
+            log_path: String::new(),
+        }
+    }
+
+    #[test]
+    fn status_labels_and_elapsed_ms() {
+        assert_eq!(JobStatus::Running.label(), "running");
+        assert_eq!(JobStatus::Exited.label(), "exited");
+        assert_eq!(JobStatus::Killed.label(), "killed");
+        assert_eq!(JobStatus::Lost.label(), "lost");
+        assert!(JobStatus::Running.is_running());
+        assert!(!JobStatus::Exited.is_running());
+        let mut record = sample_record("job-1", 1, JobStatus::Running);
+        assert_eq!(record.elapsed_ms(1500), 500);
+        record.ended_at_ms = Some(1200);
+        assert_eq!(record.elapsed_ms(9999), 200);
+        record.started_at_ms = 5000;
+        assert_eq!(record.elapsed_ms(1200), 0);
+    }
+
+    #[test]
+    fn error_display_and_io_conversion() {
+        assert_eq!(
+            JobError::NotFound("abc".to_string()).to_string(),
+            "no background job with id abc"
+        );
+        assert_eq!(
+            JobError::InvalidId("bad/id".to_string()).to_string(),
+            "invalid job id bad/id"
+        );
+        assert_eq!(
+            JobError::Io("disk full".to_string()).to_string(),
+            "disk full"
+        );
+        let converted: JobError =
+            std::io::Error::new(std::io::ErrorKind::PermissionDenied, "nope").into();
+        assert!(matches!(converted, JobError::Io(_)));
+    }
+
+    #[test]
+    fn rejects_invalid_ids_and_missing_jobs() {
+        let (_root, registry) = registry("ids");
+        assert!(matches!(
+            registry.get("../escape"),
+            Err(JobError::InvalidId(_))
+        ));
+        assert!(matches!(registry.get(""), Err(JobError::InvalidId(_))));
+        assert!(registry.get("missing").unwrap().is_none());
+        assert!(matches!(
+            registry.wait("missing", 10),
+            Err(JobError::NotFound(_))
+        ));
+        assert!(registry.list().unwrap().is_empty());
+        assert!(registry.running().unwrap().is_empty());
+        assert_eq!(registry.tail("missing", 64).unwrap(), "");
+        assert_eq!(
+            registry.tail_after("missing", 5, 64).unwrap(),
+            (String::new(), 5)
+        );
+        assert_eq!(registry.clear_finished().unwrap(), 0);
+    }
+
+    #[test]
+    fn start_wait_logs_and_clear_finished() {
+        let (_root, registry) = registry("run");
+        let cwd = std::env::temp_dir();
+        let record = registry.start("printf 'hello from job\\n'", &cwd).unwrap();
+        assert_eq!(record.status, JobStatus::Running);
+        assert!(record.pid > 0);
+        assert_eq!(registry.running().unwrap().len(), 1);
+        let done = registry.wait(&record.id, 5000).unwrap();
+        assert_eq!(done.status, JobStatus::Exited);
+        assert_eq!(done.exit_code, Some(0));
+        assert!(done.ended_at_ms.is_some());
+        let log = registry.tail(&record.id, 4096).unwrap();
+        assert!(log.contains("hello from job"));
+        let listed = registry.list().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, record.id);
+        assert!(registry.running().unwrap().is_empty());
+        assert_eq!(registry.clear_finished().unwrap(), 1);
+        assert!(registry.get(&record.id).unwrap().is_none());
+        assert!(!registry.log_path(&record.id).exists());
+    }
+
+    #[test]
+    fn failing_command_records_exit_code() {
+        let (_root, registry) = registry("fail");
+        let cwd = std::env::temp_dir();
+        let record = registry.start("echo oops; exit 3", &cwd).unwrap();
+        let done = registry.wait(&record.id, 5000).unwrap();
+        assert_eq!(done.status, JobStatus::Exited);
+        assert_eq!(done.exit_code, Some(3));
+        assert!(registry.tail(&record.id, 4096).unwrap().contains("oops"));
+    }
+
+    #[test]
+    fn kill_stops_running_job() {
+        let (_root, registry) = registry("kill");
+        let cwd = std::env::temp_dir();
+        let record = registry.start("sleep 30", &cwd).unwrap();
+        assert!(record.status.is_running());
+        let killed = registry.kill(&record.id).unwrap();
+        assert_eq!(killed.status, JobStatus::Killed);
+        assert!(killed.ended_at_ms.is_some());
+        assert!(!is_process_alive(record.pid));
+        let again = registry.kill(&record.id).unwrap();
+        assert_eq!(again.status, JobStatus::Killed);
+    }
+
+    #[test]
+    fn reconciles_exit_file_and_lost_process() {
+        let (_root, registry) = registry("reconcile");
+        let record = sample_record("job-exit", 0, JobStatus::Running);
+        registry.write_record(&record).unwrap();
+        fs::write(registry.exit_path("job-exit"), "7").unwrap();
+        let reconciled = registry.get("job-exit").unwrap().unwrap();
+        assert_eq!(reconciled.status, JobStatus::Exited);
+        assert_eq!(reconciled.exit_code, Some(7));
+        assert!(reconciled.ended_at_ms.is_some());
+        let lost = sample_record("job-lost", 0, JobStatus::Running);
+        registry.write_record(&lost).unwrap();
+        let after = registry.get("job-lost").unwrap().unwrap();
+        assert_eq!(after.status, JobStatus::Lost);
+        assert!(after.ended_at_ms.is_some());
+        let finished = sample_record("job-done", 0, JobStatus::Exited);
+        registry.write_record(&finished).unwrap();
+        assert_eq!(
+            registry.get("job-done").unwrap().unwrap().status,
+            JobStatus::Exited
+        );
+    }
+
+    #[test]
+    fn tail_and_tail_after_respect_offsets_and_caps() {
+        let (_root, registry) = registry("tail");
+        fs::write(registry.log_path("job-tail"), "0123456789").unwrap();
+        assert_eq!(registry.tail("job-tail", 4).unwrap(), "6789");
+        assert_eq!(registry.tail("job-tail", 100).unwrap(), "0123456789");
+        assert_eq!(registry.tail("job-tail", 0).unwrap(), "9");
+        assert_eq!(
+            registry.tail_after("job-tail", 6, 100).unwrap(),
+            ("6789".to_string(), 10)
+        );
+        assert_eq!(
+            registry.tail_after("job-tail", 100, 100).unwrap(),
+            (String::new(), 10)
+        );
+        assert_eq!(
+            registry.tail_after("job-tail", 0, 3).unwrap(),
+            ("789".to_string(), 10)
+        );
+    }
+
+    #[test]
+    fn list_is_sorted_newest_first_and_validates_ids() {
+        let (_root, registry) = registry("list");
+        let mut older = sample_record("job-older", 0, JobStatus::Exited);
+        older.started_at_ms = 100;
+        let mut newer = sample_record("job-newer", 0, JobStatus::Exited);
+        newer.started_at_ms = 500;
+        registry.write_record(&older).unwrap();
+        registry.write_record(&newer).unwrap();
+        fs::write(registry.root().join("ignored.txt"), "x").unwrap();
+        fs::write(registry.root().join("bad id.json"), "{}").unwrap();
+        let listed = registry.list().unwrap();
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].id, "job-newer");
+        assert_eq!(listed[1].id, "job-older");
+    }
+
+    #[test]
+    fn record_round_trips_json_with_optional_fields() {
+        let record = sample_record("job-json", 42, JobStatus::Running);
+        let body = serde_json::to_string(&record).unwrap();
+        let parsed: JobRecord = serde_json::from_str(&body).unwrap();
+        assert_eq!(parsed, record);
+        let minimal = r#"{"id":"j","command":"c","cwd":"/","pid":1,"started_at_ms":2,"status":"running","log_path":"l"}"#;
+        let parsed: JobRecord = serde_json::from_str(minimal).unwrap();
+        assert_eq!(parsed.ended_at_ms, None);
+        assert_eq!(parsed.exit_code, None);
+    }
+}
