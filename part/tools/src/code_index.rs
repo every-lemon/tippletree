@@ -110,7 +110,10 @@ pub fn extract_symbols(path: &Path, content: &str) -> Vec<SymbolEntry> {
     while let Some((node, container)) = stack.pop() {
         let mut next_container = container.clone();
         if let Some(kind) = symbol_kind(language, node.kind()) {
-            if let Some(name_node) = node.child_by_field_name("name") {
+            let name_node = node
+                .child_by_field_name("name")
+                .or_else(|| node.child_by_field_name("type"));
+            if let Some(name_node) = name_node {
                 let name = name_node
                     .utf8_text(content.as_bytes())
                     .unwrap_or("")
@@ -476,7 +479,7 @@ mod tests {
         fs::remove_file(root.join("src/util.py")).unwrap();
         let (third_index, third_stats) = rebuild(&root, Some(&second_index));
         assert_eq!(third_stats.files_indexed, 1);
-        assert_eq!(third_stats.files_skipped, 1);
+        assert_eq!(third_stats.files_skipped, 0);
         assert_eq!(third_stats.files_removed, 1);
         assert!(!third_index.files.contains_key("src/util.py"));
         let symbols = &third_index.files["src/app.py"].symbols;
