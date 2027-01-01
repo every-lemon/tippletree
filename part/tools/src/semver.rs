@@ -517,6 +517,113 @@ mod tests {
     }
 
     #[test]
+    fn reports_removed_items_as_breaking_and_majors_stable_versions() {
+        let dir = temp_dir("semver-removed");
+        init_repo(&dir);
+        std::fs::write(
+            dir.join("Cargo.toml"),
+            "[workspace]\nmembers = [\n    \"part/alpha\",\n]\n\n[workspace.package]\nversion = \"1.4.0\"\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(dir.join("part/alpha/src")).unwrap();
+        std::fs::write(
+            dir.join("part/alpha/Cargo.toml"),
+            "[package]\nname = \"alpha\"\nversion.workspace = true\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("part/alpha/src/lib.rs"),
+            "pub fn parse(input: &str) -> usize {\n    input.len()\n}\n\npub fn gone() -> bool {\n    true\n}\n",
+        )
+        .unwrap();
+        git(&dir, &["add", "-A"]);
+        git(&dir, &["commit", "-q", "-m", "Added for alpha API"]);
+        git(&dir, &["tag", "v1.4.0"]);
+        std::fs::write(
+            dir.join("part/alpha/src/lib.rs"),
+            "pub fn parse(input: &str) -> usize {\n    input.len()\n}\n\npub fn fresh() {}\n",
+        )
+        .unwrap();
+        git(&dir, &["add", "-A"]);
+        git(&dir, &["commit", "-q", "-m", "Removed for alpha API"]);
+
+        let report = compare_refs(&dir, &SemverOptions::default()).unwrap();
+        assert_eq!(report.current_version, "1.4.0");
+        assert_eq!(report.breaking.len(), 1);
+        assert_eq!(report.breaking[0].name, "gone");
+        assert_eq!(report.breaking[0].kind, "fn");
+        assert_eq!(report.breaking[0].class, ChangeClass::Breaking);
+        assert!(report.breaking[0].detail.contains("removed fn"));
+        assert_eq!(report.additive.len(), 1);
+        assert_eq!(report.additive[0].name, "fresh");
+        assert_eq!(report.bump, VersionBump::Major);
+        assert_eq!(report.next_version, "2.0.0");
+        assert!(report.summary.contains("1.4.0 -> 2.0.0 (major)"));
+    }
+
+    #[test]
+    fn falls_back_to_the_previous_commit_and_counts_changed_files() {
+        let dir = temp_dir("semver-no-tag");
+        init_repo(&dir);
+        std::fs::write(dir.join("Cargo.toml"), WORKSPACE).unwrap();
+        std::fs::create_dir_all(dir.join("part/alpha/src")).unwrap();
+        std::fs::write(
+            dir.join("part/alpha/Cargo.toml"),
+            "[package]\nname = \"alpha\"\nversion.workspace = true\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("part/alpha/src/lib.rs"),
+            "pub fn parse(input: &str) -> usize {\n    input.len()\n}\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("notes.md"), "first\n").unwrap();
+        git(&dir, &["add", "-A"]);
+        git(&dir, &["commit", "-q", "-m", "Added for alpha API"]);
+        std::fs::write(
+            dir.join("part/alpha/src/lib.rs"),
+            "pub fn parse(input: &str) -> usize {\n    input.trim().len()\n}\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("notes.md"), "second\n").unwrap();
+        git(&dir, &["add", "-A"]);
+        git(&dir, &["commit", "-q", "-m", "Changed for alpha internals"]);
+
+        let report = compare_refs(&dir, &SemverOptions::default()).unwrap();
+        assert_eq!(report.base, "HEAD~1");
+        assert_eq!(report.head, "HEAD");
+        assert_eq!(report.internal_files, 1);
+        assert!(report.summary.contains("0 breaking, 0 additive, 1 changed files"));
+
+        let explicit = compare_refs(
+            &dir,
+            &SemverOptions {
+                base: Some("HEAD~1".into()),
+                head: Some("HEAD".into()),
+            },
+        )
+        .unwrap();
+        assert_eq!(explicit.base, "HEAD~1");
+        assert!(explicit.breaking.is_empty());
+    }
+
+    #[test]
+    fn serializes_change_classes_in_lowercase() {
+        assert_eq!(
+            serde_json::to_string(&ChangeClass::Breaking).unwrap(),
+            "\"breaking\""
+        );
+        assert_eq!(
+            serde_json::to_string(&ChangeClass::Additive).unwrap(),
+            "\"additive\""
+        );
+        assert_eq!(
+            serde_json::to_string(&ChangeClass::Internal).unwrap(),
+            "\"internal\""
+        );
+    }
+
+    #[test]
     fn reports_patch_bump_for_internal_only_changes() {
         let dir = temp_dir("semver-internal");
         init_repo(&dir);
