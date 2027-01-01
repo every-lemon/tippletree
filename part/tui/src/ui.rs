@@ -335,6 +335,17 @@ fn transcript_window(
         .map(|entry| entry.lines.len())
         .sum();
     let max_scroll = total.saturating_sub(viewport);
+    if let Some(target) = state.jump_target.take() {
+        let mut offset = 0usize;
+        for (index, entry) in state.message_cache.iter().enumerate() {
+            if index >= target {
+                break;
+            }
+            offset += entry.lines.len();
+        }
+        let jump_start = offset.min(max_scroll);
+        state.scroll_from_bottom = max_scroll - jump_start;
+    }
     let scroll = state.scroll_from_bottom.min(max_scroll);
     let start = max_scroll.saturating_sub(scroll);
     let end = (start + viewport).min(total);
@@ -2339,7 +2350,8 @@ fn draw_session_picker(frame: &mut Frame, state: &TuiState, area: Rect) {
             };
             lines.push(Line::from(Span::styled(
                 format!(
-                    "{marker}{label}  {}",
+                    "{marker}{label}  turn #{}  {}",
+                    result.message_index + 1,
                     format_timestamp(result.last_used)
                 ),
                 style,
@@ -4607,6 +4619,7 @@ mod tests {
                     title: Some("Cache pass".to_string()),
                     snippet: "the render cache is warm".to_string(),
                     last_used: 1_700_000_000_000,
+                    message_index: 2,
                 },
             ]),
         ));

@@ -55,7 +55,7 @@ writes `config.toml` for you.
 | `tipple mcp list\|add\|remove\|test` | Manage MCP servers and test stdio/HTTP connections; tools register as `mcp__<server>__<tool>` under normal permissions |
 | `tipple auth set <provider> [key]` | Save a provider API key to config (prompts on a TTY) |
 | `tipple auth status` | Show which providers resolve from config, env, or not at all |
-| `tipple sessions [--search <q>]` | List saved sessions, or search them with `--cwd`, `--model`, `--since <days>` filters |
+| `tipple sessions [--search <q>]` | List saved sessions, or ranked full-text search over a local session index (`tipple sessions search <query>`, `--cwd`, `--model`, `--since <days>`, `--limit`, `--json`); `tipple sessions reindex` rebuilds it |
 | `tipple sessions export\|import\|prune` | Export a session (`--format json\|md`, `-o file`), import a JSON export, or prune sessions older than `--older-than <days>` |
 | `tipple usage [--days N] [--json]` | Show spend totals by day, model, and provider from the usage ledger |
 | `tipple memory [add "<text>" [--project]] [remove <index-or-text>]` | List, add, or remove persistent global/project memory entries |
@@ -176,7 +176,8 @@ writes `config.toml` for you.
   user; a starter template is written on first use; `tipple themes list` shows
   what is available), and a settings overlay (`Ctrl+,`) with live theme
   preview, mouse capture, and reduced-motion toggles.
-- Session picker (`/sessions`): resume, create, rename, delete, search
+- Session picker (`/sessions`): resume, create, rename, delete, search (ranked
+  results show the matching turn and jump straight to it)
   (type to filter through the core search with matching snippets), export
   (`e`) or import (`i`) sessions; titles show in the picker and status bar.
 - Agent modes (`Ctrl+G` or `/agent <name>`): `general`, `plan`, `explore`
