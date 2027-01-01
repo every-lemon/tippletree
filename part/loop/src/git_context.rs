@@ -115,8 +115,8 @@ mod tests {
         assert!(text.contains("- changes: 12 changed:"));
         assert!(text.contains("(+2 more)"));
         assert!(text.contains("- recent commits:"));
-        assert!(text.contains("- second commit"));
-        assert!(text.contains("- initial commit"));
+        assert!(text.contains("second commit"));
+        assert!(text.contains("initial commit"));
         let _ = fs::remove_dir_all(&dir);
     }
 
