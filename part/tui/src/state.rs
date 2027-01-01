@@ -1304,6 +1304,8 @@ pub struct TuiState {
     pub touched_files: Vec<String>,
     pub touched_selected: usize,
     pub notify: bool,
+    pub notify_sound: bool,
+    pub notify_command: String,
     pub focused: bool,
     pub turn_started_ms: u64,
     pub pending_completion: Option<String>,
@@ -1462,6 +1464,8 @@ impl TuiState {
             touched_files: Vec::new(),
             touched_selected: 0,
             notify: true,
+            notify_sound: true,
+            notify_command: String::new(),
             focused: true,
             turn_started_ms: 0,
             pending_completion: None,
@@ -2989,12 +2993,17 @@ impl TuiState {
                 tool,
                 input,
             } => {
+                let notice_tool = tool.clone();
                 self.approval = Some(ApprovalPrompt {
                     request_id,
                     tool,
                     input,
                 });
                 self.status = Status::Streaming;
+                if self.notify && !self.focused {
+                    self.pending_completion =
+                        Some(format!("TippleTree needs approval for {notice_tool}"));
+                }
             }
             AppEvent::ReviewRequested { request_id, change } => {
                 self.review = Some(ReviewPrompt::new(request_id, change));
@@ -4817,7 +4826,7 @@ impl TuiState {
                 self.settings_selected = self.settings_selected.saturating_sub(1);
             }
             KeyCode::Down => {
-                self.settings_selected = (self.settings_selected + 1).min(9);
+                self.settings_selected = (self.settings_selected + 1).min(10);
             }
             KeyCode::Left | KeyCode::Right => {
                 if self.settings_selected == 0 {
@@ -4839,6 +4848,9 @@ impl TuiState {
                 } else if self.settings_selected == 4 {
                     self.notify = !self.notify;
                     self.prefs_dirty = true;
+                } else if self.settings_selected == 5 {
+                    self.notify_sound = !self.notify_sound;
+                    self.prefs_dirty = true;
                 }
             }
             KeyCode::Enter | KeyCode::Char(' ') => match self.settings_selected {
@@ -4859,8 +4871,12 @@ impl TuiState {
                     self.notify = !self.notify;
                     self.prefs_dirty = true;
                 }
-                5 | 6 | 7 => {}
-                8 => {
+                5 => {
+                    self.notify_sound = !self.notify_sound;
+                    self.prefs_dirty = true;
+                }
+                6 | 7 | 8 => {}
+                9 => {
                     self.settings_open = false;
                     return self.execute_command("/memory");
                 }
@@ -8158,6 +8174,40 @@ mod tests {
     }
 
     #[test]
+    fn settings_toggle_notification_sound() {
+        let mut state = TuiState::new();
+        assert!(state.notify_sound);
+        state.settings_open = true;
+        state.settings_selected = 5;
+        state.apply(key(KeyCode::Enter));
+        assert!(!state.notify_sound);
+        assert!(state.prefs_dirty);
+        state.apply(key(KeyCode::Right));
+        assert!(state.notify_sound);
+    }
+
+    #[test]
+    fn permission_request_notifies_when_unfocused() {
+        let mut state = TuiState::new();
+        state.focused = false;
+        state.apply(Event::App(AppEvent::PermissionRequested {
+            request_id: 1,
+            tool: "shell".to_string(),
+            input: "{\"command\":\"ls\"}".to_string(),
+        }));
+        let notice = state.take_completion_notice().expect("expected notice");
+        assert!(notice.contains("shell"));
+        let mut focused = TuiState::new();
+        focused.focused = true;
+        focused.apply(Event::App(AppEvent::PermissionRequested {
+            request_id: 2,
+            tool: "shell".to_string(),
+            input: "{\"command\":\"ls\"}".to_string(),
+        }));
+        assert!(focused.take_completion_notice().is_none());
+    }
+
+    #[test]
     fn skill_command_runs_named_skill_and_reports_unknown() {
         let mut state = TuiState::new();
         state.apply(Event::App(AppEvent::SkillsLoaded(vec![
@@ -8809,7 +8859,7 @@ mod tests {
             text: "remember this".to_string(),
         }];
         state.settings_open = true;
-        state.settings_selected = 8;
+        state.settings_selected = 9;
         state.apply(key(KeyCode::Enter));
         assert!(!state.settings_open);
         assert!(state.memory_overlay.is_some());

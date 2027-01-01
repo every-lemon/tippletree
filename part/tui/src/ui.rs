@@ -2862,6 +2862,10 @@ fn draw_settings_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
             "Notifications",
             if state.notify { "on" } else { "off" }.to_string(),
         ),
+        (
+            "Notification sound",
+            if state.notify_sound { "on" } else { "off" }.to_string(),
+        ),
         ("Permission mode", state.permission_mode.clone()),
         (
             "Hooks",

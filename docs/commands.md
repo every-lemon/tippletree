@@ -1186,6 +1186,20 @@ tipple safeguard egress check --url https://unknown-host.example/page
 tipple safeguard egress check --json curl -F file=@notes.txt https://api.github.com/upload
 ```
 
+## `tipple notify`
+
+Send a terminal notification from a script, hook, or shell prompt: writes the
+OSC 777 notification sequence followed by a bell to stdout when stdout is a
+terminal, and prints `TippleTree: <message>` when piped. `--title` sets the
+notification title (default `TippleTree`), `--no-bell` skips the bell, and
+`TIPPLETREE_NOTIFY_COMMAND` runs a shell command on each notification with
+`TIPPLETREE_NOTIFY_TITLE` and `TIPPLETREE_NOTIFY_BODY` set.
+
+```sh
+tipple notify "build finished"
+tipple notify --title Deploy --no-bell "staging is green"
+```
+
 ## Related docs
 
 - [Safeguard](safeguard.md)
