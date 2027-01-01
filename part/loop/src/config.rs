@@ -39,6 +39,7 @@ pub struct LoopConfig {
     pub tool_output_max_chars: Option<usize>,
     pub lint_auto_after_edit: Option<bool>,
     pub auto_continue_max: usize,
+    pub failure_ladder_max_attempts: usize,
     pub ledger_path: Option<std::path::PathBuf>,
     pub budget: tipple_config::BudgetConfig,
     pub agent_mode: Option<String>,
@@ -84,6 +85,7 @@ impl LoopConfig {
             tool_output_max_chars: None,
             lint_auto_after_edit: None,
             auto_continue_max: 2,
+            failure_ladder_max_attempts: crate::ladder::DEFAULT_MAX_ATTEMPTS,
             ledger_path: None,
             budget: tipple_config::BudgetConfig::default(),
             agent_mode: None,
@@ -193,6 +195,11 @@ impl LoopConfig {
 
     pub fn with_auto_continue(mut self, max: usize) -> Self {
         self.auto_continue_max = max;
+        self
+    }
+
+    pub fn with_failure_ladder(mut self, max_attempts: usize) -> Self {
+        self.failure_ladder_max_attempts = max_attempts;
         self
     }
 
