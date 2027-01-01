@@ -4,6 +4,7 @@ pub mod chat;
 pub mod config_commands;
 pub mod docs_commands;
 pub mod doctor;
+pub mod env_commands;
 pub mod eval_commands;
 pub mod extension_commands;
 pub mod init_commands;
@@ -790,6 +791,29 @@ pub struct UndoArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct BisectArgs {
+    #[arg(
+        long,
+        value_name = "CMD",
+        help = "Shell command that exits non-zero on the failing commit"
+    )]
+    pub test: String,
+    #[arg(long, help = "Known good revision (auto-searched when omitted)")]
+    pub good: Option<String>,
+    #[arg(long, help = "Known bad revision (defaults to HEAD)")]
+    pub bad: Option<String>,
+    #[arg(long, help = "Maximum commits tested (default 20)")]
+    pub max_steps: Option<usize>,
+    #[arg(
+        long,
+        help = "Per-commit test timeout in milliseconds (default 120000)"
+    )]
+    pub timeout_ms: Option<u64>,
+    #[arg(long, help = "Print the bisect result as JSON")]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
 pub struct SnapshotArgs {
     #[command(subcommand)]
     pub action: Option<SnapshotAction>,
@@ -922,12 +946,16 @@ pub enum Command {
     Undo(UndoArgs),
     #[command(about = "Create, list, restore, or delete workspace snapshots")]
     Snapshot(SnapshotArgs),
+    #[command(about = "Bisect git history to find the commit that introduced a failure")]
+    Bisect(BisectArgs),
     #[command(about = "List, show, install, remove, or update skills")]
     Skills(SkillsArgs),
     #[command(about = "List, install, remove, enable, or disable plugins")]
     Plugins(PluginsArgs),
     #[command(about = "List and run eval suites for regression testing")]
     Eval(EvalArgs),
+    #[command(about = "Search code semantically with a local index")]
+    Search(SearchArgs),
     #[command(about = "List built-in and custom themes")]
     Themes(ThemesArgs),
     #[command(about = "Run git commands in the workspace")]
@@ -936,6 +964,8 @@ pub enum Command {
     Jobs(JobsArgs),
     #[command(about = "Inspect the safeguard policy, check text, and read its audit log")]
     Safeguard(SafeguardArgs),
+    #[command(about = "List, show, or run environment recipes from .tippletree/env.md")]
+    Env(EnvArgs),
     #[command(about = "Attach to a running session from another terminal")]
     Attach(AttachArgs),
     #[command(about = "Run the second-opinion review gate on the working-tree diff")]
@@ -985,6 +1015,25 @@ pub enum DocsAction {
     },
     #[command(about = "List the generated reference documents")]
     List,
+}
+
+#[derive(Args, Debug)]
+pub struct SearchArgs {
+    #[arg(help = "Query text")]
+    pub query: Vec<String>,
+    #[arg(
+        long,
+        help = "Use the local semantic index (embedding or offline token ranking)"
+    )]
+    pub semantic: bool,
+    #[arg(long, help = "Rebuild the semantic index from scratch")]
+    pub rebuild: bool,
+    #[arg(long, help = "Directory to search (defaults to the working directory)")]
+    pub cwd: Option<PathBuf>,
+    #[arg(long, help = "Maximum number of results")]
+    pub limit: Option<usize>,
+    #[arg(long, help = "Emit results as JSON")]
+    pub json: bool,
 }
 
 #[derive(Args, Debug)]
@@ -1045,6 +1094,52 @@ pub enum SafeguardAction {
         tail: usize,
         #[arg(long, help = "Emit raw JSON lines")]
         json: bool,
+    },
+    #[command(about = "Classify outbound data transfers against the egress policy")]
+    Egress {
+        #[command(subcommand)]
+        action: EgressAction,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum EgressAction {
+    #[command(about = "Check a shell command or URL for an outbound data transfer")]
+    Check {
+        #[arg(
+            trailing_var_arg = true,
+            allow_hyphen_values = true,
+            help = "Shell command to classify"
+        )]
+        command: Vec<String>,
+        #[arg(long, help = "Classify a URL fetch instead of a shell command")]
+        url: Option<String>,
+        #[arg(long, help = "Emit the decision as JSON")]
+        json: bool,
+    },
+}
+
+#[derive(Args, Debug)]
+pub struct EnvArgs {
+    #[command(subcommand)]
+    pub action: Option<EnvAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum EnvAction {
+    #[command(about = "List environment recipes from .tippletree/env.md")]
+    List,
+    #[command(about = "Show one environment recipe")]
+    Show {
+        #[arg(help = "Recipe name")]
+        name: String,
+    },
+    #[command(about = "Run one environment recipe in the workspace")]
+    Run {
+        #[arg(help = "Recipe name")]
+        name: String,
+        #[arg(long, help = "Print the commands without running them")]
+        dry_run: bool,
     },
 }
 
@@ -3163,6 +3258,74 @@ pub fn format_undo(records: &[tipple_tools::CheckpointRecord]) -> String {
     out
 }
 
+async fn bisect_command(args: BisectArgs) -> Output {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let options = tipple_tools::bisect::BisectOptions {
+        test: args.test.clone(),
+        good: args.good.clone(),
+        bad: args.bad.clone(),
+        max_steps: args.max_steps.unwrap_or(20),
+        timeout_ms: args.timeout_ms.unwrap_or(120_000),
+    };
+    match tipple_tools::bisect::run_bisect(&cwd, &options).await {
+        Ok(result) => {
+            if args.json {
+                return Output::ok(format!(
+                    "{}\n",
+                    serde_json::to_string_pretty(&result).unwrap_or_else(|_| "{}".to_string())
+                ));
+            }
+            let mut out = String::new();
+            for step in result["steps"].as_array().cloned().unwrap_or_default() {
+                out.push_str(&format!(
+                    "  {} {} {}\n",
+                    step["sha"].as_str().unwrap_or(""),
+                    if step["passed"].as_bool() == Some(true) {
+                        "pass"
+                    } else {
+                        "fail"
+                    },
+                    step["subject"].as_str().unwrap_or("")
+                ));
+            }
+            if result["found"].as_bool() == Some(true) {
+                out.push_str(&format!(
+                    "culprit {} {}\n",
+                    result["culprit"]["short"].as_str().unwrap_or(""),
+                    result["culprit"]["subject"].as_str().unwrap_or("")
+                ));
+                out.push_str(&format!(
+                    "by {} on {}\n",
+                    result["culprit"]["author"].as_str().unwrap_or(""),
+                    result["culprit"]["date"].as_str().unwrap_or("")
+                ));
+                out.push_str(&format!(
+                    "revert: {}\n",
+                    result["revert_hint"].as_str().unwrap_or("")
+                ));
+                if let Some(diff) = result["diff"].as_str() {
+                    if !diff.trim().is_empty() {
+                        out.push_str("\n");
+                        out.push_str(diff);
+                    }
+                }
+                Output::ok(out)
+            } else {
+                out.push_str(&format!(
+                    "no culprit found after {} attempt(s)\n",
+                    result["attempts"].as_u64().unwrap_or(0)
+                ));
+                Output {
+                    stdout: out,
+                    stderr: String::new(),
+                    code: 1,
+                }
+            }
+        }
+        Err(err) => Output::error(format!("tipple bisect: {err}")),
+    }
+}
+
 fn snapshot_command(args: SnapshotArgs) -> Output {
     let store = tipple_tools::SnapshotStore::default_state();
     let config = load_config().unwrap_or_default();
@@ -3464,7 +3627,7 @@ fn themes_command(args: ThemesArgs) -> Output {
     match args.action {
         None | Some(ThemesAction::List) => {
             let catalog = tipple_tui::theme::default_catalog();
-            let mut output = Output::ok(format_themes(catalog));
+            let mut output = Output::ok(format_themes(&catalog));
             if !catalog.warnings().is_empty() {
                 output.stderr = format!("{}\n", catalog.warnings().join("\n"));
             }
@@ -3802,6 +3965,113 @@ fn config_command(args: ConfigArgs) -> Output {
     }
 }
 
+pub fn format_semantic_results(
+    query: &str,
+    outcome: &tipple_tools::semantic::SemanticOutcome,
+) -> String {
+    let mut out = String::new();
+    out.push_str(&format!(
+        "semantic search \"{query}\" · ranking: {} · {} hit(s)\n",
+        outcome.ranking,
+        outcome.hits.len()
+    ));
+    for warning in &outcome.warnings {
+        out.push_str(&format!("warning: {warning}\n"));
+    }
+    for hit in &outcome.hits {
+        let symbol = hit
+            .symbol
+            .as_deref()
+            .map(|name| format!(" · {name}"))
+            .unwrap_or_default();
+        out.push_str(&format!(
+            "{}:{}-{}{} · score {:.2}\n",
+            hit.path, hit.start_line, hit.end_line, symbol, hit.score
+        ));
+        out.push_str(&format!("  {}\n", hit.snippet));
+        out.push_str(&format!("  why: {}\n", hit.reason));
+    }
+    if outcome.hits.is_empty() {
+        out.push_str("no semantic matches\n");
+    }
+    out
+}
+
+pub fn format_semantic_json(
+    query: &str,
+    outcome: &tipple_tools::semantic::SemanticOutcome,
+) -> String {
+    let hits: Vec<serde_json::Value> = outcome
+        .hits
+        .iter()
+        .map(|hit| {
+            serde_json::json!({
+                "path": hit.path,
+                "start_line": hit.start_line,
+                "end_line": hit.end_line,
+                "symbol": hit.symbol,
+                "score": hit.score,
+                "snippet": hit.snippet,
+                "reason": hit.reason,
+            })
+        })
+        .collect();
+    let value = serde_json::json!({
+        "query": query,
+        "ranking": outcome.ranking,
+        "backend": outcome.backend,
+        "hits": hits,
+        "warnings": outcome.warnings,
+        "stats": {
+            "files": outcome.stats.files_indexed + outcome.stats.files_reused,
+            "files_updated": outcome.stats.files_updated,
+            "files_reused": outcome.stats.files_reused,
+            "files_removed": outcome.stats.files_removed,
+            "files_skipped": outcome.stats.files_skipped,
+            "chunks": outcome.stats.chunks,
+            "chunks_embedded": outcome.stats.chunks_embedded,
+        },
+    });
+    serde_json::to_string_pretty(&value).unwrap_or_default()
+}
+
+fn search_command(args: SearchArgs) -> Output {
+    if !args.semantic {
+        return Output::error(
+            "tipple: pass --semantic to run semantic code search (`tipple search --semantic <query>`)"
+                .to_string(),
+        );
+    }
+    let query = args.query.join(" ");
+    if query.trim().is_empty() {
+        return Output::error("tipple: search query must not be empty".to_string());
+    }
+    let config = match load_config() {
+        Ok(config) => config,
+        Err(output) => return output,
+    };
+    let root = args.cwd.clone().unwrap_or_else(|| PathBuf::from("."));
+    let state_dir = tipple_config::paths().state_dir;
+    let progress = |message: &str| eprintln!("{message}");
+    let outcome = match tipple_tools::semantic::search(
+        &root,
+        &state_dir,
+        &config.semantic_search,
+        query.trim(),
+        args.limit,
+        args.rebuild,
+        Some(&progress),
+    ) {
+        Ok(outcome) => outcome,
+        Err(err) => return Output::error(format!("tipple search: {err}")),
+    };
+    if args.json {
+        Output::ok(format_semantic_json(query.trim(), &outcome))
+    } else {
+        Output::ok(format_semantic_results(query.trim(), &outcome))
+    }
+}
+
 fn editor_program_exists(program: &str) -> bool {
     if program.contains(std::path::MAIN_SEPARATOR) || program.contains('/') {
         return Path::new(program).is_file();
@@ -3864,13 +4134,16 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Hooks(args)) => with_runtime(hooks_command(args)),
         Some(Command::Undo(args)) => undo_command(args),
         Some(Command::Snapshot(args)) => snapshot_command(args),
+        Some(Command::Bisect(args)) => with_runtime(bisect_command(args)),
         Some(Command::Skills(args)) => skills_command(args),
         Some(Command::Plugins(args)) => extension_commands::plugins_command(args),
+        Some(Command::Search(args)) => search_command(args),
         Some(Command::Eval(args)) => with_runtime(eval_commands::eval_command(args, demo)),
         Some(Command::Themes(args)) => themes_command(args),
         Some(Command::Git(args)) => git_command(args, cli.cwd.clone()),
         Some(Command::Jobs(args)) => jobs_command(args),
         Some(Command::Safeguard(args)) => safeguard_commands::safeguard_command(args),
+        Some(Command::Env(args)) => env_commands::env_command(args),
         Some(Command::Attach(args)) => attach_commands::attach_command(args),
         Some(Command::Review(args)) => with_runtime(review_command(args)),
         Some(Command::Pr(args)) => pr_command(args, cli.cwd.clone()),
@@ -5161,6 +5434,39 @@ mod tests {
                 assert_eq!(args.args, vec!["status".to_string(), "--short".to_string()])
             }
             _ => panic!("expected git command"),
+        }
+    }
+
+    #[test]
+    fn env_command_parses_list_show_and_run() {
+        let cli = Cli::try_parse_from(["tipple", "env"]).unwrap();
+        match cli.command {
+            Some(Command::Env(args)) => assert!(args.action.is_none()),
+            _ => panic!("expected env command"),
+        }
+        let cli = Cli::try_parse_from(["tipple", "env", "list"]).unwrap();
+        match cli.command {
+            Some(Command::Env(args)) => assert!(matches!(args.action, Some(EnvAction::List))),
+            _ => panic!("expected env command"),
+        }
+        let cli = Cli::try_parse_from(["tipple", "env", "show", "test"]).unwrap();
+        match cli.command {
+            Some(Command::Env(args)) => match args.action {
+                Some(EnvAction::Show { name }) => assert_eq!(name, "test"),
+                _ => panic!("expected env show"),
+            },
+            _ => panic!("expected env command"),
+        }
+        let cli = Cli::try_parse_from(["tipple", "env", "run", "test", "--dry-run"]).unwrap();
+        match cli.command {
+            Some(Command::Env(args)) => match args.action {
+                Some(EnvAction::Run { name, dry_run }) => {
+                    assert_eq!(name, "test");
+                    assert!(dry_run);
+                }
+                _ => panic!("expected env run"),
+            },
+            _ => panic!("expected env command"),
         }
     }
 }

@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{OnceLock, RwLock};
 
 use crate::canvas::Color;
 
@@ -416,7 +416,7 @@ fn parse_theme(name: &str, raw: &str) -> Result<Theme, String> {
     Ok(theme)
 }
 
-fn parse_hex(value: &str) -> Option<Color> {
+pub fn parse_hex(value: &str) -> Option<Color> {
     let trimmed = value.trim();
     let hex = trimmed.strip_prefix('#').unwrap_or(trimmed);
     if !hex.chars().all(|ch| ch.is_ascii_hexdigit()) {
@@ -496,34 +496,139 @@ pub fn ensure_starter_template(themes_dir: &Path) -> Option<PathBuf> {
     Some(template)
 }
 
-static DEFAULT_CATALOG: OnceLock<ThemeCatalog> = OnceLock::new();
+pub fn color_to_hex(color: Color) -> String {
+    match color {
+        Color::Rgb(r, g, b) => format!("#{r:02x}{g:02x}{b:02x}"),
+        Color::Indexed(index) => format!("#{index:02x}{index:02x}{index:02x}"),
+        Color::Default => "#000000".to_string(),
+    }
+}
 
-pub fn default_catalog() -> &'static ThemeCatalog {
+pub fn token_color(theme: &Theme, index: usize) -> Color {
+    match TOKEN_NAMES.get(index).copied().unwrap_or("accent") {
+        "shimmer_base" => theme.shimmer_base,
+        "shimmer_peak" => theme.shimmer_peak,
+        "background" => theme.background,
+        "foreground" => theme.foreground,
+        "muted" => theme.muted,
+        "error" => theme.error,
+        "warning" => theme.warning,
+        "success" => theme.success,
+        "code_bg" => theme.code_bg,
+        "code_fg" => theme.code_fg,
+        "user" => theme.user,
+        "tool" => theme.tool,
+        "reasoning" => theme.reasoning,
+        "selected_bg" => theme.selected_bg,
+        "selected_fg" => theme.selected_fg,
+        _ => theme.accent,
+    }
+}
+
+pub fn set_token_color(theme: &mut Theme, index: usize, color: Color) {
+    if let Some(key) = TOKEN_NAMES.get(index).copied() {
+        let _ = set_token(theme, key, color);
+    }
+}
+
+pub fn adjust_token(theme: &mut Theme, index: usize, delta: i32) {
+    let Color::Rgb(r, g, b) = token_color(theme, index) else {
+        return;
+    };
+    let shift = |value: u8| (value as i32 + delta).clamp(0, 255) as u8;
+    set_token_color(theme, index, Color::Rgb(shift(r), shift(g), shift(b)));
+}
+
+pub fn theme_to_toml(theme: &Theme) -> String {
+    let mut out = String::new();
+    for (index, name) in TOKEN_NAMES.iter().enumerate() {
+        out.push_str(&format!(
+            "{name} = \"{}\"\n",
+            color_to_hex(token_color(theme, index))
+        ));
+    }
+    out
+}
+
+pub fn normalize_theme_name(raw: &str) -> Result<String, String> {
+    let name = raw.trim().to_ascii_lowercase();
+    if name.is_empty() {
+        return Err("theme name cannot be empty".to_string());
+    }
+    if name.len() > 32 {
+        return Err("theme name is too long (max 32 characters)".to_string());
+    }
+    if !name
+        .chars()
+        .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+    {
+        return Err("theme name may only use letters, digits, `-`, and `_`".to_string());
+    }
+    Ok(name)
+}
+
+pub fn save_theme_file(dir: &Path, name: &str, theme: &Theme) -> Result<PathBuf, String> {
+    let name = normalize_theme_name(name)?;
+    fs::create_dir_all(dir).map_err(|err| format!("could not create {}: {err}", dir.display()))?;
+    let path = dir.join(format!("{name}.toml"));
+    let body = format!(
+        "# TippleTree custom theme `{name}`, written by the theme editor.\n{}",
+        theme_to_toml(theme)
+    );
+    fs::write(&path, body).map_err(|err| format!("could not write {}: {err}", path.display()))?;
+    Ok(path)
+}
+
+static DEFAULT_CATALOG: OnceLock<RwLock<ThemeCatalog>> = OnceLock::new();
+
+fn catalog_lock() -> &'static RwLock<ThemeCatalog> {
     DEFAULT_CATALOG.get_or_init(|| {
         let user_dir = config_themes_dir();
         let _ = ensure_starter_template(&user_dir);
-        ThemeCatalog::load_with_dirs(&user_dir, &project_themes_dir())
+        RwLock::new(ThemeCatalog::load_with_dirs(
+            &user_dir,
+            &project_themes_dir(),
+        ))
     })
 }
 
+fn with_catalog<T>(f: impl FnOnce(&ThemeCatalog) -> T) -> T {
+    match catalog_lock().read() {
+        Ok(catalog) => f(&catalog),
+        Err(poisoned) => f(&poisoned.into_inner()),
+    }
+}
+
+pub fn reload_catalog() {
+    let catalog = ThemeCatalog::load_with_dirs(&config_themes_dir(), &project_themes_dir());
+    match catalog_lock().write() {
+        Ok(mut guard) => *guard = catalog,
+        Err(poisoned) => *poisoned.into_inner() = catalog,
+    }
+}
+
+pub fn default_catalog() -> ThemeCatalog {
+    with_catalog(|catalog| catalog.clone())
+}
+
 pub fn theme_count() -> usize {
-    default_catalog().len()
+    with_catalog(|catalog| catalog.len())
 }
 
 pub fn theme_by_name(name: &str) -> Theme {
-    default_catalog().by_name(name)
+    with_catalog(|catalog| catalog.by_name(name))
 }
 
 pub fn theme_index(name: &str) -> usize {
-    default_catalog().index(name)
+    with_catalog(|catalog| catalog.index(name))
 }
 
 pub fn theme_name_at(index: usize) -> &'static str {
-    default_catalog().name_at(index)
+    with_catalog(|catalog| catalog.name_at(index))
 }
 
 pub fn theme_names() -> Vec<&'static str> {
-    default_catalog().names()
+    with_catalog(|catalog| catalog.names())
 }
 
 #[cfg(test)]
@@ -658,5 +763,56 @@ mod tests {
         let catalog = ThemeCatalog::load_with_dirs(&user, &project);
         assert_eq!(catalog.len(), 6);
         assert!(catalog.warnings().is_empty());
+    }
+
+    #[test]
+    fn tokens_round_trip_through_toml_and_adjust_clamp() {
+        let mut theme = THEMES[4];
+        assert_eq!(token_color(&theme, 0), theme.accent);
+        assert_eq!(color_to_hex(theme.accent), "#1f7a4c");
+        set_token_color(&mut theme, 0, Color::Rgb(0x11, 0x22, 0x33));
+        assert_eq!(theme.accent, Color::Rgb(0x11, 0x22, 0x33));
+        adjust_token(&mut theme, 0, 12);
+        assert_eq!(theme.accent, Color::Rgb(0x1d, 0x2e, 0x3f));
+        adjust_token(&mut theme, 0, -200);
+        assert_eq!(theme.accent, Color::Rgb(0, 0, 0));
+        set_token_color(&mut theme, 0, THEMES[4].accent);
+        adjust_token(&mut theme, 0, 400);
+        assert_eq!(token_color(&theme, 0), Color::Rgb(255, 255, 255));
+        set_token_color(&mut theme, 0, THEMES[4].accent);
+        let toml = theme_to_toml(&theme);
+        for name in TOKEN_NAMES {
+            assert!(toml.contains(&format!("{name} = \"#")));
+        }
+        let parsed = parse_theme("roundtrip", &toml).unwrap();
+        for index in 0..TOKEN_NAMES.len() {
+            assert_eq!(token_color(&parsed, index), token_color(&theme, index));
+        }
+    }
+
+    #[test]
+    fn theme_names_are_normalized_and_validated() {
+        assert_eq!(normalize_theme_name("  Aurora-2 ").unwrap(), "aurora-2");
+        assert_eq!(normalize_theme_name("n_1").unwrap(), "n_1");
+        assert!(normalize_theme_name("").is_err());
+        assert!(normalize_theme_name("bad name").is_err());
+        assert!(normalize_theme_name("bad/name").is_err());
+        assert!(normalize_theme_name(&"a".repeat(33)).is_err());
+    }
+
+    #[test]
+    fn saved_theme_files_load_back_into_the_catalog() {
+        let (user, project) = temp_dirs();
+        let mut theme = THEMES[4];
+        set_token_color(&mut theme, 0, Color::Rgb(0x7f, 0xd1, 0xff));
+        let path = save_theme_file(&user, "Aurora", &theme).unwrap();
+        assert_eq!(path.file_name().unwrap(), "aurora.toml");
+        let catalog = ThemeCatalog::load_with_dirs(&user, &project);
+        assert_eq!(catalog.len(), 7);
+        let saved = catalog.by_name("aurora");
+        assert_eq!(saved.accent, Color::Rgb(0x7f, 0xd1, 0xff));
+        assert_eq!(saved.background, theme.background);
+        assert!(catalog.warnings().is_empty());
+        assert!(save_theme_file(&user, "bad name", &theme).is_err());
     }
 }
