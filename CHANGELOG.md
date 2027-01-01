@@ -674,3 +674,9 @@ First release of TippleTree, a terminal coding agent.
   `mod tests` item, so test-only helpers or literals mentioning `#[cfg(test)]`
   no longer hide production lines below them; documented in
   docs/hardening.md.
+- Flake hunt CI workflow: `.github/workflows/flake.yml` reruns the CLI
+  library tests and the timing-sensitive pty, platform, surface-extras,
+  experience, serve, and approvals suites five times every six hours (and on
+  manual dispatch with a `rounds` input), and `scripts/flake-hunt.sh` repeats
+  any test command locally, exiting non-zero on the first failing round;
+  documented in docs/hardening.md.
