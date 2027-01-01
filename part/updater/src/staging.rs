@@ -117,7 +117,7 @@ pub fn extract_binary(asset_name: &str, bytes: &[u8]) -> Result<Vec<u8>, UpdateE
             .file_name()
             .and_then(|name| name.to_str())
             .unwrap_or("");
-        if is_binary_name(name) {
+        if is_binary_name(name) && entry.header().entry_type().is_file() {
             if entry.size() > MAX_ARCHIVE_BYTES {
                 return Err(UpdateError::Parse(format!(
                     "archive entry exceeds the {MAX_ARCHIVE_BYTES} byte limit"
@@ -151,6 +151,13 @@ fn extract_zip_binary(asset_name: &str, bytes: &[u8]) -> Result<Vec<u8>, UpdateE
             .and_then(|name| name.into_string().ok())
             .unwrap_or_default();
         if !is_binary_name(&name) {
+            continue;
+        }
+        if file
+            .unix_mode()
+            .map(|mode| mode & 0o170000 == 0o120000)
+            .unwrap_or(false)
+        {
             continue;
         }
         if file.size() > MAX_ARCHIVE_BYTES {
@@ -201,6 +208,79 @@ mod tests {
         assert_eq!(extracted, b"binary-payload");
         let passthrough = extract_binary("tipple-linux-x86_64", b"raw").unwrap();
         assert_eq!(passthrough, b"raw");
+    }
+
+    #[test]
+    fn extract_binary_skips_symlink_and_directory_entries() {
+        use flate2::write::GzEncoder;
+        use flate2::Compression;
+        let mut builder = tar::Builder::new(Vec::new());
+        let mut symlink = tar::Header::new_gnu();
+        symlink.set_entry_type(tar::EntryType::Symlink);
+        symlink.set_size(0);
+        symlink.set_mode(0o777);
+        symlink.set_link_name("/bin/sh").unwrap();
+        symlink.set_cksum();
+        builder
+            .append_data(&mut symlink, "tipple", &[][..])
+            .unwrap();
+        let mut directory = tar::Header::new_gnu();
+        directory.set_entry_type(tar::EntryType::Directory);
+        directory.set_size(0);
+        directory.set_mode(0o755);
+        directory.set_cksum();
+        builder
+            .append_data(&mut directory, "tipple.exe", &[][..])
+            .unwrap();
+        let tar_bytes = builder.into_inner().unwrap();
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        std::io::Write::write_all(&mut encoder, &tar_bytes).unwrap();
+        let only_links = encoder.finish().unwrap();
+        let err = extract_binary("tipple-linux-x86_64.tar.gz", &only_links).unwrap_err();
+        assert!(matches!(err, UpdateError::MissingAsset(_)), "{err}");
+
+        let mut builder = tar::Builder::new(Vec::new());
+        let mut symlink = tar::Header::new_gnu();
+        symlink.set_entry_type(tar::EntryType::Symlink);
+        symlink.set_size(0);
+        symlink.set_mode(0o777);
+        symlink.set_link_name("/bin/sh").unwrap();
+        symlink.set_cksum();
+        builder
+            .append_data(&mut symlink, "tipple", &[][..])
+            .unwrap();
+        let payload = b"real-binary";
+        let mut regular = tar::Header::new_gnu();
+        regular.set_entry_type(tar::EntryType::Regular);
+        regular.set_size(payload.len() as u64);
+        regular.set_mode(0o755);
+        regular.set_cksum();
+        builder
+            .append_data(&mut regular, "tipple", &payload[..])
+            .unwrap();
+        let tar_bytes = builder.into_inner().unwrap();
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        std::io::Write::write_all(&mut encoder, &tar_bytes).unwrap();
+        let archive = encoder.finish().unwrap();
+        let extracted = extract_binary("tipple-linux-x86_64.tar.gz", &archive).unwrap();
+        assert_eq!(extracted, payload);
+    }
+
+    #[test]
+    fn extract_binary_skips_zip_symlink_entries() {
+        use std::io::Write;
+        use zip::write::SimpleFileOptions;
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let symlink = SimpleFileOptions::default().unix_permissions(0o120777);
+        writer.start_file("tipple.exe", symlink).unwrap();
+        writer.write_all(b"/bin/sh").unwrap();
+        let regular =
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        writer.start_file("tipple.exe", regular).unwrap();
+        writer.write_all(b"windows-payload").unwrap();
+        let archive = writer.finish().unwrap().into_inner();
+        let extracted = extract_binary("tipple-windows-x86_64.zip", &archive).unwrap();
+        assert_eq!(extracted, b"windows-payload");
     }
 
     #[test]

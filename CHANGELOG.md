@@ -4,6 +4,7 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- Updater archive extraction accepts only regular files named `tipple`/`tipple.exe`, skipping symlink, hard-link, and directory entries instead of staging an empty binary.
 - Policy rules for git tools: git tools now map to policy actions, with
   `git_sync`/`git_commit`/`git_merge`/`git_rebase`/`git_stash`/`git_tag`/
   `git_branch`/`git_remote`/`git_worktree`/`git_reset`/`git_stage` checked as
