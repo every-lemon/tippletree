@@ -6,6 +6,7 @@ pub mod custom;
 pub mod git_ops;
 pub mod lsp_support;
 pub mod mcp;
+pub mod quality;
 pub mod registry;
 pub mod rust_support;
 pub mod review;

@@ -130,6 +130,12 @@ First release of TippleTree, a terminal coding agent.
 
 ### Core features
 
+- Lint and coverage loops: `lint` and `coverage` built-in tools auto-detect
+  the project's linter (cargo clippy, eslint, ruff, go vet) and coverage
+  runner (cargo llvm-cov, go cover, jest coverage, pytest-cov), parse their
+  output into structured issues or line coverage percentages, and support
+  command overrides; `[tools.lint] auto_after_edit` appends `[lint]` issues to
+  edit results; documented in docs/quality.md.
 - Snapshot sandbox: the `snapshot` tool and `tipple snapshot
   list|create|restore|delete` capture the workspace filesystem (skipping VCS
   and build directories) and restore it, removing files created since the

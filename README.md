@@ -110,6 +110,10 @@ writes `config.toml` for you.
 - Default TippleTree brand theme (Canopy Green, Deep Canopy, Ink, Snow) with
   splash bulb light-up, streaming pulse, tool spinner, completion flourish,
   and reduced-motion controls.
+- Lint and coverage loops: `lint` (cargo clippy, eslint, ruff, go vet) and
+  `coverage` (cargo llvm-cov, go cover, jest, pytest-cov) tools with structured
+  results and auto-detection, optional `[tools.lint] auto_after_edit` appending
+  lint issues to edit results; see [docs/quality.md](docs/quality.md).
 - Snapshot sandbox: `tipple snapshot` and the `snapshot` tool fork the workspace
   tree before risky shell commands (`rm`, `git reset`, `git clean`, installs,
   ...) and roll back restored and removed files on demand; limits and
