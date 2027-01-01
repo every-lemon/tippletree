@@ -815,10 +815,10 @@ mod tests {
     #[tokio::test]
     async fn viewer_can_read_but_not_act_in_a_workspace() {
         let members = "[[members]]\nname = \"alice\"\nrole = \"owner\"\n[[members]]\nname = \"carol\"\nrole = \"viewer\"\n";
-        let (state, dir) = workspace_state(members, "carol");
+        let (server_state, dir) = workspace_state(members, "carol");
         let port = 8788u16;
         let response = handle_request(
-            &state,
+            &server_state,
             &request(
                 "/api/whoami",
                 &[
@@ -836,7 +836,7 @@ mod tests {
         assert_eq!(payload["can_act"], false);
         assert_eq!(payload["workspace"], dir.display().to_string());
         let read = handle_request(
-            &state,
+            &server_state,
             &request(
                 "/api/stats",
                 &[
@@ -856,7 +856,7 @@ mod tests {
                 ("authorization", "Bearer secret-token"),
             ],
         );
-        let response = handle_request(&state, &post, port).await;
+        let response = handle_request(&server_state, &post, port).await;
         assert_eq!(response.status, 403);
         let payload: Value = serde_json::from_str(&response.body).expect("error json");
         let message = payload["error"].as_str().unwrap_or_default();
@@ -872,9 +872,9 @@ mod tests {
         let members = "[[members]]\nname = \"alice\"\nrole = \"owner\"\n[[members]]\nname = \"ed\"\nrole = \"editor\"\n";
         let port = 8788u16;
         for user in ["ed", "alice"] {
-            let (state, dir) = workspace_state(members, user);
+            let (server_state, dir) = workspace_state(members, user);
             let whoami = handle_request(
-                &state,
+                &server_state,
                 &request(
                     "/api/whoami",
                     &[
@@ -900,7 +900,7 @@ mod tests {
                     ("authorization", "Bearer secret-token"),
                 ],
             );
-            let response = handle_request(&state, &post, port).await;
+            let response = handle_request(&server_state, &post, port).await;
             assert_eq!(
                 response.status, 405,
                 "editors and owners pass the role gate"
@@ -912,10 +912,10 @@ mod tests {
     #[tokio::test]
     async fn non_members_are_rejected_and_legacy_workspaces_stay_owner() {
         let members = "[[members]]\nname = \"alice\"\nrole = \"owner\"\n";
-        let (state, dir) = workspace_state(members, "mallory");
+        let (server_state, dir) = workspace_state(members, "mallory");
         let port = 8788u16;
         let response = handle_request(
-            &state,
+            &server_state,
             &request(
                 "/api/stats",
                 &[
