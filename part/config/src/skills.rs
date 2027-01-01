@@ -411,4 +411,142 @@ mod tests {
         assert!(listing.contains("deploy"));
         assert!(listing.contains("deploy app"));
     }
+
+    #[test]
+    fn plugin_skills_load_when_enabled_and_report_plugin_problems() {
+        let root = TempDir::new("plugins");
+        let config_dir = root.path.join("config");
+        let cwd = root.path.join("project");
+        write_skill(
+            &config_dir.join("skills"),
+            "shared",
+            "---\nname: shared\ndescription: global shared\n---\nglobal steps\n",
+        );
+        let plugins = config_dir.join("plugins");
+        let good = plugins.join("good");
+        fs::create_dir_all(good.join("skills").join("shared")).unwrap();
+        fs::write(
+            good.join(".tipple-plugin.toml"),
+            "name = \"good\"\nversion = \"1.0.0\"\ndescription = \"good plugin\"\nskills = \"skills\"\n",
+        )
+        .unwrap();
+        fs::write(
+            good.join("skills").join("shared").join("SKILL.md"),
+            "---\nname: shared\ndescription: plugin shared\n---\nplugin steps\n",
+        )
+        .unwrap();
+        let disabled = plugins.join("off");
+        fs::create_dir_all(disabled.join("skills").join("dormant")).unwrap();
+        fs::write(
+            disabled.join(".tipple-plugin.toml"),
+            "name = \"off\"\nversion = \"1.0.0\"\nskills = \"skills\"\n",
+        )
+        .unwrap();
+        fs::write(
+            disabled.join("skills").join("dormant").join("SKILL.md"),
+            "---\nname: dormant\ndescription: dormant skill\n---\nnothing\n",
+        )
+        .unwrap();
+        let mismatch = plugins.join("mismatch");
+        fs::create_dir_all(&mismatch).unwrap();
+        fs::write(
+            mismatch.join(".tipple-plugin.toml"),
+            "name = \"other\"\nversion = \"1.0.0\"\n",
+        )
+        .unwrap();
+        fs::write(
+            config_dir.join("installed.json"),
+            serde_json::json!({
+                "plugins": {
+                    "good": {"source": "local", "commit": "abc", "enabled": true, "version": "1.0.0"},
+                    "off": {"source": "local", "commit": "abc", "enabled": false, "version": "1.0.0"},
+                    "mismatch": {"source": "local", "commit": "abc", "enabled": true, "version": "1.0.0"},
+                    "missing": {"source": "local", "commit": "abc", "enabled": true, "version": "1.0.0"}
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let report = SkillLoader::from_config_dir(&config_dir, &cwd).load();
+        assert_eq!(report.skills.len(), 1);
+        let shared = report.get("shared").unwrap();
+        assert_eq!(shared.description, "plugin shared");
+        assert_eq!(shared.instructions, "plugin steps");
+        assert!(!report
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("plugin off")));
+        assert!(!report
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("dormant")));
+        assert!(report
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("plugin mismatch")
+                && warning.contains("does not match its folder")));
+        assert!(report
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("plugin missing")));
+    }
+
+    #[test]
+    fn parse_skill_validates_names_and_instructions() {
+        let source = PathBuf::from("/tmp/skills/deploy/SKILL.md");
+        let skill = parse_skill(
+            "---\ndescription: deploy app\n---\nsteps\n",
+            "deploy",
+            &source,
+        )
+        .unwrap();
+        assert_eq!(skill.name, "deploy");
+        assert_eq!(skill.description, "deploy app");
+        assert_eq!(skill.instructions, "steps");
+        assert_eq!(skill.source, source);
+        let error = parse_skill(
+            "---\nname: bad name!\ndescription: x\n---\nsteps\n",
+            "fallback",
+            &source,
+        )
+        .unwrap_err();
+        assert!(error.contains("invalid skill name"), "{error}");
+        let error =
+            parse_skill("---\ndescription: x\n---\nsteps\n", "bad name", &source).unwrap_err();
+        assert!(error.contains("invalid skill name"), "{error}");
+        let error = parse_skill("---\ndescription: x\n---\n   \n", "deploy", &source).unwrap_err();
+        assert!(error.contains("no instructions"), "{error}");
+        let error = parse_skill("---\nname: deploy\n---\nsteps\n", "deploy", &source).unwrap_err();
+        assert!(error.contains("needs a description"), "{error}");
+        assert!(parse_skill("no frontmatter", "deploy", &source).is_err());
+    }
+
+    #[test]
+    fn loader_paths_follow_the_config_dir_and_cwd() {
+        let root = TempDir::new("paths");
+        let config_dir = root.path.join("cfg");
+        let cwd = root.path.join("work");
+        let loader = SkillLoader::from_config_dir(&config_dir, &cwd);
+        assert_eq!(loader.config_dir(), config_dir.as_path());
+        assert_eq!(loader.global_dir(), config_dir.join("skills"));
+        assert_eq!(loader.project_dir(), cwd.join(".tippletree").join("skills"));
+        let report = loader.load();
+        assert!(report.skills.is_empty());
+        assert!(report.warnings.is_empty());
+        assert_eq!(report.prompt_listing(), "");
+        let skill = parse_skill(
+            "---\ndescription: deploy app\n---\nsteps\n",
+            "deploy",
+            &cwd.join("SKILL.md"),
+        )
+        .unwrap();
+        let resolver = SkillResolver::from_skills(vec![skill.clone()]);
+        assert_eq!(resolver.names(), vec!["deploy".to_string()]);
+        assert!(resolver.get("missing").is_none());
+        let from_report = SkillResolver::from_report(SkillLoadReport {
+            skills: vec![skill],
+            warnings: Vec::new(),
+        });
+        assert!(from_report.get("deploy").is_some());
+    }
 }
