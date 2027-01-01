@@ -19,7 +19,7 @@ version instead:
 [... 4987 of 5200 lines (194311 chars) omitted ...]
 <last 40 lines>
 
-[tool output compressed: 201240 chars, 5200 lines; full text saved as out-19a1b2c3-0. Use tool_output {"id":"out-19a1b2c3-0","grep":"<pattern>"} to search it or tool_output {"id":"out-19a1b2c3-0","offset":<line>,"limit":<count>} to read specific lines.]
+[tool output compressed: 201240 chars, 5200 lines; full text saved as out-19a1b2c3-0. Use tool_output {"id":"out-19a1b2c3-0","action":"grep","pattern":"<pattern>"} to search it or tool_output {"id":"out-19a1b2c3-0","action":"read","offset":<line>,"limit":<count>} to read specific lines.]
 ```
 
 The head keeps roughly 60% of the character budget and the tail the other 40%,
