@@ -3,7 +3,7 @@ use std::path::Path;
 use glob::Pattern;
 use tipple_config::{profiles, Config, Permission, CONFIG_VERSION};
 use tipple_tui::fileopen::EditorCommand;
-use tipple_tui::keymap::{Chord, Keymap, ACTIONS};
+use tipple_tui::keymap::{preset, Chord, Keymap, ACTIONS, PRESETS};
 
 use crate::{Output, ProfileAction};
 
@@ -74,6 +74,24 @@ pub fn validate_config(
             format!(
                 "config version {} is newer than supported version {CONFIG_VERSION}",
                 config.config_version
+            ),
+        ));
+    }
+
+    if !matches!(
+        config
+            .general
+            .update_channel
+            .trim()
+            .to_ascii_lowercase()
+            .as_str(),
+        "stable" | "beta" | "nightly"
+    ) {
+        issues.push(ConfigIssue::error(
+            "general.update_channel",
+            format!(
+                "unknown update channel `{}` (use stable, beta, or nightly)",
+                config.general.update_channel
             ),
         ));
     }
@@ -232,8 +250,28 @@ pub fn validate_config(
     }
 
     let mut bound_chords: Vec<(String, String)> = Vec::new();
+    if let Some(name) = config.keys.get("preset") {
+        match preset(name) {
+            Some(found) => {
+                for (action, text) in found.bindings {
+                    if !config.keys.contains_key(*action) {
+                        if let Ok(chord) = Chord::parse(text) {
+                            bound_chords.push(((*action).to_string(), chord.display()));
+                        }
+                    }
+                }
+            }
+            None => issues.push(ConfigIssue::warning(
+                "keys.preset",
+                format!("unknown keybinding preset `{name}`; using defaults"),
+            )),
+        }
+    }
     for (action, text) in &config.keys {
         let key = format!("keys.{action}");
+        if action == "preset" {
+            continue;
+        }
         if !ACTIONS.iter().any(|spec| spec.name == action) {
             issues.push(ConfigIssue::warning(
                 key,
@@ -832,6 +870,16 @@ pub fn apply_config_set(
             config.general.offline = parsed;
             Ok(format!("general.offline = {parsed}"))
         }
+        "general.update_channel" => {
+            let lowered = value.to_ascii_lowercase();
+            if !matches!(lowered.as_str(), "stable" | "beta" | "nightly") {
+                return Err(format!(
+                    "general.update_channel: expected stable, beta, or nightly, got `{value}`"
+                ));
+            }
+            config.general.update_channel = lowered.clone();
+            Ok(format!("general.update_channel = {lowered}"))
+        }
         "general.max_concurrent" => {
             let parsed = parse_usize(key, value, 1)?;
             config.general.max_concurrent = parsed;
@@ -1192,6 +1240,18 @@ pub fn apply_config_set(
         _ => {
             if let Some(action) = key.strip_prefix("keys.") {
                 let action = action.trim();
+                if action == "preset" {
+                    let requested = value.trim().to_ascii_lowercase();
+                    if requested != "default" && preset(&requested).is_none() {
+                        let names: Vec<&str> = PRESETS.iter().map(|preset| preset.name).collect();
+                        return Err(format!(
+                            "keys.preset: unknown preset `{value}` (available: {}, default)",
+                            names.join(", ")
+                        ));
+                    }
+                    config.keys.insert("preset".to_string(), requested.clone());
+                    return Ok(format!("keys.preset = {requested}"));
+                }
                 let spec = ACTIONS
                     .iter()
                     .find(|spec| spec.name == action)
@@ -1426,6 +1486,30 @@ mod tests {
     }
 
     #[test]
+    fn set_accepts_keybinding_presets() {
+        let mut config = Config::default();
+        apply_config_set(&mut config, "keys.preset", "vim", THEMES, known_providers()).unwrap();
+        assert_eq!(config.keys.get("preset").map(String::as_str), Some("vim"));
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        assert!(issues.iter().all(|issue| issue.key != "keys.preset"));
+        let err = apply_config_set(
+            &mut config,
+            "keys.preset",
+            "nope",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap_err();
+        assert!(err.contains("unknown preset"));
+        let mut bad = Config::default();
+        bad.keys.insert("preset".to_string(), "nope".to_string());
+        let issues = validate_config(&bad, THEMES, known_providers(), &providers_ok);
+        assert!(issues
+            .iter()
+            .any(|issue| issue.key == "keys.preset" && issue.message.contains("unknown")));
+    }
+
+    #[test]
     fn default_config_validates_cleanly() {
         let config = Config::default();
         let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
@@ -1453,6 +1537,7 @@ mod tests {
             .or_default()
             .insert("[".to_string(), Permission::Allow);
         config.general.theme = "missing-theme".to_string();
+        config.general.update_channel = "hourly".to_string();
         config.general.editor = Some("definitely-not-a-real-editor-xyz".to_string());
 
         let issues = validate_config(&config, THEMES, known_providers(), &|_| false);
@@ -1467,6 +1552,7 @@ mod tests {
         assert!(joined.contains("warning: keys.not_an_action: unknown keybinding action"));
         assert!(joined.contains("error: tools.rules.shell: invalid glob pattern"));
         assert!(joined.contains("error: general.theme: unknown theme"));
+        assert!(joined.contains("error: general.update_channel:"));
         assert!(joined.contains("error: general.editor: editor program"));
         assert!(has_errors(&issues));
     }
@@ -1643,6 +1729,15 @@ mod tests {
         assert!(config.general.offline);
         apply_config_set(
             &mut config,
+            "general.update_channel",
+            "Beta",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap();
+        assert_eq!(config.general.update_channel, "beta");
+        apply_config_set(
+            &mut config,
             "general.max_concurrent",
             "4",
             THEMES,
@@ -1736,6 +1831,15 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.contains("budget.warn_at"));
+        let err = apply_config_set(
+            &mut config,
+            "general.update_channel",
+            "hourly",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap_err();
+        assert!(err.contains("general.update_channel"));
         let err = apply_config_set(
             &mut config,
             "general.max_concurrent",
