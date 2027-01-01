@@ -205,3 +205,90 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(path: Option<String>, ask: Option<&str>, json: bool) -> ExplainArgs {
+        ExplainArgs {
+            path,
+            ask: ask.map(str::to_string),
+            json,
+            model: None,
+            provider: None,
+        }
+    }
+
+    fn temp_repo(label: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "tipple-explain-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/main.rs"), "fn main() {}\n").unwrap();
+        root
+    }
+
+    #[tokio::test]
+    async fn missing_directory_reports_a_clean_error() {
+        let missing = std::env::temp_dir().join("tipple-explain-does-not-exist");
+        let output = explain_command(
+            args(Some(missing.to_string_lossy().into_owned()), None, false),
+            true,
+        )
+        .await;
+        assert_ne!(output.code, 0);
+        assert!(
+            output.stderr.contains("not a directory"),
+            "stderr: {}",
+            output.stderr
+        );
+        assert!(output.stdout.is_empty());
+    }
+
+    #[tokio::test]
+    async fn overview_json_lists_repository_files() {
+        let root = temp_repo("json");
+        let output = explain_command(
+            args(Some(root.to_string_lossy().into_owned()), None, true),
+            true,
+        )
+        .await;
+        assert_eq!(output.code, 0, "stderr: {}", output.stderr);
+        let parsed: serde_json::Value = serde_json::from_str(&output.stdout).unwrap();
+        assert!(
+            output.stdout.contains("main.rs"),
+            "overview json: {}",
+            output.stdout
+        );
+        assert!(parsed.is_object());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn overview_text_mentions_rust_and_entry_file() {
+        let root = temp_repo("text");
+        let output = explain_command(
+            args(Some(root.to_string_lossy().into_owned()), None, false),
+            true,
+        )
+        .await;
+        assert_eq!(output.code, 0, "stderr: {}", output.stderr);
+        assert!(
+            output.stdout.contains("main.rs"),
+            "overview text: {}",
+            output.stdout
+        );
+        assert!(
+            output.stdout.to_ascii_lowercase().contains("rust"),
+            "language missing: {}",
+            output.stdout
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}
