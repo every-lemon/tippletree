@@ -98,6 +98,7 @@ pub struct GeneralConfig {
     pub max_concurrent: usize,
     pub profile: Option<String>,
     pub offline: bool,
+    pub update_channel: String,
 }
 
 pub fn offline_mode(config: &Config) -> bool {
@@ -125,6 +126,7 @@ impl Default for GeneralConfig {
             max_concurrent: 2,
             profile: None,
             offline: false,
+            update_channel: "stable".to_string(),
         }
     }
 }

@@ -24,6 +24,38 @@ pub use version::Version;
 
 pub const DEFAULT_CHANNEL: &str = "stable";
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateChannel {
+    Stable,
+    Beta,
+    Nightly,
+}
+
+impl UpdateChannel {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "stable" | "" => Some(Self::Stable),
+            "beta" => Some(Self::Beta),
+            "nightly" => Some(Self::Nightly),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Beta => "beta",
+            Self::Nightly => "nightly",
+        }
+    }
+}
+
+impl fmt::Display for UpdateChannel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 pub fn current_version() -> &'static str {
     tipple_core::VERSION
 }
@@ -94,7 +126,7 @@ pub enum PrepareOutcome {
     Staged(ApplyRequest),
 }
 
-pub async fn prepare_update<C: ReleaseClient + ?Sized>(
+pub async fn prepare_update<C: ReleaseClient + ?Sized + Sync>(
     client: &C,
     current_version: &str,
     check_only: bool,
@@ -102,9 +134,33 @@ pub async fn prepare_update<C: ReleaseClient + ?Sized>(
     staging_dir: &Path,
     out: &mut dyn Write,
 ) -> Result<PrepareOutcome, UpdateError> {
-    let _ = writeln!(out, "checking GitHub releases for {REPO}");
+    prepare_update_for_channel(
+        client,
+        current_version,
+        UpdateChannel::Stable,
+        check_only,
+        installed,
+        staging_dir,
+        out,
+    )
+    .await
+}
+
+pub async fn prepare_update_for_channel<C: ReleaseClient + ?Sized + Sync>(
+    client: &C,
+    current_version: &str,
+    channel: UpdateChannel,
+    check_only: bool,
+    installed: &Path,
+    staging_dir: &Path,
+    out: &mut dyn Write,
+) -> Result<PrepareOutcome, UpdateError> {
+    let _ = writeln!(out, "checking GitHub releases for {REPO} ({channel})");
     let _ = out.flush();
-    let release = client.latest_release().await?;
+    let release = client
+        .latest_release_for(channel)
+        .await?
+        .ok_or_else(|| UpdateError::MissingAsset(format!("no {channel} release published")))?;
     let candidate = match evaluate_release(&release, current_version)? {
         Some(candidate) => candidate,
         None => {
@@ -226,6 +282,8 @@ mod tests {
             ],
             html_url: "https://example.test/release".to_string(),
             body: String::new(),
+            prerelease: tag.contains('-'),
+            draft: false,
         }
     }
 
@@ -243,6 +301,40 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn beta_channel_selects_beta_release() {
+        let hash = sha256_hex(b"new-binary");
+        let client = FakeClient::new(
+            release_fixture("v0.0.2-beta.1"),
+            format!("{hash}  tipple-linux-x86_64.tar.gz\n"),
+            b"new-binary".to_vec(),
+        );
+        let mut out: Vec<u8> = Vec::new();
+        let dir = temp_dir("beta-channel");
+        let stable = block_on(prepare_update_for_channel(
+            &client,
+            "0.0.1",
+            UpdateChannel::Stable,
+            true,
+            Path::new("/bin/tipple"),
+            &dir,
+            &mut out,
+        ));
+        assert!(stable.is_err());
+        let beta = block_on(prepare_update_for_channel(
+            &client,
+            "0.0.1",
+            UpdateChannel::Beta,
+            true,
+            Path::new("/bin/tipple"),
+            &dir,
+            &mut out,
+        ))
+        .unwrap();
+        assert!(matches!(beta, PrepareOutcome::Available(_)));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
