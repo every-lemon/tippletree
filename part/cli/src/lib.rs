@@ -27,6 +27,7 @@ pub mod marketplace_install;
 pub mod mcp_commands;
 pub mod multi_commands;
 pub mod notify;
+pub mod perf_commands;
 pub mod run;
 pub mod safeguard_commands;
 pub mod snippet_commands;
@@ -35,6 +36,7 @@ pub mod sync_commands;
 pub mod sync_hub;
 pub mod team_commands;
 pub mod telemetry_commands;
+pub mod test_commands;
 pub mod testgen_commands;
 pub mod tools_commands;
 pub mod watch_commands;
@@ -273,6 +275,73 @@ pub struct TestgenArgs {
     pub provider: Option<String>,
     #[arg(long, help = "Maximum agent turns")]
     pub max_turns: Option<usize>,
+}
+
+#[derive(Args, Debug)]
+pub struct TestArgs {
+    #[command(subcommand)]
+    pub action: TestAction,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum TestAction {
+    #[command(about = "Run only the tests that cover the changed files")]
+    Affected(TestAffectedArgs),
+    #[command(about = "Report uncovered branches in the edited files and loop until covered")]
+    Loop(TestLoopArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct TestAffectedArgs {
+    #[arg(
+        long,
+        value_name = "REF",
+        help = "Compare against this git ref instead of the working tree"
+    )]
+    pub base: Option<String>,
+    #[arg(long, help = "Print the selected test targets without running them")]
+    pub dry_run: bool,
+    #[arg(long, help = "Print the selection and results as JSON")]
+    pub json: bool,
+    #[arg(long, value_name = "COMMAND", help = "Override the test command")]
+    pub test_command: Option<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct TestLoopArgs {
+    #[arg(
+        long,
+        value_name = "REF",
+        help = "Compare against this git ref instead of the working tree"
+    )]
+    pub base: Option<String>,
+    #[arg(
+        long,
+        value_name = "PCT",
+        help = "Stop once overall line coverage reaches this percentage"
+    )]
+    pub target: Option<f64>,
+    #[arg(long, value_name = "N", help = "Maximum loop iterations (default 3)")]
+    pub max_iterations: Option<usize>,
+    #[arg(
+        long,
+        value_name = "PATH",
+        help = "Files to report gaps for (repeatable, default: changed files)"
+    )]
+    pub file: Vec<String>,
+    #[arg(long, value_name = "COMMAND", help = "Override the coverage command")]
+    pub coverage_command: Option<String>,
+    #[arg(
+        long,
+        help = "Report uncovered branches without running the test agent"
+    )]
+    pub no_agent: bool,
+    #[arg(long, help = "Print the loop report as JSON")]
+    pub json: bool,
+    #[arg(short, long, help = "Model to use for the test agent")]
+    pub model: Option<String>,
+    #[arg(long, help = "Provider to use for the test agent")]
+    pub provider: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -1039,6 +1108,62 @@ pub struct SkillsArgs {
 pub struct BenchArgs {
     #[command(subcommand)]
     pub action: Option<BenchAction>,
+}
+
+#[derive(Args, Debug)]
+pub struct PerfArgs {
+    #[command(subcommand)]
+    pub action: Option<PerfAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum PerfAction {
+    #[command(about = "Time hot-path workloads and compare against a stored baseline")]
+    Run {
+        #[arg(long, default_value_t = tipple_tools::DEFAULT_ITERATIONS, help = "Iterations per workload")]
+        iterations: u32,
+        #[arg(long, help = "Run only workloads whose name contains this text")]
+        filter: Option<String>,
+        #[arg(
+            long,
+            default_value = "main",
+            help = "Baseline label to compare against"
+        )]
+        baseline: String,
+        #[arg(
+            long,
+            value_name = "LABEL",
+            help = "Save this run as a baseline under this label"
+        )]
+        save_baseline: Option<String>,
+        #[arg(
+            long,
+            default_value_t = tipple_tools::DEFAULT_THRESHOLD_PCT,
+            help = "Fail when a workload regresses by more than this percent"
+        )]
+        threshold: f64,
+        #[arg(long, help = "Print the run and comparison as JSON")]
+        json: bool,
+    },
+    #[command(about = "Name the hottest functions of a run via perf or a timing wrapper")]
+    Sample {
+        #[arg(long, default_value_t = tipple_tools::DEFAULT_ITERATIONS, help = "Iterations per workload for the timing wrapper")]
+        iterations: u32,
+        #[arg(long, default_value_t = 8, help = "Maximum functions to report")]
+        top: usize,
+        #[arg(long, help = "Print the profile as JSON")]
+        json: bool,
+        #[arg(
+            last = true,
+            help = "Command to profile; omit for the built-in workloads"
+        )]
+        command: Vec<String>,
+    },
+    #[command(about = "List stored performance baselines")]
+    List {
+        #[arg(long, help = "Print the baseline list as JSON")]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -2077,6 +2202,10 @@ pub enum Command {
     Remote(RemoteArgs),
     #[command(about = "Benchmark models on your repo's eval tasks and pick a route per role")]
     Bench(BenchArgs),
+    #[command(
+        about = "Time hot paths against a stored baseline and profile the hottest functions"
+    )]
+    Perf(PerfArgs),
     #[command(about = "Search code semantically with a local index")]
     Search(SearchArgs),
     #[command(about = "Search the tree-sitter symbol and content index")]
@@ -2140,6 +2269,8 @@ pub enum Command {
         about = "Explain the repository layout, languages, entry points, and build/test commands"
     )]
     Explain(ExplainArgs),
+    #[command(about = "Run the tests that cover changed files, or loop on coverage gaps")]
+    Test(TestArgs),
     #[command(about = "Write tests for the least-covered code using coverage gaps")]
     Testgen(TestgenArgs),
     #[command(about = "Start the JSON-RPC app-server on stdin/stdout")]
@@ -8741,6 +8872,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Eval(args)) => with_runtime(eval_commands::eval_command(args, demo)),
         Some(Command::Remote(args)) => with_runtime(remote_command(args)),
         Some(Command::Bench(args)) => with_runtime(bench_commands::bench_command(args, demo)),
+        Some(Command::Perf(args)) => perf_commands::perf_command(args),
         Some(Command::Themes(args)) => themes_command(args),
         Some(Command::Git(args)) => git_command(args, cli.cwd.clone()),
         Some(Command::Jobs(args)) => jobs_command(args),
@@ -8768,6 +8900,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::ShellHook { shell }) => fix_last_commands::shell_hook_command(&shell),
         Some(Command::Explain(args)) => with_runtime(explain_commands::explain_command(args, demo)),
         Some(Command::Testgen(args)) => with_runtime(testgen_commands::testgen_command(args, demo)),
+        Some(Command::Test(args)) => with_runtime(test_commands::test_command(args)),
         Some(Command::Pr(args)) => pr_command(args, cli.cwd.clone()),
         Some(Command::Ci(args)) => ci_command(args, cli.cwd.clone()),
         Some(Command::Issue(args)) => with_runtime(issue_command(args, cli.cwd.clone())),

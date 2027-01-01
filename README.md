@@ -65,6 +65,8 @@ writes `config.toml` for you.
 | `tipple checklist [--json] [path]` | Show the per-repo review checklist from `.tipple/review.md`, which is added to the agent system prompt and checked by the second-opinion reviewer |
 | `tipple explain [path] [--json] [--ask <question>]` | Repository onboarding overview: languages, top directories, manifests with build/test commands, entry points, tests, docs, CI, and project guidance; `--ask` answers a question with the read-only `explore` agent grounded in the overview |
 | `tipple testgen [--top <n>] [--target <pct>] [--dry-run] [--no-verify]` | Coverage-guided test generation: rank the least-covered source files with their uncovered line ranges, run the `testgen` agent to write tests, and report the coverage delta |
+| `tipple test affected [--base <ref>] [--dry-run] [--json]` | Run only the tests that cover changed files, mapping changed paths to cargo packages/test targets and module test files and falling back to the full suite when no target matches |
+| `tipple test loop [--target <pct>] [--max-iterations <n>] [--file <path>] [--no-agent] [--json]` | Coverage-guided fix loop: report uncovered line ranges in the files just edited, run the `testgen` agent to close them, and stop on target reached, failing tests, no progress, or the iteration limit |
 | `tipple run --long` / `tipple sessions long <id>` | Bounded autonomous long sessions with start/min/max timing, budgets, tick cadence, stop reasons, persistent log/report, and resumable state |
 | `tipple chat` (`tipple -i`) | Line-based interactive chat: streaming output, multiline input, slash commands (`/model`, `/agent`, `/compact`, `/sessions`, `/resume`, `/new`, `/help`, `/quit`), persisted sessions, `--resume <id>` |
 | `tipple serve [--model <name>] [--provider <p>] [--agent <name>]` | Headless JSON-RPC 2.0 app-server on stdin/stdout for editor integrations; honours `--cwd` and `--demo`, streams turn notifications, relays permission requests, and exits cleanly when stdin closes |
@@ -535,6 +537,7 @@ command reference, and the generated reference pages in sync.
 - [docs/capabilities.md](docs/capabilities.md) — the `probe_capabilities` tool for context, output limits, and tool-calling support
 - [docs/local-models.md](docs/local-models.md) — local model servers with Ollama and llama.cpp
 - [docs/bench.md](docs/bench.md) — benchmarking model routes with `tipple bench`
+- [docs/perf.md](docs/perf.md) — timing hot paths, stored baselines, and `tipple perf sample`
 - [docs/evals.md](docs/evals.md) — eval suites, checks, and regression workflow
 - [docs/mcp.md](docs/mcp.md) — MCP servers over stdio or streamable HTTP
 - [docs/plugins.md](docs/plugins.md) — skill installs and the plugin manifest format
