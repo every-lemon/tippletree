@@ -147,6 +147,10 @@ writes `config.toml` for you.
   automatic server detection, initialize/didOpen/didChange handling,
   diagnostics for edited files appended to edit results, hover, definition,
   and document symbols; see [docs/lsp.md](docs/lsp.md).
+- Notebooks (`notebook` tool): read Jupyter `.ipynb` cells and stored outputs,
+  execute code cells in order with the local `python3`, capture stdout, stderr,
+  trailing expression values, and tracebacks, and write outputs and execution
+  counts back; see [docs/notebook.md](docs/notebook.md).
 - Interactive Git panel tab with branch ahead/behind counts, staged/unstaged/untracked
   entries, branches, stashes, in-progress operations/conflicts, and staged diff
   previews; `/git` in the TUI and chat runs status, stage/unstage/hunk/line staging,
@@ -241,6 +245,7 @@ markdown answer.
 - [docs/brand.md](docs/brand.md) — naming rules, logo files, palette, and the terminal mark
 - [docs/jobs.md](docs/jobs.md) — background jobs: tool, CLI, TUI panel, and app-server events
 - [docs/safeguard.md](docs/safeguard.md) — the built-in Safeguard safety layer for offensive security requests
+- [docs/notebook.md](docs/notebook.md) — the `notebook` tool for reading and executing Jupyter cells
 - [CHANGELOG.md](CHANGELOG.md) — what shipped in 0.0.1
 - [docs/install.md](docs/install.md), [docs/architecture.md](docs/architecture.md),
   [docs/security.md](docs/security.md), [docs/tui-design.md](docs/tui-design.md)
