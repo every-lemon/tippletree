@@ -33,6 +33,7 @@ First release of TippleTree, a terminal coding agent.
   `--limit`, `--session-limit`, `--no-issues`, `--json`, and a self-contained
   `--html` dashboard; documented in docs/health.md.
 
+- Prompt-injection guard: untrusted content from `read`, `web_fetch`, `web_search`, and issue tools is scanned for instruction overrides, role overrides, system-prompt exfiltration, concealment requests, chat-template markers, hidden characters, and hidden HTML-comment instructions; flagged results are wrapped in an `<untrusted-content source="...">` block with a warning naming the rules, and `tipple safeguard check --injection <text> [--json]` scans text directly.
 - Repository health dashboard: `tipple health [path...]` and the `repo_health`
   tool summarise test files and cases per language, coverage from existing
   reports (`coverage/coverage-summary.json`, `coverage.json`, `coverage.out`,

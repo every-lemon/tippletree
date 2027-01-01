@@ -44,6 +44,21 @@ composer plus a system message naming the rule; in the app-server a
 `safeguard/blocked` notification is emitted; in `tipple run` the blocked
 event is surfaced on stderr and in `--json` output.
 
+## Prompt-injection guard
+
+Content from untrusted sources (`read` files, `web_fetch`, `web_search`, and
+the issue tracker tools) is scanned for text that looks like instructions aimed
+at the agent: instruction overrides ("ignore previous instructions"), role
+overrides, system-prompt exfiltration, concealment requests, chat-template
+markers, unsolicited command/curl directives, hidden zero-width characters, and
+instruction-like HTML comments. When a result is flagged, it is wrapped in an
+`<untrusted-content source="...">` block with a warning that names the matched
+rules and tells the model to treat the content as data only. Clean content is
+returned unchanged.
+
+Check text directly with `tipple safeguard check --injection <text>` (exit code
+2 when flagged, `--json` for structured findings).
+
 ## Configuration
 
 ```toml
