@@ -865,6 +865,10 @@ the manifest version is rewritten, the changelog section is inserted under the
 committed, and the tag is created. Applying refuses to run on a dirty working
 tree unless `--allow-dirty` is passed.
 
+Planning also refuses before anything is written when the commit range since
+the previous tag is empty, when the target tag already exists, or when the
+requested version is not greater than the current one.
+
 | Command | Meaning |
 | --- | --- |
 | `tipple release` | print the plan for a patch bump |
