@@ -1406,6 +1406,33 @@ chunked by Markdown headings and tagged `doc`. Project knowledge lives in
 
 All subcommands accept `--json`. The agent also has a `knowledge` tool with
 `add`, `search`, `list`, `remove`, and `ingest` actions.
+## `tipple tools`
+
+Define custom tools in TOML without touching Rust or `config.toml`. A tool file
+lives in `$XDG_CONFIG_HOME/tippletree/tools/<name>.toml` (global) or
+`.tippletree/tools/<name>.toml` in the workspace (project, wins on name
+clashes); the file stem is the tool name unless `name` is set.
+
+| Command | Meaning |
+| --- | --- |
+| `tipple tools` / `tipple tools list [--json]` | list custom tools from tool files and `[tools.custom]`, with their source and description |
+| `tipple tools validate [file]` | validate one tool file, or every discovered tool file |
+| `tipple tools new <name> [--dir <path>]` | write a template tool file into `.tippletree/tools` |
+
+```toml
+# .tippletree/tools/hello.toml
+description = "Print a greeting"
+command = ["echo", "hello {name}"]
+parameters = { type = "object", properties = { name = { type = "string" } }, required = ["name"] }
+timeout = 5000
+permission = "ask"
+```
+
+Tool files take the same keys as `[tools.custom.<name>]`: `description`,
+`command` (shell line or argv array), `parameters` (JSON schema), `timeout`,
+`permission`, and `env_allowlist`. A `command` entry of `[tools.custom]` with
+the same name wins over a tool file.
+
 ## `tipple workspace`
 
 A team workspace is a shared folder that a team keeps sessions, memory, and
