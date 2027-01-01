@@ -875,6 +875,27 @@ tipple release --bump minor --apply --notes-file dist/notes.md
 gh release create v0.1.0 --notes-file dist/notes.md dist/*
 ```
 
+## `tipple db`
+
+Database clients for SQLite and PostgreSQL connections declared under
+`[databases.<name>]` (or passed as a `sqlite://`/`postgres://` URL).
+
+```sh
+tipple db list                          # configured connections with redacted targets
+tipple db introspect app --json         # tables, columns, and indexes
+tipple db query app "select count(*) from users" --format json
+tipple db migrate app --schema schema.sql --apply
+```
+
+| Command | Meaning |
+| --- | --- |
+| `tipple db list [--json]` | list configured connections with redacted targets |
+| `tipple db introspect <target> [--json]` | show tables, columns, and indexes for a connection |
+| `tipple db query <target> <sql> [--max-rows <n>] [--format table\|json\|csv] [--write] [--timeout-ms <n>]` | run a read-only SQL query with a row limit (`--write` allows modifying statements on a read-write connection) |
+| `tipple db migrate <target> --schema <file> [--apply] [--json]` | draft a migration from a desired schema file, and apply it with `--apply` |
+
+The same connections back the `sql` tool. See [data.md](data.md).
+
 ## `tipple artifacts`
 
 Write a bundle of brand-styled repository artifacts into one directory:
@@ -1265,6 +1286,29 @@ The same search is available to the agent as the `semantic_search` tool
 (`query`, optional `path`, `limit`, `rebuild`) and in the TUI workspace search
 overlay (`Ctrl+Shift+F`): cycle fields with `Tab` to `mode` and press `Enter`
 to switch between text and semantic search.
+
+## `tipple code-search <query>`
+
+Search the tree-sitter symbol index by name or qualified path. The index is
+built per workspace under the state directory and refreshed for changed files
+on each run; hits print `path:line`, the symbol kind and name, and the score,
+followed by an index summary.
+
+```sh
+tipple code-search parse_config
+tipple code-search --limit 5 --json "engine"
+tipple code-search --rebuild --cwd /repo "parse_config"
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--rebuild` | rebuild the index from scratch |
+| `--cwd <dir>` | workspace to index (defaults to the current directory) |
+| `--limit <n>` | maximum number of hits (default 20, capped at 100) |
+| `--json` | print the hits and index statistics as JSON |
+
+The same index backs the `code_search` tool. See
+[code-search.md](code-search.md).
 
 ## `tipple sessions`
 
