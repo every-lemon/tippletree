@@ -12,8 +12,13 @@ pub const PLUGINS_DIR: &str = "plugins";
 pub const SKILLS_DIR: &str = "skills";
 
 pub fn validate_extension_name(kind: &str, name: &str) -> Result<String, String> {
-    let name = name.trim();
-    if name.is_empty() {
+    let trimmed = name.trim();
+    if trimmed != name {
+        return Err(format!(
+            "invalid {kind} name `{name}`: leading or trailing whitespace is not allowed"
+        ));
+    }
+    if trimmed.is_empty() {
         return Err(format!("{kind} name cannot be empty"));
     }
     if name == "." || name == ".." {
@@ -378,6 +383,8 @@ mod tests {
     #[test]
     fn rejects_unsafe_manifest_values() {
         assert!(PluginManifest::parse("name = \"../evil\"\nversion = \"1.0.0\"\n").is_err());
+        assert!(PluginManifest::parse("name = \" padded \"\nversion = \"1.0.0\"\n").is_err());
+        assert!(validate_extension_name("plugin", " padded ").is_err());
         assert!(PluginManifest::parse(
             "name = \"ok\"\nversion = \"1.0.0\"\nskills = \"../shared\"\n"
         )
