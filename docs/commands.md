@@ -1929,6 +1929,8 @@ recorded in `installed.json`.
 | `tipple plugins search [query] [--index <src>] [--json]` | Search the marketplace index over names, descriptions, authors, and tags |
 | `tipple plugins install <name> [--index <src>] [--force] [--json]` | Install a marketplace entry after verifying its archive sha256 and manifest |
 | `tipple plugins update [name] [--index <src>] [--json]` | Reinstall installed plugins whose index entry has a newer version |
+| `tipple plugins validate <dir> [--json]` | Check a plugin directory before publishing: manifest, skills directory, hook scripts, WASM modules |
+| `tipple plugins pack <dir> [--output <file>] [--json]` | Validate and pack a plugin directory into a reproducible `.tar.gz`, printing its sha256 and an index entry |
 
 Enabled plugin skills load between global skills and project skills, and
 plugin hook entries run through the same hook engine as `config.toml`
@@ -1968,6 +1970,27 @@ tipple eval suites
 tipple eval run core
 tipple eval run core --model claude-sonnet-4-5 --json
 tipple eval run .tippletree/evals/team.toml --filter write-file
+```
+
+## `tipple conflicts`
+
+`tipple conflicts` inspects merge conflicts in the working tree and can
+resolve them while printing every choice it made.
+
+| Command | Meaning |
+| --- | --- |
+| `tipple conflicts list [--json]` | list files with unresolved conflict markers |
+| `tipple conflicts show [file] [--json]` | print both sides of each conflict with surrounding context and the recent commits touching the range |
+| `tipple conflicts resolve <file> --choose ours\|theirs\|union [--dry-run] [--verify]` | apply one resolution to every conflict in the file, print what was chosen, and optionally compile the affected crate |
+
+`union` keeps both sides and drops exact duplicate lines. A resolution is
+never written silently: each hunk's choice is printed, and the file is left
+untouched if a conflict marker would remain.
+
+```sh
+tipple conflicts list
+tipple conflicts show src/lib.rs
+tipple conflicts resolve src/lib.rs --choose union --verify
 ```
 
 ## `tipple replay`
