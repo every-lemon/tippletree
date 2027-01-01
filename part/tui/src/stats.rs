@@ -397,6 +397,8 @@ mod tests {
         UsageRecord {
             timestamp: now - day_offset * day_ms,
             session: Some(session.to_string()),
+            turn: 0,
+            request: 0,
             provider: provider.to_string(),
             model: model.to_string(),
             input_tokens: 100,
