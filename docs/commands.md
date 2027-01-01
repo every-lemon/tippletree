@@ -127,8 +127,10 @@ resumes that turn from the exact message that was last persisted and prints
 `resuming interrupted turn in session <id>`. Orphaned tool calls are answered
 with an error tool result saying the run stopped before the tool returned so
 the model can retry if needed. Resuming with a new prompt repairs any
-orphaned tool calls first, and the same repair runs automatically in the TUI,
-chat, and app-server before the next turn.
+orphaned tool calls first, and every assistant message in the history is
+repaired, so calls left unanswered by an earlier crash are also filled in
+rather than only the last turn. The same repair runs automatically in the
+TUI, chat, and app-server before the next turn.
 
 File references in the transcript (paths in `read`/`write`/`edit` tool
 cards, inline code that names an existing workspace file, and `@` mentions)

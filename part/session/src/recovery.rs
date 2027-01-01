@@ -72,53 +72,66 @@ pub fn detect_interrupted(messages: &[Message]) -> Option<InterruptedTurn> {
 }
 
 pub fn repair_interrupted(messages: &mut Vec<Message>) -> bool {
-    let Some(assistant_index) = messages
-        .iter()
-        .rposition(|message| message.role == Role::Assistant)
-    else {
-        return false;
-    };
-    let call_ids: Vec<String> = messages[assistant_index]
-        .content
-        .iter()
-        .filter_map(|block| match block {
-            Content::ToolUse { id, .. } => Some(id.clone()),
-            _ => None,
-        })
-        .collect();
-    if call_ids.is_empty() {
-        return false;
-    }
-    let answered: Vec<String> = messages[assistant_index + 1..]
-        .iter()
-        .filter(|message| message.role == Role::Tool)
-        .flat_map(|message| message.content.iter())
-        .filter_map(|block| match block {
-            Content::ToolResult { tool_use_id, .. } => Some(tool_use_id.clone()),
-            _ => None,
-        })
-        .collect();
-    let missing: Vec<Content> = call_ids
-        .iter()
-        .filter(|id| !answered.contains(id))
-        .map(|id| Content::ToolResult {
-            tool_use_id: id.clone(),
-            content: INTERRUPTED_TOOL_MESSAGE.to_string(),
-            is_error: true,
-        })
-        .collect();
-    if missing.is_empty() {
-        return false;
-    }
-    let insert_at = assistant_index + 1;
-    if let Some(next) = messages.get_mut(insert_at) {
-        if next.role == Role::Tool {
-            next.content.extend(missing);
-            return true;
+    let mut repaired = false;
+    let mut output: Vec<Message> = Vec::with_capacity(messages.len());
+    let mut index = 0;
+    while index < messages.len() {
+        let message = messages[index].clone();
+        output.push(message.clone());
+        index += 1;
+        if message.role != Role::Assistant {
+            continue;
+        }
+        let call_ids: Vec<String> = message
+            .content
+            .iter()
+            .filter_map(|block| match block {
+                Content::ToolUse { id, .. } => Some(id.clone()),
+                _ => None,
+            })
+            .collect();
+        if call_ids.is_empty() {
+            continue;
+        }
+        let start = index;
+        while index < messages.len() && messages[index].role == Role::Tool {
+            index += 1;
+        }
+        let answered: Vec<String> = messages[start..index]
+            .iter()
+            .flat_map(|message| message.content.iter())
+            .filter_map(|block| match block {
+                Content::ToolResult { tool_use_id, .. } => Some(tool_use_id.clone()),
+                _ => None,
+            })
+            .collect();
+        let missing: Vec<Content> = call_ids
+            .iter()
+            .filter(|id| !answered.contains(id))
+            .map(|id| Content::ToolResult {
+                tool_use_id: id.clone(),
+                content: INTERRUPTED_TOOL_MESSAGE.to_string(),
+                is_error: true,
+            })
+            .collect();
+        if missing.is_empty() {
+            output.extend(messages[start..index].iter().cloned());
+            continue;
+        }
+        repaired = true;
+        if start < index {
+            let mut first = messages[start].clone();
+            first.content.extend(missing);
+            output.push(first);
+            output.extend(messages[start + 1..index].iter().cloned());
+        } else {
+            output.push(Message::new(Role::Tool, missing));
         }
     }
-    messages.insert(insert_at, Message::new(Role::Tool, missing));
-    true
+    if repaired {
+        *messages = output;
+    }
+    repaired
 }
 
 #[cfg(test)]
@@ -216,6 +229,86 @@ mod tests {
             }
             other => panic!("unexpected: {other:?}"),
         }
+    }
+
+    #[test]
+    fn repairs_dangling_calls_from_an_earlier_crash() {
+        let mut messages = vec![
+            Message::user("list files"),
+            tool_call_message(),
+            Message::user("try again"),
+            Message::new(
+                Role::Assistant,
+                vec![Content::ToolUse {
+                    id: "call_2".to_string(),
+                    name: "shell".to_string(),
+                    input: serde_json::json!({"command": "ls"}),
+                }],
+            ),
+        ];
+        assert!(repair_interrupted(&mut messages));
+        assert_eq!(messages.len(), 6);
+        assert_eq!(messages[2].role, Role::Tool);
+        assert_eq!(messages[3].role, Role::User);
+        assert_eq!(messages[5].role, Role::Tool);
+        assert_eq!(placeholder_ids(&messages[2]), vec!["call_1"]);
+        assert_eq!(placeholder_ids(&messages[5]), vec!["call_2"]);
+        assert!(!repair_interrupted(&mut messages));
+    }
+
+    #[test]
+    fn repairs_partially_answered_tool_calls() {
+        let mut messages = vec![
+            Message::user("run both"),
+            Message::new(
+                Role::Assistant,
+                vec![
+                    Content::ToolUse {
+                        id: "call_1".to_string(),
+                        name: "shell".to_string(),
+                        input: serde_json::json!({"command": "ls"}),
+                    },
+                    Content::ToolUse {
+                        id: "call_2".to_string(),
+                        name: "shell".to_string(),
+                        input: serde_json::json!({"command": "pwd"}),
+                    },
+                ],
+            ),
+            Message::new(
+                Role::Tool,
+                vec![Content::ToolResult {
+                    tool_use_id: "call_1".to_string(),
+                    content: "files".to_string(),
+                    is_error: false,
+                }],
+            ),
+        ];
+        assert!(repair_interrupted(&mut messages));
+        assert_eq!(messages.len(), 3);
+        let tool = &messages[2];
+        assert_eq!(placeholder_ids(tool), vec!["call_1", "call_2"]);
+        match &tool.content[0] {
+            Content::ToolResult {
+                content, is_error, ..
+            } => {
+                assert_eq!(content, "files");
+                assert!(!is_error);
+            }
+            other => panic!("unexpected block: {other:?}"),
+        }
+        assert!(!repair_interrupted(&mut messages));
+    }
+
+    fn placeholder_ids(message: &Message) -> Vec<String> {
+        message
+            .content
+            .iter()
+            .filter_map(|block| match block {
+                Content::ToolResult { tool_use_id, .. } => Some(tool_use_id.clone()),
+                _ => None,
+            })
+            .collect()
     }
 
     #[test]
