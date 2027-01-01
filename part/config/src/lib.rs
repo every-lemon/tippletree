@@ -25,6 +25,7 @@ pub mod secrets;
 pub mod skills;
 pub mod snippets;
 pub mod telemetry;
+pub mod workspace;
 
 pub use agents::{AgentDefinition, AgentLoadReport, AgentLoader, AgentMode};
 pub use commands::{
