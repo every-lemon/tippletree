@@ -1,4 +1,5 @@
 use std::fs;
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -57,6 +58,7 @@ fn run_shell(cwd: &Path, command: &str, timeout_secs: u64) -> CommandOutcome {
         .stdin(Stdio::null())
         .stdout(Stdio::from(file))
         .stderr(Stdio::from(stderr_file))
+        .process_group(0)
         .spawn()
     {
         Ok(child) => child,
@@ -81,6 +83,7 @@ fn run_shell(cwd: &Path, command: &str, timeout_secs: u64) -> CommandOutcome {
             }
             Ok(None) => {
                 if started.elapsed() > Duration::from_secs(timeout_secs.max(1)) {
+                    tipple_sandbox::kill_process_group(child.id());
                     let _ = child.kill();
                     let _ = child.wait();
                     timed_out = true;
