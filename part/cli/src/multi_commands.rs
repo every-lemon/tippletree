@@ -27,7 +27,7 @@ pub fn list_command(args: &MultiArgs) -> Output {
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let manifest_path = match &args.manifest {
         Some(path) => path.clone(),
-        None => match tipple_config::find_manifest(&cwd) {
+        None => match tipple_config::find_repo_manifest(&cwd) {
             Some(path) => path,
             None => {
                 return Output::error(format!(

@@ -51,7 +51,7 @@ pub fn manifest_path(root: &Path) -> PathBuf {
     root.join(REPO_MANIFEST_FILE)
 }
 
-pub fn find_manifest(start: &Path) -> Option<PathBuf> {
+pub fn find_repo_manifest(start: &Path) -> Option<PathBuf> {
     let mut current = Some(start);
     for _ in 0..4 {
         let dir = current?;

@@ -50,7 +50,7 @@ pub use install::{
     InstalledSkillOutcome, PluginSummary,
 };
 pub use multi_repo::{
-    current_git_branch, find_manifest, load_manifest, manifest_path, parse_manifest,
+    current_git_branch, find_repo_manifest, load_manifest, manifest_path, parse_manifest,
     resolve_repo_dir, validate_manifest, RepoEntry, RepoManifest, RepoSettings, MAX_MANIFEST_REPOS,
     REPO_MANIFEST_FILE,
 };
