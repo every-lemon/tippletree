@@ -81,7 +81,10 @@ fn unversioned_config() -> u32 {
 pub mod knowledge;
 pub mod memory;
 
-pub use custom_tools::{load_tool_files, parse_tool_file, tool_dirs, CustomToolFile};
+pub use custom_tools::{
+    load_tool_files, parse_tool_file, render_tool_file, tool_dirs, validate_tool_name,
+    CustomToolFile,
+};
 pub use knowledge::{
     format_hits, IngestReport, KnowledgeEntry, KnowledgeError, KnowledgeHit, KnowledgePaths,
     KnowledgeScope, KnowledgeStore,

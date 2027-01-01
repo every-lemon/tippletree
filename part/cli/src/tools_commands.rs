@@ -74,7 +74,7 @@ fn validate(paths: &Paths, cwd: &Path, path: Option<PathBuf>) -> Output {
     let mut valid = 0;
     match path {
         Some(path) => match parse_tool_file(&path) {
-            Ok(file) => valid += 1,
+            Ok(_) => valid += 1,
             Err(message) => errors.push(format!("{}: {message}", path.display())),
         },
         None => {
