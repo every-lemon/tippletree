@@ -93,6 +93,24 @@ impl Message {
         }
     }
 
+    pub fn user_with_images(
+        text: impl Into<String>,
+        images: Vec<crate::image::ImageContent>,
+    ) -> Self {
+        let mut content = Vec::with_capacity(images.len() + 1);
+        let text = text.into();
+        if !text.is_empty() {
+            content.push(Content::text(text));
+        }
+        for image in images {
+            content.push(Content::image(image));
+        }
+        Self {
+            role: Role::User,
+            content,
+        }
+    }
+
     pub fn assistant(text: impl Into<String>) -> Self {
         Self {
             role: Role::Assistant,

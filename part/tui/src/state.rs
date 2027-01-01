@@ -4767,6 +4767,29 @@ impl TuiState {
         vec![Effect::SetAgent(name)]
     }
 
+    fn remove_last_image_token(&mut self) {
+        let tokens: Vec<&str> = self.input.split_whitespace().collect();
+        let Some(position) = tokens
+            .iter()
+            .rposition(|token| crate::mentions::is_image_path(token))
+        else {
+            return;
+        };
+        let mut rebuilt = String::new();
+        for (index, token) in tokens.into_iter().enumerate() {
+            if index == position {
+                continue;
+            }
+            if !rebuilt.is_empty() {
+                rebuilt.push(' ');
+            }
+            rebuilt.push_str(token);
+        }
+        self.input = rebuilt;
+        self.cursor = self.input.chars().count();
+        self.pasted_note = None;
+    }
+
     fn handle_composer_key(&mut self, key: KeyEvent) -> Vec<Effect> {
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         let alt = key.modifiers.contains(KeyModifiers::ALT);
@@ -4816,6 +4839,35 @@ impl TuiState {
             KeyCode::Char('k') if ctrl => self.kill_to_end(),
             KeyCode::Char('w') if ctrl => self.delete_word_back(),
             KeyCode::Char('h') if ctrl => self.backspace(),
+            KeyCode::Char('v') if ctrl => {
+                match tipple_provider::clipboard_image() {
+                    Ok((bytes, media_type)) => {
+                        match tipple_provider::save_attachment(&bytes, Some(&media_type)) {
+                            Ok(image) => {
+                                if let tipple_provider::ImageSource::Path { path } = &image.source {
+                                    self.insert_str(&format!("@{path} "));
+                                    self.pasted_note = Some(format!(
+                                        "attached image {} ({} bytes)",
+                                        image
+                                            .dimensions()
+                                            .map(|(w, h)| format!("{w}×{h}"))
+                                            .unwrap_or_else(|| image.media_type.clone()),
+                                        image.size_bytes.unwrap_or(0)
+                                    ));
+                                }
+                                self.refresh_mention();
+                            }
+                            Err(err) => self.info = Some(format!("cannot attach image: {err}")),
+                        }
+                    }
+                    Err(err) => self.info = Some(format!("clipboard: {err}")),
+                }
+                return Vec::new();
+            }
+            KeyCode::Backspace if alt => {
+                self.remove_last_image_token();
+                return Vec::new();
+            }
             KeyCode::Backspace => self.backspace(),
             KeyCode::Delete => self.delete_forward(),
             KeyCode::Left => {

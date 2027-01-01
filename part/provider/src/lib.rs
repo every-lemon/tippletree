@@ -23,7 +23,8 @@ pub use copilot::CopilotProvider;
 pub use eventstream::EventStreamDecoder;
 pub use gemini::{GeminiDecoder, GeminiProvider};
 pub use image::{
-    content_hash, ImageContent, ImageMediaType, ImageSource, MAX_IMAGE_BYTES,
+    clipboard_image, content_hash, image_dimensions, image_from_base64, save_attachment,
+    supports_images, ImageContent, ImageMediaType, ImageSource, MAX_IMAGE_BYTES,
     MAX_SESSION_INLINE_BYTES,
 };
 pub use sigv4::{sign_headers, AwsCredentials};

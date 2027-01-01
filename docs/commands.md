@@ -43,8 +43,11 @@ tipple --demo
 The TUI has a `/` palette (`/agent`, `/skill`, `/compact`, `/undo`,
 `/checkpoints`, `/diff`, `/copy`, `/tool`, `/export`, `/usage`, `/cwd`, `/memory`, `/permissions`, `/model`, `/sessions`,
 `/new`, `/settings`, `/theme [name]`, `/edit`, `/rewind [n]`, `/open <path>[:line]`, `/search <query>`, `/find`, `/mouse`, `/animations`, `/clear`,
-`/help`, `/quit`), `@` file mentions, command templates, and an `@`-mention
-context injector. `/cwd [path]` switches the workspace (starting a new session
+`/help`, `/quit`), `@` file mentions (including image attachments such as
+`@shot.png`), `Ctrl+V` clipboard image attachments (Linux `wl-paste`/`xclip`), command
+templates, and an `@`-mention context injector. Image chips show filename,
+dimensions, and size; `Alt+Backspace` removes the last chip before sending, and
+text-only models warn and drop attachments cleanly. `/cwd [path]` switches the workspace (starting a new session
 rooted there); with no path it opens a workspace picker that browses from the
 current folder upward or accepts a typed path, fuzzy-filters recent projects,
 and stores recents in `$XDG_STATE_HOME/tippletree/workspaces.json`. The TUI can
@@ -255,6 +258,14 @@ the final report path go to stderr. Resume an interrupted run with
 ```sh
 tipple run --long --goal "update the docs" "Audit and update docs/"
 tipple sessions long 1a2cf0f0a61a5ee00
+```
+
+## `tipple run` image input
+
+Attach one or more local images with `--image <path>`; supported formats are PNG, JPEG, GIF, and WebP up to 5 MiB. Images are encoded for vision-capable providers; text-only models warn and drop them with a note in the prompt. Image references persist in session JSONL by path plus content hash, not base64.
+
+```sh
+tipple run --image screenshot.png "What is wrong in this UI?"
 ```
 
 ## `tipple run`

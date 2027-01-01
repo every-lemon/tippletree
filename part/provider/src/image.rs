@@ -178,6 +178,164 @@ impl ImageContent {
     pub fn sanitize_for_session(&self) -> Self {
         self.bounded_for_session(MAX_SESSION_INLINE_BYTES)
     }
+
+    pub fn dimensions(&self) -> Option<(u32, u32)> {
+        let bytes = self.bytes().ok()?;
+        image_dimensions(&bytes)
+    }
+}
+
+pub fn image_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.len() >= 24 && bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        let width = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+        let height = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+        return Some((width, height));
+    }
+    if bytes.len() >= 10 && (bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")) {
+        let width = u16::from_le_bytes([bytes[6], bytes[7]]) as u32;
+        let height = u16::from_le_bytes([bytes[8], bytes[9]]) as u32;
+        return Some((width, height));
+    }
+    if bytes.len() >= 4 && bytes[0] == 0xff && bytes[1] == 0xd8 {
+        let mut index = 2usize;
+        while index + 9 < bytes.len() {
+            if bytes[index] != 0xff {
+                index += 1;
+                continue;
+            }
+            let marker = bytes[index + 1];
+            index += 2;
+            if marker == 0xd8 || marker == 0xd9 || marker == 0x01 || (0xd0..=0xd7).contains(&marker) {
+                continue;
+            }
+            if index + 2 > bytes.len() {
+                break;
+            }
+            let length = u16::from_be_bytes([bytes[index], bytes[index + 1]]) as usize;
+            if matches!(marker, 0xc0 | 0xc1 | 0xc2 | 0xc3 | 0xc5 | 0xc6 | 0xc7 | 0xc9 | 0xca | 0xcb | 0xcd | 0xce | 0xcf) {
+                if index + 7 <= bytes.len() {
+                    let height =
+                        u16::from_be_bytes([bytes[index + 3], bytes[index + 4]]) as u32;
+                    let width =
+                        u16::from_be_bytes([bytes[index + 5], bytes[index + 6]]) as u32;
+                    return Some((width, height));
+                }
+                break;
+            }
+            if length < 2 {
+                break;
+            }
+            index += length;
+        }
+    }
+    if bytes.len() >= 30 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        match &bytes[12..16] {
+            b"VP8X" => {
+                let width = 1 + (bytes[24] as u32 | (bytes[25] as u32) << 8 | (bytes[26] as u32) << 16);
+                let height = 1 + (bytes[27] as u32 | (bytes[28] as u32) << 8 | (bytes[29] as u32) << 16);
+                return Some((width, height));
+            }
+            b"VP8 " if bytes.len() >= 30 => {
+                let width = u16::from_le_bytes([bytes[26], bytes[27]]) as u32 & 0x3fff;
+                let height = u16::from_le_bytes([bytes[28], bytes[29]]) as u32 & 0x3fff;
+                return Some((width, height));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+pub fn save_attachment(bytes: &[u8], media_type: Option<&str>) -> Result<ImageContent, String> {
+    let image = ImageContent::from_bytes(bytes, media_type, MAX_IMAGE_BYTES)?;
+    let media = ImageMediaType::from_mime(&image.media_type)
+        .ok_or_else(|| "unsupported image type".to_string())?;
+    let hash = image
+        .hash
+        .clone()
+        .unwrap_or_else(|| content_hash(bytes));
+    let dir = tipple_config::paths().state_dir.join("attachments");
+    fs::create_dir_all(&dir).map_err(|err| format!("cannot create attachment dir: {err}"))?;
+    let path = dir.join(format!("{hash}.{}", media.extension()));
+    if !path.is_file() {
+        fs::write(&path, bytes).map_err(|err| format!("cannot save attachment: {err}"))?;
+    }
+    Ok(ImageContent {
+        media_type: image.media_type,
+        source: ImageSource::Path {
+            path: path.to_string_lossy().to_string(),
+        },
+        hash: Some(hash),
+        size_bytes: Some(bytes.len()),
+    })
+}
+
+pub fn image_from_base64(data: &str, media_type: Option<&str>) -> Result<ImageContent, String> {
+    let bytes = STANDARD
+        .decode(data.trim())
+        .map_err(|err| format!("invalid base64 image: {err}"))?;
+    save_attachment(&bytes, media_type)
+}
+
+pub fn clipboard_image() -> Result<(Vec<u8>, String), String> {
+    let attempts: [(&str, &[&str]); 4] = [
+        ("wl-paste", &["--no-newline", "--type", "image/png"]),
+        ("wl-paste", &["--no-newline", "--type", "image/jpeg"]),
+        ("xclip", &["-selection", "clipboard", "-t", "image/png", "-o"]),
+        ("xclip", &["-selection", "clipboard", "-t", "image/jpeg", "-o"]),
+    ];
+    for (program, args) in attempts {
+        if let Ok(output) = std::process::Command::new(program).args(args).output() {
+            if output.status.success() && !output.stdout.is_empty() {
+                let bytes = output.stdout;
+                if let Some(media) = ImageMediaType::sniff(&bytes) {
+                    return Ok((bytes, media.mime().to_string()));
+                }
+            }
+        }
+    }
+    Err("no image in clipboard (tried wl-paste and xclip)".to_string())
+}
+
+pub fn supports_images(provider: &str, model: &str) -> bool {
+    let provider = provider.trim().to_ascii_lowercase();
+    let model_lower = model.trim().to_ascii_lowercase();
+    if matches!(
+        model_lower.as_str(),
+        "" | "default" | "mock" | "mock-1" | "mock-2" | "demo" | "model"
+    ) {
+        return matches!(
+            provider.as_str(),
+            "anthropic" | "openai" | "gemini" | "vertex" | "openrouter" | "bedrock" | "copilot"
+        );
+    }
+    if model_lower.contains("gpt-3.5")
+        || model_lower == "gpt-4"
+        || model_lower.contains("text-only")
+        || model_lower.contains("text-")
+    {
+        return false;
+    }
+    let provider_supports = matches!(
+        provider.as_str(),
+        "anthropic" | "openai" | "gemini" | "vertex" | "openrouter" | "bedrock" | "copilot"
+    ) || (matches!(provider.as_str(), "mistral" | "xai" | "groq")
+        && (model_lower.contains("vision") || model_lower.contains("pixtral")));
+    provider_supports
+        && (model_lower.contains("vision")
+            || model_lower.contains("claude")
+            || model_lower.contains("gpt-4o")
+            || model_lower.contains("gpt-4.1")
+            || model_lower.contains("gpt-5")
+            || model_lower.contains("gemini")
+            || model_lower.contains("pixtral")
+            || model_lower.contains("llava")
+            || model_lower.contains("qwen-vl")
+            || model_lower.contains("llama-3.2")
+            || model_lower.starts_with("o1")
+            || model_lower.starts_with("o3")
+            || model_lower.starts_with("o4")
+            || matches!(provider.as_str(), "anthropic" | "gemini" | "vertex"))
 }
 
 pub fn content_hash(bytes: &[u8]) -> String {
@@ -223,6 +381,27 @@ mod tests {
         assert!(image.hash.is_some());
         assert_eq!(image.bytes().unwrap(), PNG.to_vec());
         assert_eq!(image.base64().unwrap(), STANDARD.encode(PNG));
+    }
+
+    #[test]
+    fn reads_image_dimensions_and_model_vision_support() {
+        let mut png = vec![0u8; 24];
+        png[..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
+        png[16..20].copy_from_slice(&640u32.to_be_bytes());
+        png[20..24].copy_from_slice(&480u32.to_be_bytes());
+        assert_eq!(image_dimensions(&png), Some((640, 480)));
+        assert!(supports_images("anthropic", "claude-sonnet-4-5"));
+        assert!(supports_images("openai", "gpt-4o"));
+        assert!(supports_images("gemini", "gemini-2.5-pro"));
+        assert!(supports_images("openrouter", "gpt-4o"));
+        assert!(supports_images("openai", "model"));
+        assert!(!supports_images("openai", "gpt-3.5-turbo"));
+        assert!(!supports_images("ollama", "llama3"));
+    }
+
+    #[test]
+    fn base64_helper_rejects_invalid_data() {
+        assert!(image_from_base64("not-base64!!!", None).is_err());
     }
 
     #[test]

@@ -512,20 +512,90 @@ impl Server {
                 "missing sessionId",
             )));
         };
-        let input = params
+        let mut input = params
             .get("input")
             .or_else(|| params.get("prompt"))
             .and_then(Value::as_str)
             .map(str::to_string);
-        let Some(input) = input else {
-            return RequestOutcome::Immediate(Err(RpcError::new(-32602, "missing input")));
-        };
+        let images_param = params.get("images").cloned();
         let Some(session) = self.sessions.get(&session_id) else {
             return RequestOutcome::Immediate(Err(RpcError::new(
                 -32004,
                 format!("session not found: {session_id}"),
             )));
         };
+        let mut images = Vec::new();
+        if let Some(value) = images_param {
+            let entries = match value {
+                Value::Array(items) => items,
+                other => vec![other],
+            };
+            for entry in entries {
+                let parsed = match &entry {
+                    Value::String(path) => {
+                        let path = Path::new(path);
+                        let resolved = if path.is_absolute() {
+                            path.to_path_buf()
+                        } else {
+                            Path::new(&session.cwd).join(path)
+                        };
+                        tipple_provider::ImageContent::from_path(
+                            &resolved,
+                            tipple_provider::MAX_IMAGE_BYTES,
+                        )
+                    }
+                    Value::Object(object) => {
+                        if let Some(path) = object.get("path").and_then(Value::as_str) {
+                            let resolved = if Path::new(path).is_absolute() {
+                                PathBuf::from(path)
+                            } else {
+                                Path::new(&session.cwd).join(path)
+                            };
+                            tipple_provider::ImageContent::from_path(
+                                &resolved,
+                                tipple_provider::MAX_IMAGE_BYTES,
+                            )
+                        } else if let Some(data) = object
+                            .get("data")
+                            .or_else(|| object.get("base64"))
+                            .and_then(Value::as_str)
+                        {
+                            let media = object
+                                .get("mediaType")
+                                .or_else(|| object.get("media_type"))
+                                .and_then(Value::as_str);
+                            tipple_provider::image_from_base64(data, media)
+                        } else {
+                            Err("image object needs path or data".to_string())
+                        }
+                    }
+                    _ => Err("image must be a path or object".to_string()),
+                };
+                match parsed {
+                    Ok(image) => images.push(image),
+                    Err(err) => {
+                        return RequestOutcome::Immediate(Err(RpcError::new(
+                            -32602,
+                            format!("invalid image: {err}"),
+                        )))
+                    }
+                }
+            }
+        }
+        if !images.is_empty()
+            && !tipple_provider::supports_images(&session.provider, &session.model)
+        {
+            images.clear();
+            let note = "[image attachment(s) omitted: model is text-only]";
+            match input.as_mut() {
+                Some(text) => {
+                    text.push_str("\n");
+                    text.push_str(note);
+                }
+                None => input = Some(note.to_string()),
+            }
+        }
+        let input = input.unwrap_or_default();
         let provider = match (self.options.provider_factory)(&session.provider, &session.model) {
             Ok(provider) => provider,
             Err(err) => {
@@ -583,7 +653,7 @@ impl Server {
         .with_mcp_config(self.options.config.clone());
         let _ = &mut agent;
         let mut messages = session.history.clone();
-        messages.push(Message::user(input));
+        messages.push(Message::user_with_images(input, images));
         let cancel = Cancellation::new();
         let (events, handle) = agent.run_in_background(messages, cancel.clone());
         let request_id = self.pending_request_id.clone().unwrap_or(Value::Null);
