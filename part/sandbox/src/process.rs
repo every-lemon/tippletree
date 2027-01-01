@@ -24,3 +24,13 @@ pub fn apply_start_limits(command: &mut Command, limits: &ResourceLimits) {
     #[cfg(not(unix))]
     let _ = (command, limits);
 }
+
+pub fn isolate_std_process_group(command: &mut std::process::Command) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    #[cfg(not(unix))]
+    let _ = command;
+}
