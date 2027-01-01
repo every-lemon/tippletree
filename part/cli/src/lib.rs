@@ -28,6 +28,7 @@ pub mod mcp_commands;
 pub mod multi_commands;
 pub mod notify;
 pub mod perf_commands;
+pub mod replay_commands;
 pub mod run;
 pub mod safeguard_commands;
 pub mod snippet_commands;
@@ -1111,6 +1112,19 @@ pub struct SkillsArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct ReplayArgs {
+    #[arg(help = "Session fixture recorded from a previous run")]
+    pub fixture: PathBuf,
+    #[arg(
+        long,
+        help = "Prompt to replay instead of the one stored in the fixture"
+    )]
+    pub prompt: Option<String>,
+    #[arg(long, help = "Print the replay result as JSON")]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
 pub struct BenchArgs {
     #[command(subcommand)]
     pub action: Option<BenchAction>,
@@ -2096,6 +2110,8 @@ pub struct MigrateArgs {
 
 #[derive(Subcommand, Debug)]
 pub enum Command {
+    #[command(about = "Replay a recorded session fixture offline")]
+    Replay(ReplayArgs),
     #[command(about = "Initialize project or global TippleTree files")]
     Init(InitArgs),
     #[command(
@@ -8774,6 +8790,7 @@ fn command_label(command: Option<&Command>) -> &'static str {
         Some(Command::Skills(_)) => "skills",
         Some(Command::Plugins(_)) => "plugins",
         Some(Command::Eval(_)) => "eval",
+        Some(Command::Replay(_)) => "replay",
         Some(Command::Themes(_)) => "themes",
         Some(Command::Git(_)) => "git",
         Some(Command::Jobs(_)) => "jobs",
@@ -8880,6 +8897,9 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Search(args)) => search_command(args),
         Some(Command::CodeSearch(args)) => code_search_command(args),
         Some(Command::Eval(args)) => with_runtime(eval_commands::eval_command(args, demo)),
+        Some(Command::Replay(args)) => {
+            with_runtime(replay_commands::replay_command(args, cli.cwd.clone()))
+        }
         Some(Command::Remote(args)) => with_runtime(remote_command(args)),
         Some(Command::Bench(args)) => with_runtime(bench_commands::bench_command(args, demo)),
         Some(Command::Perf(args)) => perf_commands::perf_command(args),

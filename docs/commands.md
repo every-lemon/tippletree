@@ -1893,6 +1893,28 @@ tipple eval run core --model claude-sonnet-4-5 --json
 tipple eval run .tippletree/evals/team.toml --filter write-file
 ```
 
+## `tipple replay`
+
+`tipple replay <fixture>` runs a recorded session fixture offline: the
+recorded provider responses and tool results are served in order, so the
+same fixture produces a byte-identical transcript on every run. Use it to
+reproduce a session without network or provider access.
+
+| Flag | Meaning |
+| --- | --- |
+| `--prompt <text>` | replay with this prompt instead of the one stored in the fixture |
+| `--json` | emit `{ text, transcript, events }` as JSON |
+
+Fixtures are JSON files with `version`, `provider`, `model`, `prompt`,
+`responses` (ordered stream events) and `tools` (ordered recorded tool
+results). A fixture that runs out of recorded responses or whose recorded
+tool input does not match the replayed call fails loudly instead of falling
+back to a live provider.
+
+```sh
+tipple replay part/loop/tests/fixtures/replay/session.json
+```
+
 ## `tipple bench`
 
 `tipple bench run <suite> --models <routes>` scores several `provider/model`
