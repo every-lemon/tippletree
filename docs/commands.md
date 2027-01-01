@@ -1540,6 +1540,11 @@ kept beside it as `<name>.sync-conflict`. Credentials are never written into
 the sync repository; pulling `config.toml` merges remote settings over the
 local file and leaves the local keys intact.
 
+When no `[sync] remote` is configured but a sync hub is (`tipple sync connect`),
+`tipple sync` / `pull` / `push` / `status` use the hub instead of a git remote:
+`tipple sync` downloads then uploads, and `status` reports pending uploads and
+downloads against the hub. A configured git remote always wins.
+
 ### Sync hub: `tipple sync serve`, `connect`, `upload`, `download`
 
 A machine can act as the sync hub for other machines.
