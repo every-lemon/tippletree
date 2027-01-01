@@ -141,6 +141,9 @@ writes `config.toml` for you.
   jumps to the Diff tab for the current workspace changes and the Files
   tab refreshes after write/edit tools.
 - Role-based model routing (`[roles]` planner/coder/summariser/subagent plus per-tool overrides): per-role provider, model, reasoning effort, ordered fallback routes with backoff, auth-failure reporting, cost-aware summariser defaults, and `tipple models roles`.
+- Watch mode: `tipple watch <command>` (for example `tipple watch cargo test -p foo`)
+  re-runs a failing command, hands the failure tail to the agent or a `--fix`
+  shell command, and repeats until it passes; see [docs/watch.md](docs/watch.md).
 - Swarm mode: shared task board (`T-N` tasks with owner, branch, notes) and a
   FIFO merge queue (`Q-N` items) in the state directory, driven by the
   `swarm_board` / `swarm_queue` tools and `tipple swarm board|add|claim|done|queue|push|merge`;
