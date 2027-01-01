@@ -4,11 +4,15 @@
 
 First release of TippleTree, a terminal coding agent.
 
-A model-supplied `command` override passed to `lint`, `coverage`,
-`dependency_audit`, `test_run` or `fix_build` is now evaluated like a shell
-command: `[policy]` `exec` rules and safe mode's network and install denial
-apply to it, so those tools can no longer run an arbitrary command past the
-approval gate.
+- The `http_request` tool refuses cross-host redirects when `auth` is set: a
+  redirect from the requested host to another host now fails with the target
+  host named instead of forwarding the bearer token, basic credential, or auth
+  header; anonymous requests still follow up to five hops.
+- A model-supplied `command` override passed to `lint`, `coverage`,
+  `dependency_audit`, `test_run` or `fix_build` is now evaluated like a shell
+  command: `[policy]` `exec` rules and safe mode's network and install denial
+  apply to it, so those tools can no longer run an arbitrary command past the
+  approval gate.
 
 - Memory store writes are serialized and atomic: `MemoryStore::add`,
   `add_many`, and `remove` take a per-file lock (stale locks older than 30s
