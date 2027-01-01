@@ -1283,6 +1283,25 @@ Update installed plugins from the marketplace index
 | `--index <INDEX>` | Marketplace index path or URL (overrides [marketplace] index) |  |
 | `--json` | Print the results as JSON |  |
 
+### `tipple plugins validate`
+
+Validate a plugin directory before publishing it
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<DIR>` | Plugin directory holding .tipple-plugin.toml |  |
+| `--json` | Print the result as JSON |  |
+
+### `tipple plugins pack`
+
+Pack a plugin directory into a .tar.gz archive with its sha256
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<DIR>` | Plugin directory holding .tipple-plugin.toml |  |
+| `--output <FILE>` | Archive path (defaults to <name>-<version>.tar.gz) |  |
+| `--json` | Print the archive path and sha256 as JSON |  |
+
 ### `tipple plugins install`
 
 Install a plugin from the marketplace index
