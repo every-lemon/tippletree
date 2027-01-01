@@ -384,7 +384,7 @@ fn sessions_export_writes_asciinema_v2_cast() {
         &["sessions", "export", "cast0001", "--format", "bogus"],
     );
     assert_ne!(unknown.status.code(), Some(0));
-    assert!(stderr(&unknown).contains("use json, md, html, cast, openai, or anthropic"));
+    assert!(stderr(&unknown).contains("use json, md, html, cast, openai, anthropic, or pdf"));
     let _ = fs::remove_dir_all(&root);
 }
 

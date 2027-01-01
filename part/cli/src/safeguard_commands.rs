@@ -76,10 +76,51 @@ pub fn safeguard_command(args: SafeguardArgs) -> Output {
                 policy.max_auto_approve_bytes
             ))
         }
-        SafeguardAction::Check { text, prompt, json } => {
+        SafeguardAction::Check {
+            text,
+            prompt,
+            injection,
+            json,
+        } => {
             let joined = text.join(" ");
             if joined.trim().is_empty() {
                 return Output::error("tipple safeguard check: provide text to check".to_string());
+            }
+            if injection {
+                let report = tipple_tools::injection::scan_injection(&joined);
+                if json {
+                    let payload = serde_json::to_string(&serde_json::json!({
+                        "flagged": report.flagged,
+                        "rules": report.rules(),
+                        "findings": report.findings,
+                    }))
+                    .unwrap_or_else(|_| "{}".to_string());
+                    return Output {
+                        stdout: payload,
+                        stderr: String::new(),
+                        code: if report.flagged { 2 } else { 0 },
+                    };
+                }
+                if report.flagged {
+                    let rules = report.rules().join(", ");
+                    return Output {
+                        stdout: format!(
+                            "injection guard: flagged ({rules})\n{}\n",
+                            report
+                                .findings
+                                .iter()
+                                .map(|finding| format!(
+                                    "  {} [{}]: {}",
+                                    finding.rule, finding.severity, finding.excerpt
+                                ))
+                                .collect::<Vec<_>>()
+                                .join("\n")
+                        ),
+                        stderr: String::new(),
+                        code: 2,
+                    };
+                }
+                return Output::ok("injection guard: clean".to_string());
             }
             let decision = if prompt {
                 safeguard.check_prompt(&joined)
