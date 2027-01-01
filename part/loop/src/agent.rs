@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::future::join_all;
-use futures_util::stream::StreamExt;
+use futures_util::stream::{self, StreamExt};
 use serde_json::{json, Value};
 use tipple_config::Config as TippleConfig;
 use tipple_provider::{
@@ -69,6 +69,8 @@ impl PendingToolCall {
 fn route_fallback_eligible(error: &ProviderError) -> bool {
     !error.is_auth() && (error.is_context_overflow() || error.retryable())
 }
+
+const MAX_PARALLEL_READ_CALLS: usize = 4;
 
 pub struct AgentLoop {
     provider: Arc<dyn Provider>,
@@ -411,6 +413,20 @@ impl AgentLoop {
         future.await
     }
 
+    pub fn compaction_preview(
+        &self,
+        messages: &[Message],
+    ) -> Option<compaction::CompactionPreview> {
+        let window = self.effective_context_window();
+        compaction::preview_compaction(
+            messages,
+            window,
+            self.config.compaction_threshold,
+            self.config.compaction_keep_recent_turns,
+            self.config.system.as_deref(),
+        )
+    }
+
     pub async fn compact_now(
         &self,
         messages: &mut Vec<Message>,
@@ -426,26 +442,42 @@ impl AgentLoop {
         sink: &EventSink,
         model: &str,
     ) -> Result<CompactionOutcome, tipple_provider::ProviderError> {
-        let keep_start =
-            match compaction::plan_compaction(messages, self.config.compaction_keep_recent_turns) {
-                Some(index) => index,
-                None => {
-                    return Ok(CompactionOutcome {
-                        compacted: false,
-                        saved_tokens: 0,
-                        removed_messages: 0,
-                    });
-                }
-            };
-        let old_messages = messages[..keep_start].to_vec();
         let window = self.effective_context_window_for(model);
+        let Some(plan) = compaction::plan_budgeted_compaction(
+            messages,
+            window,
+            self.config.compaction_threshold,
+            self.config.compaction_keep_recent_turns,
+            self.config.system.as_deref(),
+        ) else {
+            return Ok(CompactionOutcome {
+                compacted: false,
+                saved_tokens: 0,
+                removed_messages: 0,
+            });
+        };
+        let keep_start = plan.keep_start;
+        let old_messages = messages[..keep_start].to_vec();
         let summary = self
             .summarize_with_role(&old_messages, window, sink)
             .await?;
-        let before_tokens =
-            compaction::estimate_messages_tokens(messages, self.config.system.as_deref(), &[]);
+        let before_tokens = plan.before_tokens;
+        let system_tokens = self
+            .config
+            .system
+            .as_deref()
+            .map(compaction::estimate_text_tokens)
+            .unwrap_or(0);
+        let available = plan
+            .budget_tokens
+            .saturating_sub(system_tokens + plan.kept_tokens);
         let mut compacted_messages = Vec::with_capacity(messages.len() - keep_start + 1);
-        compacted_messages.push(compaction::summary_message(&summary));
+        compacted_messages.push(compaction::bounded_summary_message(
+            &summary,
+            &plan.pinned,
+            &plan.files,
+            available.max(compaction::MIN_SUMMARY_TOKENS),
+        ));
         compacted_messages.extend_from_slice(&messages[keep_start..]);
         let after_tokens = compaction::estimate_messages_tokens(
             &compacted_messages,
@@ -460,6 +492,16 @@ impl AgentLoop {
                 json!({
                     "saved_tokens": saved_tokens,
                     "removed_messages": keep_start,
+                    "budget_tokens": plan.budget_tokens,
+                    "pinned_facts": {
+                        "task": plan.pinned.task,
+                        "open_files": plan.pinned.open_files,
+                        "decisions": plan.pinned.decisions,
+                    },
+                    "file_memory": plan.files.iter().map(|file| json!({
+                        "path": file.path,
+                        "actions": file.actions,
+                    })).collect::<Vec<_>>(),
                     "messages": messages,
                 }),
             );
@@ -487,6 +529,12 @@ impl AgentLoop {
 
     pub fn session_id(&self) -> Option<&str> {
         self.session.as_ref().map(|session| session.id())
+    }
+
+    fn capture_undo_tree(&self, label: &str) {
+        let session = self.session_id().unwrap_or("default");
+        let tree = tipple_tools::UndoTree::default_state();
+        let _ = tree.capture(session, &self.cwd, label);
     }
 
     fn ensure_session_title(&self) {
@@ -1038,6 +1086,9 @@ impl AgentLoop {
         }
 
         'turns: loop {
+            if turns > 0 {
+                self.capture_undo_tree(&format!("turn {turns}"));
+            }
             let current_todos = self.tools.todo_list().items();
             if current_todos != last_todos {
                 last_todos = current_todos.clone();
@@ -1735,7 +1786,10 @@ impl AgentLoop {
                 }
                 let mut checkpoint_ids = Vec::new();
                 if self.session.is_some()
-                    && matches!(call.name.as_str(), "write" | "edit" | "apply_patch")
+                    && matches!(
+                        call.name.as_str(),
+                        "write" | "edit" | "apply_patch" | "patch"
+                    )
                 {
                     for path in checkpoint_paths(&call.name, &args, &self.cwd) {
                         if let Ok(record) = checkpoint_store.capture_before(
@@ -1828,25 +1882,38 @@ impl AgentLoop {
                         }
                     }
                 }
+                let call_index = futures.len();
                 futures.push(async move {
                     let execution = registry.execute(&call.name, args, &context).await;
-                    (call, execution, checkpoint_ids)
+                    (call_index, call, execution, checkpoint_ids)
                 });
             }
+            let total_calls = futures.len();
             let results = tokio::select! {
                 biased;
                 _ = cancel.cancelled() => {
                     stop_reason = StopReason::Cancelled;
                     break 'turns;
                 }
-                results = join_all(futures) => results,
+                results = async {
+                    let mut ordered: Vec<Option<(_, _, _)>> =
+                        (0..total_calls).map(|_| None).collect();
+                    let mut stream = stream::iter(futures).buffer_unordered(MAX_PARALLEL_READ_CALLS);
+                    while let Some((index, call, execution, checkpoint_ids)) = stream.next().await {
+                        ordered[index] = Some((call, execution, checkpoint_ids));
+                    }
+                    ordered.into_iter().flatten().collect::<Vec<_>>()
+                } => results,
             };
             hook_results.extend(results);
 
             let diagnostics_target = if self.tools.auto_diagnostics() {
                 let mut target = None;
                 for (index, (call, execution, _)) in hook_results.iter().enumerate() {
-                    if matches!(call.name.as_str(), "write" | "edit" | "apply_patch") {
+                    if matches!(
+                        call.name.as_str(),
+                        "write" | "edit" | "apply_patch" | "patch"
+                    ) {
                         if let Execution::Completed(output) = execution {
                             if !output.is_error {
                                 let files: Vec<String> =
@@ -1886,7 +1953,10 @@ impl AgentLoop {
             let rust_target = if self.cwd.join("Cargo.toml").exists() {
                 let mut target = None;
                 for (index, (call, execution, _)) in hook_results.iter().enumerate() {
-                    if matches!(call.name.as_str(), "write" | "edit" | "apply_patch") {
+                    if matches!(
+                        call.name.as_str(),
+                        "write" | "edit" | "apply_patch" | "patch"
+                    ) {
                         if let Execution::Completed(output) = execution {
                             if !output.is_error
                                 && checkpoint_paths(&call.name, &call.arguments(), &self.cwd)
@@ -1924,7 +1994,10 @@ impl AgentLoop {
             let lsp_target = {
                 let mut target = None;
                 for (index, (call, execution, _)) in hook_results.iter().enumerate() {
-                    if matches!(call.name.as_str(), "write" | "edit" | "apply_patch") {
+                    if matches!(
+                        call.name.as_str(),
+                        "write" | "edit" | "apply_patch" | "patch"
+                    ) {
                         if let Execution::Completed(output) = execution {
                             if !output.is_error {
                                 let files: Vec<String> =
@@ -1983,7 +2056,10 @@ impl AgentLoop {
             let lint_target = if lint_auto_after_edit {
                 let mut target = None;
                 for (index, (call, execution, _)) in hook_results.iter().enumerate() {
-                    if matches!(call.name.as_str(), "write" | "edit" | "apply_patch") {
+                    if matches!(
+                        call.name.as_str(),
+                        "write" | "edit" | "apply_patch" | "patch"
+                    ) {
                         if let Execution::Completed(output) = execution {
                             if !output.is_error {
                                 target = Some(index);
@@ -2019,7 +2095,10 @@ impl AgentLoop {
             let audit_target = if audit_auto_after_edit {
                 let mut target = None;
                 for (index, (call, execution, _)) in hook_results.iter().enumerate() {
-                    if matches!(call.name.as_str(), "write" | "edit" | "apply_patch") {
+                    if matches!(
+                        call.name.as_str(),
+                        "write" | "edit" | "apply_patch" | "patch"
+                    ) {
                         if let Execution::Completed(output) = execution {
                             if !output.is_error
                                 && checkpoint_paths(&call.name, &call.arguments(), &self.cwd)
@@ -2292,6 +2371,7 @@ impl AgentLoop {
             }
         }
 
+        self.capture_undo_tree("final");
         self.ensure_session_title();
 
         if !hooks.is_empty() {
@@ -2455,7 +2535,7 @@ fn checkpoint_paths(tool: &str, args: &Value, cwd: &std::path::Path) -> Vec<std:
         if let Some(path) = args.get("path").and_then(Value::as_str) {
             push(path);
         }
-    } else if tool == "apply_patch" {
+    } else if tool == "apply_patch" || tool == "patch" {
         if let Some(patch) = args.get("patch").and_then(Value::as_str) {
             for line in patch.lines() {
                 if let Some(rest) = line.strip_prefix("+++ ") {
@@ -2551,8 +2631,11 @@ mod tests {
         }
     }
 
+    type FallibleResponses =
+        Mutex<VecDeque<Result<Vec<Result<StreamEvent, ProviderError>>, ProviderError>>>;
+
     struct FallibleProvider {
-        responses: Mutex<VecDeque<Result<Vec<Result<StreamEvent, ProviderError>>, ProviderError>>>,
+        responses: FallibleResponses,
         requests: Mutex<Vec<ChatRequest>>,
     }
 
@@ -4959,5 +5042,87 @@ mod tests {
         let requests = provider.requests();
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].model, "claude-sonnet-4-5");
+    }
+
+    struct ConcurrencyTool {
+        name: &'static str,
+        active: Arc<AtomicUsize>,
+        max_active: Arc<AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl Tool for ConcurrencyTool {
+        fn name(&self) -> &str {
+            self.name
+        }
+
+        fn description(&self) -> &str {
+            "tracks concurrent executions"
+        }
+
+        fn input_schema(&self) -> Value {
+            json!({"type": "object"})
+        }
+
+        async fn execute(&self, input: Value, _ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+            let now = self.active.fetch_add(1, Ordering::SeqCst) + 1;
+            self.max_active.fetch_max(now, Ordering::SeqCst);
+            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+            self.active.fetch_sub(1, Ordering::SeqCst);
+            Ok(ToolOutput::new(
+                format!("{}:{}", self.name, input),
+                ToolDisplay::new(ToolKind::Other, self.name),
+            ))
+        }
+    }
+
+    #[tokio::test]
+    async fn bounds_parallel_tool_calls_and_preserves_result_order() {
+        let active = Arc::new(AtomicUsize::new(0));
+        let max_active = Arc::new(AtomicUsize::new(0));
+        let mut registry = ToolRegistry::new();
+        registry.register(Arc::new(ConcurrencyTool {
+            name: "read",
+            active: active.clone(),
+            max_active: max_active.clone(),
+        }));
+        registry.set_permission("read", Permission::Allow);
+        let registry = Arc::new(registry);
+        let mut turn = Vec::new();
+        for index in 0..6 {
+            turn.push(Ok(StreamEvent::ToolCallDone {
+                id: format!("call_{index}"),
+                name: "read".to_string(),
+                arguments: json!({"i": index}),
+            }));
+        }
+        turn.push(Ok(StreamEvent::Done {
+            stop_reason: StopReason::ToolUse,
+        }));
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![turn, text_events("done")],
+        ));
+        let agent = AgentLoop::new(provider, registry, LoopConfig::new("model"), ".");
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("many")], cancel);
+        let outcome = tokio::time::timeout(std::time::Duration::from_secs(5), handle)
+            .await
+            .expect("bounded tool execution timed out")
+            .unwrap();
+        let events = drain(&mut rx);
+        assert!(max_active.load(Ordering::SeqCst) <= MAX_PARALLEL_READ_CALLS);
+        let outputs: Vec<String> = events
+            .iter()
+            .filter_map(|event| match event {
+                AgentEvent::ToolOutput { content, .. } => Some(content.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(outputs.len(), 6);
+        for (index, content) in outputs.iter().enumerate() {
+            assert!(content.contains(&format!("\"i\":{index}")), "{content}");
+        }
+        assert_eq!(outcome.turns, 2);
     }
 }

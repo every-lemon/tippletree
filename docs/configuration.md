@@ -222,7 +222,7 @@ the active profile:
 
 ### `[semantic_search]`
 
-`semantic_search` backs the `semantic_search` tool, `tipple search --semantic`,
+`semantic_search` backs the `semantic_search` tool, `tipple search`,
 and the TUI search panel's semantic mode. Code files are split into
 symbol-sized chunks (functions, structs, impls, classes, plus fixed line
 windows when no symbol is found), stored in a local index under the state
@@ -1036,7 +1036,16 @@ The context window comes from the active model's catalog entry (versioned and
 provider-qualified model ids resolve to the same entry) and follows model
 fallbacks. The loop reports live context usage after each provider response
 and after compaction; `/compact` in the TUI and chat mode runs the same
-compaction routine on demand.
+compaction routine on demand, and `/compact preview` prints what will be kept,
+what will be summarized or dropped, the token budget, and the pinned facts
+without changing the conversation.
+
+Compaction v2 is budget-aware: the compacted transcript must fit within
+`threshold × context window` tokens, and when recent turns alone exceed that
+budget the oldest kept turns move into the summary until it fits. Each
+compaction keeps the first task statement, open file paths, and lines starting
+with `Decision:`/`Decided:` verbatim in the summary header, plus per-file
+memory snippets naming the tool actions seen for each path.
 
 ### `[sessions]`
 
@@ -1324,11 +1333,13 @@ Points this machine at a shared team workspace folder (`tipple workspace`).
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `path` | string | unset | folder holding `workspace.toml`, `memory.md`, `permissions.toml`, and `sessions/` |
+| `path` | string | unset | folder holding `workspace.toml`, `memory.md`, `permissions.toml`, `members.toml`, and `sessions/` |
+| `user` | string | unset | member name used when checking workspace roles (falls back to `TIPPLE_WORKSPACE_USER`, then `$USER`) |
 
 ```toml
 [workspace]
 path = "/shared/team-workspace"
+user = "alice"
 ```
 
 `tipple workspace init <name>` writes this key for you; the default location

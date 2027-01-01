@@ -986,8 +986,6 @@ pub fn short_path(path: &str) -> String {
     }
     if parts.len() > 2 {
         parts[parts.len() - 2..].join("/")
-    } else if parts.is_empty() {
-        trimmed.to_string()
     } else {
         trimmed.to_string()
     }
@@ -1204,6 +1202,7 @@ pub enum Effect {
     },
     SetAgent(String),
     Compact,
+    CompactPreview,
     RefreshWorkspace,
     GitCommand(String),
     UndoLast,
@@ -6271,6 +6270,9 @@ impl TuiState {
                 return vec![Effect::RefreshPermissions];
             }
             "/compact" => {
+                if argument.trim().eq_ignore_ascii_case("preview") {
+                    return vec![Effect::CompactPreview];
+                }
                 return vec![Effect::Compact];
             }
             "/diff" => {
@@ -8840,6 +8842,11 @@ mod tests {
         typed(&mut state, "/compact");
         let effects = state.apply(key(KeyCode::Enter));
         assert_eq!(effects, vec![Effect::Compact]);
+        assert_eq!(state.input, "");
+
+        typed(&mut state, "/compact preview");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(effects, vec![Effect::CompactPreview]);
         assert_eq!(state.input, "");
     }
 

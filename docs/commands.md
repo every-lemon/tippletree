@@ -84,7 +84,9 @@ tipple --theme forest
 tipple --demo
 ```
 
-The TUI has a `/` palette (`/agent`, `/skill`, `/compact`, `/undo`,
+The TUI has a `/` palette (`/agent`, `/skill`, `/compact preview` shows what compaction will keep, summarize, and drop before it runs.
+
+`/compact`, `/undo`,
 `/checkpoints`, `/diff`, `/copy`, `/tool`, `/export`, `/usage`, `/cwd`, `/memory`, `/permissions`, `/model`, `/sessions`,
 `/new`, `/fork [label]`, `/snippet [name] [args]`, `/settings`, `/theme [name|editor]`, `/images`, `/language [code]`, `/screen-reader`, `/edit`, `/rewind [n]`, `/open <path>[:line]`, `/search <query>`, `/find`, `/explain [text]`, `/mouse`, `/animations`, `/clear`,
 `/help`, `/quit`), `@` file mentions (including image attachments such as
@@ -873,6 +875,36 @@ tipple release --bump minor --apply --notes-file dist/notes.md
 gh release create v0.1.0 --notes-file dist/notes.md dist/*
 ```
 
+## `tipple artifacts`
+
+Write a bundle of brand-styled repository artifacts into one directory:
+an architecture diagram, a repository report, a changelog section, PDF
+exports, and an index page tying them together.
+
+| Command | Meaning |
+| --- | --- |
+| `tipple artifacts` | write the bundle into `dist/artifacts` |
+| `tipple artifacts --out <dir>` | write into another directory |
+| `tipple artifacts --from <ref>` | start the changelog range at a ref |
+| `tipple artifacts --version <version>` | version heading for the changelog |
+| `tipple artifacts --json` | emit the artifact list as JSON |
+
+Artifacts written:
+
+| File | Contents |
+| --- | --- |
+| `architecture.svg` | workspace crates as brand-styled cards (Canopy Green, Deep Canopy, Ink, Snow) |
+| `architecture.md` | the same crates as a mermaid diagram |
+| `report.md` | workspace crates with file, line, and test counts plus the provider list |
+| `changelog.md` | section generated from commits since the latest tag |
+| `report.pdf`, `changelog.pdf` | the two markdown documents rendered through the PDF export |
+| `index.html` | index page carrying the theme tokens as CSS custom properties |
+
+```sh
+tipple artifacts
+tipple artifacts --out dist/artifacts --version 0.1.0 --json
+```
+
 ## `tipple git <args>`
 
 Pass-through to the system `git` command in the workspace (or `--cwd`). The
@@ -1094,7 +1126,7 @@ targets. Each subcommand accepts `--json`: status emits the fields above, run
 emits `target`, `output`, `exit_code`, and `timed_out`, and sync emits
 `synced` with the sync report.
 
-## `tipple search --semantic <query>`
+## `tipple search <query>`
 
 Rank code chunks by meaning. The first query for a workspace builds the
 chunk index lazily (a progress line is printed to stderr) and stores it under
@@ -1107,12 +1139,13 @@ ranking runs offline. Each hit shows `path:start-end`, the symbol, a snippet,
 and why it matched.
 
 ```sh
-tipple search --semantic "parse the config file"
-tipple search --semantic --rebuild --json "session persistence"
-tipple search --semantic --cwd /repo --limit 5 "retry backoff"
+tipple search "parse the config file"
+tipple search --rebuild --json "session persistence"
+tipple search --cwd /repo --limit 5 "retry backoff"
 ```
 
-Flags: `--semantic` (required), `--rebuild` (ignore the cached index),
+Flags: `--semantic` (accepted for compatibility; semantic search is the only
+mode), `--rebuild` (ignore the cached index),
 `--cwd <dir>` (workspace to index, defaults to the current directory),
 `--limit <n>`, and `--json`.
 
@@ -1487,19 +1520,41 @@ share work into it or apply what others shared.
 | `tipple workspace sessions [--import]` | list shared sessions, or import them into the local session store |
 | `tipple workspace memory [--add "<text>"]` | list shared memory entries, or add one |
 | `tipple workspace permissions [<tool> <allow\|ask\|deny>]` | show the shared tool permissions, or set one |
+| `tipple workspace members [add <name> <role> \| set <name> <role> \| remove <name>]` | list workspace members and their roles, or manage them |
 | `tipple workspace apply` | import new shared sessions, merge shared memory into global memory, and apply shared permissions |
 
 The folder holds `workspace.toml` (name and description), `memory.md` (one
 `- entry` per line), `permissions.toml` (`default` and a `[permissions]` table
-of tool to `allow`, `ask`, or `deny`), and `sessions/` with JSONL transcripts.
+of tool to `allow`, `ask`, or `deny`), `members.toml` (`[[members]]` with
+`name` and `role`), and `sessions/` with JSONL transcripts.
 
 ```sh
 tipple workspace init acme
+tipple workspace members add bob editor
 tipple workspace share 1a2cd91e9c3f34405
 tipple workspace memory --add "run cargo fmt before pushing"
 tipple workspace permissions write allow
 tipple workspace apply
 ```
+
+### Workspace roles
+
+Every workspace action resolves the acting user and checks their role.
+`tipple workspace init` records the initializing user as `owner` in
+`members.toml`; a workspace without `members.toml` entries still acts as
+single-user with the current user as owner. Outside that case only listed
+members can use the workspace.
+
+| Role | Allowed |
+| --- | --- |
+| `owner` | everything, including `permissions <tool> <level>` and `members add\|set\|remove` |
+| `editor` | read the workspace, `share`, and `memory --add` |
+| `viewer` | read only: `status`, `sessions`, `memory`, `permissions`, `members`, and `apply` |
+
+The acting user comes from `TIPPLE_WORKSPACE_USER`, then `[workspace] user`
+in `config.toml`, then `$USER`. A denied action exits non-zero and names the
+user's role and the role the action requires. The last owner cannot be removed
+or demoted.
 
 `apply` copies shared sessions that are not present locally and rebuilds the
 session search index, adds shared memory entries to
@@ -1539,6 +1594,16 @@ sides changed the same file, the local copy wins and the remote version is
 kept beside it as `<name>.sync-conflict`. Credentials are never written into
 the sync repository; pulling `config.toml` merges remote settings over the
 local file and leaves the local keys intact.
+
+When no `[sync] remote` is configured but a sync hub is (`tipple sync connect`),
+`tipple sync` / `pull` / `push` / `status` use the hub instead of a git remote:
+`tipple sync` downloads then uploads, and `status` reports pending uploads and
+downloads against the hub. A configured git remote always wins.
+
+Project memory (`.tippletree/memory.md` at the repository root) is synced too,
+as the record `projects/<project>/memory.md` where `<project>` is the
+repository directory name in kebab-case, so the same project shares its memory
+across machines without mixing it with another project's.
 
 ### Sync hub: `tipple sync serve`, `connect`, `upload`, `download`
 
@@ -1767,6 +1832,53 @@ tipple rewind --turn 2 --no-files
 the last `n` user turns from the transcript before the new prompt, without
 touching workspace files.
 
+## `tipple policy check`
+
+Dry-run the `[[policy.rules]]` allow/deny globs from `[policy]` for one action
+and target, and print the decision, the matched rule, and its reason.
+
+```sh
+tipple policy check write certs/server.pem
+tipple policy check exec "git push origin main"
+tipple policy check read src/lib.rs --json
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `<action>` | `read`, `write`, or `exec` |
+| `<target>` | workspace path for `read`/`write`, command string for `exec` |
+| `--cwd <dir>` | workspace directory used to normalize paths (defaults to cwd) |
+| `--json` | emit the evaluation as JSON |
+
+See [policy.md](policy.md#permission-rules-as-code) for the rule fields and
+precedence.
+
+## `tipple undo-tree`
+
+Every agent turn captures the workspace, so you can list turns, diff them, and
+restore a single file or the whole tree to an earlier turn.
+
+| Subcommand | Meaning |
+| --- | --- |
+| `list [--json]` | list captured turns (turn, time, file count, label) |
+| `diff --turn <n> [--path <file>] [--json]` | list the files a turn changed, or show a line diff for one file |
+| `restore --turn <n> [--path <file>] [--force] [--cwd <dir>] [--json]` | restore one file or the whole tree to that turn |
+| `capture [<label>] [--cwd <dir>]` | capture the workspace as a new turn by hand |
+
+Restores stop with a conflict report and a non-zero exit code when a file
+changed on disk after the last recorded turn; `--force` overwrites. A
+successful restore records a fresh turn, so repeating the same restore is a
+no-op.
+
+```sh
+tipple undo-tree list
+tipple undo-tree diff --turn 3 --path src/lib.rs
+tipple undo-tree restore --turn 2
+tipple undo-tree restore --turn 2 --path src/lib.rs --force
+```
+
+See [undo-tree.md](undo-tree.md) for capture rules and conflict handling.
+
 ## `tipple snapshot`
 
 Capture the workspace tree and roll it back later; the agent loop also takes
@@ -1858,7 +1970,7 @@ defaults (theme, default provider/model, tool permissions, providers).
 | `tipple config profile set <name> <key> <value>` | validate and set a scalar key inside a profile |
 | `tipple config profile delete <name>` | delete a saved profile |
 | `tipple remote status\|run\|sync` | show the remote target and tool availability, run a command in Docker/devcontainer/SSH, or sync the workspace over SSH |
-| `tipple search --semantic <query>` | search code semantically with the local chunk index; `--rebuild`, `--cwd`, `--limit`, `--json` |
+| `tipple search <query>` | search code semantically with the local chunk index; `--rebuild`, `--cwd`, `--limit`, `--json` |
 
 ```sh
 tipple config validate
@@ -2206,6 +2318,30 @@ tipple hotspots part/tools --json
 The optional positional argument limits the analysis to a subdirectory;
 `--days` (default 90) sets the git history window, `--limit` (default 20)
 caps the list, and `--json` emits `{ days, files, hotspots }`.
+
+## `tipple failure-log`
+
+Parse a stack trace or CI log, resolve its frames to workspace files and
+lines, rank the likely culprit, and show the surrounding source plus the last
+commit that touched each candidate file.
+
+```sh
+tipple failure-log crash.log
+cargo test 2>&1 | tipple failure-log -
+tipple failure-log ci.log --context 5 --top 3 --json
+```
+
+The optional positional argument is a log file; omit it or pass `-` to read
+stdin. Recognised formats are Rust panics (new and old `panicked at` forms),
+Rust backtraces, Cargo test failures (`test ... FAILED`, `---- name stdout ----`),
+Python tracebacks, JavaScript/TypeScript stacks, Go panics, compiler error
+locations (`error[E0308]` with `-->`), and bare `file:line:column` references.
+Frames under stdlib, cargo registry, and `node_modules` paths are marked
+external and ranked below project frames; missing files are reported without
+failing. `--context` (default 3) sets source lines shown around each frame,
+`--top` (default 3) caps ranked culprits, and `--json` emits
+`{ failures, frames, culprits, warnings }`. Garbage or empty input produces an
+empty report instead of an error.
 
 ## Related docs
 

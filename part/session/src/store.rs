@@ -1880,6 +1880,29 @@ mod tests {
     }
 
     #[test]
+    fn truncate_messages_ignores_malformed_message_lines() {
+        let dir = TestDir::new("truncate-malformed");
+        let store = SessionStore::new(&dir.path);
+        let session = store.create("/repo", "model").unwrap();
+        let id = session.id().to_string();
+        session.append_message(&Message::user("one")).unwrap();
+        session.append_message(&Message::user("two")).unwrap();
+        let path = session.path();
+        let mut contents = fs::read_to_string(&path).unwrap();
+        contents.push_str("{\"type\":\"message\"}\n");
+        fs::write(&path, contents).unwrap();
+        assert_eq!(session.truncate_messages(2).unwrap(), 0);
+        assert_eq!(store.load(&id).unwrap().messages.len(), 2);
+        assert_eq!(session.truncate_user_messages(2).unwrap(), 0);
+        assert_eq!(store.load(&id).unwrap().messages.len(), 2);
+        assert_eq!(session.truncate_messages(1).unwrap(), 1);
+        let state = store.load(&id).unwrap();
+        assert_eq!(state.messages.len(), 1);
+        assert_eq!(state.messages[0].text(), "one");
+        let _ = fs::remove_dir_all(&dir.path);
+    }
+
+    #[test]
     fn tags_pins_folders_and_bookmarks_persist() {
         let dir = TestDir::new("metadata");
         let store = SessionStore::new(&dir.path);

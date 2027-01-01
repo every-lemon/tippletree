@@ -52,6 +52,7 @@ pub enum CoreCommand {
     },
     SetAgent(String),
     Compact,
+    CompactPreview,
     RefreshWorkspace,
     GitCommand(String),
     UndoLast,
@@ -1276,6 +1277,30 @@ impl Worker {
         self.emit(AppEvent::PermissionMode(mode));
     }
 
+    async fn compact_preview(&mut self) {
+        let provider = match self.resolve_provider() {
+            Ok(provider) => provider,
+            Err(err) => {
+                self.emit(AppEvent::TurnError(format!(
+                    "{err}. Configure a key with `tipple auth set <provider> <key>`"
+                )));
+                return;
+            }
+        };
+        let tools = self.agent_tools(&self.agent);
+        let loop_config = self.agent_loop_config(&self.agent, tools.as_ref());
+        let agent = AgentLoop::new(provider, tools, loop_config, self.cwd.clone())
+            .with_provider_registry(&self.registry)
+            .with_mcp_config(self.config.clone());
+        match agent.compaction_preview(&self.history) {
+            Some(preview) => self.emit(AppEvent::Info(tipple_loop::format_preview(
+                &preview,
+                &self.history,
+            ))),
+            None => self.emit(AppEvent::Info("nothing to compact".to_string())),
+        }
+    }
+
     async fn compact_history(&mut self) {
         let provider = match self.resolve_provider() {
             Ok(provider) => provider,
@@ -1328,7 +1353,7 @@ impl Worker {
                 name,
                 is_error: false,
                 ..
-            } if matches!(name.as_str(), "write" | "edit" | "apply_patch")
+            } if matches!(name.as_str(), "write" | "edit" | "apply_patch" | "patch")
         );
         for app_event in agent_event_to_app_events(event) {
             self.emit(app_event);
@@ -2305,7 +2330,7 @@ async fn run_worker(
                         Some(CoreCommand::SetAgent(name)) => {
                             worker.set_agent(name);
                         }
-                        Some(CoreCommand::Compact) => {}
+                        Some(CoreCommand::Compact) | Some(CoreCommand::CompactPreview) => {}
                         Some(CoreCommand::RefreshWorkspace) => worker.refresh_workspace(),
                         Some(CoreCommand::GitCommand(command)) => {
                             worker.run_git_command(&command)
@@ -2401,6 +2426,7 @@ async fn run_worker(
                 }
                 Some(CoreCommand::SetAgent(name)) => worker.set_agent(name),
                 Some(CoreCommand::Compact) => worker.compact_history().await,
+                Some(CoreCommand::CompactPreview) => worker.compact_preview().await,
                 Some(CoreCommand::RefreshWorkspace) => worker.refresh_workspace(),
                 Some(CoreCommand::GitCommand(command)) => worker.run_git_command(&command),
                 Some(CoreCommand::UndoLast) => worker.undo_checkpoints(None),

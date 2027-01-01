@@ -523,4 +523,83 @@ mod tests {
         assert_eq!(format_timestamp(0), "1970-01-01 00:00 UTC");
         assert_eq!(format_timestamp(1_700_000_000_000), "2023-11-14 22:13 UTC");
     }
+
+    #[test]
+    fn task_validation_and_empty_store_handling() {
+        let dir = TempDir::new("empty");
+        let store = WorklogStore::new(&dir.path);
+        assert!(store.active().unwrap().is_none());
+        assert!(store.entries().unwrap().is_empty());
+        assert!(store
+            .start_at("   ", None, 1_000)
+            .unwrap_err()
+            .contains("empty"));
+        assert!(store.add("", None, 1_000, None).is_err());
+        assert!(store.stop_at(1_000).unwrap_err().contains("no timer"));
+        assert_eq!(format_entries(&[]), "no worklog entries\n");
+        assert_eq!(format_duration(0), "0s");
+        assert_eq!(format_duration(45_000), "45s");
+        assert_eq!(format_duration(3_600_000), "1h 0m");
+        let summary = store.summary(&[]);
+        assert_eq!(format_summary(&summary), "total: 0s across 0 entries\n");
+        assert_eq!(store.root(), dir.path.as_path());
+    }
+
+    #[test]
+    fn entry_lines_show_session_and_note() {
+        let dir = TempDir::new("lines");
+        let store = WorklogStore::new(&dir.path);
+        let entry = store
+            .record(
+                "fix parser",
+                Some(" sess-1 "),
+                0,
+                120_000,
+                Some(" details "),
+            )
+            .unwrap();
+        assert_eq!(entry.session_id.as_deref(), Some("sess-1"));
+        assert_eq!(entry.note.as_deref(), Some("details"));
+        let line = format_entry_line(&entry);
+        assert!(line.contains("1970-01-01 00:00 UTC"));
+        assert!(line.contains("2m"));
+        assert!(line.contains("fix parser"));
+        assert!(line.contains("session=sess-1"));
+        assert!(line.contains("(details)"));
+        let rendered = format_entries(&store.entries().unwrap());
+        assert_eq!(rendered.lines().count(), 1);
+        assert!(rendered.ends_with('\n'));
+        let plain = store.record("review", None, 0, 1_000, None).unwrap();
+        let plain_line = format_entry_line(&plain);
+        assert!(plain_line.contains("session=unassigned"));
+        assert!(!plain_line.contains('('));
+    }
+
+    #[test]
+    fn stop_at_never_produces_negative_durations() {
+        let dir = TempDir::new("clamp");
+        let store = WorklogStore::new(&dir.path);
+        store.start_at("clock skew", None, 5_000).unwrap();
+        let entry = store.stop_at(1_000).unwrap();
+        assert_eq!(entry.duration_ms, 0);
+        assert_eq!(entry.started_at, 5_000);
+        assert_eq!(entry.ended_at, 5_000);
+        assert!(store.active().unwrap().is_none());
+    }
+
+    #[test]
+    fn corrupt_active_timer_and_entries_report_errors() {
+        let dir = TempDir::new("corrupt");
+        let store = WorklogStore::new(&dir.path);
+        fs::write(store.active_path(), "not json").unwrap();
+        let error = store.active().unwrap_err();
+        assert!(error.contains("invalid active timer"));
+        assert!(store.start_at("new task", None, 1_000).is_err());
+        let good = store.record("valid task", None, 0, 1_000, None).unwrap();
+        let good_line = serde_json::to_string(&good).unwrap();
+        fs::write(store.entries_path(), format!("{good_line}\n\nnot json\n")).unwrap();
+        let error = store.entries().unwrap_err();
+        assert!(error.contains("line 3"));
+        assert_eq!(store.entries().unwrap_err().matches("line 3").count(), 1);
+    }
 }

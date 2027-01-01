@@ -1,5 +1,6 @@
 pub mod agent_commands;
 pub mod approval_commands;
+pub mod artifact_commands;
 pub mod attach_commands;
 pub mod audit_commands;
 pub mod bench_commands;
@@ -1375,6 +1376,76 @@ pub struct UndoArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct UndoTreeArgs {
+    #[command(subcommand)]
+    pub action: Option<UndoTreeAction>,
+    #[arg(long, help = "Session id (defaults to the most recent session)")]
+    pub session: Option<String>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum UndoTreeAction {
+    #[command(about = "List workspace turns captured for this session")]
+    List {
+        #[arg(long, help = "Emit JSON instead of text")]
+        json: bool,
+    },
+    #[command(about = "Capture the workspace as a new turn")]
+    Capture {
+        #[arg(default_value = "manual checkpoint", help = "Label for the turn")]
+        label: String,
+        #[arg(long, help = "Workspace directory (defaults to cwd)")]
+        cwd: Option<String>,
+    },
+    #[command(about = "Show the files a turn changed, or a line diff for one file")]
+    Diff {
+        #[arg(long, help = "Turn to inspect")]
+        turn: u64,
+        #[arg(long, help = "Limit the diff to a single file path")]
+        path: Option<String>,
+        #[arg(long, help = "Emit JSON instead of text")]
+        json: bool,
+    },
+    #[command(about = "Restore one file or the whole tree to an earlier turn")]
+    Restore {
+        #[arg(long, help = "Turn to restore")]
+        turn: u64,
+        #[arg(long, help = "Restore only this file path")]
+        path: Option<String>,
+        #[arg(long, help = "Overwrite files that changed since the last checkpoint")]
+        force: bool,
+        #[arg(long, help = "Workspace directory (defaults to cwd)")]
+        cwd: Option<String>,
+        #[arg(long, help = "Emit JSON instead of text")]
+        json: bool,
+    },
+}
+
+#[derive(Args, Debug)]
+pub struct PolicyCheckArgs {
+    #[command(subcommand)]
+    pub action: PolicyCheckAction,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum PolicyCheckAction {
+    #[command(about = "Evaluate the configured policy rules for one action and target")]
+    Check {
+        #[arg(help = "Action to evaluate: read, write, or exec")]
+        action: String,
+        #[arg(help = "Path for read/write, or the command string for exec")]
+        target: String,
+        #[arg(
+            long,
+            help = "Workspace directory for path normalization (defaults to cwd)"
+        )]
+        cwd: Option<String>,
+        #[arg(long, help = "Emit JSON instead of text")]
+        json: bool,
+    },
+}
+
+#[derive(Args, Debug)]
 pub struct BisectArgs {
     #[arg(
         long,
@@ -1860,6 +1931,16 @@ pub enum Command {
     #[command(about = "List or revert file checkpoints")]
     Undo(UndoArgs),
     #[command(
+        name = "policy",
+        about = "Dry-run the [policy] permission rules for an action and target"
+    )]
+    Policy(PolicyCheckArgs),
+    #[command(
+        name = "undo-tree",
+        about = "List, diff, and restore workspace files to any earlier turn"
+    )]
+    UndoTree(UndoTreeArgs),
+    #[command(
         about = "List session turns or rewind the workspace and conversation to an earlier turn"
     )]
     Rewind(RewindArgs),
@@ -1902,6 +1983,11 @@ pub enum Command {
     Impact(ImpactArgs),
     #[command(about = "Rank files by churn times complexity from git history")]
     Hotspots(HotspotsArgs),
+    #[command(
+        name = "failure-log",
+        about = "Map a stack trace or CI log back to source files and likely culprits"
+    )]
+    FailureLog(FailureLogArgs),
     #[command(about = "Inspect the safeguard policy, check text, and read its audit log")]
     Safeguard(SafeguardArgs),
     #[command(about = "List and inspect configured agent teams")]
@@ -1941,6 +2027,8 @@ pub enum Command {
     Serve(ServeArgs),
     #[command(about = "List or set TUI keybindings")]
     Keys(KeysArgs),
+    #[command(about = "Write brand-styled diagram, report, changelog, and PDF artifacts")]
+    Artifacts(artifact_commands::ArtifactsArgs),
     #[command(about = "Generate the reference docs and check them for drift")]
     Docs(DocsArgs),
     #[command(about = "Send a desktop terminal notification with an optional bell")]
@@ -2029,7 +2117,7 @@ pub struct SearchArgs {
     pub query: Vec<String>,
     #[arg(
         long,
-        help = "Use the local semantic index (embedding or offline token ranking)"
+        help = "Run semantic search over the local index (default; kept for compatibility)"
     )]
     pub semantic: bool,
     #[arg(long, help = "Rebuild the semantic index from scratch")]
@@ -2125,6 +2213,34 @@ pub enum WorkspaceAction {
     },
     #[command(about = "Import shared sessions, memory, and permissions into this machine")]
     Apply,
+    #[command(about = "List workspace members and their roles")]
+    Members {
+        #[command(subcommand)]
+        action: Option<WorkspaceMembersAction>,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum WorkspaceMembersAction {
+    #[command(about = "Add a member with a role")]
+    Add {
+        #[arg(help = "Member name")]
+        name: String,
+        #[arg(help = "Role: owner, editor, or viewer")]
+        role: String,
+    },
+    #[command(about = "Change a member's role")]
+    Set {
+        #[arg(help = "Member name")]
+        name: String,
+        #[arg(help = "Role: owner, editor, or viewer")]
+        role: String,
+    },
+    #[command(about = "Remove a member")]
+    Remove {
+        #[arg(help = "Member name")]
+        name: String,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -2478,6 +2594,22 @@ pub struct MapArgs {
     #[arg(long, default_value_t = 8, help = "Maximum symbols per file")]
     pub symbols: usize,
     #[arg(long, help = "Emit the map as JSON")]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct FailureLogArgs {
+    #[arg(help = "Log file to analyze (omit or use - for stdin)")]
+    pub file: Option<PathBuf>,
+    #[arg(
+        long,
+        default_value_t = 3,
+        help = "Lines of source context around each frame"
+    )]
+    pub context: usize,
+    #[arg(long, default_value_t = 3, help = "Maximum culprits to rank")]
+    pub top: usize,
+    #[arg(long, help = "Emit the report as JSON")]
     pub json: bool,
 }
 
@@ -3329,6 +3461,49 @@ fn map_command(args: MapArgs, cwd: Option<PathBuf>) -> Output {
     } else {
         Output::ok(map.format_text(args.limit, args.symbols))
     }
+}
+
+fn failure_log_command(args: FailureLogArgs, cwd: Option<PathBuf>) -> Output {
+    let base = cwd
+        .map(|dir| resolve_cli_cwd(&dir))
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let log = match &args.file {
+        Some(path) if path.to_string_lossy() != "-" => {
+            let resolved = if path.is_absolute() {
+                path.clone()
+            } else {
+                base.join(path)
+            };
+            match std::fs::read(&resolved) {
+                Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+                Err(err) => {
+                    return Output::error(format!(
+                        "tipple failure-log: cannot read {}: {err}",
+                        resolved.display()
+                    ))
+                }
+            }
+        }
+        _ => {
+            let mut bytes = Vec::new();
+            if let Err(err) = std::io::Read::read_to_end(&mut std::io::stdin(), &mut bytes) {
+                return Output::error(format!("tipple failure-log: cannot read stdin: {err}"));
+            }
+            String::from_utf8_lossy(&bytes).into_owned()
+        }
+    };
+    let options = tipple_tools::failure_log::FailureLogOptions {
+        context: args.context,
+        top: args.top,
+    };
+    let report = tipple_tools::failure_log::analyze_log(&log, &base, &options);
+    if args.json {
+        return match serde_json::to_string_pretty(&report) {
+            Ok(json) => Output::ok(format!("{json}\n")),
+            Err(err) => Output::error(format!("tipple failure-log: {err}")),
+        };
+    }
+    Output::ok(tipple_tools::failure_log::format_report(&report))
 }
 
 fn impact_command(args: ImpactArgs, cwd: Option<PathBuf>) -> Output {
@@ -6302,6 +6477,254 @@ fn undo_command(args: UndoArgs) -> Output {
     }
 }
 
+fn policy_command(args: PolicyCheckArgs) -> Output {
+    let config = load_config().unwrap_or_default();
+    let rules = match tipple_sandbox::PolicyRuleSet::from_config(&config.policy.rules) {
+        Ok(rules) => rules,
+        Err(err) => return Output::error(format!("tipple policy: {err}")),
+    };
+    match args.action {
+        PolicyCheckAction::Check {
+            action,
+            target,
+            cwd,
+            json,
+        } => {
+            let Some(parsed) = tipple_sandbox::PolicyAction::parse(&action) else {
+                return Output::error(format!(
+                    "tipple policy: unknown action `{action}` (use read, write, or exec)"
+                ));
+            };
+            let workspace = cwd
+                .map(PathBuf::from)
+                .or_else(|| std::env::current_dir().ok())
+                .unwrap_or_else(|| PathBuf::from("."));
+            let evaluation = rules.evaluate(parsed, &target, &workspace);
+            if json {
+                let body = serde_json::json!({
+                    "action": evaluation.action.label(),
+                    "target": evaluation.target,
+                    "decision": evaluation.decision.map(|decision| decision.label()),
+                    "rule": evaluation.rule.as_ref().map(|rule| rule.label()),
+                    "pattern": evaluation.rule.as_ref().map(|rule| rule.pattern.clone()),
+                    "reason": evaluation.rule.as_ref().and_then(|rule| rule.reason.clone()),
+                    "matching": evaluation.matching,
+                    "explanation": evaluation.explanation,
+                });
+                return Output::ok(format!("{body}\n"));
+            }
+            let mut out = format!(
+                "decision: {}\n",
+                evaluation
+                    .decision
+                    .map(|decision| decision.label())
+                    .unwrap_or("no rule matched")
+            );
+            if let Some(rule) = &evaluation.rule {
+                out.push_str(&format!(
+                    "rule: {} ({} {})\n",
+                    rule.label(),
+                    rule.action.label(),
+                    rule.pattern
+                ));
+                if let Some(reason) = &rule.reason {
+                    out.push_str(&format!("reason: {reason}\n"));
+                }
+            }
+            out.push_str(&format!("target: {}\n", evaluation.target));
+            out.push_str(&format!("{}\n", evaluation.explanation));
+            Output::ok(out)
+        }
+    }
+}
+
+fn format_undo_tree_turns(snapshots: &[tipple_tools::TurnSnapshot]) -> String {
+    if snapshots.is_empty() {
+        return "no turns captured for this session\n".to_string();
+    }
+    let mut out = String::new();
+    for snapshot in snapshots {
+        out.push_str(&format!(
+            "{:>3}  {}  {:>4} files  {}\n",
+            snapshot.turn,
+            format_timestamp(snapshot.timestamp),
+            snapshot.files.len(),
+            snapshot.label
+        ));
+    }
+    out
+}
+
+fn format_undo_tree_changes(changes: &[tipple_tools::FileChange]) -> String {
+    if changes.is_empty() {
+        return "no file changes in this turn\n".to_string();
+    }
+    let mut out = String::new();
+    for change in changes {
+        out.push_str(&format!(
+            "{}  {}  ({} -> {} bytes)\n",
+            change.status.label(),
+            change.path,
+            change.before_size,
+            change.after_size
+        ));
+    }
+    out
+}
+
+fn format_undo_tree_restore(report: &tipple_tools::TurnRestoreReport) -> String {
+    if report.has_conflicts() {
+        let mut out = format!(
+            "cannot restore turn {}: {} file(s) would be overwritten\n",
+            report.turn,
+            report.conflicts.len()
+        );
+        for conflict in &report.conflicts {
+            out.push_str(&format!("  {}: {}\n", conflict.path, conflict.reason));
+        }
+        out.push_str("re-run with --force to overwrite, or restore a single file with --path\n");
+        return out;
+    }
+    if !report.applied {
+        return format!(
+            "workspace already matches turn {} ({} file(s) unchanged)\n",
+            report.turn, report.unchanged
+        );
+    }
+    let mut out = format!("restored turn {}\n", report.turn);
+    for path in &report.restored {
+        out.push_str(&format!("  restored {path}\n"));
+    }
+    for path in &report.removed {
+        out.push_str(&format!("  removed {path}\n"));
+    }
+    if let Some(snapshot) = report.snapshot {
+        out.push_str(&format!("recorded as turn {snapshot}\n"));
+    }
+    out
+}
+
+fn undo_tree_command(args: UndoTreeArgs) -> Output {
+    let sessions = tipple_session::SessionStore::default_store();
+    let session_id = match &args.session {
+        Some(id) => id.clone(),
+        None => match sessions.list() {
+            Ok(summaries) => summaries
+                .first()
+                .map(|summary| summary.id.clone())
+                .unwrap_or_else(|| "default".to_string()),
+            Err(err) => return Output::error(format!("tipple undo-tree: {err}")),
+        },
+    };
+    let tree = tipple_tools::UndoTree::default_state();
+    match args.action.unwrap_or(UndoTreeAction::List { json: false }) {
+        UndoTreeAction::List { json } => {
+            let snapshots = match tree.list(&session_id) {
+                Ok(snapshots) => snapshots,
+                Err(err) => return Output::error(format!("tipple undo-tree: {err}")),
+            };
+            if json {
+                let body = match serde_json::to_string_pretty(&snapshots) {
+                    Ok(body) => body,
+                    Err(err) => return Output::error(format!("tipple undo-tree: {err}")),
+                };
+                return Output::ok(format!("{body}\n"));
+            }
+            Output::ok(format_undo_tree_turns(&snapshots))
+        }
+        UndoTreeAction::Capture { label, cwd } => {
+            let workspace = cwd
+                .map(PathBuf::from)
+                .or_else(|| std::env::current_dir().ok())
+                .unwrap_or_else(|| PathBuf::from("."));
+            match tree.capture(&session_id, &workspace, &label) {
+                Ok(snapshot) => Output::ok(format!(
+                    "captured turn {} ({} files)\n",
+                    snapshot.turn,
+                    snapshot.files.len()
+                )),
+                Err(err) => Output::error(format!("tipple undo-tree: {err}")),
+            }
+        }
+        UndoTreeAction::Diff { turn, path, json } => {
+            if let Some(path) = path {
+                return match tree.file_diff(&session_id, turn, &path) {
+                    Ok(diff) if json => Output::ok(format!(
+                        "{}\n",
+                        serde_json::json!({ "turn": turn, "path": path, "diff": diff })
+                    )),
+                    Ok(diff) => Output::ok(diff),
+                    Err(err) => Output::error(format!("tipple undo-tree: {err}")),
+                };
+            }
+            let changes = match tree.changes(&session_id, turn) {
+                Ok(changes) => changes,
+                Err(err) => return Output::error(format!("tipple undo-tree: {err}")),
+            };
+            if json {
+                let rows: Vec<serde_json::Value> = changes
+                    .iter()
+                    .map(|change| {
+                        serde_json::json!({
+                            "path": change.path,
+                            "status": change.status.label(),
+                            "before_size": change.before_size,
+                            "after_size": change.after_size,
+                        })
+                    })
+                    .collect();
+                return Output::ok(format!("{}\n", serde_json::Value::Array(rows)));
+            }
+            Output::ok(format_undo_tree_changes(&changes))
+        }
+        UndoTreeAction::Restore {
+            turn,
+            path,
+            force,
+            cwd,
+            json,
+        } => {
+            let workspace = cwd
+                .map(PathBuf::from)
+                .or_else(|| std::env::current_dir().ok())
+                .unwrap_or_else(|| PathBuf::from("."));
+            let report = match tree.restore(&session_id, &workspace, turn, path.as_deref(), force) {
+                Ok(report) => report,
+                Err(err) => return Output::error(format!("tipple undo-tree: {err}")),
+            };
+            if json {
+                let body = serde_json::json!({
+                    "turn": report.turn,
+                    "applied": report.applied,
+                    "restored": report.restored,
+                    "removed": report.removed,
+                    "unchanged": report.unchanged,
+                    "conflicts": report
+                        .conflicts
+                        .iter()
+                        .map(|conflict| serde_json::json!({ "path": conflict.path, "reason": conflict.reason }))
+                        .collect::<Vec<_>>(),
+                    "snapshot": report.snapshot,
+                });
+                let text = format_undo_tree_restore(&report);
+                if report.has_conflicts() {
+                    return Output {
+                        stdout: format!("{body}\n"),
+                        stderr: text,
+                        code: 1,
+                    };
+                }
+                return Output::ok(format!("{body}\n"));
+            }
+            let text = format_undo_tree_restore(&report);
+            if report.has_conflicts() {
+                return Output::error(text.trim_end().to_string());
+            }
+            Output::ok(text)
+        }
+    }
+}
+
 fn format_turns(turns: &[tipple_session::SessionTurn]) -> String {
     if turns.is_empty() {
         return "no turns in this session\n".to_string();
@@ -7663,12 +8086,6 @@ pub fn format_semantic_json(
 }
 
 fn search_command(args: SearchArgs) -> Output {
-    if !args.semantic {
-        return Output::error(
-            "tipple: pass --semantic to run semantic code search (`tipple search --semantic <query>`)"
-                .to_string(),
-        );
-    }
     let query = args.query.join(" ");
     if query.trim().is_empty() {
         return Output::error("tipple: search query must not be empty".to_string());
@@ -7740,6 +8157,8 @@ fn command_label(command: Option<&Command>) -> &'static str {
         Some(Command::Doctor) => "doctor",
         Some(Command::Hooks(_)) => "hooks",
         Some(Command::Undo(_)) => "undo",
+        Some(Command::Policy(_)) => "policy",
+        Some(Command::UndoTree(_)) => "undo-tree",
         Some(Command::Snapshot(_)) => "snapshot",
         Some(Command::Bisect(_)) => "bisect",
         Some(Command::Skills(_)) => "skills",
@@ -7769,7 +8188,9 @@ fn command_label(command: Option<&Command>) -> &'static str {
         Some(Command::RecordLast(_)) => "record-last",
         Some(Command::ShellHook { .. }) => "shell-hook",
         Some(Command::Docs(_)) => "docs",
+        Some(Command::Artifacts(_)) => "artifacts",
         Some(Command::Notify(_)) => "notify",
+        Some(Command::FailureLog(_)) => "failure-log",
         Some(Command::Man(_)) => "man",
         _ => "other",
     }
@@ -7836,6 +8257,8 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Knowledge(args)) => knowledge_command(args),
         Some(Command::Hooks(args)) => with_runtime(hooks_command(args)),
         Some(Command::Undo(args)) => undo_command(args),
+        Some(Command::Policy(args)) => policy_command(args),
+        Some(Command::UndoTree(args)) => undo_tree_command(args),
         Some(Command::Rewind(args)) => rewind_command(args),
         Some(Command::Snapshot(args)) => snapshot_command(args),
         Some(Command::Preview(args)) => with_runtime(preview_command(args)),
@@ -7850,6 +8273,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Git(args)) => git_command(args, cli.cwd.clone()),
         Some(Command::Jobs(args)) => jobs_command(args),
         Some(Command::Map(args)) => map_command(args, cli.cwd.clone()),
+        Some(Command::FailureLog(args)) => failure_log_command(args, cli.cwd.clone()),
         Some(Command::Impact(args)) => impact_command(args, cli.cwd.clone()),
         Some(Command::Hotspots(args)) => hotspots_command(args, cli.cwd.clone()),
         Some(Command::Safeguard(args)) => safeguard_commands::safeguard_command(args),
@@ -7883,6 +8307,9 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Release(args)) => release_command(args, cli.cwd.clone()),
         Some(Command::Serve(args)) => with_runtime(serve_command(args, agent, demo)),
         Some(Command::Keys(args)) => keys_command(args),
+        Some(Command::Artifacts(args)) => {
+            artifact_commands::artifacts_command(args, cli.cwd.clone())
+        }
         Some(Command::Docs(args)) => docs_commands::docs_command(args),
         Some(Command::Sync(args)) => sync_commands::sync_command(args),
         Some(Command::Workspace(args)) => workspace_commands::workspace_command(args),

@@ -15,6 +15,7 @@ pub mod conventions;
 pub mod custom;
 pub mod dap;
 pub mod db;
+pub mod failure_log;
 pub mod failure_triage;
 pub mod fix_loop;
 pub mod git_ops;
@@ -49,6 +50,7 @@ pub mod test_impact;
 pub mod test_runner;
 pub mod triage;
 pub mod types;
+pub mod undo_tree;
 pub mod util;
 pub mod wasm_plugin;
 
@@ -149,6 +151,10 @@ pub use triage::{
 };
 pub use types::{
     ToolContext, ToolDefinition, ToolDisplay, ToolError, ToolKind, ToolOutput, ToolSource,
+};
+pub use undo_tree::{
+    ChangeStatus, FileChange, RestoreConflict, TurnFile, TurnRestoreReport, TurnSnapshot, UndoTree,
+    UndoTreeError,
 };
 
 #[cfg(test)]
