@@ -645,6 +645,7 @@ impl AgentLoop {
             .clone()
             .map(CheckpointStore::new)
             .unwrap_or_else(CheckpointStore::default_state);
+        let consensus_config = self.config.second_opinion.clone();
         let quality_config = tipple_config::load()
             .map(|config| config.tools)
             .unwrap_or_default();
@@ -1629,6 +1630,73 @@ impl AgentLoop {
                             &snapshot_limits,
                         ) {
                             snapshot_notes.push((call.id.clone(), meta.id));
+                        }
+                    }
+                }
+                if consensus_config.consensus
+                    && consensus_config
+                        .consensus_tools
+                        .iter()
+                        .any(|name| name.eq_ignore_ascii_case(&call.name))
+                {
+                    let roles = self.effective_roles();
+                    let fallbacks = self.effective_general_fallbacks();
+                    let names: BTreeSet<String> = providers.keys().cloned().collect();
+                    let consensus_routes = crate::second_opinion::reviewer_routes(
+                        &consensus_config,
+                        &roles,
+                        &fallbacks,
+                        &active_route.provider,
+                        &active_route.model,
+                        &names,
+                    );
+                    match crate::second_opinion::review_consensus(
+                        &consensus_config,
+                        &call.name,
+                        &args,
+                        &consensus_routes,
+                        &providers,
+                    )
+                    .await
+                    {
+                        Ok(decision) if decision.approved => {}
+                        Ok(decision) => {
+                            let message = format!(
+                                "consensus rejected {} ({} / {}): {}",
+                                call.name, decision.provider, decision.model, decision.reason
+                            );
+                            let _ = sink.send(AgentEvent::Error {
+                                message: message.clone(),
+                            });
+                            hook_results.push((
+                                call.clone(),
+                                Execution::Completed(ToolOutput::error(
+                                    ToolKind::Other,
+                                    "consensus",
+                                    message,
+                                )),
+                                Vec::new(),
+                            ));
+                            continue;
+                        }
+                        Err(error) => {
+                            let message = format!("consensus reviewer unavailable: {error}");
+                            if consensus_config.block_on_unavailable {
+                                let _ = sink.send(AgentEvent::Error {
+                                    message: message.clone(),
+                                });
+                                hook_results.push((
+                                    call.clone(),
+                                    Execution::Completed(ToolOutput::error(
+                                        ToolKind::Other,
+                                        "consensus",
+                                        message,
+                                    )),
+                                    Vec::new(),
+                                ));
+                                continue;
+                            }
+                            let _ = sink.send(AgentEvent::Error { message });
                         }
                     }
                 }
