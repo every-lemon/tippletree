@@ -1159,8 +1159,6 @@ fn terminal_art() -> Vec<&'static str> {
 
 fn splash_lines(state: &TuiState, width: u16) -> Vec<Line> {
     let theme = state.theme;
-    let title = "T I P P L E T R E E";
-    let phase = state.shimmer_phase();
     let center = |text_width: usize| " ".repeat((width as usize).saturating_sub(text_width) / 2);
     let mut lines: Vec<Line> = vec![Line::from("")];
     let art = terminal_art();
@@ -1190,31 +1188,21 @@ fn splash_lines(state: &TuiState, width: u16) -> Vec<Line> {
         }
         lines.push(Line::from(""));
     }
-    let mut spans: Vec<Span> = vec![Span::raw(format!(
-        "{}✻  ",
-        center(title.chars().count() + 6)
-    ))];
-    spans.extend(shimmer_spans(title, phase, &theme));
-    spans.push(Span::raw("  ✻"));
-    let subtitle = format!(
-        "TippleTree · protocol v{} · offline-ready",
-        tipple_core::protocol::PROTOCOL_VERSION
-    );
-    let tagline = "Type a prompt · / commands · @ files · Ctrl+P palette · ? help";
-    let rule = "─".repeat(width.saturating_sub(6).min(34) as usize);
-    lines.push(Line::from(spans));
+    let header = format!("  >_ TippleTree (v{})", env!("CARGO_PKG_VERSION"));
     lines.push(Line::from(Span::styled(
-        format!("{}{rule}", center(rule.chars().count())),
-        Style::default().fg(theme.muted),
-    )));
-    lines.push(Line::from(Span::styled(
-        format!("{}{subtitle}", center(subtitle.chars().count())),
+        header,
         Style::default()
             .fg(theme.foreground)
             .add_modifier(Modifier::BOLD),
     )));
     lines.push(Line::from(Span::styled(
-        format!("{}{tagline}", center(tagline.chars().count())),
+        format!("     {}", state.cwd),
+        Style::default().fg(theme.muted),
+    )));
+    lines.push(Line::from(""));
+    let tagline = "  Type a prompt · / commands · @ files · Ctrl+P palette · ? help";
+    lines.push(Line::from(Span::styled(
+        tagline.to_string(),
         Style::default().fg(theme.muted),
     )));
     lines.push(Line::from(""));
@@ -4756,7 +4744,7 @@ mod tests {
         let mut state = TuiState::new();
         state.apply(Event::Tick(500));
         let text = render(&mut state, 100, 30);
-        assert!(text.contains("T I P P L E T R E E"));
+        assert!(text.contains(">_ TippleTree"));
         assert!(text.contains("TippleTree"));
         assert!(text.contains("? for shortcuts"));
         assert!(text.contains("Transcript"));
@@ -5653,7 +5641,7 @@ mod tests {
     fn splash_renders_gradient_header_and_rule() {
         let mut state = TuiState::new();
         let text = render(&mut state, 100, 30);
-        assert!(text.contains("T I P P L E T R E E"));
+        assert!(text.contains(">_ TippleTree"));
         assert!(text.contains("────"));
     }
 
@@ -5674,7 +5662,7 @@ mod tests {
         let mut state = TuiState::new();
         let text = render(&mut state, 100, 40);
         assert!(text.contains("▄███  ███▄"));
-        assert!(text.contains("T I P P L E T R E E"));
+        assert!(text.contains(">_ TippleTree"));
         assert!(text.contains("TippleTree"));
     }
 
