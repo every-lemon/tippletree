@@ -4,6 +4,11 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- `tipple dashboard serve` gained an editor action: `POST /api/actions/report`
+  renders the dashboard HTML and writes it to `dashboard-report.html` in the
+  workspace folder (or the served directory), answering the written path and
+  byte count; viewers get 403 `requires editor` and the page only shows the
+  Export button when `/api/whoami` reports `can_act`.
 - `tipple dashboard serve` now follows the workspace role model: when the
   configured workspace has a `members.toml`, the caller's role is resolved
   per request (`/api/whoami` reports user, role and whether they can act),
