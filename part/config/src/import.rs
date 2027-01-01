@@ -567,6 +567,102 @@ url = "https://mcp.example.test/mcp"
     }
 
     #[test]
+    fn format_report_shows_mode_actions_and_empty_message() {
+        let report = ImportReport {
+            applied: false,
+            tipple_md: PathBuf::from("/tmp/TIPPLE.md"),
+            config_file: PathBuf::from("/tmp/config.toml"),
+            actions: Vec::new(),
+        };
+        let text = format_import_report(&report);
+        assert!(text.contains("Import (dry run)"));
+        assert!(text.contains("TIPPLE.md: /tmp/TIPPLE.md"));
+        assert!(text.contains("no CLAUDE.md"));
+        let report = ImportReport {
+            applied: true,
+            actions: vec![ImportAction {
+                kind: "instructions".to_string(),
+                action: "create".to_string(),
+                source: "AGENTS.md".to_string(),
+                target: "TIPPLE.md".to_string(),
+                detail: "1 line(s)".to_string(),
+            }],
+            ..report
+        };
+        let text = format_import_report(&report);
+        assert!(text.contains("Import (applied)"));
+        assert!(text.contains("  create [instructions] AGENTS.md (1 line(s))"));
+    }
+
+    #[test]
+    fn force_overwrites_existing_instructions_and_skips_empty_sources() {
+        let dir = TempDir::new("force");
+        let root = dir.path.join("project");
+        fs::create_dir_all(&root).unwrap();
+        write(&root.join("AGENTS.md"), "Rule from AGENTS.\n");
+        write(&root.join("CLAUDE.md"), "   \n");
+        let tipple_md = root.join("TIPPLE.md");
+        let config_file = dir.path.join("config.toml");
+        write(&tipple_md, "old content\n");
+        let options = ImportOptions {
+            root: root.clone(),
+            tipple_md: tipple_md.clone(),
+            config_file: config_file.clone(),
+            apply: true,
+            force: true,
+            global: false,
+        };
+        let report = import_from(&options).unwrap();
+        assert!(report.applied);
+        assert!(report
+            .actions
+            .iter()
+            .any(|action| action.action == "skip" && action.detail == "empty file"));
+        assert!(report
+            .actions
+            .iter()
+            .any(|action| action.action == "overwrite" && action.source == "AGENTS.md"));
+        let content = fs::read_to_string(&tipple_md).unwrap();
+        assert!(content.starts_with("# Project instructions"));
+        assert!(content.contains("Rule from AGENTS."));
+        assert!(!content.contains("old content"));
+    }
+
+    #[test]
+    fn invalid_codex_toml_and_unknown_or_incomplete_servers_are_skipped() {
+        let dir = TempDir::new("invalid");
+        let root = dir.path.join("project");
+        fs::create_dir_all(&root).unwrap();
+        let codex = root.join(".codex").join("config.toml");
+        write(&codex, "model = [not valid\n");
+        let options = ImportOptions {
+            root: root.clone(),
+            tipple_md: root.join("TIPPLE.md"),
+            config_file: dir.path.join("config.toml"),
+            apply: false,
+            force: false,
+            global: false,
+        };
+        let report = import_from(&options).unwrap();
+        assert!(report
+            .actions
+            .iter()
+            .any(|action| action.detail.starts_with("invalid TOML:")));
+        write(
+            &codex,
+            "approval_policy = \"on-request\"\n[mcp_servers.broken]\nargs = [\"x\"]\n",
+        );
+        let report = import_from(&options).unwrap();
+        assert!(report.actions.iter().any(|action| action
+            .detail
+            .contains("approval_policy has no TippleTree equivalent")));
+        assert!(report
+            .actions
+            .iter()
+            .any(|action| action.detail == "mcp.broken has no command or url"));
+    }
+
+    #[test]
     fn global_import_reads_home_claude_and_codex_files() {
         let dir = TempDir::new("global");
         let home = dir.path.join("home");
