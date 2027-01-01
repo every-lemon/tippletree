@@ -240,11 +240,19 @@ fn draw_tab_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
             .add_modifier(Modifier::BOLD),
     );
     let separator = Span::styled("│ ", Style::default().fg(theme.muted));
-    let hint_text = if area.width >= 100 {
-        " [Ctrl+T] tab [Ctrl+W] close [Ctrl+B] sidebar "
-    } else {
-        " ^T tab ^W close ^B side "
-    };
+    let hint_candidates = [
+        (100u16, " [Ctrl+T] tab [Ctrl+W] close [Ctrl+B] sidebar "),
+        (60, " ^T tab ^W close ^B side "),
+        (38, " ^T tab ^W close "),
+        (30, " ^T ^W "),
+    ];
+    let hint_text = hint_candidates
+        .iter()
+        .find(|(min_width, candidate)| {
+            area.width >= *min_width && area.width >= 18 + candidate.chars().count() as u16 + 4
+        })
+        .map(|(_, candidate)| *candidate)
+        .unwrap_or("");
     let hint_width = hint_text.chars().count() as u16;
     let tab_space = area.width.saturating_sub(18 + hint_width);
     let tabs = state.tab_labels();
@@ -4556,6 +4564,38 @@ mod tests {
             code,
             crossterm::event::KeyModifiers::NONE,
         ))
+    }
+
+    #[test]
+    fn tab_bar_hint_shortens_instead_of_clipping() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        let wide = render(&mut state, 120, 30);
+        assert!(
+            wide.contains("[Ctrl+T] tab [Ctrl+W] close [Ctrl+B] sidebar"),
+            "wide tab bar: {wide}"
+        );
+        let medium = render(&mut state, 80, 30);
+        assert!(
+            medium.contains("^T tab ^W close ^B side"),
+            "80-column tab bar: {medium}"
+        );
+        let narrow = render(&mut state, 40, 30);
+        assert!(
+            narrow.contains("^T tab ^W close"),
+            "narrow tab bar: {narrow}"
+        );
+        assert!(
+            !narrow.contains("^B side"),
+            "narrow hint should be shortened: {narrow}"
+        );
+        let smaller = render(&mut state, 32, 30);
+        assert!(smaller.contains("^T ^W"), "small tab bar: {smaller}");
+        let tiny = render(&mut state, 24, 30);
+        assert!(
+            !tiny.contains("^T tab") && !tiny.contains("^T ^W"),
+            "tiny tab bar should hide the hint: {tiny}"
+        );
     }
 
     #[test]
