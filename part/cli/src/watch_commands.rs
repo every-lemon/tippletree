@@ -50,16 +50,16 @@ fn run_shell(cwd: &Path, command: &str, timeout_secs: u64) -> CommandOutcome {
             }
         }
     };
-    let mut spawn = Command::new("sh");
-    spawn
+    let mut command_builder = Command::new("sh");
+    command_builder
         .arg("-c")
         .arg(command)
         .current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::from(file))
         .stderr(Stdio::from(stderr_file));
-    tipple_sandbox::isolate_std_process_group(&mut spawn);
-    let mut child = match spawn.spawn() {
+    tipple_sandbox::isolate_std_process_group(&mut command_builder);
+    let mut child = match command_builder.spawn() {
         Ok(child) => child,
         Err(err) => {
             let _ = fs::remove_file(&log_path);

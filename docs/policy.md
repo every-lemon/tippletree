@@ -172,7 +172,9 @@ shell_allowlist = [
 - Pipelines and operators (`|`, `||`, `&&`, `;`, newline) are split into
   segments and every segment must match an entry.
 - Subshells, command substitution (`$(...)` and backticks), unbalanced quotes,
-  and empty commands always ask.
+  file redirections (`> file`, `>> file`, `< file`), and empty commands always
+  ask. File-descriptor duplications such as `2>&1` stay part of the segment
+  and do not change the decision.
 - `sudo` is not stripped: `sudo cargo test` does not match a `cargo test` entry;
   allowlist `sudo apt-get update` explicitly when needed.
 - With the mode on, a shell command with no matching entry asks even when

@@ -1269,6 +1269,29 @@ fn ensure_trailing_newline(path: &Path) -> Result<(), SessionError> {
     Ok(())
 }
 
+fn replace_contents(path: &Path, contents: &str) -> Result<(), SessionError> {
+    let temp = path.with_extension("jsonl.tmp");
+    let mut file = File::create(&temp).map_err(|err| SessionError::Io(err.to_string()))?;
+    if let Err(err) = file
+        .write_all(contents.as_bytes())
+        .and_then(|()| file.sync_all())
+    {
+        let _ = fs::remove_file(&temp);
+        return Err(SessionError::Io(err.to_string()));
+    }
+    drop(file);
+    if let Err(err) = fs::rename(&temp, path) {
+        let _ = fs::remove_file(&temp);
+        return Err(SessionError::Io(err.to_string()));
+    }
+    if let Some(parent) = path.parent() {
+        if let Ok(dir) = File::open(parent) {
+            let _ = dir.sync_all();
+        }
+    }
+    Ok(())
+}
+
 fn append_line(path: &Path, value: &impl Serialize) -> Result<(), SessionError> {
     ensure_trailing_newline(path)?;
     let mut line =
@@ -1355,7 +1378,7 @@ impl Session {
         }
         let mut rewritten = kept_lines.join("\n");
         rewritten.push('\n');
-        fs::write(&path, rewritten).map_err(|err| SessionError::Io(err.to_string()))?;
+        replace_contents(&path, &rewritten)?;
         self.store.refresh_index_session(&self.meta.id);
         Ok(removed)
     }
@@ -1395,7 +1418,7 @@ impl Session {
         }
         let mut rewritten = kept_lines.join("\n");
         rewritten.push('\n');
-        fs::write(&path, rewritten).map_err(|err| SessionError::Io(err.to_string()))?;
+        replace_contents(&path, &rewritten)?;
         self.store.refresh_index_session(&self.meta.id);
         Ok(removed)
     }
@@ -1472,7 +1495,7 @@ impl Session {
         }
         let mut rewritten = kept.join("\n");
         rewritten.push('\n');
-        fs::write(&path, rewritten).map_err(|err| SessionError::Io(err.to_string()))?;
+        replace_contents(&path, &rewritten)?;
         self.append_event(&SessionEvent::custom(
             "session_rewind",
             serde_json::json!({
@@ -2120,6 +2143,27 @@ mod tests {
         assert_eq!(state.messages.len(), 1);
         assert_eq!(state.messages[0].text(), "one");
         let _ = fs::remove_dir_all(&dir.path);
+    }
+
+    #[test]
+    fn failed_rewrite_keeps_the_session_intact() {
+        let dir = TestDir::new("rewrite-atomic");
+        let store = SessionStore::new(&dir.path);
+        let session = store.create("/repo", "model").unwrap();
+        let id = session.id().to_string();
+        session.append_message(&Message::user("one")).unwrap();
+        session.append_message(&Message::user("two")).unwrap();
+        let path = session.path();
+        let before = fs::read_to_string(&path).unwrap();
+        let blocked = path.with_extension("jsonl.tmp");
+        fs::create_dir_all(&blocked).unwrap();
+        assert!(session.truncate_messages(1).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), before);
+        assert_eq!(store.load(&id).unwrap().messages.len(), 2);
+        fs::remove_dir_all(&blocked).unwrap();
+        assert_eq!(session.truncate_messages(1).unwrap(), 1);
+        assert!(!blocked.exists());
+        assert_eq!(store.load(&id).unwrap().messages.len(), 1);
     }
 
     #[test]
