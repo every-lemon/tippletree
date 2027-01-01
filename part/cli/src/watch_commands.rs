@@ -8,7 +8,7 @@ use crate::{Output, WatchArgs};
 const FAILURE_EXCERPT_LINES: usize = 40;
 const FAILURE_EXCERPT_CHARS: usize = 6000;
 
-struct CommandOutcome {
+pub(crate) struct CommandOutcome {
     success: bool,
     code: Option<i32>,
     output: String,
@@ -271,7 +271,7 @@ const WATCH_SKIP_DIRS: [&str; 7] = [
     ".next",
 ];
 
-pub struct RerunOptions {
+pub(crate) struct RerunOptions {
     pub command: String,
     pub root: std::path::PathBuf,
     pub debounce_ms: u64,
@@ -345,7 +345,7 @@ fn changed_paths(
     changed
 }
 
-pub fn rerun_watch(
+pub(crate) fn rerun_watch(
     options: &RerunOptions,
     run: &mut dyn FnMut(&str) -> CommandOutcome,
     emit: &mut dyn FnMut(&str),
