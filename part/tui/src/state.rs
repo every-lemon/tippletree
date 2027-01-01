@@ -10829,4 +10829,54 @@ mod tests {
         state.apply(key(KeyCode::Esc));
         assert!(state.error_card.is_none());
     }
+
+    #[test]
+    fn surface_qa_tui_commands_execute_without_panicking() {
+        let mut state = TuiState::new();
+        let commands = [
+            "/agent",
+            "/animations",
+            "/audit",
+            "/checkpoints",
+            "/ci",
+            "/clear",
+            "/commit",
+            "/compact",
+            "/copy",
+            "/cwd",
+            "/diff",
+            "/edit",
+            "/explain why",
+            "/export",
+            "/find",
+            "/fork qa-fork",
+            "/git status",
+            "/help",
+            "/images",
+            "/issue",
+            "/language",
+            "/memory",
+            "/model",
+            "/mouse",
+            "/new",
+            "/open",
+            "/permissions",
+            "/pr",
+            "/review",
+            "/rewind",
+            "/screen-reader",
+            "/search qa",
+            "/sessions",
+            "/settings",
+            "/skill",
+            "/snippet explain what is this",
+            "/theme",
+            "/tool",
+            "/undo",
+            "/usage",
+        ];
+        for command in commands {
+            let _ = state.execute_command(command);
+        }
+    }
 }
