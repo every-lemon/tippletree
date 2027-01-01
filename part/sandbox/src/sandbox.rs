@@ -381,13 +381,7 @@ impl Sandbox {
                 if let Some(subcommand) = tokens.get(index + 1) {
                     if matches!(
                         subcommand.as_str(),
-                        "clone"
-                            | "fetch"
-                            | "pull"
-                            | "push"
-                            | "ls-remote"
-                            | "submodule"
-                            | "remote"
+                        "clone" | "fetch" | "pull" | "push" | "ls-remote" | "submodule" | "remote"
                     ) {
                         return Some(format!(
                             "`git {subcommand}` uses the network and is blocked in safe mode"
@@ -407,10 +401,7 @@ impl Sandbox {
         let mut index = 0;
         while index < tokens.len() {
             let token = tokens[index].as_str();
-            if let Some(rest) = token
-                .strip_prefix(">>")
-                .or_else(|| token.strip_prefix('>'))
-            {
+            if let Some(rest) = token.strip_prefix(">>").or_else(|| token.strip_prefix('>')) {
                 if rest.is_empty() {
                     if let Some(next) = tokens.get(index + 1) {
                         paths.push(next.clone());
@@ -645,14 +636,7 @@ fn install_denial(tokens: &[String]) -> Option<String> {
                 None => true,
                 Some(command) => matches!(
                     command,
-                    "install"
-                        | "add"
-                        | "up"
-                        | "upgrade"
-                        | "remove"
-                        | "dlx"
-                        | "create"
-                        | "exec"
+                    "install" | "add" | "up" | "upgrade" | "remove" | "dlx" | "create" | "exec"
                 ),
             },
             "pip" | "pip3" => matches!(next, Some("install" | "download" | "wheel")),
@@ -708,7 +692,9 @@ fn install_denial(tokens: &[String]) -> Option<String> {
                 next,
                 Some("update" | "install" | "component" | "toolchain" | "target")
             ),
-            "docker" | "podman" => matches!(next, Some("pull" | "run" | "build" | "login" | "push")),
+            "docker" | "podman" => {
+                matches!(next, Some("pull" | "run" | "build" | "login" | "push"))
+            }
             "make" => matches!(next, Some("install")),
             "python" | "python3" => next == Some("-m") && third == Some("pip"),
             _ => false,
@@ -1131,10 +1117,7 @@ mod tests {
             sandbox.resolve("mcp__docs__lookup", &json!({})),
             Decision::Deny
         );
-        assert_eq!(
-            sandbox.resolve("issue_list", &json!({})),
-            Decision::Deny
-        );
+        assert_eq!(sandbox.resolve("issue_list", &json!({})), Decision::Deny);
         for command in [
             "curl https://example.com",
             "wget https://example.com/file",
@@ -1187,7 +1170,9 @@ mod tests {
         let sandbox = Sandbox::from_config(&safe_mode_config(), &workspace)
             .allow_path(&outside)
             .with_home_dir(&home);
-        assert!(sandbox.check_path(outside.to_str().unwrap(), PathMode::Read).is_ok());
+        assert!(sandbox
+            .check_path(outside.to_str().unwrap(), PathMode::Read)
+            .is_ok());
         assert!(matches!(
             sandbox.check_path(outside.to_str().unwrap(), PathMode::Write),
             Err(SandboxError::Escape(_))

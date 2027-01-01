@@ -36,7 +36,8 @@ pub use plugins::{
 pub use profiles::{
     apply_profile, clear_project_profile, find_project_profile, list_profiles, load_detailed_from,
     profile_path, profiles_dir, safe_mode_requested, save_profile, valid_profile_name,
-    write_project_profile, LoadedConfig, PROJECT_DIR, PROFILES_DIR, SAFE_MODE_ENV, SAFE_MODE_MARKER,
+    write_project_profile, LoadedConfig, PROFILES_DIR, PROJECT_DIR, SAFE_MODE_ENV,
+    SAFE_MODE_MARKER,
 };
 pub use reload::{ConfigWatcher, ReloadOutcome};
 pub use secrets::{
