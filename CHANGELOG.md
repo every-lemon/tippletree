@@ -8,6 +8,7 @@ First release of TippleTree, a terminal coding agent.
   `strict` preset leaves a user-set `allow` or `deny` default intact, and a
   `yolo` preset only raises the untouched default to `allow`, matching the
   documented "explicit settings win" precedence.
+- Org policy records sync through the hub: `<config_dir>/policy/org.toml` is uploaded and downloaded as the `policy/org.toml` record, so an admin can publish the org policy with `tipple sync upload` and every client picks it up with `tipple sync download`.
 - The `http_request` tool refuses cross-host redirects when `auth` is set: a
   redirect from the requested host to another host now fails with the target
   host named instead of forwarding the bearer token, basic credential, or auth
