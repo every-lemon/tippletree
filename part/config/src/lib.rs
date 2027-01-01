@@ -680,6 +680,17 @@ impl PolicyPreset {
 #[serde(default)]
 pub struct PolicyConfig {
     pub preset: PolicyPreset,
+    pub rules: Vec<PolicyRuleConfig>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PolicyRuleConfig {
+    pub name: Option<String>,
+    pub action: String,
+    pub pattern: String,
+    pub decision: String,
+    pub reason: Option<String>,
 }
 
 impl PolicyConfig {
