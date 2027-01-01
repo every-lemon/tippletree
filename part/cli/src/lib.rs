@@ -3755,6 +3755,7 @@ async fn chat_command(args: ChatArgs, agent: Option<String>, demo: bool) -> Outp
                 store
                     .resume(session.id())
                     .unwrap_or_else(|_| tipple_session::SessionState {
+                        schema_version: tipple_session::SESSION_SCHEMA_VERSION,
                         id: session.id().to_string(),
                         created_at: 0,
                         updated_at: 0,
