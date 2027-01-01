@@ -13,6 +13,7 @@ file by hand; rerun `tipple docs generate` after adding or changing a slash comm
 | `/skill` | Run a skill by name (prompts when omitted) |
 | `/checkpoints` | Browse and revert file checkpoints |
 | `/copy` | Copy the last assistant reply |
+| `/explain` | Explain selected text, the draft, or the last command |
 | `/undo` | Revert the most recent checkpoint |
 | `/tool` | Expand the last tool output |
 | `/export` | Write the transcript as markdown or HTML (`/export html`) |
@@ -22,6 +23,7 @@ file by hand; rerun `tipple docs generate` after adding or changing a slash comm
 | `/ci` | Watch pull request CI checks and attempt fixes |
 | `/issue` | Load a tracker issue into context |
 | `/commit` | Scan staged changes for secrets and commit |
+| `/audit` | Audit dependencies for known vulnerabilities |
 | `/compact` | Compact the conversation now |
 | `/model` | Switch the active model |
 | `/sessions` | New fetch, resume, or delete sessions |
