@@ -186,10 +186,18 @@ pub async fn serve(port: u16, token: String, storage: PathBuf) -> Result<(), Str
     let listener = TcpListener::bind(("127.0.0.1", port))
         .await
         .map_err(|err| format!("cannot bind port {port}: {err}"))?;
+    serve_on(listener, token, storage).await
+}
+
+pub async fn serve_on(
+    listener: TcpListener,
+    token: String,
+    storage: PathBuf,
+) -> Result<(), String> {
     let address = listener
         .local_addr()
         .map(|addr| addr.to_string())
-        .unwrap_or_else(|_| format!("127.0.0.1:{port}"));
+        .unwrap_or_else(|_| "unknown port".to_string());
     eprintln!(
         "tipple sync hub listening on http://{address}, storage {}",
         storage.display()
@@ -712,25 +720,29 @@ mod tests {
     #[tokio::test]
     async fn round_trip_two_clients_against_a_live_hub() {
         let root = temp_root("live");
-        let port = {
-            let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-            listener.local_addr().unwrap().port()
-        };
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
         let token = "secret-token".to_string();
         let storage = root.join("hub");
         tokio::spawn(async move {
-            let _ = serve(port, token, storage).await;
+            let _ = serve_on(listener, token, storage).await;
         });
         let url = format!("http://127.0.0.1:{port}");
         let client_a = HubClient::new(&url, "secret-token", "team").unwrap();
         let client_b = HubClient::new(&url, "secret-token", "team").unwrap();
 
-        for _ in 0..50 {
+        let mut reachable = false;
+        for _ in 0..100 {
             if client_a.records().await.is_ok() {
+                reachable = true;
                 break;
             }
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
+        assert!(
+            reachable,
+            "hub never answered on 127.0.0.1:{port} after 100 attempts"
+        );
 
         match client_a
             .put("settings/memory.md", "- from a", None)
@@ -804,13 +816,11 @@ mod tests {
     #[tokio::test]
     async fn hub_rejects_oversized_request_bodies() {
         let root = temp_root("body-limit");
-        let port = {
-            let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-            listener.local_addr().unwrap().port()
-        };
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
         let storage = root.join("hub");
         tokio::spawn(async move {
-            let _ = serve(port, "tok".to_string(), storage).await;
+            let _ = serve_on(listener, "tok".to_string(), storage).await;
         });
         let request = format!(
             "PUT /v1/records?workspace=team HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer tok\r\nContent-Length: {}\r\n\r\n",
@@ -837,13 +847,11 @@ mod tests {
     #[tokio::test]
     async fn hub_rejects_wrong_tokens() {
         let root = temp_root("auth");
-        let port = {
-            let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-            listener.local_addr().unwrap().port()
-        };
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
         let storage = root.join("hub");
         tokio::spawn(async move {
-            let _ = serve(port, "right".to_string(), storage).await;
+            let _ = serve_on(listener, "right".to_string(), storage).await;
         });
         let url = format!("http://127.0.0.1:{port}");
         let wrong = HubClient::new(&url, "wrong", "team").unwrap();
