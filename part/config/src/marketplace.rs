@@ -293,6 +293,11 @@ mod tests {
             .unwrap_err()
             .contains("more than once"));
         let mut index = sample_index();
+        index.plugins[0].name = " rust-review ".to_string();
+        assert!(validate_index(&index, "spaces")
+            .unwrap_err()
+            .contains("whitespace"));
+        let mut index = sample_index();
         index.plugins.clear();
         assert!(validate_index(&index, "empty")
             .unwrap_err()
