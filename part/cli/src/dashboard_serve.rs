@@ -446,7 +446,7 @@ pub async fn handle_request(
                 403,
                 json!({
                     "error": format!(
-                        "user `{user}` has role {} in this workspace; dashboard write requests require {}",
+                        "user `{user}` has role {} in this workspace; acting on the dashboard requires {}",
                         role.as_str(),
                         WorkspaceRole::Editor.as_str()
                     ),
