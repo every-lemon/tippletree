@@ -1529,6 +1529,11 @@ Re-run a failing command and auto-fix until it passes
 | `--timeout-secs <TIMEOUT_SECS>` | Per-attempt timeout in seconds | `600` |
 | `--fix <CMD>` | Shell command that fixes the failure instead of the agent |  |
 | `--no-agent` | Do not run the agent to fix failures |  |
+| `--rerun` | Watch workspace files and re-run the command on changes |  |
+| `--debounce-ms <DEBOUNCE_MS>` | Debounce window in milliseconds before rerunning | `300` |
+| `--poll-ms <POLL_MS>` | Filesystem poll interval in milliseconds | `250` |
+| `--max-runs <MAX_RUNS>` | Stop after this many runs (0 = unlimited) | `0` |
+| `--clear` | Clear the screen before each run |  |
 
 ## `tipple swarm`
 
