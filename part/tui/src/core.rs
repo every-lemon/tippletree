@@ -2330,7 +2330,7 @@ async fn run_worker(
                         Some(CoreCommand::SetAgent(name)) => {
                             worker.set_agent(name);
                         }
-                        Some(CoreCommand::Compact) => {}
+                        Some(CoreCommand::Compact) | Some(CoreCommand::CompactPreview) => {}
                         Some(CoreCommand::RefreshWorkspace) => worker.refresh_workspace(),
                         Some(CoreCommand::GitCommand(command)) => {
                             worker.run_git_command(&command)
