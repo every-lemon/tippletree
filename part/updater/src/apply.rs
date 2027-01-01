@@ -333,17 +333,24 @@ pub fn apply_main(args: &[String]) -> i32 {
         backup: request.backup.clone(),
         staging_dir: request.staging_dir.clone(),
     };
-    match Command::new(&request.target)
+    let code = match Command::new(&request.target)
         .args(format_verify_args(&verify))
         .status()
     {
         Ok(status) => status.code().unwrap_or(1),
         Err(err) => {
             eprintln!("tipple update: failed to re-exec new binary: {err}");
-            let _ = restore_backup(&fs, &request.target, &request.backup);
             1
         }
+    };
+    finish_verify_run(&fs, &request.target, &request.backup, code)
+}
+
+fn finish_verify_run(fs: &dyn FileSystem, target: &Path, backup: &Path, code: i32) -> i32 {
+    if code != 0 {
+        let _ = restore_backup(fs, target, backup);
     }
+    code
 }
 
 pub fn verify_main(args: &[String]) -> i32 {
@@ -460,6 +467,30 @@ mod tests {
         fs.put(staged.to_path_buf(), b"new-binary");
         let _ = backup;
         fs
+    }
+
+    #[test]
+    fn failed_verify_restores_backup() {
+        let target = PathBuf::from("/bin/tipple");
+        let backup = PathBuf::from("/bin/tipple.backup");
+        let fs = MemoryFs::default();
+        fs.put(target.clone(), b"new-binary");
+        fs.put(backup.clone(), b"old-binary");
+        assert_eq!(finish_verify_run(&fs, &target, &backup, 1), 1);
+        assert_eq!(fs.get(&target).unwrap(), b"old-binary");
+        assert!(!fs.contains(&backup));
+    }
+
+    #[test]
+    fn healthy_verify_keeps_the_new_binary() {
+        let target = PathBuf::from("/bin/tipple");
+        let backup = PathBuf::from("/bin/tipple.backup");
+        let fs = MemoryFs::default();
+        fs.put(target.clone(), b"new-binary");
+        fs.put(backup.clone(), b"old-binary");
+        assert_eq!(finish_verify_run(&fs, &target, &backup, 0), 0);
+        assert_eq!(fs.get(&target).unwrap(), b"new-binary");
+        assert_eq!(fs.get(&backup).unwrap(), b"old-binary");
     }
 
     #[test]
