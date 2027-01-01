@@ -1900,7 +1900,10 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line> {
                     'D' => Style::default().fg(theme.error),
                     _ => Style::default().fg(theme.muted),
                 };
-                for (index, chunk) in wrap_text(&entry.path, width.max(4)).into_iter().enumerate() {
+                for (index, chunk) in wrap_text(&entry.path, width.saturating_sub(3).max(4))
+                    .into_iter()
+                    .enumerate()
+                {
                     if index == 0 {
                         lines.push(Line::from(vec![
                             Span::styled(format!(" {mark} "), mark_style),
@@ -1926,7 +1929,10 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line> {
                     '@' => Style::default().fg(theme.accent),
                     _ => Style::default().fg(theme.foreground),
                 };
-                for (index, chunk) in wrap_text(&line.text, width.max(4)).into_iter().enumerate() {
+                for (index, chunk) in wrap_text(&line.text, width.saturating_sub(2).max(4))
+                    .into_iter()
+                    .enumerate()
+                {
                     if index == 0 {
                         lines.push(Line::from(Span::styled(
                             format!(" {}{chunk}", line.kind),
@@ -2120,8 +2126,9 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line> {
                         '@' => Style::default().fg(theme.accent),
                         _ => Style::default().fg(theme.foreground),
                     };
-                    for (index, chunk) in
-                        wrap_text(&line.text, width.max(4)).into_iter().enumerate()
+                    for (index, chunk) in wrap_text(&line.text, width.saturating_sub(2).max(4))
+                        .into_iter()
+                        .enumerate()
                     {
                         if index == 0 {
                             lines.push(Line::from(Span::styled(
@@ -2200,7 +2207,7 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line> {
                     )));
                 }
                 for raw in &output.lines {
-                    for chunk in wrap_text(raw, width.max(4)) {
+                    for chunk in wrap_text(raw, width.saturating_sub(1).max(4)) {
                         lines.push(Line::from(Span::styled(
                             format!(" {chunk}"),
                             Style::default().fg(theme.foreground),
@@ -5020,6 +5027,28 @@ mod tests {
         let text = render(&mut state, 100, 30);
         assert!(text.contains("Help"));
         assert!(text.contains("Shift+Enter"));
+    }
+
+    #[test]
+    fn sidebar_file_names_wrap_within_the_pane_width() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::FilesUpdated(vec![FileEntry {
+            path: "source/jcode/assets/readme/100-sessions-spawn-demo.gif".to_string(),
+            status: Some('M'),
+        }])));
+        let width = 26;
+        let lines = sidebar_content(&state, width);
+        for line in &lines {
+            let line_width: usize = line
+                .spans
+                .iter()
+                .map(|span| span.content.chars().count())
+                .sum();
+            assert!(line_width <= width, "line {:?} is {line_width} wide", line);
+        }
+        assert!(lines
+            .iter()
+            .any(|line| line.spans.iter().any(|span| span.content.contains("spawn"))));
     }
 
     #[test]
