@@ -1699,6 +1699,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "tipple-term"
+version = "0.0.1"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "tipple-tools"
 version = "0.0.1"
 dependencies = [
