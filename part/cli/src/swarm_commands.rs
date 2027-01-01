@@ -377,8 +377,9 @@ mod tests {
     #[test]
     fn merge_queue_reports_empty_queue_and_single_pass() {
         let dir = temp_dir("merge-empty");
+        let board = SwarmBoard::new(dir.clone());
         let queue = MergeQueue::new(dir.clone());
-        let output = merge_queue(&dir, &queue, true);
+        let output = merge_queue(&dir, &queue, &board, true);
         assert_eq!(output.stdout, "merge queue is empty\n");
         assert_eq!(output.code, 0);
         let _ = std::fs::remove_dir_all(&dir);
