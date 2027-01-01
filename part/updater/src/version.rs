@@ -18,7 +18,12 @@ impl Version {
         }
         let without_build = trimmed.split('+').next().unwrap_or(trimmed);
         let (core, pre) = match without_build.split_once('-') {
-            Some((core, pre)) => (core, Some(pre.to_string())),
+            Some((core, pre)) => {
+                if pre.is_empty() || pre.split('.').any(|part| part.is_empty()) {
+                    return None;
+                }
+                (core, Some(pre.to_string()))
+            }
             None => (without_build, None),
         };
         let mut parts = core.split('.');
@@ -64,8 +69,35 @@ impl Ord for Version {
                 (None, None) => Ordering::Equal,
                 (None, Some(_)) => Ordering::Greater,
                 (Some(_), None) => Ordering::Less,
-                (Some(left), Some(right)) => left.cmp(right),
+                (Some(left), Some(right)) => compare_prerelease(left, right),
             })
+    }
+}
+
+fn compare_pre_identifier(left: &str, right: &str) -> Ordering {
+    match (left.parse::<u64>(), right.parse::<u64>()) {
+        (Ok(left), Ok(right)) => left.cmp(&right),
+        (Ok(_), Err(_)) => Ordering::Less,
+        (Err(_), Ok(_)) => Ordering::Greater,
+        (Err(_), Err(_)) => left.cmp(right),
+    }
+}
+
+fn compare_prerelease(left: &str, right: &str) -> Ordering {
+    let mut left_parts = left.split('.');
+    let mut right_parts = right.split('.');
+    loop {
+        match (left_parts.next(), right_parts.next()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(left), Some(right)) => {
+                let order = compare_pre_identifier(left, right);
+                if order != Ordering::Equal {
+                    return order;
+                }
+            }
+        }
     }
 }
 
@@ -98,6 +130,35 @@ mod tests {
         assert!(d.is_newer_than(&c));
         assert!(!a.is_newer_than(&a));
         assert!(!a.is_newer_than(&b));
+    }
+
+    #[test]
+    fn orders_prerelease_identifiers_per_semver() {
+        let ordered = [
+            "1.0.0-alpha",
+            "1.0.0-alpha.1",
+            "1.0.0-alpha.beta",
+            "1.0.0-beta",
+            "1.0.0-beta.2",
+            "1.0.0-beta.11",
+            "1.0.0-rc.1",
+            "1.0.0",
+        ];
+        let parsed: Vec<Version> = ordered
+            .iter()
+            .map(|version| Version::parse(version).unwrap())
+            .collect();
+        for pair in parsed.windows(2) {
+            assert!(
+                pair[1].is_newer_than(&pair[0]),
+                "{} should be newer than {}",
+                pair[1],
+                pair[0]
+            );
+            assert!(!pair[0].is_newer_than(&pair[1]));
+        }
+        assert!(Version::parse("1.0.0-").is_none());
+        assert!(Version::parse("1.0.0-alpha..1").is_none());
     }
 
     #[test]
