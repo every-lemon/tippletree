@@ -1,6 +1,7 @@
 pub mod apply_patch;
 pub mod ast;
 pub mod bisect;
+pub mod bootstrap;
 pub mod build_fix;
 pub mod commit;
 pub mod debug;
@@ -89,6 +90,7 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(quality::DependencyAuditTool),
         Arc::new(testing::TestRunTool),
         Arc::new(runtimes::RuntimeDetectTool),
+        Arc::new(bootstrap::ToolchainBootstrapTool),
         Arc::new(build_fix::FixBuildTool),
         Arc::new(packages::PackageProjectsTool),
         Arc::new(packages::PackageAddTool),

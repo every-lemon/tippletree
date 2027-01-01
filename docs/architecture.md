@@ -119,6 +119,7 @@ Built-in tools registered in `ToolRegistry`:
 - Testing: `test_run` (cargo, go, vitest, jest, npm, pytest detection with structured failure parsing)
 - Build loop: `fix_build` (build check plus auto-fixer loop with progress detection)
 - Runtimes: `runtime_detect` (nvm, pyenv, uv, rustup, mise detection with project-version resolution and PATH wiring)
+- Bootstrap: `toolchain_bootstrap` (missing rust/node/python/go detection with confirmed installers)
 - Planning: `todo`
 - Output: `tool_output` (reads, searches, and lists stored copies of tool
   results the loop compressed because they exceeded the `[tools.tool_output]`
