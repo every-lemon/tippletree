@@ -365,6 +365,21 @@ impl SessionStore {
         self.load(id)
     }
 
+    pub fn open(&self, id: &str) -> Result<Session, SessionError> {
+        validate_id(id)?;
+        let state = self.load(id)?;
+        Ok(Session {
+            store: self.clone(),
+            meta: SessionMeta {
+                id: state.id,
+                created_at: state.created_at,
+                cwd: state.cwd,
+                model: state.model,
+                parent_id: state.parent_id,
+            },
+        })
+    }
+
     pub fn inspect(&self, id: &str) -> Result<SessionInspection, SessionError> {
         let state = self.load(id)?;
         Ok(SessionInspection {
