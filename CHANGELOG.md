@@ -4,6 +4,10 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- SQL tool `indexes` action: lists each index with its table, name,
+  uniqueness, and indexed columns for SQLite (`PRAGMA index_list`/`index_info`,
+  skipping internal `sqlite_autoindex_*` entries), PostgreSQL (`pg_indexes`),
+  and MySQL (`information_schema.statistics`).
 - Database clients: `tipple db list|introspect|query|migrate` for SQLite and
   PostgreSQL with named `[databases.<name>]` connections (`url`, `read_only`);
   introspection covers tables, columns, and indexes, queries run read-only by
