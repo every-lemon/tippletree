@@ -1139,11 +1139,10 @@ fn splash_lines(state: &TuiState, width: u16) -> Vec<Line> {
     spans.extend(shimmer_spans(title, phase, &theme));
     spans.push(Span::raw("  ✻"));
     let subtitle = format!(
-        "{}  TippleTree · protocol v{} · offline-ready",
-        state.spinner_frame(),
+        "TippleTree · protocol v{} · offline-ready",
         tipple_core::protocol::PROTOCOL_VERSION
     );
-    let tagline = "Type a prompt and press Enter. / commands · @ files · Esc or q quits.";
+    let tagline = "Type a prompt · / commands · @ files · Ctrl+P palette · ? help";
     let rule = "─".repeat(width.saturating_sub(6).min(34) as usize);
     lines.push(Line::from(spans));
     lines.push(Line::from(Span::styled(
@@ -4676,6 +4675,15 @@ mod tests {
         let text = render(&mut state, 100, 30);
         assert!(text.contains("T I P P L E T R E E"));
         assert!(text.contains("────"));
+    }
+
+    #[test]
+    fn splash_hint_mentions_commands_and_help() {
+        let mut state = TuiState::new();
+        let text = render(&mut state, 100, 30);
+        assert!(text.contains("/ commands"));
+        assert!(text.contains("? help"));
+        assert!(text.contains("offline-ready"));
     }
 
     #[test]
