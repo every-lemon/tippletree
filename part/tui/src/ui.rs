@@ -5148,7 +5148,7 @@ mod tests {
         let (x, y) = frame.cursor_position().expect("cursor position");
         let composer = state.pane_rects.expect("pane rects").composer;
         assert_eq!(y, composer.y + 1);
-        assert_eq!(x, composer.x + 1 + display_width(PROMPT_SYMBOL) + 2);
+        assert_eq!(x, composer.x + 1 + display_width(PROMPT_SYMBOL) as u16 + 2);
     }
 
     #[test]
