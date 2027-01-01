@@ -1,0 +1,446 @@
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+
+use futures_util::future::join_all;
+use serde::Serialize;
+use tipple_provider::Message;
+use tokio::sync::Semaphore;
+
+use crate::cancel::Cancellation;
+use crate::subagent::{SubagentOverrides, SubagentTool};
+
+pub const MAX_STEER_ROUNDS: usize = 2;
+
+fn default_kind() -> String {
+    "general".to_string()
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WorkerSpec {
+    pub id: String,
+    pub prompt: String,
+    pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_turns: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub budget_tokens: Option<u32>,
+}
+
+impl WorkerSpec {
+    pub fn new(id: impl Into<String>, prompt: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            prompt: prompt.into(),
+            kind: default_kind(),
+            max_turns: None,
+            budget_tokens: None,
+        }
+    }
+
+    pub fn kind(mut self, kind: impl Into<String>) -> Self {
+        self.kind = kind.into();
+        self
+    }
+
+    pub fn max_turns(mut self, max_turns: usize) -> Self {
+        self.max_turns = Some(max_turns);
+        self
+    }
+
+    pub fn budget_tokens(mut self, tokens: u32) -> Self {
+        self.budget_tokens = Some(tokens);
+        self
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct PoolBudget {
+    pub max_parallel: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub per_worker_tokens: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total_tokens: Option<u32>,
+}
+
+impl Default for PoolBudget {
+    fn default() -> Self {
+        Self {
+            max_parallel: 4,
+            per_worker_tokens: None,
+            total_tokens: None,
+        }
+    }
+}
+
+impl PoolBudget {
+    pub fn new(max_parallel: usize) -> Self {
+        Self {
+            max_parallel: max_parallel.max(1),
+            ..Self::default()
+        }
+    }
+
+    pub fn per_worker_tokens(mut self, tokens: u32) -> Self {
+        self.per_worker_tokens = Some(tokens);
+        self
+    }
+
+    pub fn total_tokens(mut self, tokens: u32) -> Self {
+        self.total_tokens = Some(tokens);
+        self
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkerStatus {
+    Completed,
+    Failed,
+    Cancelled,
+    BudgetExhausted,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct WorkerResult {
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subagent_id: Option<String>,
+    pub status: WorkerStatus,
+    pub final_text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    pub turns: usize,
+    pub input_tokens: u32,
+    pub output_tokens: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cost_usd: Option<f64>,
+    pub steered: usize,
+}
+
+impl WorkerResult {
+    fn blank(spec: &WorkerSpec, status: WorkerStatus) -> Self {
+        Self {
+            id: spec.id.clone(),
+            subagent_id: None,
+            status,
+            final_text: String::new(),
+            error: None,
+            turns: 0,
+            input_tokens: 0,
+            output_tokens: 0,
+            cost_usd: None,
+            steered: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct PoolReport {
+    pub results: Vec<WorkerResult>,
+    pub total_input_tokens: u32,
+    pub total_output_tokens: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total_cost_usd: Option<f64>,
+    pub budget_exhausted: bool,
+    pub cancelled: usize,
+}
+
+impl PoolReport {
+    pub fn result(&self, id: &str) -> Option<&WorkerResult> {
+        self.results.iter().find(|result| result.id == id)
+    }
+
+    pub fn completed(&self) -> usize {
+        self.results
+            .iter()
+            .filter(|result| result.status == WorkerStatus::Completed)
+            .count()
+    }
+}
+
+struct PoolShared {
+    cancelled: Mutex<HashSet<String>>,
+    signals: Mutex<HashMap<String, Cancellation>>,
+    steer: Mutex<HashMap<String, Vec<String>>>,
+    known: HashSet<String>,
+}
+
+#[derive(Clone)]
+pub struct WorkerPoolHandle {
+    shared: Arc<PoolShared>,
+}
+
+impl WorkerPoolHandle {
+    fn new(specs: &[WorkerSpec]) -> Self {
+        let mut shared = PoolShared {
+            cancelled: Mutex::new(HashSet::new()),
+            signals: Mutex::new(HashMap::new()),
+            steer: Mutex::new(HashMap::new()),
+            known: HashSet::new(),
+        };
+        for spec in specs {
+            shared.known.insert(spec.id.clone());
+            shared.signals.insert(spec.id.clone(), Cancellation::new());
+        }
+        Self {
+            shared: Arc::new(shared),
+        }
+    }
+
+    pub fn worker_ids(&self) -> Vec<String> {
+        let mut ids: Vec<String> = self.shared.known.iter().cloned().collect();
+        ids.sort();
+        ids
+    }
+
+    pub fn cancel_worker(&self, id: &str) -> bool {
+        if !self.shared.known.contains(id) {
+            return false;
+        }
+        self.shared.cancelled.lock().unwrap().insert(id.to_string());
+        if let Some(signal) = self.shared.signals.lock().unwrap().get(id) {
+            signal.cancel();
+        }
+        true
+    }
+
+    pub fn cancel_all(&self) {
+        let ids: Vec<String> = self.shared.known.iter().cloned().collect();
+        for id in ids {
+            self.cancel_worker(&id);
+        }
+    }
+
+    pub fn steer(&self, id: &str, message: impl Into<String>) -> bool {
+        if !self.shared.known.contains(id) {
+            return false;
+        }
+        let message = message.into();
+        if message.trim().is_empty() {
+            return false;
+        }
+        self.shared
+            .steer
+            .lock()
+            .unwrap()
+            .entry(id.to_string())
+            .or_default()
+            .push(message);
+        true
+    }
+
+    pub fn is_cancelled(&self, id: &str) -> bool {
+        self.shared.cancelled.lock().unwrap().contains(id)
+    }
+
+    fn signal(&self, id: &str) -> Cancellation {
+        self.shared
+            .signals
+            .lock()
+            .unwrap()
+            .get(id)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    fn take_steer(&self, id: &str) -> Vec<String> {
+        self.shared
+            .steer
+            .lock()
+            .unwrap()
+            .get_mut(id)
+            .map(std::mem::take)
+            .unwrap_or_default()
+    }
+}
+
+pub struct WorkerPool {
+    specs: Vec<WorkerSpec>,
+    budget: PoolBudget,
+    handle: WorkerPoolHandle,
+    cancel: Cancellation,
+}
+
+impl WorkerPool {
+    pub fn new(specs: Vec<WorkerSpec>, budget: PoolBudget) -> (Self, WorkerPoolHandle) {
+        let handle = WorkerPoolHandle::new(&specs);
+        let pool = Self {
+            specs,
+            budget,
+            handle: handle.clone(),
+            cancel: Cancellation::new(),
+        };
+        (pool, handle)
+    }
+
+    pub fn with_cancel(mut self, cancel: Cancellation) -> Self {
+        self.cancel = cancel;
+        self
+    }
+
+    pub fn budget(&self) -> &PoolBudget {
+        &self.budget
+    }
+
+    pub async fn run(&self, tool: &SubagentTool) -> PoolReport {
+        let parallel = self.budget.max_parallel.max(1);
+        let permits = Arc::new(Semaphore::new(parallel));
+        let spent = Arc::new(AtomicU32::new(0));
+        let runs = self.specs.iter().map(|spec| {
+            let permits = permits.clone();
+            let spent = spent.clone();
+            let handle = &self.handle;
+            let budget = &self.budget;
+            let cancel = &self.cancel;
+            async move {
+                let permit = permits.acquire().await;
+                run_worker(tool, spec, budget, handle, cancel, &spent).await
+            }
+        });
+        let results = join_all(runs).await;
+        let mut report = PoolReport {
+            total_cost_usd: None,
+            ..PoolReport::default()
+        };
+        let mut cost = 0.0f64;
+        let mut has_cost = false;
+        for result in results {
+            report.total_input_tokens = report
+                .total_input_tokens
+                .saturating_add(result.input_tokens);
+            report.total_output_tokens = report
+                .total_output_tokens
+                .saturating_add(result.output_tokens);
+            if let Some(worker_cost) = result.cost_usd {
+                cost += worker_cost;
+                has_cost = true;
+            }
+            match result.status {
+                WorkerStatus::Cancelled => report.cancelled += 1,
+                WorkerStatus::BudgetExhausted => report.budget_exhausted = true,
+                _ => {}
+            }
+            report.results.push(result);
+        }
+        if has_cost {
+            report.total_cost_usd = Some(cost);
+        }
+        report
+    }
+}
+
+async fn run_worker(
+    tool: &SubagentTool,
+    spec: &WorkerSpec,
+    budget: &PoolBudget,
+    handle: &WorkerPoolHandle,
+    cancel: &Cancellation,
+    spent: &AtomicU32,
+) -> WorkerResult {
+    let cap = match (spec.budget_tokens, budget.per_worker_tokens) {
+        (Some(worker), Some(pool)) => Some(worker.min(pool)),
+        (Some(worker), None) => Some(worker),
+        (None, Some(pool)) => Some(pool),
+        (None, None) => None,
+    };
+    if cancel.is_cancelled() || handle.is_cancelled(&spec.id) {
+        return WorkerResult::blank(spec, WorkerStatus::Cancelled);
+    }
+    if let Some(total) = budget.total_tokens {
+        if spent.load(Ordering::SeqCst) >= total {
+            let mut result = WorkerResult::blank(spec, WorkerStatus::BudgetExhausted);
+            result.error = Some("pool token budget already spent".to_string());
+            return result;
+        }
+    }
+    let signal = handle.signal(&spec.id);
+    let mut history: Vec<Message> = Vec::new();
+    let mut prompt = spec.prompt.clone();
+    let mut result = WorkerResult::blank(spec, WorkerStatus::Completed);
+    for round in 0..=MAX_STEER_ROUNDS {
+        let overrides = SubagentOverrides {
+            max_turns: spec.max_turns,
+            history: std::mem::take(&mut history),
+            ..SubagentOverrides::default()
+        };
+        let outcome = tokio::select! {
+            biased;
+            _ = signal.cancelled() => None,
+            _ = cancel.cancelled() => None,
+            outcome = tool.run_with(
+                &prompt,
+                &spec.kind,
+                format!("{}_w{}", spec.id, round),
+                "worker_pool",
+                overrides,
+            ) => Some(outcome),
+        };
+        let Some(outcome) = outcome else {
+            result.status = WorkerStatus::Cancelled;
+            result.error = Some("cancelled by parent".to_string());
+            break;
+        };
+        match outcome {
+            Ok(run) => {
+                let spent_tokens = run.input_tokens.saturating_add(run.output_tokens);
+                spent.fetch_add(spent_tokens, Ordering::SeqCst);
+                result.subagent_id = Some(run.subagent_id.clone());
+                result.turns += run.turns;
+                result.input_tokens = result.input_tokens.saturating_add(run.input_tokens);
+                result.output_tokens = result.output_tokens.saturating_add(run.output_tokens);
+                if let Some(worker_cost) = run.cost_usd {
+                    result.cost_usd = Some(result.cost_usd.unwrap_or(0.0) + worker_cost);
+                }
+                result.final_text = run.final_text;
+                history = run.history;
+                let worker_total = result.input_tokens.saturating_add(result.output_tokens);
+                if let Some(cap_tokens) = cap {
+                    if worker_total > cap_tokens {
+                        result.status = WorkerStatus::BudgetExhausted;
+                        result.error = Some(format!(
+                            "worker spent {worker_total} tokens over its {cap_tokens} token budget"
+                        ));
+                        break;
+                    }
+                }
+                if run.is_error || run.status == "error" || run.status == "timeout" {
+                    result.status = WorkerStatus::Failed;
+                    result.error = Some(run.status.to_string());
+                    break;
+                }
+                if run.status == "cancelled" {
+                    result.status = WorkerStatus::Cancelled;
+                    result.error = Some("cancelled".to_string());
+                    break;
+                }
+                if let Some(total) = budget.total_tokens {
+                    if spent.load(Ordering::SeqCst) >= total {
+                        let pending = handle.take_steer(&spec.id);
+                        if !pending.is_empty() {
+                            result.status = WorkerStatus::BudgetExhausted;
+                            result.error =
+                                Some("pool token budget spent before steer round".to_string());
+                        }
+                        break;
+                    }
+                }
+                if round == MAX_STEER_ROUNDS {
+                    break;
+                }
+                let steers = handle.take_steer(&spec.id);
+                if steers.is_empty() {
+                    break;
+                }
+                prompt = steers.join("\n\n");
+                result.steered += 1;
+            }
+            Err(err) => {
+                result.status = WorkerStatus::Failed;
+                result.error = Some(err.to_string());
+                break;
+            }
+        }
+    }
+    result
+}

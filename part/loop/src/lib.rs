@@ -9,6 +9,7 @@ pub mod git_context;
 pub mod handoff;
 pub mod hooks;
 pub mod long_session;
+pub mod pool;
 pub mod routing;
 pub mod second_opinion;
 pub mod skills;
@@ -30,6 +31,10 @@ pub use hooks::{
 pub use long_session::{
     load_state as load_long_session_state, now_ms, run_long_session, state_path as long_state_path,
     LongSessionOptions, LongSessionOutcome, LongSessionState, GOAL_MARKER,
+};
+pub use pool::{
+    PoolBudget, PoolReport, WorkerPool, WorkerPoolHandle, WorkerResult, WorkerSpec, WorkerStatus,
+    MAX_STEER_ROUNDS,
 };
 pub use routing::{
     explain_role_routes, reasoning_budget, resolve_role_routes, resolve_role_routes_with_policy,
