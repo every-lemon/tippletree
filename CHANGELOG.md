@@ -96,6 +96,14 @@ First release of TippleTree, a terminal coding agent.
   commands, entry points, tests, docs, CI workflows, and project guidance;
   `--json` prints structured output and `--ask` runs a read-only `explore`
   agent turn grounded in the overview.
+- MCP server catalog: `tipple mcp catalog [query] [--json]` browses a built-in
+  registry of well-known MCP servers (reference filesystem, git, memory,
+  sequential-thinking, time, fetch, and everything servers, plus Playwright,
+  Brave Search, GitHub's hosted endpoint, Sentry, and Slack) with transport,
+  command or URL, required variables, and tags; `tipple mcp install <name>
+  [--alias <server>] [--env KEY=VALUE]...` adds an entry to `[mcp]`, refusing
+  with the missing variable names when a token is absent and substituting
+  `${VAR}` placeholders in arguments, URLs, and headers.
 - `tipple commit` with a built-in secret scan: blocks commits when the staged
   diff contains AWS keys, GitHub/Slack/Stripe/OpenAI/Anthropic/Google/npm
   tokens, JWTs, private key blocks, or high-entropy `password`/`token`/`secret`

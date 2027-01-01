@@ -951,6 +951,26 @@ pub enum McpAction {
         #[arg(help = "Server name")]
         name: String,
     },
+    #[command(about = "Browse well-known MCP servers")]
+    Catalog {
+        #[arg(help = "Search text matched against names, descriptions, and tags")]
+        query: Option<String>,
+        #[arg(long, help = "Print the catalog as JSON")]
+        json: bool,
+    },
+    #[command(about = "Add a well-known MCP server from the catalog")]
+    Install {
+        #[arg(help = "Catalog entry name (see `tipple mcp catalog`)")]
+        name: String,
+        #[arg(long, help = "Store the server under a different name")]
+        alias: Option<String>,
+        #[arg(
+            long = "env",
+            value_name = "KEY=VALUE",
+            help = "Value for a variable the server needs (repeatable)"
+        )]
+        env: Vec<String>,
+    },
 }
 
 #[derive(Args, Debug)]

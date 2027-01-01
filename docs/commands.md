@@ -434,10 +434,14 @@ tipple agent show reviewer
 | `tipple mcp add <name> --url <url>` | add a streamable HTTP MCP server (flags `--header KEY=VALUE`) |
 | `tipple mcp remove <name>` | remove a configured MCP server |
 | `tipple mcp test <name>` | connect, list tools, report count, and shut down cleanly |
+| `tipple mcp catalog [query] [--json]` | browse well-known MCP servers with transport, command or URL, required variables, and tags |
+| `tipple mcp install <name> [--alias <server>] [--env KEY=VALUE]...` | add a catalog entry to `[mcp]`, substituting variables into arguments, URLs, and headers |
 
 ```sh
 tipple mcp list
 tipple mcp add docs -- npx -y @modelcontextprotocol/server-filesystem /tmp
+tipple mcp catalog browser
+tipple mcp install github --env GITHUB_TOKEN=<value>
 tipple mcp test docs
 tipple mcp remove docs
 ```
