@@ -1730,6 +1730,71 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line> {
                     Span::styled(entry.path.clone(), Style::default().fg(theme.foreground)),
                 ]));
             }
+            if let Some(operation) = &state.git_operation {
+                lines.push(Line::from(Span::styled(
+                    format!("  {operation} in progress"),
+                    Style::default().fg(theme.error).add_modifier(Modifier::BOLD),
+                )));
+            }
+            if !state.git_conflicts.is_empty() {
+                lines.push(Line::from(""));
+                lines.push(Line::from(Span::styled(
+                    "  conflicts",
+                    Style::default().fg(theme.error).add_modifier(Modifier::BOLD),
+                )));
+                for path in &state.git_conflicts {
+                    lines.push(Line::from(Span::styled(
+                        format!(" ! {path}"),
+                        Style::default().fg(theme.error),
+                    )));
+                }
+                lines.push(Line::from(Span::styled(
+                    "  /git resolve <ours|theirs> <path>",
+                    Style::default().fg(theme.muted),
+                )));
+            }
+            if !state.git_branches.is_empty() {
+                lines.push(Line::from(""));
+                lines.push(Line::from(Span::styled(
+                    "  branches",
+                    Style::default().fg(theme.accent).add_modifier(Modifier::BOLD),
+                )));
+                for branch in state.git_branches.iter().take(8) {
+                    let marker = if branch.current { "*" } else { " " };
+                    let track = if branch.ahead > 0 || branch.behind > 0 {
+                        format!(" ↑{} ↓{}", branch.ahead, branch.behind)
+                    } else {
+                        String::new()
+                    };
+                    let color = if branch.current {
+                        theme.accent
+                    } else {
+                        theme.muted
+                    };
+                    lines.push(Line::from(Span::styled(
+                        format!(" {marker} {}{track}", branch.name),
+                        Style::default().fg(color),
+                    )));
+                }
+            }
+            if !state.git_stashes.is_empty() {
+                lines.push(Line::from(""));
+                lines.push(Line::from(Span::styled(
+                    format!("  stashes ({})", state.git_stashes.len()),
+                    Style::default().fg(theme.accent).add_modifier(Modifier::BOLD),
+                )));
+                for stash in state.git_stashes.iter().take(4) {
+                    lines.push(Line::from(Span::styled(
+                        format!(" {{{}}}: {}", stash.index, stash.message),
+                        Style::default().fg(theme.muted),
+                    )));
+                }
+            }
+            lines.push(Line::from(""));
+            lines.push(Line::from(Span::styled(
+                "  /git stage|unstage|discard|commit|branch|stash",
+                Style::default().fg(theme.muted),
+            )));
             if !state.staged_diff.is_empty() {
                 lines.push(Line::from(""));
                 lines.push(Line::from(Span::styled(

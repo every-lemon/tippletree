@@ -413,6 +413,402 @@ pub fn suggest_commit_message(entries: &[GitStatusEntry], amend: bool) -> String
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitCommitInfo {
+    pub hash: String,
+    pub author: String,
+    pub date: String,
+    pub subject: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitDiffHunk {
+    pub header: String,
+    pub lines: Vec<String>,
+}
+
+fn run_git_with_stdin(cwd: &Path, args: &[&str], input: &str) -> Result<String, String> {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut child = Command::new("git")
+        .arg("-C")
+        .arg(cwd)
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|err| format!("git failed to start: {err}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(input.as_bytes());
+    }
+    let output = child
+        .wait_with_output()
+        .map_err(|err| format!("git failed: {err}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let message = if stderr.is_empty() { stdout } else { stderr };
+        return Err(if message.is_empty() {
+            format!("git exited with status {}", output.status.code().unwrap_or(-1))
+        } else {
+            message
+        });
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+pub fn diff_text(cwd: &Path, path: &str, staged: bool) -> Result<String, String> {
+    let mut args = vec!["diff"];
+    if staged {
+        args.push("--cached");
+    }
+    args.push("--");
+    args.push(path);
+    run_git(cwd, &args)
+}
+
+pub fn parse_diff_hunks(diff: &str) -> Vec<GitDiffHunk> {
+    let mut hunks: Vec<GitDiffHunk> = Vec::new();
+    let mut current: Option<GitDiffHunk> = None;
+    for line in diff.lines() {
+        if line.starts_with("@@ ") {
+            if let Some(hunk) = current.take() {
+                hunks.push(hunk);
+            }
+            current = Some(GitDiffHunk {
+                header: line.to_string(),
+                lines: Vec::new(),
+            });
+        } else if let Some(hunk) = current.as_mut() {
+            if line.starts_with("diff --git")
+                || line.starts_with("index ")
+                || line.starts_with("--- ")
+                || line.starts_with("+++ ")
+            {
+                hunks.push(current.take().unwrap());
+                current = None;
+            } else {
+                hunk.lines.push(line.to_string());
+            }
+        }
+    }
+    if let Some(hunk) = current {
+        hunks.push(hunk);
+    }
+    hunks
+}
+
+fn patch_for_hunk(path: &str, hunk: &GitDiffHunk, line_index: Option<usize>) -> String {
+    let mut lines = vec![
+        format!("--- a/{path}"),
+        format!("+++ b/{path}"),
+        hunk.header.clone(),
+    ];
+    if let Some(line_index) = line_index {
+        if let Some(selected) = hunk.lines.get(line_index) {
+            if selected.starts_with('+') || selected.starts_with('-') {
+                let changed = hunk
+                    .lines
+                    .iter()
+                    .filter(|line| line.starts_with('+') || line.starts_with('-'))
+                    .count();
+                if changed == 1 {
+                    lines.extend(hunk.lines.iter().cloned());
+                } else {
+                    let old_count = hunk
+                        .lines
+                        .iter()
+                        .filter(|line| !line.starts_with('+'))
+                        .count();
+                    let new_count = hunk
+                        .lines
+                        .iter()
+                        .filter(|line| !line.starts_with('-'))
+                        .count();
+                    let marker = selected.chars().next().unwrap_or(' ');
+                    let old_new = if marker == '+' {
+                        (old_count, new_count.saturating_sub(1))
+                    } else {
+                        (old_count.saturating_sub(1), new_count)
+                    };
+                    let mut header_parts = hunk.header.split_whitespace();
+                    let old_part = header_parts.nth(1).unwrap_or("-0,0");
+                    let new_part = header_parts.next().unwrap_or("+0,0");
+                    let old_start = old_part
+                        .trim_start_matches('-')
+                        .split(',')
+                        .next()
+                        .unwrap_or("0");
+                    let new_start = new_part
+                        .trim_start_matches('+')
+                        .split(',')
+                        .next()
+                        .unwrap_or("0");
+                    let (old_count_new, new_count_new) = old_new;
+                    lines[2] = format!(
+                        "@@ -{old_start},{old_count_new} +{new_start},{new_count_new} @@"
+                    );
+                    for line in &hunk.lines {
+                        if line == selected {
+                            lines.push(line.clone());
+                        } else if line.starts_with(' ') {
+                            lines.push(line.clone());
+                        } else if selected.starts_with('+') && line.starts_with('-') {
+                            lines.push(format!(" {}", &line[1..]));
+                        } else if selected.starts_with('-') && line.starts_with('+') {
+                            lines.push(format!(" {}", &line[1..]));
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        lines.extend(hunk.lines.iter().cloned());
+    }
+    let mut patch = lines.join("\n");
+    patch.push('\n');
+    patch
+}
+
+pub fn stage_paths(cwd: &Path, paths: &[String]) -> Result<String, String> {
+    if paths.is_empty() {
+        return Err("no paths given".to_string());
+    }
+    let mut args = vec!["add".to_string(), "--".to_string()];
+    args.extend(paths.iter().cloned());
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    run_git(cwd, &refs)?;
+    Ok(format!("staged {}", paths.join(", ")))
+}
+
+pub fn unstage_paths(cwd: &Path, paths: &[String]) -> Result<String, String> {
+    if paths.is_empty() {
+        return Err("no paths given".to_string());
+    }
+    let mut args = vec!["reset".to_string(), "-q".to_string(), "HEAD".to_string(), "--".to_string()];
+    args.extend(paths.iter().cloned());
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    run_git(cwd, &refs)?;
+    Ok(format!("unstaged {}", paths.join(", ")))
+}
+
+pub fn discard_paths(cwd: &Path, paths: &[String]) -> Result<String, String> {
+    if paths.is_empty() {
+        return Err("no paths given".to_string());
+    }
+    for path in paths {
+        let full = cwd.join(path);
+        let tracked = Command::new("git")
+            .arg("-C")
+            .arg(cwd)
+            .args(["ls-files", "--error-unmatch", "--", path])
+            .output()
+            .map(|output| output.status.success())
+            .unwrap_or(false);
+        if tracked {
+            run_git(cwd, &["checkout", "--", path])?;
+        } else if full.exists() {
+            std::fs::remove_file(&full).map_err(|err| format!("cannot remove {path}: {err}"))?;
+        }
+    }
+    Ok(format!("discarded {}", paths.join(", ")))
+}
+
+pub fn stage_hunk(
+    cwd: &Path,
+    path: &str,
+    hunk_index: usize,
+    line_index: Option<usize>,
+) -> Result<String, String> {
+    let diff = diff_text(cwd, path, false)?;
+    let hunks = parse_diff_hunks(&diff);
+    let hunk = hunks
+        .get(hunk_index)
+        .ok_or_else(|| format!("hunk {hunk_index} not found for {path}"))?;
+    let patch = patch_for_hunk(path, hunk, line_index);
+    run_git_with_stdin(cwd, &["apply", "--cached", "--unidiff-zero", "--whitespace=nowarn", "-"], &patch)?;
+    Ok(format!("staged hunk {} in {path}", hunk_index + 1))
+}
+
+pub fn unstage_hunk(cwd: &Path, path: &str, hunk_index: usize) -> Result<String, String> {
+    let diff = diff_text(cwd, path, true)?;
+    let hunks = parse_diff_hunks(&diff);
+    let hunk = hunks
+        .get(hunk_index)
+        .ok_or_else(|| format!("staged hunk {hunk_index} not found for {path}"))?;
+    let patch = patch_for_hunk(path, hunk, None);
+    run_git_with_stdin(cwd, &["apply", "--cached", "--reverse", "--unidiff-zero", "--whitespace=nowarn", "-"], &patch)?;
+    Ok(format!("unstaged hunk {} in {path}", hunk_index + 1))
+}
+
+pub fn revert_hunk(cwd: &Path, path: &str, hunk_index: usize) -> Result<String, String> {
+    let diff = diff_text(cwd, path, false)?;
+    let hunks = parse_diff_hunks(&diff);
+    let hunk = hunks
+        .get(hunk_index)
+        .ok_or_else(|| format!("hunk {hunk_index} not found for {path}"))?;
+    let patch = patch_for_hunk(path, hunk, None);
+    run_git_with_stdin(cwd, &["apply", "--reverse", "--unidiff-zero", "--whitespace=nowarn", "-"], &patch)?;
+    Ok(format!("reverted hunk {} in {path}", hunk_index + 1))
+}
+
+pub fn checkout_branch(cwd: &Path, name: &str) -> Result<String, String> {
+    run_git(cwd, &["checkout", name])?;
+    Ok(format!("switched to {name}"))
+}
+
+pub fn create_branch(cwd: &Path, name: &str) -> Result<String, String> {
+    run_git(cwd, &["checkout", "-b", name])?;
+    Ok(format!("created and switched to {name}"))
+}
+
+pub fn delete_branch(cwd: &Path, name: &str, force: bool) -> Result<String, String> {
+    if force {
+        run_git(cwd, &["branch", "-D", name])?;
+    } else {
+        run_git(cwd, &["branch", "-d", name])?;
+    }
+    Ok(format!("deleted branch {name}"))
+}
+
+pub fn commit(
+    cwd: &Path,
+    message: &str,
+    amend: bool,
+    staged_only: bool,
+) -> Result<String, String> {
+    if message.trim().is_empty() {
+        return Err("commit message must not be empty".to_string());
+    }
+    if !staged_only {
+        run_git(cwd, &["add", "-A"])?;
+    }
+    let mut args = vec!["commit", "-m", message.trim()];
+    if amend {
+        args.push("--amend");
+    }
+    let output = run_git(cwd, &args)?;
+    Ok(output.lines().next().unwrap_or("committed").to_string())
+}
+
+pub fn stash_push(cwd: &Path, message: Option<&str>) -> Result<String, String> {
+    match message.filter(|value| !value.trim().is_empty()) {
+        Some(message) => run_git(cwd, &["stash", "push", "-u", "-m", message.trim()])?,
+        None => run_git(cwd, &["stash", "push", "-u"])?,
+    };
+    Ok("stashed changes".to_string())
+}
+
+pub fn stash_pop(cwd: &Path) -> Result<String, String> {
+    run_git(cwd, &["stash", "pop"])?;
+    Ok("popped stash".to_string())
+}
+
+pub fn stash_apply(cwd: &Path, index: usize) -> Result<String, String> {
+    run_git(cwd, &["stash", "apply", &format!("stash@{{{index}}}")])?;
+    Ok(format!("applied stash@{index}"))
+}
+
+pub fn stash_drop(cwd: &Path, index: usize) -> Result<String, String> {
+    run_git(cwd, &["stash", "drop", &format!("stash@{{{index}}}")])?;
+    Ok(format!("dropped stash@{index}"))
+}
+
+fn network_command(cwd: &Path, args: &[&str]) -> Result<String, String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(cwd)
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .output()
+        .map_err(|err| format!("git failed to start: {err}"))?;
+    let mut lines = Vec::new();
+    for line in String::from_utf8_lossy(&output.stderr).lines() {
+        if !line.trim().is_empty() {
+            lines.push(line.to_string());
+        }
+    }
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        if !line.trim().is_empty() {
+            lines.push(line.to_string());
+        }
+    }
+    let text = lines.join("\n");
+    if !output.status.success() {
+        return Err(if text.is_empty() {
+            format!("git exited with status {}", output.status.code().unwrap_or(-1))
+        } else {
+            text
+        });
+    }
+    Ok(if text.is_empty() { "done".to_string() } else { text })
+}
+
+pub fn fetch(cwd: &Path) -> Result<String, String> {
+    network_command(cwd, &["fetch", "--all", "--prune"])
+}
+
+pub fn pull(cwd: &Path) -> Result<String, String> {
+    network_command(cwd, &["pull", "--rebase"])
+}
+
+pub fn push(cwd: &Path) -> Result<String, String> {
+    network_command(cwd, &["push"])
+}
+
+pub fn create_pr(cwd: &Path) -> Result<String, String> {
+    let output = Command::new("gh")
+        .arg("pr")
+        .arg("create")
+        .arg("--fill")
+        .current_dir(cwd)
+        .output()
+        .map_err(|_| "gh CLI not found; install GitHub CLI to create pull requests".to_string())?;
+    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    if output.status.success() {
+        Ok(if stdout.is_empty() { "pull request created".to_string() } else { stdout })
+    } else {
+        Err(if stderr.is_empty() { stdout } else { stderr })
+    }
+}
+
+pub fn log_list(cwd: &Path, limit: usize) -> Result<Vec<GitCommitInfo>, String> {
+    let format = "--pretty=format:%H%x1f%an%x1f%ar%x1f%s";
+    let count = format!("-n{}", limit.max(1));
+    let output = run_git(cwd, &["log", count.as_str(), format])?;
+    Ok(output
+        .lines()
+        .filter_map(|line| {
+            let fields: Vec<&str> = line.split('\u{1f}').collect();
+            (fields.len() >= 4).then(|| GitCommitInfo {
+                hash: fields[0].to_string(),
+                author: fields[1].to_string(),
+                date: fields[2].to_string(),
+                subject: fields[3].to_string(),
+            })
+        })
+        .collect())
+}
+
+pub fn resolve_conflict(cwd: &Path, path: &str, side: &str) -> Result<String, String> {
+    let flag = match side {
+        "ours" => "--ours",
+        "theirs" => "--theirs",
+        _ => return Err(format!("unknown conflict side: {side}")),
+    };
+    run_git(cwd, &["checkout", flag, "--", path])?;
+    run_git(cwd, &["add", "--", path])?;
+    Ok(format!("took {side} for {path}"))
+}
+
+pub fn mark_resolved(cwd: &Path, path: &str) -> Result<String, String> {
+    run_git(cwd, &["add", "--", path])?;
+    Ok(format!("marked {path} resolved"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -451,6 +847,98 @@ mod tests {
         let blame = parse_blame("abcdef0123456789abcdef0123456789abcdef01 1 1 1\nauthor Alice\nauthor-time 1700000000\n\tlet value = 1;\n");
         assert_eq!(blame[0].author, "Alice");
         assert_eq!(blame[0].text, "let value = 1;");
+    }
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).to_string()
+    }
+
+    fn temp_repo(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-git-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        git(&dir, &["init", "-q"]);
+        git(&dir, &["config", "user.email", "test@example.com"]);
+        git(&dir, &["config", "user.name", "Test"]);
+        dir
+    }
+
+    #[test]
+    fn stage_unstage_hunk_and_branch_actions_work_in_repo() {
+        let dir = temp_repo("actions");
+        std::fs::write(dir.join("a.txt"), "one\ntwo\nthree\n").unwrap();
+        git(&dir, &["add", "-A"]);
+        git(&dir, &["commit", "-q", "-m", "Initial"]);
+        std::fs::write(dir.join("a.txt"), "ONE\ntwo\nthree\n").unwrap();
+        let diff = diff_text(&dir, "a.txt", false).unwrap();
+        let hunks = parse_diff_hunks(&diff);
+        assert!(!hunks.is_empty());
+        stage_hunk(&dir, "a.txt", 0, None).unwrap();
+        let report = status(&dir).unwrap();
+        assert_eq!(report.staged, 1);
+        unstage_hunk(&dir, "a.txt", 0).unwrap();
+        assert_eq!(status(&dir).unwrap().staged, 0);
+        stage_paths(&dir, &["a.txt".to_string()]).unwrap();
+        assert_eq!(status(&dir).unwrap().staged, 1);
+        commit(&dir, "Updated a.txt", false, true).unwrap();
+        assert!(status(&dir).unwrap().clean());
+        create_branch(&dir, "feature").unwrap();
+        assert_eq!(current_branch(&dir).as_deref(), Some("feature"));
+        checkout_branch(&dir, "master").or_else(|_| checkout_branch(&dir, "main")).unwrap();
+        delete_branch(&dir, "feature", false).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stash_and_conflict_detection_work_in_repo() {
+        let dir = temp_repo("stash");
+        std::fs::write(dir.join("f.txt"), "base\n").unwrap();
+        git(&dir, &["add", "-A"]);
+        git(&dir, &["commit", "-q", "-m", "Initial"]);
+        std::fs::write(dir.join("f.txt"), "changed\n").unwrap();
+        stash_push(&dir, Some("wip")).unwrap();
+        let stashes = stash_list(&dir).unwrap();
+        assert_eq!(stashes.len(), 1);
+        assert!(stashes[0].message.contains("wip"));
+        stash_pop(&dir).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("f.txt")).unwrap(), "changed\n");
+        commit(&dir, "Updated f", false, false).unwrap();
+        create_branch(&dir, "other").unwrap();
+        std::fs::write(dir.join("f.txt"), "other\n").unwrap();
+        commit(&dir, "Updated other", false, false).unwrap();
+        checkout_branch(&dir, "main").or_else(|_| checkout_branch(&dir, "master")).unwrap();
+        std::fs::write(dir.join("f.txt"), "main\n").unwrap();
+        commit(&dir, "Updated main", false, false).unwrap();
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(&dir)
+            .args(["merge", "other"])
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let report = conflict_report(&dir);
+        assert!(report.conflicts.contains(&"f.txt".to_string()));
+        resolve_conflict(&dir, "f.txt", "ours").unwrap();
+        assert!(!conflict_report(&dir).conflicts.contains(&"f.txt".to_string()));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

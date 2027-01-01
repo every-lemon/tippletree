@@ -35,7 +35,7 @@ pub const BUILTIN_AGENTS: [(&str, &str); 3] = [
 
 pub const LONG_TURN_MS: u64 = 1500;
 
-pub const COMMANDS: [(&str, &str); 28] = [
+pub const COMMANDS: [(&str, &str); 29] = [
     ("/agent", "Switch agent mode (general, plan, explore)"),
     ("/usage", "Show usage totals from the ledger"),
     ("/cwd", "Switch workspace directory"),
@@ -48,6 +48,7 @@ pub const COMMANDS: [(&str, &str); 28] = [
     ("/tool", "Expand the last tool output"),
     ("/export", "Write the transcript as markdown or HTML (`/export html`)"),
     ("/diff", "Open the diff panel for workspace changes"),
+    ("/git", "Git actions: status, stage, branch, commit, stash"),
     ("/compact", "Compact the conversation now"),
     ("/model", "Switch the active model"),
     ("/sessions", "New fetch, resume, or delete sessions"),
@@ -866,6 +867,12 @@ pub enum AppEvent {
     PermissionMode(String),
     GitContext { cwd: String, branch: Option<String>, dirty: usize },
     GitDetails { entries: Vec<tipple_tools::GitStatusEntry>, staged_diff: Vec<DiffLine> },
+    GitPanel {
+        branches: Vec<tipple_tools::git_ops::GitBranchInfo>,
+        stashes: Vec<tipple_tools::git_ops::GitStashEntry>,
+        conflicts: Vec<String>,
+        operation: Option<String>,
+    },
     ToolCheckpoint(u64),
     CheckpointsUpdated(usize),
     CheckpointsList(Vec<CheckpointEntry>),
@@ -908,6 +915,7 @@ pub enum Effect {
     SetAgent(String),
     Compact,
     RefreshWorkspace,
+    GitCommand(String),
     UndoLast,
     ListCheckpoints,
     RevertToCheckpoint(u64),
@@ -1025,6 +1033,10 @@ pub struct TuiState {
     pub git_branch: Option<String>,
     pub git_dirty: usize,
     pub git_entries: Vec<tipple_tools::GitStatusEntry>,
+    pub git_branches: Vec<tipple_tools::git_ops::GitBranchInfo>,
+    pub git_stashes: Vec<tipple_tools::git_ops::GitStashEntry>,
+    pub git_conflicts: Vec<String>,
+    pub git_operation: Option<String>,
     pub staged_diff: Vec<DiffLine>,
     pub message_cache_key: Option<MessageCacheKey>,
     pub message_cache: Vec<CachedMessage>,
@@ -1162,6 +1174,10 @@ impl TuiState {
             git_branch: None,
             git_dirty: 0,
             git_entries: Vec::new(),
+            git_branches: Vec::new(),
+            git_stashes: Vec::new(),
+            git_conflicts: Vec::new(),
+            git_operation: None,
             staged_diff: Vec::new(),
             message_cache_key: None,
             message_cache: Vec::new(),
@@ -1388,6 +1404,7 @@ impl TuiState {
             PaletteItem::new("cmd:/open", "Open file", "Open a workspace file in your editor", "/open", &["open", "edit", "file", "editor"]),
             PaletteItem::new("cmd:/search", "Search workspace", "Search file contents across the workspace", "/search", &["search", "grep", "find", "content"]),
             PaletteItem::new("cmd:/diff", "Open diff panel", "Workspace changes in the side panel", "/diff", &["diff", "changes", "panel"]),
+            PaletteItem::new("cmd:/git", "Git actions", "Stage, unstage, branch, commit, stash, fetch and pull", "/git", &["git", "stage", "branch", "commit", "stash", "pr"]),
             PaletteItem::new("cmd:/find", "Find in transcript", "Search the transcript", "Ctrl+F", &["find", "search", "transcript"]),
             PaletteItem::new("cmd:/copy", "Copy last reply", "Copy the last assistant reply", "Ctrl+Shift+Y", &["copy", "clipboard", "reply"]),
             PaletteItem::new("cmd:/tool", "Expand tool output", "Expand the last tool output", "/tool", &["tool", "expand", "output"]),
@@ -1877,6 +1894,10 @@ impl TuiState {
         self.git_branch = None;
         self.git_dirty = 0;
         self.git_entries.clear();
+        self.git_branches.clear();
+        self.git_stashes.clear();
+        self.git_conflicts.clear();
+        self.git_operation = None;
         self.staged_diff.clear();
         self.last_diagnostics = None;
         self.memory_entries = crate::memory::load_entries(&self.cwd);
@@ -2520,6 +2541,17 @@ impl TuiState {
             } => {
                 self.git_entries = entries;
                 self.staged_diff = staged_diff;
+            }
+            AppEvent::GitPanel {
+                branches,
+                stashes,
+                conflicts,
+                operation,
+            } => {
+                self.git_branches = branches;
+                self.git_stashes = stashes;
+                self.git_conflicts = conflicts;
+                self.git_operation = operation;
             }
             AppEvent::GitContext { cwd, branch, dirty } => {
                 self.cwd = cwd;
@@ -4624,6 +4656,11 @@ impl TuiState {
                 self.sidebar_open = true;
                 return vec![Effect::RefreshWorkspace];
             }
+            "/git" => {
+                self.tab = SideTab::Git;
+                self.sidebar_open = true;
+                return vec![Effect::GitCommand(argument.to_string())];
+            }
             "/undo" => {
                 return vec![Effect::UndoLast];
             }
@@ -6415,6 +6452,33 @@ mod tests {
         assert_eq!(state.tab, SideTab::Diff);
         assert!(state.sidebar_open);
         assert_eq!(state.input, "");
+    }
+
+    #[test]
+    fn git_command_opens_the_git_panel_and_emits_action() {
+        let mut state = TuiState::new();
+        typed(&mut state, "/git stage src/lib.rs");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(
+            effects,
+            vec![Effect::GitCommand("stage src/lib.rs".to_string())]
+        );
+        assert_eq!(state.tab, SideTab::Git);
+        assert!(state.sidebar_open);
+        assert_eq!(state.input, "");
+    }
+
+    #[test]
+    fn git_panel_event_populates_branches_stashes_and_conflicts() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::GitPanel {
+            branches: Vec::new(),
+            stashes: Vec::new(),
+            conflicts: vec!["a.txt".to_string()],
+            operation: Some("merge".to_string()),
+        }));
+        assert_eq!(state.git_conflicts, vec!["a.txt".to_string()]);
+        assert_eq!(state.git_operation.as_deref(), Some("merge"));
     }
 
     #[test]
