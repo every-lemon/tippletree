@@ -23,6 +23,7 @@ Commands:
   /agent <name>   switch agent (general, plan, explore, or custom)
   /compact        compact conversation history
   /git <cmd>      git status/stage/unstage/discard/commit/branch/stash/fetch/pull/push/pr/log/blame/conflicts
+  /pr [title]     commit, push, and open a pull request for workspace changes
   /sessions       list saved sessions
   /subagents      list child sessions spawned from this session
   /resume <id>    continue a saved session
@@ -45,6 +46,7 @@ pub enum ChatCommand {
     Agent(Option<String>),
     Compact,
     Git(Option<String>),
+    Pr(Option<String>),
     Sessions,
     Subagents,
     Resume(Option<String>),
@@ -75,6 +77,7 @@ pub fn parse_chat_input(input: &str) -> ChatCommand {
         "agent" => ChatCommand::Agent(arg),
         "compact" => ChatCommand::Compact,
         "git" => ChatCommand::Git(arg),
+        "pr" => ChatCommand::Pr(arg),
         "sessions" => ChatCommand::Sessions,
         "subagent" | "subagents" => ChatCommand::Subagents,
         "resume" => ChatCommand::Resume(arg),
@@ -663,6 +666,25 @@ impl ChatRuntime {
             ChatCommand::Compact => {
                 self.compact(out, err).await;
                 true
+            }
+            ChatCommand::Pr(title) => {
+                let auto = self.config.auto_pr.clone();
+                let options = tipple_tools::AutoPrOptions {
+                    branch_prefix: auto.branch_prefix,
+                    base: auto.base,
+                    draft: auto.draft,
+                    labels: auto.labels,
+                    title,
+                    ..tipple_tools::AutoPrOptions::default()
+                };
+                match tipple_tools::create_auto_pr(&self.cwd, &options) {
+                    Ok(report) => {
+                        let _ = writeln!(out, "{}", tipple_tools::format_report(&report));
+                    }
+                    Err(error) => {
+                        let _ = writeln!(err, "pr error: {error}");
+                    }
+                }
             }
             ChatCommand::Git(args) => {
                 self.git_command(args.as_deref().unwrap_or("status"), out, err);
