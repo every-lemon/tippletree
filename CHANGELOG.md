@@ -190,6 +190,12 @@ First release of TippleTree, a terminal coding agent.
 
 ### Core features
 
+- Blame the commit (auto-bisect): `tipple bisect --test "<cmd>"` and the
+  `bisect` agent tool bisect first-parent history in throwaway git worktrees
+  without touching the user's branch, auto-find a good revision when omitted,
+  bound attempts with `--max-steps` and per-commit `--timeout-ms`, and return
+  the culprit commit, patch excerpt, command steps, and `git revert` hint;
+  documented in docs/bisect.md.
 - Debugger-driven agent: DAP client over JSON/stdio with adapter detection
   for LLDB (`lldb-dap`/`lldb-vscode` for Rust/C/C++), debugpy for Python, and
   Node adapters; `debug_launch`, `debug_breakpoint`, `debug_step`,

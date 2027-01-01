@@ -789,6 +789,29 @@ pub struct UndoArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct BisectArgs {
+    #[arg(
+        long,
+        value_name = "CMD",
+        help = "Shell command that exits non-zero on the failing commit"
+    )]
+    pub test: String,
+    #[arg(long, help = "Known good revision (auto-searched when omitted)")]
+    pub good: Option<String>,
+    #[arg(long, help = "Known bad revision (defaults to HEAD)")]
+    pub bad: Option<String>,
+    #[arg(long, help = "Maximum commits tested (default 20)")]
+    pub max_steps: Option<usize>,
+    #[arg(
+        long,
+        help = "Per-commit test timeout in milliseconds (default 120000)"
+    )]
+    pub timeout_ms: Option<u64>,
+    #[arg(long, help = "Print the bisect result as JSON")]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
 pub struct SnapshotArgs {
     #[command(subcommand)]
     pub action: Option<SnapshotAction>,
@@ -921,6 +944,8 @@ pub enum Command {
     Undo(UndoArgs),
     #[command(about = "Create, list, restore, or delete workspace snapshots")]
     Snapshot(SnapshotArgs),
+    #[command(about = "Bisect git history to find the commit that introduced a failure")]
+    Bisect(BisectArgs),
     #[command(about = "List, show, install, remove, or update skills")]
     Skills(SkillsArgs),
     #[command(about = "List, install, remove, enable, or disable plugins")]
@@ -3148,6 +3173,74 @@ pub fn format_undo(records: &[tipple_tools::CheckpointRecord]) -> String {
     out
 }
 
+async fn bisect_command(args: BisectArgs) -> Output {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let options = tipple_tools::bisect::BisectOptions {
+        test: args.test.clone(),
+        good: args.good.clone(),
+        bad: args.bad.clone(),
+        max_steps: args.max_steps.unwrap_or(20),
+        timeout_ms: args.timeout_ms.unwrap_or(120_000),
+    };
+    match tipple_tools::bisect::run_bisect(&cwd, &options).await {
+        Ok(result) => {
+            if args.json {
+                return Output::ok(format!(
+                    "{}\n",
+                    serde_json::to_string_pretty(&result).unwrap_or_else(|_| "{}".to_string())
+                ));
+            }
+            let mut out = String::new();
+            for step in result["steps"].as_array().cloned().unwrap_or_default() {
+                out.push_str(&format!(
+                    "  {} {} {}\n",
+                    step["sha"].as_str().unwrap_or(""),
+                    if step["passed"].as_bool() == Some(true) {
+                        "pass"
+                    } else {
+                        "fail"
+                    },
+                    step["subject"].as_str().unwrap_or("")
+                ));
+            }
+            if result["found"].as_bool() == Some(true) {
+                out.push_str(&format!(
+                    "culprit {} {}\n",
+                    result["culprit"]["short"].as_str().unwrap_or(""),
+                    result["culprit"]["subject"].as_str().unwrap_or("")
+                ));
+                out.push_str(&format!(
+                    "by {} on {}\n",
+                    result["culprit"]["author"].as_str().unwrap_or(""),
+                    result["culprit"]["date"].as_str().unwrap_or("")
+                ));
+                out.push_str(&format!(
+                    "revert: {}\n",
+                    result["revert_hint"].as_str().unwrap_or("")
+                ));
+                if let Some(diff) = result["diff"].as_str() {
+                    if !diff.trim().is_empty() {
+                        out.push_str("\n");
+                        out.push_str(diff);
+                    }
+                }
+                Output::ok(out)
+            } else {
+                out.push_str(&format!(
+                    "no culprit found after {} attempt(s)\n",
+                    result["attempts"].as_u64().unwrap_or(0)
+                ));
+                Output {
+                    stdout: out,
+                    stderr: String::new(),
+                    code: 1,
+                }
+            }
+        }
+        Err(err) => Output::error(format!("tipple bisect: {err}")),
+    }
+}
+
 fn snapshot_command(args: SnapshotArgs) -> Output {
     let store = tipple_tools::SnapshotStore::default_state();
     let config = load_config().unwrap_or_default();
@@ -3849,6 +3942,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Hooks(args)) => with_runtime(hooks_command(args)),
         Some(Command::Undo(args)) => undo_command(args),
         Some(Command::Snapshot(args)) => snapshot_command(args),
+        Some(Command::Bisect(args)) => with_runtime(bisect_command(args)),
         Some(Command::Skills(args)) => skills_command(args),
         Some(Command::Plugins(args)) => extension_commands::plugins_command(args),
         Some(Command::Eval(args)) => with_runtime(eval_commands::eval_command(args, demo)),

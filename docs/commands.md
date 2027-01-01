@@ -903,6 +903,24 @@ tipple snapshot list
 tipple snapshot restore 19a1b2c3-1234-00 --cwd .
 ```
 
+## `tipple bisect`
+
+Bisect git history in throwaway worktrees to find the commit that introduced a
+failure; see [bisect.md](bisect.md).
+
+| Flag | Meaning |
+| --- | --- |
+| `--test <cmd>` | shell command that exits non-zero on the failing commit |
+| `--good <rev>` | known good revision (auto-searched when omitted) |
+| `--bad <rev>` | known bad revision (default `HEAD`) |
+| `--max-steps <n>` | maximum commits tested (default 20) |
+| `--timeout-ms <n>` | per-commit timeout in milliseconds |
+| `--json` | print the structured result as JSON |
+
+```sh
+tipple bisect --test "cargo test" --good HEAD~10
+```
+
 ## `tipple doctor`
 
 Diagnose config, providers, state directory, sandbox, configured budget caps,
