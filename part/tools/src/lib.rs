@@ -17,6 +17,7 @@ pub mod lsp_support;
 pub mod mcp;
 pub mod output;
 pub mod packages;
+pub mod pr_narrative;
 pub mod pr_review;
 pub mod quality;
 pub mod registry;
@@ -73,6 +74,10 @@ pub use mcp::{
     McpTool, McpToolDefinition,
 };
 pub use output::{compress_output, CompressConfig, OutputStore, StoredOutput};
+pub use pr_narrative::{
+    build_narrative, format_narrative, issue_code_from_branch, ChangeGroup, ChangedFile,
+    NarrativeOptions, PrNarrative,
+};
 pub use pr_review::{
     format_review_report, review_pr, PrReviewOptions, PrReviewReport, ReviewGroup, ReviewItem,
 };

@@ -478,6 +478,36 @@ the URL, branch, title, `existing` flag and fallback instructions. With
 `[auto_pr] enabled = true` and `run_on_finish = true`, `tipple run` opens the
 PR automatically after a successful run.
 
+## `tipple pr narrative`
+
+Generate a pull request narrative from the branch diff and linked issue. It
+collects the commits ahead of the base, the changed files with line counts,
+groups them by area (`part/tools`, `part/cli`, `.github`, ...), derives
+verification steps from the changed crates (or takes `--verify`), and flags
+risks such as workflow changes, config-surface edits, security-sensitive
+paths, dependency bumps, and broad change sets. Issue codes in the branch name
+(for example `tipple/TIP-13-…`) are picked up automatically and linked as
+`Fixes TIP-13` (numeric references become `Closes #12`).
+
+| Flag | Meaning |
+| --- | --- |
+| `--base <ref>` | base branch or ref to compare against (default `origin/HEAD`, then `main`) |
+| `--issue <ref>` | issue reference to link (number, `#12`, or tracker code) |
+| `--title <text>` | title override (default: first commit subject or branch) |
+| `--verify <step>` | verification step to list (repeatable) |
+| `--out <file>` | write the narrative markdown to a file |
+| `--json` | emit the narrative structure as JSON |
+
+```sh
+tipple pr narrative --issue 42
+tipple pr narrative --base main --out pr-body.md
+```
+
+The generated body is what `tipple pr create` uses when no `--body` is given
+(Summary, Changes, Verification, Risks, and the closing issue line). Chat has
+`/pr narrative [--issue ref] [--base ref]`, and the app-server exposes
+`pr/narrative` with a `pr/narrativeReady` notification.
+
 ## `tipple pr review <number>`
 
 Read a pull request's review comments and issue comments, ignore configured

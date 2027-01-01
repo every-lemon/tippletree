@@ -20,6 +20,16 @@ First release of TippleTree, a terminal coding agent.
   imports, with fuel limits and a JSON request/response ABI (`tipple_alloc`
   plus `tipple_tool` over exported linear memory), and register alongside
   built-in tools without replacing existing names.
+- Generated PR narrative: `tipple pr narrative [--base ref] [--issue ref] [--title text] [--verify step] [--out file] [--json]`
+  turns the branch diff into a pull request body — commits, changed files
+  grouped by area with line counts, verification steps inferred from the
+  changed crates (workspace tests, `check-core-panics.py`, CI watch hint),
+  risk notes for workflows, config surface, security-sensitive paths,
+  dependency manifests, large removals, and broad change sets — and links an
+  issue from `--issue` or an issue code in the branch name (`Fixes TIP-13` /
+  `Closes #12`); `tipple pr create` now defaults to this body, chat has
+  `/pr narrative`, and the app-server exposes `pr/narrative` with a
+  `pr/narrativeReady` notification.
 - `tipple stats [--days N] [--json]` cost analytics over the usage ledger:
   spend, input/output and cache tokens, requests, distinct sessions, cost and
   token averages, the peak day, a daily spend series with bars, and model and

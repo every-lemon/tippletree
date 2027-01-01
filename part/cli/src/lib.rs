@@ -248,6 +248,24 @@ pub enum PrAction {
     Create(PrCreateArgs),
     #[command(about = "Read review comments, apply suggested fixes, reply, and re-request review")]
     Review(PrReviewArgs),
+    #[command(about = "Generate a pull request narrative from the diff and linked issue")]
+    Narrative(PrNarrativeArgs),
+}
+
+#[derive(Args, Debug, Default)]
+pub struct PrNarrativeArgs {
+    #[arg(long, help = "Base branch or ref to compare against")]
+    pub base: Option<String>,
+    #[arg(long, help = "Issue reference to link (for example 12 or TIP-13)")]
+    pub issue: Option<String>,
+    #[arg(long, help = "Pull request title override")]
+    pub title: Option<String>,
+    #[arg(long = "verify", help = "Verification step (repeatable)")]
+    pub verification: Vec<String>,
+    #[arg(short, long, help = "Write the narrative to a file")]
+    pub out: Option<PathBuf>,
+    #[arg(long, help = "Emit the narrative as JSON")]
+    pub json: bool,
 }
 
 #[derive(Args, Debug, Default)]
@@ -2247,8 +2265,38 @@ fn pr_command(args: PrArgs, cwd: Option<PathBuf>) -> Output {
     };
     match args.action {
         Some(PrAction::Review(review)) => pr_review_command(review, &directory, &config),
+        Some(PrAction::Narrative(narrative)) => pr_narrative_command(narrative, &directory),
         Some(PrAction::Create(create)) => pr_create_command(create, &directory, &config),
         None => pr_create_command(args.create, &directory, &config),
+    }
+}
+
+fn pr_narrative_command(args: PrNarrativeArgs, directory: &Path) -> Output {
+    let options = tipple_tools::NarrativeOptions {
+        base: args.base,
+        title: args.title,
+        issue: args.issue,
+        verification: args.verification,
+        ..tipple_tools::NarrativeOptions::default()
+    };
+    match tipple_tools::build_narrative(directory, &options) {
+        Ok(narrative) => {
+            let text = tipple_tools::format_narrative(&narrative);
+            if let Some(path) = args.out {
+                if let Err(err) = std::fs::write(&path, &text) {
+                    return Output::error(format!("tipple pr narrative: {err}"));
+                }
+            }
+            if args.json {
+                match serde_json::to_string_pretty(&narrative) {
+                    Ok(json) => Output::ok(format!("{json}\n")),
+                    Err(err) => Output::error(format!("tipple pr narrative: {err}")),
+                }
+            } else {
+                Output::ok(text)
+            }
+        }
+        Err(err) => Output::error(format!("tipple pr narrative: {err}")),
     }
 }
 
@@ -6184,6 +6232,36 @@ mod tests {
         assert!(text.contains("deploy  Ship a release"));
         assert!(text.contains("[user]"));
         assert!(format_skills(&[], project_dir).contains("no skills loaded"));
+    }
+
+    #[test]
+    fn pr_narrative_args_parse() {
+        match Cli::try_parse_from([
+            "tipple",
+            "pr",
+            "narrative",
+            "--base",
+            "main",
+            "--issue",
+            "TIP-13",
+            "--verify",
+            "cargo test --workspace",
+            "--json",
+        ])
+        .expect("parse pr narrative")
+        .command
+        {
+            Some(Command::Pr(args)) => match args.action {
+                Some(PrAction::Narrative(narrative)) => {
+                    assert_eq!(narrative.base.as_deref(), Some("main"));
+                    assert_eq!(narrative.issue.as_deref(), Some("TIP-13"));
+                    assert_eq!(narrative.verification, vec!["cargo test --workspace"]);
+                    assert!(narrative.json);
+                }
+                _ => panic!("expected pr narrative"),
+            },
+            _ => panic!("expected pr"),
+        }
     }
 
     #[test]
