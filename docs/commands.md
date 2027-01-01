@@ -905,6 +905,36 @@ tipple artifacts
 tipple artifacts --out dist/artifacts --version 0.1.0 --json
 ```
 
+## `tipple semver`
+
+Compare the public API of the workspace crates between two git refs and suggest
+a version bump. The analyzer reads `pub fn`, `pub struct`, `pub enum`,
+`pub trait`, `pub const`, `pub static`, `pub type`, and `pub mod` items from
+each crate's `src/` tree at both refs using `git show`, with no network access.
+
+- An item present in the base but missing at the head, or whose signature
+  changed, is **breaking**.
+- An item that exists only at the head is **additive**.
+- Changed files that alter no public item are counted as internal changes.
+
+The suggested bump is major for breaking changes on 1.x and above, minor for
+breaking changes on 0.x, minor for additive changes on 1.x and above, patch for
+additive changes on 0.x, and patch when nothing public changed.
+
+| Command | Meaning |
+| --- | --- |
+| `tipple semver` | compare the latest tag against `HEAD` |
+| `tipple semver --base <ref> --head <ref>` | compare two explicit refs |
+| `tipple semver --json` | emit the report as JSON |
+
+```sh
+tipple semver
+tipple semver --base v0.1.0 --head HEAD --json
+```
+
+The text output is a changelog-ready summary grouped into `### Breaking` and
+`### Added`, headed by the suggested bump (`0.2.0 -> 0.3.0 (minor)`).
+
 ## `tipple git <args>`
 
 Pass-through to the system `git` command in the workspace (or `--cwd`). The

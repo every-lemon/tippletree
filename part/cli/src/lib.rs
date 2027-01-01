@@ -534,6 +534,16 @@ pub struct ProtectArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct SemverArgs {
+    #[arg(long, help = "Base git ref (defaults to the latest tag)")]
+    pub base: Option<String>,
+    #[arg(long, help = "Head git ref (defaults to HEAD)")]
+    pub head: Option<String>,
+    #[arg(long, help = "Emit the report as JSON")]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
 pub struct ChangelogArgs {
     #[arg(long, help = "Start of the commit range (defaults to the latest tag)")]
     pub from: Option<String>,
@@ -1830,6 +1840,8 @@ pub enum Command {
     Protect(ProtectArgs),
     #[command(about = "Generate a changelog section from git commits")]
     Changelog(ChangelogArgs),
+    #[command(about = "Compare public API between two git refs and suggest a version bump")]
+    Semver(SemverArgs),
     #[command(about = "Draft a release: bump the version, update the changelog, tag")]
     Release(ReleaseArgs),
     #[command(about = "Show usage totals by day, model, and provider")]
@@ -4069,6 +4081,23 @@ fn changelog_command(args: ChangelogArgs, cwd: Option<PathBuf>) -> Output {
             section.range
         )),
         None => Output::ok(section.markdown),
+    }
+}
+
+fn semver_command(args: SemverArgs, cwd: Option<PathBuf>) -> Output {
+    let directory =
+        cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let options = tipple_tools::SemverOptions {
+        base: args.base.clone(),
+        head: args.head.clone(),
+    };
+    match tipple_tools::compare_refs(&directory, &options) {
+        Ok(report) if args.json => match serde_json::to_string_pretty(&report) {
+            Ok(json) => Output::ok(format!("{json}\n")),
+            Err(err) => Output::error(format!("tipple semver: {err}")),
+        },
+        Ok(report) => Output::ok(report.summary),
+        Err(err) => Output::error(format!("tipple semver: {err}")),
     }
 }
 
@@ -8243,6 +8272,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Signing(args)) => signing_command(args, cli.cwd.clone()),
         Some(Command::Protect(args)) => protect_command(args, cli.cwd.clone()),
         Some(Command::Changelog(args)) => changelog_command(args, cli.cwd.clone()),
+        Some(Command::Semver(args)) => semver_command(args, cli.cwd.clone()),
         Some(Command::Release(args)) => release_command(args, cli.cwd.clone()),
         Some(Command::Serve(args)) => with_runtime(serve_command(args, agent, demo)),
         Some(Command::Keys(args)) => keys_command(args),
@@ -9599,6 +9629,21 @@ mod tests {
                 assert!(args.issue.is_none());
             }
             _ => panic!("expected ship"),
+        }
+    }
+
+    #[test]
+    fn semver_commands_parse() {
+        match Cli::try_parse_from(["tipple", "semver", "--base", "v0.1.0", "--json"])
+            .expect("parse semver")
+            .command
+        {
+            Some(Command::Semver(args)) => {
+                assert_eq!(args.base.as_deref(), Some("v0.1.0"));
+                assert!(args.head.is_none());
+                assert!(args.json);
+            }
+            _ => panic!("expected semver"),
         }
     }
 
