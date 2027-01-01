@@ -83,6 +83,13 @@ First release of TippleTree, a terminal coding agent.
   launch [--dry-run]` starts `llama-server` with `-ngl`, `--ctx-size`, `-t`,
   and `--flash-attn` (or `ollama serve` with `OLLAMA_HOST`), and `tipple local
   use` routes the default provider and model at the local server.
+- Release builds for every desktop target: the Release workflow builds
+  Linux x86_64 and aarch64, macOS aarch64 and x86_64, and Windows x86_64 on
+  tag pushes, packages each as a `.tar.gz` (`.zip` on Windows) with a
+  `.sha256` beside it, and publishes them with a combined `SHA256SUMS`;
+  `scripts/install.sh` picks the archive from `uname` (with
+  `TIPPLETREE_ARCHIVE` override), verifies it with `sha256sum` or `shasum`,
+  and links `tt`; docs/install.md documents manual install and Windows.
 - `tipple commit` with a built-in secret scan: blocks commits when the staged
   diff contains AWS keys, GitHub/Slack/Stripe/OpenAI/Anthropic/Google/npm
   tokens, JWTs, private key blocks, or high-entropy `password`/`token`/`secret`

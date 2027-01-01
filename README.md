@@ -8,7 +8,8 @@
 # TippleTree
 
 TippleTree is a single-binary coding agent for the terminal, written in pure
-Rust for Linux x86_64. One binary — `tipple`, also installed as `tt` —
+Rust for Linux, macOS, and Windows. One binary — `tipple`, also installed as
+`tt` —
 carries the provider layer, agent loop, tool registry, session store,
 configuration, interactive TUI, one-shot CLI, and in-place self-updater.
 
@@ -18,12 +19,13 @@ configuration, interactive TUI, one-shot CLI, and in-place self-updater.
 curl -fsSL https://raw.githubusercontent.com/every-lemon/tippletree/main/scripts/install.sh | sh
 ```
 
-The installer downloads `tipple-linux-x86_64.tar.gz` from the latest GitHub
-release, verifies it against the published SHA256 file, installs `tipple`
-into `~/.local/bin` (use `--prefix DIR` to change that), and links `tt`
-beside it. `--version vX.Y.Z` pins a release. See
-[docs/install.md](docs/install.md) for manual install, portable mode, and
-update details.
+The installer picks the release archive for the machine it runs on (Linux or
+macOS, x86_64 or aarch64), verifies it against the published SHA256 file,
+installs `tipple` into `~/.local/bin` (use `--prefix DIR` to change that),
+and links `tt` beside it. `--version vX.Y.Z` pins a release. Releases also
+ship aarch64 Linux, macOS (Apple silicon and Intel), and Windows x86_64
+builds; see [docs/install.md](docs/install.md) for manual install, portable
+mode, and update details.
 
 ## Quick start
 
