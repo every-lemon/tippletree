@@ -696,14 +696,14 @@ pub enum SessionsAction {
         #[arg(long, help = "Only show pinned sessions")]
         pinned: bool,
     },
-    #[command(about = "Export a session as JSON or markdown")]
+    #[command(about = "Export a session as JSON, markdown, HTML, or PDF")]
     Export {
         #[arg(help = "Session id")]
         id: String,
         #[arg(
             long,
             default_value = "md",
-            help = "Output format: json, md, html, cast, openai, or anthropic"
+            help = "Output format: json, md, html, cast (asciinema v2), pdf, openai, or anthropic"
         )]
         format: String,
         #[arg(short, long, help = "Write to a file instead of stdout")]
@@ -2180,6 +2180,11 @@ pub enum SafeguardAction {
         text: Vec<String>,
         #[arg(long, help = "Check as a user prompt instead of a shell command")]
         prompt: bool,
+        #[arg(
+            long,
+            help = "Scan untrusted text (repo, issue, or web content) for prompt injection"
+        )]
+        injection: bool,
         #[arg(long, help = "Emit the decision as JSON")]
         json: bool,
     },
@@ -4989,22 +4994,45 @@ async fn sessions_command(args: SessionsArgs) -> Output {
             SessionsAction::Long { id } => resume_long_session_command(&id).await,
             SessionsAction::Export { id, format, output } => {
                 let lower = format.trim().to_ascii_lowercase();
-                let rendered = match lower.as_str() {
-                    "json" => store.export_json(&id),
-                    "md" | "markdown" => store.export_markdown(&id),
-                    "openai" => store.export_openai(&id),
-                    "anthropic" => store.export_anthropic(&id),
-                    "html" => store.load(&id).map(|state| {
-                        let theme_name = load_config()
-                            .map(|config| config.general.theme)
-                            .unwrap_or_default();
-                        let theme = tipple_tui::theme::theme_by_name(&theme_name);
-                        tipple_tui::export_html::render_session_html(&state, &theme)
-                    }),
-                    "cast" | "asciinema" => store.export_cast(&id),
+                let rendered: Result<Vec<u8>, String> = match lower.as_str() {
+                    "json" => store
+                        .export_json(&id)
+                        .map(String::into_bytes)
+                        .map_err(|err| err.to_string()),
+                    "md" | "markdown" => store
+                        .export_markdown(&id)
+                        .map(String::into_bytes)
+                        .map_err(|err| err.to_string()),
+                    "openai" => store
+                        .export_openai(&id)
+                        .map(String::into_bytes)
+                        .map_err(|err| err.to_string()),
+                    "anthropic" => store
+                        .export_anthropic(&id)
+                        .map(String::into_bytes)
+                        .map_err(|err| err.to_string()),
+                    "html" => store
+                        .load(&id)
+                        .map(|state| {
+                            let theme_name = load_config()
+                                .map(|config| config.general.theme)
+                                .unwrap_or_default();
+                            let theme = tipple_tui::theme::theme_by_name(&theme_name);
+                            tipple_tui::export_html::render_session_html(&state, &theme)
+                                .into_bytes()
+                        })
+                        .map_err(|err| err.to_string()),
+                    "cast" | "asciinema" => store
+                        .export_cast(&id)
+                        .map(String::into_bytes)
+                        .map_err(|err| err.to_string()),
+                    "pdf" => store
+                        .load(&id)
+                        .map(|state| tipple_tui::export_pdf::render_session_pdf(&state))
+                        .map_err(|err| err.to_string()),
                     other => {
                         return Output::error(format!(
-                            "tipple sessions: unknown format: {other} (use json, md, html, cast, openai, or anthropic)"
+                            "tipple sessions: unknown format: {other} (use json, md, html, cast, openai, anthropic, or pdf)"
                         ))
                     }
                 };
@@ -5019,7 +5047,13 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                         }
                         Output::ok(format!("exported session {id} to {}\n", path.display()))
                     }
-                    None => Output::ok(format!("{contents}\n")),
+                    None => match String::from_utf8(contents) {
+                        Ok(text) => Output::ok(format!("{text}\n")),
+                        Err(_) => Output::error(
+                            "tipple sessions: binary exports need an output file (-o <path>)"
+                                .to_string(),
+                        ),
+                    },
                 }
             }
             SessionsAction::Import { file, format } => {

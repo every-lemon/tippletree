@@ -447,8 +447,9 @@ impl Tool for WebSearchTool {
                     if results.len() == 1 { "" } else { "s" },
                     provider
                 );
+                let guarded = crate::injection::annotate_untrusted(&content, "web_search");
                 Ok(ToolOutput::new(
-                    content,
+                    guarded,
                     ToolDisplay::new(ToolKind::Other, "web search").with_preview(preview),
                 ))
             }

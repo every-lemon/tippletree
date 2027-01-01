@@ -6,6 +6,26 @@ First release of TippleTree, a terminal coding agent.
 
 ### CLI
 
+- Changelog generation: `tipple changelog` reads git history and renders a
+  markdown section grouped into `### Added`, `### Changed`, `### Fixed`, and
+  `### Removed` from the repository's `Added for ...` subjects, conventional
+  commit prefixes, and plain verbs, turning trailing `(#123)` numbers into pull
+  request links when a repository URL is known and skipping merge commits
+  unless `--include-merges` is passed; `--from`, `--to` (default latest
+  tag..HEAD), `--version`, `--date`, `--repo-url`, `--write`, `--output`, and
+  `--json`; `--write` replaces an existing `## Unreleased` section in place and
+  inserts versioned sections under the `# Changelog` title, using the
+  `[changelog]` config (`file`, `repo_url`).
+- Release assistant: `tipple release` reads the version from the manifest,
+  computes the next version from `--bump patch|minor|major` or `--version`,
+  drafts the changelog section for the commits since the latest tag (or
+  `--from`) and GitHub-ready release notes with a compare link, and prints the
+  plan without touching files; `--apply` rewrites the manifest version, inserts
+  the changelog section, writes `--notes-file`, commits, and creates the tag
+  (`--date`, `--repo-url`, `--no-commit`, `--no-tag`, `--no-changelog`,
+  `--allow-dirty`, `--json`), refusing to apply on a dirty working tree;
+  `[release]` config (`tag_prefix`, `version_file`, `changelog_file`, `commit`,
+  `tag`, `commit_message`).
 - Multi-workspace dashboard: `tipple dashboard [path...]` shows repositories
   side by side, combining each repo's health report with session activity
   (session count, messages, spend, tokens, last active time), hotspots, and
@@ -13,6 +33,7 @@ First release of TippleTree, a terminal coding agent.
   `--limit`, `--session-limit`, `--no-issues`, `--json`, and a self-contained
   `--html` dashboard; documented in docs/health.md.
 
+- Prompt-injection guard: untrusted content from `read`, `web_fetch`, `web_search`, and issue tools is scanned for instruction overrides, role overrides, system-prompt exfiltration, concealment requests, chat-template markers, hidden characters, and hidden HTML-comment instructions; flagged results are wrapped in an `<untrusted-content source="...">` block with a warning naming the rules, and `tipple safeguard check --injection <text> [--json]` scans text directly.
 - Repository health dashboard: `tipple health [path...]` and the `repo_health`
   tool summarise test files and cases per language, coverage from existing
   reports (`coverage/coverage-summary.json`, `coverage.json`, `coverage.out`,
@@ -433,6 +454,10 @@ First release of TippleTree, a terminal coding agent.
   transmit), protocol detection with `TIPPLE_TREE_IMAGE_PROTOCOL` override,
   and an overlay that draws the last attached PNG with its dimensions and
   protocol.
+- PDF transcript export: `tipple sessions export <id> --format pdf -o
+  session.pdf` and TUI `/export pdf` write a paginated A4 PDF (Helvetica and
+  Helvetica-Bold, wrapped lines, per-turn headings, reasoning and tool calls,
+  token/cost footer) with a built-in writer and no external tools.
 - Interface i18n and accessibility: built-in English, Spanish, German, and
   French catalogs (`/language`, `TIPPLE_TREE_LANG`, `LC_ALL`/`LANG`) for the
   status bar, composer placeholder, and overlay titles; `/screen-reader`
