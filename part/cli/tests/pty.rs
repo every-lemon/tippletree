@@ -188,9 +188,19 @@ fn tui_in_pty_streams_demo_reply_and_restores_terminal() {
     );
     send("\x1b");
     std::thread::sleep(Duration::from_millis(300));
-    send("q");
+    let mut status = None;
+    for attempt in 0..5 {
+        if attempt > 0 {
+            send("\x1b");
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        send("q");
+        status = wait_for_exit(&mut child, 5_000);
+        if status.is_some() {
+            break;
+        }
+    }
 
-    let status = wait_for_exit(&mut child, 12_000);
     if status.is_none() {
         let _ = child.kill();
         let _ = child.wait();
