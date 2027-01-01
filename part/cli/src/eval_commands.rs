@@ -814,6 +814,7 @@ pub async fn eval_command(args: EvalArgs, demo: bool) -> Output {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     fn process_alive(pid: u32) -> bool {
         let status = format!("/proc/{pid}/status");
         match std::fs::read_to_string(&status) {
@@ -822,6 +823,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     #[test]
     fn timed_out_eval_command_kills_background_children() {
         let dir = std::env::temp_dir().join(format!("tipple-eval-pg-{}", std::process::id()));
