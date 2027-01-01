@@ -13,7 +13,79 @@ pub struct RepoOutcome {
     pub error: Option<String>,
 }
 
+#[derive(Debug, Clone, Serialize)]
+pub struct RepoListing {
+    pub name: String,
+    pub path: String,
+    pub branch: Option<String>,
+    pub current_branch: Option<String>,
+    pub exists: bool,
+    pub role: Option<String>,
+}
+
+pub fn list_command(args: &MultiArgs) -> Output {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let manifest_path = match &args.manifest {
+        Some(path) => path.clone(),
+        None => match tipple_config::find_manifest(&cwd) {
+            Some(path) => path,
+            None => {
+                return Output::error(format!(
+                    "tipple multi: no repository manifest found in {} or its parents; create {} or pass --manifest <file>",
+                    cwd.display(),
+                    tipple_config::REPO_MANIFEST_FILE
+                ))
+            }
+        },
+    };
+    let manifest = match tipple_config::load_manifest(&manifest_path) {
+        Ok(manifest) => manifest,
+        Err(err) => return Output::error(format!("tipple multi: {err}")),
+    };
+    let listings: Vec<RepoListing> = manifest
+        .repo
+        .iter()
+        .map(|entry| {
+            let dir = tipple_config::resolve_repo_dir(&manifest_path, entry);
+            RepoListing {
+                name: entry.name.clone(),
+                path: dir.display().to_string(),
+                branch: entry
+                    .branch_name(&manifest.workspace)
+                    .map(|branch| branch.to_string()),
+                current_branch: tipple_config::current_git_branch(&dir),
+                exists: dir.is_dir(),
+                role: entry.role.clone(),
+            }
+        })
+        .collect();
+    if args.json {
+        match serde_json::to_string_pretty(&listings) {
+            Ok(text) => return Output::ok(format!("{text}\n")),
+            Err(err) => return Output::error(format!("tipple multi: {err}")),
+        }
+    }
+    let mut out = String::new();
+    for listing in &listings {
+        out.push_str(&format!(
+            "{}  {}  branch={}  current={}{}\n",
+            listing.name,
+            listing.path,
+            listing.branch.as_deref().unwrap_or("-"),
+            listing.current_branch.as_deref().unwrap_or("-"),
+            if listing.exists { "" } else { "  (missing)" }
+        ));
+    }
+    if out.is_empty() {
+        out.push_str("the workspace manifest lists no repositories\n");
+    }
+    Output::ok(out)
+}
+
 pub fn multi_command(args: MultiArgs) -> Output {
+    if args.list {
+        return list_command(&args);
+    }
     let prompt = args.prompt.join(" ").trim().to_string();
     if prompt.is_empty() {
         return Output::usage("tipple multi: a prompt is required".to_string());
@@ -226,6 +298,77 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         root
+    }
+
+    #[test]
+    fn lists_repositories_from_the_workspace_manifest() {
+        let root = temp_dir("manifest");
+        let api = root.join("api");
+        std::fs::create_dir_all(api.join(".git")).unwrap();
+        std::fs::write(api.join(".git").join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        std::fs::create_dir_all(root.join(".tippletree")).unwrap();
+        let manifest = root.join(".tippletree").join("repos.toml");
+        std::fs::write(
+            &manifest,
+            "[workspace]\nbase = \"main\"\nbranch = \"feature/retry\"\n\n[[repo]]\nname = \"api\"\npath = \"../api\"\n\n[[repo]]\nname = \"web\"\npath = \"../web\"\nbranch = \"feature/web\"\n",
+        )
+        .unwrap();
+
+        let output = list_command(&MultiArgs {
+            prompt: Vec::new(),
+            repos: Vec::new(),
+            no_pr: false,
+            json: false,
+            list: true,
+            manifest: Some(manifest.clone()),
+        });
+        assert_eq!(output.code, 0, "{}", output.stderr);
+        assert!(
+            output.stdout.contains("api ") && output.stdout.contains("branch=feature/retry"),
+            "{}",
+            output.stdout
+        );
+        assert!(
+            output.stdout.contains("branch=feature/web") && output.stdout.contains("(missing)"),
+            "{}",
+            output.stdout
+        );
+
+        let json = list_command(&MultiArgs {
+            prompt: Vec::new(),
+            repos: Vec::new(),
+            no_pr: false,
+            json: true,
+            list: true,
+            manifest: Some(manifest),
+        });
+        assert_eq!(json.code, 0, "{}", json.stderr);
+        let value: serde_json::Value = serde_json::from_str(&json.stdout).unwrap();
+        assert_eq!(value[0]["name"], serde_json::json!("api"));
+        assert_eq!(value[0]["current_branch"], serde_json::json!("main"));
+        assert_eq!(value[0]["exists"], serde_json::json!(true));
+        assert_eq!(value[1]["exists"], serde_json::json!(false));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn list_reports_a_missing_manifest() {
+        let root = temp_dir("no-manifest");
+        let output = list_command(&MultiArgs {
+            prompt: Vec::new(),
+            repos: Vec::new(),
+            no_pr: false,
+            json: false,
+            list: true,
+            manifest: Some(root.join("nope.toml")),
+        });
+        assert_eq!(output.code, 1);
+        assert!(
+            output.stderr.contains("cannot read repo manifest"),
+            "{}",
+            output.stderr
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
