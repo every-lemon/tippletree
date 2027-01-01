@@ -1,0 +1,1236 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>TippleTree — Web UI</title>
+<style>
+:root {
+  --ink: #0D1F1A;
+  --ink-2: #10261F;
+  --ink-3: #16332A;
+  --deep: #14523B;
+  --green: #1F7A4C;
+  --green-bright: #37A36C;
+  --snow: #EAF4EE;
+  --muted: #93B3A6;
+  --line: #21483A;
+  --red: #D47C7C;
+  --red-bg: #3A2022;
+  --amber: #D9B76A;
+  --radius: 10px;
+  --sans: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body {
+  background: var(--ink);
+  color: var(--snow);
+  font-family: var(--sans);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow: hidden;
+}
+button, textarea, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+.hidden { display: none !important; }
+:focus-visible { outline: 2px solid var(--green-bright); outline-offset: 2px; }
+
+.login-shell {
+  min-height: 100%;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: radial-gradient(circle at 50% 0%, #163B2F 0, var(--ink) 62%);
+}
+.login-card {
+  width: min(420px, 100%);
+  background: var(--ink-2);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 28px;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, .35);
+}
+.login-card .brand { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+.login-card h1 { font-size: 22px; letter-spacing: -.02em; margin: 0; }
+.login-card p { color: var(--muted); margin: 0 0 18px; }
+.login-card input {
+  width: 100%;
+  background: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 11px 12px;
+  margin-bottom: 12px;
+}
+.login-card button, .primary {
+  width: 100%;
+  background: var(--green);
+  border: 1px solid #2E9662;
+  border-radius: var(--radius);
+  padding: 10px 14px;
+  font-weight: 650;
+}
+.login-card button:hover, .primary:hover { background: #248B58; }
+.login-error { color: var(--red); min-height: 20px; margin-top: 10px; font-size: 13px; }
+
+.app {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr) 360px;
+  grid-template-rows: 52px minmax(0, 1fr) 32px;
+  height: 100%;
+  min-width: 420px;
+}
+.app.no-insight { grid-template-columns: 260px minmax(0, 1fr); }
+.app.no-insight .insight-panel { display: none; }
+.topbar {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--ink-2);
+}
+.brand { display: flex; align-items: center; gap: 9px; font-weight: 750; letter-spacing: -.02em; white-space: nowrap; }
+.brand svg { width: 24px; height: 24px; flex: none; }
+.topbar .spacer { flex: 1; }
+.icon-btn, .ghost, .small-btn {
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 10px;
+  color: var(--snow);
+}
+.icon-btn:hover, .ghost:hover, .small-btn:hover { border-color: var(--green); background: var(--ink-3); }
+.topbar .icon-btn.active { border-color: var(--green-bright); color: #BDEBD0; }
+.only-mobile { display: none; }
+
+.sidebar {
+  border-right: 1px solid var(--line);
+  background: var(--ink-2);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.sidebar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.sidebar-head h2, .panel-head h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .09em; color: var(--muted); margin: 0; }
+.session-list { overflow: auto; padding: 8px; flex: 1; }
+.session-item {
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  padding: 9px 10px;
+  margin-bottom: 4px;
+  display: block;
+}
+.session-item:hover { background: var(--ink-3); }
+.session-item.active { background: #163F31; border-color: var(--green); }
+.session-title { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-meta { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+
+.workspace { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.transcript {
+  flex: 1;
+  overflow: auto;
+  padding: 18px clamp(12px, 3vw, 28px);
+  scroll-behavior: smooth;
+}
+.empty-state {
+  max-width: 560px;
+  margin: 8vh auto 0;
+  text-align: center;
+  color: var(--muted);
+}
+.empty-state h2 { color: var(--snow); font-size: 22px; margin: 0 0 8px; letter-spacing: -.02em; }
+.msg { max-width: 900px; margin: 0 auto 14px; }
+.msg-role { font-size: 11px; text-transform: uppercase; letter-spacing: .1em; color: var(--muted); margin-bottom: 4px; }
+.msg-bubble {
+  border: 1px solid var(--line);
+  background: var(--ink-2);
+  border-radius: 12px;
+  padding: 10px 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.msg.user .msg-bubble { background: #163F31; border-color: #25684D; }
+.msg.system .msg-bubble { color: var(--muted); background: transparent; }
+.msg.error .msg-bubble { border-color: #6B3034; background: var(--red-bg); color: #F1C9C9; }
+.reasoning { margin: 6px 0 8px; color: var(--muted); }
+.reasoning summary { cursor: pointer; font-size: 12px; }
+.reasoning pre { white-space: pre-wrap; overflow-wrap: anywhere; margin: 6px 0 0; font: 12px/1.5 var(--mono); }
+.tool-card {
+  max-width: 900px;
+  margin: 0 auto 10px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--green);
+  border-radius: var(--radius);
+  background: #0F241D;
+}
+.tool-card summary {
+  cursor: pointer;
+  padding: 8px 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.tool-badge { background: var(--ink-3); border-radius: 5px; padding: 1px 6px; color: #BDEBD0; }
+.tool-state { margin-left: auto; color: var(--muted); }
+.tool-card pre {
+  margin: 0;
+  padding: 10px 12px;
+  border-top: 1px solid var(--line);
+  font: 12px/1.5 var(--mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 280px;
+  overflow: auto;
+}
+.tool-card .tool-input { color: var(--muted); }
+
+.composer-wrap { border-top: 1px solid var(--line); background: var(--ink-2); padding: 10px clamp(12px, 3vw, 28px) 12px; }
+.composer-inner { max-width: 900px; margin: 0 auto; }
+.composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  border: 1px solid var(--line);
+  background: var(--ink);
+  border-radius: 12px;
+  padding: 8px;
+}
+.composer:focus-within { border-color: var(--green); box-shadow: 0 0 0 2px rgba(31, 122, 76, .18); }
+.composer textarea {
+  flex: 1;
+  resize: none;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  min-height: 24px;
+  max-height: 180px;
+  padding: 4px 2px;
+  line-height: 1.5;
+}
+.composer-actions { display: flex; gap: 6px; align-items: center; }
+.send-btn { background: var(--green); border: 1px solid #2E9662; border-radius: 8px; padding: 7px 13px; font-weight: 650; }
+.send-btn:disabled { opacity: .45; cursor: not-allowed; }
+.file-btn { position: relative; overflow: hidden; display: inline-flex; align-items: center; }
+.file-btn input { position: absolute; inset: 0; opacity: 0; cursor: pointer; max-width: 100%; }
+.attachments { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.attachment-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 3px 8px;
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--ink);
+}
+.attachment-chip img { width: 22px; height: 22px; object-fit: cover; border-radius: 4px; }
+.attachment-chip button { background: transparent; border: 0; padding: 0 2px; color: var(--muted); }
+.hint { color: var(--muted); font-size: 11px; margin-top: 6px; }
+
+.insight-panel {
+  border-left: 1px solid var(--line);
+  background: var(--ink-2);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.panel-head { padding: 10px 12px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.panel-tabs { display: flex; gap: 4px; }
+.panel-tab { background: transparent; border: 1px solid transparent; border-radius: 7px; padding: 4px 8px; color: var(--muted); font-size: 12px; }
+.panel-tab.active { color: var(--snow); border-color: var(--green); background: var(--ink-3); }
+.panel-body { overflow: auto; padding: 10px 12px; flex: 1; min-height: 0; }
+.panel-body h3 { font-size: 12px; margin: 12px 0 6px; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; }
+.diff-file { border: 1px solid var(--line); border-radius: 8px; margin-bottom: 8px; overflow: hidden; }
+.diff-file summary { cursor: pointer; padding: 7px 9px; font-family: var(--mono); font-size: 12px; background: var(--ink); }
+.diff-file pre { margin: 0; padding: 8px 9px; font: 11px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow: auto; }
+.diff-add { color: #9BE0B7; }
+.diff-del { color: #F0A8A8; }
+.diff-hunk { color: #8DC8F0; }
+
+.review-card { border: 1px solid var(--amber); border-radius: 10px; padding: 10px; margin-bottom: 10px; background: #1E2A21; }
+.review-card h3 { color: var(--amber); margin-top: 0; }
+.hunk { border: 1px solid var(--line); border-radius: 8px; margin: 8px 0; overflow: hidden; }
+.hunk-head { padding: 5px 8px; background: var(--ink); font: 11px var(--mono); display: flex; align-items: center; gap: 8px; }
+.hunk-head .choice { margin-left: auto; color: var(--muted); }
+.hunk pre { margin: 0; padding: 7px 8px; font: 11px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.hunk-actions { display: flex; gap: 6px; padding: 6px 8px; border-top: 1px solid var(--line); }
+.hunk-choice-btn.active-approve { border-color: var(--green-bright); background: #16543B; }
+.hunk-choice-btn.active-reject { border-color: var(--red); background: var(--red-bg); }
+.job-item { border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin-bottom: 6px; }
+.job-item .job-kind { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; }
+.job-status { color: var(--green-bright); font-size: 12px; }
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(4, 12, 9, .68);
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  z-index: 20;
+}
+.modal {
+  width: min(560px, 100%);
+  max-height: min(80vh, 720px);
+  overflow: auto;
+  background: var(--ink-2);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  padding: 16px;
+  box-shadow: 0 24px 80px rgba(0, 0, 0, .45);
+}
+.modal h2 { margin: 0 0 6px; font-size: 16px; }
+.modal pre { background: var(--ink); border: 1px solid var(--line); border-radius: 8px; padding: 10px; font: 12px/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow: auto; }
+.modal-actions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+.danger { border-color: #6B3034; background: var(--red-bg); color: #F1C9C9; }
+
+.statusbar {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px;
+  border-top: 1px solid var(--line);
+  background: #0A1813;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.statusbar .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green-bright); display: inline-block; margin-right: 5px; }
+.statusbar .dot.busy { background: var(--amber); animation: pulse 1s infinite alternate; }
+@keyframes pulse { from { opacity: .35; } to { opacity: 1; } }
+.statusbar .sep { color: #31594A; }
+.statusbar .grow { flex: 1; }
+
+@media (max-width: 1080px) {
+  .app { grid-template-columns: 220px minmax(0, 1fr); }
+  .insight-panel { position: fixed; top: 52px; right: 0; bottom: 32px; width: min(420px, 92vw); z-index: 10; box-shadow: -20px 0 60px rgba(0,0,0,.35); }
+  .app.no-insight .insight-panel { display: none; }
+}
+@media (max-width: 720px) {
+  .app { grid-template-columns: minmax(0, 1fr); }
+  .sidebar { position: fixed; top: 52px; bottom: 32px; left: 0; width: min(290px, 88vw); z-index: 12; box-shadow: 20px 0 60px rgba(0,0,0,.35); }
+  .sidebar.closed { display: none; }
+  .only-mobile { display: inline-flex; }
+  .brand-word { display: none; }
+  .topbar { gap: 6px; }
+  .topbar .model-chip { display: none; }
+  .statusbar { gap: 8px; }
+  .statusbar .optional { display: none; }
+}
+@media (max-width: 480px) {
+  .transcript { padding: 12px; }
+  .composer-wrap { padding: 8px 10px 10px; }
+  .send-btn { padding: 7px 10px; }
+}
+</style>
+</head>
+<body>
+<div id="loginView" class="login-shell">
+  <form id="loginForm" class="login-card">
+    <div class="brand">
+      <svg viewBox="0 0 256 256" aria-hidden="true"><circle cx="128" cy="48" r="28" fill="#1F7A4C"/><circle cx="94" cy="103" r="28" fill="#1F7A4C"/><circle cx="162" cy="103" r="28" fill="#1F7A4C"/><circle cx="60" cy="158" r="28" fill="#1F7A4C"/><circle cx="128" cy="158" r="28" fill="#1F7A4C"/><circle cx="196" cy="158" r="28" fill="#1F7A4C"/><rect x="118" y="200" width="20" height="32" rx="10" fill="#14523B"/></svg>
+      <h1>TippleTree</h1>
+    </div>
+    <p>Enter the access token printed by <code>tipple serve --web</code> to open this workspace.</p>
+    <label for="tokenInput">Access token</label>
+    <input id="tokenInput" name="token" autocomplete="off" spellcheck="false" placeholder="Paste token" required>
+    <button type="submit">Unlock workspace</button>
+    <div id="loginError" class="login-error" role="alert"></div>
+  </form>
+</div>
+
+<div id="appView" class="app hidden">
+  <header class="topbar">
+    <button id="sidebarToggle" class="icon-btn only-mobile" type="button" aria-label="Toggle sessions">☰</button>
+    <div class="brand">
+      <svg viewBox="0 0 256 256" aria-hidden="true"><circle cx="128" cy="48" r="28" fill="#1F7A4C"/><circle cx="94" cy="103" r="28" fill="#1F7A4C"/><circle cx="162" cy="103" r="28" fill="#1F7A4C"/><circle cx="60" cy="158" r="28" fill="#1F7A4C"/><circle cx="128" cy="158" r="28" fill="#1F7A4C"/><circle cx="196" cy="158" r="28" fill="#1F7A4C"/><rect x="118" y="200" width="20" height="32" rx="10" fill="#14523B"/></svg>
+      <span class="brand-word">TippleTree</span>
+    </div>
+    <span id="sessionLabel" class="model-chip" aria-live="polite"></span>
+    <div class="spacer"></div>
+    <button id="changesToggle" class="icon-btn active" type="button" title="Changes and diff">Changes</button>
+    <button id="jobsToggle" class="icon-btn" type="button" title="Background jobs">Jobs</button>
+    <button id="helpToggle" class="icon-btn" type="button" title="Keyboard shortcuts" aria-label="Keyboard shortcuts">?</button>
+  </header>
+
+  <aside id="sidebar" class="sidebar">
+    <div class="sidebar-head">
+      <h2>Sessions</h2>
+      <button id="newSessionBtn" class="small-btn" type="button">New</button>
+    </div>
+    <div id="sessionList" class="session-list"></div>
+  </aside>
+
+  <main class="workspace">
+    <section id="transcript" class="transcript" aria-live="polite">
+      <div id="emptyState" class="empty-state">
+        <h2>What are we building?</h2>
+        <p>Start a new session or pick a saved one, then send a prompt. Tool approvals, review hunks, and live events stay in this window.</p>
+      </div>
+    </section>
+    <div class="composer-wrap">
+      <div class="composer-inner">
+        <div id="attachments" class="attachments"></div>
+        <div class="composer">
+          <textarea id="promptInput" rows="1" placeholder="Send a prompt…" aria-label="Prompt"></textarea>
+          <div class="composer-actions">
+            <label class="ghost file-btn" title="Attach images">+ Image<input id="imageInput" type="file" accept="image/*" multiple></label>
+            <button id="sendBtn" class="send-btn" type="button">Send</button>
+          </div>
+        </div>
+        <div class="hint">Enter to send · Shift+Enter newline · Ctrl+B sessions · Esc close overlays</div>
+      </div>
+    </div>
+  </main>
+
+  <aside id="insightPanel" class="insight-panel">
+    <div class="panel-head">
+      <div class="panel-tabs" role="tablist">
+        <button id="changesTab" class="panel-tab active" type="button" role="tab">Changes</button>
+        <button id="jobsTab" class="panel-tab" type="button" role="tab">Jobs</button>
+      </div>
+      <button id="refreshPanelBtn" class="small-btn" type="button">Refresh</button>
+    </div>
+    <div id="panelBody" class="panel-body"></div>
+  </aside>
+
+  <footer class="statusbar">
+    <span><span id="statusDot" class="dot"></span><span id="statusText">idle</span></span>
+    <span class="sep optional">|</span>
+    <span id="modelText" class="optional">model —</span>
+    <span class="sep optional">|</span>
+    <span id="usageText" class="optional">0 in / 0 out</span>
+    <span class="sep optional">|</span>
+    <span id="costText">$0.0000</span>
+    <span class="grow"></span>
+    <span id="sessionText">no session</span>
+  </footer>
+</div>
+
+<div id="modalBackdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+  <div id="modalCard" class="modal"></div>
+</div>
+
+<script>
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const state = {
+    token: "",
+    sessionId: null,
+    sessions: [],
+    model: "",
+    provider: "",
+    usage: { input: 0, output: 0 },
+    cost: 0,
+    streaming: false,
+    eventSource: null,
+    toolCards: new Map(),
+    currentAssistant: null,
+    attachments: [],
+    jobs: new Map(),
+    panel: "changes",
+    diff: null,
+    pendingPermission: null,
+    pendingReviews: new Map(),
+    initialized: false,
+    promptSeq: 0
+  };
+
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+
+  function clear(node) {
+    while (node.firstChild) node.removeChild(node.firstChild);
+  }
+
+  function show(view) {
+    const loggedIn = view === "app";
+    $("loginView").classList.toggle("hidden", loggedIn);
+    $("appView").classList.toggle("hidden", !loggedIn);
+  }
+
+  async function api(path, options = {}) {
+    const headers = Object.assign({}, options.headers || {});
+    if (state.token) headers["Authorization"] = "Bearer " + state.token;
+    if (options.body && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
+    const response = await fetch(path, Object.assign({}, options, { headers }));
+    if (response.status === 401) {
+      show("login");
+      throw new Error("unauthorized");
+    }
+    return response;
+  }
+
+  async function rpc(method, params) {
+    const id = "ui-" + (++state.promptSeq);
+    const response = await api("/api/rpc", {
+      method: "POST",
+      body: JSON.stringify({ jsonrpc: "2.0", id, method, params: params || {} })
+    });
+    if (!response.ok) throw new Error("RPC failed: HTTP " + response.status);
+    const payload = await response.json();
+    if (payload.error) throw new Error(payload.error.message || "RPC error");
+    return payload.result;
+  }
+
+  function setBusy(busy, label) {
+    state.streaming = busy;
+    $("statusDot").classList.toggle("busy", busy);
+    $("statusText").textContent = label || (busy ? "streaming" : "idle");
+    $("sendBtn").disabled = busy;
+  }
+
+  function updateStatus() {
+    const model = state.model || "—";
+    const provider = state.provider ? state.provider + "/" : "";
+    $("modelText").textContent = "model " + provider + model;
+    $("sessionText").textContent = state.sessionId ? "session " + state.sessionId : "no session";
+    $("sessionLabel").textContent = state.sessionId ? "session " + state.sessionId.slice(0, 12) : "";
+    $("usageText").textContent = state.usage.input + " in / " + state.usage.output + " out";
+    $("costText").textContent = "$" + Number(state.cost || 0).toFixed(4);
+  }
+
+  function updateUsage(usage, cost) {
+    if (usage) {
+      state.usage.input = usage.input_tokens || state.usage.input || 0;
+      state.usage.output = usage.output_tokens || state.usage.output || 0;
+    }
+    if (typeof cost === "number") state.cost = cost;
+    updateStatus();
+  }
+
+  function emptyStateVisible(visible) {
+    $("emptyState").classList.toggle("hidden", !visible);
+  }
+
+  function scrollTranscript() {
+    const transcript = $("transcript");
+    transcript.scrollTop = transcript.scrollHeight;
+  }
+
+  function addMessage(role, text) {
+    emptyStateVisible(false);
+    const msg = el("div", "msg " + role);
+    msg.appendChild(el("div", "msg-role", role === "assistant" ? "TippleTree" : role));
+    const bubble = el("div", "msg-bubble");
+    bubble.textContent = text || "";
+    msg.appendChild(bubble);
+    $("transcript").appendChild(msg);
+    scrollTranscript();
+    return { root: msg, bubble, textNode: null };
+  }
+
+  function appendAssistantDelta(text) {
+    if (!state.currentAssistant) {
+      const msg = addMessage("assistant", "");
+      state.currentAssistant = msg;
+    }
+    state.currentAssistant.bubble.textContent += text;
+    scrollTranscript();
+  }
+
+  function appendReasoning(text) {
+    if (!state.currentAssistant) {
+      const msg = addMessage("assistant", "");
+      state.currentAssistant = msg;
+    }
+    let details = state.currentAssistant.root.querySelector("details.reasoning");
+    if (!details) {
+      details = el("details", "reasoning");
+      details.appendChild(el("summary", "", "Reasoning"));
+      const pre = el("pre", "");
+      details.appendChild(pre);
+      state.currentAssistant.root.insertBefore(details, state.currentAssistant.bubble);
+    }
+    details.querySelector("pre").textContent += text;
+    scrollTranscript();
+  }
+
+  function ensureToolCard(event) {
+    const id = event.id || "tool";
+    if (state.toolCards.has(id)) return state.toolCards.get(id);
+    emptyStateVisible(false);
+    const card = el("details", "tool-card");
+    card.open = true;
+    const summary = el("summary", "");
+    summary.appendChild(el("span", "tool-badge", event.name || "tool"));
+    const inputText = event.input ? JSON.stringify(event.input) : "";
+    summary.appendChild(el("span", "tool-input", inputText.slice(0, 160)));
+    const stateLabel = el("span", "tool-state", "running");
+    summary.appendChild(stateLabel);
+    const pre = el("pre", "");
+    card.appendChild(summary);
+    card.appendChild(pre);
+    $("transcript").appendChild(card);
+    const entry = { card, pre, stateLabel, inputText };
+    state.toolCards.set(id, entry);
+    scrollTranscript();
+    return entry;
+  }
+
+  function renderSessions() {
+    const list = $("sessionList");
+    clear(list);
+    if (!state.sessions.length) {
+      list.appendChild(el("div", "session-meta", "No sessions yet"));
+      return;
+    }
+    for (const session of state.sessions) {
+      const button = el("button", "session-item" + (session.id === state.sessionId ? " active" : ""));
+      button.type = "button";
+      button.appendChild(el("span", "session-title", session.title || "Untitled session"));
+      button.appendChild(el("span", "session-meta", (session.model || "model") + " · " + (session.messageCount || 0) + " msgs"));
+      button.addEventListener("click", () => resumeSession(session.id));
+      list.appendChild(button);
+    }
+  }
+
+  async function loadSessions() {
+    try {
+      const result = await rpc("session/list", {});
+      state.sessions = result.sessions || [];
+      renderSessions();
+    } catch (error) {
+      addMessage("error", "Could not load sessions: " + error.message);
+    }
+  }
+
+  async function resumeSession(id) {
+    try {
+      const result = await rpc("session/resume", { sessionId: id });
+      state.sessionId = result.sessionId || id;
+      state.model = result.model || state.model;
+      state.provider = result.provider || state.provider;
+      updateUsage(result.usage, result.costUsd);
+      clearTranscript();
+      addMessage("system", "Resumed session " + state.sessionId + " in " + (result.cwd || "workspace") + ".");
+      updateStatus();
+      renderSessions();
+      $("sidebar").classList.add("closed");
+    } catch (error) {
+      addMessage("error", "Resume failed: " + error.message);
+    }
+  }
+
+  async function newSession() {
+    try {
+      const result = await rpc("session/new", {});
+      state.sessionId = result.sessionId;
+      state.model = result.model || "";
+      state.provider = result.provider || "";
+      state.usage = { input: 0, output: 0 };
+      state.cost = 0;
+      clearTranscript();
+      emptyStateVisible(true);
+      updateStatus();
+      await loadSessions();
+      $("promptInput").focus();
+    } catch (error) {
+      addMessage("error", "New session failed: " + error.message);
+    }
+  }
+
+  function clearTranscript() {
+    const transcript = $("transcript");
+    for (const child of Array.from(transcript.children)) {
+      if (child.id !== "emptyState") child.remove();
+    }
+    state.toolCards.clear();
+    state.currentAssistant = null;
+  }
+
+  function renderAttachments() {
+    const box = $("attachments");
+    clear(box);
+    state.attachments.forEach((attachment, index) => {
+      const chip = el("span", "attachment-chip");
+      const img = el("img");
+      img.src = attachment.dataUrl;
+      img.alt = attachment.name;
+      chip.appendChild(img);
+      chip.appendChild(el("span", "", attachment.name));
+      const remove = el("button", "", "×");
+      remove.type = "button";
+      remove.setAttribute("aria-label", "Remove " + attachment.name);
+      remove.addEventListener("click", () => {
+        state.attachments.splice(index, 1);
+        renderAttachments();
+      });
+      chip.appendChild(remove);
+      box.appendChild(chip);
+    });
+  }
+
+  async function addImageFiles(files) {
+    for (const file of files) {
+      if (!file.type.startsWith("image/")) continue;
+      if (file.size > 8 * 1024 * 1024) {
+        addMessage("error", "Image too large: " + file.name);
+        continue;
+      }
+      const dataUrl = await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(file);
+      });
+      state.attachments.push({
+        name: file.name,
+        mediaType: file.type,
+        dataUrl,
+        data: String(dataUrl).split(",")[1] || ""
+      });
+    }
+    renderAttachments();
+  }
+
+  async function sendPrompt() {
+    const input = $("promptInput").value.trim();
+    if (!input && state.attachments.length === 0) return;
+    if (state.streaming) return;
+    if (!state.sessionId) await newSession();
+    if (!state.sessionId) return;
+    const images = state.attachments.map((attachment) => ({
+      data: attachment.data,
+      mediaType: attachment.mediaType,
+      name: attachment.name
+    }));
+    addMessage("user", input + (images.length ? "\n[image attachment" + (images.length > 1 ? "s" : "") + ": " + images.map((image) => image.name).join(", ") + "]" : ""));
+    $("promptInput").value = "";
+    autoGrow();
+    state.attachments = [];
+    renderAttachments();
+    state.currentAssistant = null;
+    setBusy(true, "thinking…");
+    refreshJobs();
+    try {
+      const result = await rpc("session/prompt", { sessionId: state.sessionId, input, images });
+      if (result && result.usage) updateUsage(result.usage, result.costUsd);
+      if (result && result.stopReason) setBusy(false, "idle");
+    } catch (error) {
+      addMessage("error", error.message);
+      setBusy(false, "error");
+    } finally {
+      if (state.streaming) setBusy(false, "idle");
+      state.currentAssistant = null;
+      refreshJobs();
+      loadSessions();
+    }
+  }
+
+  function showPermission(request) {
+    const params = request.params || {};
+    const id = params.requestId || request.id;
+    state.pendingPermission = { id, result: null };
+    const card = $("modalCard");
+    clear(card);
+    card.appendChild(el("h2", "", "Approve tool: " + (params.tool || "tool")));
+    card.appendChild(el("p", "", "TippleTree wants to run this tool. Choose once, always for this server session, or deny."));
+    const pre = el("pre", "");
+    pre.textContent = JSON.stringify(params.input || {}, null, 2);
+    card.appendChild(pre);
+    const actions = el("div", "modal-actions");
+    const deny = el("button", "ghost danger", "Deny");
+    deny.type = "button";
+    deny.addEventListener("click", () => respondPermission(id, "deny"));
+    const once = el("button", "primary", "Approve once");
+    once.type = "button";
+    once.style.width = "auto";
+    once.addEventListener("click", () => respondPermission(id, "allow_once"));
+    const always = el("button", "ghost", "Always allow");
+    always.type = "button";
+    always.addEventListener("click", () => respondPermission(id, "always"));
+    actions.appendChild(deny);
+    actions.appendChild(once);
+    actions.appendChild(always);
+    card.appendChild(actions);
+    $("modalBackdrop").classList.remove("hidden");
+  }
+
+  async function respondPermission(id, result) {
+    if (!state.pendingPermission || state.pendingPermission.id !== id) return;
+    state.pendingPermission.result = result;
+    try {
+      await api("/api/permission", {
+        method: "POST",
+        body: JSON.stringify({ id, result })
+      });
+      closeModal();
+    } catch (error) {
+      addMessage("error", "Permission response failed: " + error.message);
+    }
+  }
+
+  function closeModal() {
+    $("modalBackdrop").classList.add("hidden");
+    state.pendingPermission = null;
+  }
+
+  function renderReviewRequest(request) {
+    const params = request.params || {};
+    const id = params.requestId || request.id;
+    const change = params.change || {};
+    const hunks = change.hunks || [];
+    const entry = { id, change, choices: hunks.map(() => "Approve"), el: null };
+    state.pendingReviews.set(id, entry);
+    state.panel = "changes";
+    $("appView").classList.remove("no-insight");
+    renderPanel();
+  }
+
+  function reviewCard(entry) {
+    const change = entry.change;
+    const card = el("div", "review-card");
+    card.appendChild(el("h3", "", "Review pending change"));
+    card.appendChild(el("div", "session-meta", (change.tool || "write") + " " + (change.path || "") + " · " + (change.hunks || []).length + " hunk(s)"));
+    (change.hunks || []).forEach((hunk, index) => {
+      const box = el("div", "hunk");
+      const head = el("div", "hunk-head");
+      head.appendChild(el("span", "", "@@ -" + (hunk.old_start + 1) + " +" + (hunk.new_start + 1) + " @@"));
+      head.appendChild(el("span", "choice", entry.choices[index]));
+      box.appendChild(head);
+      const pre = el("pre", "");
+      (hunk.old_lines || []).forEach((line) => {
+        const row = el("div", "diff-del", "-" + line);
+        pre.appendChild(row);
+      });
+      (hunk.new_lines || []).forEach((line) => {
+        const row = el("div", "diff-add", "+" + line);
+        pre.appendChild(row);
+      });
+      box.appendChild(pre);
+      const actions = el("div", "hunk-actions");
+      const approve = el("button", "small-btn hunk-choice-btn" + (entry.choices[index] === "Approve" ? " active-approve" : ""), "Approve");
+      approve.type = "button";
+      approve.addEventListener("click", () => {
+        entry.choices[index] = "Approve";
+        refreshReviewCards();
+      });
+      const reject = el("button", "small-btn hunk-choice-btn" + (entry.choices[index] === "Reject" ? " active-reject" : ""), "Reject");
+      reject.type = "button";
+      reject.addEventListener("click", () => {
+        entry.choices[index] = "Reject";
+        refreshReviewCards();
+      });
+      actions.appendChild(approve);
+      actions.appendChild(reject);
+      box.appendChild(actions);
+      card.appendChild(box);
+    });
+    const actions = el("div", "modal-actions");
+    const send = el("button", "small-btn", "Apply hunk choices");
+    send.type = "button";
+    send.addEventListener("click", () => submitReview(entry));
+    actions.appendChild(send);
+    card.appendChild(actions);
+    entry.el = card;
+    return card;
+  }
+
+  function refreshReviewCards() {
+    renderPanel();
+  }
+
+  async function submitReview(entry) {
+    const response = {
+      accepted: entry.choices.some((choice) => choice === "Approve"),
+      choices: entry.choices
+    };
+    try {
+      await api("/api/review", {
+        method: "POST",
+        body: JSON.stringify({ id: entry.id, response })
+      });
+      state.pendingReviews.delete(entry.id);
+      renderPanel();
+    } catch (error) {
+      addMessage("error", "Review response failed: " + error.message);
+    }
+  }
+
+  function renderJobs() {
+    const body = $("panelBody");
+    clear(body);
+    body.appendChild(el("h3", "", "Background jobs"));
+    if (!state.jobs.size) {
+      body.appendChild(el("p", "session-meta", "No active background jobs."));
+      return;
+    }
+    for (const job of state.jobs.values()) {
+      const item = el("div", "job-item");
+      item.appendChild(el("div", "job-kind", job.kind || "job"));
+      item.appendChild(el("div", "job-name", job.name || job.id));
+      item.appendChild(el("div", "job-status", job.status || "running"));
+      body.appendChild(item);
+    }
+  }
+
+  async function refreshJobs() {
+    try {
+      const result = await rpc("jobs/list", {});
+      const existing = new Map(state.jobs);
+      for (const job of result.jobs || []) {
+        existing.set(job.id, Object.assign({}, existing.get(job.id) || {}, job));
+      }
+      state.jobs = existing;
+    } catch (_) { /* keep last known jobs */ }
+    if (state.panel === "jobs") renderJobs();
+  }
+
+  function appendDiffLines(container, patch) {
+    const pre = el("pre", "");
+    for (const line of String(patch || "").split("\n")) {
+      if (!line) continue;
+      let cls = "";
+      if (line.startsWith("+") && !line.startsWith("+++")) cls = "diff-add";
+      else if (line.startsWith("-") && !line.startsWith("---")) cls = "diff-del";
+      else if (line.startsWith("@@")) cls = "diff-hunk";
+      pre.appendChild(el("div", cls, line));
+    }
+    container.appendChild(pre);
+  }
+
+  async function refreshDiff() {
+    try {
+      const params = state.sessionId ? { sessionId: state.sessionId } : {};
+      state.diff = await rpc("workspace/diff", params);
+    } catch (error) {
+      state.diff = { error: error.message, files: [], patch: "" };
+    }
+    if (state.panel === "changes") renderChanges();
+  }
+
+  function renderChanges() {
+    const body = $("panelBody");
+    clear(body);
+    for (const entry of state.pendingReviews.values()) {
+      body.appendChild(reviewCard(entry));
+    }
+    const diff = state.diff;
+    if (!diff) {
+      body.appendChild(el("p", "session-meta", "Loading workspace changes…"));
+      return;
+    }
+    if (diff.error) {
+      body.appendChild(el("p", "session-meta", "Could not load diff: " + diff.error));
+      return;
+    }
+    const meta = (diff.branch || "detached") + " · " + (diff.staged || 0) + " staged · " + (diff.unstaged || 0) + " unstaged · " + (diff.untracked || 0) + " untracked";
+    body.appendChild(el("p", "session-meta", meta));
+    const files = diff.files || [];
+    if (!files.length) {
+      body.appendChild(el("p", "session-meta", "Working tree clean."));
+    }
+    for (const file of files) {
+      const details = el("details", "diff-file");
+      if (files.length <= 4) details.open = true;
+      details.appendChild(el("summary", "", file.status + " " + file.path));
+      appendDiffLines(details, file.diff || "");
+      body.appendChild(details);
+    }
+  }
+
+  function renderPanel() {
+    $("changesTab").classList.toggle("active", state.panel === "changes");
+    $("jobsTab").classList.toggle("active", state.panel === "jobs");
+    $("changesToggle").classList.toggle("active", state.panel === "changes");
+    $("jobsToggle").classList.toggle("active", state.panel === "jobs");
+    if (state.panel === "changes") renderChanges();
+    else renderJobs();
+  }
+
+  function openPanel(panel) {
+    state.panel = panel;
+    const app = $("appView");
+    const hidden = app.classList.contains("no-insight");
+    if (hidden || state.panel === panel) app.classList.remove("no-insight");
+    renderPanel();
+    if (panel === "changes") refreshDiff();
+    if (panel === "jobs") {
+      if (state.sessionId && state.streaming) {
+        state.jobs.set("turn-" + state.sessionId, { id: "turn-" + state.sessionId, kind: "turn", name: "Active turn", status: "running", sessionId: state.sessionId });
+      }
+      renderJobs();
+      refreshJobs();
+    }
+  }
+
+  function handleEvent(message) {
+    const method = message.method;
+    const params = message.params || {};
+    if (!method) return;
+    if (params.sessionId && state.sessionId && params.sessionId !== state.sessionId) return;
+    switch (method) {
+      case "message/delta":
+        appendAssistantDelta(params.text || "");
+        break;
+      case "reasoning/delta":
+        appendReasoning(params.text || "");
+        break;
+      case "tool/start": {
+        const tool = ensureToolCard({ id: params.id, name: params.name, input: params.input });
+        tool.stateLabel.textContent = "running";
+        break;
+      }
+      case "tool/update": {
+        const tool = ensureToolCard({ id: params.id, name: params.name });
+        tool.pre.textContent += (tool.pre.textContent ? "\n" : "") + (params.content || "");
+        if (params.isError) tool.card.style.borderLeftColor = "var(--red)";
+        tool.stateLabel.textContent = params.isError ? "error" : "output";
+        scrollTranscript();
+        break;
+      }
+      case "tool/end": {
+        const tool = ensureToolCard({ id: params.id, name: params.name });
+        tool.stateLabel.textContent = "done";
+        break;
+      }
+      case "usage/update":
+        updateUsage(params.usage || params.turnUsage, params.costUsd);
+        break;
+      case "turn/complete": {
+        updateUsage(params.usage, params.costUsd);
+        setBusy(false, "idle");
+        state.currentAssistant = null;
+        state.jobs.clear();
+        if (state.panel === "jobs") renderJobs();
+        loadSessions();
+        break;
+      }
+      case "turn/error": {
+        addMessage("error", params.message || "Turn failed");
+        setBusy(false, "error");
+        break;
+      }
+      case "provider/waiting":
+        setBusy(true, "waiting: " + (params.reason || "provider"));
+        break;
+      case "budget/warning":
+        addMessage("system", "Budget warning: " + params.scope + " at $" + Number(params.spentUsd || 0).toFixed(4) + " of $" + Number(params.capUsd || 0).toFixed(4));
+        break;
+      case "budget/exceeded":
+        addMessage("error", "Budget exceeded for " + params.scope + ".");
+        break;
+      case "context/update":
+        $("statusText").textContent = state.streaming ? (params.usedTokens || 0) + " / " + (params.windowTokens || 0) + " context" : "idle";
+        break;
+      case "permission/request":
+        showPermission(message);
+        break;
+      case "review/request":
+        renderReviewRequest(message);
+        break;
+      case "subagent/delta": {
+        const id = "subagent-" + params.subagentId;
+        const existing = state.jobs.get(id) || { id, kind: "subagent", name: params.subagentId, status: "running" };
+        existing.status = "running";
+        existing.detail = (existing.detail || "") + (params.text || "");
+        state.jobs.set(id, existing);
+        if (state.panel === "jobs") renderJobs();
+        break;
+      }
+      case "subagent/done": {
+        const id = "subagent-" + params.subagentId;
+        const existing = state.jobs.get(id) || { id, kind: "subagent", name: params.subagentId };
+        existing.status = "done";
+        state.jobs.set(id, existing);
+        if (state.panel === "jobs") renderJobs();
+        break;
+      }
+      case "subagent/error": {
+        const id = "subagent-" + params.subagentId;
+        state.jobs.set(id, { id, kind: "subagent", name: params.subagentId, status: "error" });
+        if (state.panel === "jobs") renderJobs();
+        break;
+      }
+      case "session/todos":
+      case "context/compacted":
+        break;
+      default:
+        break;
+    }
+  }
+
+  function connectEvents() {
+    if (state.eventSource) state.eventSource.close();
+    const source = new EventSource("/api/events?token=" + encodeURIComponent(state.token));
+    state.eventSource = source;
+    source.addEventListener("ready", () => {
+      $("statusDot").classList.remove("busy");
+    });
+    source.addEventListener("message", (event) => {
+      try {
+        handleEvent(JSON.parse(event.data));
+      } catch (_) { /* ignore malformed frame */ }
+    });
+    source.onerror = () => {
+      if (!state.streaming) setBusy(false, "reconnecting…");
+    };
+  }
+
+  async function boot() {
+    try {
+      await rpc("initialize", { clientInfo: { name: "tipple-web", version: "1" }, capabilities: {} });
+      state.initialized = true;
+      const status = await api("/api/status").then((response) => response.json());
+      state.provider = status.provider || state.provider || "";
+      state.model = status.model || state.model || "";
+      updateStatus();
+      connectEvents();
+      await loadSessions();
+      refreshDiff();
+      openPanel("changes");
+      $("promptInput").focus();
+    } catch (error) {
+      if (error.message !== "unauthorized") {
+        addMessage("error", "Startup failed: " + error.message);
+      }
+    }
+  }
+
+  async function login(token) {
+    const response = await fetch("/api/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token })
+    });
+    if (!response.ok) throw new Error("That token did not match.");
+    state.token = token;
+    localStorage.setItem("tipple_token", token);
+    show("app");
+    await boot();
+  }
+
+  function autoGrow() {
+    const input = $("promptInput");
+    input.style.height = "auto";
+    input.style.height = Math.min(input.scrollHeight, 180) + "px";
+  }
+
+  function showHelp() {
+    const card = $("modalCard");
+    clear(card);
+    card.appendChild(el("h2", "", "Keyboard shortcuts"));
+    const pre = el("pre", "");
+    pre.textContent = [
+      "Enter        Send prompt",
+      "Shift+Enter  Insert newline",
+      "Ctrl+B       Toggle sessions sidebar",
+      "Ctrl+Shift+D Toggle Changes panel",
+      "Ctrl+Shift+J Toggle Jobs panel",
+      "Esc          Close modal or panel"
+    ].join("\n");
+    card.appendChild(pre);
+    const actions = el("div", "modal-actions");
+    const close = el("button", "primary", "Close");
+    close.type = "button";
+    close.style.width = "auto";
+    close.addEventListener("click", closeModal);
+    actions.appendChild(close);
+    card.appendChild(actions);
+    $("modalBackdrop").classList.remove("hidden");
+  }
+
+  $("loginForm").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const token = $("tokenInput").value.trim();
+    $("loginError").textContent = "";
+    try {
+      await login(token);
+    } catch (error) {
+      $("loginError").textContent = error.message;
+    }
+  });
+  $("sendBtn").addEventListener("click", sendPrompt);
+  $("promptInput").addEventListener("input", autoGrow);
+  $("promptInput").addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      sendPrompt();
+    }
+  });
+  $("imageInput").addEventListener("change", async (event) => {
+    await addImageFiles(Array.from(event.target.files || []));
+    event.target.value = "";
+  });
+  $("newSessionBtn").addEventListener("click", newSession);
+  $("sidebarToggle").addEventListener("click", () => $("sidebar").classList.toggle("closed"));
+  $("changesToggle").addEventListener("click", () => openPanel("changes"));
+  $("jobsToggle").addEventListener("click", () => openPanel("jobs"));
+  $("changesTab").addEventListener("click", () => openPanel("changes"));
+  $("jobsTab").addEventListener("click", () => openPanel("jobs"));
+  $("refreshPanelBtn").addEventListener("click", () => {
+    if (state.panel === "changes") refreshDiff();
+    else refreshJobs();
+  });
+  $("helpToggle").addEventListener("click", showHelp);
+  $("modalBackdrop").addEventListener("click", (event) => {
+    if (event.target === $("modalBackdrop") && state.pendingPermission) return;
+    if (event.target === $("modalBackdrop")) closeModal();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      if ($("modalBackdrop").classList.contains("hidden")) {
+        $("appView").classList.add("no-insight");
+      } else if (!state.pendingPermission) {
+        closeModal();
+      }
+    }
+    if (event.ctrlKey && !event.shiftKey && event.key.toLowerCase() === "b") {
+      event.preventDefault();
+      $("sidebar").classList.toggle("closed");
+    }
+    if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === "d") {
+      event.preventDefault();
+      openPanel("changes");
+    }
+    if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === "j") {
+      event.preventDefault();
+      openPanel("jobs");
+    }
+  });
+
+  const params = new URLSearchParams(window.location.search);
+  const urlToken = params.get("token");
+  const stored = localStorage.getItem("tipple_token");
+  if (urlToken) {
+    history.replaceState({}, "", "/ui");
+    login(urlToken).catch(() => {
+      show("login");
+      $("loginError").textContent = "That token did not match.";
+    });
+  } else if (stored) {
+    state.token = stored;
+    show("app");
+    boot();
+  } else {
+    show("login");
+  }
+})();
+</script>
+</body>
+</html>

@@ -595,13 +595,15 @@ impl AgentLoop {
             .cloned()
             .unwrap_or_else(|| Route::new(self.provider.name(), &self.config.model, None));
         let mut context_overflow_retries = 0usize;
-        let hooks_config = if self.config.hooks.entries.is_empty() {
+        let base_hooks = if self.config.hooks.entries.is_empty() {
             tipple_config::load()
                 .map(|config| config.hooks)
                 .unwrap_or_default()
         } else {
             self.config.hooks.clone()
         };
+        let hooks_config =
+            tipple_config::effective_hooks(&base_hooks, &tipple_config::paths().config_dir);
         let hooks = HookEngine::from_config(&hooks_config);
         let session_id_text = self.session_id().map(str::to_string);
         let mut hook_context: Vec<String> = Vec::new();

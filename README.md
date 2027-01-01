@@ -50,6 +50,7 @@ writes `config.toml` for you.
 | `tipple run --long` / `tipple sessions long <id>` | Bounded autonomous long sessions with start/min/max timing, budgets, tick cadence, stop reasons, persistent log/report, and resumable state |
 | `tipple chat` (`tipple -i`) | Line-based interactive chat: streaming output, multiline input, slash commands (`/model`, `/agent`, `/compact`, `/sessions`, `/resume`, `/new`, `/help`, `/quit`), persisted sessions, `--resume <id>` |
 | `tipple serve [--model <name>] [--provider <p>] [--agent <name>]` | Headless JSON-RPC 2.0 app-server on stdin/stdout for editor integrations; honours `--cwd` and `--demo`, streams turn notifications, relays permission requests, and exits cleanly when stdin closes |
+| `tipple serve --web [--host <addr>] [--port <port>] [--token <token>]` | Serve the embedded, token-authenticated browser UI from the same app-server over HTTP/SSE (`/ui`); defaults to `127.0.0.1:8787` |
 | `tipple models [provider \| roles]` | List the provider catalog and configured default, or show the model role table and fallbacks |
 | `tipple mcp list\|add\|remove\|test` | Manage MCP servers and test stdio/HTTP connections; tools register as `mcp__<server>__<tool>` under normal permissions |
 | `tipple auth set <provider> [key]` | Save a provider API key to config (prompts on a TTY) |
@@ -64,7 +65,8 @@ writes `config.toml` for you.
 | `tipple hooks list` | Show configured lifecycle hooks (event, matcher, timeout, command) |
 | `tipple hooks test <event> [--tool <name>]` | Run matching hooks against a sample payload and print results |
 | `tipple undo [--list|--all] [--session <id>]` | List or revert file checkpoints from write/edit tools |
-| `tipple skills [show <name>]` | List loaded skills (name, description, path, project/user) or print one's instructions |
+| `tipple skills [list\|show <name>\|add <git-url>\|remove <name>\|update [name]]` | List, show, install, update, or remove skills; installs pin the fetched commit in the config skills directory |
+| `tipple plugins list\|add\|remove\|enable\|disable` | Manage `.tipple-plugin.toml` plugins that contribute skills dirs and hook entry points |
 | `tipple agent list\|show <name>` | List built-in and user-defined agents (config/project `agents/*.md`) or show one agent's metadata and prompt |
 | `tipple update [--check]` | Check GitHub Releases, download with SHA256SUMS verification, stage, atomically apply, and verify health (restores backup on failure) |
 | `tipple completions <shell>` | Generate bash/zsh/fish completions |
@@ -105,9 +107,13 @@ writes `config.toml` for you.
 - Rust support: Cargo project/edition/target detection, JSON diagnostics
   after edits, Cargo build/check/test/clippy/fmt tasks, rustfmt/clippy
   auto-fix, and rust-analyzer diagnostics, hover, definition, and symbols.
-- Git panel tab with branch, staged/unstaged/untracked entries, and staged
-  diff previews; status bar shows the short workspace path, git branch with dirty count,
-  agent mode, permission mode, and an undo hint when checkpoints exist.
+- Interactive Git panel tab with branch ahead/behind counts, staged/unstaged/untracked
+  entries, branches, stashes, in-progress operations/conflicts, and staged diff
+  previews; `/git` in the TUI and chat runs status, stage/unstage/hunk/line staging,
+  discard with confirmation, commit/amend, branches, stash, fetch/pull/push, PR
+  creation, log/blame, and conflict resolution. The status bar shows the short
+  workspace path, git branch with dirty count, agent mode, permission mode, and an
+  undo hint when checkpoints exist.
 - Update notice: the TUI checks GitHub releases at most once a day (cached
   in the state dir, never blocking startup) and shows an `update available`
   hint in the status bar; turn it off with `[general] check_for_updates = false`.
@@ -188,6 +194,7 @@ markdown answer.
 ## Documentation
 
 - [docs/commands.md](docs/commands.md) — every CLI command and flag with examples
+- [docs/plugins.md](docs/plugins.md) — skill installs and the plugin manifest format
 - [docs/configuration.md](docs/configuration.md) — full config.toml, tui.toml, and state layout reference
 - [docs/brand.md](docs/brand.md) — naming rules, logo files, palette, and the terminal mark
 - [CHANGELOG.md](CHANGELOG.md) — what shipped in 0.0.1

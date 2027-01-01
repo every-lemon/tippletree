@@ -2,6 +2,7 @@ pub mod agent_commands;
 pub mod chat;
 pub mod config_commands;
 pub mod doctor;
+pub mod extension_commands;
 pub mod init_commands;
 pub mod logging;
 pub mod mcp_commands;
@@ -204,10 +205,31 @@ pub struct SessionsArgs {
 
 #[derive(Subcommand, Debug)]
 pub enum SkillsAction {
+    #[command(about = "List loaded skills")]
+    List,
     #[command(about = "Print a skill's resolved instructions")]
     Show {
         #[arg(help = "Skill name")]
         name: String,
+    },
+    #[command(about = "Install skills from a git repository")]
+    Add {
+        #[arg(help = "Git repository URL")]
+        url: String,
+        #[arg(long = "ref", value_name = "REF", help = "Branch, tag, or ref to install")]
+        git_ref: Option<String>,
+        #[arg(long, help = "Replace an existing skill with the same name")]
+        force: bool,
+    },
+    #[command(about = "Remove a skill from the config skills directory")]
+    Remove {
+        #[arg(help = "Skill name")]
+        name: String,
+    },
+    #[command(about = "Update installed skills to the latest commits")]
+    Update {
+        #[arg(help = "Skill name (all installed skills when omitted)")]
+        name: Option<String>,
     },
 }
 
@@ -215,6 +237,42 @@ pub enum SkillsAction {
 pub struct SkillsArgs {
     #[command(subcommand)]
     pub action: Option<SkillsAction>,
+}
+
+#[derive(Args, Debug)]
+pub struct PluginsArgs {
+    #[command(subcommand)]
+    pub action: Option<PluginsAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum PluginsAction {
+    #[command(about = "List installed plugins")]
+    List,
+    #[command(about = "Install a plugin from a git repository")]
+    Add {
+        #[arg(help = "Git repository URL")]
+        url: String,
+        #[arg(long = "ref", value_name = "REF", help = "Branch, tag, or ref to install")]
+        git_ref: Option<String>,
+        #[arg(long, help = "Replace an existing plugin with the same name")]
+        force: bool,
+    },
+    #[command(about = "Remove an installed plugin")]
+    Remove {
+        #[arg(help = "Plugin name")]
+        name: String,
+    },
+    #[command(about = "Enable an installed plugin")]
+    Enable {
+        #[arg(help = "Plugin name")]
+        name: String,
+    },
+    #[command(about = "Disable an installed plugin without removing it")]
+    Disable {
+        #[arg(help = "Plugin name")]
+        name: String,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -242,6 +300,14 @@ pub struct ServeArgs {
     pub model: Option<String>,
     #[arg(long, help = "Default provider for new sessions")]
     pub provider: Option<String>,
+    #[arg(long, help = "Serve the embedded browser UI over HTTP instead of stdio JSON-RPC")]
+    pub web: bool,
+    #[arg(long, default_value = "127.0.0.1", help = "Bind address for --web (use 0.0.0.0 only on trusted networks)")]
+    pub host: String,
+    #[arg(long, default_value_t = 8787, help = "Port for --web (0 picks a free port)")]
+    pub port: u16,
+    #[arg(long, help = "Use a fixed web access token instead of generating one")]
+    pub token: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -425,8 +491,10 @@ pub enum Command {
     Hooks(HooksArgs),
     #[command(about = "List or revert file checkpoints")]
     Undo(UndoArgs),
-    #[command(about = "List loaded skills or show one")]
+    #[command(about = "List, show, install, remove, or update skills")]
     Skills(SkillsArgs),
+    #[command(about = "List, install, remove, enable, or disable plugins")]
+    Plugins(PluginsArgs),
     #[command(about = "List built-in and custom themes")]
     Themes(ThemesArgs),
     #[command(about = "Run git commands in the workspace")]
@@ -1359,14 +1427,14 @@ fn format_hooks_report(outcome: &tipple_loop::HookOutcome, event: &str, tool: Op
 }
 
 async fn hooks_command(args: HooksArgs) -> Output {
-    let paths = tipple_config::paths();
-    let config = match tipple_config::load_from(&paths.config_file) {
+    let config = match tipple_config::load() {
         Ok(config) => config,
         Err(err) => return Output::error(format!("tipple hooks: {err}")),
     };
+    let hooks = tipple_config::effective_hooks(&config.hooks, &tipple_config::paths().config_dir);
     match args.action.unwrap_or(HooksAction::List) {
         HooksAction::List => {
-            let engine = tipple_loop::HookEngine::from_config(&config.hooks);
+            let engine = tipple_loop::HookEngine::from_config(&hooks);
             Output::ok(format_hooks(&engine.list()))
         }
         HooksAction::Test { event, tool } => {
@@ -1378,7 +1446,7 @@ async fn hooks_command(args: HooksArgs) -> Output {
             };
             let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
             let registry = tipple_tools::ToolRegistry::from_config_in(&config, &cwd);
-            let engine = tipple_loop::HookEngine::from_config(&config.hooks);
+            let engine = tipple_loop::HookEngine::from_config(&hooks);
             let target = tool
                 .clone()
                 .unwrap_or_else(|| parsed.as_str().to_string());
@@ -1745,6 +1813,28 @@ async fn serve_command(args: ServeArgs, agent: Option<String>, demo: bool) -> Ou
         provider_factory,
         default_agent: Some(selection.name),
     };
+    if args.web {
+        let token = args
+            .token
+            .clone()
+            .unwrap_or_else(tipple_server::web::generate_token);
+        if args.host != "127.0.0.1" && args.host != "localhost" && args.host != "::1" {
+            eprintln!(
+                "tipple: warning: --host {} exposes the web UI beyond localhost; anyone who obtains the token can run tools in this workspace",
+                args.host
+            );
+        }
+        let handle = match tipple_server::web::bind_web(&args.host, args.port, token, options).await {
+            Ok(handle) => handle,
+            Err(err) => return Output::error(format!("tipple: serve --web failed: {err}")),
+        };
+        eprintln!("TippleTree Web UI: {}", handle.url());
+        return match handle.task.await {
+            Ok(Ok(())) => Output::ok(String::new()),
+            Ok(Err(err)) => Output::error(format!("tipple: serve --web failed: {err}")),
+            Err(err) => Output::error(format!("tipple: serve --web task failed: {err}")),
+        };
+    }
     match tipple_server::serve_with(tokio::io::stdin(), tokio::io::stdout(), options).await {
         Ok(()) => Output::ok(String::new()),
         Err(err) => Output::error(format!("tipple: serve failed: {err}")),
@@ -1853,6 +1943,7 @@ fn skills_command(args: SkillsArgs) -> Output {
     let report = loader.load();
     match args.action {
         None => Output::ok(format_skills(&report.skills, &loader.project_dir())),
+        Some(SkillsAction::List) => Output::ok(format_skills(&report.skills, &loader.project_dir())),
         Some(SkillsAction::Show { name }) => {
             let resolver = tipple_config::SkillResolver::from_skills(report.skills);
             match resolver.expand(&name) {
@@ -1870,6 +1961,10 @@ fn skills_command(args: SkillsArgs) -> Output {
                 }
             }
         }
+        Some(action) => match extension_commands::skills_action(action) {
+            Some(output) => output,
+            None => Output::ok(format_skills(&report.skills, &loader.project_dir())),
+        },
     }
 }
 
@@ -2199,6 +2294,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Hooks(args)) => with_runtime(hooks_command(args)),
         Some(Command::Undo(args)) => undo_command(args),
         Some(Command::Skills(args)) => skills_command(args),
+        Some(Command::Plugins(args)) => extension_commands::plugins_command(args),
         Some(Command::Themes(args)) => themes_command(args),
         Some(Command::Git(args)) => git_command(args, cli.cwd.clone()),
         Some(Command::Serve(args)) => with_runtime(serve_command(args, agent, demo)),

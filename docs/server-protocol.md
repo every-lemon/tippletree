@@ -173,6 +173,43 @@ Result:
 }
 ```
 
+### `workspace/diff`
+
+Returns the current workspace Git status and diff for the Changes panel.
+`sessionId` is optional and chooses that session's cwd.
+
+Params:
+
+```json
+{ "sessionId": "abc123" }
+```
+
+Result:
+
+```json
+{
+  "branch": "main",
+  "staged": 1,
+  "unstaged": 0,
+  "untracked": 1,
+  "files": [
+    { "path": "src/lib.rs", "status": "M ", "staged": true, "unstaged": false, "untracked": false, "diff": "@@ ..." }
+  ],
+  "patch": "@@ ..."
+}
+```
+
+### `jobs/list`
+
+Lists background work visible to the server (currently the active turn and
+live subagent activity).
+
+Result:
+
+```json
+{ "jobs": [{ "id": "turn-abc123", "sessionId": "abc123", "kind": "turn", "status": "running" }] }
+```
+
 ### `models/list`
 
 Lists curated model metadata. An optional `provider` filters the list.
@@ -222,6 +259,45 @@ All turn notifications include `sessionId`.
 - `budget/warning` / `budget/exceeded` — `{ "sessionId": "...", "scope": "session", "spentUsd": 0.8, "capUsd": 1.0 }`
 - `context/compacted` — `{ "sessionId": "...", "savedTokens": 1200 }`
 - `context/update` — `{ "sessionId": "...", "usedTokens": 12000, "windowTokens": 200000 }`
+
+The `tipple serve --web` HTTP bridge streams these messages over SSE at
+`GET /api/events` and accepts JSON-RPC at `POST /api/rpc`; see
+[web-ui.md](web-ui.md).
+
+## Review mode
+
+When `[review].enabled = true` and `auto_approve = false`, `write` and `edit`
+changes send a `review/request` before landing. The client answers with hunk
+choices (`Approve`, `Reject`, or `Edit`) and an overall `accepted` flag.
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": "review-1",
+  "method": "review/request",
+  "params": {
+    "requestId": "review-1",
+    "change": {
+      "tool": "write",
+      "path": "a.txt",
+      "full_path": "/repo/a.txt",
+      "old_content": "a\n",
+      "new_content": "b\n",
+      "hunks": [{ "old_start": 0, "new_start": 0, "old_lines": ["a"], "new_lines": ["b"] }]
+    }
+  }
+}
+```
+
+Response:
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": "review-1",
+  "result": { "accepted": true, "choices": ["Approve"] }
+}
+```
 
 ## Permission approval
 

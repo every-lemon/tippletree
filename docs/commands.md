@@ -134,9 +134,18 @@ providers, tool registry, sessions, and permission checks as `tipple run`;
 sessions, and `--demo` selects the offline demo provider. The command exits
 cleanly when stdin closes.
 
+With `--web`, the same app-server is exposed through an authenticated local
+HTTP bridge and an embedded browser client; print the tokened URL from
+stderr and open `/ui` in a browser. It binds `127.0.0.1:8787` by default,
+accepts `--host`, `--port`, and `--token`, and streams turn events over SSE.
+See [web-ui.md](web-ui.md) for the screens, HTTP routes, and exposure rules
+when binding `--host 0.0.0.0`.
+
 ```sh
 tipple serve --cwd /repo --model gpt-5 --agent general
 tipple --demo serve
+tipple serve --web --port 8790
+tipple --demo serve --web --port 0
 ```
 
 A minimal newline-delimited JSON client:
@@ -178,9 +187,11 @@ proc.wait()
 ```
 
 When a tool needs approval the server sends a `permission/request` and waits
-for `allow_once`, `always`, or `deny`; nothing is auto-allowed. See
+for `allow_once`, `always`, or `deny`; nothing is auto-allowed. Review mode
+sends `review/request` with hunk choices; `workspace/diff` and `jobs/list`
+back the web client's Changes and Jobs panels. See
 [server-protocol.md](server-protocol.md) for the full method and notification
-reference.
+reference and [web-ui.md](web-ui.md) for the browser client.
 
 ## HTML transcript export
 
@@ -326,6 +337,7 @@ Slash commands:
 | `/model <name>` | switch model (`/model` shows the current one) |
 | `/agent <name>` | switch agent (`general`, `plan`, `explore`, or custom) |
 | `/compact` | compact the conversation history |
+| `/git <action>` | interactive Git actions on the workspace (`status`, `stage`, `unstage`, `discard --yes`, `commit`, `branch`, `stash`, `fetch`, `pull`, `push`, `pr`, `log`, `blame`, `conflicts`, `resolve`) |
 | `/sessions` | list saved sessions |
 | `/resume <id>` | continue a saved session |
 | `/new` | start a new session |
@@ -385,13 +397,30 @@ Pass-through to the system `git` command in the workspace (or `--cwd`). The
 agent tools cover staging, per-hunk staging, commit/amend, branch, stash,
 reset/restore, tag, merge/rebase conflict handling, remotes, sync, worktrees,
 blame, and optional `gh` pull-request creation; the TUI Git panel shows
-branch/status, staged/unstaged/untracked entries, and staged diff previews.
+branch/status, staged/unstaged/untracked entries, branches with ahead/behind
+counts, stashes, in-progress operations/conflicts, and staged diff previews.
+The TUI and chat expose the same interactive actions through `/git`.
 
 ```sh
 tipple git status
 tipple git diff --staged
 tipple git log --oneline -5
 ```
+
+`/git` actions in TUI and `tipple chat`:
+
+| Command | Action |
+| --- | --- |
+| `/git` or `/git status` | show branch, staged/unstaged/untracked counts and entries |
+| `/git stage <path>` / `/git stage -p <path> <hunk> [line]` | stage a file, a diff hunk, or a line within a hunk |
+| `/git unstage <path>` | unstage a file |
+| `/git discard --yes <path>` | discard working-tree changes (requires `--yes`) |
+| `/git commit [--amend] [--staged-only] [message]` | commit, using a house-style generated message when omitted |
+| `/git branch [checkout <name>\|create <name>\|delete <name>]` | list, switch, create, or delete branches |
+| `/git stash [list\|push [message]\|pop\|apply <n>\|drop <n>]` | manage stashes (untracked files included) |
+| `/git fetch`, `/git pull`, `/git push`, `/git pr` | sync remotes and create a pull request with optional `gh` |
+| `/git log [n]`, `/git blame <path>` | inspect history or line authorship |
+| `/git conflicts`, `/git resolve <ours\|theirs> <path>` | inspect merge/rebase/cherry-pick conflicts and resolve a side |
 
 ## `tipple models [provider]`
 
@@ -474,16 +503,61 @@ Show spend and token totals from the usage ledger by day, model, and provider.
 
 ## `tipple skills`
 
-`tipple skills` lists loaded skills with name, description, path, and
-whether each came from the project or user directory.
+`tipple skills` or `tipple skills list` lists loaded skills with name,
+description, path, and whether each came from the project, user, or a
+plugin directory.
 
 `tipple skills show <name>` prints the resolved instructions
 (`# Skill: <name>` plus its description and body). Unknown names exit 1 and
 list what is available.
 
+`tipple skills add <git-url> [--ref <ref>] [--force]` shallow-clones the
+repository, validates every `SKILL.md` (root or `skills/<name>/SKILL.md`),
+and copies the skills into `$XDG_CONFIG_HOME/tippletree/skills/<name>/` with
+the fetched commit recorded in `installed.json`. `--ref` installs a branch,
+tag, or ref instead of the default branch; `--force` replaces a skill folder
+in that directory that was not installed by TippleTree. Invalid frontmatter
+or unsafe names abort before anything is written.
+
+`tipple skills update [name]` re-fetches each installed skill from its
+recorded source and re-pins the new commit. `tipple skills remove <name>`
+deletes the installed skill folder and its record.
+
 ```sh
 tipple skills
 tipple skills show reviewer
+tipple skills add https://github.com/acme/tipple-skills
+tipple skills add ./team-skills --ref v1.2.0
+tipple skills update deploy
+tipple skills remove deploy
+```
+
+## `tipple plugins`
+
+Plugins are git repositories with a `.tipple-plugin.toml` manifest (name,
+version, optional skills directory, optional hook entry points). Installed
+plugins live in `$XDG_CONFIG_HOME/tippletree/plugins/<name>/` and are
+recorded in `installed.json`.
+
+| Command | What it does |
+| --- | --- |
+| `tipple plugins list` | List installed plugins with state, version, source commit, skills directory, and hook count |
+| `tipple plugins add <git-url> [--ref <ref>] [--force]` | Clone and validate a plugin manifest, then install it enabled |
+| `tipple plugins enable <name>` | Enable a plugin's skills and hooks |
+| `tipple plugins disable <name>` | Keep the files but stop contributing skills and hooks |
+| `tipple plugins remove <name>` | Delete the plugin folder and its record |
+
+Enabled plugin skills load between global skills and project skills, and
+plugin hook entries run through the same hook engine as `config.toml`
+entries. See [plugins.md](plugins.md) for the manifest format and safety
+rules.
+
+```sh
+tipple plugins add https://github.com/acme/deploy-kit
+tipple plugins list
+tipple plugins disable deploy-kit
+tipple plugins enable deploy-kit
+tipple plugins remove deploy-kit
 ```
 
 ## `tipple hooks list`
@@ -588,5 +662,6 @@ tipple completions zsh > ~/.zfunc/_tipple
 ## Related docs
 
 - [Configuration reference](configuration.md)
+- [Plugins and skill installs](plugins.md)
 - [Install guide](install.md)
 - [README](../README.md)

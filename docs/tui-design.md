@@ -107,7 +107,7 @@ platform-independently.
 | Global | `<leader> z` | Toggle mouse capture (release for native terminal selection) |
 | Composer | `Enter` | Send prompt |
 | Composer | `Shift+Enter` / `Alt+Enter` | Insert newline |
-| Composer | `/` at empty line | Open slash-command palette (`/model`, `/new`, `/compact`, `/clear`, `/help`, `/diff`, `/todo`, `/theme`) |
+| Composer | `/` at empty line | Open slash-command palette (`/model`, `/new`, `/compact`, `/clear`, `/help`, `/diff`, `/git`, `/todo`, `/theme`) |
 | Composer | `@` | File mention completion rooted at cwd |
 | Composer | `Tab` / `Shift+Tab` | Complete next / previous suggestion; accept inline file path |
 | Composer | `Up` / `Down` (empty line or history mode) | Walk prompt history |
@@ -122,7 +122,7 @@ platform-independently.
 | Transcript | `Enter` on a tool card | Expand/collapse tool card |
 | Transcript | `y` | Copy selected block (OSC 52 with native fallback) |
 | Transcript | `<leader> f` | Find in transcript |
-| Side panel | `1`–`4` | Switch Files / Diff / Todo / Usage tab |
+| Side panel | `1`–`4` | Switch Files / Diff / Todo / Usage tab; `/git` opens the Git tab with an action |
 | Side panel | `j`/`k`, `Enter` | Navigate tree / open file in `$EDITOR` (read-only preview inline otherwise) |
 | Side panel | `]` / `[` | Next / previous diff hunk |
 | Side panel | `n` / `p` | Next / previous diff file |

@@ -40,6 +40,7 @@ pub enum CoreCommand {
     SetAgent(String),
     Compact,
     RefreshWorkspace,
+    GitCommand(String),
     UndoLast,
     ListCheckpoints,
     RevertToCheckpoint(u64),
@@ -1339,6 +1340,21 @@ impl Worker {
             entries,
             staged_diff: crate::workspace::scan_staged_diff(&self.cwd),
         });
+        let report = tipple_tools::git_ops::conflict_report(&self.cwd);
+        self.emit(AppEvent::GitPanel {
+            branches: tipple_tools::git_ops::branches(&self.cwd).unwrap_or_default(),
+            stashes: tipple_tools::git_ops::stash_list(&self.cwd).unwrap_or_default(),
+            conflicts: report.conflicts,
+            operation: report.operation,
+        });
+    }
+
+    fn run_git_command(&mut self, command: &str) {
+        match crate::git_panel::run_git_command(&self.cwd, command) {
+            Ok(text) => self.emit(AppEvent::Info(text.trim_end().to_string())),
+            Err(error) => self.emit(AppEvent::Info(format!("git error: {error}"))),
+        }
+        self.refresh_workspace();
     }
 
     fn switch_model(&mut self, provider: String, model: String) {
@@ -1647,7 +1663,11 @@ async fn run_worker(
         });
     }
     worker.emit(AppEvent::TemplatesLoaded(worker.template_commands()));
-    worker.emit(AppEvent::HooksLoaded(worker.config.hooks.entries.len()));
+    let plugin_hook_count =
+        tipple_config::plugin_hooks(&tipple_config::paths().config_dir).len();
+    worker.emit(AppEvent::HooksLoaded(
+        worker.config.hooks.entries.len() + plugin_hook_count,
+    ));
     for warning in std::mem::take(&mut worker.agent_warnings) {
         worker.emit(AppEvent::TurnError(format!("agent file: {warning}")));
     }
@@ -1711,6 +1731,9 @@ async fn run_worker(
                         }
                         Some(CoreCommand::Compact) => {}
                         Some(CoreCommand::RefreshWorkspace) => worker.refresh_workspace(),
+                        Some(CoreCommand::GitCommand(command)) => {
+                            worker.run_git_command(&command)
+                        }
                         Some(CoreCommand::UndoLast) => {}
                         Some(CoreCommand::ListCheckpoints) => worker.list_checkpoints(),
                         Some(CoreCommand::RevertToCheckpoint(_)) => {}
@@ -1770,6 +1793,7 @@ async fn run_worker(
                 Some(CoreCommand::SetAgent(name)) => worker.set_agent(name),
                 Some(CoreCommand::Compact) => worker.compact_history().await,
                 Some(CoreCommand::RefreshWorkspace) => worker.refresh_workspace(),
+                Some(CoreCommand::GitCommand(command)) => worker.run_git_command(&command),
                 Some(CoreCommand::UndoLast) => worker.undo_checkpoints(None),
                 Some(CoreCommand::ListCheckpoints) => worker.list_checkpoints(),
                 Some(CoreCommand::RevertToCheckpoint(id)) => worker.undo_checkpoints(Some(id)),

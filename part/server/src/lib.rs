@@ -12,11 +12,13 @@ use tipple_config::{AgentLoader, Config, Permission};
 use tipple_loop::{AgentEvent, AgentLoop, Cancellation, LoopConfig, LoopOutcome, SubagentType};
 use tipple_provider::{Message, Provider, ProviderError, ProviderRegistry};
 use tipple_session::{Session, SessionStore};
+use tipple_tools::review::{ChangeReviewer, PendingChange, ReviewResponse};
 use tipple_tools::{
     permission_for_config, Tool, ToolContext, ToolError, ToolKind, ToolOutput, ToolRegistry,
 };
 
 pub mod framing;
+pub mod web;
 
 pub type ProviderFactory =
     Arc<dyn Fn(&str, &str) -> Result<Arc<dyn Provider>, ProviderError> + Send + Sync>;
@@ -99,9 +101,11 @@ where
     });
 
     let gate = Arc::new(ApprovalGate::new(out_tx.clone()));
+    let review_gate = Arc::new(ReviewGate::new(out_tx.clone()));
     let mut server = Server {
         options,
         gate,
+        review_gate,
         out_tx,
         sessions: BTreeMap::new(),
         active: None,
@@ -315,9 +319,62 @@ struct ActiveTurn {
     handle: JoinHandle<LoopOutcome>,
 }
 
+struct ReviewGate {
+    next_id: AtomicU64,
+    out_tx: mpsc::UnboundedSender<Value>,
+    pending: Mutex<HashMap<String, oneshot::Sender<ReviewResponse>>>,
+}
+
+impl ReviewGate {
+    fn new(out_tx: mpsc::UnboundedSender<Value>) -> Self {
+        Self {
+            next_id: AtomicU64::new(1),
+            out_tx,
+            pending: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn resolve(&self, response: &Value) {
+        let Some(id) = response.get("id").and_then(Value::as_str) else {
+            return;
+        };
+        let Some(tx) = self.pending.lock().unwrap().remove(id) else {
+            return;
+        };
+        let parsed = response
+            .get("result")
+            .cloned()
+            .and_then(|value| serde_json::from_value::<ReviewResponse>(value).ok());
+        if let Some(response) = parsed {
+            let _ = tx.send(response);
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl ChangeReviewer for ReviewGate {
+    async fn review(&self, change: &PendingChange) -> ReviewResponse {
+        let request_id = format!("review-{}", self.next_id.fetch_add(1, Ordering::SeqCst));
+        let (tx, rx) = oneshot::channel();
+        self.pending.lock().unwrap().insert(request_id.clone(), tx);
+        let _ = self.out_tx.send(json!({
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "method": "review/request",
+            "params": {
+                "requestId": request_id,
+                "change": change
+            }
+        }));
+        rx.await
+            .unwrap_or_else(|_| ReviewResponse::reject_all(change.hunks.len()))
+    }
+}
+
 struct Server {
     options: ServeOptions,
     gate: Arc<ApprovalGate>,
+    review_gate: Arc<ReviewGate>,
     out_tx: mpsc::UnboundedSender<Value>,
     sessions: BTreeMap<String, ActiveSession>,
     active: Option<ActiveTurn>,
@@ -397,6 +454,7 @@ impl Server {
         }
         if message.get("result").is_some() || message.get("error").is_some() {
             self.gate.resolve(&message);
+            self.review_gate.resolve(&message);
         }
     }
 
@@ -409,6 +467,8 @@ impl Server {
             "session/list" => RequestOutcome::Immediate(self.session_list()),
             "session/resume" => RequestOutcome::Immediate(self.session_resume(params)),
             "models/list" => RequestOutcome::Immediate(self.models_list(params)),
+            "workspace/diff" => RequestOutcome::Immediate(self.workspace_diff(params)),
+            "jobs/list" => RequestOutcome::Immediate(self.jobs_list()),
             other => RequestOutcome::Immediate(Err(RpcError::new(
                 -32601,
                 format!("method not found: {other}"),
@@ -430,7 +490,10 @@ impl Server {
                 "tools": true,
                 "permissions": true,
                 "sessions": true,
-                "modelList": true
+                "modelList": true,
+                "review": true,
+                "diff": true,
+                "jobs": true
             }
         }))
     }
@@ -622,6 +685,9 @@ impl Server {
                 gate: self.gate.clone(),
             }));
         }
+        if self.options.config.review.enabled && !self.options.config.review.auto_approve {
+            registry.wrap_review_tools(self.review_gate.clone());
+        }
         let agent_name = session.agent.clone();
         let (instructions, include) = agent_instructions(&session.cwd, &agent_name);
         let tools = match include {
@@ -756,6 +822,74 @@ impl Server {
             "usage": state.usage,
             "costUsd": state.cost_usd
         }))
+    }
+
+    fn workspace_diff(&self, params: Value) -> Result<Value, RpcError> {
+        let cwd = params
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .and_then(|id| self.sessions.get(id))
+            .map(|session| session.cwd.clone())
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_else(|| PathBuf::from("."));
+        let report = tipple_tools::git_ops::status(&cwd).unwrap_or_default();
+        let mut files = Vec::new();
+        let mut patch = String::new();
+        for entry in &report.entries {
+            let staged = tipple_tools::git_ops::diff_text(&cwd, &entry.path, true)
+                .unwrap_or_default();
+            let unstaged = tipple_tools::git_ops::diff_text(&cwd, &entry.path, false)
+                .unwrap_or_default();
+            let mut content = String::new();
+            if !staged.is_empty() {
+                content.push_str(&staged);
+            }
+            if !unstaged.is_empty() {
+                content.push_str(&unstaged);
+            }
+            if entry.untracked() && content.is_empty() {
+                if let Ok(bytes) = std::fs::read(cwd.join(&entry.path)) {
+                    let text = String::from_utf8_lossy(&bytes);
+                    for line in text.lines().take(200) {
+                        content.push('+');
+                        content.push_str(line);
+                        content.push('\n');
+                    }
+                }
+            }
+            if patch.len() < 400_000 {
+                patch.push_str(&content);
+            }
+            files.push(json!({
+                "path": entry.path,
+                "status": entry.status,
+                "staged": entry.staged(),
+                "unstaged": entry.unstaged(),
+                "untracked": entry.untracked(),
+                "diff": content
+            }));
+        }
+        Ok(json!({
+            "branch": report.branch,
+            "staged": report.staged,
+            "unstaged": report.unstaged,
+            "untracked": report.untracked,
+            "files": files,
+            "patch": patch
+        }))
+    }
+
+    fn jobs_list(&self) -> Result<Value, RpcError> {
+        let mut jobs = Vec::new();
+        if let Some(turn) = self.active.as_ref() {
+            jobs.push(json!({
+                "id": format!("turn-{}", turn.session_id),
+                "sessionId": turn.session_id,
+                "kind": "turn",
+                "status": "running"
+            }));
+        }
+        Ok(json!({"jobs": jobs}))
     }
 
     fn models_list(&self, params: Value) -> Result<Value, RpcError> {

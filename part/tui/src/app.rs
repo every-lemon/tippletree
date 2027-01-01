@@ -61,6 +61,7 @@ impl Backend {
                         Effect::SetAgent(name) => CoreCommand::SetAgent(name),
                         Effect::Compact => CoreCommand::Compact,
                         Effect::RefreshWorkspace => CoreCommand::RefreshWorkspace,
+                        Effect::GitCommand(command) => CoreCommand::GitCommand(command),
                         Effect::UndoLast => CoreCommand::UndoLast,
                         Effect::ListCheckpoints => CoreCommand::ListCheckpoints,
                         Effect::RevertToCheckpoint(id) => CoreCommand::RevertToCheckpoint(id),
