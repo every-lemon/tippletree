@@ -48,6 +48,7 @@ pub fn preset_base_url(name: &str) -> Option<&'static str> {
         "together" => Some("https://api.together.xyz/v1"),
         "gemini" => Some("https://generativelanguage.googleapis.com/v1beta/openai"),
         "ollama" => Some("http://localhost:11434/v1"),
+        "llamacpp" => Some("http://localhost:8080/v1"),
         _ => None,
     }
 }

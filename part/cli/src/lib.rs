@@ -2,11 +2,14 @@ pub mod agent_commands;
 pub mod attach_commands;
 pub mod chat;
 pub mod config_commands;
+pub mod docs_commands;
 pub mod doctor;
 pub mod env_commands;
 pub mod eval_commands;
 pub mod extension_commands;
+pub mod fix_last_commands;
 pub mod init_commands;
+pub mod local_commands;
 pub mod logging;
 pub mod man;
 pub mod mcp_commands;
@@ -181,6 +184,38 @@ pub struct RunArgs {
         help = "Open a pull request for the workspace changes after a successful run"
     )]
     pub pr: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct FixLastArgs {
+    #[arg(
+        long,
+        help = "Print the recorded failure and prompt without calling a model"
+    )]
+    pub dry_run: bool,
+    #[arg(
+        long,
+        help = "Run the suggested corrected command in the recorded directory"
+    )]
+    pub run: bool,
+    #[arg(long, help = "Emit the explanation and suggestion as JSON")]
+    pub json: bool,
+    #[arg(short, long, help = "Model to use")]
+    pub model: Option<String>,
+    #[arg(long, help = "Provider to use")]
+    pub provider: Option<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct RecordLastArgs {
+    #[arg(long, help = "Exit status of the failed command")]
+    pub exit_code: i32,
+    #[arg(long, help = "Captured output of the failed command")]
+    pub output: Option<String>,
+    #[arg(long, help = "Directory the command ran in")]
+    pub cwd: Option<String>,
+    #[arg(last = true, help = "Failed command and its arguments, after --")]
+    pub command: Vec<String>,
 }
 
 #[derive(Args, Debug)]
@@ -972,6 +1007,12 @@ pub struct UpdateArgs {
         help = "Only check for a newer release"
     )]
     pub check: bool,
+    #[arg(
+        long,
+        value_name = "CHANNEL",
+        help = "Release channel: stable, beta, or nightly (overrides general.update_channel)"
+    )]
+    pub channel: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -997,6 +1038,60 @@ pub struct AuditArgs {
     pub fix: bool,
     #[arg(long, help = "Override the dependency audit command")]
     pub command: Option<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct WorklogArgs {
+    #[command(subcommand)]
+    pub action: Option<WorklogAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum WorklogAction {
+    #[command(about = "Start a timer for a task")]
+    Start {
+        #[arg(help = "Task description")]
+        task: String,
+        #[arg(long, help = "Session id to attribute time to")]
+        session: Option<String>,
+    },
+    #[command(about = "Stop the running timer and record the entry")]
+    Stop,
+    #[command(about = "Log a completed entry without a timer")]
+    Add {
+        #[arg(help = "Task description")]
+        task: String,
+        #[arg(long, help = "Duration in minutes")]
+        minutes: f64,
+        #[arg(long, help = "Session id to attribute time to")]
+        session: Option<String>,
+        #[arg(long, help = "Optional note")]
+        note: Option<String>,
+    },
+    #[command(about = "List worklog entries")]
+    List {
+        #[arg(long, help = "Only entries for this session")]
+        session: Option<String>,
+        #[arg(long, help = "Only entries whose task contains this text")]
+        task: Option<String>,
+        #[arg(long, help = "Only entries ended within the last N days")]
+        since: Option<u64>,
+        #[arg(long, help = "Emit entries as JSON")]
+        json: bool,
+    },
+    #[command(about = "Show totals by task and session")]
+    Summary {
+        #[arg(long, help = "Only entries for this session")]
+        session: Option<String>,
+        #[arg(long, help = "Only entries whose task contains this text")]
+        task: Option<String>,
+        #[arg(long, help = "Only entries ended within the last N days")]
+        since: Option<u64>,
+        #[arg(long, help = "Emit the summary as JSON")]
+        json: bool,
+    },
+    #[command(about = "Show the running timer")]
+    Status,
 }
 
 #[derive(Subcommand, Debug)]
@@ -1031,6 +1126,28 @@ pub struct InitArgs {
     pub force: bool,
 }
 
+#[derive(Args, Debug)]
+pub struct LocalArgs {
+    #[command(subcommand)]
+    pub action: Option<LocalAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum LocalAction {
+    #[command(about = "Probe the local model server and show GPU offload settings")]
+    Status {
+        #[arg(long, help = "Print the status as JSON")]
+        json: bool,
+    },
+    #[command(about = "Start the local server with the configured GPU offload flags")]
+    Launch {
+        #[arg(long, help = "Print the server command without starting it")]
+        dry_run: bool,
+    },
+    #[command(about = "Point the default provider and model at the local server")]
+    Use,
+}
+
 #[derive(Subcommand, Debug)]
 pub enum Command {
     #[command(about = "Initialize project or global TippleTree files")]
@@ -1063,6 +1180,8 @@ pub enum Command {
         about = "Audit dependencies for known vulnerabilities (cargo audit, npm audit, pip-audit)"
     )]
     Audit(AuditArgs),
+    #[command(about = "Track time per session and task")]
+    Worklog(WorklogArgs),
     #[command(about = "List, add, or remove persistent memory entries")]
     Memory(MemoryArgs),
     #[command(about = "Check for and apply updates")]
@@ -1071,6 +1190,8 @@ pub enum Command {
     Config(ConfigArgs),
     #[command(about = "List, add, remove, or test MCP servers")]
     Mcp(McpArgs),
+    #[command(about = "Inspect or launch a local Ollama or llama.cpp model server")]
+    Local(LocalArgs),
     #[command(about = "List or show built-in and user-defined agents")]
     Agent(AgentArgs),
     #[command(about = "Diagnose the installation and environment")]
@@ -1109,10 +1230,21 @@ pub enum Command {
     Attach(AttachArgs),
     #[command(about = "Run the second-opinion review gate on the working-tree diff")]
     Review(ReviewArgs),
+    #[command(about = "Explain the last failed shell command and propose a corrected command")]
+    FixLast(FixLastArgs),
+    #[command(about = "Record a failed shell command for `tipple fix-last`")]
+    RecordLast(RecordLastArgs),
+    #[command(about = "Print the shell hook that records failed commands for `tipple fix-last`")]
+    ShellHook {
+        #[arg(help = "Shell to print the hook for: bash, zsh, or fish")]
+        shell: String,
+    },
     #[command(about = "Start the JSON-RPC app-server on stdin/stdout")]
     Serve(ServeArgs),
     #[command(about = "List or set TUI keybindings")]
     Keys(KeysArgs),
+    #[command(about = "Generate the reference docs and check them for drift")]
+    Docs(DocsArgs),
     #[command(about = "Send a desktop terminal notification with an optional bell")]
     Notify(NotifyArgs),
     #[command(about = "Generate shell completions")]
@@ -1136,6 +1268,40 @@ pub struct NotifyArgs {
     pub message: Vec<String>,
     #[arg(long, help = "Skip the terminal bell")]
     pub no_bell: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct DocsArgs {
+    #[command(subcommand)]
+    pub action: Option<DocsAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum DocsAction {
+    #[command(about = "Write the generated reference docs into the docs directory")]
+    Generate {
+        #[arg(
+            long,
+            default_value = "docs",
+            help = "Documentation directory to write into"
+        )]
+        dir: PathBuf,
+    },
+    #[command(
+        about = "Report stale reference docs, broken links, and undocumented or unknown commands"
+    )]
+    Check {
+        #[arg(
+            long,
+            default_value = "docs",
+            help = "Documentation directory to check"
+        )]
+        dir: PathBuf,
+        #[arg(long, help = "Emit the report as JSON")]
+        json: bool,
+    },
+    #[command(about = "List the generated reference documents")]
+    List,
 }
 
 #[derive(Args, Debug)]
@@ -3098,11 +3264,21 @@ fn update_error_notice(err: &tipple_updater::UpdateError) -> Option<String> {
 }
 
 async fn update_command(args: UpdateArgs) -> Output {
-    if tipple_config::offline_mode(&tipple_config::load().unwrap_or_default()) {
+    let config = tipple_config::load().unwrap_or_default();
+    if tipple_config::offline_mode(&config) {
         return Output::error(
             "tipple update: offline mode is enabled; network access is disabled".to_string(),
         );
     }
+    let channel_name = args
+        .channel
+        .clone()
+        .unwrap_or_else(|| config.general.update_channel.clone());
+    let Some(channel) = tipple_updater::UpdateChannel::parse(&channel_name) else {
+        return Output::error(format!(
+            "tipple update: unknown channel `{channel_name}` (use stable, beta, or nightly)"
+        ));
+    };
     let client = tipple_updater::GitHubClient::new();
     let installed = match std::env::current_exe() {
         Ok(path) => path,
@@ -3110,9 +3286,10 @@ async fn update_command(args: UpdateArgs) -> Output {
     };
     let staging_dir = tipple_config::paths().update_staging_dir;
     let mut stdout = io::stdout().lock();
-    let outcome = match tipple_updater::prepare_update(
+    let outcome = match tipple_updater::prepare_update_for_channel(
         &client,
         tipple_core::VERSION,
+        channel,
         args.check,
         &installed,
         &staging_dir,
@@ -4425,6 +4602,108 @@ pub fn format_usage_json(view: &tipple_tui::usage::UsageView, days: u64) -> Stri
     serde_json::to_string_pretty(&usage_json_value(view, days)).unwrap_or_default()
 }
 
+fn worklog_filter(
+    session: Option<String>,
+    task: Option<String>,
+    since: Option<u64>,
+) -> tipple_session::WorklogFilter {
+    let since_ms = since.map(|days| {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_millis() as u64)
+            .unwrap_or(0);
+        now.saturating_sub(days.saturating_mul(86_400_000))
+    });
+    tipple_session::WorklogFilter {
+        session_id: session,
+        task,
+        since: since_ms,
+    }
+}
+
+fn worklog_command(args: WorklogArgs) -> Output {
+    let store = tipple_session::WorklogStore::default_store();
+    match args.action {
+        None | Some(WorklogAction::Status) => match store.active() {
+            Ok(Some(timer)) => Output::ok(format!(
+                "running: {} (since {}, session={})\n",
+                timer.task,
+                tipple_session::format_timestamp(timer.started_at),
+                timer.session_id.as_deref().unwrap_or("unassigned")
+            )),
+            Ok(None) => Output::ok("no timer running\n".to_string()),
+            Err(err) => Output::error(format!("tipple worklog: {err}")),
+        },
+        Some(WorklogAction::Start { task, session }) => {
+            match store.start(&task, session.as_deref()) {
+                Ok(timer) => Output::ok(format!(
+                    "started timer for {} at {}\n",
+                    timer.task,
+                    tipple_session::format_timestamp(timer.started_at)
+                )),
+                Err(err) => Output::error(format!("tipple worklog: {err}")),
+            }
+        }
+        Some(WorklogAction::Stop) => match store.stop() {
+            Ok(entry) => Output::ok(format!("{}\n", tipple_session::format_entry_line(&entry))),
+            Err(err) => Output::error(format!("tipple worklog: {err}")),
+        },
+        Some(WorklogAction::Add {
+            task,
+            minutes,
+            session,
+            note,
+        }) => {
+            if !minutes.is_finite() || minutes <= 0.0 {
+                return Output::error("tipple worklog: minutes must be positive".to_string());
+            }
+            let duration_ms = (minutes * 60_000.0).round() as u64;
+            match store.add(&task, session.as_deref(), duration_ms, note.as_deref()) {
+                Ok(entry) => Output::ok(format!("{}\n", tipple_session::format_entry_line(&entry))),
+                Err(err) => Output::error(format!("tipple worklog: {err}")),
+            }
+        }
+        Some(WorklogAction::List {
+            session,
+            task,
+            since,
+            json,
+        }) => {
+            let filter = worklog_filter(session, task, since);
+            match store.filter(&filter) {
+                Ok(entries) if json => match serde_json::to_string_pretty(&entries) {
+                    Ok(json) => Output::ok(format!("{json}\n")),
+                    Err(err) => Output::error(format!("tipple worklog: {err}")),
+                },
+                Ok(entries) => Output::ok(tipple_session::format_entries(&entries)),
+                Err(err) => Output::error(format!("tipple worklog: {err}")),
+            }
+        }
+        Some(WorklogAction::Summary {
+            session,
+            task,
+            since,
+            json,
+        }) => {
+            let filter = worklog_filter(session, task, since);
+            match store.filter(&filter) {
+                Ok(entries) => {
+                    let summary = store.summary(&entries);
+                    if json {
+                        match serde_json::to_string_pretty(&summary) {
+                            Ok(json) => Output::ok(format!("{json}\n")),
+                            Err(err) => Output::error(format!("tipple worklog: {err}")),
+                        }
+                    } else {
+                        Output::ok(tipple_session::format_summary(&summary))
+                    }
+                }
+                Err(err) => Output::error(format!("tipple worklog: {err}")),
+            }
+        }
+    }
+}
+
 fn usage_command(args: UsageArgs) -> Output {
     let days = args.days.max(1) as usize;
     let view = match tipple_tui::usage::load_default(days) {
@@ -4793,6 +5072,7 @@ pub fn execute(cli: Cli) -> Output {
 
         Some(Command::Usage(args)) => usage_command(args),
         Some(Command::Audit(args)) => with_runtime(audit_command(args, cli.cwd.clone())),
+        Some(Command::Worklog(args)) => worklog_command(args),
         Some(Command::Memory(args)) => memory_command(args),
         Some(Command::Hooks(args)) => with_runtime(hooks_command(args)),
         Some(Command::Undo(args)) => undo_command(args),
@@ -4811,6 +5091,11 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Env(args)) => env_commands::env_command(args),
         Some(Command::Attach(args)) => attach_commands::attach_command(args),
         Some(Command::Review(args)) => with_runtime(review_command(args)),
+        Some(Command::FixLast(args)) => {
+            with_runtime(fix_last_commands::fix_last_command(args, demo))
+        }
+        Some(Command::RecordLast(args)) => fix_last_commands::record_last_command(args),
+        Some(Command::ShellHook { shell }) => fix_last_commands::shell_hook_command(&shell),
         Some(Command::Pr(args)) => pr_command(args, cli.cwd.clone()),
         Some(Command::Ci(args)) => ci_command(args, cli.cwd.clone()),
         Some(Command::Issue(args)) => with_runtime(issue_command(args, cli.cwd.clone())),
@@ -4819,9 +5104,11 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Protect(args)) => protect_command(args, cli.cwd.clone()),
         Some(Command::Serve(args)) => with_runtime(serve_command(args, agent, demo)),
         Some(Command::Keys(args)) => keys_command(args),
+        Some(Command::Docs(args)) => docs_commands::docs_command(args),
         Some(Command::Update(args)) => with_runtime(update_command(args)),
         Some(Command::Config(args)) => config_command(args),
         Some(Command::Mcp(args)) => with_runtime(mcp_commands::mcp_command(args)),
+        Some(Command::Local(args)) => with_runtime(local_commands::local_command(args)),
         Some(Command::Agent(args)) => agent_commands::agent_command(args),
         Some(Command::Notify(args)) => notify::notify_command(args),
         Some(Command::Doctor) => {

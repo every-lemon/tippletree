@@ -6,10 +6,12 @@ pub mod builtins;
 pub mod checkpoint;
 pub mod ci_watch;
 pub mod commit;
+pub mod commit_style;
 pub mod custom;
 pub mod dap;
 pub mod git_ops;
 pub mod issues;
+pub mod last_error;
 pub mod lsp_support;
 pub mod mcp;
 pub mod output;
@@ -24,6 +26,7 @@ pub mod semantic;
 pub mod shell_session;
 pub mod signing;
 pub mod snapshot;
+pub mod test_runner;
 pub mod triage;
 pub mod types;
 pub mod util;
@@ -44,6 +47,9 @@ pub use commit::{
     commit_changes, format_commit_outcome, format_secret_scan, mask_value, scan_diff, scan_paths,
     scan_staged, scan_staged_or_all, scan_text, CommitOptions, CommitOutcome, SecretFinding,
     SecretScanReport,
+};
+pub use commit_style::{
+    analyze_subjects, format_style, learn_from_repo, suggest_subject, write_convention, CommitStyle,
 };
 pub use git_ops::{
     blame, branches, conflict_report, current_branch, discover_repo, parse_porcelain, remotes,
