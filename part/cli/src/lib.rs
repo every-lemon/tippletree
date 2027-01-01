@@ -28,6 +28,7 @@ pub mod team_commands;
 pub mod telemetry_commands;
 pub mod testgen_commands;
 pub mod watch_commands;
+pub mod workspace_commands;
 
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -1845,6 +1846,10 @@ pub enum Command {
     Notify(NotifyArgs),
     #[command(about = "Sync settings and sessions across machines through a git remote")]
     Sync(SyncArgs),
+    #[command(
+        about = "Create and use a shared team workspace for sessions, memory, and permissions"
+    )]
+    Workspace(WorkspaceArgs),
     #[command(about = "Generate shell completions")]
     Completions {
         #[arg(help = "Target shell")]
@@ -1930,6 +1935,49 @@ pub struct SearchArgs {
     pub limit: Option<usize>,
     #[arg(long, help = "Emit results as JSON")]
     pub json: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct WorkspaceArgs {
+    #[command(subcommand)]
+    pub action: Option<WorkspaceAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum WorkspaceAction {
+    #[command(about = "Create a team workspace and point the config at it")]
+    Init {
+        #[arg(help = "Workspace name")]
+        name: String,
+        #[arg(long, help = "Directory to use instead of the default state folder")]
+        dir: Option<PathBuf>,
+    },
+    #[command(about = "Show the team workspace and what it shares")]
+    Status,
+    #[command(about = "Copy a local session into the team workspace")]
+    Share {
+        #[arg(help = "Session id")]
+        session: String,
+    },
+    #[command(about = "List sessions shared in the team workspace")]
+    Sessions {
+        #[arg(long, help = "Import the shared sessions into the local session store")]
+        import: bool,
+    },
+    #[command(about = "List or add shared memory entries")]
+    Memory {
+        #[arg(long, help = "Add a shared memory entry")]
+        add: Option<String>,
+    },
+    #[command(about = "Show or set the shared tool permissions")]
+    Permissions {
+        #[arg(help = "Tool name, or `default` for the fallback permission")]
+        tool: Option<String>,
+        #[arg(help = "Permission level: allow, ask, or deny")]
+        level: Option<String>,
+    },
+    #[command(about = "Import shared sessions, memory, and permissions into this machine")]
+    Apply,
 }
 
 #[derive(Args, Debug)]
@@ -7516,6 +7564,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Keys(args)) => keys_command(args),
         Some(Command::Docs(args)) => docs_commands::docs_command(args),
         Some(Command::Sync(args)) => sync_commands::sync_command(args),
+        Some(Command::Workspace(args)) => workspace_commands::workspace_command(args),
         Some(Command::Update(args)) => with_runtime(update_command(args)),
         Some(Command::Config(args)) => config_command(args),
         Some(Command::Mcp(args)) => with_runtime(mcp_commands::mcp_command(args)),

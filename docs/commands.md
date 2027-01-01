@@ -1392,6 +1392,40 @@ chunked by Markdown headings and tagged `doc`. Project knowledge lives in
 
 All subcommands accept `--json`. The agent also has a `knowledge` tool with
 `add`, `search`, `list`, `remove`, and `ingest` actions.
+## `tipple workspace`
+
+A team workspace is a shared folder that a team keeps sessions, memory, and
+tool permissions in. Each member points TippleTree at the same folder (a
+shared drive, a synced directory, or a checkout of a git repository) and can
+share work into it or apply what others shared.
+
+| Command | Meaning |
+| --- | --- |
+| `tipple workspace init <name> [--dir <path>]` | create the workspace layout and store `[workspace] path` in `config.toml` |
+| `tipple workspace status` | show the workspace, its shared sessions, memory entries, and permissions |
+| `tipple workspace share <session-id>` | copy a local session transcript into the workspace |
+| `tipple workspace sessions [--import]` | list shared sessions, or import them into the local session store |
+| `tipple workspace memory [--add "<text>"]` | list shared memory entries, or add one |
+| `tipple workspace permissions [<tool> <allow\|ask\|deny>]` | show the shared tool permissions, or set one |
+| `tipple workspace apply` | import new shared sessions, merge shared memory into global memory, and apply shared permissions |
+
+The folder holds `workspace.toml` (name and description), `memory.md` (one
+`- entry` per line), `permissions.toml` (`default` and a `[permissions]` table
+of tool to `allow`, `ask`, or `deny`), and `sessions/` with JSONL transcripts.
+
+```sh
+tipple workspace init acme
+tipple workspace share 1a2cd91e9c3f34405
+tipple workspace memory --add "run cargo fmt before pushing"
+tipple workspace permissions write allow
+tipple workspace apply
+```
+
+`apply` copies shared sessions that are not present locally and rebuilds the
+session search index, adds shared memory entries to
+`$XDG_CONFIG_HOME/tippletree/memory.md` without duplicating existing ones, and
+merges the shared permission table into `[tools]` in `config.toml`.
+
 ## `tipple sync`
 
 Keep settings and session history in step across machines through a git
