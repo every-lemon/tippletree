@@ -12,6 +12,7 @@ pub mod ci_watch;
 pub mod code_index;
 pub mod commit;
 pub mod commit_style;
+pub mod conflicts;
 pub mod conventions;
 pub mod custom;
 pub mod dap;
