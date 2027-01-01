@@ -1852,6 +1852,9 @@ recorded in `installed.json`.
 | `tipple plugins enable <name>` | Enable a plugin's skills, hooks, and WASM tools |
 | `tipple plugins disable <name>` | Keep the files but stop contributing skills, hooks, and WASM tools |
 | `tipple plugins remove <name>` | Delete the plugin folder and its record |
+| `tipple plugins search [query] [--index <src>] [--json]` | Search a marketplace index (local path, `file://`, or `https://`) from `[marketplace] index` |
+| `tipple plugins install <name> [--index <src>] [--force] [--json]` | Install a marketplace entry after verifying its sha256, archive paths, and manifest |
+| `tipple plugins update [name] [--index <src>] [--json]` | Compare installed plugins with the index and reinstall the ones with a newer version |
 
 Enabled plugin skills load between global skills and project skills, and
 plugin hook entries run through the same hook engine as `config.toml`
@@ -1864,6 +1867,7 @@ tipple plugins list
 tipple plugins disable deploy-kit
 tipple plugins enable deploy-kit
 tipple plugins remove deploy-kit
+tipple plugins update
 ```
 
 ## `tipple eval`

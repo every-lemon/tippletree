@@ -223,6 +223,33 @@ A local directory source is accepted for development and is recorded as
 directory. Plugins are installed enabled; use `tipple plugins disable <name>`
 to turn one off.
 
+### Updating installed plugins
+
+`tipple plugins update [name]` compares every installed plugin (or one named
+plugin) against the marketplace index and reinstalls any whose index version is
+newer than the installed one.
+
+```sh
+tipple plugins update
+tipple plugins update rust-review
+tipple plugins update --index ./index.json --json
+```
+
+Each plugin reports one of four outcomes:
+
+| Status | Meaning |
+| --- | --- |
+| `updated` | the index lists a newer version; the plugin was reinstalled and `installed.json` now holds the new version and sha256 |
+| `up to date` | the installed version is already the newest the index lists |
+| `skipped` | the plugin is not listed in the index, so nothing was changed |
+| `failed` | the reinstall failed (hash mismatch, missing manifest, bad archive); the error is printed and the command exits non-zero |
+
+Versions are compared numerically (`1.10.0` is newer than `1.9.0`); versions
+that are not semver-shaped are compared as text, so any edit in the index bumps
+the plugin. `--json` prints an array of objects with `name`, `from`, `to`,
+`status`, and an optional `detail`. A missing or unreachable index fails before
+anything is installed.
+
 ## Layout
 
 | Path | What it holds |
