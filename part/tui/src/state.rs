@@ -8040,10 +8040,10 @@ mod tests {
         assert_eq!(
             effects,
             vec![Effect::SaveTheme {
-                theme: "sunset".to_string()
+                theme: "dark".to_string()
             }]
         );
-        assert_eq!(state.theme.name, "sunset");
+        assert_eq!(state.theme.name, "dark");
         state.apply(key(KeyCode::Down));
         state.apply(key(KeyCode::Enter));
         assert!(!state.mouse_enabled);

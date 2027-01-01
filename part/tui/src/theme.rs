@@ -711,9 +711,9 @@ mod tests {
         let (user, project) = temp_dirs();
         write_theme(&user, "aurora", "#112233");
         let catalog = ThemeCatalog::load_with_dirs(&user, &project);
-        assert_eq!(catalog.len(), 7);
+        assert_eq!(catalog.len(), 8);
         assert_eq!(catalog.names()[0], "dark");
-        assert_eq!(catalog.names()[6], "aurora");
+        assert_eq!(catalog.names()[7], "aurora");
         let aurora = catalog.by_name("aurora");
         assert_eq!(aurora.accent, Color::Rgb(0x11, 0x22, 0x33));
         assert_eq!(aurora.background, Color::Rgb(0x01, 0x02, 0x03));
@@ -736,7 +736,7 @@ mod tests {
         fs::write(user.join("not-string.toml"), "accent = 42\n").unwrap();
         write_theme(&user, "good", "#aabbcc");
         let catalog = ThemeCatalog::load_with_dirs(&user, &project);
-        assert_eq!(catalog.len(), 7);
+        assert_eq!(catalog.len(), 8);
         assert!(catalog.names().contains(&"good"));
         assert!(!catalog.names().contains(&"broken"));
         assert_eq!(catalog.warnings().len(), 4);
@@ -770,7 +770,7 @@ mod tests {
                 .count(),
             1
         );
-        assert_eq!(catalog.len(), 7);
+        assert_eq!(catalog.len(), 8);
     }
 
     #[test]
@@ -789,7 +789,7 @@ mod tests {
         let parsed = parse_theme("template", STARTER_TEMPLATE).unwrap();
         assert_eq!(parsed.background, THEMES[0].background);
         let catalog = ThemeCatalog::load_with_dirs(&user, &project);
-        assert_eq!(catalog.len(), 6);
+        assert_eq!(catalog.len(), 7);
         assert!(catalog.warnings().is_empty());
     }
 
@@ -846,7 +846,7 @@ mod tests {
         let path = save_theme_file(&user, "Aurora", &theme).unwrap();
         assert_eq!(path.file_name().unwrap(), "aurora.toml");
         let catalog = ThemeCatalog::load_with_dirs(&user, &project);
-        assert_eq!(catalog.len(), 7);
+        assert_eq!(catalog.len(), 8);
         let saved = catalog.by_name("aurora");
         assert_eq!(saved.accent, Color::Rgb(0x7f, 0xd1, 0xff));
         assert_eq!(saved.background, theme.background);

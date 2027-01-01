@@ -398,7 +398,7 @@ writes `config.toml` for you.
   (`/screen-reader`, `TIPPLE_TREE_SCREEN_READER=1`) with high contrast,
   reduced motion, state-carrying terminal titles and reply announcements,
   plus `NO_COLOR` monochrome rendering.
-- Five built-in themes plus custom TOML themes loaded from
+- Seven built-in themes (`mono` default) plus custom TOML themes loaded from
   `~/.config/tippletree/themes/` and `.tippletree/themes/` (project overrides
   user; a starter template is written on first use; `tipple themes list` shows
   what is available), a `/theme editor` overlay that tunes the 16 colour

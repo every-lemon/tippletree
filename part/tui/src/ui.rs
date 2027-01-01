@@ -123,7 +123,7 @@ pub fn draw(frame: &mut Frame, state: &mut TuiState) {
         draw_sidebar(frame, state, sidebar);
     }
     draw_overlays(frame, state, area, rects);
-    draw_toast(frame, state, area);
+    draw_toast(frame, state, rects.transcript);
     let placement = image_overlay_rects(state, area).and_then(|(_, rect)| {
         state
             .image_overlay
@@ -161,26 +161,24 @@ fn image_overlay_rects(state: &TuiState, area: Rect) -> Option<(Rect, Rect)> {
     Some((box_rect, image_rect))
 }
 
-fn draw_toast(frame: &mut Frame, state: &TuiState, area: Rect) {
+fn draw_toast(frame: &mut Frame, state: &TuiState, transcript: Rect) {
     let Some(info) = &state.info else {
         return;
     };
     let theme = state.theme;
-    let max_width = area.width.saturating_sub(4).min(64).max(8) as usize;
-    let text = format!(" {} ", truncate_display(info, max_width.saturating_sub(2)));
-    let width = (text.chars().count() as u16).min(area.width.max(1));
-    let x = area.x + area.width.saturating_sub(width + 2);
-    let y = area.y + 1;
-    let toast = Rect::new(x, y, width, 1);
+    if transcript.height == 0 || transcript.width < 8 {
+        return;
+    }
+    let budget = (transcript.width.saturating_sub(2) as usize).max(8);
+    let text = truncate_display(info, budget.saturating_sub(2));
+    let width = (text.chars().count() as u16 + 2).min(transcript.width);
+    let toast = Rect::new(transcript.x, transcript.y + transcript.height - 1, width, 1);
     frame.render_widget(Clear, toast);
     frame.render_widget(
-        Paragraph::new(Span::styled(
-            text,
-            Style::default()
-                .fg(theme.selected_fg)
-                .bg(theme.accent)
-                .add_modifier(Modifier::BOLD),
-        )),
+        Paragraph::new(Line::from(vec![
+            Span::styled("■ ", Style::default().fg(theme.muted)),
+            Span::styled(text, Style::default().fg(theme.foreground)),
+        ])),
         toast,
     );
 }
@@ -522,7 +520,12 @@ fn message_lines(
     for (part_index, part) in message.parts.iter().enumerate() {
         match part {
             Part::Text(text) => {
-                let render_width = width.saturating_sub(prefix_width);
+                let cursor_reserve = if streaming_prefix && state.cursor_visible() {
+                    1
+                } else {
+                    0
+                };
+                let render_width = width.saturating_sub(prefix_width + cursor_reserve);
                 let rendered = markdown_lines_opt(text, render_width.max(8), &theme, state.wrap);
                 for rendered_line in rendered {
                     if !used_prefix && streaming_prefix {
@@ -1553,7 +1556,7 @@ fn fit_status_segments(segments: Vec<(u8, Span)>, budget: u16) -> Vec<Span> {
 fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
     let theme = state.theme;
     let compact = area.width < 110;
-    let sep = if compact { " " } else { "  " };
+    let sep = if compact { " " } else { " · " };
     let running_jobs = state.jobs.iter().filter(|job| job.running).count();
     let bg = Style::default().bg(theme.background).fg(theme.foreground);
     frame.render_widget(Block::default().style(bg), area);
@@ -1568,7 +1571,7 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
         let progress = state.completion_progress();
         (
             format!(
-                " ✓ {} {}  ",
+                " ✓ {} {}{sep}",
                 state.language.t("status.done"),
                 ["·", "✢", "✦", "✧"][(progress * 3.0) as usize % 4]
             ),
@@ -1585,7 +1588,7 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
         (
             40u8,
             Span::styled(
-                format!(" {} tok  ", state.tokens()),
+                format!("{} tok{sep}", state.tokens()),
                 Style::default().fg(theme.muted),
             ),
         ),
@@ -1594,7 +1597,7 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
             if state.context_window > 0 {
                 Span::styled(
                     format!(
-                        "{}/{} ctx  ",
+                        "{}/{} ctx{sep}",
                         compact_token_count(state.context_tokens),
                         compact_token_count(state.context_window)
                     ),
@@ -1606,18 +1609,7 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
         ),
         (
             90u8,
-            Span::styled(format!("${cost:.4}"), status_cost_style(state)),
-        ),
-        (
-            45u8,
-            Span::styled(
-                if compact {
-                    " Tab ^C "
-                } else {
-                    "  [Tab] focus  [Ctrl+C] quit "
-                },
-                Style::default().fg(theme.muted),
-            ),
+            Span::styled(format!("${cost:.4} "), status_cost_style(state)),
         ),
     ];
     let right_budget = if compact {
@@ -1640,7 +1632,7 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
         (
             95,
             Span::styled(
-                format!(" {}/{}{sep}", state.provider, state.model),
+                format!("{}/{}{sep}", state.provider, state.model),
                 Style::default().fg(theme.foreground),
             ),
         ),
@@ -1649,8 +1641,7 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
             Span::styled(
                 format!("{}{sep}", state.agent),
                 Style::default()
-                    .fg(theme.background)
-                    .bg(theme.accent)
+                    .fg(theme.foreground)
                     .add_modifier(Modifier::BOLD),
             ),
         ),
@@ -1658,13 +1649,7 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
             85,
             Span::styled(
                 format!("{}{sep}", state.permission_mode),
-                Style::default()
-                    .fg(theme.background)
-                    .bg(match state.permission_mode.as_str() {
-                        "auto" => theme.success,
-                        _ => theme.warning,
-                    })
-                    .add_modifier(Modifier::BOLD),
+                Style::default().fg(theme.muted),
             ),
         ),
     ];
@@ -1675,10 +1660,12 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
             left_segments.push((
                 92,
                 Span::styled(
-                    format!("long {} {} left (min {})  ", long.tick, remaining, min_left),
+                    format!(
+                        "long {} {} left (min {}){sep}",
+                        long.tick, remaining, min_left
+                    ),
                     Style::default()
-                        .fg(theme.background)
-                        .bg(theme.accent)
+                        .fg(theme.accent)
                         .add_modifier(Modifier::BOLD),
                 ),
             ));
@@ -1688,10 +1675,9 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
         left_segments.push((
             91,
             Span::styled(
-                format!("ci {status}  "),
+                format!("ci {status}{sep}"),
                 Style::default()
-                    .fg(theme.background)
-                    .bg(theme.accent)
+                    .fg(theme.accent)
                     .add_modifier(Modifier::BOLD),
             ),
         ));
@@ -1706,7 +1692,7 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
     let session_text = if compact {
         format!("s:{}{sep}", truncate_display(&session_title, 8))
     } else {
-        format!("  session {session_title}{sep}")
+        format!("session {session_title}{sep}")
     };
     left_segments.push((
         88,
@@ -1741,7 +1727,7 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
                 } else {
                     format!("{branch}{sep}")
                 },
-                Style::default().fg(theme.tool),
+                Style::default().fg(theme.foreground),
             ),
         ));
     }
@@ -1749,7 +1735,7 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
         left_segments.push((
             45,
             Span::styled(
-                format!("↩ {} undo  ", state.checkpoints),
+                format!("↩ {} undo{sep}", state.checkpoints),
                 Style::default().fg(theme.warning),
             ),
         ));
@@ -1759,7 +1745,7 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
             75,
             Span::styled(
                 format!(
-                    "● {} job{}  ",
+                    "● {} job{}{sep}",
                     running_jobs,
                     if running_jobs == 1 { "" } else { "s" }
                 ),
@@ -1780,7 +1766,7 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
         left_segments.push((
             70,
             Span::styled(
-                format!("{}  ", crate::diagnostics::status_marker(summary)),
+                format!("{}{sep}", crate::diagnostics::status_marker(summary)),
                 Style::default().fg(color),
             ),
         ));
@@ -1788,7 +1774,7 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
     if let Some(notice) = &state.update_notice {
         left_segments.push((
             80,
-            Span::styled(format!("{notice}  "), Style::default().fg(theme.warning)),
+            Span::styled(format!("{notice}{sep}"), Style::default().fg(theme.warning)),
         ));
     }
     let left_budget = area.width.saturating_sub(right_width);
@@ -1901,7 +1887,7 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line> {
         SideTab::Diff => {
             if state.diff.is_empty() {
                 lines.push(Line::from(Span::styled(
-                    "  working tree clean",
+                    " No changes detected.",
                     Style::default().fg(theme.muted),
                 )));
             }
@@ -1909,18 +1895,17 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line> {
                 let style = match line.kind {
                     '+' => Style::default().fg(theme.success),
                     '-' => Style::default().fg(theme.error),
-                    '@' => Style::default().fg(theme.accent),
+                    '@' => Style::default().fg(theme.muted),
                     _ => Style::default().fg(theme.foreground),
                 };
-                for (index, chunk) in wrap_text(&line.text, width.max(4)).into_iter().enumerate() {
-                    if index == 0 {
-                        lines.push(Line::from(Span::styled(
-                            format!(" {}{chunk}", line.kind),
-                            style,
-                        )));
-                    } else {
-                        lines.push(Line::from(Span::styled(format!("  {chunk}"), style)));
-                    }
+                let prefix = match line.kind {
+                    '+' => "+",
+                    '-' => "-",
+                    '@' => "@",
+                    _ => " ",
+                };
+                for chunk in wrap_text(&format!(" {prefix}{}", line.text), width.max(4)) {
+                    lines.push(Line::from(Span::styled(chunk, style)));
                 }
             }
         }
@@ -2420,33 +2405,40 @@ fn tabs_row_width(labels: &[&str]) -> usize {
 fn draw_sidebar(frame: &mut Frame, state: &TuiState, area: Rect) {
     let theme = state.theme;
     frame.render_widget(Clear, area);
-    let block = Block::bordered()
-        .border_style(Style::default().fg(theme.muted))
-        .title(Span::styled(
-            " Side panel ",
-            Style::default().fg(theme.foreground),
-        ));
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
+    let inner = area;
     if inner.height == 0 || inner.width == 0 {
         return;
     }
     let active = state.tab;
-    let header_text = format!(
-        " {} · {}/{} · MCP {} ",
-        state.agent, state.provider, state.model, state.mcp_configured
-    );
     let header_area = Rect::new(inner.x, inner.y, inner.width, 1);
     frame.render_widget(
-        Paragraph::new(Span::styled(
-            truncate_display(&header_text, inner.width as usize),
-            Style::default()
-                .fg(theme.accent)
-                .add_modifier(Modifier::BOLD),
-        )),
+        Paragraph::new(Line::from(vec![
+            Span::styled(
+                format!(" {}", active.label()),
+                Style::default()
+                    .fg(theme.foreground)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled("  ×", Style::default().fg(theme.muted)),
+        ])),
         header_area,
     );
     if inner.height <= 1 {
+        return;
+    }
+    let context = format!(
+        " {} · {}/{} · MCP {}",
+        state.agent, state.provider, state.model, state.mcp_configured
+    );
+    let context_area = Rect::new(inner.x, inner.y + 1, inner.width, 1);
+    frame.render_widget(
+        Paragraph::new(Span::styled(
+            truncate_display(&context, inner.width as usize),
+            Style::default().fg(theme.muted),
+        )),
+        context_area,
+    );
+    if inner.height <= 2 {
         return;
     }
     let tabs = [
@@ -2490,19 +2482,17 @@ fn draw_sidebar(frame: &mut Frame, state: &TuiState, area: Rect) {
     let clipped_right = matches!(window, Some((_, end)) if end < tabs.len());
     let mut tab_spans: Vec<Span> = Vec::new();
     if clipped_left {
-        tab_spans.push(Span::styled("…", Style::default().fg(theme.muted)));
+        tab_spans.push(Span::styled("… ", Style::default().fg(theme.muted)));
     }
     for (index, label) in entries {
         let style = if tabs[index] == active {
             Style::default()
-                .fg(theme.selected_fg)
-                .bg(theme.accent)
+                .fg(theme.foreground)
                 .add_modifier(Modifier::BOLD)
         } else {
-            Style::default().fg(theme.foreground)
+            Style::default().fg(theme.muted)
         };
-        tab_spans.push(Span::styled(label.to_string(), style));
-        tab_spans.push(Span::styled("│", Style::default().fg(theme.muted)));
+        tab_spans.push(Span::styled(format!("{label} "), style));
     }
     if clipped_right {
         tab_spans.push(Span::styled("…", Style::default().fg(theme.muted)));
@@ -2512,12 +2502,18 @@ fn draw_sidebar(frame: &mut Frame, state: &TuiState, area: Rect) {
     } else {
         Line::from(tab_spans)
     };
-    let tab_area = Rect::new(inner.x, inner.y + 1, inner.width, 1);
+    let tab_area = Rect::new(inner.x, inner.y + 2, inner.width, 1);
     frame.render_widget(Paragraph::new(tab_line), tab_area);
-    if inner.height <= 2 {
+    if inner.height <= 3 {
         return;
     }
-    let content_area = Rect::new(inner.x, inner.y + 2, inner.width, inner.height - 2);
+    let footer_height = if inner.height > 4 { 1 } else { 0 };
+    let content_area = Rect::new(
+        inner.x,
+        inner.y + 3,
+        inner.width,
+        inner.height - 3 - footer_height,
+    );
     let content = sidebar_content(state, inner.width as usize);
     let total = content.len();
     let viewport = content_area.height as usize;
@@ -2525,6 +2521,20 @@ fn draw_sidebar(frame: &mut Frame, state: &TuiState, area: Rect) {
     let scroll = state.sidebar_scroll.min(max_scroll);
     let visible: Vec<Line> = content.into_iter().skip(scroll).take(viewport).collect();
     frame.render_widget(Paragraph::new(visible), content_area);
+    if footer_height == 1 {
+        let footer_area = Rect::new(inner.x, inner.y + inner.height - 1, inner.width, 1);
+        let hint = match state.tab {
+            SideTab::Diff => " ^B close · Tab switch pane",
+            _ => " ^B close",
+        };
+        frame.render_widget(
+            Paragraph::new(Span::styled(
+                truncate_display(hint, inner.width as usize),
+                Style::default().fg(theme.muted),
+            )),
+            footer_area,
+        );
+    }
 }
 
 fn centered_rect(area: Rect, width: u16, height: u16) -> Rect {
@@ -2555,36 +2565,49 @@ fn draw_approval_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
     };
     let progress = state.overlay_progress();
     let risk = crate::permissions::risk_for(&prompt.tool);
-    let risk_color = match risk {
-        crate::permissions::RISK_EXEC => theme.error,
-        crate::permissions::RISK_WRITE => theme.warning,
-        crate::permissions::RISK_NETWORK => theme.accent,
-        _ => theme.success,
-    };
     let pattern = crate::permissions::suggest_pattern(&prompt.tool, &prompt.input);
     let details = crate::permissions::argument_details(&prompt.tool, &prompt.input);
-    let width = area.width.saturating_sub(6).min(74);
-    let wrap_width = width.saturating_sub(4).max(8) as usize;
-    let mut detail_lines: Vec<Line> = Vec::new();
+    let width = area.width.saturating_sub(6).min(88);
+    let wrap_width = width.saturating_sub(2).max(8) as usize;
+    let question = match prompt.tool.as_str() {
+        "shell" => "Would you like to run the following command?",
+        "write" | "edit" | "patch" => "Would you like to make the following edits?",
+        _ => "Would you like to run the following tool?",
+    };
+    let mut lines: Vec<Line> = Vec::new();
+    lines.push(Line::from(Span::styled(
+        format!("  {question}"),
+        Style::default()
+            .fg(theme.foreground)
+            .add_modifier(Modifier::BOLD),
+    )));
+    lines.push(Line::from(""));
+    lines.push(Line::from(vec![
+        Span::styled("  tool: ", Style::default().fg(theme.muted)),
+        Span::styled(
+            format!("{} · {risk}", prompt.tool),
+            Style::default().fg(theme.foreground),
+        ),
+    ]));
     for (label, value) in details.iter().take(4) {
         let label_width = label.chars().count() + 2;
         let wrapped = wrap_text(value, wrap_width.saturating_sub(label_width).max(8));
         for (index, chunk) in wrapped.into_iter().take(3).enumerate() {
             if index == 0 {
-                detail_lines.push(Line::from(vec![
+                lines.push(Line::from(vec![
                     Span::styled(format!("  {label}: "), Style::default().fg(theme.muted)),
                     Span::styled(chunk, Style::default().fg(theme.foreground)),
                 ]));
             } else {
-                detail_lines.push(Line::from(Span::styled(
+                lines.push(Line::from(Span::styled(
                     format!("  {}{chunk}", " ".repeat(label_width)),
                     Style::default().fg(theme.foreground),
                 )));
             }
         }
     }
-    if detail_lines.is_empty() {
-        detail_lines.push(Line::from(Span::styled(
+    if details.is_empty() {
+        lines.push(Line::from(Span::styled(
             format!(
                 "  {}",
                 crate::permissions::compact_input(&prompt.input, 120)
@@ -2592,87 +2615,41 @@ fn draw_approval_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
             Style::default().fg(theme.foreground),
         )));
     }
-    let height = (detail_lines.len() as u16 + 10)
-        .clamp(12, 18)
-        .min(area.height);
+    lines.push(Line::from(""));
+    lines.push(Line::from(""));
+    let options = [
+        format!(" 1. Yes, proceed (y)"),
+        format!(
+            " 2. Yes, and don't ask again for {}: {pattern} (a)",
+            prompt.tool
+        ),
+        format!(" 3. No, and tell Tippletree what to do differently (Enter / Esc)"),
+    ];
+    let selected = 2usize;
+    for (index, option) in options.iter().enumerate() {
+        let is_selected = index == selected;
+        let marker = if is_selected { "›" } else { " " };
+        let style = if is_selected {
+            Style::default()
+                .fg(theme.foreground)
+                .add_modifier(Modifier::BOLD | Modifier::REVERSED)
+        } else {
+            Style::default().fg(theme.foreground)
+        };
+        lines.push(Line::from(Span::styled(
+            truncate_display(&format!("{marker}{option}"), width as usize),
+            style,
+        )));
+    }
+    lines.push(Line::from(""));
+    lines.push(Line::from(Span::styled(
+        "  Press enter to confirm or esc to cancel · never defaults to allow",
+        Style::default().fg(theme.muted),
+    )));
+    let height = (lines.len() as u16 + 1).clamp(9, 22).min(area.height);
     let overlay = animated_rect(area, width, height, progress);
     frame.render_widget(Clear, overlay);
-    let block = Block::bordered()
-        .border_style(Style::default().fg(fade_color(theme.warning, progress)))
-        .title(Span::styled(
-            " Permission required ",
-            overlay_title_style(progress, theme.warning),
-        ));
-    let mut lines: Vec<Line> = Vec::new();
-    lines.push(Line::from(vec![
-        Span::styled("tool: ", Style::default().fg(theme.muted)),
-        Span::styled(
-            prompt.tool.clone(),
-            Style::default()
-                .fg(theme.warning)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("  ", Style::default()),
-        Span::styled(
-            format!(" {risk} "),
-            Style::default()
-                .fg(theme.background)
-                .bg(risk_color)
-                .add_modifier(Modifier::BOLD),
-        ),
-    ]));
-    lines.extend(detail_lines);
-    lines.push(Line::from(""));
-    lines.push(Line::from(vec![
-        Span::styled("always allow grants: ", Style::default().fg(theme.muted)),
-        Span::styled(
-            format!("{}: {pattern}", prompt.tool),
-            Style::default()
-                .fg(theme.accent)
-                .add_modifier(Modifier::BOLD),
-        ),
-    ]));
-    lines.push(Line::from(""));
-    lines.push(Line::from(vec![
-        Span::styled(
-            "  y ",
-            Style::default()
-                .fg(theme.accent)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("allow once   ", Style::default().fg(theme.foreground)),
-        Span::styled(
-            "a ",
-            Style::default()
-                .fg(theme.accent)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(
-            "always allow this pattern   ",
-            Style::default().fg(theme.foreground),
-        ),
-        Span::styled(
-            "d ",
-            Style::default()
-                .fg(theme.accent)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("deny", Style::default().fg(theme.foreground)),
-    ]));
-    lines.push(Line::from(vec![
-        Span::styled(
-            "  Enter / Esc ",
-            Style::default()
-                .fg(theme.accent)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("deny", Style::default().fg(theme.foreground)),
-        Span::styled(
-            "   · never defaults to allow",
-            Style::default().fg(theme.muted),
-        ),
-    ]));
-    frame.render_widget(Paragraph::new(lines).block(block), overlay);
+    frame.render_widget(Paragraph::new(lines), overlay);
 }
 
 fn format_timestamp(ms: u64) -> String {
@@ -3676,47 +3653,65 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
     draw_error_card(frame, state, area);
     if state.palette_active() && state.model_picker.is_none() && !state.help_open {
         let matches = state.palette_matches();
-        let height = (matches.len().max(1) as u16) + 2;
-        let width = rects.composer.width.min(64);
-        let y = rects.composer.y.saturating_sub(height);
-        let slide = ((1.0 - progress) * 3.0).round() as u16;
-        let palette_area = Rect::new(
-            rects.composer.x,
-            y.saturating_sub(slide).max(area.y),
-            width,
-            height,
-        );
+        let available = rects
+            .composer
+            .y
+            .saturating_sub(area.y)
+            .saturating_sub(1)
+            .max(1);
+        let rows = matches.len().max(1).min(available as usize);
+        let height = rows as u16;
+        let width = rects.composer.width.min(76).max(20).min(area.width);
+        let y = rects.composer.y.saturating_sub(height + 1).max(area.y);
+        let palette_area = Rect::new(rects.composer.x, y, width, height);
         frame.render_widget(Clear, palette_area);
-        let block = Block::bordered()
-            .border_style(Style::default().fg(fade_color(theme.accent, progress)))
-            .title(Span::styled(
-                " Commands ",
-                overlay_title_style(progress, theme.accent),
-            ));
+        let selected = state.palette_index();
+        let max_name = matches
+            .iter()
+            .map(|(name, _)| name.chars().count())
+            .max()
+            .unwrap_or(6)
+            .clamp(6, 14);
+        let offset = if matches.is_empty() || selected < rows {
+            0
+        } else {
+            selected + 1 - rows
+        };
         let mut lines: Vec<Line> = Vec::new();
         if matches.is_empty() {
             lines.push(Line::from(Span::styled(
-                " no matching command",
+                "  no matching command",
                 Style::default().fg(theme.muted),
             )));
         }
-        let selected = state.palette_index();
-        for (index, (name, description)) in matches.iter().enumerate() {
+        for (index, (name, description)) in matches.iter().enumerate().skip(offset).take(rows) {
             let is_selected = index == selected && !matches.is_empty();
-            let style = if is_selected {
-                Style::default()
-                    .fg(theme.selected_fg)
-                    .bg(theme.accent)
-                    .add_modifier(Modifier::BOLD)
+            let marker = if is_selected { "› " } else { "  " };
+            let selected_style = Style::default()
+                .fg(theme.foreground)
+                .add_modifier(Modifier::BOLD | Modifier::REVERSED);
+            let name_style = if is_selected {
+                selected_style
             } else {
-                Style::default().fg(theme.foreground)
+                Style::default()
+                    .fg(theme.foreground)
+                    .add_modifier(Modifier::BOLD)
             };
-            let marker = if is_selected { "▸ " } else { "  " };
-            let row = format!("{marker}{name:<11} {description}");
-            let row = truncate_display(&row, width.saturating_sub(4) as usize);
-            lines.push(Line::from(Span::styled(row, style)));
+            let desc_style = if is_selected {
+                selected_style
+            } else {
+                Style::default().fg(theme.muted)
+            };
+            let desc_room = (width as usize).saturating_sub(2 + max_name + 2).max(4);
+            let padded = format!("{name:<max_name$}");
+            lines.push(Line::from(vec![
+                Span::styled(marker.to_string(), name_style),
+                Span::styled(padded, name_style),
+                Span::styled(" ", desc_style),
+                Span::styled(truncate_display(description, desc_room), desc_style),
+            ]));
         }
-        frame.render_widget(Paragraph::new(lines).block(block), palette_area);
+        frame.render_widget(Paragraph::new(lines), palette_area);
     }
 
     if state.mention.is_some()
@@ -4659,7 +4654,6 @@ mod tests {
         state.had_user_message = true;
         state.sidebar_open = true;
         let text = render(&mut state, 80, 24);
-        assert!(text.contains("Side panel"));
         assert!(text.contains("Files"));
         assert!(text.contains("Git"));
     }
@@ -4736,7 +4730,7 @@ mod tests {
         assert!(text.contains(">_ TippleTree"));
         assert!(text.contains("TippleTree"));
         assert!(text.contains("? for shortcuts"));
-        assert!(text.contains("Transcript"));
+        assert!(text.contains("Type a prompt"));
         assert!(text.contains("idle"));
         assert!(text.contains("anthropic/claude-sonnet"));
     }
@@ -4870,7 +4864,8 @@ mod tests {
             input: r#"{"command":"cargo test"}"#.to_string(),
         }));
         let text = render(&mut state, 140, 36);
-        assert!(text.contains("Enter / Esc deny"));
+        assert!(text.contains("Would you like to run the following command?"));
+        assert!(text.contains("never defaults to allow"));
         assert!(!text.contains("Esc deny   Esc"));
     }
 
@@ -5013,11 +5008,11 @@ mod tests {
         state.had_user_message = true;
         state.apply(pressed(crossterm::event::KeyCode::Char('/')));
         let text = render(&mut state, 100, 40);
+        assert!(text.contains("/agent"));
         assert!(text.contains("/model"));
-        assert!(text.contains("/clear"));
         assert!(text.contains("/pr"));
-        assert!(text.contains("/help"));
-        assert!(text.contains("/quit"));
+        assert!(text.contains("/diff"));
+        assert!(!text.contains("/quit"));
         for ch in "mo".chars() {
             state.apply(pressed(crossterm::event::KeyCode::Char(ch)));
         }
@@ -5091,7 +5086,7 @@ mod tests {
         let text = render(&mut state, 100, 30);
         assert!(text.contains("Settings"));
         assert!(text.contains("Theme"));
-        assert!(text.contains("tippletree"));
+        assert!(text.contains("mono"));
         assert!(text.contains("Reduced motion"));
     }
 
@@ -5631,7 +5626,7 @@ mod tests {
         let mut state = TuiState::new();
         let text = render(&mut state, 100, 30);
         assert!(text.contains(">_ TippleTree"));
-        assert!(text.contains("────"));
+        assert!(text.contains("Type a prompt"));
     }
 
     #[test]
@@ -5640,7 +5635,6 @@ mod tests {
         let text = render(&mut state, 100, 30);
         assert!(text.contains("/ commands"));
         assert!(text.contains("? help"));
-        assert!(text.contains("offline-ready"));
     }
 
     #[test]
@@ -5933,7 +5927,7 @@ mod tests {
         }));
         let text = render(&mut state, 80, 24);
         assert!(text.contains("general"));
-        assert!(text.contains("ask"));
+        assert!(text.contains("auto"));
         assert!(text.contains("main ±1"));
         assert!(text.contains("s:abc12345"));
         assert!(text.contains("tui"));
@@ -6049,6 +6043,7 @@ mod tests {
     fn theme_editor_renders_tokens_preview_and_input() {
         let mut state = TuiState::new();
         state.had_user_message = true;
+        state.set_theme("tippletree");
         state.open_theme_editor();
         state.theme_editor.as_mut().unwrap().selected = 3;
         let text = render(&mut state, 140, 34);
@@ -6099,8 +6094,8 @@ mod tests {
         state.language = crate::i18n::Language::Es;
         let text = render(&mut state, 120, 30);
         assert!(text.contains("inactivo"));
-        assert!(text.contains("pregunta a TippleTree"));
-        assert!(!text.contains("ask TippleTree"));
+        assert!(text.contains("Pídele a Tippletree lo que sea"));
+        assert!(!text.contains("Ask Tippletree"));
     }
 
     #[test]
@@ -6131,14 +6126,13 @@ mod tests {
             input: r#"{"command":"cargo test --workspace"}"#.to_string(),
         }));
         let text = render(&mut state, 140, 36);
-        assert!(text.contains("Permission required"));
+        assert!(text.contains("Would you like to run the following command?"));
         assert!(text.contains("shell"));
         assert!(text.contains("exec"));
         assert!(text.contains("command: cargo test --workspace"));
-        assert!(text.contains("always allow grants: shell: cargo *"));
-        assert!(text.contains("allow once"));
-        assert!(text.contains("always allow this pattern"));
-        assert!(text.contains("deny"));
+        assert!(text.contains("Yes, proceed (y)"));
+        assert!(text.contains("don't ask again for shell: cargo * (a)"));
+        assert!(text.contains("No, and tell Tippletree what to do differently"));
         assert!(text.contains("never defaults to allow"));
         state.apply(Event::App(crate::state::AppEvent::PermissionRequested {
             request_id: 2,
@@ -6148,7 +6142,7 @@ mod tests {
         let text = render(&mut state, 140, 36);
         assert!(text.contains("read"));
         assert!(text.contains("path: src/lib.rs"));
-        assert!(text.contains("read: src/lib.rs"));
+        assert!(text.contains("don't ask again for read: src/lib.rs"));
     }
 
     #[test]
