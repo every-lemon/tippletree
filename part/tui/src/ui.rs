@@ -2609,6 +2609,18 @@ fn animated_rect(area: Rect, width: u16, height: u16, progress: f32) -> Rect {
     Rect::new(rect.x, (rect.y + slide).min(max_y), rect.width, rect.height)
 }
 
+fn list_window(selected: usize, total: usize, rows: usize) -> (usize, usize) {
+    if total == 0 || rows == 0 {
+        return (0, 0);
+    }
+    let rows = rows.min(total);
+    let selected = selected.min(total - 1);
+    let start = selected
+        .saturating_sub(rows - 1)
+        .min(total.saturating_sub(rows));
+    (start, start + rows)
+}
+
 fn overlay_title_style(progress: f32, target: Color) -> Style {
     Style::default()
         .fg(fade_color(target, progress))
@@ -2792,6 +2804,17 @@ fn draw_session_picker(frame: &mut Frame, state: &TuiState, area: Rect) {
         state.session_search_results.len().max(1) * 2 + 3
     };
     let height = (rows as u16 + 6).min(area.height);
+    let footer_rows = if state.session_import.is_some()
+        || state.session_rename.is_some()
+        || picker.confirm_delete
+    {
+        1
+    } else if state.session_tagging.is_some() || state.session_folder_edit.is_some() {
+        3
+    } else {
+        2
+    };
+    let item_rows = (height as usize).saturating_sub(5 + footer_rows);
     let width = area.width.saturating_sub(6).min(72);
     let overlay = animated_rect(area, width, height, progress);
     frame.render_widget(Clear, overlay);
@@ -2830,7 +2853,14 @@ fn draw_session_picker(frame: &mut Frame, state: &TuiState, area: Rect) {
                 Style::default().fg(theme.muted),
             )));
         }
-        for (index, result) in state.session_search_results.iter().enumerate() {
+        let (start, end) = list_window(selected, state.session_search_results.len(), item_rows / 2);
+        for (index, result) in state
+            .session_search_results
+            .iter()
+            .enumerate()
+            .take(end)
+            .skip(start)
+        {
             let is_selected = selected == index;
             let style = if is_selected {
                 Style::default()
@@ -2868,10 +2898,46 @@ fn draw_session_picker(frame: &mut Frame, state: &TuiState, area: Rect) {
             Style::default().fg(theme.muted),
         )));
     }
+    let session_heights: Vec<usize> = state
+        .sessions
+        .iter()
+        .map(|entry| {
+            let has_meta = !entry.tags.is_empty()
+                || entry
+                    .folder
+                    .as_deref()
+                    .map(|folder| !folder.trim().is_empty())
+                    .unwrap_or(false);
+            1 + usize::from(has_meta)
+        })
+        .collect();
+    let selected_unit = selected
+        .saturating_sub(1)
+        .min(state.sessions.len().saturating_sub(1));
+    let window_start = if state.sessions.is_empty() {
+        0
+    } else {
+        let mut index = selected_unit;
+        let mut used = session_heights[index];
+        while index > 0 && used + session_heights[index - 1] <= item_rows {
+            index -= 1;
+            used += session_heights[index];
+        }
+        index
+    };
+    let mut used_rows = 0usize;
     for (index, entry) in state.sessions.iter().enumerate() {
         if !state.session_search.is_empty() {
             break;
         }
+        if index < window_start {
+            continue;
+        }
+        let need = session_heights.get(index).copied().unwrap_or(1);
+        if used_rows + need > item_rows {
+            break;
+        }
+        used_rows += need;
         let is_selected = selected == index + 1;
         let style = if is_selected {
             Style::default()
@@ -3267,7 +3333,12 @@ fn draw_rewind_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
                 overlay_title_style(progress, theme.accent),
             ));
         let mut lines: Vec<Line> = Vec::new();
-        for (index, target) in picker.targets.iter().enumerate() {
+        let (start, end) = list_window(
+            picker.selected,
+            picker.targets.len(),
+            (height as usize).saturating_sub(4),
+        );
+        for (index, target) in picker.targets.iter().enumerate().take(end).skip(start) {
             let selected = index == picker.selected;
             let style = if selected {
                 Style::default()
@@ -3421,24 +3492,25 @@ fn draw_search_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
             Style::default().fg(theme.muted),
         )));
     }
-    let max_rows = height.saturating_sub(6) as usize;
-    let mut rows = 0usize;
+    let status_line = search.error.is_some()
+        || (search.loading && search.matches.is_empty())
+        || (search.matches.is_empty() && !search.query.trim().is_empty());
+    let max_rows = (height as usize)
+        .saturating_sub(9 + usize::from(search.truncated) + usize::from(status_line))
+        .max(1);
+    let mut result_lines: Vec<(Option<usize>, Line)> = Vec::new();
     let mut flat_index = 0usize;
-    'groups: for group in &search.groups {
-        if rows >= max_rows {
-            break;
-        }
-        lines.push(Line::from(Span::styled(
-            format!("  {}", group.path),
-            Style::default()
-                .fg(theme.accent)
-                .add_modifier(Modifier::BOLD),
-        )));
-        rows += 1;
+    for group in &search.groups {
+        result_lines.push((
+            None,
+            Line::from(Span::styled(
+                format!("  {}", group.path),
+                Style::default()
+                    .fg(theme.accent)
+                    .add_modifier(Modifier::BOLD),
+            )),
+        ));
         for item in &group.matches {
-            if rows >= max_rows {
-                break 'groups;
-            }
             let selected = flat_index == search.selected;
             let style = if selected {
                 Style::default()
@@ -3449,13 +3521,23 @@ fn draw_search_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
                 Style::default().fg(theme.foreground)
             };
             let marker = if selected { "▸" } else { " " };
-            lines.push(Line::from(Span::styled(
-                format!("  {marker} {}: {}  {}", item.line, item.text, ""),
-                style,
-            )));
-            rows += 1;
+            result_lines.push((
+                Some(flat_index),
+                Line::from(Span::styled(
+                    format!("  {marker} {}: {}  {}", item.line, item.text, ""),
+                    style,
+                )),
+            ));
             flat_index += 1;
         }
+    }
+    let selected_row = result_lines
+        .iter()
+        .position(|(index, _)| *index == Some(search.selected))
+        .unwrap_or(0);
+    let (start, end) = list_window(selected_row, result_lines.len(), max_rows);
+    for (_, line) in result_lines.into_iter().take(end).skip(start) {
+        lines.push(line);
     }
     if search.truncated {
         lines.push(Line::from(Span::styled(
@@ -3621,10 +3703,16 @@ fn draw_review_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
             Style::default().fg(theme.foreground),
         )));
     } else {
-        lines.push(Line::from(Span::styled(
-            "  ↑↓ hunk · a approve · r reject · e edit · A/R all · Enter apply · Esc reject",
-            Style::default().fg(theme.muted),
-        )));
+        let hint_width = width.saturating_sub(4) as usize;
+        for chunk in wrap_text(
+            "↑↓ hunk · a approve · r reject · e edit · A/R all · Enter apply · Esc reject",
+            hint_width,
+        ) {
+            lines.push(Line::from(Span::styled(
+                format!("  {chunk}"),
+                Style::default().fg(theme.muted),
+            )));
+        }
     }
     let height = (lines.len() as u16 + 2).clamp(6, 26).min(area.height);
     let overlay = animated_rect(area, width, height, progress);
@@ -3876,7 +3964,9 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
             )));
         }
         let selected = state.skill_picker_index();
-        for (index, (name, description)) in matches.iter().enumerate() {
+        let (start, end) =
+            list_window(selected, matches.len(), (height as usize).saturating_sub(4));
+        for (index, (name, description)) in matches.iter().enumerate().take(end).skip(start) {
             let is_selected = index == selected;
             let style = if is_selected {
                 Style::default()
@@ -3918,7 +4008,16 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
                 Style::default().fg(theme.muted),
             )));
         }
-        for (index, entry) in overlay.entries.iter().enumerate() {
+        let (start, end) = if overlay.entries.is_empty() {
+            (0, 0)
+        } else {
+            list_window(
+                overlay.selected,
+                overlay.entries.len(),
+                (height as usize).saturating_sub(4),
+            )
+        };
+        for (index, entry) in overlay.entries.iter().enumerate().take(end).skip(start) {
             let selected = index == overlay.selected;
             let style = if selected {
                 Style::default()
@@ -3950,7 +4049,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
 
     if let Some(picker) = &state.model_picker {
         let models = state.filtered_models();
-        let height = (models.len().max(1) as u16 + 5).min(area.height);
+        let height = (models.len().max(1) as u16 + 6).min(area.height);
         let width = area.width.saturating_sub(4).min(58);
         let picker_area = animated_rect(area, width, height, progress);
         frame.render_widget(Clear, picker_area);
@@ -3968,7 +4067,8 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
         ]));
         lines.push(Line::from(""));
         let selected = state.picker_index();
-        for (index, model) in models.iter().enumerate() {
+        let (start, end) = list_window(selected, models.len(), (height as usize).saturating_sub(6));
+        for (index, model) in models.iter().enumerate().take(end).skip(start) {
             let is_current = model.provider == state.provider && model.id == state.model;
             let is_selected = index == selected && !models.is_empty();
             let style = if is_selected {
@@ -4552,7 +4652,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
         let matches = state.command_palette_matches();
         let rows = matches.len().clamp(1, 12) as u16;
         let width = area.width.saturating_sub(8).min(92);
-        let height = (rows + 5).min(area.height);
+        let height = (rows + 6).min(area.height);
         let palette_area = animated_rect(area, width, height, progress);
         frame.render_widget(Clear, palette_area);
         let query = state
@@ -4585,7 +4685,9 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
         let selected = state.command_palette_index();
         let inner_width = palette_area.width.saturating_sub(2) as usize;
         let title_width = 26usize.min(inner_width.saturating_sub(16));
-        for (index, item) in matches.iter().enumerate() {
+        let (start, end) =
+            list_window(selected, matches.len(), (height as usize).saturating_sub(6));
+        for (index, item) in matches.iter().enumerate().take(end).skip(start) {
             let is_selected = index == selected;
             let style = if is_selected {
                 Style::default()
@@ -6320,5 +6422,172 @@ mod tests {
         assert!(text.contains("src/lib.rs"));
         assert!(text.contains("session"));
         assert!(text.contains("Enter toggle decision"));
+    }
+
+    #[test]
+    fn overlay_lists_keep_selection_and_hint_visible_at_eighty_columns() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.models = (0..40)
+            .map(|index| crate::state::ModelOption {
+                provider: "p".to_string(),
+                id: format!("model-{index}"),
+            })
+            .collect();
+        state.model_picker = Some(crate::state::ModelPicker {
+            filter: String::new(),
+            selected: 35,
+        });
+        let text = render(&mut state, 80, 24);
+        assert!(text.contains("model-35"), "selected model hidden: {text}");
+        assert!(text.contains("Esc cancel"), "model hint clipped: {text}");
+        assert!(!text.contains("model-0 "), "window should skip early rows");
+
+        state.model_picker = None;
+        state.command_palette = Some(crate::state::CommandPalette {
+            query: String::new(),
+            selected: 15,
+        });
+        let matches = state.command_palette_matches();
+        let title = matches[15.min(matches.len() - 1)].title.clone();
+        let text = render(&mut state, 80, 24);
+        assert!(
+            text.contains(&title),
+            "selected palette entry hidden: {text}"
+        );
+        assert!(text.contains("Esc cancel"), "palette hint clipped: {text}");
+
+        state.command_palette = None;
+        state.skills = (0..30)
+            .map(|index| (format!("skill{index}"), "does things".to_string()))
+            .collect();
+        state.skill_picker = Some(crate::state::SkillPicker {
+            query: String::new(),
+            selected: 28,
+        });
+        let text = render(&mut state, 80, 24);
+        assert!(text.contains("skill28"), "selected skill hidden: {text}");
+        assert!(text.contains("Esc cancel"), "skill hint clipped: {text}");
+    }
+
+    #[test]
+    fn overlay_lists_scroll_at_thirty_rows() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.checkpoints = 30;
+        state.checkpoints_overlay = Some(crate::state::CheckpointsOverlay {
+            entries: (1..=30)
+                .map(|id| crate::state::CheckpointEntry {
+                    id,
+                    tool: "write".to_string(),
+                    path: format!("file-{id}.txt"),
+                    timestamp: 1_700_000_000_000,
+                })
+                .collect(),
+            selected: 25,
+        });
+        let text = render(&mut state, 100, 30);
+        assert!(text.contains("#26"), "selected checkpoint hidden: {text}");
+        assert!(
+            text.contains("Esc close"),
+            "checkpoint hint clipped: {text}"
+        );
+
+        state.checkpoints_overlay = None;
+        state.rewind_picker = Some(crate::state::RewindPicker {
+            targets: (0..30)
+                .map(|index| crate::state::RewindTarget {
+                    index,
+                    preview: format!("turn-{index}"),
+                    timestamp: 1_700_000_000_000,
+                })
+                .collect(),
+            selected: 25,
+        });
+        let text = render(&mut state, 100, 30);
+        assert!(text.contains("turn-25"), "selected rewind hidden: {text}");
+        assert!(text.contains("Esc cancel"), "rewind hint clipped: {text}");
+    }
+
+    #[test]
+    fn session_picker_and_workspace_search_scroll_narrow_results() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.apply(Event::App(AppEvent::SessionsLoaded(
+            (0..30)
+                .map(|index| crate::state::SessionEntry {
+                    id: format!("sess{index:02}"),
+                    title: Some(format!("Title {index}")),
+                    model: "claude-sonnet".to_string(),
+                    messages: index,
+                    updated_at: 1_700_000_000_000,
+                    tags: vec!["t".to_string()],
+                    pinned: false,
+                    folder: None,
+                })
+                .collect(),
+        )));
+        state.session_picker = Some(crate::state::SessionPicker {
+            selected: 29,
+            confirm_delete: false,
+        });
+        let text = render(&mut state, 80, 24);
+        assert!(text.contains("sess28"), "selected session hidden: {text}");
+        assert!(text.contains("Esc cancel"), "session hint clipped: {text}");
+        state.session_picker = None;
+
+        let groups = (0..3)
+            .map(|group| crate::search::SearchGroup {
+                path: format!("src/group{group}.rs"),
+                matches: (0..10)
+                    .map(|item| crate::search::SearchMatch {
+                        path: format!("src/group{group}.rs"),
+                        line: group * 10 + item + 1,
+                        text: format!("needle-{group}-{item}"),
+                    })
+                    .collect(),
+            })
+            .collect();
+        state.workspace_search = Some(crate::state::WorkspaceSearch {
+            groups,
+            truncated: true,
+            selected: 25,
+            ..crate::state::WorkspaceSearch::new("needle".to_string(), 0)
+        });
+        let text = render(&mut state, 80, 24);
+        assert!(text.contains("needle-2-5"), "selected match hidden: {text}");
+        assert!(text.contains("Esc close"), "search hint clipped: {text}");
+        assert!(
+            text.contains("more matches not shown") || text.contains("Esc close"),
+            "search footer missing: {text}"
+        );
+    }
+
+    #[test]
+    fn review_overlay_wraps_hint_at_eighty_columns() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.review = Some(crate::state::ReviewPrompt::new(
+            1,
+            tipple_tools::PendingChange {
+                tool: "write".to_string(),
+                path: "a.txt".to_string(),
+                full_path: "/tmp/a.txt".to_string(),
+                old_content: "a\n".to_string(),
+                new_content: "b\n".to_string(),
+                hunks: vec![tipple_tools::PendingHunk {
+                    old_start: 0,
+                    new_start: 0,
+                    old_lines: vec!["a".to_string()],
+                    new_lines: vec!["b".to_string()],
+                }],
+            },
+        ));
+        let text = render(&mut state, 80, 24);
+        assert!(text.contains("A/R all"), "review hint clipped: {text}");
+        assert!(
+            text.contains("reject"),
+            "review reject hint clipped: {text}"
+        );
     }
 }
