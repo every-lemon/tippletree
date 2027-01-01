@@ -315,11 +315,12 @@ pub fn replace_capture(
         }
     }
     edits.sort_by(|left, right| right.0.cmp(&left.0));
+    ensure_disjoint_edits(
+        edits.iter().map(|edit| (edit.0, edit.1)).collect(),
+        source.len(),
+    )?;
     let mut updated = source.clone();
     for (start, end, rendered, _, _, _, _) in &edits {
-        if *start > updated.len() || *end > updated.len() || start > end {
-            continue;
-        }
         updated.replace_range(*start..*end, rendered);
     }
     if write && !edits.is_empty() {
@@ -344,6 +345,25 @@ pub fn replace_capture(
         "written": write && !edits.is_empty(),
         "changes": changes,
     }))
+}
+
+fn ensure_disjoint_edits(mut ranges: Vec<(usize, usize)>, source_len: usize) -> Result<(), String> {
+    ranges.sort();
+    let mut previous_end = 0usize;
+    for (start, end) in ranges {
+        if start > end || end > source_len {
+            return Err(format!(
+                "edit range {start}..{end} is outside the {source_len}-byte source"
+            ));
+        }
+        if start < previous_end {
+            return Err(format!(
+                "captured ranges overlap ({previous_end} > {start}); narrow the query so no two captures share bytes"
+            ));
+        }
+        previous_end = end;
+    }
+    Ok(())
 }
 
 fn render_template(template: &str, captures: &[(String, String)]) -> String {
@@ -391,11 +411,12 @@ pub fn rename_identifier(path: &Path, from: &str, to: &str, write: bool) -> Resu
         }
     }
     edits.sort_by(|left, right| right.0.cmp(&left.0));
+    ensure_disjoint_edits(
+        edits.iter().map(|edit| (edit.0, edit.1)).collect(),
+        source.len(),
+    )?;
     let mut updated = source.clone();
     for (start, end, _, _) in &edits {
-        if *start > updated.len() || *end > updated.len() || start > end {
-            continue;
-        }
         updated.replace_range(*start..*end, to);
     }
     if write && !edits.is_empty() {
@@ -491,6 +512,29 @@ mod tests {
         fs::write(&notes, "hello").unwrap();
         let result = structural_search(&dir, "(identifier) @id", Some(&notes), None).unwrap_err();
         assert!(result.contains("unsupported language"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ensure_disjoint_edits_accepts_adjacent_and_rejects_overlap() {
+        assert!(ensure_disjoint_edits(vec![(0, 3), (3, 6)], 10).is_ok());
+        let overlap = ensure_disjoint_edits(vec![(0, 5), (3, 6)], 10).unwrap_err();
+        assert!(overlap.contains("overlap"), "{overlap}");
+        let outside = ensure_disjoint_edits(vec![(4, 12)], 10).unwrap_err();
+        assert!(outside.contains("outside"), "{outside}");
+    }
+
+    #[test]
+    fn overlapping_replace_capture_edits_leave_the_file_untouched() {
+        let dir = temp_dir("ast-overlap");
+        let file = dir.join("lib.rs");
+        let original = "fn hello() {}
+";
+        fs::write(&file, original).unwrap();
+        let query = "((function_item (identifier) @target) @target)";
+        let error = replace_capture(&file, query, "target", "x", true).unwrap_err();
+        assert!(error.contains("overlap"), "{error}");
+        assert_eq!(fs::read_to_string(&file).unwrap(), original);
         let _ = fs::remove_dir_all(&dir);
     }
 }
