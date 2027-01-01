@@ -2713,9 +2713,15 @@ fn draw_session_picker(frame: &mut Frame, state: &TuiState, area: Rect) {
     };
     let theme = state.theme;
     let progress = state.overlay_progress();
+    let prompt_rows = if state.session_tagging.is_some() || state.session_folder_edit.is_some() {
+        2
+    } else {
+        0
+    };
     let rows = if state.session_search.is_empty() {
         state.sessions.len()
             + 1
+            + prompt_rows
             + state
                 .sessions
                 .iter()
@@ -2880,13 +2886,14 @@ fn draw_session_picker(frame: &mut Frame, state: &TuiState, area: Rect) {
             .get(selected.saturating_sub(1))
             .map(|entry| entry.id.clone())
             .unwrap_or_default();
+        let style = Style::default()
+            .fg(theme.accent)
+            .add_modifier(Modifier::BOLD);
+        lines.push(Line::from(Span::styled(format!("  Tags for {id}:"), style)));
+        lines.push(Line::from(Span::styled(format!("  {buffer}▊"), style)));
         lines.push(Line::from(Span::styled(
-            format!(
-                "  Tags for {id} (space or comma separated): {buffer}▊  Enter save · Esc cancel"
-            ),
-            Style::default()
-                .fg(theme.accent)
-                .add_modifier(Modifier::BOLD),
+            "  Enter save · Esc cancel",
+            Style::default().fg(theme.muted),
         )));
     } else if let Some(buffer) = &state.session_folder_edit {
         let id = state
@@ -2894,11 +2901,17 @@ fn draw_session_picker(frame: &mut Frame, state: &TuiState, area: Rect) {
             .get(selected.saturating_sub(1))
             .map(|entry| entry.id.clone())
             .unwrap_or_default();
+        let style = Style::default()
+            .fg(theme.accent)
+            .add_modifier(Modifier::BOLD);
         lines.push(Line::from(Span::styled(
-            format!("  Folder for {id} (empty clears): {buffer}▊  Enter save · Esc cancel"),
-            Style::default()
-                .fg(theme.accent)
-                .add_modifier(Modifier::BOLD),
+            format!("  Folder for {id}:"),
+            style,
+        )));
+        lines.push(Line::from(Span::styled(format!("  {buffer}▊"), style)));
+        lines.push(Line::from(Span::styled(
+            "  Enter save · empty clears · Esc cancel",
+            Style::default().fg(theme.muted),
         )));
     } else if picker.confirm_delete {
         let id = state
@@ -3151,7 +3164,7 @@ fn draw_visual_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
                 .add_modifier(Modifier::BOLD),
         ));
     let mut lines: Vec<Line> = Vec::new();
-    let mut budget = height.saturating_sub(4) as usize;
+    let mut budget = height.saturating_sub(5) as usize;
     for index in low..=high {
         if budget == 0 {
             break;
@@ -3175,7 +3188,11 @@ fn draw_visual_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
     }
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
-        " j/k extend · y or Enter copy (OSC 52) · e explain · b bookmark · Esc cancel",
+        " j/k extend · y/Enter copy (OSC 52)",
+        Style::default().fg(theme.muted),
+    )));
+    lines.push(Line::from(Span::styled(
+        " e explain · b bookmark · Esc",
         Style::default().fg(theme.muted),
     )));
     frame.render_widget(Paragraph::new(lines).block(block), overlay);
@@ -3934,14 +3951,6 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
     }
 
     if state.help_open {
-        let help_area = animated_rect(area, 62, 20, progress);
-        frame.render_widget(Clear, help_area);
-        let block = Block::bordered()
-            .border_style(Style::default().fg(fade_color(theme.accent, progress)))
-            .title(Span::styled(
-                state.language.t("overlay.help"),
-                overlay_title_style(progress, theme.accent),
-            ));
         let entries = [
             ("Enter", "send prompt (or pick command)"),
             ("Shift+Enter", "insert newline"),
@@ -3979,29 +3988,69 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
             ("Esc", "clear, interrupt, then quit"),
             ("Ctrl+C", "cancel turn, press twice to quit"),
         ];
-        let mut lines: Vec<Line> = Vec::new();
+        let width = area.width.saturating_sub(4).clamp(24, 76);
+        let key_width = entries
+            .iter()
+            .map(|(key, _)| key.chars().count())
+            .max()
+            .unwrap_or(8)
+            .min(16);
+        let inner_width = width.saturating_sub(2) as usize;
+        let description_width = inner_width.saturating_sub(key_width + 3).max(8);
+        let mut body: Vec<Line> = Vec::new();
         for (key, description) in entries {
-            lines.push(Line::from(vec![
-                Span::styled(format!("  {key:<16}"), Style::default().fg(theme.accent)),
-                Span::styled(
-                    description.to_string(),
-                    Style::default().fg(theme.foreground),
-                ),
-            ]));
+            let wrapped = wrap_text(description, description_width);
+            for (index, chunk) in wrapped.into_iter().enumerate() {
+                if index == 0 {
+                    body.push(Line::from(vec![
+                        Span::styled(
+                            format!("  {key:<key_width$} "),
+                            Style::default().fg(theme.accent),
+                        ),
+                        Span::styled(chunk, Style::default().fg(theme.foreground)),
+                    ]));
+                } else {
+                    body.push(Line::from(Span::styled(
+                        format!("  {:<key_width$} {}", "", chunk),
+                        Style::default().fg(theme.foreground),
+                    )));
+                }
+            }
         }
-        lines.push(Line::from(""));
-        lines.push(Line::from(Span::styled(
-            format!(
-                "  Commands: {}",
-                COMMANDS
-                    .iter()
-                    .map(|(name, _)| *name)
-                    .collect::<Vec<_>>()
-                    .join("  ")
-            ),
-            Style::default().fg(theme.muted),
-        )));
-        frame.render_widget(Paragraph::new(lines).block(block), help_area);
+        body.push(Line::from(""));
+        let commands = format!(
+            "  Commands: {}",
+            COMMANDS
+                .iter()
+                .map(|(name, _)| *name)
+                .collect::<Vec<_>>()
+                .join("  ")
+        );
+        for chunk in wrap_text(commands.trim_start(), inner_width.saturating_sub(2)) {
+            body.push(Line::from(Span::styled(
+                format!("  {chunk}"),
+                Style::default().fg(theme.muted),
+            )));
+        }
+        let max_rows = area.height.saturating_sub(2) as usize;
+        if body.len() > max_rows && max_rows > 1 {
+            let hidden = body.len() + 1 - max_rows;
+            body.truncate(max_rows - 1);
+            body.push(Line::from(Span::styled(
+                format!("  … {hidden} more lines — resize terminal for the rest"),
+                Style::default().fg(theme.muted),
+            )));
+        }
+        let height = (body.len() as u16 + 2).clamp(4, area.height);
+        let help_area = animated_rect(area, width, height, progress);
+        frame.render_widget(Clear, help_area);
+        let block = Block::bordered()
+            .border_style(Style::default().fg(fade_color(theme.accent, progress)))
+            .title(Span::styled(
+                state.language.t("overlay.help"),
+                overlay_title_style(progress, theme.accent),
+            ));
+        frame.render_widget(Paragraph::new(body).block(block), help_area);
     }
 
     if let Some(overlay) = &state.permissions_overlay {
@@ -5055,6 +5104,86 @@ mod tests {
         let text = render(&mut state, 100, 30);
         assert!(text.contains("Copy selection"));
         assert!(text.contains("copy this line"));
+    }
+
+    #[test]
+    fn new_overlays_fit_narrow_terminals_without_colour_cues() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.apply(Event::App(AppEvent::SessionsLoaded(vec![
+            crate::state::SessionEntry {
+                id: "abc".to_string(),
+                title: Some("Fix compile".to_string()),
+                model: "claude-sonnet".to_string(),
+                messages: 3,
+                updated_at: 1_700_000_000_000,
+                tags: vec!["bug".to_string(), "ui".to_string()],
+                pinned: true,
+                folder: Some("release".to_string()),
+            },
+        ])));
+        state.session_picker = Some(crate::state::SessionPicker {
+            selected: 1,
+            confirm_delete: false,
+        });
+        let text = render(&mut state, 40, 20);
+        assert!(text.contains('\u{2605}'), "pinned marker missing: {text}");
+        assert!(text.contains("folder:release"), "folder missing: {text}");
+        assert!(text.contains("#bug #ui"), "tags missing: {text}");
+        state.session_tagging = Some("bug ui".to_string());
+        let tagging = render(&mut state, 40, 20);
+        assert!(tagging.contains("Tags for abc:"), "tags prompt: {tagging}");
+        assert!(tagging.contains("bug ui"), "tags buffer: {tagging}");
+        state.session_tagging = None;
+        state.session_folder_edit = Some("release".to_string());
+        let folder = render(&mut state, 40, 20);
+        assert!(
+            folder.contains("Folder for abc:"),
+            "folder prompt: {folder}"
+        );
+        assert!(folder.contains("empty clears"), "folder hint: {folder}");
+        state.session_folder_edit = None;
+        state.session_picker = None;
+
+        state
+            .messages
+            .push(Message::new(Role::Assistant, "copy this".to_string()));
+        state.apply(Event::Key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Tab,
+            crossterm::event::KeyModifiers::NONE,
+        )));
+        state.apply(Event::Key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Char('v'),
+            crossterm::event::KeyModifiers::NONE,
+        )));
+        let visual = render(&mut state, 40, 20);
+        assert!(visual.contains("e explain"), "visual hint: {visual}");
+        assert!(visual.contains("b bookmark"), "visual hint: {visual}");
+
+        state.visual = None;
+        state.help_open = true;
+        let narrow_help = render(&mut state, 40, 20);
+        assert!(
+            narrow_help.contains("send prompt"),
+            "help first row: {narrow_help}"
+        );
+        assert!(
+            narrow_help.contains("pick command)"),
+            "wrapped description clipped: {narrow_help}"
+        );
+        assert!(
+            narrow_help.contains("more lines"),
+            "missing overflow hint: {narrow_help}"
+        );
+        let wide_help = render(&mut state, 90, 40);
+        assert!(
+            wide_help.contains("Ctrl+Shift+E"),
+            "help explain row: {wide_help}"
+        );
+        assert!(
+            wide_help.contains("b / B"),
+            "help bookmark row: {wide_help}"
+        );
     }
 
     #[test]
