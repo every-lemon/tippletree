@@ -26,6 +26,7 @@ pub enum Language {
     Python,
     Go,
     Rust,
+    Custom,
 }
 
 impl Language {
@@ -49,6 +50,7 @@ impl Language {
             Self::Python => "python",
             Self::Go => "go",
             Self::Rust => "rust",
+            Self::Custom => "custom",
         }
     }
 
@@ -58,6 +60,7 @@ impl Language {
             Self::Python => "Python",
             Self::Go => "Go",
             Self::Rust => "Rust",
+            Self::Custom => "configured server",
         }
     }
 
@@ -75,6 +78,7 @@ impl Language {
             (Self::Python, _) => "python",
             (Self::Go, _) => "go",
             (Self::Rust, _) => "rust",
+            (Self::Custom, _) => "plaintext",
         }
     }
 
@@ -84,6 +88,7 @@ impl Language {
             Self::Python => PYTHON_SERVERS,
             Self::Go => GO_SERVERS,
             Self::Rust => RUST_SERVERS,
+            Self::Custom => &[],
         }
     }
 
@@ -97,6 +102,9 @@ impl Language {
             Self::Python => "pip install pyright (or python-lsp-server for pylsp)",
             Self::Go => "go install golang.org/x/tools/gopls@latest",
             Self::Rust => "rustup component add rust-analyzer",
+            Self::Custom => {
+                "configure [[lsp.server]] with a command, args, and extensions in config.toml"
+            }
         }
     }
 }
@@ -110,6 +118,7 @@ pub struct ServerSpec {
     pub language: Language,
     pub command: String,
     pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
 }
 
 impl ServerSpec {
@@ -154,10 +163,65 @@ pub fn detect_server(language: Language) -> Option<ServerSpec> {
                 language,
                 command: command.to_string(),
                 args: args.iter().map(|arg| arg.to_string()).collect(),
+                env: Vec::new(),
             });
         }
     }
     None
+}
+
+pub fn server_spec_for_path(path: &Path, config: &tipple_config::LspConfig) -> Option<ServerSpec> {
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .map(|value| value.trim_start_matches('.').to_ascii_lowercase())?;
+    for server in &config.servers {
+        let command = server.command.trim();
+        if command.is_empty() {
+            continue;
+        }
+        let matches = server.extensions.iter().any(|item| {
+            item.trim()
+                .trim_start_matches('.')
+                .eq_ignore_ascii_case(&extension)
+        });
+        if matches {
+            return Some(ServerSpec {
+                language: Language::Custom,
+                command: command.to_string(),
+                args: server.args.clone(),
+                env: server
+                    .env
+                    .iter()
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect(),
+            });
+        }
+    }
+    let language = Language::from_path(path)?;
+    detect_server(language)
+}
+
+pub fn missing_server_for_path(path: &Path) -> String {
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .map(|value| format!(".{value}"))
+        .unwrap_or_else(|| "this file".to_string());
+    match language_for_path(path) {
+        Some(language) => format!(
+            "{}; or configure [[lsp.server]] for {extension} files in config.toml",
+            missing_server_message(language)
+        ),
+        None => format!(
+            "no language server configured for {extension} files; add [[lsp.server]] with command, args, and extensions to config.toml"
+        ),
+    }
+}
+
+pub fn resolve_server_for_path(path: &Path) -> Result<ServerSpec, String> {
+    let config = tipple_config::load().unwrap_or_default();
+    server_spec_for_path(path, &config.lsp).ok_or_else(|| missing_server_for_path(path))
 }
 
 pub fn missing_server_message(language: Language) -> String {
@@ -218,6 +282,7 @@ pub struct LspClient {
     next_id: i64,
     versions: HashMap<String, i32>,
     spec: ServerSpec,
+    timeout: Duration,
 }
 
 impl LspClient {
@@ -227,13 +292,25 @@ impl LspClient {
     }
 
     pub async fn start_with(cwd: &Path, spec: ServerSpec) -> Result<Self, String> {
-        let mut child = tokio::process::Command::new(&spec.command)
+        let config = tipple_config::load().unwrap_or_default();
+        let timeout = config
+            .lsp
+            .timeout_secs
+            .filter(|seconds| *seconds > 0)
+            .map(Duration::from_secs)
+            .unwrap_or(REQUEST_TIMEOUT);
+        let mut command = tokio::process::Command::new(&spec.command);
+        command
             .args(&spec.args)
             .current_dir(cwd)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
-            .kill_on_drop(true)
+            .kill_on_drop(true);
+        for (key, value) in &spec.env {
+            command.env(key, value);
+        }
+        let mut child = command
             .spawn()
             .map_err(|err| format!("{} is not available: {err}", spec.command))?;
         let stdin = child
@@ -251,6 +328,7 @@ impl LspClient {
             next_id: 1,
             versions: HashMap::new(),
             spec,
+            timeout,
         };
         let root_uri = format!("file://{}", cwd.display());
         let root_name = cwd
@@ -271,9 +349,22 @@ impl LspClient {
                             "publishDiagnostics": {},
                             "hover": {"contentFormat": ["plaintext", "markdown"]},
                             "definition": {},
-                            "documentSymbol": {"hierarchicalDocumentSymbolSupport": true}
+                            "references": {},
+                            "documentSymbol": {"hierarchicalDocumentSymbolSupport": true},
+                            "rename": {"prepareSupport": true},
+                            "codeAction": {
+                                "codeActionLiteralSupport": {
+                                    "codeActionKind": {
+                                        "valueSet": [
+                                            "quickfix",
+                                            "source.organizeImports",
+                                            "source.fixAll"
+                                        ]
+                                    }
+                                }
+                            }
                         },
-                        "workspace": {"workspaceFolders": true}
+                        "workspace": {"workspaceFolders": true, "applyEdit": true}
                     }
                 }),
             )
@@ -286,10 +377,26 @@ impl LspClient {
         self.spec.name()
     }
 
+    pub fn set_timeout(&mut self, timeout: Duration) {
+        self.timeout = timeout;
+    }
+
     pub async fn stop(mut self) {
-        let _ = self.notify("shutdown", Value::Null).await;
+        let _ = self
+            .request_with_timeout("shutdown", Value::Null, Duration::from_secs(2))
+            .await;
         let _ = self.notify("exit", Value::Null).await;
-        let _ = self.child.kill().await;
+        let exited = tokio::time::timeout(Duration::from_secs(2), self.child.wait())
+            .await
+            .map(|result| result.is_ok())
+            .unwrap_or(false);
+        if !exited {
+            let _ = self.child.kill().await;
+        }
+    }
+
+    pub async fn cancel_request(&mut self, id: i64) -> Result<(), String> {
+        self.notify("$/cancelRequest", json!({"id": id})).await
     }
 
     async fn send(&mut self, value: &Value) -> Result<(), String> {
@@ -312,17 +419,35 @@ impl LspClient {
     }
 
     pub async fn request(&mut self, method: &str, params: Value) -> Result<Value, String> {
+        let timeout = self.timeout;
+        self.request_with_timeout(method, params, timeout).await
+    }
+
+    pub async fn request_with_timeout(
+        &mut self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, String> {
         let id = self.next_id;
         self.next_id += 1;
         self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))
             .await?;
         loop {
-            let message = self.read_message_timeout(REQUEST_TIMEOUT, method).await?;
-            if message.get("id").and_then(Value::as_i64) == Some(id) {
-                if let Some(error) = message.get("error") {
-                    return Err(error.to_string());
+            match tokio::time::timeout(timeout, self.read_message()).await {
+                Ok(Ok(message)) => {
+                    if message.get("id").and_then(Value::as_i64) == Some(id) {
+                        if let Some(error) = message.get("error") {
+                            return Err(error.to_string());
+                        }
+                        return Ok(message.get("result").cloned().unwrap_or(Value::Null));
+                    }
                 }
-                return Ok(message.get("result").cloned().unwrap_or(Value::Null));
+                Ok(Err(err)) => return Err(err),
+                Err(_) => {
+                    let _ = self.cancel_request(id).await;
+                    return Err(format!("{method} timed out"));
+                }
             }
         }
     }
@@ -533,11 +658,11 @@ pub async fn lsp_action(
     line: Option<u32>,
     character: Option<u32>,
 ) -> Result<Value, String> {
-    let language = language_for_path(path)
-        .ok_or_else(|| format!("unsupported language for {}", path.display()))?;
+    let spec = resolve_server_for_path(path)?;
+    let language = spec.language;
     let text = std::fs::read_to_string(path)
         .map_err(|err| format!("cannot read {}: {err}", path.display()))?;
-    let mut client = LspClient::start(cwd, language).await?;
+    let mut client = LspClient::start_with(cwd, spec).await?;
     let server = client.server_name().to_string();
     let result = async {
         let uri = client.open_document(path, &text).await?;
@@ -586,28 +711,30 @@ fn summarize(language: Language, server: &str, diagnostics: &[Value]) -> Value {
 }
 
 pub async fn diagnostics_for_files(cwd: &Path, files: &[PathBuf]) -> Result<Value, String> {
-    let mut grouped: Vec<(Language, Vec<PathBuf>)> = Vec::new();
+    let config = tipple_config::load().unwrap_or_default();
+    let mut grouped: Vec<(ServerSpec, Vec<PathBuf>)> = Vec::new();
+    let mut notes: Vec<String> = Vec::new();
     for file in files {
-        let Some(language) = language_for_path(file) else {
+        let Some(spec) = server_spec_for_path(file, &config.lsp) else {
+            notes.push(missing_server_for_path(file));
             continue;
         };
-        if let Some((_, paths)) = grouped.iter_mut().find(|(item, _)| *item == language) {
+        if let Some((_, paths)) = grouped.iter_mut().find(|(item, _)| *item == spec) {
             paths.push(file.clone());
         } else {
-            grouped.push((language, vec![file.clone()]));
+            grouped.push((spec, vec![file.clone()]));
         }
     }
     if grouped.is_empty() {
-        return Err("no supported language files to check".to_string());
+        if notes.is_empty() {
+            return Err("no supported language files to check".to_string());
+        }
+        return Err(notes.join("; "));
     }
     let mut diagnostics: Vec<Value> = Vec::new();
     let mut servers: Vec<String> = Vec::new();
-    let mut notes: Vec<String> = Vec::new();
-    for (language, paths) in grouped {
-        let Some(spec) = detect_server(language) else {
-            notes.push(missing_server_message(language));
-            continue;
-        };
+    for (spec, paths) in grouped {
+        let language = spec.language;
         let server = spec.name().to_string();
         let mut client = LspClient::start_with(cwd, spec).await?;
         servers.push(server.clone());
@@ -669,6 +796,7 @@ pub async fn diagnostics_for_files(cwd: &Path, files: &[PathBuf]) -> Result<Valu
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
 
     const MOCK_SERVER: &str = r#"import json
 import sys
@@ -713,7 +841,12 @@ while True:
         break
     method = msg.get("method")
     if method == "initialize":
-        send({"jsonrpc": "2.0", "id": msg["id"], "result": {"capabilities": {"hoverProvider": True, "definitionProvider": True, "documentSymbolProvider": True}}})
+        caps = msg["params"]["capabilities"]["textDocument"]
+        missing = [key for key in ("references", "rename", "codeAction") if key not in caps]
+        if missing:
+            send({"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32602, "message": "missing capabilities: " + ",".join(missing)}})
+            continue
+        send({"jsonrpc": "2.0", "id": msg["id"], "result": {"capabilities": {"hoverProvider": True, "definitionProvider": True, "documentSymbolProvider": True, "referencesProvider": True, "renameProvider": True, "codeActionProvider": True}}})
         send({"jsonrpc": "2.0", "id": 900, "method": "workspace/configuration", "params": {"items": [{"section": "demo"}]}})
     elif method == "initialized":
         pass
@@ -736,6 +869,8 @@ while True:
         send({"jsonrpc": "2.0", "id": msg["id"], "result": [{"uri": msg["params"]["textDocument"]["uri"], "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}}]})
     elif method == "textDocument/documentSymbol":
         send({"jsonrpc": "2.0", "id": msg["id"], "result": [{"name": "demo", "kind": 12, "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}, "selectionRange": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}}]})
+    elif method == "demo/slow":
+        pass
     elif method == "shutdown":
         send({"jsonrpc": "2.0", "id": msg["id"], "result": None})
     elif method == "exit":
@@ -747,6 +882,60 @@ while True:
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn configured_server_map_matches_extensions() {
+        let config = tipple_config::LspConfig {
+            servers: vec![tipple_config::LspServerConfig {
+                command: "python3".to_string(),
+                args: vec!["-u".to_string(), "stub.py".to_string()],
+                extensions: vec!["rb".to_string(), ".RB".to_string()],
+                env: BTreeMap::from([("DEMO".to_string(), "1".to_string())]),
+            }],
+            timeout_secs: None,
+            diagnostics_timeout_secs: None,
+        };
+        let spec = server_spec_for_path(Path::new("script.rb"), &config).unwrap();
+        assert_eq!(spec.language, Language::Custom);
+        assert_eq!(spec.command, "python3");
+        assert_eq!(spec.args, vec!["-u", "stub.py"]);
+        assert_eq!(spec.env, vec![("DEMO".to_string(), "1".to_string())]);
+        let upper = server_spec_for_path(Path::new("SCRIPT.RB"), &config).unwrap();
+        assert_eq!(upper.command, "python3");
+        assert!(server_spec_for_path(Path::new("notes.xyz"), &config).is_none());
+        let empty = tipple_config::LspConfig::default();
+        assert!(server_spec_for_path(Path::new("notes.xyz"), &empty).is_none());
+        assert!(missing_server_for_path(Path::new("notes.xyz")).contains("[[lsp.server]]"));
+        assert!(missing_server_for_path(Path::new("main.rs")).contains("rust-analyzer"));
+    }
+
+    #[tokio::test]
+    async fn slow_requests_time_out_and_cancel_while_the_session_survives() {
+        if find_executable("python3").is_none() {
+            return;
+        }
+        let dir = temp_dir("lsp-timeout");
+        let script = dir.join("mock_lsp.py");
+        std::fs::write(&script, MOCK_SERVER).unwrap();
+        let doc = dir.join("demo.ts");
+        std::fs::write(&doc, "const ok = 1;\n").unwrap();
+        let spec = ServerSpec {
+            language: Language::TypeScript,
+            command: "python3".to_string(),
+            args: vec!["-u".to_string(), script.display().to_string()],
+            env: Vec::new(),
+        };
+        let mut client = LspClient::start_with(&dir, spec).await.unwrap();
+        client.set_timeout(Duration::from_millis(250));
+        let uri = client.open_document(&doc, "const ok = 1;\n").await.unwrap();
+        let timed_out = client.request("demo/slow", Value::Null).await;
+        assert!(timed_out.is_err());
+        assert!(timed_out.unwrap_err().contains("timed out"));
+        let hover = client.hover(&uri, 0, 0).await.unwrap();
+        assert!(hover.to_string().contains("hover:"));
+        client.stop().await;
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -865,6 +1054,7 @@ while True:
             language: Language::TypeScript,
             command: "python3".to_string(),
             args: vec!["-u".to_string(), script.display().to_string()],
+            env: Vec::new(),
         };
         let mut client = LspClient::start_with(&dir, spec).await.unwrap();
         assert_eq!(client.server_name(), "python3");
@@ -899,7 +1089,9 @@ while True:
         let file = dir.join("notes.txt");
         std::fs::write(&file, "hello").unwrap();
         let result = diagnostics_for_files(&dir, &[file]).await;
-        assert!(result.unwrap_err().contains("no supported language files"));
+        let message = result.unwrap_err();
+        assert!(message.contains("no language server configured for .txt files"));
+        assert!(message.contains("[[lsp.server]]"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

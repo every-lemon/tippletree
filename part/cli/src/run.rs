@@ -440,6 +440,7 @@ async fn stream_history_cancel(
     let mut need_newline = false;
     let mut reasoning = String::new();
     let mut saw_error = false;
+    let mut ladder_notes: Vec<String> = Vec::new();
 
     while let Some(event) = rx.recv().await {
         if json {
@@ -496,6 +497,34 @@ async fn stream_history_cancel(
                 AgentEvent::TodoUpdated { .. } => {}
                 AgentEvent::ModelFallback { .. } => {}
                 AgentEvent::AutoContinue { .. } => {}
+                AgentEvent::FailureLadder {
+                    class,
+                    rung,
+                    max,
+                    resolved,
+                    escalated,
+                } => {
+                    let status = if *escalated {
+                        "escalated to user"
+                    } else if *resolved {
+                        "resolved"
+                    } else {
+                        "retrying"
+                    };
+                    if need_newline {
+                        let _ = writeln!(out);
+                        need_newline = false;
+                    }
+                    let _ = writeln!(
+                        err,
+                        "[failure ladder] {class}: {status} at rung {rung}/{max}"
+                    );
+                    if *resolved {
+                        ladder_notes.push(format!("{class}@{rung}"));
+                    } else if *escalated {
+                        ladder_notes.push(format!("{class} (escalated)"));
+                    }
+                }
                 AgentEvent::BudgetWarning { .. } | AgentEvent::BudgetExceeded { .. } => {}
                 AgentEvent::ProviderWait { .. } => {}
                 AgentEvent::Done {
@@ -514,9 +543,14 @@ async fn stream_history_cancel(
                     let cost = cost_usd
                         .map(|value| format!(" · ${value:.4}"))
                         .unwrap_or_default();
+                    let ladder = if ladder_notes.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" · failures: {}", ladder_notes.join(", "))
+                    };
                     let _ = writeln!(
                         out,
-                        "[{turns} turns · {} in / {} out tokens{cost}]",
+                        "[{turns} turns · {} in / {} out tokens{cost}{ladder}]",
                         usage.input_tokens, usage.output_tokens
                     );
                     if !matches!(stop_reason, StopReason::EndTurn | StopReason::StopSequence) {
