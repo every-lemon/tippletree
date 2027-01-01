@@ -731,6 +731,7 @@ mod tests {
             provider_factory: factory,
             default_agent: Some("general".to_string()),
             live: Default::default(),
+            on_config_reload: None,
         };
         (options, dir)
     }

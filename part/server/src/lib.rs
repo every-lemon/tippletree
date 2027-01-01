@@ -48,6 +48,7 @@ pub struct ServeOptions {
     pub provider_factory: ProviderFactory,
     pub default_agent: Option<String>,
     pub live: LiveOptions,
+    pub on_config_reload: Option<Arc<dyn Fn(&Config) + Send + Sync>>,
 }
 
 impl ServeOptions {
@@ -68,6 +69,7 @@ impl ServeOptions {
             provider_factory,
             default_agent: None,
             live: LiveOptions::default(),
+            on_config_reload: None,
         }
     }
 }
@@ -122,10 +124,17 @@ where
 
     let gate = Arc::new(ApprovalGate::new(out_tx.clone()));
     let review_gate = Arc::new(ReviewGate::new(out_tx.clone()));
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let watcher = tipple_config::ConfigWatcher::seeded(
+        tipple_config::paths(),
+        cwd,
+        options.config.clone(),
+    );
     let second_opinion_gate = Arc::new(SecondOpinionGate::new(out_tx.clone()));
     let live_options = options.live.clone();
     let mut server = Server {
         options,
+        watcher,
         gate,
         review_gate,
         second_opinion_gate,
@@ -457,6 +466,7 @@ impl SecondOpinionGate {
 
 struct Server {
     options: ServeOptions,
+    watcher: tipple_config::ConfigWatcher,
     gate: Arc<ApprovalGate>,
     review_gate: Arc<ReviewGate>,
     second_opinion_gate: Arc<SecondOpinionGate>,
@@ -514,7 +524,34 @@ impl Server {
         }));
     }
 
+    fn refresh_config(&mut self) {
+        match self.watcher.poll() {
+            tipple_config::ReloadOutcome::Unchanged => {}
+            tipple_config::ReloadOutcome::Reloaded(loaded) => {
+                let config = loaded.config.clone();
+                self.options.config = config.clone();
+                if let Some(hook) = &self.options.on_config_reload {
+                    hook(&config);
+                }
+                let profile = loaded.profile.clone().unwrap_or_default();
+                self.send_value(json!({
+                    "jsonrpc": "2.0",
+                    "method": "config/reloaded",
+                    "params": {"profile": profile}
+                }));
+            }
+            tipple_config::ReloadOutcome::Invalid(message) => {
+                self.send_value(json!({
+                    "jsonrpc": "2.0",
+                    "method": "config/error",
+                    "params": {"message": message}
+                }));
+            }
+        }
+    }
+
     async fn handle_incoming(&mut self, raw: &str) {
+        self.refresh_config();
         let message: Value = match serde_json::from_str(raw) {
             Ok(value) => value,
             Err(err) => {
@@ -1926,6 +1963,7 @@ mod tests {
             provider_factory: Arc::new(move |_, _| Ok(provider.clone())),
             default_agent: None,
             live: Default::default(),
+            on_config_reload: None,
         }
     }
 

@@ -76,6 +76,7 @@ pub enum CoreCommand {
     RefreshPermissions,
     TogglePermission(PermissionEntry),
     RemoveSessionGrant(PermissionEntry),
+    ReloadConfig(Config),
     Quit,
 }
 
@@ -350,6 +351,10 @@ impl PermissionRuntime {
 
     fn clear_session_grants(&mut self) {
         self.grants.clear();
+    }
+
+    fn reload(&mut self, config: &Config) {
+        self.config = config.clone();
     }
 }
 
@@ -962,6 +967,15 @@ impl Worker {
                 None
             }
         }
+    }
+
+    fn reload_config(&mut self, config: Config) {
+        self.registry = ProviderRegistry::from_config(&config);
+        if let Ok(mut permissions) = self.permissions.lock() {
+            permissions.reload(&config);
+        }
+        self.config = config;
+        self.emit(AppEvent::Info("config reloaded".to_string()));
     }
 
     fn resolve_provider(&self) -> Result<Arc<dyn tipple_provider::Provider>, tipple_provider::ProviderError> {
@@ -1638,12 +1652,23 @@ impl Worker {
 
     fn save_provider(&mut self, provider: String, api_key: String, model: String) {
         let provider = provider.to_ascii_lowercase();
-        let entry = self
-            .config
-            .providers
-            .entry(provider.clone())
-            .or_insert_with(ProviderConfig::default);
-        entry.api_key = Some(api_key.trim().to_string());
+        let trimmed = api_key.trim().to_string();
+        let stored = tipple_config::store_api_key(&provider, &trimmed);
+        match stored {
+            Ok(_) => {
+                if let Some(entry) = self.config.providers.get_mut(&provider) {
+                    entry.api_key = None;
+                }
+            }
+            Err(_) => {
+                let entry = self
+                    .config
+                    .providers
+                    .entry(provider.clone())
+                    .or_insert_with(ProviderConfig::default);
+                entry.api_key = Some(trimmed);
+            }
+        }
         self.config.general.default_provider = Some(provider.clone());
         self.config.general.default_model = Some(model.clone());
         if let Err(err) = tipple_config::save(&self.config) {
@@ -1922,6 +1947,7 @@ async fn run_worker(
                             worker.rename_session(id, title);
                         }
                         Some(CoreCommand::RefreshPermissions) => worker.emit_permissions(),
+                        Some(CoreCommand::ReloadConfig(config)) => worker.reload_config(config),
                         Some(CoreCommand::TogglePermission(entry)) => {
                             worker.toggle_permission(&entry);
                             worker.emit_permissions();
@@ -2047,6 +2073,7 @@ async fn run_worker(
                 }) => worker.save_provider(provider, api_key, model),
                 Some(CoreCommand::SaveTheme { theme }) => worker.save_theme(theme),
                 Some(CoreCommand::ChangeWorkspace(path)) => worker.change_workspace(path),
+                Some(CoreCommand::ReloadConfig(config)) => worker.reload_config(config),
                 Some(CoreCommand::RefreshPermissions) => worker.emit_permissions(),
                 Some(CoreCommand::TogglePermission(entry)) => {
                     worker.toggle_permission(&entry);

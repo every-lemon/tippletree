@@ -239,6 +239,14 @@ pub struct ChatRuntime {
 }
 
 impl ChatRuntime {
+    pub fn apply_config(&mut self, config: Config) {
+        let registry = tipple_provider::ProviderRegistry::from_config(&config);
+        if let Ok(provider) = registry.resolve(&self.provider_name) {
+            self.provider = provider;
+        }
+        self.config = config;
+    }
+
     fn build_loop(&self) -> (tipple_loop::LoopConfig, Arc<tipple_tools::ToolRegistry>) {
         let tools = apply_agent_tools(tool_registry_in(&self.config, &self.cwd), &self.agent);
         if self.config.review.enabled && !self.config.review.auto_approve {
@@ -877,6 +885,7 @@ pub async fn run_chat_loop<R: BufRead, W: Write, E: Write>(
     err: &mut E,
     watch_signals: bool,
 ) -> i32 {
+    let mut watcher = tipple_config::ConfigWatcher::new();
     loop {
         let line = match read_prompt(input, out) {
             Ok(Some(line)) => line,
@@ -886,6 +895,16 @@ pub async fn run_chat_loop<R: BufRead, W: Write, E: Write>(
                 return 1;
             }
         };
+        match watcher.poll() {
+            tipple_config::ReloadOutcome::Unchanged => {}
+            tipple_config::ReloadOutcome::Reloaded(loaded) => {
+                runtime.apply_config(loaded.config);
+                let _ = writeln!(out, "[config reloaded]");
+            }
+            tipple_config::ReloadOutcome::Invalid(message) => {
+                let _ = writeln!(err, "config reload failed: {message}");
+            }
+        }
         let command = parse_chat_input(&line);
         if let ChatCommand::Prompt(prompt) = &command {
             runtime

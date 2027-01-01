@@ -31,6 +31,12 @@ impl Backend {
         matches!(self, Backend::Core(_))
     }
 
+    pub fn reload_config(&mut self, config: &tipple_config::Config) {
+        if let Backend::Core(runtime) = self {
+            runtime.send(CoreCommand::ReloadConfig(config.clone()));
+        }
+    }
+
     pub fn dispatch(&mut self, effects: Vec<Effect>) {
         for effect in effects {
             match self {
@@ -380,6 +386,42 @@ fn handle_open_effects(
     Ok(())
 }
 
+fn apply_config_watch(
+    state: &mut TuiState,
+    backends: &mut HashMap<u64, Backend>,
+    watcher: &mut tipple_config::ConfigWatcher,
+    watched: &mut tipple_config::Config,
+) {
+    match watcher.poll() {
+        tipple_config::ReloadOutcome::Unchanged => {}
+        tipple_config::ReloadOutcome::Reloaded(loaded) => {
+            let config = loaded.config;
+            if config.general.theme != watched.general.theme {
+                state.set_theme(&config.general.theme);
+            }
+            if config.keys != watched.keys {
+                state.keymap = crate::keymap::Keymap::from_config(&config.keys);
+                for warning in state.keymap.warnings.clone() {
+                    state.messages.push(crate::state::Message::new(
+                        crate::state::Role::System,
+                        format!("keybinding warning: {warning}"),
+                    ));
+                }
+            }
+            for backend in backends.values_mut() {
+                backend.reload_config(&config);
+            }
+            *watched = config;
+            state.apply(Event::App(AppEvent::Info("config reloaded".to_string())));
+        }
+        tipple_config::ReloadOutcome::Invalid(message) => {
+            state.apply(Event::App(AppEvent::Info(format!(
+                "config reload failed: {message}"
+            ))));
+        }
+    }
+}
+
 fn event_loop(
     terminal: &mut TermBackend,
     guard: &mut TerminalGuard,
@@ -403,6 +445,9 @@ fn event_loop(
     }
     let mut update_rx: Option<std::sync::mpsc::Receiver<AppEvent>> = None;
     let update_config = tipple_config::load().unwrap_or_default();
+    let mut config_watcher = tipple_config::ConfigWatcher::new();
+    let mut watched_config = config_watcher.current().clone();
+    let mut last_config_poll = Instant::now();
     state.keymap = crate::keymap::Keymap::from_config(&update_config.keys);
     for warning in state.keymap.warnings.clone() {
         state.messages.push(crate::state::Message::new(
@@ -536,6 +581,15 @@ fn event_loop(
         let now = Instant::now();
         let dt = now.duration_since(last).as_millis() as u64;
         last = now;
+        if last_config_poll.elapsed() >= Duration::from_millis(750) {
+            last_config_poll = Instant::now();
+            apply_config_watch(
+                &mut state,
+                &mut backends,
+                &mut config_watcher,
+                &mut watched_config,
+            );
+        }
         if dt > 0 {
             let active_id = state.active_tab_id();
             if let Some(backend) = backends.get_mut(&active_id) {

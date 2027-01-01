@@ -1,4 +1,5 @@
 pub mod auto_pr;
+pub mod ast;
 pub mod builtins;
 pub mod ci_watch;
 pub mod pr_review;
