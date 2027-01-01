@@ -45,21 +45,51 @@ fn goal(messages: &[Message]) -> Option<String> {
         .filter(|text| !text.is_empty())
 }
 
+fn tool_result_text(message: &Message) -> String {
+    message
+        .content
+        .iter()
+        .filter_map(|block| match block {
+            tipple_provider::Content::ToolResult { content, .. } => Some(content.as_str()),
+            _ => None,
+        })
+        .collect::<Vec<&str>>()
+        .join("\n")
+}
+
+fn called_tools(message: &Message) -> Vec<String> {
+    message
+        .content
+        .iter()
+        .filter_map(|block| match block {
+            tipple_provider::Content::ToolUse { name, .. } => Some(name.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
 fn last_step(messages: &[Message]) -> Option<String> {
     for message in messages.iter().rev() {
-        if message.role == Role::System {
-            continue;
-        }
-        let text = message.text();
-        if text.trim().is_empty() {
-            continue;
-        }
-        let label = match message.role {
-            Role::Tool => "tool result",
-            Role::Assistant => "assistant",
+        match message.role {
+            Role::Tool => {
+                let text = tool_result_text(message);
+                if text.trim().is_empty() {
+                    continue;
+                }
+                return Some(format!("tool result: {}", preview(&text, PREVIEW_CHARS)));
+            }
+            Role::Assistant => {
+                let text = message.text();
+                if !text.trim().is_empty() {
+                    return Some(format!("assistant: {}", preview(&text, PREVIEW_CHARS)));
+                }
+                let calls = called_tools(message);
+                if !calls.is_empty() {
+                    return Some(format!("assistant called: {}", calls.join(", ")));
+                }
+            }
             _ => continue,
-        };
-        return Some(format!("{label}: {}", preview(&text, PREVIEW_CHARS)));
+        }
     }
     None
 }
@@ -106,6 +136,59 @@ pub fn build_handoff_note(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn last_step_reads_tool_results_and_tool_calls() {
+        let messages = vec![
+            Message::user("fix it"),
+            Message::new(
+                Role::Assistant,
+                vec![Content::tool_use(
+                    "call_1",
+                    "shell",
+                    json!({"command": "ls"}),
+                )],
+            ),
+            Message::new(
+                Role::Tool,
+                vec![Content::tool_result(
+                    "call_1",
+                    "compile error in src/lib.rs",
+                    true,
+                )],
+            ),
+        ];
+        let text = handoff_text(
+            &HandoffReason::TurnLimit {
+                turns: 2,
+                max_turns: 2,
+            },
+            &messages,
+            &[],
+        );
+        assert!(text.contains("Last step: tool result: compile error in src/lib.rs"));
+        let called = vec![
+            Message::user("fix it"),
+            Message::new(
+                Role::Assistant,
+                vec![Content::tool_use(
+                    "call_1",
+                    "shell",
+                    json!({"command": "ls"}),
+                )],
+            ),
+        ];
+        let text = handoff_text(
+            &HandoffReason::TurnLimit {
+                turns: 2,
+                max_turns: 2,
+            },
+            &called,
+            &[],
+        );
+        assert!(text.contains("Last step: assistant called: shell"));
+    }
 
     fn todos() -> Vec<TodoItem> {
         vec![
