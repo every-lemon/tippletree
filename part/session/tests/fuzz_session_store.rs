@@ -178,5 +178,8 @@ fn garbage_lines_are_skipped_and_partial_tails_are_tolerated() {
     assert_eq!(state.messages[0].text(), "first");
     let turns = session.turns().unwrap();
     assert_eq!(turns.len(), 1);
+    assert_eq!(session.truncate_user_messages(1).unwrap(), 0);
+    assert_eq!(session.truncate_messages(2).unwrap(), 0);
+    assert_eq!(store.load(session.id()).unwrap().messages.len(), 2);
     let _ = std::fs::remove_dir_all(&dir);
 }

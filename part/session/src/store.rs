@@ -1186,8 +1186,10 @@ impl Session {
             if line.trim().is_empty() {
                 continue;
             }
-            let value: Value =
-                serde_json::from_str(line).map_err(|err| SessionError::Io(err.to_string()))?;
+            let Ok(value) = serde_json::from_str::<Value>(line) else {
+                kept_lines.push(line.to_string());
+                continue;
+            };
             let is_message = value.get("type").and_then(Value::as_str) == Some("message");
             if is_message {
                 seen_messages += 1;
@@ -1220,8 +1222,10 @@ impl Session {
             if line.trim().is_empty() {
                 continue;
             }
-            let value: Value =
-                serde_json::from_str(line).map_err(|err| SessionError::Io(err.to_string()))?;
+            let Ok(value) = serde_json::from_str::<Value>(line) else {
+                kept_lines.push(line.to_string());
+                continue;
+            };
             let is_message = value.get("type").and_then(Value::as_str) == Some("message");
             if is_message {
                 if cutoff {
@@ -1259,8 +1263,9 @@ impl Session {
             if line.trim().is_empty() {
                 continue;
             }
-            let value: Value =
-                serde_json::from_str(line).map_err(|err| SessionError::Io(err.to_string()))?;
+            let Ok(value) = serde_json::from_str::<Value>(line) else {
+                continue;
+            };
             if value.get("type").and_then(Value::as_str) != Some("message") {
                 continue;
             }
@@ -1300,8 +1305,10 @@ impl Session {
             if line.trim().is_empty() {
                 continue;
             }
-            let value: Value =
-                serde_json::from_str(line).map_err(|err| SessionError::Io(err.to_string()))?;
+            let Ok(value) = serde_json::from_str::<Value>(line) else {
+                kept.push(line.to_string());
+                continue;
+            };
             let is_message = value.get("type").and_then(Value::as_str) == Some("message");
             if !is_message {
                 kept.push(line.to_string());
