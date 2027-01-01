@@ -469,7 +469,7 @@ fn sync_hub_push_pull_and_status_use_hub_backend() {
     let memory_c = c.join("config").join("tippletree").join("memory.md");
     fs::write(&memory_a, "hub push fact\n").unwrap();
 
-    let status_a = run_tipple(&a, &["sync", "status", "--json"]);
+    let status_a = run_tipple(&a, &["sync", "--json", "status"]);
     assert!(status_a.status.success(), "{}", stderr(&status_a));
     let parsed_a: serde_json::Value =
         serde_json::from_str(&stdout(&status_a)).expect("sync status JSON");
@@ -492,7 +492,7 @@ fn sync_hub_push_pull_and_status_use_hub_backend() {
         stdout(&push)
     );
 
-    let status_b = run_tipple(&b, &["sync", "status", "--json"]);
+    let status_b = run_tipple(&b, &["sync", "--json", "status"]);
     assert!(status_b.status.success(), "{}", stderr(&status_b));
     let parsed_b: serde_json::Value =
         serde_json::from_str(&stdout(&status_b)).expect("sync status JSON");
