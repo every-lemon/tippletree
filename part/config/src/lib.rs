@@ -494,6 +494,50 @@ impl Default for SubagentsConfig {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TeamMemberConfig {
+    pub name: String,
+    pub agent: String,
+    pub description: String,
+    pub model: Option<String>,
+    pub max_turns: Option<usize>,
+}
+
+impl Default for TeamMemberConfig {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            agent: "general".to_string(),
+            description: String::new(),
+            model: None,
+            max_turns: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TeamConfig {
+    pub description: String,
+    pub members: Vec<TeamMemberConfig>,
+}
+
+impl TeamConfig {
+    pub fn member(&self, name: &str) -> Option<&TeamMemberConfig> {
+        self.members
+            .iter()
+            .find(|member| member.name.eq_ignore_ascii_case(name))
+    }
+
+    pub fn member_names(&self) -> Vec<&str> {
+        self.members
+            .iter()
+            .map(|member| member.name.as_str())
+            .collect()
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SessionsConfig {
@@ -793,6 +837,8 @@ pub struct Config {
     pub mcp: McpConfig,
     pub compaction: CompactionConfig,
     pub subagents: SubagentsConfig,
+    #[serde(default)]
+    pub teams: BTreeMap<String, TeamConfig>,
     pub hooks: HooksConfig,
     pub review: ReviewConfig,
     pub safeguard: SafeguardConfig,
@@ -820,6 +866,7 @@ impl Default for Config {
             mcp: McpConfig::default(),
             compaction: CompactionConfig::default(),
             subagents: SubagentsConfig::default(),
+            teams: BTreeMap::new(),
             hooks: HooksConfig::default(),
             review: ReviewConfig::default(),
             safeguard: SafeguardConfig::default(),
@@ -1452,6 +1499,31 @@ mod tests {
         let explore = loaded.subagents.types.get("explore").unwrap();
         assert_eq!(explore.model.as_deref(), Some("cheap-model"));
         assert_eq!(explore.max_turns, Some(3));
+    }
+
+    #[test]
+    fn team_config_parses() {
+        let defaults = Config::default();
+        assert!(defaults.teams.is_empty());
+        let dir = TempDir::new("teams");
+        let path = dir.path.join("config.toml");
+        fs::write(
+            &path,
+            "[teams.review]\ndescription = \"review crew\"\n\n[[teams.review.members]]\nname = \"scout\"\nagent = \"explore\"\ndescription = \"maps the codebase\"\n\n[[teams.review.members]]\nname = \"critic\"\ndescription = \"finds bugs\"\nmodel = \"claude-haiku-4-5\"\nmax_turns = 3\n",
+        )
+        .unwrap();
+        let loaded = load_from(&path).unwrap();
+        let team = loaded.teams.get("review").unwrap();
+        assert_eq!(team.description, "review crew");
+        assert_eq!(team.member_names(), vec!["scout", "critic"]);
+        let scout = team.member("scout").unwrap();
+        assert_eq!(scout.agent, "explore");
+        assert_eq!(scout.description, "maps the codebase");
+        assert_eq!(scout.max_turns, None);
+        let critic = team.member("CRITIC").unwrap();
+        assert_eq!(critic.agent, "general");
+        assert_eq!(critic.model.as_deref(), Some("claude-haiku-4-5"));
+        assert_eq!(critic.max_turns, Some(3));
     }
 
     #[test]

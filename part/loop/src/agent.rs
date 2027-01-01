@@ -792,6 +792,35 @@ impl AgentLoop {
             }
         }
 
+        if !self.config.teams.is_empty() && !self.tools.contains("team_task") {
+            let snapshot = self.tools.snapshot();
+            let task_tool = Arc::new(
+                crate::team::TeamTaskTool::new(
+                    self.provider.clone(),
+                    snapshot,
+                    self.config.clone(),
+                    self.cwd.clone(),
+                    sink.clone(),
+                    cancel.clone(),
+                    self.session.clone(),
+                )
+                .with_providers(providers.clone()),
+            );
+            self.tools.register_dynamic(task_tool.clone());
+            self.tools
+                .register_dynamic(Arc::new(crate::team::TeamParallelTool::new(task_tool)));
+            tool_definitions = self
+                .tools
+                .definitions()
+                .into_iter()
+                .map(|definition| ToolDef {
+                    name: definition.name,
+                    description: definition.description,
+                    input_schema: definition.input_schema,
+                })
+                .collect();
+        }
+
         if !hooks.is_empty() {
             let outcome = hooks
                 .run(
@@ -1066,6 +1095,13 @@ impl AgentLoop {
                 if let Some(system) = effective_system.as_mut() {
                     system.push_str("\n\n");
                     system.push_str(&mcp_context);
+                }
+            }
+            let team_prompt = crate::team::team_system_prompt(&self.config);
+            if !team_prompt.is_empty() {
+                if let Some(system) = effective_system.as_mut() {
+                    system.push_str("\n\n");
+                    system.push_str(&team_prompt);
                 }
             }
             let auto_continue_max = self.config.auto_continue_max;
