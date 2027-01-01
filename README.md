@@ -231,6 +231,10 @@ writes `config.toml` for you.
   route to approve each `write`/`edit`/`apply_patch` tool call before it runs,
   rejecting unsafe changes with the reviewer's reason (set `consensus_tools`
   to change the gated tools or `block_on_unavailable` to fail closed).
+- Failure triage: failed `shell` results append a `[failure triage]`
+  classification line, and the `triage_failure` tool classifies build, test,
+  permission, dependency, network, timeout, runtime, and not-found failures
+  with next-step hints.
 - Update notice: the TUI checks GitHub releases at most once a day (cached
   in the state dir, never blocking startup) and shows an `update available`
   hint in the status bar; turn it off with `[general] check_for_updates = false`.

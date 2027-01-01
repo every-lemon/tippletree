@@ -6,6 +6,7 @@ pub mod commit;
 pub mod debug;
 pub mod diagnostics;
 pub mod edit;
+pub mod failure_triage;
 pub mod git;
 pub mod glob;
 pub mod grep;
@@ -94,6 +95,7 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(ast::AstSearchTool),
         Arc::new(ast::AstEditTool),
         Arc::new(notebook::NotebookTool),
+        Arc::new(failure_triage::TriageFailureTool),
         Arc::new(issues::IssueListTool),
         Arc::new(issues::IssueShowTool),
         Arc::new(issues::IssueCreateTool),

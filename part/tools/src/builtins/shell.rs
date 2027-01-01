@@ -15,6 +15,26 @@ use tipple_sandbox::{apply_limits, kill_process_group, PathMode};
 pub const DEFAULT_TIMEOUT_MS: u64 = 120_000;
 const MAX_OUTPUT_CHARS: usize = 100_000;
 
+fn with_triage(mut output: ToolOutput, command: &str, exit_code: i32) -> ToolOutput {
+    if output.is_error {
+        let triage = crate::failure_triage::classify_failure(
+            &output.content,
+            Some(command),
+            Some(exit_code),
+        );
+        let line = crate::failure_triage::triage_line(&triage);
+        if !output.content.trim().is_empty() {
+            if !output.content.ends_with('\n') {
+                output.content.push('\n');
+            }
+            output.content.push_str(&line);
+        } else {
+            output.content = line;
+        }
+    }
+    output
+}
+
 pub struct ShellTool {
     session: Arc<Mutex<Option<ShellSession>>>,
 }
@@ -150,7 +170,7 @@ impl Tool for ShellTool {
                         session.shutdown().await;
                     }
                     let message = format!("command timed out after {timeout_ms} ms");
-                    return Ok(ToolOutput {
+                    let output = ToolOutput {
                         content: message.clone(),
                         is_error: true,
                         display: ToolDisplay::new(ToolKind::Shell, command.to_string())
@@ -158,7 +178,8 @@ impl Tool for ShellTool {
                         images: Vec::new(),
                         usage: None,
                         cost_usd: None,
-                    });
+                    };
+                    return Ok(with_triage(output, command, -1));
                 }
                 Ok(result) => {
                     let mut content = truncate_output(&result.output, MAX_OUTPUT_CHARS);
@@ -167,7 +188,7 @@ impl Tool for ShellTool {
                     }
                     record_failure(&cwd, command, result.exit_code, &content);
                     let preview = first_lines(&content, 12);
-                    return Ok(ToolOutput {
+                    let output = ToolOutput {
                         content,
                         is_error: result.exit_code != 0,
                         display: ToolDisplay::new(ToolKind::Shell, command.to_string())
@@ -175,7 +196,8 @@ impl Tool for ShellTool {
                         images: Vec::new(),
                         usage: None,
                         cost_usd: None,
-                    });
+                    };
+                    return Ok(with_triage(output, command, result.exit_code));
                 }
                 Err(message) => {
                     if let Some(session) = guard.take() {
@@ -258,14 +280,15 @@ impl Tool for ShellTool {
             record_failure(&cwd, command, exit_code, &content);
         }
         let preview = first_lines(&content, 12);
-        Ok(ToolOutput {
+        let output = ToolOutput {
             content,
             is_error,
             display: ToolDisplay::new(ToolKind::Shell, command.to_string()).with_preview(preview),
             images: Vec::new(),
             usage: None,
             cost_usd: None,
-        })
+        };
+        Ok(with_triage(output, command, exit_code))
     }
 }
 
