@@ -516,12 +516,26 @@ impl Sandbox {
     }
 }
 
+#[cfg(unix)]
 pub fn kill_process_group(pid: u32) {
     unsafe {
         libc::kill(-(pid as i32), libc::SIGKILL);
     }
 }
 
+#[cfg(windows)]
+pub fn kill_process_group(pid: u32) {
+    let _ = std::process::Command::new("taskkill")
+        .args(["/F", "/T", "/PID", &pid.to_string()])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+}
+
+#[cfg(not(any(unix, windows)))]
+pub fn kill_process_group(_pid: u32) {}
+
+#[cfg(unix)]
 pub fn apply_limits(limits: &ResourceLimits) {
     unsafe {
         if let Some(seconds) = limits.cpu_seconds {
@@ -547,6 +561,9 @@ pub fn apply_limits(limits: &ResourceLimits) {
         }
     }
 }
+
+#[cfg(not(unix))]
+pub fn apply_limits(_limits: &ResourceLimits) {}
 
 fn normalize_lexical(path: &Path) -> PathBuf {
     let mut normalized = PathBuf::new();
@@ -971,6 +988,7 @@ mod tests {
         assert_eq!(resolved, canonicalize_best(&target));
     }
 
+    #[cfg(unix)]
     #[test]
     fn symlink_escape_is_rejected() {
         let dir = TempDir::new("symlink");

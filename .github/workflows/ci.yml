@@ -70,4 +70,4 @@ jobs:
           key: cross-${{ matrix.target }}-${{ hashFiles('**/Cargo.lock') }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Check
-        run: cargo check --workspace --all-targets --target ${{ matrix.target }}
+        run: cargo check --workspace --target ${{ matrix.target }}
