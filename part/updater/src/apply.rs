@@ -267,6 +267,7 @@ pub fn finalize_verify(
         Ok("update verified".to_string())
     } else {
         restore_backup(fs, target, backup)?;
+        cleanup_staging(fs, staging_dir);
         Err(UpdateError::Verify(
             "new binary failed its health check; previous binary restored".to_string(),
         ))
@@ -326,6 +327,7 @@ pub fn apply_main(args: &[String]) -> i32 {
     }
     if let Err(err) = replace_binary(&fs, &request.target, &request.staged, &request.backup) {
         eprintln!("tipple update: apply failed: {err}");
+        cleanup_staging(&fs, &request.staging_dir);
         return 1;
     }
     let verify = VerifyRequest {
@@ -673,9 +675,13 @@ mod tests {
         let fs = MemoryFs::default();
         fs.put(target.clone(), b"new-binary");
         fs.put(backup.clone(), b"old-binary");
+        fs.put(staging.join("tipple.staged"), b"new-binary");
+        fs.put(staging.join("manifest.json"), b"{}");
         let err = finalize_verify(&fs, false, &target, &backup, &staging).unwrap_err();
         assert!(matches!(err, UpdateError::Verify(_)));
         assert_eq!(fs.get(&target).unwrap(), b"old-binary");
+        assert!(!fs.contains(&staging.join("tipple.staged")));
+        assert!(!fs.contains(&staging.join("manifest.json")));
     }
 
     #[test]

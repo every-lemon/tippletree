@@ -330,10 +330,14 @@ elsewhere, rotate at 5 MB with three backups, and scrub provider API keys and
 tipple --log-level debug doctor
 ```
 
-If `tipple` panics, a report with the message, location, version, platform,
-and the recent log tail is written to `<state dir>/logs/crash-<timestamp>.log`
-and the path is printed. `tipple doctor` shows the log directory and the last
-crash file if present.
+If `tipple` panics, a report with the message, location, version, platform, a
+backtrace, and the recent log tail is written to
+`<state dir>/logs/crash-<timestamp>.log` and the path is printed. The report
+is redacted before writing: known provider keys and `Bearer` tokens, token
+shapes (`ghp_`, `sk-`, `AKIA`, `xoxb-`), `NAME=value` environment assignments,
+and absolute paths outside the workspace are replaced with `[REDACTED]` or
+`[path]`. `tipple doctor` shows the log directory and the last crash file if
+present.
 
 ## `tipple themes list`
 
@@ -1509,7 +1513,9 @@ Import a session previously exported as JSON (`--format json`) or a message
 file in OpenAI or Anthropic format. `auto` (the default) detects the format
 from the JSON shape: a top-level `system`, `max_tokens`, or
 `tool_use`/`tool_result` blocks mean Anthropic; `tool`/`function` roles or
-`tool_calls` mean OpenAI. The imported session is rooted at the current
+`tool_calls` mean OpenAI. Thinking blocks round-trip in the Anthropic format
+with their `signature`; `error: `-prefixed tool results round-trip in the
+OpenAI format with `is_error`. The imported session is rooted at the current
 directory; prints the new session id.
 
 ```sh

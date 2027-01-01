@@ -65,6 +65,7 @@ pub fn stage(
     binary_bytes: &[u8],
     checksums_text: &str,
 ) -> Result<StagingPaths, UpdateError> {
+    cleanup_staging(fs, dir);
     let paths = staging_paths(dir);
     fs.create_dir_all(&paths.dir)?;
     fs.write(&paths.checksums, checksums_text.as_bytes())?;
@@ -313,8 +314,6 @@ mod tests {
 
     #[test]
     fn extract_binary_skips_non_file_entries() {
-        use flate2::write::GzEncoder;
-        use flate2::Compression;
         let symlink_only = symlink_archive(&[]);
         let err = extract_binary("tipple-linux-x86_64.tar.gz", &symlink_only).unwrap_err();
         assert!(matches!(err, UpdateError::MissingAsset(_)));
@@ -387,5 +386,27 @@ mod tests {
         assert_eq!(loaded, manifest);
         cleanup_staging(&fs, &dir);
         assert!(!paths.dir.exists());
+    }
+
+    #[test]
+    fn stage_clears_an_abandoned_staging_directory() {
+        let dir = std::env::temp_dir().join(format!("tipple-staging-stale-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("tipple.staged"), b"stale-binary").unwrap();
+        std::fs::write(dir.join("manifest.json"), b"{\"stale\":true}").unwrap();
+        std::fs::write(dir.join("stray.txt"), b"junk").unwrap();
+        let fs = RealFs;
+        let manifest = StagingManifest {
+            version: "0.0.3".to_string(),
+            tag: "v0.0.3".to_string(),
+            asset_name: "tipple-linux-x86_64.tar.gz".to_string(),
+            sha256: sha256_hex(b"fresh-binary"),
+        };
+        let paths = stage(&fs, &dir, &manifest, b"fresh-binary", "checksums").unwrap();
+        assert_eq!(std::fs::read(&paths.binary).unwrap(), b"fresh-binary");
+        assert_eq!(read_manifest(&fs, &dir).unwrap(), manifest);
+        assert!(!dir.join("stray.txt").exists());
+        cleanup_staging(&fs, &dir);
     }
 }

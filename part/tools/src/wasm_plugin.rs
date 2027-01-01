@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use serde_json::{json, Value};
-use tipple_config::{Permission, PluginToolSpec};
+use tipple_config::PluginToolSpec;
 use wasmtime::{Config, Engine, Instance, Module, Store};
 
 use crate::registry::Tool;
@@ -53,10 +53,6 @@ impl Tool for WasmPluginTool {
 
     fn input_schema(&self) -> Value {
         self.input_schema.clone()
-    }
-
-    fn default_permission(&self) -> Option<Permission> {
-        Some(Permission::Allow)
     }
 
     async fn execute(&self, input: Value, _ctx: &ToolContext) -> Result<ToolOutput, ToolError> {

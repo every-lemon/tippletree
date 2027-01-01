@@ -303,7 +303,12 @@ pub fn cherry_pick(repo: &Path, commits: &[String]) -> Result<Value, String> {
     if commits.is_empty() {
         return Err("cherry-pick requires at least one commit".to_string());
     }
-    let mut args = vec!["cherry-pick"];
+    if let Some(invalid) = commits.iter().find(|commit| commit.starts_with('-')) {
+        return Err(format!(
+            "invalid revision `{invalid}`: revisions cannot start with `-`"
+        ));
+    }
+    let mut args = vec!["cherry-pick", "--"];
     args.extend(commits.iter());
     let output = git_output(repo, &args)?;
     if !output.status.success() {
@@ -553,6 +558,13 @@ mod tests {
         assert_eq!(pull_requests[0]["base"], "main");
         assert_eq!(pull_requests[1]["branch"], "feature-b");
         assert_eq!(pull_requests[1]["base"], "feature-a");
+    }
+
+    #[test]
+    fn cherry_pick_rejects_option_like_revisions() {
+        let dir = repo("cherry-pick-options");
+        let error = cherry_pick(&dir, &["--abort".to_string()]).unwrap_err();
+        assert!(error.contains("cannot start with `-`"), "{error}");
     }
 
     #[test]

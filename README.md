@@ -510,6 +510,7 @@ command reference, and the generated reference pages in sync.
 
 - [docs/install.md](docs/install.md) — installing, updating, and portable mode
 - [docs/release.md](docs/release.md) — release checklist: the release assistant, tagging, archive contents, and post-release verification
+- [docs/compatibility.md](docs/compatibility.md) — compatibility matrix: OSes, terminals, providers, and models, with what CI checks
 - [docs/artifacts.md](docs/artifacts.md) — `tipple artifacts` repository bundle: architecture diagram, report, changelog, PDFs, and index page
 - [docs/semver.md](docs/semver.md) — `tipple semver` public API diff between two refs and the suggested version bump
 - [docs/architecture.md](docs/architecture.md) — workspace crates and dependency direction
