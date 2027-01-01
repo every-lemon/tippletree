@@ -21,12 +21,14 @@ every section has defaults, so an empty file behaves like no file at all.
 | `$XDG_STATE_HOME/tippletree/checkpoints/<session>.json` | file checkpoints for `/undo` |
 | `$XDG_STATE_HOME/tippletree/update/` | staged self-update downloads |
 | `$XDG_STATE_HOME/tippletree/update-check.json` | last TUI update-check result (`checked_at`, `latest`) |
+| `$XDG_STATE_HOME/tippletree/semantic/<repo-hash>/index.json` | semantic search chunk index for a workspace (built lazily on first query) |
 | `$XDG_STATE_HOME/tippletree/usage/ledger.jsonl` | usage ledger with one record per model turn (provider, model, tokens, cost) |
 | `$XDG_STATE_HOME/tippletree/jobs/` | background job records and output logs (override with `TIPPLE_JOBS_DIR`) |
 | `$XDG_STATE_HOME/tippletree/safeguard/audit.jsonl` | Safeguard audit log of blocks, confirmations, and overrides (override with `TIPPLE_SAFEGUARD_LOG`) |
 | `$XDG_STATE_HOME/tippletree/workspaces.json` | recent workspaces for the `/cwd` picker |
 | `$XDG_CONFIG_HOME/tippletree/memory.md` | global persistent memory entries (one `- entry` per line) |
 | `.tippletree/memory.md` in the workspace | project-scoped persistent memory entries |
+| `.tippletree/safe-mode` in the workspace or an ancestor | enable safe mode for every run in that repository (empty marker file) |
 | `.tippletree/env.md` in the workspace or an ancestor | environment recipes listed in the system prompt and runnable with `tipple env` |
 | `$XDG_STATE_HOME/tippletree/telemetry/events.jsonl` | local telemetry events (JSON lines; no prompts or secrets) |
 | `$XDG_STATE_HOME/tippletree/bug-bundle.tar.gz` | default output of `tipple bug bundle` |
@@ -77,6 +79,7 @@ validates the value before saving:
 | `general.theme` (alias `tui.theme`) | built-in or custom theme name |
 | `general.editor` | editor command, e.g. `"code --wait"` |
 | `general.check_for_updates` | `true` or `false` |
+| `general.offline` | `true` or `false` |
 | `general.max_concurrent` | integer at least 1 |
 | `general.log_level` | `error`, `warn`, `info`, `debug`, or `off` |
 | `general.log_file` | log file path |
@@ -89,6 +92,7 @@ validates the value before saving:
 | `pr_review.max_comments` | integer at least 0 (`0` means no limit) |
 | `pr_review.ignore_users` | comma-separated author wildcard patterns (`none` clears) |
 | `ci_watch.enabled`, `ci_watch.auto_push_fixes` | `true` or `false` |
+| `safe_mode.enabled` | `true` or `false` |
 | `ci_watch.poll_interval_secs`, `ci_watch.max_attempts` | integer at least 0 |
 | `ci_watch.react_to` | comma-separated check conclusions (`none` clears) |
 | `ci_watch.fix_command` | shell command (`none`/`unset` clears) |
@@ -96,6 +100,7 @@ validates the value before saving:
 | `issues.repo`, `issues.linear_team_id` | repository `owner/name` or Linear team id (`none` clears) |
 | `issues.github_token`, `issues.linear_api_key` | token/key (`none` clears; stored value is redacted in output) |
 | `issues.labels` | comma-separated default labels (`none` clears) |
+| `issues.triage` | table: `rules`, `assignees`, `duplicate_threshold`, `comment`, `limit` (see [docs/triage.md](triage.md)) |
 | `tools.default` | `allow`, `ask`, or `deny` |
 | `keys.<action>` | key chord for a TUI action, e.g. `keys.quit ctrl+q` |
 
@@ -173,6 +178,48 @@ the active profile:
 - invalid TOML or a broken profile leaves the previous config in place and
   reports the error once, so a half-written edit never breaks a live session.
 
+### `[semantic_search]`
+
+`semantic_search` backs the `semantic_search` tool, `tipple search --semantic`,
+and the TUI search panel's semantic mode. Code files are split into
+symbol-sized chunks (functions, structs, impls, classes, plus fixed line
+windows when no symbol is found), stored in a local index under the state
+directory (`$XDG_STATE_HOME/tippletree/semantic/<repo-hash>/index.json`), and
+refreshed incrementally on the first query: unchanged files are reused,
+edited files are re-chunked, deleted files are dropped, and gitignored,
+binary, symlink, and oversized files are skipped. The index is never built at
+startup.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `enabled` | bool | `true` | turn semantic search on or off |
+| `backend` | string | `"auto"` | `auto`, `fallback`, `ollama`, or `openai` (OpenAI-compatible embeddings, including llama.cpp server) |
+| `base_url` | string | unset | embedding endpoint: `http://127.0.0.1:11434` for Ollama, `http://127.0.0.1:8080/v1` for OpenAI-compatible |
+| `model` | string | unset | embedding model (`nomic-embed-text` for Ollama, `local` for OpenAI-compatible) |
+| `max_file_bytes` | integer | `262144` | skip files larger than this |
+| `chunk_lines` | integer | `40` | maximum lines per chunk (minimum 5) |
+| `max_results` | integer | `10` | default number of hits returned |
+| `timeout_ms` | integer | `15000` | embedding request timeout |
+
+With `backend = "auto"` (the default), embeddings are used only when
+`base_url` or `model` is configured; otherwise TippleTree uses the
+deterministic offline ranking (token overlap, symbol and path matches), so
+search works with no network and no model. When an embedding backend is
+configured but unreachable, refresh records a warning, keeps the chunks, and
+queries fall back to the offline ranking.
+
+```toml
+[semantic_search]
+backend = "ollama"
+base_url = "http://127.0.0.1:11434"
+model = "nomic-embed-text"
+chunk_lines = 40
+max_results = 10
+```
+
+Indexes are tied to the canonical workspace path; separate checkouts get
+separate indexes, and each refresh records the current git `HEAD`.
+
 ### `[general]`
 
 | Key | Type | Default | Meaning |
@@ -186,6 +233,7 @@ the active profile:
 | `log_file` | string | `<state dir>/logs/tippletree.log` | log file path (relative paths resolve from the working directory) |
 | `editor` | string | `$EDITOR`, else `nvim`/`vim`/`nano`/`vi` | editor command used by `/open`, `o`/`Enter` on transcript file references, and the Files panel touched list; e.g. `"code --wait"` |
 | `max_concurrent` | integer | `2` | global default concurrent request limit per provider |
+| `offline` | bool | `false` | offline mode: refuse network tools and update checks, and allow only local model providers (`ollama` or a localhost base URL); `TIPPLETREE_OFFLINE=1` or `--offline` also enables it |
 
 ```toml
 [general]
@@ -195,6 +243,7 @@ default_model = "claude-sonnet-4-5"
 fallback_models = ["claude-haiku-4-5"]
 check_for_updates = true
 max_concurrent = 2
+offline = false
 ```
 
 The TUI asks the GitHub releases API for the latest tag at most once a day,
@@ -202,6 +251,13 @@ caches the answer in the state directory (never blocking startup), and shows
 `update available: vX.Y.Z — run tipple update` in the status bar when a newer
 release exists. Offline checks fail silently and are retried the next day.
 Set `check_for_updates = false` to turn the check off.
+
+With `offline = true` (or `--offline` / `TIPPLETREE_OFFLINE=1`), TippleTree
+does not call the network: `web_search`, `web_fetch`, and issue-tracker tools
+return an offline error, `tipple update` refuses to run, and only local model
+providers are registered (`ollama` and providers whose `base_url` host is
+`localhost` or `127.0.0.1`). Remote providers fail with an offline-mode
+message naming the blocked provider.
 
 ### `[roles]`
 
@@ -281,6 +337,22 @@ Actions: `quit`, `command_palette`, `new_tab`, `close_tab`, `next_tab`,
 `copy_code`, `help`, `files_tab`, `diff_tab`, `todo_tab`, `usage_tab`, `git_tab`,
 `sessions_tab`, `jobs_tab`, and `open_file`. `tipple keys` lists the effective chords and `tipple keys set
 <action> <chord>` writes one to config.
+
+Three presets change the default chords while keeping the rest of the
+defaults: `vim` (leader `ctrl+w`, close tab `ctrl+q`, copy reply `ctrl+y`),
+`emacs` (palette `alt+x`, find `ctrl+s`, copy reply `alt+w`, help `ctrl+h`,
+sidebar `alt+b`), and `chrome` (help `f1`, sidebar `ctrl+shift+b`, copy reply
+`ctrl+shift+c`, palette `ctrl+shift+p`, clear `ctrl+shift+l`). Set one with
+`keys.preset = "vim"`, and individual `[keys]` entries still override the
+preset. `tipple keys preset list` prints the presets and
+`tipple keys preset <name|default>` switches or resets them. Function keys
+`f1` through `f12` are valid chords.
+
+```toml
+[keys]
+preset = "emacs"
+find = "ctrl+r"
+```
 
 ### Opening files in an editor
 
@@ -453,7 +525,7 @@ permission = "allow"
 
 See [snapshots.md](snapshots.md).
 
-#### Lint and coverage: `[tools.lint]` and `[tools.coverage]`
+#### Lint, coverage, and audit: `[tools.lint]`, `[tools.coverage]`, `[tools.audit]`
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -462,8 +534,22 @@ See [snapshots.md](snapshots.md).
 | `lint.timeout` | milliseconds | `120000` | linter timeout |
 | `coverage.command` | string | `""` | override the auto-detected coverage command |
 | `coverage.timeout` | milliseconds | `120000` | coverage run timeout |
+| `audit.auto_after_edit` | bool | `false` | append `[audit]` findings when an edit touches a dependency manifest |
+| `audit.command` | string | `""` | override the auto-detected dependency audit command |
+| `audit.timeout` | milliseconds | `180000` | dependency audit run timeout |
 
 See [quality.md](quality.md).
+
+#### Tool output: `[tools.tool_output]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `compress` | bool | `true` | compress oversized tool results before they reach the model |
+| `max_chars` | integer | `20000` | character budget for one tool result; larger results are stored and compressed |
+| `head_lines` | integer | `80` | leading lines kept in the compressed result |
+| `tail_lines` | integer | `40` | trailing lines kept in the compressed result |
+
+See [tool-output.md](tool-output.md).
 
 #### Shell: `[tools.shell]`
 
@@ -568,6 +654,17 @@ See [long-session.md](long-session.md) for logs, reports, and resuming.
 See [telemetry.md](telemetry.md) for event format, `tipple telemetry`, and
 `tipple bug bundle`.
 
+### `[safe_mode]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `enabled` | bool | `false` | safe mode for untrusted repositories: no network, no package installs, writes confined to the workspace |
+
+Safe mode can also be enabled per run with `--safe`, with `TIPPLE_SAFE_MODE=1`,
+or with a `.tippletree/safe-mode` marker file in the repository. The CLI flag,
+environment variable, and marker only turn it on; they cannot turn it off when
+the config already enables it. See [safe-mode.md](safe-mode.md).
+
 ### `[review]`
 
 | Key | Type | Default | Meaning |
@@ -613,6 +710,21 @@ See [review.md](review.md#second-opinion-review-gate) for controls.
 
 See [subagents.md](subagents.md) for child sessions, permissions, events, and
 CLI usage.
+
+### `[teams.<name>]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `description` | string | `""` | what the team is for; shown to the orchestrator |
+| `members` | array of tables | `[]` | `[[teams.<name>.members]]` entries |
+| `members[].name` | string | required | teammate name the orchestrator addresses |
+| `members[].agent` | string | `general` | agent type: built-in or a custom `agents/*.md` agent |
+| `members[].description` | string | `""` | the teammate's role |
+| `members[].model` | string | unset | model override for this teammate |
+| `members[].max_turns` | integer | unset | turn budget override for this teammate |
+
+See [teams.md](teams.md) for the `team_task` and `team_parallel` tools and
+`tipple run --team`.
 
 ### `[compaction]`
 
@@ -750,7 +862,21 @@ Keys are read from this config or the environment (`GITHUB_TOKEN` / `GH_TOKEN`,
 provider = "github"
 linear_team_id = "team-uuid"
 labels = ["triage"]
+
+[issues.triage]
+assignees = ["alice", "bob"]
+duplicate_threshold = 0.5
+comment = true
+limit = 10
+
+[[issues.triage.rules]]
+label = "bug"
+keywords = ["crash", "panic", "regression"]
 ```
+
+`[issues.triage]` drives `tipple issue triage` and the `issue_triage` tool:
+rule-based labels, duplicate matches, least-loaded assignment, and a proposed
+plan (dry run unless `--apply`). See [docs/triage.md](triage.md).
 
 ### `[commit]`
 
@@ -770,6 +896,33 @@ scan_secrets = true
 stage_all = true
 sign = false
 ```
+
+### `[approval_push]`
+
+Forward `permission/request` approvals from `tipple serve --web` to a phone and
+let the phone approve or deny through the web client.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `enabled` | bool | `false` | send a push notification for each permission request |
+| `provider` | string | `"ntfy"` | `ntfy` (topic URL, headers + body) or `json` (JSON POST payload) |
+| `url` | string | `""` | ntfy topic URL such as `https://ntfy.sh/my-topic`, or a JSON webhook URL |
+| `public_url` | string | bind address | base URL reachable from the phone, used to build the approval link |
+| `timeout_secs` | integer | `0` | auto-deny after this many seconds; `0` waits forever |
+
+```toml
+[approval_push]
+enabled = true
+provider = "ntfy"
+url = "https://ntfy.sh/my-tippletree-topic"
+public_url = "http://192.168.1.20:8787"
+timeout_secs = 300
+```
+
+When no approval arrives before `timeout_secs`, the request is denied and the
+desktop client shows the resolution; the approval link and the phone page are
+served by the same `--web` server, so the phone must be able to reach
+`public_url`. Push delivery uses the `curl` binary.
 
 ### `[budget]`
 
@@ -804,7 +957,9 @@ Written by the settings overlay (`Ctrl+,`). Keys:
 | `mouse` | bool | `true` | mouse capture |
 | `animations` | bool | `true` | shimmer and motion effects; `false` is reduced motion |
 | `wrap` | bool | `true` | wrap long transcript lines |
-| `notify` | bool | `true` | bell + OSC 777 notification when a long turn ends while unfocused |
+| `notify` | bool | `true` | OSC 777 notification when a long turn ends or an approval is needed while unfocused |
+| `notify_sound` | bool | `true` | ring the terminal bell with each notification |
+| `notify_command` | string | empty | shell command run on each notification, with `TIPPLETREE_NOTIFY_TITLE` and `TIPPLETREE_NOTIFY_BODY` set |
 
 ## Markdown definition files
 
@@ -835,6 +990,7 @@ Read the diff and report concrete issues.
 | --- | --- |
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, … (`<PROVIDER>_API_KEY`) | provider credentials, overriding config.toml |
 | `TIPPLETREE_DEMO=1` | offline demo provider (same as `--demo`) |
+| `TIPPLE_SAFE_MODE=1` | enable safe mode (same as `--safe`; `true`, `yes`, and `on` also work) |
 | `TIPPLETREE_PROFILE=<name>` | use a config profile for this run (`none` disables profiles) |
 | `TIPPLETREE_KEYCHAIN=off` | force the secure file secret store instead of the OS keychain |
 | `TIPPLETREE_KEYCHAIN_PROGRAM` | keychain helper binary to invoke instead of `secret-tool`/`security` |

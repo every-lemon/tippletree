@@ -389,7 +389,14 @@ impl Tool for WebSearchTool {
         Some(Permission::Ask)
     }
 
-    async fn execute(&self, input: Value, _ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+    async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        if ctx.offline {
+            return Ok(ToolOutput::error(
+                ToolKind::Other,
+                "web_search",
+                "offline mode: network access is disabled",
+            ));
+        }
         let query = input
             .get("query")
             .and_then(Value::as_str)
@@ -447,5 +454,19 @@ impl Tool for WebSearchTool {
             }
             Err(message) => Ok(ToolOutput::error(ToolKind::Other, "web_search", message)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn offline_mode_refuses_search() {
+        let tool = WebSearchTool::new(Default::default());
+        let ctx = ToolContext::new(".").with_offline(true);
+        let output = tool.execute(json!({"query": "rust"}), &ctx).await.unwrap();
+        assert!(output.is_error);
+        assert!(output.content.contains("offline mode"));
     }
 }
