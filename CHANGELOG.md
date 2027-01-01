@@ -139,6 +139,12 @@ First release of TippleTree, a terminal coding agent.
 
 ### Core features
 
+- Snapshot sandbox: the `snapshot` tool and `tipple snapshot
+  list|create|restore|delete` capture the workspace filesystem (skipping VCS
+  and build directories) and restore it, removing files created since the
+  snapshot; the agent loop automatically snapshots before destructive shell
+  commands and notes the snapshot id in the tool result; configurable via
+  `[tools.snapshot]` and documented in docs/snapshots.md.
 - Crash recovery: interrupted turns are detected from session history
   (trailing user prompt, unresolved tool calls, or tool results with no model
   reply); `tipple run --resume <id>` with no prompt resumes that turn from the

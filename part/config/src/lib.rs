@@ -229,6 +229,24 @@ impl Default for DiagnosticsConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct SnapshotConfig {
+    pub auto_before_risky: bool,
+    pub max_files: usize,
+    pub max_bytes: u64,
+}
+
+impl Default for SnapshotConfig {
+    fn default() -> Self {
+        Self {
+            auto_before_risky: true,
+            max_files: 2000,
+            max_bytes: 50 * 1024 * 1024,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ToolsConfig {
     pub default: Permission,
     pub permissions: BTreeMap<String, Permission>,
@@ -236,6 +254,7 @@ pub struct ToolsConfig {
     pub custom: BTreeMap<String, CustomToolConfig>,
     pub web_search: WebSearchConfig,
     pub diagnostics: DiagnosticsConfig,
+    pub snapshot: SnapshotConfig,
 }
 
 impl Default for ToolsConfig {
@@ -247,6 +266,7 @@ impl Default for ToolsConfig {
             custom: BTreeMap::new(),
             web_search: WebSearchConfig::default(),
             diagnostics: DiagnosticsConfig::default(),
+            snapshot: SnapshotConfig::default(),
         }
     }
 }

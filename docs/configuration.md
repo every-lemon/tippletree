@@ -344,6 +344,16 @@ timeout = 5000
 permission = "allow"
 ```
 
+#### Snapshots: `[tools.snapshot]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `auto_before_risky` | bool | `true` | snapshot the workspace before destructive `shell` commands (`rm`, `git reset`, `git clean`, installs, ...) |
+| `max_files` | integer | `2000` | maximum files captured per snapshot |
+| `max_bytes` | integer | `52428800` | maximum bytes captured per snapshot |
+
+See [snapshots.md](snapshots.md).
+
 ### `[mcp.<name>]`
 
 MCP servers are keyed by name directly under `[mcp]` (the older
