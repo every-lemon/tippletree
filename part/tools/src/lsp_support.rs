@@ -651,6 +651,28 @@ impl LspClient {
         )
         .await
     }
+
+    pub async fn code_actions(
+        &mut self,
+        uri: &str,
+        line: u32,
+        character: u32,
+    ) -> Result<Value, String> {
+        let position = json!({"line": line, "character": character});
+        self.request(
+            "textDocument/codeAction",
+            json!({
+                "textDocument": {"uri": uri},
+                "range": {"start": position, "end": position},
+                "context": {"diagnostics": []}
+            }),
+        )
+        .await
+    }
+
+    pub async fn resolve_code_action(&mut self, action: Value) -> Result<Value, String> {
+        self.request("codeAction/resolve", action).await
+    }
 }
 
 pub fn format_diagnostics(diagnostics: &[Value]) -> Vec<Value> {
@@ -801,6 +823,163 @@ pub async fn lsp_refactor(
     .await;
     client.stop().await;
     result
+}
+
+pub async fn lsp_code_action(
+    cwd: &Path,
+    path: &Path,
+    line: Option<u32>,
+    character: Option<u32>,
+    title: Option<&str>,
+    index: Option<usize>,
+    apply: bool,
+    write_check: Option<&(dyn Fn(&Path) -> Result<(), String> + Send + Sync)>,
+) -> Result<Value, String> {
+    let spec = resolve_server_for_path(path)?;
+    let language = spec.language;
+    let text = std::fs::read_to_string(path)
+        .map_err(|err| format!("cannot read {}: {err}", path.display()))?;
+    let mut client = LspClient::start_with(cwd, spec).await?;
+    let server = client.server_name().to_string();
+    let result = async {
+        let uri = client.open_document(path, &text).await?;
+        let raw = client
+            .code_actions(&uri, line.unwrap_or(0), character.unwrap_or(0))
+            .await?;
+        let actions = raw.as_array().cloned().unwrap_or_default();
+        let Some(selected) = select_code_action(&actions, title, index)? else {
+            let listing: Vec<Value> = actions
+                .iter()
+                .enumerate()
+                .map(|(position, action)| {
+                    json!({
+                        "index": position,
+                        "title": action.get("title").cloned().unwrap_or(Value::Null),
+                        "kind": action.get("kind").cloned().unwrap_or(Value::Null),
+                        "preferred": action.get("isPreferred").and_then(Value::as_bool).unwrap_or(false),
+                        "has_edit": action.get("edit").is_some(),
+                    })
+                })
+                .collect();
+            return Ok(json!({
+                "language": language.id(),
+                "server": server,
+                "count": listing.len(),
+                "actions": listing,
+            }));
+        };
+        let mut action = selected;
+        if action.get("edit").is_none() && action.get("data").is_some() {
+            action = client.resolve_code_action(action).await?;
+        }
+        let action_title = action
+            .get("title")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        let Some(edit) = action.get("edit").filter(|edit| edit.is_object()) else {
+            if let Some(command) = action.get("command") {
+                return Ok(json!({
+                    "language": language.id(),
+                    "server": server,
+                    "title": action_title,
+                    "applied": false,
+                    "command": command,
+                    "note": "code action returns a command instead of an edit; run it manually",
+                }));
+            }
+            return Err(format!("code action `{action_title}` returned no edit"));
+        };
+        if !apply {
+            return Ok(json!({
+                "language": language.id(),
+                "server": server,
+                "title": action_title,
+                "applied": false,
+                "edit": edit,
+            }));
+        }
+        let plan = plan_workspace_edit(cwd, edit)?;
+        apply_workspace_edit(cwd, &plan, write_check)?;
+        let files: Vec<Value> = plan
+            .iter()
+            .map(|file| {
+                json!({
+                    "file": relative_display(cwd, &file.path),
+                    "edits": file.edits.len(),
+                })
+            })
+            .collect();
+        let total: usize = plan.iter().map(|file| file.edits.len()).sum();
+        Ok(json!({
+            "language": language.id(),
+            "server": server,
+            "title": action_title,
+            "applied": true,
+            "total_edits": total,
+            "files": files,
+        }))
+    }
+    .await;
+    client.stop().await;
+    result
+}
+
+fn select_code_action(
+    actions: &[Value],
+    title: Option<&str>,
+    index: Option<usize>,
+) -> Result<Option<Value>, String> {
+    if let Some(index) = index {
+        let action = actions
+            .get(index)
+            .cloned()
+            .ok_or_else(|| format!("code action index {index} is out of range"))?;
+        return Ok(Some(action));
+    }
+    let Some(title) = title.map(str::trim).filter(|title| !title.is_empty()) else {
+        return Ok(None);
+    };
+    if let Some(action) = actions
+        .iter()
+        .find(|action| action.get("title").and_then(Value::as_str) == Some(title))
+    {
+        return Ok(Some(action.clone()));
+    }
+    let lowered = title.to_lowercase();
+    let matches: Vec<&Value> = actions
+        .iter()
+        .filter(|action| {
+            action
+                .get("title")
+                .and_then(Value::as_str)
+                .map(|candidate| candidate.to_lowercase().contains(&lowered))
+                .unwrap_or(false)
+        })
+        .collect();
+    match matches.len() {
+        0 => {
+            let available: Vec<&str> = actions
+                .iter()
+                .filter_map(|action| action.get("title").and_then(Value::as_str))
+                .collect();
+            Err(format!(
+                "no code action matching `{title}`; available: {}",
+                available.join(", ")
+            ))
+        }
+        1 => Ok(Some(matches[0].clone())),
+        _ => {
+            let names: Vec<&str> = matches
+                .iter()
+                .filter_map(|action| action.get("title").and_then(Value::as_str))
+                .collect();
+            Err(format!(
+                "several code actions match `{title}`: {}; pass index or the exact title",
+                names.join(", ")
+            ))
+        }
+    }
 }
 
 fn relative_display(cwd: &Path, path: &Path) -> String {
@@ -1218,6 +1397,20 @@ while True:
         send({"jsonrpc": "2.0", "id": msg["id"], "result": {"changes": {uri: [
             {"range": {"start": {"line": 0, "character": 6}, "end": {"line": 0, "character": 8}}, "newText": msg["params"]["newName"]}
         ]}}})
+    elif method == "textDocument/codeAction":
+        uri = msg["params"]["textDocument"]["uri"]
+        send({"jsonrpc": "2.0", "id": msg["id"], "result": [
+            {"title": "Fix bad token", "kind": "quickfix", "edit": {"changes": {uri: [
+                {"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 3}}, "newText": "const"}
+            ]}}},
+            {"title": "Organize imports", "kind": "source.organizeImports", "data": {"demo": True}}
+        ]})
+    elif method == "codeAction/resolve":
+        action = dict(msg["params"])
+        action["edit"] = {"changes": {list(docs.keys())[0]: [
+            {"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}, "newText": "// sorted\n"}
+        ]}}
+        send({"jsonrpc": "2.0", "id": msg["id"], "result": action})
     elif method == "demo/slow":
         pass
     elif method == "shutdown":
@@ -1459,6 +1652,15 @@ while True:
         assert_eq!(locations[0]["file"], "demo.ts");
         assert_eq!(locations[0]["line"], 1);
         assert_eq!(locations[1]["line"], 2);
+        let actions = client.code_actions(&uri, 0, 0).await.unwrap();
+        let listed = actions.as_array().map(Vec::len);
+        assert_eq!(listed, Some(2));
+        assert_eq!(actions[0]["title"], "Fix bad token");
+        let resolved = client
+            .resolve_code_action(actions[1].clone())
+            .await
+            .unwrap();
+        assert!(resolved.get("edit").is_some());
         let edit = client.rename(&uri, 0, 6, "renamed").await.unwrap();
         let plan = plan_workspace_edit(&dir, &edit).unwrap();
         assert_eq!(plan.len(), 1);
@@ -1467,6 +1669,38 @@ while True:
         assert_eq!(updated, "const renamed = 1;\nconst ok2 = 2;\n");
         client.stop().await;
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn code_action_selection_matches_exact_and_partial_titles() {
+        let actions = vec![
+            json!({"title": "Fix bad token", "kind": "quickfix"}),
+            json!({"title": "Organize imports", "kind": "source.organizeImports"}),
+        ];
+        assert!(select_code_action(&actions, None, None).unwrap().is_none());
+        let exact = select_code_action(&actions, Some("Organize imports"), None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(exact["title"], "Organize imports");
+        let partial = select_code_action(&actions, Some("fix bad"), None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(partial["title"], "Fix bad token");
+        let indexed = select_code_action(&actions, None, Some(1))
+            .unwrap()
+            .unwrap();
+        assert_eq!(indexed["title"], "Organize imports");
+        assert!(select_code_action(&actions, Some("nothing"), None)
+            .unwrap_err()
+            .contains("available"));
+        assert!(select_code_action(&actions, None, Some(9)).is_err());
+        let ambiguous = vec![
+            json!({"title": "Fix imports"}),
+            json!({"title": "Fix imports in file"}),
+        ];
+        assert!(select_code_action(&ambiguous, Some("fix imports"), None)
+            .unwrap_err()
+            .contains("several"));
     }
 
     #[test]
