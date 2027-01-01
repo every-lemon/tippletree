@@ -36,6 +36,24 @@ pub fn known_providers() -> &'static [&'static str] {
     KNOWN_PROVIDERS
 }
 
+pub fn validate_base_url(base_url: &str) -> Result<(), String> {
+    let trimmed = base_url.trim();
+    if trimmed.is_empty() {
+        return Err("base_url cannot be empty".to_string());
+    }
+    let parsed = reqwest::Url::parse(trimmed)
+        .map_err(|err| format!("invalid base_url `{trimmed}`: {err}"))?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(format!(
+            "invalid base_url `{trimmed}`: expected an http or https URL"
+        ));
+    }
+    if parsed.host_str().map(str::is_empty).unwrap_or(true) {
+        return Err(format!("invalid base_url `{trimmed}`: missing host"));
+    }
+    Ok(())
+}
+
 fn url_is_local(base_url: &str) -> bool {
     reqwest::Url::parse(base_url)
         .ok()
