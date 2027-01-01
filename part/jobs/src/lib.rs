@@ -302,8 +302,11 @@ impl JobRegistry {
             if !valid_id(id) {
                 continue;
             }
-            if let Some(record) = self.get(id)? {
-                records.push(record);
+            match self.get(id) {
+                Ok(Some(record)) => records.push(record),
+                Ok(None) => {}
+                Err(JobError::Io(_)) => {}
+                Err(err) => return Err(err),
             }
         }
         records.sort_by(|a, b| b.started_at_ms.cmp(&a.started_at_ms));
@@ -688,6 +691,92 @@ mod tests {
         assert_eq!(listed.len(), 2);
         assert_eq!(listed[0].id, "job-newer");
         assert_eq!(listed[1].id, "job-older");
+    }
+
+    #[test]
+    fn wait_returns_when_the_timeout_expires() {
+        let (_root, registry) = registry("wait-timeout");
+        let record = registry.start("sleep 30", Path::new(".")).unwrap();
+        let started = std::time::Instant::now();
+        let waiting = registry.wait(&record.id, 150).unwrap();
+        assert_eq!(waiting.status, JobStatus::Running);
+        assert!(started.elapsed().as_millis() >= 100);
+        assert!(registry
+            .running()
+            .unwrap()
+            .iter()
+            .any(|job| job.id == record.id));
+        registry.kill(&record.id).unwrap();
+        let missing = registry.wait("job-missing", 50);
+        assert!(matches!(missing, Err(JobError::NotFound(_))));
+    }
+
+    #[test]
+    fn running_only_lists_live_jobs() {
+        let (_root, registry) = registry("running");
+        let live = registry.start("sleep 30", Path::new(".")).unwrap();
+        let done = registry.start("printf done", Path::new(".")).unwrap();
+        registry.wait(&done.id, 10_000).unwrap();
+        let running = registry.running().unwrap();
+        assert_eq!(running.len(), 1);
+        assert_eq!(running[0].id, live.id);
+        registry.kill(&live.id).unwrap();
+    }
+
+    #[test]
+    fn missing_logs_and_finished_kills_are_harmless() {
+        let (_root, registry) = registry("missing");
+        assert_eq!(registry.tail("job-absent", 64).unwrap(), "");
+        assert_eq!(
+            registry.tail_after("job-absent", 7, 64).unwrap(),
+            (String::new(), 7)
+        );
+        let finished = sample_record("job-finished", 0, JobStatus::Exited);
+        registry.write_record(&finished).unwrap();
+        let killed = registry.kill("job-finished").unwrap();
+        assert_eq!(killed.status, JobStatus::Exited);
+        assert_eq!(killed.exit_code, None);
+    }
+
+    #[test]
+    fn list_is_empty_before_the_first_job_and_skips_bad_records() {
+        let (_root, registry) = registry("empty");
+        assert!(registry.list().unwrap().is_empty());
+        fs::create_dir_all(registry.root()).unwrap();
+        fs::write(registry.root().join("job-broken.json"), "not json").unwrap();
+        let healthy = sample_record("job-healthy", 0, JobStatus::Exited);
+        registry.write_record(&healthy).unwrap();
+        let listed = registry.list().unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, "job-healthy");
+        assert!(matches!(registry.get("job-broken"), Err(JobError::Io(_))));
+    }
+
+    #[test]
+    fn clear_finished_drops_records_and_exit_files() {
+        let (_root, registry) = registry("clear");
+        let finishing = registry.start("printf done", Path::new(".")).unwrap();
+        registry.wait(&finishing.id, 10_000).unwrap();
+        let live = registry.start("sleep 30", Path::new(".")).unwrap();
+        let removed = registry.clear_finished().unwrap();
+        assert_eq!(removed, 1);
+        assert!(registry.get(&finishing.id).unwrap().is_none());
+        assert!(!registry.exit_path(&finishing.id).exists());
+        assert!(registry.get(&live.id).unwrap().is_some());
+        registry.kill(&live.id).unwrap();
+    }
+
+    #[test]
+    fn tail_reads_after_an_offset_that_exceeds_the_log() {
+        let (_root, registry) = registry("tail-offset");
+        fs::create_dir_all(registry.root()).unwrap();
+        fs::write(registry.log_path("job-offset"), "abcdef").unwrap();
+        let (text, offset) = registry.tail_after("job-offset", 999, 10).unwrap();
+        assert_eq!(text, "");
+        assert_eq!(offset, 6);
+        let (text, offset) = registry.tail_after("job-offset", 3, 2).unwrap();
+        assert_eq!(text, "ef");
+        assert_eq!(offset, 6);
     }
 
     #[test]
