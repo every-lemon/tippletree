@@ -500,6 +500,22 @@ non-interlaced PNG in-tree and quantises it to a 216-colour cube. Override
 detection with `TIPPLE_TREE_IMAGE_PROTOCOL=kitty|sixel|off` (or the
 `TIPPLETREE_` alias).
 
+### Language and accessibility
+
+The TUI interface language comes from `TIPPLE_TREE_LANG` (or the
+`TIPPLETREE_` alias), falling back to `LC_ALL`/`LC_MESSAGES`/`LANG`. English
+(`en`), Spanish (`es`), German (`de`), and French (`fr`) are built in for the
+status bar, composer placeholder, and overlay titles; `/language [code]`
+shows or switches the language for the session.
+
+Screen reader mode (`TIPPLE_TREE_SCREEN_READER=1` or `/screen-reader`)
+turns on the high-contrast theme, reduced motion, a state-carrying terminal
+title (`idle` / `streaming` / `awaiting approval` / `awaiting review`), and a
+bell plus desktop notification with "Reply ready" whenever a turn finishes.
+The `NO_COLOR` environment variable (any non-empty value) switches the TUI to
+a monochrome theme that keeps bold and underline styling but emits no colour
+codes.
+
 ### `[providers.<name>]`
 
 One table per provider. Known providers: `anthropic`, `openai`,
@@ -1186,5 +1202,8 @@ Read the diff and report concrete issues.
 | `TIPPLETREE_MOUSE=0` | disable mouse capture for this run |
 | `TIPPLETREE_ANIMATIONS=0` | reduced motion for this run |
 | `TIPPLE_TREE_IMAGE_PROTOCOL=kitty|sixel|off` (or `TIPPLETREE_IMAGE_PROTOCOL`) | force or disable inline image protocol detection |
+| `TIPPLE_TREE_LANG=en|es|de|fr` (or `TIPPLETREE_LANG`) | TUI interface language, overriding `LC_ALL`/`LANG` |
+| `TIPPLE_TREE_SCREEN_READER=1` (or `TIPPLETREE_SCREEN_READER`) | screen reader mode: high contrast, reduced motion, reply announcements |
+| `NO_COLOR=1` | monochrome TUI theme (no colour codes; bold and underline kept) |
 | `TIPPLE_TREE_THEME=<name>` (or `TIPPLETREE_THEME`) | TUI theme override (same as `--theme`) |
 | `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `HOME` | change where config and state are read and written |

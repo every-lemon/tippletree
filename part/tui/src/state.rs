@@ -4,6 +4,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent,
 
 use crate::errors::FriendlyError;
 use crate::fileopen::FileRef;
+use crate::i18n::Language;
 use crate::keymap::{Action, Keymap};
 use crate::mentions::{active_mention_token, fuzzy_filter, replace_mention_token};
 use crate::search::{group_matches, SearchGroup, SearchMatch, SearchOutput};
@@ -79,12 +80,40 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "/images",
         "Preview the attached PNG inline with kitty or sixel",
     ),
+    (
+        "/language",
+        "Show or set the interface language (en, es, de, fr)",
+    ),
+    (
+        "/screen-reader",
+        "Toggle screen reader mode (high contrast, reduced motion, announcements)",
+    ),
     ("/mouse", "Toggle mouse capture"),
     ("/animations", "Toggle reduced motion"),
     ("/clear", "Clear the transcript"),
     ("/help", "Show keys and commands"),
     ("/quit", "Exit TippleTree"),
 ];
+
+fn env_flag(name: &str) -> bool {
+    match std::env::var(name) {
+        Ok(value) => !matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "" | "0" | "off" | "false" | "no"
+        ),
+        Err(_) => false,
+    }
+}
+
+fn screen_reader_from_env() -> bool {
+    env_flag("TIPPLE_TREE_SCREEN_READER") || env_flag("TIPPLETREE_SCREEN_READER")
+}
+
+fn no_color_from_env() -> bool {
+    std::env::var("NO_COLOR")
+        .map(|value| !value.is_empty())
+        .unwrap_or(false)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
@@ -1413,6 +1442,9 @@ pub struct TuiState {
     pub image_protocol: crate::canvas::ImageProtocol,
     pub image_overlay: Option<ImageOverlay>,
     pub image_placement: Option<ImagePlacement>,
+    pub language: Language,
+    pub screen_reader: bool,
+    pub no_color: bool,
 }
 
 impl Default for TuiState {
@@ -1440,7 +1472,7 @@ pub fn palette_theme_items(names: &[&str]) -> Vec<crate::palette::PaletteItem> {
 
 impl TuiState {
     pub fn new() -> Self {
-        Self {
+        let mut state = Self {
             messages: Vec::new(),
             input: String::new(),
             cursor: 0,
@@ -1581,6 +1613,27 @@ impl TuiState {
             image_protocol: crate::canvas::ImageProtocol::detect(),
             image_overlay: None,
             image_placement: None,
+            language: Language::detect(),
+            screen_reader: screen_reader_from_env(),
+            no_color: no_color_from_env(),
+        };
+        state.apply_accessibility_defaults();
+        state
+    }
+
+    fn apply_accessibility_defaults(&mut self) {
+        if self.no_color {
+            self.theme = crate::theme::monochrome(self.theme);
+        }
+        if self.screen_reader {
+            self.reduced_motion = true;
+            let theme = crate::theme::theme_by_name("high-contrast");
+            self.theme = if self.no_color {
+                crate::theme::monochrome(theme)
+            } else {
+                theme
+            };
+            self.theme_name = self.theme.name.to_string();
         }
     }
 
@@ -2007,6 +2060,34 @@ impl TuiState {
                 "Show an attached PNG inline with kitty or sixel",
                 "/images",
                 &["image", "preview", "picture", "inline", "kitty", "sixel"],
+            ),
+            PaletteItem::new(
+                "cmd:/language",
+                "Language",
+                "Show or set the interface language (en, es, de, fr)",
+                "/language",
+                &[
+                    "language",
+                    "locale",
+                    "i18n",
+                    "translate",
+                    "idioma",
+                    "sprache",
+                ],
+            ),
+            PaletteItem::new(
+                "cmd:/screen-reader",
+                "Screen reader mode",
+                "High contrast, reduced motion, and reply announcements",
+                "/screen-reader",
+                &[
+                    "accessibility",
+                    "a11y",
+                    "screen",
+                    "reader",
+                    "contrast",
+                    "announce",
+                ],
             ),
             PaletteItem::new(
                 "cmd:/mouse",
@@ -2604,6 +2685,18 @@ impl TuiState {
     }
 
     pub fn terminal_title(&self) -> String {
+        if self.screen_reader {
+            let state = if self.approval.is_some() {
+                self.language.t("a11y.awaiting_approval")
+            } else if self.review.is_some() || self.second_opinion.is_some() {
+                self.language.t("a11y.awaiting_review")
+            } else if self.is_streaming() {
+                self.language.t("status.streaming")
+            } else {
+                self.language.t("status.idle")
+            };
+            return format!("TippleTree · {state}");
+        }
         if let Some(title) = self.session_title() {
             return format!("TippleTree · {title}");
         }
@@ -2889,7 +2982,12 @@ impl TuiState {
     }
 
     pub fn set_theme(&mut self, name: &str) {
-        self.theme = theme_by_name(name);
+        let theme = theme_by_name(name);
+        self.theme = if self.no_color {
+            crate::theme::monochrome(theme)
+        } else {
+            theme
+        };
         self.theme_name = self.theme.name.to_string();
     }
 
@@ -3243,7 +3341,9 @@ impl TuiState {
                 if was_streaming {
                     self.completion_started_ms = Some(self.elapsed_ms);
                 }
-                if was_streaming
+                if was_streaming && self.screen_reader {
+                    self.pending_completion = Some("Reply ready".to_string());
+                } else if was_streaming
                     && self.notify
                     && !self.focused
                     && self.elapsed_ms.saturating_sub(self.turn_started_ms) >= LONG_TURN_MS
@@ -6364,6 +6464,44 @@ impl TuiState {
             "/images" => {
                 self.open_image_overlay(attachments);
             }
+            "/language" => {
+                if argument.is_empty() {
+                    let text = self.language.format(
+                        "language.current",
+                        &[
+                            ("code", self.language.code()),
+                            ("label", self.language.label()),
+                        ],
+                    );
+                    self.info = Some(text);
+                } else if let Some(language) = crate::i18n::Language::from_code(argument) {
+                    self.language = language;
+                    let text = self.language.format(
+                        "language.current",
+                        &[("code", language.code()), ("label", language.label())],
+                    );
+                    self.info = Some(text);
+                } else {
+                    let codes = crate::i18n::Language::codes();
+                    let text = self.language.format(
+                        "language.unknown",
+                        &[("input", argument), ("codes", &codes)],
+                    );
+                    self.messages.push(Message::new(Role::System, text));
+                    self.scroll_from_bottom = 0;
+                }
+            }
+            "/screen-reader" => {
+                self.screen_reader = !self.screen_reader;
+                let key = if self.screen_reader {
+                    self.reduced_motion = true;
+                    self.set_theme("high-contrast");
+                    "a11y.screen_reader_on"
+                } else {
+                    "a11y.screen_reader_off"
+                };
+                self.info = Some(self.language.t(key).to_string());
+            }
             "/mouse" => {
                 self.mouse_enabled = !self.mouse_enabled;
                 self.prefs_dirty = true;
@@ -8041,6 +8179,68 @@ mod tests {
             .unwrap()
             .text()
             .contains("kitty or sixel terminal"));
+    }
+
+    #[test]
+    fn language_command_switches_interface_language() {
+        let mut state = TuiState::new();
+        state.language = crate::i18n::Language::En;
+        state.execute_command("/language es");
+        assert_eq!(state.language, crate::i18n::Language::Es);
+        assert_eq!(state.info.as_deref(), Some("idioma: es (Español)"));
+        state.execute_command("/language");
+        assert_eq!(state.info.as_deref(), Some("idioma: es (Español)"));
+        state.execute_command("/language klingon");
+        assert!(state
+            .messages
+            .last()
+            .unwrap()
+            .text()
+            .contains("idioma desconocido"));
+        state.execute_command("/language en");
+        assert_eq!(state.language, crate::i18n::Language::En);
+        assert_eq!(state.info.as_deref(), Some("language: en (English)"));
+        assert_eq!(state.language.t("status.idle"), "idle");
+    }
+
+    #[test]
+    fn screen_reader_mode_sets_high_contrast_and_announces_state() {
+        let mut state = TuiState::new();
+        state.screen_reader = false;
+        state.reduced_motion = false;
+        state.no_color = false;
+        state.language = crate::i18n::Language::En;
+        state.set_theme("forest");
+        state.execute_command("/screen-reader");
+        assert!(state.screen_reader);
+        assert!(state.reduced_motion);
+        assert_eq!(state.theme_name, "high-contrast");
+        assert_eq!(state.terminal_title(), "TippleTree · idle");
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(AppEvent::Delta("hi".to_string())));
+        assert_eq!(state.terminal_title(), "TippleTree · streaming");
+        state.apply(Event::App(AppEvent::MessageCompleted));
+        assert_eq!(
+            state.take_completion_notice().as_deref(),
+            Some("Reply ready")
+        );
+        assert_eq!(state.terminal_title(), "TippleTree · idle");
+        state.execute_command("/screen-reader");
+        assert!(!state.screen_reader);
+        assert_eq!(state.theme_name, "high-contrast");
+    }
+
+    #[test]
+    fn no_color_mode_renders_monochrome_theme_tokens() {
+        let mut state = TuiState::new();
+        state.no_color = true;
+        state.set_theme("forest");
+        assert_eq!(state.theme_name, "forest");
+        assert_eq!(state.theme.accent, crate::canvas::Color::Default);
+        assert_eq!(state.theme.background, crate::canvas::Color::Default);
+        state.no_color = false;
+        state.set_theme("forest");
+        assert_ne!(state.theme.accent, crate::canvas::Color::Default);
     }
 
     #[test]
