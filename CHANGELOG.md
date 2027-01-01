@@ -433,6 +433,10 @@ First release of TippleTree, a terminal coding agent.
   transmit), protocol detection with `TIPPLE_TREE_IMAGE_PROTOCOL` override,
   and an overlay that draws the last attached PNG with its dimensions and
   protocol.
+- PDF transcript export: `tipple sessions export <id> --format pdf -o
+  session.pdf` and TUI `/export pdf` write a paginated A4 PDF (Helvetica and
+  Helvetica-Bold, wrapped lines, per-turn headings, reasoning and tool calls,
+  token/cost footer) with a built-in writer and no external tools.
 - Interface i18n and accessibility: built-in English, Spanish, German, and
   French catalogs (`/language`, `TIPPLE_TREE_LANG`, `LC_ALL`/`LANG`) for the
   status bar, composer placeholder, and overlay titles; `/screen-reader`
