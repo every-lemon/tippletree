@@ -594,6 +594,28 @@ and updates the index as new messages are written.
 | `--cwd <dir>` | only sessions from that working directory |
 | `--model <model>` | only sessions using that model |
 | `--since <days>` | only sessions updated in the last N days |
+| `--live` | only sessions currently hosted by a running server (`tipple sessions list --live` is equivalent) |
+
+### `tipple attach [<session-id>]`
+
+Attach to a running session hosted by `tipple serve --web` from another
+terminal. With no id, lists live sessions (id, status, pid, host, model,
+attached clients, transport, URL). With an id, prints the session transcript,
+streams live turn events over the web server's SSE feed, and sends prompts
+into the same session:
+
+```sh
+tipple sessions list --live
+tipple attach abc123
+```
+
+The banner names the session owner (`host`, `pid`), and the attached client
+sends its own label with every prompt. Prompts are serialized by the server
+and last-writer-wins: when a prompt comes from a different client than the
+previous one, a `session/writer` note is appended to the transcript. `/detach`
+(or closing stdin) leaves the session and its turn running. Attach needs the
+session to be live over `tipple serve --web`; remote SSH attach is not
+supported yet and reports a clear error.
 
 ### `tipple sessions search <query>...`
 
