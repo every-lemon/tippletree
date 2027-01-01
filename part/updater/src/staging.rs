@@ -118,6 +118,9 @@ pub fn extract_binary(asset_name: &str, bytes: &[u8]) -> Result<Vec<u8>, UpdateE
             .and_then(|name| name.to_str())
             .unwrap_or("");
         if is_binary_name(name) {
+            if !entry.header().entry_type().is_file() {
+                continue;
+            }
             if entry.size() > MAX_ARCHIVE_BYTES {
                 return Err(UpdateError::Parse(format!(
                     "archive entry exceeds the {MAX_ARCHIVE_BYTES} byte limit"
@@ -253,6 +256,44 @@ mod tests {
         use flate2::write::GzEncoder;
         use flate2::Compression;
         let mut builder = tar::Builder::new(Vec::new());
+        for (name, content) in entries {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(content.len() as u64);
+            header.set_mode(0o755);
+            header.set_cksum();
+            builder.append_data(&mut header, *name, *content).unwrap();
+        }
+        let tar_bytes = builder.into_inner().unwrap();
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        std::io::Write::write_all(&mut encoder, &tar_bytes).unwrap();
+        encoder.finish().unwrap()
+    }
+
+    #[test]
+    fn extract_binary_skips_non_file_entries() {
+        use flate2::write::GzEncoder;
+        use flate2::Compression;
+        let symlink_only = symlink_archive(&[]);
+        let err = extract_binary("tipple-linux-x86_64.tar.gz", &symlink_only).unwrap_err();
+        assert!(matches!(err, UpdateError::MissingAsset(_)));
+        let with_binary = symlink_archive(&[("tipple", b"binary-payload")]);
+        let extracted = extract_binary("tipple-linux-x86_64.tar.gz", &with_binary).unwrap();
+        assert_eq!(extracted, b"binary-payload");
+    }
+
+    fn symlink_archive(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        use flate2::write::GzEncoder;
+        use flate2::Compression;
+        let mut builder = tar::Builder::new(Vec::new());
+        let mut link = tar::Header::new_gnu();
+        link.set_entry_type(tar::EntryType::Symlink);
+        link.set_size(0);
+        link.set_mode(0o777);
+        link.set_link_name("/bin/sh").unwrap();
+        link.set_cksum();
+        builder
+            .append_data(&mut link, "tipple", std::io::empty())
+            .unwrap();
         for (name, content) in entries {
             let mut header = tar::Header::new_gnu();
             header.set_size(content.len() as u64);
