@@ -237,6 +237,43 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
+    #[test]
+    fn with_paths_surfaces_invalid_config_as_default_and_dedupes_error() {
+        let (root, paths) = temp_paths("invalid-start");
+        fs::write(&paths.config_file, "[general\ntheme = ").unwrap();
+        let cwd = root.join("work");
+        let mut watcher = ConfigWatcher::with_paths(paths.clone(), cwd.clone());
+        assert_eq!(
+            watcher.current().general.theme,
+            crate::Config::default().general.theme
+        );
+        assert_eq!(watcher.poll(), ReloadOutcome::Unchanged);
+        fs::write(&paths.config_file, "[general]\ntheme = \"dark\"\n").unwrap();
+        let bumped = SystemTime::now() + Duration::from_secs(1);
+        let _ = filetime_set(&paths.config_file, bumped);
+        match watcher.poll() {
+            ReloadOutcome::Reloaded(loaded) => assert_eq!(loaded.config.general.theme, "dark"),
+            other => panic!("expected reload, got {other:?}"),
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn seeded_watcher_tracks_file_creation_and_missing_stamp() {
+        let (root, paths) = temp_paths("seeded");
+        let cwd = root.join("work");
+        assert_eq!(file_stamp(&paths.config_file), None);
+        let mut watcher = ConfigWatcher::seeded(paths.clone(), cwd, Config::default());
+        assert_eq!(watcher.poll(), ReloadOutcome::Unchanged);
+        fs::write(&paths.config_file, "[general]\ntheme = \"forest\"\n").unwrap();
+        match watcher.poll() {
+            ReloadOutcome::Reloaded(loaded) => assert_eq!(loaded.config.general.theme, "forest"),
+            other => panic!("expected reload, got {other:?}"),
+        }
+        assert_eq!(watcher.poll(), ReloadOutcome::Unchanged);
+        let _ = fs::remove_dir_all(&root);
+    }
+
     fn filetime_set(path: &Path, time: SystemTime) -> std::io::Result<()> {
         let file = fs::OpenOptions::new().write(true).open(path)?;
         file.set_modified(time)?;
