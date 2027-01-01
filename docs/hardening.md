@@ -8,6 +8,13 @@ python3 scripts/check-core-panics.py
 
 The check reads the crate list from the root `Cargo.toml` workspace members, so a new crate is scanned as soon as it joins the workspace. Within a file, only a `mod tests` item behind `#[cfg(test)]` ends the production scan; a test-only helper or a literal mentioning `#[cfg(test)]` mid-file no longer hides the code below it.
 
+## Flake hunt
+
+Timing-sensitive integration tests repeat in a separate CI workflow so intermittent failures surface before they reach main:
+
+- `.github/workflows/flake.yml` reruns the CLI library tests and the pty, platform, surface-extras, experience, serve, and approvals suites five times every six hours, and on manual dispatch with a `rounds` input.
+- `scripts/flake-hunt.sh [rounds] -- <command>` repeats any test command locally and exits non-zero on the first failing round.
+
 ## Input limits
 
 - The app-server accepts NDJSON lines and Content-Length frames up to 64 KiB per header line and 16 MiB per frame. Oversized input returns an `InvalidData` I/O error instead of allocating an unbounded buffer.

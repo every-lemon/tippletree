@@ -109,6 +109,13 @@ pub fn validate_config(
         ));
     }
 
+    for (index, rule) in config.policy.rules.iter().enumerate() {
+        let key = format!("policy.rules[{index}]");
+        if let Err(err) = tipple_sandbox::PolicyRule::from_config(rule) {
+            issues.push(ConfigIssue::error(key, err));
+        }
+    }
+
     for (team_name, team) in &config.teams {
         if team_name.trim().is_empty() {
             issues.push(ConfigIssue::error("teams", "team name must not be empty"));

@@ -137,6 +137,13 @@ impl HubStore {
     }
 }
 
+const MAX_REQUEST_BODY_BYTES: usize = 8 * 1024 * 1024;
+
+enum ReadError {
+    TooLarge,
+    Other(String),
+}
+
 pub struct HubRequest {
     pub method: String,
     pub path: String,
@@ -169,28 +176,35 @@ async fn handle_connection(
     store: Arc<HubStore>,
     token: Arc<String>,
 ) -> Result<(), String> {
-    let request = read_request(&mut stream).await?;
+    let request = match read_request(&mut stream).await {
+        Ok(request) => request,
+        Err(ReadError::TooLarge) => {
+            write_response(&mut stream, 413, r#"{"error":"request body too large"}"#).await?;
+            return Ok(());
+        }
+        Err(ReadError::Other(err)) => return Err(err),
+    };
     let (status, body) = respond(&request, &store, &token);
     write_response(&mut stream, status, &body).await
 }
 
-async fn read_request(stream: &mut TcpStream) -> Result<HubRequest, String> {
+async fn read_request(stream: &mut TcpStream) -> Result<HubRequest, ReadError> {
     let mut buffer = Vec::new();
     let mut chunk = [0u8; 1024];
     let header_end = loop {
         let read = stream
             .read(&mut chunk)
             .await
-            .map_err(|err| err.to_string())?;
+            .map_err(|err| ReadError::Other(err.to_string()))?;
         if read == 0 {
-            return Err("connection closed".to_string());
+            return Err(ReadError::Other("connection closed".to_string()));
         }
         buffer.extend_from_slice(&chunk[..read]);
         if let Some(position) = find_subsequence(&buffer, b"\r\n\r\n") {
             break position;
         }
         if buffer.len() > 65_536 {
-            return Err("request headers too large".to_string());
+            return Err(ReadError::Other("request headers too large".to_string()));
         }
     };
     let head = String::from_utf8_lossy(&buffer[..header_end]).into_owned();
@@ -211,11 +225,14 @@ async fn read_request(stream: &mut TcpStream) -> Result<HubRequest, String> {
         .get("content-length")
         .and_then(|value| value.parse::<usize>().ok())
         .unwrap_or(0);
+    if length > MAX_REQUEST_BODY_BYTES {
+        return Err(ReadError::TooLarge);
+    }
     while body.len() < length {
         let read = stream
             .read(&mut chunk)
             .await
-            .map_err(|err| err.to_string())?;
+            .map_err(|err| ReadError::Other(err.to_string()))?;
         if read == 0 {
             break;
         }
@@ -334,6 +351,7 @@ async fn write_response(stream: &mut TcpStream, status: u16, body: &str) -> Resu
         401 => "Unauthorized",
         404 => "Not Found",
         409 => "Conflict",
+        413 => "Payload Too Large",
         _ => "OK",
     };
     let response = format!(
@@ -593,6 +611,39 @@ mod tests {
         let from_a = client_a.records().await.unwrap();
         assert_eq!(from_a[0].content, "- from b");
         assert_eq!(from_a[0].version, 2);
+    }
+
+    #[tokio::test]
+    async fn hub_rejects_oversized_request_bodies() {
+        let root = temp_root("body-limit");
+        let port = {
+            let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            listener.local_addr().unwrap().port()
+        };
+        let storage = root.join("hub");
+        tokio::spawn(async move {
+            let _ = serve(port, "tok".to_string(), storage).await;
+        });
+        let request = format!(
+            "PUT /v1/records?workspace=team HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer tok\r\nContent-Length: {}\r\n\r\n",
+            MAX_REQUEST_BODY_BYTES + 1
+        );
+        let mut response = Vec::new();
+        for attempt in 0..50 {
+            match TcpStream::connect(("127.0.0.1", port)).await {
+                Ok(mut stream) => {
+                    stream.write_all(request.as_bytes()).await.unwrap();
+                    stream.read_to_end(&mut response).await.unwrap();
+                    break;
+                }
+                Err(_) => {
+                    assert!(attempt < 49, "hub did not start");
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                }
+            }
+        }
+        let text = String::from_utf8_lossy(&response);
+        assert!(text.starts_with("HTTP/1.1 413"), "{text}");
     }
 
     #[tokio::test]
