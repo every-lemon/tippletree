@@ -5,6 +5,7 @@ use regex::Regex;
 use serde_json::{json, Value};
 
 use crate::registry::Tool;
+use tipple_config::Permission;
 use crate::types::{ToolContext, ToolDisplay, ToolError, ToolKind, ToolOutput};
 use tipple_sandbox::PathMode;
 use crate::util::{first_lines, path_to_display, walk_files};
@@ -33,6 +34,10 @@ impl Tool for GrepTool {
             },
             "required": ["pattern"]
         })
+    }
+
+    fn default_permission(&self) -> Option<Permission> {
+        Some(Permission::Allow)
     }
 
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {

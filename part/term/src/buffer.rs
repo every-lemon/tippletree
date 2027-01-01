@@ -181,6 +181,13 @@ impl Buffer {
         self.cells.get(y * self.width + x).copied()
     }
 
+    pub fn cell_mut(&mut self, x: usize, y: usize) -> Option<&mut Cell> {
+        if x >= self.width || y >= self.height {
+            return None;
+        }
+        self.cells.get_mut(y * self.width + x)
+    }
+
     pub fn set(&mut self, x: usize, y: usize, mut cell: Cell) -> bool {
         if x >= self.width || y >= self.height || cell.width == 0 {
             return false;

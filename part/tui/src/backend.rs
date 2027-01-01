@@ -40,11 +40,7 @@ impl TermBackend {
 
     pub fn draw<F: FnOnce(&mut Frame)>(&mut self, draw: F) -> io::Result<()> {
         self.refresh_size();
-        let cursor = {
-            let mut frame = Frame::new(&mut self.buffer);
-            draw(&mut frame);
-            frame.cursor_position()
-        };
+        let cursor = render_frame(&mut self.buffer, draw);
         let output = self.renderer.render(&self.buffer);
         let mut stdout = io::stdout();
         stdout.write_all(output.as_bytes())?;
@@ -56,5 +52,30 @@ impl TermBackend {
             None => stdout.write_all(tipple_term::HIDE_CURSOR.as_bytes())?,
         }
         stdout.flush()
+    }
+}
+
+fn render_frame<F: FnOnce(&mut Frame)>(buffer: &mut Buffer, draw: F) -> Option<(u16, u16)> {
+    buffer.fill(Cell::default());
+    let mut frame = Frame::new(buffer);
+    draw(&mut frame);
+    frame.cursor_position()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::canvas::{Paragraph, Rect};
+
+    #[test]
+    fn render_frame_clears_stale_cells() {
+        let mut buffer = Buffer::new(8, 3);
+        buffer.fill(Cell::new('x'));
+        render_frame(&mut buffer, |frame| {
+            frame.render_widget(Paragraph::new("ok"), Rect::new(0, 0, 2, 1));
+        });
+        assert_eq!(buffer.cell(0, 0).unwrap().ch, 'o');
+        assert_eq!(buffer.cell(7, 2).unwrap().ch, ' ');
+        assert_eq!(buffer.cell(4, 1).unwrap().ch, ' ');
     }
 }

@@ -44,8 +44,9 @@ pub fn layout(area: Rect, composer_height: u16, sidebar_open: bool, sidebar_widt
         Constraint::Length(1),
     ]);
     let [tab_bar, body, composer, status_bar] = vertical.areas(area);
-    let sidebar_visible = sidebar_open && area.width >= SIDEBAR_MIN_WIDTH;
-    let (transcript, sidebar) = if sidebar_visible {
+    let (transcript, sidebar) = if !sidebar_open {
+        (body, None)
+    } else if area.width >= SIDEBAR_MIN_WIDTH {
         let width = sidebar_width
             .clamp(crate::state::SIDEBAR_MIN_PANE, area.width / 2)
             .min(area.width.saturating_sub(30));
@@ -54,7 +55,10 @@ pub fn layout(area: Rect, composer_height: u16, sidebar_open: bool, sidebar_widt
         let [left, right] = horizontal.areas(body);
         (left, Some(right))
     } else {
-        (body, None)
+        let width = sidebar_width
+            .clamp(crate::state::SIDEBAR_MIN_PANE, area.width.saturating_sub(4).max(1));
+        let overlay = Rect::new(area.x + area.width.saturating_sub(width), body.y, width, body.height);
+        (body, Some(overlay))
     };
     PaneRects {
         tab_bar,
@@ -141,15 +145,6 @@ fn draw_tab_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
         Style::default().fg(theme.accent).add_modifier(Modifier::BOLD),
     );
     let separator = Span::styled("│ ", Style::default().fg(theme.muted));
-    let session_label = if state.session_id.is_empty() {
-        "mock".to_string()
-    } else {
-        state.session_id.clone()
-    };
-    let session = Span::styled(
-        format!("session: {session_label} · {}/{}", state.provider, state.model),
-        Style::default().fg(theme.foreground),
-    );
     let mut left_spans = vec![brand, separator.clone()];
     let tabs = state.tab_labels();
     for (index, (label, active, streaming)) in tabs.iter().enumerate() {
@@ -173,8 +168,6 @@ fn draw_tab_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
             style,
         ));
     }
-    left_spans.push(separator);
-    left_spans.push(session);
     if state.tab_close_confirm {
         left_spans.push(Span::styled(
             " │ close streaming tab? y/Esc ",
@@ -617,6 +610,15 @@ fn status_word(status: ToolStatus) -> &'static str {
     }
 }
 
+fn truncate_display(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let mut out: String = text.chars().take(max.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
 fn tool_lines(
     call: &ToolCall,
     width: usize,
@@ -634,6 +636,21 @@ fn tool_lines(
     } else {
         "  (click/t expands)"
     };
+    let elapsed = tool_elapsed_label(call, state);
+    let checkpoint_width = call
+        .checkpoint_id
+        .map(|id| format!(" · #{id}").chars().count())
+        .unwrap_or(0);
+    let fixed_width = 2
+        + call.name.chars().count()
+        + 3
+        + status_word(call.status).chars().count()
+        + checkpoint_width
+        + elapsed.chars().count()
+        + hint.chars().count()
+        + 4;
+    let summary_width = width.saturating_sub(fixed_width).clamp(8, 80);
+    let summary = truncate_display(&call.summary, summary_width);
     let mut spans = vec![Span::styled(format!("{icon} "), icon_style)];
     if call.name == "diagnostics" {
         let summary = crate::diagnostics::summarize(&call.output);
@@ -680,7 +697,7 @@ fn tool_lines(
                 .add_modifier(Modifier::BOLD),
         ));
         spans.push(Span::styled(
-            format!(" {}", call.summary),
+            format!(" {summary}"),
             Style::default().fg(theme.foreground),
         ));
     }
@@ -696,10 +713,7 @@ fn tool_lines(
             },
             Style::default().fg(theme.muted),
         ),
-        Span::styled(
-            tool_elapsed_label(call, state),
-            Style::default().fg(theme.muted),
-        ),
+        Span::styled(elapsed, Style::default().fg(theme.muted)),
         Span::styled(hint, Style::default().fg(theme.muted)),
     ]);
     let mut header_spans = Vec::new();
@@ -1391,6 +1405,30 @@ fn image_chip_label(path: &std::path::Path) -> String {
     format!("{name} {dims}{size}")
 }
 
+fn fit_status_segments(
+    segments: Vec<(u8, Span)>,
+    budget: u16,
+) -> Vec<Span> {
+    let budget = budget as usize;
+    let mut order: Vec<usize> = (0..segments.len()).collect();
+    order.sort_by(|left, right| segments[*right].0.cmp(&segments[*left].0));
+    let mut used = 0usize;
+    let mut keep = vec![false; segments.len()];
+    for index in order {
+        let width = segments[index].1.width();
+        if used.saturating_add(width) <= budget {
+            used += width;
+            keep[index] = true;
+        }
+    }
+    segments
+        .into_iter()
+        .zip(keep)
+        .filter(|(_, keep)| *keep)
+        .map(|((_, span), _)| span)
+        .collect()
+}
+
 fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
     let theme = state.theme;
     let bg = Style::default().bg(theme.background).fg(theme.foreground);
@@ -1399,67 +1437,107 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
         let pulse = state.pulse_phase();
         let glyph = if pulse > 0.66 { "◉" } else { "●" };
         (
-            format!(" {glyph} streaming"),
+            format!(" {glyph} streaming  "),
             fade_color(theme.accent, 0.55 + 0.45 * pulse),
         )
     } else if state.completion_active() {
         let progress = state.completion_progress();
         (
-            format!(" ✓ done {}", ["·", "✢", "✦", "✧"][(progress * 3.0) as usize % 4]),
+            format!(
+                " ✓ done {}  ",
+                ["·", "✢", "✦", "✧"][(progress * 3.0) as usize % 4]
+            ),
             fade_color(theme.success, 1.0 - progress * 0.6),
         )
     } else {
-        (" ○ idle".to_string(), theme.foreground)
+        (" ○ idle  ".to_string(), theme.foreground)
     };
     let cost = state.cost_micros as f64 / 1_000_000.0;
-    let context = if state.context_window > 0 {
-        format!(
-            " {}/{} ctx ",
-            compact_token_count(state.context_tokens),
-            compact_token_count(state.context_window)
-        )
-    } else {
-        String::new()
-    };
-    let right = format!(
-        " {} tok{}  ${:.4}  [Tab] focus  [Ctrl+C] quit ",
-        state.tokens(),
-        context,
-        cost
-    );
-    let cost_style = status_cost_style(state);
-    let left = Line::from(vec![
-        Span::styled(
-            state_span,
-            Style::default()
-                .fg(state_color)
-                .add_modifier(Modifier::BOLD),
+    let right_segments = vec![
+        (
+            40u8,
+            Span::styled(
+                format!(" {} tok  ", state.tokens()),
+                Style::default().fg(theme.muted),
+            ),
         ),
-        Span::styled(
-            format!("  {}/{}  ", state.provider, state.model),
-            Style::default().fg(theme.foreground),
+        (
+            85u8,
+            if state.context_window > 0 {
+                Span::styled(
+                    format!(
+                        "{}/{} ctx  ",
+                        compact_token_count(state.context_tokens),
+                        compact_token_count(state.context_window)
+                    ),
+                    Style::default().fg(theme.muted),
+                )
+            } else {
+                Span::raw("")
+            },
         ),
-        Span::styled(
-            format!("{} ", state.agent),
-            Style::default()
-                .fg(theme.background)
-                .bg(theme.accent)
-                .add_modifier(Modifier::BOLD),
+        (
+            90u8,
+            Span::styled(format!("${cost:.4}"), status_cost_style(state)),
         ),
-        Span::styled(
-            format!("{} ", state.permission_mode),
-            Style::default()
-                .fg(theme.background)
-                .bg(match state.permission_mode.as_str() {
-                    "auto" => theme.success,
-                    _ => theme.warning,
-                })
-                .add_modifier(Modifier::BOLD),
+        (
+            15u8,
+            Span::styled(
+                "  [Tab] focus  [Ctrl+C] quit ",
+                Style::default().fg(theme.muted),
+            ),
         ),
-        if let Some(long) = &state.long_session {
-            if long.status != "finished" {
-                let remaining = format_duration_secs(long.remaining_secs);
-                let min_left = format_duration_secs(long.min_remaining_secs);
+    ];
+    let right_budget = (area.width / 2).max(12);
+    let right_spans = fit_status_segments(right_segments, right_budget);
+    let right_width: u16 = right_spans.iter().map(|span| span.width() as u16).sum();
+    let mut left_segments: Vec<(u8, Span)> = vec![
+        (
+            100,
+            Span::styled(
+                state_span,
+                Style::default()
+                    .fg(state_color)
+                    .add_modifier(Modifier::BOLD),
+            ),
+        ),
+        (
+            95,
+            Span::styled(
+                format!(" {}/{}  ", state.provider, state.model),
+                Style::default().fg(theme.foreground),
+            ),
+        ),
+        (
+            90,
+            Span::styled(
+                format!("{} ", state.agent),
+                Style::default()
+                    .fg(theme.background)
+                    .bg(theme.accent)
+                    .add_modifier(Modifier::BOLD),
+            ),
+        ),
+        (
+            85,
+            Span::styled(
+                format!("{} ", state.permission_mode),
+                Style::default()
+                    .fg(theme.background)
+                    .bg(match state.permission_mode.as_str() {
+                        "auto" => theme.success,
+                        _ => theme.warning,
+                    })
+                    .add_modifier(Modifier::BOLD),
+            ),
+        ),
+    ];
+    if let Some(long) = &state.long_session {
+        if long.status != "finished" {
+            let remaining = format_duration_secs(long.remaining_secs);
+            let min_left = format_duration_secs(long.min_remaining_secs);
+            left_segments.push((
+                92,
                 Span::styled(
                     format!(
                         "long {} {} left (min {})  ",
@@ -1469,17 +1547,15 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
                         .fg(theme.background)
                         .bg(theme.accent)
                         .add_modifier(Modifier::BOLD),
-                )
-            } else {
-                Span::raw("")
-            }
-        } else {
-            Span::raw("")
-        },
-        Span::raw(" "),
+                ),
+            ));
+        }
+    }
+    left_segments.push((
+        35,
         Span::styled(
             format!(
-                "session {}  ",
+                "  session {}  ",
                 state.session_title().unwrap_or_else(|| {
                     if state.session_id.is_empty() {
                         "new".to_string()
@@ -1490,15 +1566,24 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
             ),
             Style::default().fg(theme.muted),
         ),
+    ));
+    left_segments.push((
+        30,
         Span::styled(
             format!("{}  ", state.workspace_name()),
             Style::default().fg(theme.accent),
         ),
+    ));
+    left_segments.push((
+        20,
         Span::styled(
             format!("{}  ", state.cwd_label()),
             Style::default().fg(theme.muted),
         ),
-        if let Some(branch) = &state.git_branch {
+    ));
+    if let Some(branch) = &state.git_branch {
+        left_segments.push((
+            94,
             Span::styled(
                 if state.git_dirty > 0 {
                     format!("{branch} ±{}  ", state.git_dirty)
@@ -1506,80 +1591,59 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
                     format!("{branch}  ")
                 },
                 Style::default().fg(theme.tool),
-            )
-        } else {
-            Span::raw("")
-        },
-        if state.checkpoints > 0 {
+            ),
+        ));
+    }
+    if state.checkpoints > 0 {
+        left_segments.push((
+            45,
             Span::styled(
                 format!("↩ {} undo  ", state.checkpoints),
                 Style::default().fg(theme.warning),
-            )
+            ),
+        ));
+    }
+    if let Some(summary) = &state.last_diagnostics {
+        let color = if summary.errors > 0 {
+            theme.error
+        } else if summary.warnings > 0 {
+            theme.warning
         } else {
-            Span::raw("")
-        },
-        if let Some(summary) = &state.last_diagnostics {
-            let color = if summary.errors > 0 {
-                theme.error
-            } else if summary.warnings > 0 {
-                theme.warning
-            } else {
-                theme.success
-            };
+            theme.success
+        };
+        left_segments.push((
+            70,
             Span::styled(
                 format!("{}  ", crate::diagnostics::status_marker(summary)),
                 Style::default().fg(color),
-            )
-        } else {
-            Span::raw("")
-        },
-        if let Some(notice) = &state.update_notice {
+            ),
+        ));
+    }
+    if let Some(notice) = &state.update_notice {
+        left_segments.push((
+            80,
             Span::styled(
                 format!("{notice}  "),
                 Style::default().fg(theme.warning),
-            )
-        } else {
-            Span::raw("")
-        },
-    ]);
-    let right_line = Line::from(vec![
-        Span::styled(
-            format!(" {} tok  ", state.tokens()),
-            Style::default().fg(theme.muted),
-        ),
-        if state.context_window > 0 {
-            Span::styled(
-                format!(
-                    "{}/{} ctx  ",
-                    compact_token_count(state.context_tokens),
-                    compact_token_count(state.context_window)
-                ),
-                Style::default().fg(theme.muted),
-            )
-        } else {
-            Span::raw("")
-        },
-        Span::styled(format!("${cost:.4}"), cost_style),
-        Span::styled(
-            "  [Tab] focus  [Ctrl+C] quit ",
-            Style::default().fg(theme.muted),
-        ),
-    ]);
-    let right_width = (right.chars().count() as u16).min(area.width);
+            ),
+        ));
+    }
+    let left_budget = area.width.saturating_sub(right_width);
+    let left_spans = fit_status_segments(left_segments, left_budget);
     let left_area = Rect::new(
         area.x,
         area.y,
-        area.width.saturating_sub(right_width),
+        left_budget,
         area.height,
     );
     let right_area = Rect::new(
-        area.x + area.width.saturating_sub(right_width),
+        area.x + left_budget,
         area.y,
         right_width,
         area.height,
     );
-    frame.render_widget(Paragraph::new(left), left_area);
-    frame.render_widget(Paragraph::new(right_line), right_area);
+    frame.render_widget(Paragraph::new(Line::from(left_spans)), left_area);
+    frame.render_widget(Paragraph::new(Line::from(right_spans)), right_area);
 }
 
 fn compact_token_count(tokens: u64) -> String {
@@ -1912,6 +1976,7 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line> {
 
 fn draw_sidebar(frame: &mut Frame, state: &TuiState, area: Rect) {
     let theme = state.theme;
+    frame.render_widget(Clear, area);
     let block = Block::bordered()
         .border_style(Style::default().fg(theme.muted))
         .title(Span::styled(
@@ -2876,9 +2941,33 @@ fn draw_review_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
     frame.render_widget(Paragraph::new(lines).block(block), overlay);
 }
 
+fn modal_active(state: &TuiState) -> bool {
+    state.onboarding.is_some()
+        || state.settings_open
+        || state.visual.is_some()
+        || state.approval.is_some()
+        || state.review.is_some()
+        || state.session_picker.is_some()
+        || state.rewind_picker.is_some()
+        || state.rewind_confirm.is_some()
+        || state.error_card.is_some()
+        || state.palette_active()
+        || state.model_picker.is_some()
+        || state.help_open
+        || state.mention.is_some()
+        || state.skill_picker.is_some()
+        || state.permissions_overlay.is_some()
+        || state.memory_overlay.is_some()
+        || state.workspace_picker.is_some()
+        || state.command_palette.is_some()
+}
+
 fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRects) {
     let theme = state.theme;
     let progress = state.overlay_progress();
+    if modal_active(state) {
+        frame.dim_area(area, theme.muted);
+    }
     draw_onboarding_overlay(frame, state, area);
     draw_settings_overlay(frame, state, area);
     draw_visual_overlay(frame, state, area);
@@ -3621,15 +3710,75 @@ mod tests {
     }
 
     #[test]
-    fn layout_hides_sidebar_below_threshold() {
+    fn layout_uses_sidebar_overlay_below_threshold() {
         let area = Rect::new(0, 0, 90, 30);
         let rects = layout(area, 3, true, 38);
-        assert!(rects.sidebar.is_none());
+        let sidebar = rects.sidebar.expect("narrow sidebar overlay");
+        assert_eq!(sidebar.width, 38);
+        assert_eq!(sidebar.x + sidebar.width, area.width);
+        let compact = layout(Rect::new(0, 0, 80, 24), 3, true, 38);
+        assert!(compact.sidebar.is_some());
         let wide = layout(Rect::new(0, 0, 110, 30), 3, true, 38);
         assert!(wide.sidebar.is_some());
         assert_eq!(wide.sidebar.unwrap().width, 38);
         let resized = layout(Rect::new(0, 0, 120, 30), 3, true, 44);
         assert_eq!(resized.sidebar.unwrap().width, 44);
+    }
+
+    #[test]
+    fn narrow_sidebar_renders_as_overlay() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.sidebar_open = true;
+        let text = render(&mut state, 80, 24);
+        assert!(text.contains("Side panel"));
+        assert!(text.contains("Files"));
+        assert!(text.contains("Git"));
+    }
+
+    #[test]
+    fn modal_overlay_dims_the_backdrop() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.settings_open = true;
+        let mut buffer = Buffer::new(80, 24);
+        let mut frame = Frame::new(&mut buffer);
+        draw(&mut frame, &mut state);
+        let dimmed = buffer
+            .cells()
+            .iter()
+            .any(|cell| cell.attrs.dim);
+        assert!(dimmed, "backdrop should be dimmed below modal overlays");
+    }
+
+    #[test]
+    fn tool_card_keeps_hint_and_cleans_args() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Tool)));
+        state.apply(Event::App(AppEvent::ToolCallStarted {
+            name: "write".to_string(),
+            summary: "{\"path\": \"src/lib.rs\", \"content\": \"line one\\nline two and a long body that should not hide the hint\"}".to_string(),
+        }));
+        let text = render(&mut state, 80, 30);
+        assert!(text.contains("click/t"));
+        assert!(!text.contains("\\n"));
+    }
+
+    #[test]
+    fn status_bar_collapses_segments_without_cutting_model_or_branch() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.provider = "anthropic".to_string();
+        state.model = "claude-sonnet-4-5".to_string();
+        state.apply(Event::App(AppEvent::GitContext {
+            cwd: "/work/projects/tippletree/very/long/workspace/path".to_string(),
+            branch: Some("feature/model-routing".to_string()),
+            dirty: 1,
+        }));
+        let text = render(&mut state, 120, 30);
+        assert!(text.contains("anthropic/claude-sonnet-4-5"));
+        assert!(text.contains("feature/model-routing"));
     }
 
     #[test]

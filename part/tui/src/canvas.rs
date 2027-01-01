@@ -181,6 +181,19 @@ impl<'a> Frame<'a> {
     pub fn cursor_position(&self) -> Option<(u16, u16)> {
         self.cursor
     }
+
+    pub fn dim_area(&mut self, area: Rect, color: Color) {
+        for row in 0..area.height {
+            for column in 0..area.width {
+                let x = area.x.saturating_add(column) as usize;
+                let y = area.y.saturating_add(row) as usize;
+                if let Some(cell) = self.buffer.cell_mut(x, y) {
+                    cell.fg = color;
+                    cell.attrs.dim = true;
+                }
+            }
+        }
+    }
 }
 
 
