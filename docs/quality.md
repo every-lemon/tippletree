@@ -37,6 +37,33 @@ The result reports overall `percent` and up to 100 per-file entries sorted
 from least to most covered. Missing runners surface their install error and
 the exact command that was tried.
 
+## `dependency_audit` tool
+
+The built-in `dependency_audit` tool (default permission `allow`) detects the
+project's dependency auditor and reports known vulnerabilities:
+
+| Project marker | Audit command | Parsed format |
+| --- | --- | --- |
+| `Cargo.toml` | `cargo audit --json` | RustSec advisory JSON |
+| `package.json` | `npm audit --json` | npm audit v1 and v2 JSON |
+| `pyproject.toml`, `setup.py`, `setup.cfg`, `requirements.txt` | `pip-audit --format json` | pip-audit JSON |
+| `--command` or `[tools.audit] command` | custom | exit status plus raw output |
+
+The result is JSON with `ok`, `tool`, `ecosystem`, `count`, `severity_counts`,
+`truncated`, and up to 200 `findings` carrying `id`, `package`, `version`,
+`severity`, `title`, `fixed`, `url`, and `direct`, sorted from most to least
+severe. `ok` is false whenever findings are reported. Missing auditors
+surface their install error and the command that was tried.
+
+With `[tools.audit] auto_after_edit = true`, the agent loop runs the
+`dependency_audit` tool after an edit touches a dependency manifest
+(`Cargo.toml`, `Cargo.lock`, `package.json`, `package-lock.json`,
+`pyproject.toml`, `requirements.txt`, `go.mod`, ...) and appends an `[audit]`
+section with the findings to the edit result.
+
+`tipple audit` (plus chat/TUI `/audit`) prints the same report; `--fix` runs
+the ecosystem fixer (`npm audit fix`, `cargo audit fix`).
+
 ## Automatic lint loop
 
 With `[tools.lint] auto_after_edit = true`, the agent loop runs the `lint` tool
@@ -55,6 +82,11 @@ timeout = 120000
 [tools.coverage]
 command = ""
 timeout = 120000
+
+[tools.audit]
+auto_after_edit = false
+command = ""
+timeout = 180000
 ```
 
 | Key | Meaning |
@@ -64,3 +96,6 @@ timeout = 120000
 | `tools.lint.timeout` | milliseconds before the linter is stopped |
 | `tools.coverage.command` | optional coverage command override |
 | `tools.coverage.timeout` | milliseconds before the coverage run is stopped |
+| `tools.audit.auto_after_edit` | append `[audit]` findings to edits that touch dependency manifests |
+| `tools.audit.command` | optional dependency audit command override |
+| `tools.audit.timeout` | milliseconds before the audit run is stopped |

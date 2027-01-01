@@ -8,6 +8,7 @@ use crate::issues::{
     get_issue, label_issue, list_issues, IssueTrackerOptions,
 };
 use crate::registry::Tool;
+use crate::triage::{format_triage_report, triage_issues};
 use crate::types::{ToolContext, ToolDisplay, ToolError, ToolKind, ToolOutput};
 
 fn options(input: &Value) -> IssueTrackerOptions {
@@ -383,6 +384,64 @@ impl Tool for IssueAssignTool {
                 ToolDisplay::new(ToolKind::Other, format!("issue_assign · #{id}")),
             )),
             Err(error) => Ok(ToolOutput::error(ToolKind::Other, "issue_assign", error)),
+        }
+    }
+}
+
+pub struct IssueTriageTool;
+
+#[async_trait]
+impl Tool for IssueTriageTool {
+    fn name(&self) -> &str {
+        "issue_triage"
+    }
+
+    fn description(&self) -> &str {
+        "Triage open issues: suggest labels, duplicates, an assignee, and a plan; dry run unless apply is true"
+    }
+
+    fn input_schema(&self) -> Value {
+        json!({
+            "type": "object",
+            "properties": {
+                "ids": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Issue numbers or identifiers to triage (default: all open)"
+                },
+                "apply": {
+                    "type": "boolean",
+                    "description": "Apply labels, assignee, and the plan comment"
+                },
+                "limit": {
+                    "type": "number",
+                    "description": "Maximum issues to triage"
+                },
+                "provider": {"type": "string"},
+                "repo": {"type": "string"}
+            }
+        })
+    }
+
+    async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        let cwd = workspace(ctx);
+        let options = options(&input);
+        let config = tipple_config::load().unwrap_or_default();
+        let apply = input.get("apply").and_then(Value::as_bool).unwrap_or(false);
+        let limit = input
+            .get("limit")
+            .and_then(Value::as_u64)
+            .map(|value| value as usize);
+        let ids = string_list(&input, "ids");
+        match triage_issues(&cwd, &options, &config.issues.triage, apply, &ids, limit).await {
+            Ok(report) => Ok(ToolOutput::new(
+                format_triage_report(&report),
+                ToolDisplay::new(
+                    ToolKind::Other,
+                    format!("issue_triage · {} issue(s)", report.decisions.len()),
+                ),
+            )),
+            Err(error) => Ok(ToolOutput::error(ToolKind::Other, "issue_triage", error)),
         }
     }
 }

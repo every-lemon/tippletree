@@ -34,7 +34,7 @@ pub const BUILTIN_AGENTS: [(&str, &str); 3] = [
 
 pub const LONG_TURN_MS: u64 = 1500;
 
-pub const COMMANDS: [(&str, &str); 33] = [
+pub const COMMANDS: [(&str, &str); 34] = [
     ("/agent", "Switch agent mode (general, plan, explore)"),
     ("/usage", "Show usage totals from the ledger"),
     ("/cwd", "Switch workspace directory"),
@@ -55,6 +55,7 @@ pub const COMMANDS: [(&str, &str); 33] = [
     ("/ci", "Watch pull request CI checks and attempt fixes"),
     ("/issue", "Load a tracker issue into context"),
     ("/commit", "Scan staged changes for secrets and commit"),
+    ("/audit", "Audit dependencies for known vulnerabilities"),
     ("/compact", "Compact the conversation now"),
     ("/model", "Switch the active model"),
     ("/sessions", "New fetch, resume, or delete sessions"),
@@ -1162,6 +1163,7 @@ pub enum Effect {
     },
     IssueCommand(String),
     CommitCommand(String),
+    AuditCommand(String),
     RefreshSessions,
     DeleteSession(String),
     SaveProvider {
@@ -1302,6 +1304,8 @@ pub struct TuiState {
     pub touched_files: Vec<String>,
     pub touched_selected: usize,
     pub notify: bool,
+    pub notify_sound: bool,
+    pub notify_command: String,
     pub focused: bool,
     pub turn_started_ms: u64,
     pub pending_completion: Option<String>,
@@ -1460,6 +1464,8 @@ impl TuiState {
             touched_files: Vec::new(),
             touched_selected: 0,
             notify: true,
+            notify_sound: true,
+            notify_command: String::new(),
             focused: true,
             turn_started_ms: 0,
             pending_completion: None,
@@ -1826,6 +1832,19 @@ impl TuiState {
                 "Scan staged changes for secrets and commit",
                 "/commit",
                 &["commit", "secret", "scan", "save"],
+            ),
+            PaletteItem::new(
+                "cmd:/audit",
+                "Dependency audit",
+                "Audit dependencies for known vulnerabilities",
+                "/audit",
+                &[
+                    "audit",
+                    "security",
+                    "vulnerabilities",
+                    "cargo audit",
+                    "npm audit",
+                ],
             ),
             PaletteItem::new(
                 "cmd:/pr",
@@ -2974,12 +2993,17 @@ impl TuiState {
                 tool,
                 input,
             } => {
+                let notice_tool = tool.clone();
                 self.approval = Some(ApprovalPrompt {
                     request_id,
                     tool,
                     input,
                 });
                 self.status = Status::Streaming;
+                if self.notify && !self.focused {
+                    self.pending_completion =
+                        Some(format!("TippleTree needs approval for {notice_tool}"));
+                }
             }
             AppEvent::ReviewRequested { request_id, change } => {
                 self.review = Some(ReviewPrompt::new(request_id, change));
@@ -4802,7 +4826,7 @@ impl TuiState {
                 self.settings_selected = self.settings_selected.saturating_sub(1);
             }
             KeyCode::Down => {
-                self.settings_selected = (self.settings_selected + 1).min(9);
+                self.settings_selected = (self.settings_selected + 1).min(10);
             }
             KeyCode::Left | KeyCode::Right => {
                 if self.settings_selected == 0 {
@@ -4824,6 +4848,9 @@ impl TuiState {
                 } else if self.settings_selected == 4 {
                     self.notify = !self.notify;
                     self.prefs_dirty = true;
+                } else if self.settings_selected == 5 {
+                    self.notify_sound = !self.notify_sound;
+                    self.prefs_dirty = true;
                 }
             }
             KeyCode::Enter | KeyCode::Char(' ') => match self.settings_selected {
@@ -4844,8 +4871,12 @@ impl TuiState {
                     self.notify = !self.notify;
                     self.prefs_dirty = true;
                 }
-                5 | 6 | 7 => {}
-                8 => {
+                5 => {
+                    self.notify_sound = !self.notify_sound;
+                    self.prefs_dirty = true;
+                }
+                6 | 7 | 8 => {}
+                9 => {
                     self.settings_open = false;
                     return self.execute_command("/memory");
                 }
@@ -5691,6 +5722,9 @@ impl TuiState {
             }
             "/commit" => {
                 return vec![Effect::CommitCommand(argument.trim().to_string())];
+            }
+            "/audit" => {
+                return vec![Effect::AuditCommand(argument.trim().to_string())];
             }
             "/undo" => {
                 return vec![Effect::UndoLast];
@@ -6677,7 +6711,7 @@ mod tests {
         let mut state = TuiState::new();
         typed(&mut state, "/");
         assert!(state.palette_active());
-        assert_eq!(state.palette_matches().len(), 33);
+        assert_eq!(state.palette_matches().len(), 34);
         assert!(state
             .palette_matches()
             .iter()
@@ -7840,6 +7874,17 @@ mod tests {
     }
 
     #[test]
+    fn audit_command_emits_audit_command_effect() {
+        let mut state = TuiState::new();
+        typed(&mut state, "/audit");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(effects, vec![Effect::AuditCommand(String::new())]);
+        typed(&mut state, "/audit --fix");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(effects, vec![Effect::AuditCommand("--fix".to_string())]);
+    }
+
+    #[test]
     fn issue_command_emits_issue_command_effect() {
         let mut state = TuiState::new();
         typed(&mut state, "/issue 42");
@@ -8126,6 +8171,40 @@ mod tests {
         assert!(state.prefs_dirty);
         state.apply(key(KeyCode::Enter));
         assert!(state.notify);
+    }
+
+    #[test]
+    fn settings_toggle_notification_sound() {
+        let mut state = TuiState::new();
+        assert!(state.notify_sound);
+        state.settings_open = true;
+        state.settings_selected = 5;
+        state.apply(key(KeyCode::Enter));
+        assert!(!state.notify_sound);
+        assert!(state.prefs_dirty);
+        state.apply(key(KeyCode::Right));
+        assert!(state.notify_sound);
+    }
+
+    #[test]
+    fn permission_request_notifies_when_unfocused() {
+        let mut state = TuiState::new();
+        state.focused = false;
+        state.apply(Event::App(AppEvent::PermissionRequested {
+            request_id: 1,
+            tool: "shell".to_string(),
+            input: "{\"command\":\"ls\"}".to_string(),
+        }));
+        let notice = state.take_completion_notice().expect("expected notice");
+        assert!(notice.contains("shell"));
+        let mut focused = TuiState::new();
+        focused.focused = true;
+        focused.apply(Event::App(AppEvent::PermissionRequested {
+            request_id: 2,
+            tool: "shell".to_string(),
+            input: "{\"command\":\"ls\"}".to_string(),
+        }));
+        assert!(focused.take_completion_notice().is_none());
     }
 
     #[test]
@@ -8780,7 +8859,7 @@ mod tests {
             text: "remember this".to_string(),
         }];
         state.settings_open = true;
-        state.settings_selected = 8;
+        state.settings_selected = 9;
         state.apply(key(KeyCode::Enter));
         assert!(!state.settings_open);
         assert!(state.memory_overlay.is_some());

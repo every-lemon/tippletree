@@ -85,6 +85,7 @@ pub enum CoreCommand {
     },
     IssueCommand(String),
     CommitCommand(String),
+    AuditCommand(String),
     RefreshSessions,
     DeleteSession(String),
     SaveProvider {
@@ -1657,6 +1658,40 @@ impl Worker {
         self.refresh_workspace();
     }
 
+    fn audit_command(&mut self, raw: String) {
+        let tokens: Vec<&str> = raw.split_whitespace().collect();
+        let timeout = self.config.tools.audit.timeout;
+        let cwd = self.cwd.clone();
+        let fix = tokens.iter().any(|token| *token == "--fix");
+        let command = if fix || tokens.is_empty() {
+            if self.config.tools.audit.command.trim().is_empty() {
+                None
+            } else {
+                Some(self.config.tools.audit.command.clone())
+            }
+        } else {
+            Some(tokens.join(" "))
+        };
+        let result = tokio::task::block_in_place(|| {
+            let handle = tokio::runtime::Handle::current();
+            handle.block_on(async {
+                if fix {
+                    tipple_tools::audit::run_audit_fix(&cwd, timeout)
+                        .await
+                        .map(|value| tipple_tools::audit::format_audit_fix(&value))
+                } else {
+                    tipple_tools::audit::run_audit(&cwd, command.as_deref(), timeout)
+                        .await
+                        .map(|value| tipple_tools::audit::format_audit_report(&value))
+                }
+            })
+        });
+        match result {
+            Ok(text) => self.emit(AppEvent::Info(text.trim_end().to_string())),
+            Err(error) => self.emit(AppEvent::Info(format!("audit error: {error}"))),
+        }
+    }
+
     fn issue_command(&mut self, raw: String) {
         let options = tipple_tools::IssueTrackerOptions::from_config(&self.config.issues);
         let trimmed = raw.trim().to_string();
@@ -2128,6 +2163,7 @@ async fn run_worker(
                         | Some(CoreCommand::WatchCi { .. })
                         | Some(CoreCommand::IssueCommand(_))
                         | Some(CoreCommand::CommitCommand(_))
+                        | Some(CoreCommand::AuditCommand(_))
                         | Some(CoreCommand::RefreshSessions)
                         | Some(CoreCommand::DeleteSession(_))
                         | Some(CoreCommand::SaveProvider { .. })
@@ -2207,6 +2243,7 @@ async fn run_worker(
                 }
                 Some(CoreCommand::IssueCommand(raw)) => worker.issue_command(raw),
                 Some(CoreCommand::CommitCommand(raw)) => worker.commit_command(raw),
+                Some(CoreCommand::AuditCommand(raw)) => worker.audit_command(raw),
                 Some(CoreCommand::RefreshSessions) => worker.refresh_sessions(),
                 Some(CoreCommand::DeleteSession(id)) => worker.delete_session(&id),
                 Some(CoreCommand::SaveProvider {

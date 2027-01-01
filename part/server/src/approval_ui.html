@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<title>TippleTree approval</title>
+<style>
+  :root {
+    --ink: #0D1F1A;
+    --snow: #EAF4EE;
+    --canopy: #1F7A4C;
+    --deep: #14523B;
+    --line: #24483C;
+    --muted: #9DB9AC;
+    --amber: #E0A33E;
+    --red: #C2565A;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    background: var(--ink);
+    color: var(--snow);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  main {
+    width: 100%;
+    max-width: 460px;
+    background: #10271F;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 18px;
+  }
+  header { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+  svg { width: 28px; height: 28px; flex: none; }
+  h1 { margin: 0; font-size: 17px; font-weight: 600; }
+  .sub { color: var(--muted); font-size: 13px; margin: 0 0 12px; }
+  .tool { font-weight: 600; color: var(--amber); }
+  pre {
+    margin: 0 0 14px;
+    padding: 10px;
+    background: var(--ink);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    font: 12px/1.5 var(--mono);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 45vh;
+    overflow: auto;
+  }
+  .actions { display: grid; gap: 8px; }
+  button {
+    width: 100%;
+    padding: 12px 14px;
+    border-radius: 9px;
+    border: 1px solid var(--line);
+    background: transparent;
+    color: var(--snow);
+    font-size: 15px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  button.primary { background: var(--canopy); border-color: var(--canopy); }
+  button.primary:active { background: var(--deep); }
+  button.danger { border-color: #6B3034; color: #F1C9C9; background: rgba(194, 86, 90, .14); }
+  button:disabled { opacity: .45; cursor: default; }
+  .status { margin-top: 12px; font-size: 13px; color: var(--muted); min-height: 20px; }
+  .status.error { color: #F1C9C9; }
+  .status.ok { color: #A9E4C5; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <svg viewBox="0 0 256 256" aria-hidden="true"><circle cx="128" cy="48" r="28" fill="#1F7A4C"/><circle cx="94" cy="103" r="28" fill="#1F7A4C"/><circle cx="162" cy="103" r="28" fill="#1F7A4C"/><circle cx="60" cy="158" r="28" fill="#1F7A4C"/><circle cx="128" cy="158" r="28" fill="#1F7A4C"/><circle cx="196" cy="158" r="28" fill="#1F7A4C"/><rect x="118" y="200" width="20" height="32" rx="10" fill="#14523B"/></svg>
+    <h1>Approve tool</h1>
+  </header>
+  <p class="sub" id="summary">Loading approval…</p>
+  <pre id="input"></pre>
+  <div class="actions">
+    <button type="button" class="primary" id="once">Approve once</button>
+    <button type="button" id="always">Always allow</button>
+    <button type="button" class="danger" id="deny">Deny</button>
+  </div>
+  <div class="status" id="status" role="status"></div>
+</main>
+<script>
+(function () {
+  var params = new URLSearchParams(location.search);
+  var id = params.get("id") || "";
+  var token = params.get("token") || "";
+  var buttons = ["once", "always", "deny"].map(function (name) { return document.getElementById(name); });
+  var summary = document.getElementById("summary");
+  var input = document.getElementById("input");
+  var status = document.getElementById("status");
+
+  function setStatus(text, kind) {
+    status.textContent = text;
+    status.className = "status" + (kind ? " " + kind : "");
+  }
+
+  function setButtons(enabled) {
+    buttons.forEach(function (button) { button.disabled = !enabled; });
+  }
+
+  function describe(data) {
+    summary.textContent = "";
+    summary.appendChild(document.createTextNode("TippleTree wants to run "));
+    var tool = document.createElement("span");
+    tool.className = "tool";
+    tool.textContent = data.tool || "tool";
+    summary.appendChild(tool);
+    summary.appendChild(document.createTextNode("."));
+    input.textContent = JSON.stringify(data.input || {}, null, 2);
+  }
+
+  function api(path, options) {
+    var separator = path.indexOf("?") === -1 ? "?" : "&";
+    return fetch(path + separator + "token=" + encodeURIComponent(token), options).then(function (response) {
+      return response.json().catch(function () { return {}; }).then(function (body) {
+        if (!response.ok) throw new Error(body.error || ("HTTP " + response.status));
+        return body;
+      });
+    });
+  }
+
+  function load() {
+    if (!id || !token) {
+      summary.textContent = "This approval link is incomplete.";
+      setStatus("Open the link from the notification again.", "error");
+      setButtons(false);
+      return;
+    }
+    api("/api/approval?id=" + encodeURIComponent(id)).then(function (body) {
+      var approval = body.approval || {};
+      describe(approval);
+      if (approval.status && approval.status !== "pending") {
+        setButtons(false);
+        setStatus("Already " + approval.status + " (" + (approval.decision || "deny") + ").", "ok");
+        return;
+      }
+      setButtons(true);
+      setStatus("Waiting for your decision.");
+    }).catch(function (error) {
+      summary.textContent = "This approval is no longer available.";
+      setStatus(error.message, "error");
+      setButtons(false);
+    });
+  }
+
+  function decide(decision) {
+    setButtons(false);
+    setStatus("Sending " + decision + "…");
+    api("/api/approval", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: id, decision: decision })
+    }).then(function (body) {
+      var approval = body.approval || {};
+      setStatus("Answered: " + (approval.decision || decision) + " (" + (approval.status || "resolved") + ").", "ok");
+    }).catch(function (error) {
+      setStatus(error.message, "error");
+      setButtons(true);
+    });
+  }
+
+  document.getElementById("once").addEventListener("click", function () { decide("allow_once"); });
+  document.getElementById("always").addEventListener("click", function () { decide("always"); });
+  document.getElementById("deny").addEventListener("click", function () { decide("deny"); });
+  load();
+})();
+</script>
+</body>
+</html>

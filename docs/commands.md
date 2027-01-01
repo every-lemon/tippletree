@@ -11,6 +11,7 @@ flags work before or after the subcommand.
 | `--cwd <path>` | start the TUI in this workspace directory (top-level; `tipple run` also accepts `--cwd`) |
 | `--agent <name>` | run as `general`, `plan`, `explore`, or a custom agent name (from `.tippletree/agents` or the config dir) |
 | `--demo` | use the offline scripted provider (same as `TIPPLETREE_DEMO=1`) |
+| `--safe` | safe mode for untrusted repositories: no network, no package installs, writes confined to the workspace (see [safe-mode.md](safe-mode.md)) |
 | `--theme <name>` | TUI colour theme: `dark`, `light`, `high-contrast`, `forest`, `sunset`, or any theme listed by `tipple themes list` |
 | `--log-level <level>` | enable file logging (`error`, `warn`, `info`, `debug`, or `off`) to `<state dir>/logs/tippletree.log`; off by default |
 | `--profile <name>` | apply a named config profile for this run (`none` disables profiles) |
@@ -232,10 +233,17 @@ its effective chord and description; invalid or conflicting entries in
 the action and chord, rejects conflicts, and writes the mapping to `[keys]`
 in config.toml.
 
+`tipple keys preset list` prints the built-in presets — `vim`, `emacs`, and
+`chrome` — and `tipple keys preset <name>` writes `keys.preset` to config,
+clearing earlier per-action overrides; `tipple keys preset default` resets to
+the stock bindings.
+
 ```sh
 tipple keys list
 tipple keys set quit ctrl+q
 tipple keys set command_palette ctrl+shift+p
+tipple keys preset list
+tipple keys preset vim
 ```
 
 ## Logging and crash reports
@@ -515,8 +523,8 @@ Work with issues on GitHub Issues (via an authenticated `gh`, or the REST API
 when a token is available) or Linear (GraphQL with `LINEAR_API_KEY` /
 `[issues] linear_api_key`). Issue operations are also first-class agent tools
 (`issue_list`, `issue_show`, `issue_create`, `issue_comment`, `issue_close`,
-`issue_label`, `issue_assign`) so mutating calls follow the normal permission
-rules.
+`issue_label`, `issue_assign`, `issue_triage`) so mutating calls follow the
+normal permission rules.
 
 | Command | Meaning |
 | --- | --- |
@@ -527,6 +535,7 @@ rules.
 | `tipple issue close <id>` | close an issue |
 | `tipple issue label <id> <label>...` | add labels (GitHub) |
 | `tipple issue assign <id> <login>` | assign an issue (GitHub) |
+| `tipple issue triage [id...] [--apply] [--no-comment] [--limit N]` | label, dedupe, assign, and propose a plan (dry run unless `--apply`); see [docs/triage.md](triage.md) |
 
 Global flags: `--provider github|linear`, `--repo owner/name`, `--json`.
 
@@ -535,6 +544,7 @@ tipple issue list --state open
 tipple issue show 42
 tipple issue create "Parser crash on empty input" --label bug
 tipple issue comment 42 "Fixed in #57"
+tipple issue triage --apply
 tipple issue --provider linear show ENG-12
 ```
 
@@ -815,6 +825,26 @@ Show spend and token totals from the usage ledger by day, model, and provider.
 | `--days <n>` | number of days in the daily breakdown (default 7) |
 | `--json` | emit totals as JSON: `total`, `today`, `last_days`, `by_model`, `by_provider` |
 
+## `tipple audit`
+
+Audit project dependencies for known vulnerabilities. The auditor is detected
+from the workspace: `cargo audit --json` for Cargo projects, `npm audit
+--json` for npm projects, `pip-audit --format json` for Python projects, or a
+custom command. Findings list severity, package, version, fixed version, and
+advisory link; the command exits 1 when vulnerabilities are found.
+
+| Flag | Meaning |
+| --- | --- |
+| `--fix` | run the ecosystem fixer (`npm audit fix`, `cargo audit fix`) and report its output |
+| `--command <cmd>` | override the audit command for this run |
+| `--json` | emit the result as JSON |
+
+```sh
+tipple audit
+tipple audit --json
+tipple audit --fix
+```
+
 ## `tipple skills`
 
 `tipple skills` or `tipple skills list` lists loaded skills with name,
@@ -1006,6 +1036,7 @@ defaults (theme, default provider/model, tool permissions, providers).
 ```sh
 tipple config validate
 tipple config show
+tipple config set safe_mode.enabled true
 tipple config set general.theme forest
 tipple config set budget.daily_usd 10
 tipple config migrate
@@ -1125,6 +1156,27 @@ tipple watch --no-agent cargo test
 Each failure hands the tail of the output to the agent (`tipple run`) or to
 `--fix`, then re-runs the command. It exits non-zero if the command is still
 failing after `--max-attempts` attempts.
+## `tipple swarm`
+
+Shared task board and merge queue for parallel agents (see
+[swarm.md](swarm.md)).
+
+```sh
+tipple swarm add "port the config loader" --owner alice
+tipple swarm board [--json]
+tipple swarm next
+tipple swarm claim T-1 --owner bob [--force]
+tipple swarm done T-1 [--notes "tests green"]
+tipple swarm release T-1
+tipple swarm queue [--json]
+tipple swarm push agent/alice-parser --task T-1 --owner alice
+tipple swarm merge [--once]
+tipple swarm cancel Q-2
+```
+
+`merge` runs `git merge --no-ff --no-edit <branch>` for the head of the queue
+in the current checkout, marks the item merged, and aborts plus records the
+failure on a conflict.
 ## `tipple team`
 
 Inspect configured agent teams, then run an agent as their orchestrator.
@@ -1177,9 +1229,24 @@ tipple safeguard egress check --url https://unknown-host.example/page
 tipple safeguard egress check --json curl -F file=@notes.txt https://api.github.com/upload
 ```
 
+## `tipple notify`
+
+Send a terminal notification from a script, hook, or shell prompt: writes the
+OSC 777 notification sequence followed by a bell to stdout when stdout is a
+terminal, and prints `TippleTree: <message>` when piped. `--title` sets the
+notification title (default `TippleTree`), `--no-bell` skips the bell, and
+`TIPPLETREE_NOTIFY_COMMAND` runs a shell command on each notification with
+`TIPPLETREE_NOTIFY_TITLE` and `TIPPLETREE_NOTIFY_BODY` set.
+
+```sh
+tipple notify "build finished"
+tipple notify --title Deploy --no-bell "staging is green"
+```
+
 ## Related docs
 
 - [Safeguard](safeguard.md)
+- [Safe mode](safe-mode.md)
 - [Background jobs](jobs.md)
 - [Configuration reference](configuration.md)
 - [Plugins and skill installs](plugins.md)
