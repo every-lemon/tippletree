@@ -161,6 +161,15 @@ impl WebPolicy {
     }
 }
 
+fn is_private_ipv4(ipv4: std::net::Ipv4Addr) -> bool {
+    ipv4.is_loopback()
+        || ipv4.is_private()
+        || ipv4.is_link_local()
+        || ipv4.is_unspecified()
+        || ipv4.is_multicast()
+        || ipv4.is_broadcast()
+}
+
 fn is_private_host(host: &str) -> bool {
     if host == "localhost"
         || host.ends_with(".localhost")
@@ -170,14 +179,12 @@ fn is_private_host(host: &str) -> bool {
         return true;
     }
     if let Ok(ipv4) = host.parse::<std::net::Ipv4Addr>() {
-        return ipv4.is_loopback()
-            || ipv4.is_private()
-            || ipv4.is_link_local()
-            || ipv4.is_unspecified()
-            || ipv4.is_multicast()
-            || ipv4.is_broadcast();
+        return is_private_ipv4(ipv4);
     }
     if let Ok(ipv6) = host.parse::<std::net::Ipv6Addr>() {
+        if let Some(ipv4) = ipv6.to_ipv4() {
+            return is_private_ipv4(ipv4);
+        }
         return ipv6.is_loopback()
             || ipv6.is_unspecified()
             || ipv6.is_multicast()
@@ -253,12 +260,17 @@ mod tests {
             "http://[::1]:8080",
             "http://[fc00::1]",
             "http://[fe80::1]",
+            "http://[::ffff:127.0.0.1]:8080",
+            "http://[::ffff:10.0.0.1]",
+            "http://[::ffff:169.254.169.254]",
+            "http://[::127.0.0.1]",
         ] {
             assert!(
                 matches!(policy.check_url(url), Err(SandboxError::Network(_))),
                 "{url}"
             );
         }
+        assert!(policy.check_url("http://[::ffff:93.184.216.34]").is_ok());
         let permissive = WebPolicy::new().allow_private(true);
         assert!(permissive.check_url("http://localhost").is_ok());
         assert!(permissive.check_url("http://127.0.0.1").is_ok());
