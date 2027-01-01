@@ -505,6 +505,7 @@ command reference, and the generated reference pages in sync.
 - [docs/shell.md](docs/shell.md) — the `shell` tool and persistent bash sessions
 - [docs/jobs.md](docs/jobs.md) — background jobs: tool, CLI, TUI panel, and app-server events
 - [docs/snapshots.md](docs/snapshots.md) — workspace snapshots for risky commands
+- [docs/undo-tree.md](docs/undo-tree.md) — per-turn undo tree: list turns, diff, and restore a file or the tree
 - [docs/long-session.md](docs/long-session.md) — bounded autonomous long sessions
 - [docs/watch.md](docs/watch.md) — `tipple watch` runs a failing command and keeps fixing until it passes
 - [docs/bisect.md](docs/bisect.md) — auto-bisect to blame the commit that broke a test
