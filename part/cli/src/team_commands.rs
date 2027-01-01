@@ -195,8 +195,11 @@ mod tests {
         assert_eq!(output.code, 0);
         assert!(output.stderr.is_empty());
         let payload: serde_json::Value = serde_json::from_str(&output.stdout).unwrap();
-        assert_eq!(payload["teams"]["core"]["description"], "core crew");
-        assert_eq!(payload["teams"]["core"]["members"][0]["name"], "a");
+        let teams = payload["teams"].as_array().unwrap();
+        assert_eq!(teams.len(), 1);
+        assert_eq!(teams[0]["name"], "core");
+        assert_eq!(teams[0]["description"], "core crew");
+        assert_eq!(teams[0]["members"][0]["name"], "a");
     }
 
     #[test]
@@ -204,7 +207,7 @@ mod tests {
         let output = list_teams(&Config::default(), true);
         assert_eq!(output.code, 0);
         let payload: serde_json::Value = serde_json::from_str(&output.stdout).unwrap();
-        assert!(payload["teams"].as_object().unwrap().is_empty());
+        assert!(payload["teams"].as_array().unwrap().is_empty());
     }
 
     #[test]
