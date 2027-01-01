@@ -1048,6 +1048,15 @@ Send one saved HTTP request
 | `<NAME>` | Saved request name |  |
 | `--param <NAME=VALUE>` | Override a saved request parameter |  |
 
+### `tipple http mock`
+
+Serve canned responses from a route table for offline runs
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<ROUTES>` | TOML file of [[route]] entries with method, path, status, headers, and body |  |
+| `--port <PORT>` | Port to bind on 127.0.0.1 (default: an ephemeral port) |  |
+
 ## `tipple doctor`
 
 Diagnose the installation and environment
@@ -1369,6 +1378,30 @@ Install a plugin from the marketplace index
 | `--index <INDEX>` | Marketplace index path or URL (overrides [marketplace] index) |  |
 | `--force` | Replace an existing plugin with the same name |  |
 | `--json` | Print the installed plugin as JSON |  |
+
+## `tipple mock`
+
+Serve canned HTTP responses from a route table
+
+### `tipple mock check`
+
+Validate a mock route table
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<ROUTES>` | Route table file (defaults to .tippletree/mock-routes.toml) |  |
+| `--json` | Print the routes as JSON |  |
+
+### `tipple mock serve`
+
+Serve the routes over HTTP until interrupted
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<ROUTES>` | Route table file (defaults to .tippletree/mock-routes.toml) |  |
+| `--host <HOST>` | Address to bind | `127.0.0.1` |
+| `--port <PORT>` | Port to bind (0 picks a free port) | `8080` |
+| `--quiet` | Do not log requests |  |
 
 ## `tipple eval`
 

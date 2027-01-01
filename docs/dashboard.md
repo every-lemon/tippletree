@@ -24,3 +24,26 @@ and `--no-issues` skips the open issue query. `dashboard serve --print-url`
 prints the URL and exits without serving. See [health.md](health.md) for the
 per-repository health report and [commands.md](commands.md#tipple-dashboard)
 for every flag.
+
+## Team workspaces and roles
+
+The server is loopback-only and every request needs the access token (query
+parameter, `Authorization: Bearer`, `x-dashboard-token` header, or the
+`tipple_dashboard` cookie set after the first token-carrying visit). On top
+of that, when the configured workspace has a `members.toml` (see
+[teams.md](teams.md)), each authenticated request resolves the caller's role:
+
+| Role | Reads (GET) | Write requests (non-GET) |
+| --- | --- | --- |
+| viewer | allowed | 403, `requires editor` |
+| editor | allowed | pass the role gate |
+| owner | allowed | pass the role gate |
+
+The caller is `TIPPLE_WORKSPACE_USER`, `[workspace] user`, or the login
+name, the same resolution the workspace commands use. A name that is not in
+`members.toml` is refused with 403. A workspace without `members.toml` (or
+without `[workspace] path`) keeps the owner-level local behaviour, so the
+single-user dashboard is unchanged.
+
+`GET /api/whoami` returns the resolved user, role, and `can_act` flag, and
+the page appends the role to its header so viewers can see they cannot act.

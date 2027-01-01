@@ -123,6 +123,15 @@ pub fn ensure_workspace_role(
 mod tests {
     use super::*;
 
+    use std::sync::{Mutex, MutexGuard, OnceLock};
+
+    fn env_lock() -> MutexGuard<'static, ()> {
+        static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+        LOCK.get_or_init(|| Mutex::new(()))
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+    }
+
     fn workspace(name: &str, members: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!(
             "tipple-config-workspace-{name}-{}-{}",
@@ -141,6 +150,9 @@ mod tests {
 
     #[test]
     fn resolves_roles_and_enforces_required_level() {
+        let _env = env_lock();
+        let saved_user = std::env::var("TIPPLE_WORKSPACE_USER").ok();
+        std::env::remove_var("TIPPLE_WORKSPACE_USER");
         let dir = workspace(
             "roles",
             "[[members]]\nname = \"alice\"\nrole = \"owner\"\n[[members]]\nname = \"bob\"\nrole = \"viewer\"\n",
@@ -165,6 +177,10 @@ mod tests {
         assert!(ensure_workspace_role(&config, WorkspaceRole::Viewer, "reading").is_ok());
         config.workspace.user = Some("alice".to_string());
         assert!(ensure_workspace_role(&config, WorkspaceRole::Owner, "managing").is_ok());
+        match saved_user {
+            Some(value) => std::env::set_var("TIPPLE_WORKSPACE_USER", value),
+            None => std::env::remove_var("TIPPLE_WORKSPACE_USER"),
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -213,6 +229,7 @@ mod tests {
 
     #[test]
     fn workspace_user_prefers_env_then_config_then_system_user() {
+        let _env = env_lock();
         let mut config = Config::default();
         config.workspace.user = Some("  config-user  ".to_string());
         let current = std::env::var("TIPPLE_WORKSPACE_USER").ok();
