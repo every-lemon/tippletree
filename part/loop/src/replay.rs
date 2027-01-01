@@ -567,3 +567,372 @@ pub async fn replay_fixture(
 pub fn default_cwd() -> PathBuf {
     std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::fs;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static DIRS: AtomicUsize = AtomicUsize::new(0);
+
+    struct TempDir {
+        path: PathBuf,
+    }
+
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            let id = DIRS.fetch_add(1, Ordering::SeqCst);
+            let path = std::env::temp_dir()
+                .join(format!("tipple-replay-{label}-{}-{id}", std::process::id()));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).unwrap();
+            Self { path }
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+
+    #[test]
+    fn stop_reason_keys_round_trip_and_default_to_unknown() {
+        let reasons = [
+            StopReason::EndTurn,
+            StopReason::MaxTokens,
+            StopReason::StopSequence,
+            StopReason::ToolUse,
+            StopReason::ContentFilter,
+            StopReason::PauseTurn,
+            StopReason::MaxTurns,
+            StopReason::Cancelled,
+            StopReason::Unknown,
+        ];
+        for reason in reasons {
+            let key = stop_reason_key(&reason);
+            assert_eq!(stop_reason_from_key(key), reason);
+        }
+        assert_eq!(stop_reason_from_key("something_else"), StopReason::Unknown);
+        assert_eq!(stop_reason_key(&StopReason::EndTurn), "end_turn");
+        assert_eq!(stop_reason_key(&StopReason::Cancelled), "cancelled");
+    }
+
+    #[test]
+    fn recorded_events_round_trip_stream_events() {
+        let cases = vec![
+            StreamEvent::TextDelta {
+                text: "hello".to_string(),
+            },
+            StreamEvent::ReasoningDelta {
+                text: "thinking".to_string(),
+            },
+            StreamEvent::ToolCallDone {
+                id: "call_1".to_string(),
+                name: "shell".to_string(),
+                arguments: json!({"command": "ls"}),
+            },
+            StreamEvent::Usage(TokenUsage {
+                input_tokens: 10,
+                output_tokens: 5,
+                cache_creation_input_tokens: 2,
+                cache_read_input_tokens: 1,
+            }),
+            StreamEvent::Done {
+                stop_reason: StopReason::ToolUse,
+            },
+            StreamEvent::Error {
+                message: "boom".to_string(),
+                retryable: true,
+            },
+        ];
+        for event in cases {
+            let recorded = RecordedEvent::from_stream_event(&event).unwrap();
+            assert_eq!(recorded.to_stream_event(), event);
+        }
+        assert!(
+            RecordedEvent::from_stream_event(&StreamEvent::ToolCallStart {
+                id: "call_1".to_string(),
+                name: "shell".to_string(),
+            })
+            .is_none()
+        );
+        assert!(
+            RecordedEvent::from_stream_event(&StreamEvent::ToolCallDelta {
+                id: "call_1".to_string(),
+                arguments_delta: "{}".to_string(),
+            })
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn recorded_events_serialize_with_tagged_type_names() {
+        let text = RecordedEvent::Text {
+            text: "hi".to_string(),
+        };
+        let encoded = serde_json::to_value(&text).unwrap();
+        assert_eq!(encoded["type"], "text");
+        assert_eq!(encoded["text"], "hi");
+        let usage = RecordedEvent::Usage {
+            input_tokens: 1,
+            output_tokens: 2,
+            cache_creation_input_tokens: 3,
+            cache_read_input_tokens: 4,
+        };
+        assert_eq!(serde_json::to_value(&usage).unwrap()["type"], "usage");
+        let done = RecordedEvent::Done {
+            stop_reason: "end_turn".to_string(),
+        };
+        let decoded: RecordedEvent =
+            serde_json::from_value(serde_json::to_value(&done).unwrap()).unwrap();
+        assert_eq!(decoded, done);
+    }
+
+    #[test]
+    fn fixture_saves_loads_and_validates_format() {
+        let dir = TempDir::new("fixture");
+        let path = dir.path.join("recording.json");
+        let mut fixture = SessionFixture::new("openai", "gpt-5", "do the thing");
+        fixture.responses.push(RecordedResponse {
+            events: vec![
+                RecordedEvent::Text {
+                    text: "done".to_string(),
+                },
+                RecordedEvent::Done {
+                    stop_reason: "end_turn".to_string(),
+                },
+            ],
+        });
+        fixture.tools.push(RecordedToolResult {
+            name: "shell".to_string(),
+            input: json!({"command": "ls"}),
+            content: "a.txt".to_string(),
+            is_error: false,
+            display: None,
+        });
+        fixture.save(&path).unwrap();
+        let loaded = SessionFixture::load(&path).unwrap();
+        assert_eq!(loaded, fixture);
+        assert_eq!(loaded.version, FIXTURE_VERSION);
+        assert!(loaded.tools[0].display.is_none());
+
+        let bad_version = dir.path.join("bad-version.json");
+        fs::write(
+            &bad_version,
+            r#"{"version":99,"provider":"p","model":"m","prompt":"x","responses":[],"tools":[]}"#,
+        )
+        .unwrap();
+        let error = SessionFixture::load(&bad_version).unwrap_err();
+        assert!(error.contains("unsupported fixture version 99"), "{error}");
+
+        let broken = dir.path.join("broken.json");
+        fs::write(&broken, "{not json").unwrap();
+        let error = SessionFixture::load(&broken).unwrap_err();
+        assert!(error.contains("failed to parse fixture"), "{error}");
+
+        let missing = dir.path.join("missing.json");
+        let error = SessionFixture::load(&missing).unwrap_err();
+        assert!(error.contains("failed to read fixture"), "{error}");
+    }
+
+    #[test]
+    fn recorded_tool_results_fill_missing_display_from_json() {
+        let record: RecordedToolResult = serde_json::from_value(json!({
+            "name": "shell",
+            "input": {"command": "ls"},
+            "content": "out",
+            "is_error": true
+        }))
+        .unwrap();
+        assert_eq!(record.name, "shell");
+        assert!(record.is_error);
+        assert!(record.display.is_none());
+    }
+
+    #[test]
+    fn recorder_snapshot_starts_empty_and_saves() {
+        let dir = TempDir::new("recorder");
+        let recorder = Recorder::new("anthropic", "claude", "explain this");
+        let snapshot = recorder.snapshot();
+        assert_eq!(snapshot.provider, "anthropic");
+        assert_eq!(snapshot.model, "claude");
+        assert_eq!(snapshot.prompt, "explain this");
+        assert_eq!(snapshot.version, FIXTURE_VERSION);
+        assert!(snapshot.responses.is_empty());
+        assert!(snapshot.tools.is_empty());
+        let path = dir.path.join("snapshot.json");
+        recorder.save(&path).unwrap();
+        let loaded = SessionFixture::load(&path).unwrap();
+        assert_eq!(loaded, snapshot);
+    }
+
+    #[tokio::test]
+    async fn replay_provider_streams_recorded_events_then_exhausts() {
+        let mut fixture = SessionFixture::new("replay", "m", "hi");
+        fixture.responses.push(RecordedResponse {
+            events: vec![
+                RecordedEvent::Text {
+                    text: "hello".to_string(),
+                },
+                RecordedEvent::Done {
+                    stop_reason: "end_turn".to_string(),
+                },
+            ],
+        });
+        let provider = replay_provider(&fixture);
+        assert_eq!(provider.name(), "replay");
+        assert!(provider.list_models().await.unwrap().is_empty());
+        let mut stream = provider.stream_chat(ChatRequest::default()).await.unwrap();
+        let mut events = Vec::new();
+        while let Some(item) = stream.next().await {
+            events.push(item.unwrap());
+        }
+        assert_eq!(
+            events,
+            vec![
+                StreamEvent::TextDelta {
+                    text: "hello".to_string()
+                },
+                StreamEvent::Done {
+                    stop_reason: StopReason::EndTurn
+                }
+            ]
+        );
+        let error = provider
+            .stream_chat(ChatRequest::default())
+            .await
+            .err()
+            .unwrap();
+        match error {
+            ProviderError::Protocol { message, .. } => {
+                assert!(message.contains("replay fixture exhausted"), "{message}");
+            }
+            other => panic!("expected protocol error, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn replay_tools_serve_recorded_outputs_and_reject_mismatches() {
+        let mut fixture = SessionFixture::new("replay", "m", "prompt");
+        fixture.tools.push(RecordedToolResult {
+            name: "shell".to_string(),
+            input: json!({"command": "ls"}),
+            content: "a.txt".to_string(),
+            is_error: false,
+            display: None,
+        });
+        fixture.tools.push(RecordedToolResult {
+            name: "shell".to_string(),
+            input: json!({"command": "pwd"}),
+            content: "denied".to_string(),
+            is_error: true,
+            display: Some(ToolDisplay::new(ToolKind::Shell, "Shell").with_preview("pwd")),
+        });
+        fixture.tools.push(RecordedToolResult {
+            name: "shell".to_string(),
+            input: json!({"command": "rm"}),
+            content: "danger".to_string(),
+            is_error: false,
+            display: None,
+        });
+        let tools = replay_tools(&fixture);
+        assert_eq!(tools.len(), 1);
+        let tool = &tools[0];
+        assert_eq!(tool.name(), "shell");
+        assert!(tool.description().contains("replayed output for shell"));
+        assert_eq!(tool.input_schema(), json!({"type": "object"}));
+        assert_eq!(tool.source(), ToolSource::Builtin);
+        let ctx = ToolContext::new(std::env::temp_dir());
+        let first = tool.execute(json!({"command": "ls"}), &ctx).await.unwrap();
+        assert_eq!(first.content, "a.txt");
+        assert!(!first.is_error);
+        assert_eq!(first.display.kind, ToolKind::Other);
+        let second = tool.execute(json!({"command": "pwd"}), &ctx).await.unwrap();
+        assert_eq!(second.content, "denied");
+        assert!(second.is_error);
+        assert_eq!(second.display.kind, ToolKind::Shell);
+        assert_eq!(second.display.preview.as_deref(), Some("pwd"));
+        let mismatch = tool
+            .execute(json!({"command": "whoami"}), &ctx)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(mismatch, ToolError::InvalidArgs(_)),
+            "{mismatch:?}"
+        );
+        let exhausted = tool
+            .execute(json!({"command": "rm"}), &ctx)
+            .await
+            .unwrap_err();
+        assert!(matches!(exhausted, ToolError::Other(_)), "{exhausted:?}");
+    }
+
+    #[test]
+    fn render_transcript_and_text_follow_events() {
+        let events = vec![
+            AgentEvent::TextDelta {
+                text: "hello ".to_string(),
+            },
+            AgentEvent::ToolOutput {
+                id: "call_1".to_string(),
+                name: "shell".to_string(),
+                content: "out".to_string(),
+                is_error: false,
+                display: ToolDisplay::new(ToolKind::Shell, "Shell"),
+            },
+            AgentEvent::TurnStarted {
+                turn: 1,
+                session_id: None,
+            },
+            AgentEvent::TextDelta {
+                text: "world".to_string(),
+            },
+        ];
+        let transcript = render_transcript(&events);
+        assert_eq!(transcript.lines().count(), 4);
+        for line in transcript.lines() {
+            let parsed: Value = serde_json::from_str(line).unwrap();
+            assert!(parsed.is_object());
+        }
+        assert!(transcript.ends_with('\n'));
+        let text = transcript_text(&events);
+        assert_eq!(text, "hello out\nworld");
+    }
+
+    #[tokio::test]
+    async fn replay_fixture_runs_a_recorded_text_turn_end_to_end() {
+        let dir = TempDir::new("run");
+        let mut fixture = SessionFixture::new("replay", "fake-model", "hello there");
+        fixture.responses.push(RecordedResponse {
+            events: vec![
+                RecordedEvent::Text {
+                    text: "hi back".to_string(),
+                },
+                RecordedEvent::Done {
+                    stop_reason: "end_turn".to_string(),
+                },
+            ],
+        });
+        let outcome = replay_fixture(&fixture, &dir.path, None).await.unwrap();
+        assert_eq!(outcome.text, "hi back");
+        assert!(!outcome.transcript.is_empty());
+        let json = outcome.to_json();
+        assert_eq!(json["text"], "hi back");
+        assert!(json["events"].is_array());
+        let overridden = replay_fixture(&fixture, &dir.path, Some("other"))
+            .await
+            .unwrap();
+        assert_eq!(overridden.text, "hi back");
+    }
+
+    #[test]
+    fn default_cwd_matches_the_process_directory() {
+        assert_eq!(
+            default_cwd(),
+            std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+        );
+    }
+}
