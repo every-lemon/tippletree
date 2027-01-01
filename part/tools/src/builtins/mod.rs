@@ -1,4 +1,5 @@
 pub mod apply_patch;
+pub mod ast;
 pub mod diagnostics;
 pub mod edit;
 pub mod git;
@@ -65,5 +66,7 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(snapshot::SnapshotTool::default()),
         Arc::new(quality::LintTool),
         Arc::new(quality::CoverageTool),
+        Arc::new(ast::AstSearchTool),
+        Arc::new(ast::AstEditTool),
     ]
 }
