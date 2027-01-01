@@ -382,9 +382,13 @@ impl ToolRegistry {
                 };
             }
             Decision::Deny => {
+                let reason = self
+                    .sandbox
+                    .denial_reason(name, &input)
+                    .unwrap_or_else(|| format!("tool {name} is denied by sandbox rules"));
                 return Execution::Denied {
                     tool: name.to_string(),
-                    reason: format!("tool {name} is denied by sandbox rules"),
+                    reason,
                 };
             }
         }

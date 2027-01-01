@@ -411,6 +411,7 @@ impl JobRegistry {
         Ok(updated)
     }
 
+    #[cfg(unix)]
     fn wait_for_exit(&self, id: &str, timeout_ms: u64) -> bool {
         let deadline = now_ms().saturating_add(timeout_ms);
         loop {

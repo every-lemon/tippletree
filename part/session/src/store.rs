@@ -196,6 +196,36 @@ enum RawLine {
     },
 }
 
+#[derive(Deserialize)]
+struct SummaryLine<'a> {
+    #[serde(rename = "type")]
+    kind: &'a str,
+    #[serde(default)]
+    ts: Option<u64>,
+    #[serde(default)]
+    created_at: Option<u64>,
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    cwd: Option<String>,
+    #[serde(default)]
+    model: Option<String>,
+    #[serde(default)]
+    parent_id: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    origin_id: Option<String>,
+    #[serde(default)]
+    label: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    data: Option<Value>,
+    #[serde(default)]
+    message: serde::de::IgnoredAny,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct SessionState {
     pub id: String,
@@ -586,22 +616,13 @@ impl SessionStore {
                 Some(id) => id.to_string(),
                 None => continue,
             };
-            if let Ok(state) = self.load(&id) {
-                summaries.push(SessionSummary {
-                    id: state.id,
-                    created_at: state.created_at,
-                    updated_at: state.updated_at,
-                    cwd: state.cwd,
-                    model: state.model,
-                    parent_id: state.parent_id,
-                    origin_id: state.origin_id,
-                    label: state.label,
-                    title: state.title,
-                    tags: state.tags,
-                    pinned: state.pinned,
-                    folder: state.folder,
-                    message_count: state.messages.len(),
-                });
+            if validate_id(&id).is_err() {
+                continue;
+            }
+            if let Ok(contents) = fs::read_to_string(self.session_path(&id)) {
+                if let Ok(summary) = parse_summary(&id, &contents) {
+                    summaries.push(summary);
+                }
             }
         }
         summaries.sort_by(|left, right| {
@@ -920,6 +941,136 @@ fn sanitize_message(message: &Message) -> Message {
         })
         .collect();
     Message::new(message.role, content)
+}
+
+fn parse_summary(id: &str, contents: &str) -> Result<SessionSummary, SessionError> {
+    let mut meta: Option<SessionMeta> = None;
+    let mut title: Option<String> = None;
+    let mut tags: Vec<String> = Vec::new();
+    let mut pinned = false;
+    let mut folder: Option<String> = None;
+    let mut updated_at = 0u64;
+    let mut message_count = 0usize;
+    for line in contents.lines() {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let Ok(record) = serde_json::from_str::<SummaryLine>(line) else {
+            continue;
+        };
+        match record.kind {
+            "meta" => {
+                let (Some(created_at), Some(line_id), Some(cwd), Some(model)) =
+                    (record.created_at, record.id, record.cwd, record.model)
+                else {
+                    continue;
+                };
+                if meta.is_none() {
+                    let label = record.label;
+                    meta = Some(SessionMeta {
+                        id: line_id,
+                        created_at,
+                        cwd,
+                        model,
+                        parent_id: record.parent_id,
+                        origin_id: record.origin_id,
+                        label: label.clone(),
+                    });
+                    if let Some(header_title) = record.title {
+                        title = Some(header_title);
+                    }
+                    if let Some(value) = label {
+                        if title.is_none() {
+                            title = Some(value);
+                        }
+                    }
+                    updated_at = created_at;
+                }
+            }
+            "message" => {
+                let Some(ts) = record.ts else {
+                    continue;
+                };
+                updated_at = updated_at.max(ts);
+                message_count += 1;
+            }
+            "usage" | "todos" | "agent_mode" => {
+                if let Some(ts) = record.ts {
+                    updated_at = updated_at.max(ts);
+                }
+            }
+            "custom" => {
+                let (Some(ts), Some(name), Some(data)) = (record.ts, record.name, record.data)
+                else {
+                    continue;
+                };
+                updated_at = updated_at.max(ts);
+                if name == "compaction" {
+                    if let Some(snapshot) = data.get("messages") {
+                        if let Ok(compacted) =
+                            serde_json::from_value::<Vec<Message>>(snapshot.clone())
+                        {
+                            message_count = compacted.len();
+                        }
+                    }
+                }
+                if name == "title" {
+                    if let Some(value) = data.get("title").and_then(Value::as_str) {
+                        let value = value.trim();
+                        if !value.is_empty() {
+                            title = Some(value.to_string());
+                        }
+                    }
+                }
+                if name == "tags" {
+                    tags = data
+                        .get("tags")
+                        .and_then(Value::as_array)
+                        .map(|items| {
+                            items
+                                .iter()
+                                .filter_map(Value::as_str)
+                                .map(str::trim)
+                                .filter(|tag| !tag.is_empty())
+                                .map(str::to_string)
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                }
+                if name == "pinned" {
+                    if let Some(value) = data.get("pinned").and_then(Value::as_bool) {
+                        pinned = value;
+                    }
+                }
+                if name == "folder" {
+                    folder = data
+                        .get("folder")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|folder| !folder.is_empty())
+                        .map(str::to_string);
+                }
+            }
+            _ => continue,
+        }
+    }
+    let meta =
+        meta.ok_or_else(|| SessionError::Parse(format!("session {id} is missing metadata")))?;
+    Ok(SessionSummary {
+        id: meta.id,
+        created_at: meta.created_at,
+        updated_at,
+        cwd: meta.cwd,
+        model: meta.model,
+        parent_id: meta.parent_id,
+        origin_id: meta.origin_id,
+        label: meta.label,
+        title,
+        tags,
+        pinned,
+        folder,
+        message_count,
+    })
 }
 
 fn parse_state(id: &str, contents: &str) -> Result<SessionState, SessionError> {
@@ -1516,6 +1667,75 @@ mod tests {
         assert_eq!(ids, vec![second.id(), third.id(), first.id()]);
         assert_eq!(listed[0].message_count, 1);
         assert_eq!(listed[1].cwd, "c");
+    }
+
+    #[test]
+    fn list_summary_matches_loaded_state() {
+        let dir = TestDir::new("list-summary");
+        let store = SessionStore::new(&dir.path);
+        let session = store.create("proj", "model").unwrap();
+        session.append_message(&Message::user("old one")).unwrap();
+        session
+            .append_message(&Message::assistant("old reply"))
+            .unwrap();
+        session
+            .append_event(&SessionEvent::custom(
+                "title",
+                serde_json::json!({"title": "  Renamed  "}),
+            ))
+            .unwrap();
+        session
+            .append_event(&SessionEvent::custom(
+                "tags",
+                serde_json::json!({"tags": ["perf", " ", "list"]}),
+            ))
+            .unwrap();
+        session
+            .append_event(&SessionEvent::custom(
+                "pinned",
+                serde_json::json!({"pinned": true}),
+            ))
+            .unwrap();
+        session
+            .append_event(&SessionEvent::custom(
+                "folder",
+                serde_json::json!({"folder": "work"}),
+            ))
+            .unwrap();
+        let compacted = vec![Message::user("summary"), Message::user("recent")];
+        session
+            .append_event(&SessionEvent::custom(
+                "compaction",
+                serde_json::json!({"messages": compacted}),
+            ))
+            .unwrap();
+        session
+            .append_message(&Message::assistant("after"))
+            .unwrap();
+        let path = session.path();
+        let mut contents = fs::read_to_string(&path).unwrap();
+        contents.push_str("{\"type\":\"message\",\"ts\":1");
+        fs::write(&path, contents).unwrap();
+        let state = store.load(session.id()).unwrap();
+        let listed = store.list().unwrap();
+        assert_eq!(listed.len(), 1);
+        let summary = &listed[0];
+        assert_eq!(summary.id, state.id);
+        assert_eq!(summary.created_at, state.created_at);
+        assert_eq!(summary.updated_at, state.updated_at);
+        assert_eq!(summary.cwd, state.cwd);
+        assert_eq!(summary.model, state.model);
+        assert_eq!(summary.parent_id, state.parent_id);
+        assert_eq!(summary.origin_id, state.origin_id);
+        assert_eq!(summary.label, state.label);
+        assert_eq!(summary.title, state.title);
+        assert_eq!(summary.tags, state.tags);
+        assert_eq!(summary.pinned, state.pinned);
+        assert_eq!(summary.folder, state.folder);
+        assert_eq!(summary.message_count, state.messages.len());
+        assert_eq!(summary.title.as_deref(), Some("Renamed"));
+        assert_eq!(summary.tags, vec!["perf".to_string(), "list".to_string()]);
+        assert_eq!(summary.message_count, 3);
     }
 
     #[test]

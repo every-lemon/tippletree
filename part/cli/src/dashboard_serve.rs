@@ -302,8 +302,8 @@ fn query_limit(query: &HashMap<String, String>, default: usize) -> usize {
         .unwrap_or(default.clamp(1, 100))
 }
 
-fn tasks_value(state: &DashboardServerState) -> Value {
-    let (summaries, _, _) = dashboard::collect_sessions(state.session_limit, state.days);
+fn tasks_value(state: &DashboardServerState, days: u64) -> Value {
+    let (summaries, _, _) = dashboard::collect_sessions(state.session_limit, days);
     let store = SessionStore::default_store();
     let mut tasks = Vec::new();
     for summary in &summaries {
@@ -343,10 +343,10 @@ fn tasks_value(state: &DashboardServerState) -> Value {
     json!({"tasks": tasks, "live_sessions": live})
 }
 
-fn activity_value(state: &DashboardServerState) -> Value {
-    let (_, _, rows) = dashboard::collect_sessions(state.session_limit, state.days);
+fn activity_value(state: &DashboardServerState, days: u64) -> Value {
+    let (_, _, rows) = dashboard::collect_sessions(state.session_limit, days);
     let recent_sessions: Vec<Value> = rows.into_iter().take(10).collect();
-    let spend_by_day = tipple_tui::stats::load_default(state.days as usize)
+    let spend_by_day = tipple_tui::stats::load_default(days as usize)
         .map(|view| {
             tipple_tui::stats::stats_json(&view)
                 .get("by_day")
@@ -355,7 +355,7 @@ fn activity_value(state: &DashboardServerState) -> Value {
         })
         .unwrap_or_else(|_| json!([]));
     json!({
-        "window_days": state.days,
+        "window_days": days,
         "recent_sessions": recent_sessions,
         "spend_by_day": spend_by_day,
     })
@@ -441,11 +441,18 @@ pub async fn handle_request(
         }
         "/api/sessions" => {
             let limit = query_limit(&query, state.session_limit);
-            let (_, _, rows) = dashboard::collect_sessions(limit, state.days);
+            let days = query_days(&query, state.days);
+            let (_, _, rows) = dashboard::collect_sessions(limit, days);
             HttpResponse::json(200, json!({"sessions": rows}))
         }
-        "/api/tasks" => HttpResponse::json(200, tasks_value(state)),
-        "/api/activity" => HttpResponse::json(200, activity_value(state)),
+        "/api/tasks" => {
+            let days = query_days(&query, state.days);
+            HttpResponse::json(200, tasks_value(state, days))
+        }
+        "/api/activity" => {
+            let days = query_days(&query, state.days);
+            HttpResponse::json(200, activity_value(state, days))
+        }
         _ => HttpResponse::json(404, json!({"error": "not found"})),
     }
 }
