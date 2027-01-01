@@ -18,6 +18,7 @@ First release of TippleTree, a terminal coding agent.
 - `tipple skills [show <name>]` and `tipple hooks list`.
 - File checkpoints: `tipple undo [--list|--all] [--session <id>]`.
 - Global `--agent`, `--demo`, and `--theme` flags.
+- Customizable `[keys]` TUI keybindings with validation, conflict warnings, `tipple keys` listing and `tipple keys set`.
 - Multi-session tabs with per-tab workers streaming concurrently, Ctrl+T/Ctrl+W/Alt+1..9/Ctrl+Tab switching, and per-tab transcript, draft, and scroll state.
 - Workspace search overlay (`Ctrl+Shift+F`, `/search <query>`) with
   background search, glob/case filters, grouped capped results, and open at

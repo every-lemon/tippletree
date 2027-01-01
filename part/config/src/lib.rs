@@ -339,6 +339,8 @@ pub struct Config {
     pub hooks: HooksConfig,
     pub sessions: SessionsConfig,
     pub budget: BudgetConfig,
+    #[serde(default)]
+    pub keys: BTreeMap<String, String>,
 }
 
 impl Default for Config {
@@ -353,6 +355,7 @@ impl Default for Config {
             hooks: HooksConfig::default(),
             sessions: SessionsConfig::default(),
             budget: BudgetConfig::default(),
+            keys: BTreeMap::new(),
         }
     }
 }

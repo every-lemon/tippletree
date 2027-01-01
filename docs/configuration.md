@@ -62,6 +62,31 @@ caches the answer in the state directory (never blocking startup), and shows
 release exists. Offline checks fail silently and are retried the next day.
 Set `check_for_updates = false` to turn the check off.
 
+### Keybindings
+
+TUI shortcuts can be remapped with a `[keys]` table in config.toml. Each key
+is an action name and the value is a chord (`ctrl`, `alt`, `shift` modifiers
+joined with `+`, then a key such as `p`, `tab`, `enter`, `escape`, `,`, or
+`?`). Unknown action names and unparsable chords are reported as warnings and
+ignored; a chord that conflicts with an action already bound warns and keeps
+the first binding.
+
+```toml
+[keys]
+quit = "ctrl+q"
+command_palette = "ctrl+shift+p"
+new_tab = "ctrl+n"
+workspace_search = "ctrl+shift+f"
+```
+
+Actions: `quit`, `command_palette`, `new_tab`, `close_tab`, `next_tab`,
+`prev_tab`, `toggle_sidebar`, `cycle_agent`, `copy_last_reply`, `find`,
+`workspace_search`, `settings`, `clear_transcript`, `focus_toggle`,
+`expand_reasoning`, `expand_tools`, `expand_subagents`, `visual_mode`,
+`copy_code`, `help`, `files_tab`, `diff_tab`, `todo_tab`, `usage_tab`, and
+`open_file`. `tipple keys` lists the effective chords and `tipple keys set
+<action> <chord>` writes one to config.
+
 ### Opening files in an editor
 
 Transcript file references — paths in `read`/`write`/`edit` tool cards,
