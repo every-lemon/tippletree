@@ -112,3 +112,96 @@ pub async fn explain_command(args: ExplainArgs, demo: bool) -> Output {
         code,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_repo(label: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "tipple-explain-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("Cargo.toml"), "[package]\nname = \"demo\"\n").unwrap();
+        std::fs::write(root.join("src").join("main.rs"), "fn main() {}\n").unwrap();
+        root
+    }
+
+    fn args(path: Option<String>, ask: Option<&str>, json: bool) -> ExplainArgs {
+        ExplainArgs {
+            path,
+            ask: ask.map(str::to_string),
+            json,
+            model: None,
+            provider: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn rejects_non_directory_path_before_scanning() {
+        let root = temp_repo("missing");
+        let file = root.join("src").join("main.rs");
+        let output =
+            explain_command(args(Some(file.display().to_string()), None, false), false).await;
+        assert_eq!(output.code, 1);
+        assert!(output.stdout.is_empty());
+        assert!(
+            output.stderr.contains("not a directory"),
+            "{}",
+            output.stderr
+        );
+        assert!(output.stderr.contains("main.rs"), "{}", output.stderr);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn blank_question_falls_back_to_overview_json() {
+        let root = temp_repo("blank");
+        let output = explain_command(
+            args(Some(root.display().to_string()), Some("   "), true),
+            false,
+        )
+        .await;
+        assert_eq!(output.code, 0, "{}", output.stderr);
+        let value: serde_json::Value = serde_json::from_str(&output.stdout).unwrap();
+        assert_eq!(value["languages"][0]["language"], "Rust");
+        assert_eq!(value["entry_points"][0], "src/main.rs");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn blank_question_without_json_prints_text_overview() {
+        let root = temp_repo("text");
+        let output = explain_command(
+            args(Some(root.display().to_string()), Some(""), false),
+            false,
+        )
+        .await;
+        assert_eq!(output.code, 0, "{}", output.stderr);
+        assert!(output.stdout.contains("Repository:"), "{}", output.stdout);
+        assert!(output.stdout.contains("Languages:"), "{}", output.stdout);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn demo_provider_answers_question() {
+        let root = temp_repo("demo");
+        let output = explain_command(
+            args(
+                Some(root.display().to_string()),
+                Some("how do tests run?"),
+                false,
+            ),
+            true,
+        )
+        .await;
+        assert_eq!(output.code, 0, "{}", output.stderr);
+        assert!(!output.stdout.trim().is_empty(), "{}", output.stderr);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

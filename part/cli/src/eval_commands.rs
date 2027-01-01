@@ -1,7 +1,6 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -361,8 +360,8 @@ fn evaluate_check(check: &EvalCheck, workspace: &Path, output: &str) -> CheckRes
                 .current_dir(workspace)
                 .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::piped())
-                .process_group(0);
+                .stderr(std::process::Stdio::piped());
+            tipple_sandbox::isolate_std_process_group(&mut child);
             let limit = Duration::from_secs(timeout_secs.unwrap_or(60).max(1));
             let output_result = run_with_timeout(&mut child, limit);
             let expected = expect_exit.unwrap_or(0);
@@ -838,8 +837,8 @@ mod tests {
             ))
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .process_group(0);
+            .stderr(std::process::Stdio::piped());
+        tipple_sandbox::isolate_std_process_group(&mut command);
         let result = run_with_timeout(&mut command, Duration::from_millis(500));
         assert!(matches!(result, Ok(None)));
         let pid: u32 = std::fs::read_to_string(&pid_file)
