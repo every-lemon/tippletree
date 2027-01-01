@@ -85,3 +85,49 @@ fn ingests_project_docs_and_reports_counts() {
     assert!(found.contains("release script"));
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn knowledge_cli_json_and_failure_paths() {
+    let root = temp_root("json-errors");
+    let added = run_tipple(
+        &root,
+        &[
+            "knowledge",
+            "add",
+            "Flagged facts stay searchable",
+            "--json",
+        ],
+    );
+    assert!(added.status.success());
+    let parsed: serde_json::Value = serde_json::from_str(&stdout(&added)).unwrap();
+    assert_eq!(parsed["scope"], "project");
+    assert_eq!(parsed["text"], "Flagged facts stay searchable");
+    assert!(parsed["id"].as_str().unwrap_or_default().starts_with('k'));
+
+    let listed = run_tipple(&root, &["knowledge", "--json"]);
+    assert!(listed.status.success());
+    let parsed: serde_json::Value = serde_json::from_str(&stdout(&listed)).unwrap();
+    assert_eq!(parsed.as_array().map(|items| items.len()), Some(1));
+
+    let empty_add = run_tipple(&root, &["knowledge", "add", "   "]);
+    assert!(!empty_add.status.success());
+    assert!(
+        stdout(&empty_add).contains("empty"),
+        "{}",
+        stdout(&empty_add)
+    );
+
+    let missing = run_tipple(&root, &["knowledge", "remove", "no-such-entry"]);
+    assert!(!missing.status.success());
+    assert!(
+        stdout(&missing).contains("no knowledge entry matches"),
+        "{}",
+        stdout(&missing)
+    );
+
+    let missing_search = run_tipple(&root, &["knowledge", "search", "unmatched"]);
+    assert!(missing_search.status.success());
+    assert!(stdout(&missing_search).contains("No matching"));
+
+    let _ = fs::remove_dir_all(&root);
+}
