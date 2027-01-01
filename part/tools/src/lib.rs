@@ -25,6 +25,7 @@ pub mod git_ops;
 pub mod git_workflow;
 pub mod health;
 pub mod hotspots;
+pub mod http_client;
 pub mod injection;
 pub mod issue_pr;
 pub mod issues;
