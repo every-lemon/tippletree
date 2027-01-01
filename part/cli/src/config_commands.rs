@@ -91,6 +91,43 @@ pub fn validate_config(
         ));
     }
 
+    for (team_name, team) in &config.teams {
+        if team_name.trim().is_empty() {
+            issues.push(ConfigIssue::error("teams", "team name must not be empty"));
+            continue;
+        }
+        if team.members.is_empty() {
+            issues.push(ConfigIssue::error(
+                format!("teams.{team_name}"),
+                "team has no members (add [[teams.<name>.members]])",
+            ));
+            continue;
+        }
+        let mut seen: Vec<String> = Vec::new();
+        for (index, member) in team.members.iter().enumerate() {
+            let key = format!("teams.{team_name}.members[{index}]");
+            if member.name.trim().is_empty() {
+                issues.push(ConfigIssue::error(
+                    key,
+                    "team member name must not be empty",
+                ));
+                continue;
+            }
+            let lowered = member.name.trim().to_ascii_lowercase();
+            if seen.contains(&lowered) {
+                issues.push(ConfigIssue::error(
+                    key.clone(),
+                    format!("duplicate team member name '{}'", member.name),
+                ));
+            } else {
+                seen.push(lowered);
+            }
+            if member.max_turns == Some(0) {
+                issues.push(ConfigIssue::error(key, "max_turns must be at least 1"));
+            }
+        }
+    }
+
     if !matches!(
         config
             .safeguard
@@ -620,6 +657,11 @@ pub fn apply_config_set(
             config.general.check_for_updates = parsed;
             Ok(format!("general.check_for_updates = {parsed}"))
         }
+        "general.offline" => {
+            let parsed = parse_bool(key, value)?;
+            config.general.offline = parsed;
+            Ok(format!("general.offline = {parsed}"))
+        }
         "general.max_concurrent" => {
             let parsed = parse_usize(key, value, 1)?;
             config.general.max_concurrent = parsed;
@@ -821,6 +863,11 @@ pub fn apply_config_set(
             let parsed = parse_bool(key, value)?;
             config.ci_watch.enabled = parsed;
             Ok(format!("ci_watch.enabled = {parsed}"))
+        }
+        "safe_mode.enabled" => {
+            let parsed = parse_bool(key, value)?;
+            config.safe_mode.enabled = parsed;
+            Ok(format!("safe_mode.enabled = {parsed}"))
         }
         "ci_watch.auto_push_fixes" => {
             let parsed = parse_bool(key, value)?;
@@ -1417,6 +1464,15 @@ mod tests {
         assert!(!config.general.check_for_updates);
         apply_config_set(
             &mut config,
+            "general.offline",
+            "true",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap();
+        assert!(config.general.offline);
+        apply_config_set(
+            &mut config,
             "general.max_concurrent",
             "4",
             THEMES,
@@ -1442,6 +1498,15 @@ mod tests {
         )
         .unwrap();
         assert_eq!(config.tools.default, Permission::Allow);
+        apply_config_set(
+            &mut config,
+            "safe_mode.enabled",
+            "true",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap();
+        assert!(config.safe_mode.enabled);
         apply_config_set(
             &mut config,
             "keys.quit",
