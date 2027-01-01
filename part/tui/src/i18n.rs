@@ -24,10 +24,10 @@ const CATALOG: [(&str, [&str; 4]); 18] = [
     (
         "composer.placeholder",
         [
-            "ask TippleTree…  / commands  @ files  Ctrl+V image",
-            "pregunta a TippleTree…  / comandos  @ archivos  Ctrl+V imagen",
-            "Frag TippleTree…  / Befehle  @ Dateien  Ctrl+V Bild",
-            "demandez à TippleTree…  / commandes  @ fichiers  Ctrl+V image",
+            "Ask Tippletree to do anything",
+            "Pídele a Tippletree lo que sea",
+            "Frag Tippletree nach allem",
+            "Demandez à Tippletree n'importe quoi",
         ],
     ),
     (

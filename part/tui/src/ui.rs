@@ -13,7 +13,7 @@ pub use crate::state::PaneRects as PaneRectsExport;
 
 pub const SIDEBAR_MIN_WIDTH: u16 = 100;
 pub const SIDEBAR_DEFAULT_WIDTH: u16 = 38;
-pub const PROMPT_SYMBOL: &str = "▸ ";
+pub const PROMPT_SYMBOL: &str = "› ";
 pub const CURSOR_BLOCK: &str = "▊";
 
 pub fn composer_height(state: &TuiState) -> u16 {
@@ -26,7 +26,7 @@ pub fn composer_height(state: &TuiState) -> u16 {
         } else {
             1
         };
-    (lines + chip + 3).clamp(4, 9)
+    (lines + chip + 1).clamp(2, 8)
 }
 
 pub fn layout(
@@ -1418,19 +1418,7 @@ fn draw_scroll_hint(frame: &mut Frame, state: &TuiState, inner: Rect) {
 
 fn draw_composer(frame: &mut Frame, state: &TuiState, area: Rect) {
     let theme = state.theme;
-    let title = match &state.pasted_note {
-        Some(note) => format!(" Prompt · {note} "),
-        None => " Prompt ".to_string(),
-    };
-    let block = Block::bordered()
-        .border_style(Style::default().fg(if state.focus == Focus::Composer {
-            theme.accent
-        } else {
-            theme.muted
-        }))
-        .title(Span::styled(title, Style::default().fg(theme.foreground)));
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
+    let inner = area;
     if inner.height == 0 || inner.width == 0 {
         return;
     }
@@ -1510,18 +1498,30 @@ fn draw_composer(frame: &mut Frame, state: &TuiState, area: Rect) {
     }
     let hint_y = inner.y + inner.height.saturating_sub(1);
     let hint_area = Rect::new(inner.x, hint_y, inner.width, 1);
-    let hint = if state.is_streaming() {
-        " streaming · Esc interrupt · / commands · @ files · G follow "
+    let left_hint = "  ? for shortcuts";
+    let right_hint = if state.context_window > 0 {
+        let used = state.context_tokens as f64 / state.context_window as f64;
+        let pct = ((1.0 - used).clamp(0.0, 1.0) * 100.0).round() as i64;
+        format!("{pct}% context left  ")
     } else {
-        " Enter send · Shift+Enter newline · ↑ history · / commands · @ files · Tab focus "
+        String::new()
     };
-    frame.render_widget(
-        Paragraph::new(Span::styled(
-            truncate_display(hint, inner.width as usize),
-            Style::default().fg(theme.muted),
-        )),
-        hint_area,
-    );
+    let hint_style = Style::default().fg(theme.muted);
+    let hint_line =
+        if left_hint.chars().count() + right_hint.chars().count() <= inner.width as usize {
+            let gap = inner.width as usize - left_hint.chars().count() - right_hint.chars().count();
+            Line::from(vec![
+                Span::styled(left_hint, hint_style),
+                Span::raw(" ".repeat(gap)),
+                Span::styled(right_hint, hint_style),
+            ])
+        } else {
+            Line::from(Span::styled(
+                truncate_display(left_hint, inner.width as usize),
+                hint_style,
+            ))
+        };
+    frame.render_widget(Paragraph::new(hint_line), hint_area);
     frame.render_widget(Paragraph::new(lines), inner);
     if state.focus == Focus::Composer && state.cursor_visible() {
         let prefix_width = if line_index == 0 {
@@ -4734,7 +4734,7 @@ mod tests {
         let mut state = TuiState::new();
         state.had_user_message = true;
         let text = render(&mut state, 100, 30);
-        assert!(text.contains("Shift+Enter"));
+        assert!(text.contains("? for shortcuts"));
         state.apply(Event::App(AppEvent::MessageStarted(Role::User)));
         state.apply(Event::App(AppEvent::Delta("line\n".repeat(80))));
         let text = render(&mut state, 100, 20);
@@ -4744,11 +4744,11 @@ mod tests {
     #[test]
     fn composer_height_grows_with_input() {
         let mut state = TuiState::new();
-        assert_eq!(composer_height(&state), 4);
+        assert_eq!(composer_height(&state), 2);
         state.input = "a\nb\nc\nd".to_string();
-        assert_eq!(composer_height(&state), 7);
+        assert_eq!(composer_height(&state), 5);
         state.input = "x\n".repeat(20);
-        assert_eq!(composer_height(&state), 9);
+        assert_eq!(composer_height(&state), 8);
     }
 
     #[test]
@@ -4758,7 +4758,7 @@ mod tests {
         let text = render(&mut state, 100, 30);
         assert!(text.contains("T I P P L E T R E E"));
         assert!(text.contains("TippleTree"));
-        assert!(text.contains("Prompt"));
+        assert!(text.contains("? for shortcuts"));
         assert!(text.contains("Transcript"));
         assert!(text.contains("idle"));
         assert!(text.contains("anthropic/claude-sonnet"));
