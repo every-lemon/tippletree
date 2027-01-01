@@ -6,6 +6,7 @@ pub mod audit_commands;
 pub mod bench_commands;
 pub mod chat;
 pub mod checklist_commands;
+pub mod codemod_commands;
 pub mod config_commands;
 pub mod conflict_commands;
 pub mod container_commands;
@@ -2381,6 +2382,8 @@ pub enum Command {
     Artifacts(artifact_commands::ArtifactsArgs),
     #[command(about = "Generate the reference docs and check them for drift")]
     Docs(DocsArgs),
+    #[command(about = "List and run tree-sitter migration recipes")]
+    Codemod(codemod_commands::CodemodArgs),
     #[command(about = "Send a desktop terminal notification with an optional bell")]
     Notify(NotifyArgs),
     #[command(about = "Sync settings and sessions across machines through a git remote")]
@@ -9196,6 +9199,7 @@ fn command_label(command: Option<&Command>) -> &'static str {
         Some(Command::RecordLast(_)) => "record-last",
         Some(Command::ShellHook { .. }) => "shell-hook",
         Some(Command::Docs(_)) => "docs",
+        Some(Command::Codemod(_)) => "codemod",
         Some(Command::Artifacts(_)) => "artifacts",
         Some(Command::Notify(_)) => "notify",
         Some(Command::FailureLog(_)) => "failure-log",
@@ -9331,6 +9335,7 @@ pub fn execute(cli: Cli) -> Output {
             artifact_commands::artifacts_command(args, cli.cwd.clone())
         }
         Some(Command::Docs(args)) => docs_commands::docs_command(args),
+        Some(Command::Codemod(args)) => codemod_commands::codemod_command(args),
         Some(Command::Sync(args)) => sync_commands::sync_command(args),
         Some(Command::Workspace(args)) => workspace_commands::workspace_command(args),
         Some(Command::Tools(args)) => tools_commands::tools_command(args),

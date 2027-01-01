@@ -2576,6 +2576,24 @@ tipple safeguard egress check --url https://unknown-host.example/page
 tipple safeguard egress check --json curl -F file=@notes.txt https://api.github.com/upload
 ```
 
+## `tipple codemod`
+
+List and run tree-sitter migration recipes that rewrite AST nodes instead of
+raw text. `tipple codemod run` prints a unified diff per changed file by
+default and only writes files when `--apply` is passed. Built-in recipes are
+`rename-identifier` (Rust, Python, TypeScript, Go), `rename-macro` (Rust
+macro invocations), and `rename-method` (method calls in all four languages).
+Overlapping targets or unknown placeholders fail without writing anything.
+
+```sh
+tipple codemod list
+tipple codemod list --json
+tipple codemod run rename-identifier --arg from=old_api --arg to=new_api
+tipple codemod run rename-identifier --arg from=old_api --arg to=new_api --dir part/cli --apply
+tipple codemod run rename-macro --arg from=todo --arg to=unimplemented --glob "part/**/*.rs" --apply
+tipple codemod run rename-method --arg from=old_run --arg to=new_run --json
+```
+
 ## `tipple docs`
 
 Generate the reference documentation from the code itself and check the docs
