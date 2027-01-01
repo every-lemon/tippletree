@@ -6,6 +6,16 @@ First release of TippleTree, a terminal coding agent.
 
 ### CLI
 
+- Generated PR narrative: `tipple pr narrative [--base ref] [--issue ref] [--title text] [--verify step] [--out file] [--json]`
+  turns the branch diff into a pull request body — commits, changed files
+  grouped by area with line counts, verification steps inferred from the
+  changed crates (workspace tests, `check-core-panics.py`, CI watch hint),
+  risk notes for workflows, config surface, security-sensitive paths,
+  dependency manifests, large removals, and broad change sets — and links an
+  issue from `--issue` or an issue code in the branch name (`Fixes TIP-13` /
+  `Closes #12`); `tipple pr create` now defaults to this body, chat has
+  `/pr narrative`, and the app-server exposes `pr/narrative` with a
+  `pr/narrativeReady` notification.
 - `tipple commit` with a built-in secret scan: blocks commits when the staged
   diff contains AWS keys, GitHub/Slack/Stripe/OpenAI/Anthropic/Google/npm
   tokens, JWTs, private key blocks, or high-entropy `password`/`token`/`secret`
