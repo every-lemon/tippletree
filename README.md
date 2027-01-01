@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/tippletree-mono.svg">
+    <img src="assets/brand/tippletree-logo.svg" alt="TippleTree" width="420">
+  </picture>
+</p>
+
 # TippleTree
 
 TippleTree is a single-binary coding agent for the terminal, written in pure
@@ -155,6 +162,7 @@ markdown answer.
 
 - [docs/commands.md](docs/commands.md) — every CLI command and flag with examples
 - [docs/configuration.md](docs/configuration.md) — full config.toml, tui.toml, and state layout reference
+- [docs/brand.md](docs/brand.md) — naming rules, logo files, palette, and the terminal mark
 - [CHANGELOG.md](CHANGELOG.md) — what shipped in 0.0.1
 - [docs/install.md](docs/install.md), [docs/architecture.md](docs/architecture.md),
   [docs/security.md](docs/security.md), [docs/tui-design.md](docs/tui-design.md)
@@ -203,6 +211,6 @@ cargo test
 
 ## License
 
-Tippletree is licensed under the MIT License — see [LICENSE](LICENSE).
+TippleTree is licensed under the MIT License — see [LICENSE](LICENSE).
 Vendored upstream reference sources and their licenses are recorded in
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

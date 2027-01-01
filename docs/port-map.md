@@ -1,6 +1,6 @@
 # Port Map
 
-Tippletree keeps every upstream reference tree under `source/` as a read-only
+TippleTree keeps every upstream reference tree under `source/` as a read-only
 vendored snapshot. Modules that we intend to adapt are re-homed under
 `source/<part>/<source>/<part-code>/`, one folder per owning part. Each moved
 folder remains under its upstream license (`source/<source>/LICENSE`), and the
@@ -29,7 +29,7 @@ The adapted Rust for each part lives in `part/<part>/`, replacing the earlier
 
 ### core
 
-- Source: none. This is Tippletree's own foundation.
+- Source: none. This is TippleTree's own foundation.
 - Adapt: version reporting plus the protocol handshake previously in
   `crates/tt-protocol` (now `tipple_core::protocol`).
 - Drop: nothing.
@@ -107,7 +107,7 @@ The adapted Rust for each part lives in `part/<part>/`, replacing the earlier
 
 ### cli
 
-- Source: none re-homed. The CLI is written for Tippletree and consumes the
+- Source: none re-homed. The CLI is written for TippleTree and consumes the
   parts above; it produces the `tipple` binary.
 - Adapt: nothing upstream.
 - Drop: nothing.

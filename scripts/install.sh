@@ -8,7 +8,7 @@ ARCHIVE="tipple-linux-x86_64.tar.gz"
 
 usage() {
   cat <<'EOF'
-Install Tippletree from GitHub releases.
+Install TippleTree from GitHub releases.
 
 Usage: install.sh [--prefix DIR] [--version TAG]
 

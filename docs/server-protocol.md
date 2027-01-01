@@ -1,6 +1,6 @@
-# Tippletree app-server protocol
+# TippleTree app-server protocol
 
-The Tippletree app-server is a JSON-RPC 2.0 server over stdio for editor and IDE integrations. It exposes the same agent loop, providers, tools, sessions, and permissions used by the CLI and TUI without requiring a terminal UI.
+The TippleTree app-server is a JSON-RPC 2.0 server over stdio for editor and IDE integrations. It exposes the same agent loop, providers, tools, sessions, and permissions used by the CLI and TUI without requiring a terminal UI.
 
 ## Framing
 

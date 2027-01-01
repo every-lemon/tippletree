@@ -1,6 +1,6 @@
 # Architecture
 
-Tippletree is a pure-Rust workspace under `part/` with a strict dependency
+TippleTree is a pure-Rust workspace under `part/` with a strict dependency
 direction: lower layers never depend on higher ones. Surface crates
 (`cli`, `tui`, `updater`) sit on top of the core engine and are not required
 by any core crate.

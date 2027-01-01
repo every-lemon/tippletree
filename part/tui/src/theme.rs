@@ -160,7 +160,7 @@ pub const THEMES: [Theme; 5] = [
     },
 ];
 
-pub const STARTER_TEMPLATE: &str = r##"# Tippletree custom theme template.
+pub const STARTER_TEMPLATE: &str = r##"# TippleTree custom theme template.
 # Copy this file to <name>.toml in the same folder (or in .tippletree/themes/)
 # to add a theme named after the file. All tokens accept #rrggbb hex colours.
 accent = "#8cc8ff"
