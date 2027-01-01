@@ -96,6 +96,9 @@ impl Backend {
                         Effect::Compact => CoreCommand::Compact,
                         Effect::RefreshWorkspace => CoreCommand::RefreshWorkspace,
                         Effect::GitCommand(command) => CoreCommand::GitCommand(command),
+                        Effect::GitWorkflowCommand(command) => {
+                            CoreCommand::GitWorkflowCommand(command)
+                        }
                         Effect::UndoLast => CoreCommand::UndoLast,
                         Effect::ListCheckpoints => CoreCommand::ListCheckpoints,
                         Effect::RevertToCheckpoint(id) => CoreCommand::RevertToCheckpoint(id),
