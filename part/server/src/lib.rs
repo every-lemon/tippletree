@@ -3532,51 +3532,70 @@ mod tests {
     async fn approval_batch_resolution_leaves_other_batches_pending() {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let gate = Arc::new(ApprovalGate::new(tx));
-        let first = {
-            let gate = gate.clone();
-            tokio::spawn(async move { gate.request("write", &json!({"path": "a.txt"})).await })
+        let spawn_pair = |gate: Arc<ApprovalGate>| {
+            let a = tokio::spawn({
+                let gate = gate.clone();
+                async move { gate.request("write", &json!({"path": "a.txt"})).await }
+            });
+            let b =
+                tokio::spawn(
+                    async move { gate.request("shell", &json!({"command": "echo hi"})).await },
+                );
+            (a, b)
         };
+        let (first_a, first_b) = spawn_pair(gate.clone());
         let first_batch = tokio::time::timeout(std::time::Duration::from_secs(1), rx.recv())
             .await
             .expect("first batch timed out")
             .expect("first batch message");
-        let first_request = first_batch["params"]["requests"][0]["requestId"]
-            .as_str()
+        assert_eq!(first_batch["method"], "permission/batchRequest");
+        let first_ids: Vec<String> = first_batch["params"]["requests"]
+            .as_array()
             .unwrap()
-            .to_string();
-        let mut second = {
-            let gate = gate.clone();
-            tokio::spawn(async move { gate.request("shell", &json!({"command": "echo hi"})).await })
-        };
+            .iter()
+            .map(|item| item["requestId"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(first_ids.len(), 2);
+        let (mut second_a, second_b) = spawn_pair(gate.clone());
         let second_batch = tokio::time::timeout(std::time::Duration::from_secs(1), rx.recv())
             .await
             .expect("second batch timed out")
             .expect("second batch message");
-        let second_request = second_batch["params"]["requests"][0]["requestId"]
-            .as_str()
+        assert_eq!(second_batch["method"], "permission/batchRequest");
+        let second_ids: Vec<String> = second_batch["params"]["requests"]
+            .as_array()
             .unwrap()
-            .to_string();
+            .iter()
+            .map(|item| item["requestId"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(second_ids.len(), 2);
         let mut decisions = serde_json::Map::new();
-        decisions.insert(first_request, json!("allow_once"));
+        for id in &first_ids {
+            decisions.insert(id.clone(), json!("allow_once"));
+        }
         gate.resolve(&json!({
             "jsonrpc": "2.0",
             "id": first_batch["id"],
             "result": { "decisions": decisions }
         }));
-        assert_eq!(first.await.unwrap(), ApprovalDecision::AllowOnce);
+        assert_eq!(first_a.await.unwrap(), ApprovalDecision::AllowOnce);
+        assert_eq!(first_b.await.unwrap(), ApprovalDecision::AllowOnce);
         assert!(
-            tokio::time::timeout(std::time::Duration::from_millis(100), &mut second)
+            tokio::time::timeout(std::time::Duration::from_millis(100), &mut second_a)
                 .await
                 .is_err(),
             "resolving one batch must not deny another batch"
         );
         let mut decisions = serde_json::Map::new();
-        decisions.insert(second_request, json!("allow_once"));
+        for id in &second_ids {
+            decisions.insert(id.clone(), json!("allow_once"));
+        }
         gate.resolve(&json!({
             "jsonrpc": "2.0",
             "id": second_batch["id"],
             "result": { "decisions": decisions }
         }));
-        assert_eq!(second.await.unwrap(), ApprovalDecision::AllowOnce);
+        assert_eq!(second_a.await.unwrap(), ApprovalDecision::AllowOnce);
+        assert_eq!(second_b.await.unwrap(), ApprovalDecision::AllowOnce);
     }
 }
