@@ -149,7 +149,7 @@ pub fn parse_porcelain(output: &str) -> Vec<GitStatusEntry> {
         if line.len() < 4 {
             continue;
         }
-        let index = line.chars().nth(0).unwrap_or(' ');
+        let index = line.chars().next().unwrap_or(' ');
         let worktree = line.chars().nth(1).unwrap_or(' ');
         let path = line.get(3..).unwrap_or("").to_string();
         let mut status = String::new();

@@ -181,6 +181,7 @@ pub enum Action {
     GitTab,
     SessionsTab,
     JobsTab,
+    MapTab,
     OpenFile,
 }
 
@@ -191,7 +192,7 @@ pub struct ActionSpec {
     pub description: &'static str,
 }
 
-pub const ACTIONS: [ActionSpec; 30] = [
+pub const ACTIONS: [ActionSpec; 31] = [
     ActionSpec { action: Action::Quit, name: "quit", default: "ctrl+c", description: "Cancel streaming turn or quit" },
     ActionSpec { action: Action::Leader, name: "leader", default: "ctrl+x", description: "Leader prefix: p palette, m model, n new, s sessions, a agent, b sidebar, t theme, ? help" },
     ActionSpec { action: Action::CommandPalette, name: "command_palette", default: "ctrl+p", description: "Open the command palette" },
@@ -221,6 +222,7 @@ pub const ACTIONS: [ActionSpec; 30] = [
     ActionSpec { action: Action::GitTab, name: "git_tab", default: "5", description: "Show Git panel tab" },
     ActionSpec { action: Action::SessionsTab, name: "sessions_tab", default: "6", description: "Show Sessions panel tab" },
     ActionSpec { action: Action::JobsTab, name: "jobs_tab", default: "7", description: "Show Jobs panel tab" },
+    ActionSpec { action: Action::MapTab, name: "map_tab", default: "8", description: "Show Map panel tab" },
     ActionSpec { action: Action::OpenFile, name: "open_file", default: "o", description: "Open selected transcript file reference" },
 ];
 

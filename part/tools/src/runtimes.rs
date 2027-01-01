@@ -31,7 +31,7 @@ pub struct RuntimeResolution {
 
 fn version_in(text: &str) -> Option<String> {
     let mut digits = String::new();
-    let mut parts = 0usize;
+    let parts = 0usize;
     for ch in text.chars() {
         if ch.is_ascii_digit() {
             digits.push(ch);

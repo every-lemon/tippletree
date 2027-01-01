@@ -53,6 +53,8 @@ pub struct SessionTodo {
     pub id: String,
     pub content: String,
     pub status: String,
+    #[serde(default)]
+    pub depends_on: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1813,11 +1815,13 @@ mod tests {
                     id: "1".to_string(),
                     content: "write tests".to_string(),
                     status: "in_progress".to_string(),
+                    depends_on: Vec::new(),
                 },
                 SessionTodo {
                     id: "2".to_string(),
                     content: "ship".to_string(),
                     status: "pending".to_string(),
+                    depends_on: Vec::new(),
                 },
             ])
             .unwrap();

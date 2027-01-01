@@ -365,6 +365,20 @@ impl Tool for GatedTool {
                     return self.inner.execute(input, ctx).await;
                 }
                 let decision = self.gate.request(self.inner.name(), &input).await;
+                let pattern =
+                    tipple_tools::approval_telemetry::default_pattern(self.inner.name(), &input);
+                let label = match decision {
+                    ApprovalDecision::AllowOnce => "allow_once",
+                    ApprovalDecision::AlwaysAllow => "always_allow",
+                    ApprovalDecision::Deny => "deny",
+                };
+                let _ = tipple_tools::approval_telemetry::record_approval(
+                    &tipple_config::paths().state_dir,
+                    self.inner.name(),
+                    &pattern,
+                    label,
+                    "server",
+                );
                 match decision {
                     ApprovalDecision::AllowOnce => self.inner.execute(input, ctx).await,
                     ApprovalDecision::AlwaysAllow => {
@@ -1235,7 +1249,7 @@ impl Server {
             let note = "[image attachment(s) omitted: model is text-only]";
             match input.as_mut() {
                 Some(text) => {
-                    text.push_str("\n");
+                    text.push('\n');
                     text.push_str(note);
                 }
                 None => input = Some(note.to_string()),
@@ -1862,7 +1876,7 @@ impl Server {
                     .filter(|value| *value)
                     .map(|_| tipple_tools::suggest_subject(&[], &style))
             });
-        serde_json::to_value(&serde_json::json!({
+        serde_json::to_value(serde_json::json!({
             "style": style,
             "suggestion": suggestion
         }))
@@ -2496,10 +2510,9 @@ impl Server {
                     let session_id = session_id.clone();
                     tokio::spawn(async move {
                         let decision = rx.await.ok().flatten();
-                        let logged = match &decision {
-                            Some(reason) => Some(tipple_loop::log_override(&report, reason)),
-                            None => None,
-                        };
+                        let logged = decision
+                            .as_ref()
+                            .map(|reason| tipple_loop::log_override(&report, reason));
                         let resolution = match &decision {
                             Some(reason) => match &logged {
                                 Some(Ok(path)) => json!({
@@ -2570,6 +2583,12 @@ fn agent_instructions(cwd: &Path, agent: &str) -> (Option<String>, Option<Vec<St
                 return (
                     Some("You are in plan mode. Inspect the workspace with read-only tools and return a concrete step-by-step plan. Do not modify files.".to_string()),
                     Some(vec!["read".to_string(), "glob".to_string(), "grep".to_string()]),
+                )
+            }
+            SubagentType::Testgen => {
+                return (
+                    Some("You are in test-generation mode. Write tests for existing code: read the target files and their uncovered paths, add or update test files only, run the tests to verify they pass, and never modify production source files.".to_string()),
+                    None,
                 )
             }
         }

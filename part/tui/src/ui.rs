@@ -1313,9 +1313,7 @@ fn draw_transcript(frame: &mut Frame, state: &mut TuiState, area: Rect) {
                 } else {
                     Style::default().bg(theme.warning).fg(theme.selected_fg)
                 };
-                body[*line_index] =
-                    Line::from(body[*line_index].spans.iter().cloned().collect::<Vec<_>>())
-                        .style(style);
+                body[*line_index] = Line::from(body[*line_index].spans.to_vec()).style(style);
             }
         }
     }
@@ -1499,7 +1497,7 @@ fn draw_composer(frame: &mut Frame, state: &TuiState, area: Rect) {
         }
         if text_line.is_empty() && state.input.is_empty() {
             spans.push(Span::styled(
-                "ask TippleTree…  / commands  @ files  Ctrl+V image",
+                state.language.t("composer.placeholder"),
                 Style::default().fg(theme.muted),
             ));
         } else {
@@ -1541,7 +1539,7 @@ fn image_chip_label(path: &std::path::Path) -> String {
         .map(|value| value.to_string_lossy().to_string())
         .unwrap_or_else(|| path.display().to_string());
     let size = std::fs::metadata(path)
-        .map(|meta| format!("{} KB", (meta.len() + 1023) / 1024))
+        .map(|meta| format!("{} KB", meta.len().div_ceil(1024)))
         .unwrap_or_else(|_| "?".to_string());
     let dims = tipple_provider::ImageContent::from_path(path, tipple_provider::MAX_IMAGE_BYTES)
         .ok()
@@ -1583,20 +1581,24 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
         let pulse = state.pulse_phase();
         let glyph = if pulse > 0.66 { "◉" } else { "●" };
         (
-            format!(" {glyph} streaming{sep}"),
+            format!(" {glyph} {}{sep}", state.language.t("status.streaming")),
             fade_color(theme.accent, 0.55 + 0.45 * pulse),
         )
     } else if state.completion_active() {
         let progress = state.completion_progress();
         (
             format!(
-                " ✓ done {}  ",
+                " ✓ {} {}  ",
+                state.language.t("status.done"),
                 ["·", "✢", "✦", "✧"][(progress * 3.0) as usize % 4]
             ),
             fade_color(theme.success, 1.0 - progress * 0.6),
         )
     } else {
-        (format!(" ○ idle{sep}"), theme.foreground)
+        (
+            format!(" ○ {}{sep}", state.language.t("status.idle")),
+            theme.foreground,
+        )
     };
     let cost = state.cost_micros as f64 / 1_000_000.0;
     let right_segments = vec![
@@ -2199,6 +2201,70 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line> {
                 }
             }
         }
+        SideTab::Map => {
+            let Some(map) = &state.map else {
+                lines.push(Line::from(Span::styled(
+                    "  building repo map",
+                    Style::default().fg(theme.muted),
+                )));
+                lines.push(Line::from(Span::styled(
+                    "  press 8 or pick Panel: Map",
+                    Style::default().fg(theme.muted),
+                )));
+                return lines;
+            };
+            lines.push(Line::from(Span::styled(
+                format!(
+                    " {} files · {} symbols · {} links",
+                    map.total_files, map.total_symbols, map.edges
+                ),
+                Style::default().fg(theme.muted),
+            )));
+            if map.files.is_empty() {
+                lines.push(Line::from(Span::styled(
+                    "  no supported source files",
+                    Style::default().fg(theme.muted),
+                )));
+            }
+            for (index, file) in map.files.iter().enumerate() {
+                let mut head = format!(" {:>2}. ", index + 1);
+                head.push_str(&file.path);
+                for chunk in wrap_text(&head, width.max(4)) {
+                    lines.push(Line::from(Span::styled(
+                        chunk,
+                        Style::default().fg(theme.foreground),
+                    )));
+                }
+                lines.push(Line::from(Span::styled(
+                    format!(
+                        "     {} · {:.4} · {} deps · {} used",
+                        file.language,
+                        file.rank_micros as f64 / 1_000_000.0,
+                        file.deps.len(),
+                        file.dependents
+                    ),
+                    Style::default().fg(theme.muted),
+                )));
+                if !file.symbols.is_empty() {
+                    let joined = file.symbols.join("  ");
+                    for chunk in wrap_text(&format!("     {joined}"), width.max(4)) {
+                        lines.push(Line::from(Span::styled(
+                            chunk,
+                            Style::default().fg(theme.accent),
+                        )));
+                    }
+                }
+                if !file.deps.is_empty() {
+                    let joined = file.deps.join(", ");
+                    for chunk in wrap_text(&format!("     → {joined}"), width.max(4)) {
+                        lines.push(Line::from(Span::styled(
+                            chunk,
+                            Style::default().fg(theme.muted),
+                        )));
+                    }
+                }
+            }
+        }
         SideTab::Usage => {
             let cost = state.cost_micros as f64 / 1_000_000.0;
             let rows = [
@@ -2325,6 +2391,34 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line> {
     lines
 }
 
+fn tab_window(labels: &[&str], active: usize, width: usize) -> (usize, usize) {
+    if labels.is_empty() {
+        return (0, 0);
+    }
+    let active = active.min(labels.len() - 1);
+    let mut start = 0usize;
+    loop {
+        let mut used = if start > 0 { 1 } else { 0 };
+        let mut end = start;
+        while end < labels.len() {
+            let cell = labels[end].chars().count() + 1;
+            let reserve = if end + 1 < labels.len() { 1 } else { 0 };
+            if used + cell + reserve > width {
+                break;
+            }
+            used += cell;
+            end += 1;
+        }
+        if end == 0 {
+            return (start, start + 1);
+        }
+        if active < end || end == labels.len() {
+            return (start, end);
+        }
+        start = active;
+    }
+}
+
 fn tabs_row_width(labels: &[&str]) -> usize {
     labels.iter().map(|label| label.chars().count() + 1).sum()
 }
@@ -2369,6 +2463,7 @@ fn draw_sidebar(frame: &mut Frame, state: &TuiState, area: Rect) {
         SideTab::Git,
         SideTab::Sessions,
         SideTab::Jobs,
+        SideTab::Map,
     ];
     let full_labels: Vec<&str> = tabs.iter().map(|tab| tab.label()).collect();
     let short_labels: Vec<&str> = tabs
@@ -2378,16 +2473,33 @@ fn draw_sidebar(frame: &mut Frame, state: &TuiState, area: Rect) {
             other => other.label(),
         })
         .collect();
-    let labels = if tabs_row_width(&full_labels) <= inner.width as usize {
-        &full_labels
-    } else if tabs_row_width(&short_labels) <= inner.width as usize {
-        &short_labels
+    let width = inner.width as usize;
+    let (labels, window) = if tabs_row_width(&full_labels) <= width {
+        (&full_labels, None)
+    } else if tabs_row_width(&short_labels) <= width {
+        (&short_labels, None)
     } else {
-        &full_labels
+        (
+            &short_labels,
+            Some(tab_window(&short_labels, active.index(), width)),
+        )
     };
+    let entries: Vec<(usize, &str)> = match window {
+        Some((start, end)) => (start..end).map(|index| (index, labels[index])).collect(),
+        None => labels
+            .iter()
+            .enumerate()
+            .map(|(index, label)| (index, *label))
+            .collect(),
+    };
+    let clipped_left = matches!(window, Some((start, _)) if start > 0);
+    let clipped_right = matches!(window, Some((_, end)) if end < tabs.len());
     let mut tab_spans: Vec<Span> = Vec::new();
-    for (tab, label) in tabs.iter().zip(labels.iter()) {
-        let style = if *tab == active {
+    if clipped_left {
+        tab_spans.push(Span::styled("…", Style::default().fg(theme.muted)));
+    }
+    for (index, label) in entries {
+        let style = if tabs[index] == active {
             Style::default()
                 .fg(theme.selected_fg)
                 .bg(theme.accent)
@@ -2395,25 +2507,14 @@ fn draw_sidebar(frame: &mut Frame, state: &TuiState, area: Rect) {
         } else {
             Style::default().fg(theme.foreground)
         };
-        tab_spans.push(Span::styled((*label).to_string(), style));
+        tab_spans.push(Span::styled(label.to_string(), style));
         tab_spans.push(Span::styled("│", Style::default().fg(theme.muted)));
     }
-    let tab_line = if tabs_row_width(labels) > inner.width as usize {
-        Line::from(Span::styled(
-            truncate_display(
-                &format!(
-                    " ▸ {} {}/{} ",
-                    active.label(),
-                    active.index() + 1,
-                    tabs.len()
-                ),
-                inner.width as usize,
-            ),
-            Style::default()
-                .fg(theme.selected_fg)
-                .bg(theme.accent)
-                .add_modifier(Modifier::BOLD),
-        ))
+    if clipped_right {
+        tab_spans.push(Span::styled("…", Style::default().fg(theme.muted)));
+    }
+    let tab_line = if tabs_row_width(labels) == 0 {
+        Line::from("")
     } else {
         Line::from(tab_spans)
     };
@@ -2643,7 +2744,7 @@ fn draw_session_picker(frame: &mut Frame, state: &TuiState, area: Rect) {
     let block = Block::bordered()
         .border_style(Style::default().fg(fade_color(theme.accent, progress)))
         .title(Span::styled(
-            " Sessions ",
+            state.language.t("overlay.sessions"),
             overlay_title_style(progress, theme.accent),
         ));
     let selected = state.session_picker_index();
@@ -2952,7 +3053,7 @@ fn draw_settings_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
     let block = Block::bordered()
         .border_style(Style::default().fg(fade_color(theme.accent, progress)))
         .title(Span::styled(
-            " Settings ",
+            state.language.t("overlay.settings"),
             overlay_title_style(progress, theme.accent),
         ));
     let rows = [
@@ -3871,7 +3972,10 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
             ("r / t / s", "toggle reasoning / tool / subagent"),
             ("1 2 3 4", "side panel tab (focus transcript)"),
             ("Ctrl+B", "toggle side panel"),
-            ("Ctrl+G", "cycle agent mode (general / plan / explore)"),
+            (
+                "Ctrl+G",
+                "cycle agent mode (general / plan / explore / testgen)",
+            ),
             ("Ctrl+Shift+Y", "copy the last assistant reply"),
             (
                 "Ctrl+Shift+E",
@@ -3943,7 +4047,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
         let block = Block::bordered()
             .border_style(Style::default().fg(fade_color(theme.accent, progress)))
             .title(Span::styled(
-                " Help ",
+                state.language.t("overlay.help"),
                 overlay_title_style(progress, theme.accent),
             ));
         frame.render_widget(Paragraph::new(body).block(block), help_area);
@@ -3962,12 +4066,12 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
         let block = Block::bordered()
             .border_style(Style::default().fg(fade_color(theme.accent, progress)))
             .title(Span::styled(
-                " Permissions ",
+                state.language.t("overlay.permissions"),
                 overlay_title_style(progress, theme.accent),
             ));
         let mut lines: Vec<Line> = Vec::new();
         lines.push(Line::from(Span::styled(
-            "  config rules persist · session grants reset on a new session",
+            format!("  {}", state.language.t("overlay.permissions.hint")),
             Style::default().fg(theme.muted),
         )));
         lines.push(Line::from(Span::styled(
@@ -4052,7 +4156,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
         let block = Block::bordered()
             .border_style(Style::default().fg(fade_color(theme.accent, progress)))
             .title(Span::styled(
-                " Memory ",
+                state.language.t("overlay.memory"),
                 overlay_title_style(progress, theme.accent),
             ));
         let mut lines: Vec<Line> = Vec::new();
@@ -4160,7 +4264,11 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
         let block = Block::bordered()
             .border_style(Style::default().fg(fade_color(theme.accent, progress)))
             .title(Span::styled(
-                format!(" Theme editor — {} ", overlay.name),
+                format!(
+                    " {} — {} ",
+                    state.language.t("overlay.theme_editor"),
+                    overlay.name
+                ),
                 overlay_title_style(progress, theme.accent),
             ));
         let mut lines: Vec<Line> = Vec::new();
@@ -4267,7 +4375,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
             let block = Block::bordered()
                 .border_style(Style::default().fg(fade_color(theme.accent, progress)))
                 .title(Span::styled(
-                    format!(" Image — {} ", overlay.name),
+                    format!(" {} — {} ", state.language.t("overlay.image"), overlay.name),
                     overlay_title_style(progress, theme.accent),
                 ));
             frame.render_widget(block, box_rect);
@@ -5218,6 +5326,36 @@ mod tests {
     }
 
     #[test]
+    fn map_panel_lists_ranked_files_with_symbols_and_deps() {
+        let mut state = TuiState::new();
+        state.sidebar_open = true;
+        state.tab = SideTab::Map;
+        let empty = render(&mut state, 140, 30);
+        assert!(empty.contains("building repo map"));
+        state.apply(Event::App(AppEvent::MapUpdated(crate::state::MapView {
+            files: vec![crate::state::MapFileView {
+                path: "src/lib.rs".to_string(),
+                language: "rust".to_string(),
+                rank_micros: 123_456,
+                symbols: vec!["fn entry:12".to_string(), "struct Config:40".to_string()],
+                deps: vec!["src/util.rs".to_string()],
+                dependents: 3,
+            }],
+            total_files: 1,
+            total_symbols: 2,
+            edges: 1,
+        })));
+        let text = render(&mut state, 140, 30);
+        assert!(text.contains("Map"));
+        assert!(text.contains("src/lib.rs"));
+        assert!(text.contains("1 files"));
+        assert!(text.contains("2 symbols"));
+        assert!(text.contains("0.1235"));
+        assert!(text.contains("fn entry:12"));
+        assert!(text.contains("src/util.rs"));
+    }
+
+    #[test]
     fn jobs_panel_lists_jobs_and_status_bar_shows_running_chip() {
         let mut state = TuiState::new();
         state.sidebar_open = true;
@@ -5866,6 +6004,16 @@ mod tests {
         state.image_overlay = None;
         let _ = render(&mut state, 120, 36);
         assert!(state.image_placement.is_none());
+    }
+
+    #[test]
+    fn language_setting_translates_status_and_placeholder() {
+        let mut state = TuiState::new();
+        state.language = crate::i18n::Language::Es;
+        let text = render(&mut state, 120, 30);
+        assert!(text.contains("inactivo"));
+        assert!(text.contains("pregunta a TippleTree"));
+        assert!(!text.contains("ask TippleTree"));
     }
 
     #[test]

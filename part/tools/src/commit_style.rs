@@ -193,7 +193,7 @@ fn collect_trailers(bodies: &[String]) -> Vec<String> {
             }
         }
     }
-    let mut trailers: Vec<String> = counts.into_iter().map(|(name, _)| name).collect();
+    let mut trailers: Vec<String> = counts.into_keys().collect();
     trailers.sort();
     trailers
 }

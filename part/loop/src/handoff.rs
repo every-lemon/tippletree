@@ -196,11 +196,13 @@ mod tests {
                 id: "1".to_string(),
                 content: "wire the handoff note".to_string(),
                 status: TodoStatus::Completed,
+                depends_on: Vec::new(),
             },
             TodoItem {
                 id: "2".to_string(),
                 content: "add loop tests".to_string(),
                 status: TodoStatus::InProgress,
+                depends_on: Vec::new(),
             },
         ]
     }
