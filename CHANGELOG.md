@@ -4,6 +4,11 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- Release pre-flight checks: `tipple release` planning now rejects an empty
+  commit range, an existing target tag, and a requested version that is not
+  greater than the current one, before `--apply` writes the manifest,
+  changelog, or a release commit.
+
 - Shell allowlist mode for policy rules: `[policy] shell_allowlist_mode = true` with `shell_allowlist` command prefixes or glob patterns lets listed shell commands run without asking while everything else asks, with explicit denies still winning, conservative handling of env assignments, pipelines, subshells, and sudo, and dry-run explanations naming the matched entry.
 - SQL tool `indexes` action: lists each index with its table, name,
   uniqueness, and indexed columns for SQLite (`PRAGMA index_list`/`index_info`,
