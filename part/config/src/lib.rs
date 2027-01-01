@@ -1652,6 +1652,7 @@ pub struct LspServerConfig {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct LspConfig {
+    #[serde(alias = "server")]
     pub servers: Vec<LspServerConfig>,
     pub timeout_secs: Option<u64>,
     pub diagnostics_timeout_secs: Option<u64>,
@@ -2863,6 +2864,40 @@ tier = "quality"
         assert_eq!(semantic.max_results, 6);
         assert_eq!(semantic.max_file_bytes, 4096);
         assert_eq!(semantic.timeout_ms, 2500);
+    }
+
+    #[test]
+    fn example_config_covers_every_section() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples")
+            .join("config.toml");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let rendered = toml::to_string(&Config::default()).unwrap();
+        let value: toml::Value = toml::from_str(&rendered).unwrap();
+        for key in value.as_table().unwrap().keys() {
+            let present = text.contains(&format!("[{key}]"))
+                || text.contains(&format!("[{key}."))
+                || text.contains(&format!("[[{key}]]"))
+                || text.contains(&format!("[[{key}."))
+                || text.contains(&format!("{key} ="))
+                || text.contains(&format!("# {key} ="));
+            assert!(
+                present,
+                "examples/config.toml is missing a section for `{key}`"
+            );
+        }
+    }
+
+    #[test]
+    fn lsp_server_alias_parses() {
+        let config = crate::parse(
+            "[[lsp.server]]\ncommand = \"ruby-lsp\"\nextensions = [\"rb\"]\n",
+            Path::new("config.toml"),
+        )
+        .unwrap();
+        assert_eq!(config.lsp.servers.len(), 1);
+        assert_eq!(config.lsp.servers[0].command, "ruby-lsp");
+        assert_eq!(config.lsp.servers[0].extensions, vec!["rb".to_string()]);
     }
 
     #[test]
