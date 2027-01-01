@@ -6,6 +6,13 @@ First release of TippleTree, a terminal coding agent.
 
 ### CLI
 
+- Multi-workspace dashboard: `tipple dashboard [path...]` shows repositories
+  side by side, combining each repo's health report with session activity
+  (session count, messages, spend, tokens, last active time), hotspots, and
+  recent sessions from the session store and usage ledger, with `--days`,
+  `--limit`, `--session-limit`, `--no-issues`, `--json`, and a self-contained
+  `--html` dashboard; documented in docs/health.md.
+
 - Repository health dashboard: `tipple health [path...]` and the `repo_health`
   tool summarise test files and cases per language, coverage from existing
   reports (`coverage/coverage-summary.json`, `coverage.json`, `coverage.out`,

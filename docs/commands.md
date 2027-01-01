@@ -1188,6 +1188,28 @@ tipple sessions import dump.json
 tipple sessions prune --older-than 30
 ```
 
+## `tipple dashboard`
+
+Show several workspaces side by side: each repository's health report combined
+with session activity (session count, messages, spend, tokens, last active
+time), hotspots, and recent sessions from the session store and usage ledger.
+
+| Flag | Meaning |
+| --- | --- |
+| `--days <n>` | window for hotspots, dependency age, and activity (default 90) |
+| `--limit <n>` | maximum hotspots per workspace (default 5) |
+| `--session-limit <n>` | maximum sessions overall and per workspace (default 10) |
+| `--no-issues` | skip the `gh issue list` query |
+| `--json` | emit `window_days`, `workspaces`, and `sessions` |
+| `--html` | render a self-contained HTML dashboard |
+
+```sh
+tipple dashboard
+tipple dashboard repo-a repo-b --html > workspaces.html
+```
+
+See [health.md](health.md).
+
 ## `tipple health`
 
 Summarise repository health: test files and cases, coverage, dependency count

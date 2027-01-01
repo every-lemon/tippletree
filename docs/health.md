@@ -24,6 +24,28 @@ tipple health --days 30 --limit 5 --no-issues
 several repositories can be compared side by side. `--json` emits the report
 object for one repository or an array for several.
 
+## Multi-workspace dashboard
+
+`tipple dashboard [path...]` puts several repositories and their sessions side
+by side. Each workspace card combines the health report with activity from the
+session store and usage ledger: session count, messages, spend, tokens, last
+active time, hotspots, and the most recent sessions in that workspace.
+
+| Flag | Meaning |
+| --- | --- |
+| `--days <n>` | window for hotspots, dependency age, and activity totals (default 90) |
+| `--limit <n>` | maximum hotspots per workspace (default 5) |
+| `--session-limit <n>` | maximum sessions overall and per workspace (default 10) |
+| `--no-issues` | skip the `gh issue list` query |
+| `--json` | emit `window_days`, `workspaces`, and `sessions` |
+| `--html` | render a self-contained dashboard with workspace cards and a sessions table |
+
+```sh
+tipple dashboard
+tipple dashboard ~/src/app ~/src/api
+tipple dashboard ~/src/app ~/src/api --html > workspaces.html
+```
+
 ## Tool
 
 The `repo_health` tool takes `days`, `limit`, and `skip_issues` and returns the
