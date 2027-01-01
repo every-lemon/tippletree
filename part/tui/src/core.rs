@@ -634,6 +634,7 @@ pub fn agent_event_to_app_events(event: AgentEvent) -> Vec<AppEvent> {
             vec![AppEvent::SecondOpinionWarning(message)]
         }
         AgentEvent::AutoContinue { .. } => Vec::new(),
+        AgentEvent::FailureLadder { .. } => Vec::new(),
         AgentEvent::BudgetWarning {
             scope,
             spent_usd,
@@ -740,6 +741,22 @@ fn subagent_text(event: &AgentEvent) -> String {
         AgentEvent::ProviderWait {
             provider, reason, ..
         } => format!("\n… waiting for {reason} ({provider})\n"),
+        AgentEvent::FailureLadder {
+            class,
+            rung,
+            max,
+            resolved,
+            escalated,
+        } => {
+            let status = if *escalated {
+                "escalated"
+            } else if *resolved {
+                "resolved"
+            } else {
+                "retrying"
+            };
+            format!("\n[failure ladder] {class}: {status} at rung {rung}/{max}\n")
+        }
         AgentEvent::Error { message } => format!("\n! {message}\n"),
         AgentEvent::SubagentEvent { subagent_id, event } => {
             format!("[{subagent_id}] {}", subagent_text(event))
