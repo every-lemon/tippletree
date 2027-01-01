@@ -78,6 +78,13 @@ pub enum AgentEvent {
         attempt: usize,
         max: usize,
     },
+    FailureLadder {
+        class: String,
+        rung: usize,
+        max: usize,
+        resolved: bool,
+        escalated: bool,
+    },
     SecondOpinionStarted {
         provider: String,
         model: String,

@@ -32,7 +32,7 @@ impl PolicyAction {
     pub fn for_tool(tool: &str) -> Option<Self> {
         match tool {
             "read" | "grep" | "glob" | "ls" => Some(Self::Read),
-            "write" | "edit" | "apply_patch" => Some(Self::Write),
+            "write" | "edit" | "apply_patch" | "patch" | "notebook" => Some(Self::Write),
             "shell" | "background_jobs" => Some(Self::Exec),
             _ => None,
         }
@@ -200,6 +200,24 @@ impl PolicyRuleSet {
             return None;
         }
         let action = PolicyAction::for_tool(tool)?;
+        if tool == "apply_patch" || tool == "patch" {
+            let patch = args.get("patch").and_then(Value::as_str)?;
+            let paths = patch_paths(patch);
+            if paths.is_empty() {
+                return None;
+            }
+            let evaluations: Vec<PolicyEvaluation> = paths
+                .iter()
+                .map(|path| self.evaluate(action, path, root))
+                .collect();
+            if let Some(denied) = evaluations.iter().find(|evaluation| evaluation.denied()) {
+                return Some(denied.clone());
+            }
+            if evaluations.iter().all(|evaluation| evaluation.allowed()) {
+                return evaluations.into_iter().next();
+            }
+            return None;
+        }
         let target = tool_target(tool, args)?;
         Some(self.evaluate(action, &target, root))
     }
@@ -290,13 +308,38 @@ fn explain(action: &PolicyAction, candidates: &Candidates, chosen: Option<&Polic
     }
 }
 
+fn patch_paths(patch: &str) -> Vec<String> {
+    let mut paths: Vec<String> = Vec::new();
+    for line in patch.lines() {
+        let raw = match line
+            .strip_prefix("--- ")
+            .or_else(|| line.strip_prefix("+++ "))
+        {
+            Some(rest) => rest,
+            None => continue,
+        };
+        let path = raw.split('\t').next().unwrap_or(raw).trim();
+        if path.is_empty() || path == "/dev/null" {
+            continue;
+        }
+        let stripped = path
+            .strip_prefix("a/")
+            .or_else(|| path.strip_prefix("b/"))
+            .unwrap_or(path);
+        if !paths.iter().any(|existing| existing == stripped) {
+            paths.push(stripped.to_string());
+        }
+    }
+    paths
+}
+
 fn tool_target(tool: &str, args: &Value) -> Option<String> {
     match tool {
         "shell" | "background_jobs" => args
             .get("command")
             .and_then(Value::as_str)
             .map(str::to_string),
-        "read" | "write" | "edit" | "grep" | "glob" | "ls" => {
+        "read" | "write" | "edit" | "grep" | "glob" | "ls" | "notebook" => {
             args.get("path").and_then(Value::as_str).map(str::to_string)
         }
         _ => None,
@@ -402,6 +445,84 @@ mod tests {
         let shell = rules.evaluate_tool("shell", &json!({"command": "cargo build"}), &root());
         assert_eq!(shell.unwrap().decision, None);
         assert!(rules.evaluate_tool("todo", &json!({}), &root()).is_none());
+    }
+
+    #[test]
+    fn apply_patch_targets_are_checked_per_file() {
+        let rules = PolicyRuleSet::from_config(&[
+            config("write", "src/**", "allow"),
+            config("write", "**/*.pem", "deny"),
+        ])
+        .unwrap();
+        let denied = rules
+            .evaluate_tool(
+                "apply_patch",
+                &json!({"patch": "--- /dev/null\n+++ b/certs/server.pem\n@@ -0,0 +1 @@\n+key\n"}),
+                &root(),
+            )
+            .unwrap();
+        assert!(denied.denied());
+        let allowed = rules
+            .evaluate_tool(
+                "apply_patch",
+                &json!({"patch": "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-a\n+b\n"}),
+                &root(),
+            )
+            .unwrap();
+        assert!(allowed.allowed());
+        let mixed = rules.evaluate_tool(
+            "apply_patch",
+            &json!({"patch": "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-a\n+b\n--- a/certs/server.pem\n+++ b/certs/server.pem\n@@ -1 +1 @@\n-a\n+b\n"}),
+            &root(),
+        );
+        assert!(mixed.unwrap().denied());
+    }
+
+    #[test]
+    fn patch_and_notebook_tools_follow_write_rules() {
+        let rules = PolicyRuleSet::from_config(&[
+            config("write", "src/**", "allow"),
+            config("write", "secrets/**", "deny"),
+        ])
+        .unwrap();
+        let patch = rules
+            .evaluate_tool(
+                "patch",
+                &json!({
+                    "apply": true,
+                    "patch": "--- a/secrets/token.txt\n+++ b/secrets/token.txt\n@@ -1 +1 @@\n-old\n+new\n"
+                }),
+                &root(),
+            )
+            .unwrap();
+        assert!(patch.denied());
+        let patch_allowed = rules
+            .evaluate_tool(
+                "patch",
+                &json!({
+                    "apply": true,
+                    "patch": "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-a\n+b\n"
+                }),
+                &root(),
+            )
+            .unwrap();
+        assert!(patch_allowed.allowed());
+        let notebook = rules
+            .evaluate_tool(
+                "notebook",
+                &json!({"path": "secrets/work.ipynb", "action": "execute"}),
+                &root(),
+            )
+            .unwrap();
+        assert!(notebook.denied());
+        let notebook_allowed = rules
+            .evaluate_tool(
+                "notebook",
+                &json!({"path": "src/work.ipynb", "action": "execute"}),
+                &root(),
+            )
+            .unwrap();
+        assert!(notebook_allowed.allowed());
     }
 
     #[test]

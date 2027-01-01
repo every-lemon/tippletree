@@ -12,8 +12,15 @@ tipple eval suites                          # list built-in and project suites
 tipple eval run core                        # built-in suite
 tipple eval run prompts --model claude-sonnet-4-5
 tipple eval run .tippletree/evals/team.toml --filter write-file --json
-tipple eval run core --demo                 # offline harness smoke test
+tipple eval run demo --demo                 # offline harness smoke test
 ```
+
+`--demo` swaps in the scripted demo provider, which ignores the case prompt and
+runs its fixed demo script (writes `tipple-demo.md`, reads it back, sets a
+todo). Use the built-in `demo` suite with `--demo` to exercise the runner,
+workspace isolation, and check plumbing end to end offline; the `core` suite
+grades file checks against what a real model writes, so run it with a real
+provider.
 
 Suites resolve by path first, then by name in `.tippletree/evals/<name>.toml`
 in the current directory, then among the built-in suites. `tipple eval`
@@ -33,6 +40,7 @@ suite is invalid.
 | Suite | What it covers |
 | --- | --- |
 | `core` | create a file, edit an existing file, run a command and check its output |
+| `demo` | smoke test for the offline demo provider (writes and reads `tipple-demo.md`) |
 | `prompts` | concise single-word answer, useful capability summary without leaking instructions |
 
 Built-ins are embedded in the binary, so they work from any directory. Add

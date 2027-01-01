@@ -9,6 +9,8 @@ pub mod checklist_commands;
 pub mod config_commands;
 pub mod container_commands;
 pub mod dashboard;
+pub mod dashboard_serve;
+pub mod db_commands;
 pub mod docs_commands;
 pub mod docs_site;
 pub mod doctor;
@@ -21,9 +23,12 @@ pub mod init_commands;
 pub mod local_commands;
 pub mod logging;
 pub mod man;
+pub mod marketplace_commands;
+pub mod marketplace_install;
 pub mod mcp_commands;
 pub mod multi_commands;
 pub mod notify;
+pub mod perf_commands;
 pub mod run;
 pub mod safeguard_commands;
 pub mod snippet_commands;
@@ -32,6 +37,7 @@ pub mod sync_commands;
 pub mod sync_hub;
 pub mod team_commands;
 pub mod telemetry_commands;
+pub mod test_commands;
 pub mod testgen_commands;
 pub mod tools_commands;
 pub mod watch_commands;
@@ -273,6 +279,73 @@ pub struct TestgenArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct TestArgs {
+    #[command(subcommand)]
+    pub action: TestAction,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum TestAction {
+    #[command(about = "Run only the tests that cover the changed files")]
+    Affected(TestAffectedArgs),
+    #[command(about = "Report uncovered branches in the edited files and loop until covered")]
+    Loop(TestLoopArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct TestAffectedArgs {
+    #[arg(
+        long,
+        value_name = "REF",
+        help = "Compare against this git ref instead of the working tree"
+    )]
+    pub base: Option<String>,
+    #[arg(long, help = "Print the selected test targets without running them")]
+    pub dry_run: bool,
+    #[arg(long, help = "Print the selection and results as JSON")]
+    pub json: bool,
+    #[arg(long, value_name = "COMMAND", help = "Override the test command")]
+    pub test_command: Option<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct TestLoopArgs {
+    #[arg(
+        long,
+        value_name = "REF",
+        help = "Compare against this git ref instead of the working tree"
+    )]
+    pub base: Option<String>,
+    #[arg(
+        long,
+        value_name = "PCT",
+        help = "Stop once overall line coverage reaches this percentage"
+    )]
+    pub target: Option<f64>,
+    #[arg(long, value_name = "N", help = "Maximum loop iterations (default 3)")]
+    pub max_iterations: Option<usize>,
+    #[arg(
+        long,
+        value_name = "PATH",
+        help = "Files to report gaps for (repeatable, default: changed files)"
+    )]
+    pub file: Vec<String>,
+    #[arg(long, value_name = "COMMAND", help = "Override the coverage command")]
+    pub coverage_command: Option<String>,
+    #[arg(
+        long,
+        help = "Report uncovered branches without running the test agent"
+    )]
+    pub no_agent: bool,
+    #[arg(long, help = "Print the loop report as JSON")]
+    pub json: bool,
+    #[arg(short, long, help = "Model to use for the test agent")]
+    pub model: Option<String>,
+    #[arg(long, help = "Provider to use for the test agent")]
+    pub provider: Option<String>,
+}
+
+#[derive(Args, Debug)]
 pub struct RecordLastArgs {
     #[arg(long, help = "Exit status of the failed command")]
     pub exit_code: i32,
@@ -290,6 +363,69 @@ pub struct ChecklistArgs {
     pub path: Option<String>,
     #[arg(long, help = "Print the checklist as JSON")]
     pub json: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct DbArgs {
+    #[command(subcommand)]
+    pub action: Option<DbAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum DbAction {
+    #[command(about = "List configured database connections with redacted targets")]
+    List {
+        #[arg(long, help = "Print the connections as JSON")]
+        json: bool,
+    },
+    #[command(about = "Show tables, columns, and indexes for a database connection")]
+    Introspect {
+        #[arg(help = "Connection name from [databases] or a sqlite/postgres URL")]
+        target: String,
+        #[arg(long, help = "Print the schema as JSON")]
+        json: bool,
+    },
+    #[command(about = "Run a read-only SQL query with a row limit")]
+    Query {
+        #[arg(help = "Connection name from [databases] or a sqlite/postgres URL")]
+        target: String,
+        #[arg(help = "SQL statement to run")]
+        sql: String,
+        #[arg(
+            long,
+            default_value_t = 200,
+            help = "Maximum rows to return (max 5000)"
+        )]
+        max_rows: usize,
+        #[arg(
+            long,
+            default_value = "table",
+            help = "Row format: table, json, or csv"
+        )]
+        format: String,
+        #[arg(
+            long,
+            help = "Allow modifying statements (needs a read-write connection)"
+        )]
+        write: bool,
+        #[arg(
+            long,
+            default_value_t = 30000,
+            help = "Query timeout in milliseconds (max 300000)"
+        )]
+        timeout_ms: u64,
+    },
+    #[command(about = "Draft or apply a migration from a desired schema file")]
+    Migrate {
+        #[arg(help = "Connection name from [databases] or a sqlite/postgres URL")]
+        target: String,
+        #[arg(long, value_name = "FILE", help = "Desired schema SQL file")]
+        schema: PathBuf,
+        #[arg(long, help = "Execute the drafted statements")]
+        apply: bool,
+        #[arg(long, help = "Print the plan as JSON")]
+        json: bool,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -321,6 +457,25 @@ pub struct ReviewArgs {
         help = "Override blocking findings with a logged reason"
     )]
     pub override_reason: Option<String>,
+    #[arg(
+        long,
+        help = "Run the multi-bot review fan-out over the working-tree diff"
+    )]
+    pub bots: bool,
+    #[arg(
+        long,
+        value_name = "NAME",
+        help = "Limit the fan-out to the named review bots (repeatable)"
+    )]
+    pub bot: Vec<String>,
+    #[arg(long, help = "Print the merged review bot report as JSON")]
+    pub json: bool,
+    #[arg(
+        long,
+        value_name = "NUMBER",
+        help = "Post the merged findings as inline comments on a pull request"
+    )]
+    pub pr: Option<u64>,
 }
 
 #[derive(Args, Debug)]
@@ -531,6 +686,16 @@ pub struct ProtectArgs {
     #[arg(long, help = "Repository in owner/repo form")]
     pub repo: Option<String>,
     #[arg(long, help = "Emit the status as JSON")]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct SemverArgs {
+    #[arg(long, help = "Base git ref (defaults to the latest tag)")]
+    pub base: Option<String>,
+    #[arg(long, help = "Head git ref (defaults to HEAD)")]
+    pub head: Option<String>,
+    #[arg(long, help = "Emit the report as JSON")]
     pub json: bool,
 }
 
@@ -952,6 +1117,62 @@ pub struct BenchArgs {
     pub action: Option<BenchAction>,
 }
 
+#[derive(Args, Debug)]
+pub struct PerfArgs {
+    #[command(subcommand)]
+    pub action: Option<PerfAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum PerfAction {
+    #[command(about = "Time hot-path workloads and compare against a stored baseline")]
+    Run {
+        #[arg(long, default_value_t = tipple_tools::DEFAULT_ITERATIONS, help = "Iterations per workload")]
+        iterations: u32,
+        #[arg(long, help = "Run only workloads whose name contains this text")]
+        filter: Option<String>,
+        #[arg(
+            long,
+            default_value = "main",
+            help = "Baseline label to compare against"
+        )]
+        baseline: String,
+        #[arg(
+            long,
+            value_name = "LABEL",
+            help = "Save this run as a baseline under this label"
+        )]
+        save_baseline: Option<String>,
+        #[arg(
+            long,
+            default_value_t = tipple_tools::DEFAULT_THRESHOLD_PCT,
+            help = "Fail when a workload regresses by more than this percent"
+        )]
+        threshold: f64,
+        #[arg(long, help = "Print the run and comparison as JSON")]
+        json: bool,
+    },
+    #[command(about = "Name the hottest functions of a run via perf or a timing wrapper")]
+    Sample {
+        #[arg(long, default_value_t = tipple_tools::DEFAULT_ITERATIONS, help = "Iterations per workload for the timing wrapper")]
+        iterations: u32,
+        #[arg(long, default_value_t = 8, help = "Maximum functions to report")]
+        top: usize,
+        #[arg(long, help = "Print the profile as JSON")]
+        json: bool,
+        #[arg(
+            last = true,
+            help = "Command to profile; omit for the built-in workloads"
+        )]
+        command: Vec<String>,
+    },
+    #[command(about = "List stored performance baselines")]
+    List {
+        #[arg(long, help = "Print the baseline list as JSON")]
+        json: bool,
+    },
+}
+
 #[derive(Subcommand, Debug)]
 pub enum BenchAction {
     #[command(about = "Score candidate model routes on an eval suite")]
@@ -1060,6 +1281,32 @@ pub enum PluginsAction {
     Disable {
         #[arg(help = "Plugin name")]
         name: String,
+    },
+    #[command(about = "Search the plugin marketplace index")]
+    Search {
+        #[arg(help = "Search text matched against names, descriptions, authors, and tags")]
+        query: Option<String>,
+        #[arg(
+            long,
+            help = "Marketplace index path or URL (overrides [marketplace] index)"
+        )]
+        index: Option<String>,
+        #[arg(long, help = "Print the matching entries as JSON")]
+        json: bool,
+    },
+    #[command(about = "Install a plugin from the marketplace index")]
+    Install {
+        #[arg(help = "Marketplace entry name")]
+        name: String,
+        #[arg(
+            long,
+            help = "Marketplace index path or URL (overrides [marketplace] index)"
+        )]
+        index: Option<String>,
+        #[arg(long, help = "Replace an existing plugin with the same name")]
+        force: bool,
+        #[arg(long, help = "Print the installed plugin as JSON")]
+        json: bool,
     },
 }
 
@@ -1642,7 +1889,10 @@ pub enum WorklogAction {
 }
 
 #[derive(Args, Debug)]
+#[command(args_conflicts_with_subcommands = true)]
 pub struct DashboardArgs {
+    #[command(subcommand)]
+    pub action: Option<DashboardAction>,
     #[arg(help = "Repository paths to show side by side (defaults to the current directory)")]
     pub paths: Vec<PathBuf>,
     #[arg(
@@ -1669,6 +1919,56 @@ pub struct DashboardArgs {
     pub json: bool,
     #[arg(long, help = "Render a self-contained HTML dashboard")]
     pub html: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct UpgradesArgs {
+    #[arg(long, help = "Emit upgrade proposals as JSON")]
+    pub json: bool,
+    #[arg(
+        long,
+        help = "Apply safe upgrades (or all with --all) and run project tests"
+    )]
+    pub apply: bool,
+    #[arg(long, help = "Include risky major upgrades when applying")]
+    pub all: bool,
+    #[arg(
+        long = "package",
+        help = "Only propose or apply this package (repeatable)"
+    )]
+    pub packages: Vec<String>,
+    #[arg(long, help = "Command timeout in milliseconds")]
+    pub timeout: Option<u64>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum DashboardAction {
+    #[command(about = "Serve a local-only web dashboard on 127.0.0.1")]
+    Serve(DashboardServeArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct DashboardServeArgs {
+    #[arg(long, default_value_t = 8788, help = "Port to bind on 127.0.0.1")]
+    pub port: u16,
+    #[arg(long, help = "Access token (generated per run when omitted)")]
+    pub token: Option<String>,
+    #[arg(
+        long,
+        default_value_t = 30,
+        help = "Days for cost analytics and activity"
+    )]
+    pub days: u64,
+    #[arg(
+        long,
+        default_value_t = 10,
+        help = "Maximum saved sessions to list and inspect"
+    )]
+    pub session_limit: usize,
+    #[arg(long, help = "Skip open issue queries in the repo health card")]
+    pub no_issues: bool,
+    #[arg(long, help = "Print the dashboard URL and exit without serving")]
+    pub print_url: bool,
 }
 
 #[derive(Subcommand, Debug)]
@@ -1831,6 +2131,8 @@ pub enum Command {
     Protect(ProtectArgs),
     #[command(about = "Generate a changelog section from git commits")]
     Changelog(ChangelogArgs),
+    #[command(about = "Compare public API between two git refs and suggest a version bump")]
+    Semver(SemverArgs),
     #[command(about = "Draft a release: bump the version, update the changelog, tag")]
     Release(ReleaseArgs),
     #[command(about = "Show usage totals by day, model, and provider")]
@@ -1849,6 +2151,10 @@ pub enum Command {
         about = "Show several workspaces side by side: health, activity, spend, and sessions"
     )]
     Dashboard(DashboardArgs),
+    #[command(
+        about = "Propose dependency upgrades grouped into safe and risky, with changelog and advisory summaries, and apply them"
+    )]
+    Upgrades(UpgradesArgs),
     #[command(about = "Track time per session and task")]
     Worklog(WorklogArgs),
     #[command(about = "List, add, or remove persistent memory entries")]
@@ -1903,8 +2209,14 @@ pub enum Command {
     Remote(RemoteArgs),
     #[command(about = "Benchmark models on your repo's eval tasks and pick a route per role")]
     Bench(BenchArgs),
+    #[command(
+        about = "Time hot paths against a stored baseline and profile the hottest functions"
+    )]
+    Perf(PerfArgs),
     #[command(about = "Search code semantically with a local index")]
     Search(SearchArgs),
+    #[command(about = "Search the tree-sitter symbol and content index")]
+    CodeSearch(CodeSearchArgs),
     #[command(about = "List built-in and custom themes")]
     Themes(ThemesArgs),
     #[command(about = "Run git commands in the workspace")]
@@ -1951,6 +2263,8 @@ pub enum Command {
     Review(ReviewArgs),
     #[command(about = "Show the repository review checklist from .tipple/review.md")]
     Checklist(ChecklistArgs),
+    #[command(about = "Inspect databases, run read-only queries, and draft migrations")]
+    Db(DbArgs),
     #[command(about = "Summarize recorded approvals and suggest policy rules from repeated ones")]
     Approvals(ApprovalsArgs),
     #[command(about = "Explain the last failed shell command and propose a corrected command")]
@@ -1966,6 +2280,8 @@ pub enum Command {
         about = "Explain the repository layout, languages, entry points, and build/test commands"
     )]
     Explain(ExplainArgs),
+    #[command(about = "Run the tests that cover changed files, or loop on coverage gaps")]
+    Test(TestArgs),
     #[command(about = "Write tests for the least-covered code using coverage gaps")]
     Testgen(TestgenArgs),
     #[command(about = "Start the JSON-RPC app-server on stdin/stdout")]
@@ -2066,6 +2382,20 @@ pub struct SearchArgs {
     )]
     pub semantic: bool,
     #[arg(long, help = "Rebuild the semantic index from scratch")]
+    pub rebuild: bool,
+    #[arg(long, help = "Directory to search (defaults to the working directory)")]
+    pub cwd: Option<PathBuf>,
+    #[arg(long, help = "Maximum number of results")]
+    pub limit: Option<usize>,
+    #[arg(long, help = "Emit results as JSON")]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct CodeSearchArgs {
+    #[arg(help = "Query text")]
+    pub query: Vec<String>,
+    #[arg(long, help = "Rebuild the index from scratch")]
     pub rebuild: bool,
     #[arg(long, help = "Directory to search (defaults to the working directory)")]
     pub cwd: Option<PathBuf>,
@@ -2236,6 +2566,10 @@ pub enum SyncAction {
     Upload,
     #[command(about = "Download settings and sessions from the sync hub")]
     Download,
+    #[command(about = "List the sync hub's records with their versions")]
+    Records,
+    #[command(about = "List the sync hub's conflict history")]
+    Conflicts,
 }
 
 #[derive(Args, Debug)]
@@ -4109,6 +4443,23 @@ fn changelog_command(args: ChangelogArgs, cwd: Option<PathBuf>) -> Output {
     }
 }
 
+fn semver_command(args: SemverArgs, cwd: Option<PathBuf>) -> Output {
+    let directory =
+        cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let options = tipple_tools::SemverOptions {
+        base: args.base.clone(),
+        head: args.head.clone(),
+    };
+    match tipple_tools::compare_refs(&directory, &options) {
+        Ok(report) if args.json => match serde_json::to_string_pretty(&report) {
+            Ok(json) => Output::ok(format!("{json}\n")),
+            Err(err) => Output::error(format!("tipple semver: {err}")),
+        },
+        Ok(report) => Output::ok(report.summary),
+        Err(err) => Output::error(format!("tipple semver: {err}")),
+    }
+}
+
 fn release_command(args: ReleaseArgs, cwd: Option<PathBuf>) -> Output {
     let directory =
         cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
@@ -4345,8 +4696,11 @@ fn format_second_opinion_output(report: &tipple_loop::SecondOpinionReport) -> St
 }
 
 async fn review_command(args: ReviewArgs) -> Output {
+    if args.bots {
+        return review_bots_command(args).await;
+    }
     if !args.diff {
-        return Output::error("tipple: review currently supports --diff".to_string());
+        return Output::error("tipple: review supports --diff or --bots".to_string());
     }
     let config = match load_config() {
         Ok(config) => config,
@@ -4438,6 +4792,149 @@ async fn review_command(args: ReviewArgs) -> Output {
             }
         }
     }
+}
+
+async fn review_bots_command(args: ReviewArgs) -> Output {
+    let config = match load_config() {
+        Ok(config) => config,
+        Err(output) => return output,
+    };
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let diff = tipple_loop::collect_workspace_diff(&cwd);
+    if diff.trim().is_empty() {
+        return Output::ok("review: no working-tree changes\n".to_string());
+    }
+    let bots = config.review_bots.selected(&args.bot);
+    if bots.is_empty() {
+        return Output::error(format!(
+            "tipple: no review bot matches {}",
+            args.bot.join(", ")
+        ));
+    }
+    let registry = tipple_provider::ProviderRegistry::from_config(&config);
+    let names = registry.names();
+    let default_provider = select_provider(&config, &names, None);
+    let default_model = select_model(&config, &default_provider, None);
+    let mut providers = std::collections::BTreeMap::new();
+    for name in &names {
+        if let Ok(provider) = registry.resolve(name) {
+            providers.insert(name.to_ascii_lowercase(), provider);
+        }
+    }
+    let report = tipple_loop::run_review_bots(
+        &bots,
+        &diff,
+        &providers,
+        &default_provider,
+        &default_model,
+        config.review_bots.timeout_secs,
+        &config.review_bots.blocking_severities,
+    )
+    .await;
+    let mut text = if args.json {
+        format!(
+            "{}\n",
+            serde_json::to_string_pretty(&tipple_loop::review_bots_value(&report))
+                .unwrap_or_else(|_| "{}".to_string())
+        )
+    } else {
+        tipple_loop::format_review_bots_report(&report)
+    };
+    if let Some(pr) = args.pr {
+        match post_review_bot_comments(&cwd, pr, &report.findings) {
+            Ok(posted) => text.push_str(&format!(
+                "posted {posted} inline comment(s) on pull request #{pr}\n"
+            )),
+            Err(err) => {
+                text.push_str(&format!("warning: {err}\n"));
+                return Output {
+                    stdout: text,
+                    stderr: String::new(),
+                    code: 1,
+                };
+            }
+        }
+    }
+    Output::ok(text)
+}
+
+fn post_review_bot_comments(
+    cwd: &Path,
+    pr: u64,
+    findings: &[tipple_loop::MergedFinding],
+) -> Result<usize, String> {
+    let inline: Vec<&tipple_loop::MergedFinding> = findings
+        .iter()
+        .filter(|finding| finding.file.is_some() && finding.line.is_some())
+        .collect();
+    if inline.is_empty() {
+        return Ok(0);
+    }
+    let repo = tipple_tools::pr_review::repo_from_remote(cwd)
+        .ok_or_else(|| "cannot determine repository from git remote".to_string())?;
+    let pr_number = pr.to_string();
+    let head = gh_stdout(&[
+        "pr",
+        "view",
+        &pr_number,
+        "--repo",
+        &repo,
+        "--json",
+        "headRefOid",
+        "--jq",
+        ".headRefOid",
+    ])?;
+    let endpoint = format!("repos/{repo}/pulls/{pr}/comments");
+    let mut posted = 0usize;
+    for finding in inline {
+        let file = finding.file.clone().unwrap_or_default();
+        let line = finding.line.unwrap_or(1).to_string();
+        let body = format!(
+            "**{}** ({})\n\n{}",
+            finding.severity,
+            finding.bots.join(", "),
+            finding.reason
+        );
+        let body_arg = format!("body={body}");
+        let commit_arg = format!("commit_id={head}");
+        let path_arg = format!("path={file}");
+        let line_arg = format!("line={line}");
+        let output = std::process::Command::new("gh")
+            .args([
+                "api",
+                &endpoint,
+                "-f",
+                &body_arg,
+                "-f",
+                &commit_arg,
+                "-f",
+                &path_arg,
+                "-F",
+                &line_arg,
+                "-f",
+                "side=RIGHT",
+            ])
+            .output()
+            .map_err(|err| format!("cannot run gh: {err}"))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            return Err(format!("gh api failed: {stderr}"));
+        }
+        posted += 1;
+    }
+    Ok(posted)
+}
+
+fn gh_stdout(args: &[&str]) -> Result<String, String> {
+    let output = std::process::Command::new("gh")
+        .args(args)
+        .output()
+        .map_err(|err| format!("cannot run gh: {err}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(format!("gh {} failed: {stderr}", args.join(" ")));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
 async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output {
@@ -7687,7 +8184,42 @@ async fn health_command(args: HealthArgs) -> Output {
     Output::ok(format!("{}\n", text.join("\n\n")))
 }
 
+async fn dashboard_serve_command(args: DashboardServeArgs) -> Output {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let token = args
+        .token
+        .clone()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(tipple_server::web::generate_token);
+    let state = dashboard_serve::DashboardServerState::new(
+        cwd,
+        token.clone(),
+        args.days,
+        args.session_limit,
+        args.no_issues,
+    );
+    let (addr, task) = match dashboard_serve::bind_dashboard(args.port, state).await {
+        Ok(value) => value,
+        Err(err) => return Output::error(format!("tipple dashboard serve: {err}")),
+    };
+    let url = format!("http://{addr}/?token={token}");
+    if args.print_url {
+        task.abort();
+        return Output::ok(format!("{url}\n"));
+    }
+    println!("TippleTree dashboard: {url}");
+    println!("Local only (127.0.0.1). Press Ctrl+C to stop.");
+    let _ = std::io::Write::flush(&mut std::io::stdout());
+    let _ = tokio::signal::ctrl_c().await;
+    task.abort();
+    Output::ok(String::new())
+}
+
 async fn dashboard_command(args: DashboardArgs) -> Output {
+    if let Some(DashboardAction::Serve(serve)) = args.action {
+        return dashboard_serve_command(serve).await;
+    }
     let paths = if args.paths.is_empty() {
         vec![std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))]
     } else {
@@ -7723,6 +8255,99 @@ async fn dashboard_command(args: DashboardArgs) -> Output {
         };
     }
     Output::ok(format!("{}\n", dashboard::format_dashboard(&value)))
+}
+
+fn filter_upgrades(value: serde_json::Value, packages: &[String]) -> serde_json::Value {
+    if packages.is_empty() {
+        return value;
+    }
+    let mut object = match value {
+        serde_json::Value::Object(object) => object,
+        other => return other,
+    };
+    for key in ["safe", "risky"] {
+        if let Some(items) = object
+            .get_mut(key)
+            .and_then(serde_json::Value::as_array_mut)
+        {
+            items.retain(|item| {
+                item.get("name")
+                    .and_then(serde_json::Value::as_str)
+                    .map(|name| {
+                        packages
+                            .iter()
+                            .any(|wanted| wanted == name || wanted.ends_with(&format!(":{name}")))
+                    })
+                    .unwrap_or(false)
+            });
+        }
+    }
+    let safe_count = object
+        .get("safe")
+        .and_then(serde_json::Value::as_array)
+        .map(|items| items.len())
+        .unwrap_or(0);
+    let risky_count = object
+        .get("risky")
+        .and_then(serde_json::Value::as_array)
+        .map(|items| items.len())
+        .unwrap_or(0);
+    object.insert("safe_count".to_string(), serde_json::json!(safe_count));
+    object.insert("risky_count".to_string(), serde_json::json!(risky_count));
+    serde_json::Value::Object(object)
+}
+
+async fn upgrades_command(args: UpgradesArgs) -> Output {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let timeout = args.timeout.unwrap_or(0);
+    if args.apply {
+        return match tipple_tools::upgrades::apply(&cwd, &args.packages, true, args.all, timeout)
+            .await
+        {
+            Ok(result) => {
+                let ok = result
+                    .get("ok")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false);
+                let rendered = if args.json {
+                    serde_json::to_string_pretty(&result)
+                        .map(|json| format!("{json}\n"))
+                        .map_err(|err| format!("tipple upgrades: {err}"))
+                } else {
+                    Ok(format!(
+                        "{}\n",
+                        tipple_tools::upgrades::format_apply(&result)
+                    ))
+                };
+                match rendered {
+                    Ok(stdout) => Output {
+                        stdout,
+                        stderr: String::new(),
+                        code: if ok { 0 } else { 1 },
+                    },
+                    Err(err) => Output::error(err),
+                }
+            }
+            Err(err) => Output::error(format!("tipple upgrades: {err}")),
+        };
+    }
+    match tipple_tools::upgrades::propose(&cwd, timeout).await {
+        Ok(result) => {
+            let result = filter_upgrades(result, &args.packages);
+            if args.json {
+                match serde_json::to_string_pretty(&result) {
+                    Ok(json) => Output::ok(format!("{json}\n")),
+                    Err(err) => Output::error(format!("tipple upgrades: {err}")),
+                }
+            } else {
+                Output::ok(format!(
+                    "{}\n",
+                    tipple_tools::upgrades::format_upgrades(&result)
+                ))
+            }
+        }
+        Err(err) => Output::error(format!("tipple upgrades: {err}")),
+    }
 }
 
 fn config_command(args: ConfigArgs) -> Output {
@@ -8093,6 +8718,51 @@ fn search_command(args: SearchArgs) -> Output {
     }
 }
 
+fn code_search_command(args: CodeSearchArgs) -> Output {
+    let query = args.query.join(" ");
+    if query.trim().is_empty() {
+        return Output::error("tipple: code-search query must not be empty".to_string());
+    }
+    let root = args.cwd.clone().unwrap_or_else(|| PathBuf::from("."));
+    let state_dir = tipple_config::paths().state_dir;
+    let limit = args.limit.unwrap_or(20).min(100);
+    let (hits, stats) = match tipple_tools::code_index::search_workspace(
+        &root,
+        &state_dir,
+        query.trim(),
+        limit,
+        args.rebuild,
+    ) {
+        Ok(outcome) => outcome,
+        Err(err) => return Output::error(format!("tipple code-search: {err}")),
+    };
+    if args.json {
+        let value = serde_json::json!({
+            "query": query.trim(),
+            "hits": hits,
+            "stats": {
+                "files_indexed": stats.files_indexed,
+                "files_skipped": stats.files_skipped,
+                "files_removed": stats.files_removed,
+                "symbols": stats.symbols
+            }
+        });
+        return Output::ok(serde_json::to_string_pretty(&value).unwrap_or_default());
+    }
+    let mut lines = Vec::new();
+    for hit in &hits {
+        lines.push(format!(
+            "{}:{}  [{}] {}  ({})",
+            hit.path, hit.line, hit.kind, hit.name, hit.score
+        ));
+    }
+    lines.push(format!(
+        "index: {} indexed, {} skipped, {} removed, {} symbols",
+        stats.files_indexed, stats.files_skipped, stats.files_removed, stats.symbols
+    ));
+    Output::ok(lines.join("\n"))
+}
+
 fn editor_program_exists(program: &str) -> bool {
     if program.contains(std::path::MAIN_SEPARATOR) || program.contains('/') {
         return Path::new(program).is_file();
@@ -8160,6 +8830,7 @@ fn command_label(command: Option<&Command>) -> &'static str {
         Some(Command::Worklog(_)) => "worklog",
         Some(Command::Local(_)) => "local",
         Some(Command::Search(_)) => "search",
+        Some(Command::CodeSearch(_)) => "code-search",
         Some(Command::Swarm(_)) => "swarm",
         Some(Command::Team(_)) => "team",
         Some(Command::FixLast(_)) => "fix-last",
@@ -8230,6 +8901,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Audit(args)) => with_runtime(audit_command(args, cli.cwd.clone())),
         Some(Command::Health(args)) => with_runtime(health_command(args)),
         Some(Command::Dashboard(args)) => with_runtime(dashboard_command(args)),
+        Some(Command::Upgrades(args)) => with_runtime(upgrades_command(args)),
         Some(Command::Worklog(args)) => worklog_command(args),
         Some(Command::Memory(args)) => memory_command(args),
         Some(Command::Knowledge(args)) => knowledge_command(args),
@@ -8242,11 +8914,13 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Preview(args)) => with_runtime(preview_command(args)),
         Some(Command::Bisect(args)) => with_runtime(bisect_command(args)),
         Some(Command::Skills(args)) => skills_command(args),
-        Some(Command::Plugins(args)) => extension_commands::plugins_command(args),
+        Some(Command::Plugins(args)) => with_runtime(extension_commands::plugins_command(args)),
         Some(Command::Search(args)) => search_command(args),
+        Some(Command::CodeSearch(args)) => code_search_command(args),
         Some(Command::Eval(args)) => with_runtime(eval_commands::eval_command(args, demo)),
         Some(Command::Remote(args)) => with_runtime(remote_command(args)),
         Some(Command::Bench(args)) => with_runtime(bench_commands::bench_command(args, demo)),
+        Some(Command::Perf(args)) => perf_commands::perf_command(args),
         Some(Command::Themes(args)) => themes_command(args),
         Some(Command::Git(args)) => git_command(args, cli.cwd.clone()),
         Some(Command::Jobs(args)) => jobs_command(args),
@@ -8266,6 +8940,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Attach(args)) => attach_commands::attach_command(args),
         Some(Command::Review(args)) => with_runtime(review_command(args)),
         Some(Command::Checklist(args)) => checklist_commands::checklist_command(args),
+        Some(Command::Db(args)) => db_commands::db_command(args),
         Some(Command::Approvals(args)) => approval_commands::approvals_command(args),
         Some(Command::FixLast(args)) => {
             with_runtime(fix_last_commands::fix_last_command(args, demo))
@@ -8274,6 +8949,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::ShellHook { shell }) => fix_last_commands::shell_hook_command(&shell),
         Some(Command::Explain(args)) => with_runtime(explain_commands::explain_command(args, demo)),
         Some(Command::Testgen(args)) => with_runtime(testgen_commands::testgen_command(args, demo)),
+        Some(Command::Test(args)) => with_runtime(test_commands::test_command(args)),
         Some(Command::Pr(args)) => pr_command(args, cli.cwd.clone()),
         Some(Command::Ci(args)) => ci_command(args, cli.cwd.clone()),
         Some(Command::Issue(args)) => with_runtime(issue_command(args, cli.cwd.clone())),
@@ -8282,6 +8958,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Signing(args)) => signing_command(args, cli.cwd.clone()),
         Some(Command::Protect(args)) => protect_command(args, cli.cwd.clone()),
         Some(Command::Changelog(args)) => changelog_command(args, cli.cwd.clone()),
+        Some(Command::Semver(args)) => semver_command(args, cli.cwd.clone()),
         Some(Command::Release(args)) => release_command(args, cli.cwd.clone()),
         Some(Command::Serve(args)) => with_runtime(serve_command(args, agent, demo)),
         Some(Command::Keys(args)) => keys_command(args),
@@ -9642,6 +10319,21 @@ mod tests {
     }
 
     #[test]
+    fn semver_commands_parse() {
+        match Cli::try_parse_from(["tipple", "semver", "--base", "v0.1.0", "--json"])
+            .expect("parse semver")
+            .command
+        {
+            Some(Command::Semver(args)) => {
+                assert_eq!(args.base.as_deref(), Some("v0.1.0"));
+                assert!(args.head.is_none());
+                assert!(args.json);
+            }
+            _ => panic!("expected semver"),
+        }
+    }
+
+    #[test]
     fn release_commands_parse() {
         match Cli::try_parse_from([
             "tipple",
@@ -10023,6 +10715,93 @@ mod tests {
                 assert!(!args.json);
             }
             _ => panic!("expected usage args"),
+        }
+    }
+
+    #[test]
+    fn upgrades_args_parse_apply_and_package_flags() {
+        let parsed = Cli::try_parse_from([
+            "tipple",
+            "upgrades",
+            "--apply",
+            "--all",
+            "--package",
+            "serde",
+            "--package",
+            "tokio",
+            "--timeout",
+            "60000",
+            "--json",
+        ])
+        .expect("upgrades");
+        match parsed.command {
+            Some(Command::Upgrades(args)) => {
+                assert!(args.apply);
+                assert!(args.all);
+                assert_eq!(args.packages, vec!["serde", "tokio"]);
+                assert_eq!(args.timeout, Some(60000));
+                assert!(args.json);
+            }
+            _ => panic!("expected upgrades args"),
+        }
+        let defaults = Cli::try_parse_from(["tipple", "upgrades"]).expect("upgrades default");
+        match defaults.command {
+            Some(Command::Upgrades(args)) => {
+                assert!(!args.apply);
+                assert!(!args.all);
+                assert!(args.packages.is_empty());
+                assert!(args.timeout.is_none());
+            }
+            _ => panic!("expected upgrades args"),
+        }
+    }
+
+    #[test]
+    fn dashboard_serve_args_parse_flags() {
+        let parsed = Cli::try_parse_from([
+            "tipple",
+            "dashboard",
+            "serve",
+            "--port",
+            "9001",
+            "--token",
+            "abc123",
+            "--days",
+            "7",
+            "--session-limit",
+            "4",
+            "--no-issues",
+            "--print-url",
+        ])
+        .expect("dashboard serve");
+        match parsed.command {
+            Some(Command::Dashboard(args)) => match args.action {
+                Some(DashboardAction::Serve(serve)) => {
+                    assert_eq!(serve.port, 9001);
+                    assert_eq!(serve.token.as_deref(), Some("abc123"));
+                    assert_eq!(serve.days, 7);
+                    assert_eq!(serve.session_limit, 4);
+                    assert!(serve.no_issues);
+                    assert!(serve.print_url);
+                }
+                _ => panic!("expected dashboard serve action"),
+            },
+            _ => panic!("expected dashboard command"),
+        }
+        let defaults = Cli::try_parse_from(["tipple", "dashboard", "serve", "--print-url"])
+            .expect("dashboard serve defaults");
+        match defaults.command {
+            Some(Command::Dashboard(args)) => match args.action {
+                Some(DashboardAction::Serve(serve)) => {
+                    assert_eq!(serve.port, 8788);
+                    assert_eq!(serve.days, 30);
+                    assert_eq!(serve.session_limit, 10);
+                    assert!(serve.token.is_none());
+                    assert!(!serve.no_issues);
+                }
+                _ => panic!("expected dashboard serve action"),
+            },
+            _ => panic!("expected dashboard command"),
         }
     }
 

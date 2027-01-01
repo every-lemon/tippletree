@@ -309,6 +309,28 @@ mod tests {
     }
 
     #[test]
+    fn replay_fixture_is_byte_identical_across_runs_and_thread_counts() {
+        let contents = sample_contents();
+        let baseline = render_cast(&contents, "abc");
+        for threads in [1usize, 2, 4] {
+            let handles: Vec<_> = (0..threads)
+                .map(|_| {
+                    let contents = contents.clone();
+                    let expected = baseline.clone();
+                    std::thread::spawn(move || {
+                        for _ in 0..8 {
+                            assert_eq!(render_cast(&contents, "abc"), expected);
+                        }
+                    })
+                })
+                .collect();
+            for handle in handles {
+                handle.join().unwrap();
+            }
+        }
+    }
+
+    #[test]
     fn empty_session_still_renders_header_and_summary() {
         let contents = r#"{"type":"meta","id":"empty","created_at":5000,"cwd":"/work","model":"mock","parent_id":null,"title":"Empty run"}"#;
         let cast = render_cast(contents, "empty");
