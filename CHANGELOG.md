@@ -13,6 +13,15 @@ First release of TippleTree, a terminal coding agent.
 - `tipple` interactive TUI, `tipple models`, `tipple auth set|status`,
   `tipple config`, `tipple doctor`, `tipple update [--check-only]`, and
   `tipple completions`.
+- CI watch loop: `tipple ci watch <number>` (plus chat/TUI `/ci watch <n>` with a
+  TUI status-bar indicator and app-server `ci/watch` with `ci/status`,
+  `ci/failure`, `ci/fix`, `ci/result` notifications) polls a PR's check runs,
+  reports state changes, fetches failing job logs, maps failures to files and
+  tests, and attempts fixes on the branch with `[ci_watch]` (`enabled`,
+  `poll_interval_secs`, `max_attempts`, `react_to`, `auto_push_fixes`,
+  `fix_command`) — stopping at the attempt cap, when a fix makes no changes, or
+  when no automatic fix applies; `--once`, `--no-fix`; reports plainly when the
+  repository has no workflows instead of polling.
 - PR review assistant: `tipple pr review <number>` (plus chat/TUI `/pr review <n>`
   and app-server `pr/review` with `pr/reviewStarted`, `pr/reviewItem`,
   `pr/reviewApplied`, and `pr/reviewFinished` notifications) groups review and

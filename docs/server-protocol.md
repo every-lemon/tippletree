@@ -41,7 +41,8 @@ Result:
     "diff": true,
     "jobs": true,
     "pullRequests": true,
-    "prReview": true
+    "prReview": true,
+    "ciWatch": true
   }
 }
 ```
@@ -282,6 +283,38 @@ Notifications emitted while the review runs:
   `replied`, `resolved`)
 - `pr/reviewFinished` — summary counts (`dryRun`, `totalComments`, `ignored`,
   `applied`, `needsAttention`, `pushed`, `requestedReviewers`)
+
+### `ci/watch`
+
+Runs the CI watch loop for a pull request: polls check runs, maps failures to
+files and tests, and (unless `fix: false`) attempts fixes up to configured
+attempts, emitting progress notifications. Defaults to a single pass
+(`once: true`) so clients control polling.
+
+Params:
+
+```json
+{
+  "sessionId": "abc123",
+  "number": 42,
+  "once": true,
+  "fix": true,
+  "maxAttempts": 3,
+  "intervalSecs": 30,
+  "repo": "acme/demo"
+}
+```
+
+Result: the CI watch report (`number`, `repo`, `headRef`, `state`, `checks`,
+`failing`, `mapped`, `attemptedFixes`, `fixCommits`, `pushed`, `stopsReason`,
+`messages`).
+
+Notifications emitted while watching:
+
+- `ci/status` — `{ sessionId, number, state, checks, failing, pending }`
+- `ci/failure` — `{ sessionId, number, failing, mapped, logExcerpt }`
+- `ci/fix` — `{ sessionId, number, attempt, command, changed, commit, pushed, message }`
+- `ci/result` — `{ sessionId, report }`
 
 ### `jobs/list`
 

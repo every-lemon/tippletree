@@ -607,6 +607,45 @@ pub fn apply_config_set(
             config.pr_review.ignore_users = patterns.clone();
             Ok(format!("pr_review.ignore_users = {}", patterns.join(", ")))
         }
+        "ci_watch.enabled" => {
+            let parsed = parse_bool(key, value)?;
+            config.ci_watch.enabled = parsed;
+            Ok(format!("ci_watch.enabled = {parsed}"))
+        }
+        "ci_watch.auto_push_fixes" => {
+            let parsed = parse_bool(key, value)?;
+            config.ci_watch.auto_push_fixes = parsed;
+            Ok(format!("ci_watch.auto_push_fixes = {parsed}"))
+        }
+        "ci_watch.poll_interval_secs" => {
+            let parsed = parse_usize(key, value, 0)? as u64;
+            config.ci_watch.poll_interval_secs = parsed;
+            Ok(format!("ci_watch.poll_interval_secs = {parsed}"))
+        }
+        "ci_watch.max_attempts" => {
+            let parsed = parse_usize(key, value, 0)?;
+            config.ci_watch.max_attempts = parsed;
+            Ok(format!("ci_watch.max_attempts = {parsed}"))
+        }
+        "ci_watch.react_to" => {
+            let conclusions: Vec<String> = value
+                .split(',')
+                .map(str::trim)
+                .filter(|item| !item.is_empty() && *item != "none")
+                .map(|item| item.to_ascii_lowercase())
+                .collect();
+            config.ci_watch.react_to = conclusions.clone();
+            Ok(format!("ci_watch.react_to = {}", conclusions.join(", ")))
+        }
+        "ci_watch.fix_command" => {
+            if is_unset(value) {
+                config.ci_watch.fix_command = None;
+                Ok("ci_watch.fix_command = (unset)".to_string())
+            } else {
+                config.ci_watch.fix_command = Some(value.trim().to_string());
+                Ok(format!("ci_watch.fix_command = {}", value.trim()))
+            }
+        }
         "sessions.auto_prune_days" => {
             if is_unset(value) {
                 config.sessions.auto_prune_days = None;

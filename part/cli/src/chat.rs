@@ -25,6 +25,7 @@ Commands:
   /git <cmd>      git status/stage/unstage/discard/commit/branch/stash/fetch/pull/push/pr/log/blame/conflicts
   /pr [title]     commit, push, and open a pull request for workspace changes
   /pr review <n> [--apply] read review comments, apply suggested fixes, reply, and re-request review
+  /ci watch <n> [--once] [--no-fix] watch CI checks for a pull request and attempt fixes
   /sessions       list saved sessions
   /subagents      list child sessions spawned from this session
   /resume <id>    continue a saved session
@@ -48,6 +49,7 @@ pub enum ChatCommand {
     Compact,
     Git(Option<String>),
     Pr(Option<String>),
+    Ci(Option<String>),
     Sessions,
     Subagents,
     Resume(Option<String>),
@@ -79,6 +81,7 @@ pub fn parse_chat_input(input: &str) -> ChatCommand {
         "compact" => ChatCommand::Compact,
         "git" => ChatCommand::Git(arg),
         "pr" => ChatCommand::Pr(arg),
+        "ci" => ChatCommand::Ci(arg),
         "sessions" => ChatCommand::Sessions,
         "subagent" | "subagents" => ChatCommand::Subagents,
         "resume" => ChatCommand::Resume(arg),
@@ -741,6 +744,67 @@ impl ChatRuntime {
                 }
                 true
             }
+            ChatCommand::Ci(raw) => {
+                let tokens: Vec<String> = raw
+                    .unwrap_or_default()
+                    .split_whitespace()
+                    .map(str::to_string)
+                    .collect();
+                let number = tokens
+                    .iter()
+                    .find(|token| {
+                        !token.starts_with("--")
+                            && token.trim_start_matches('#').parse::<u64>().is_ok()
+                    })
+                    .and_then(|token| token.trim_start_matches('#').parse::<u64>().ok());
+                let Some(number) = number else {
+                    let _ = writeln!(
+                        err,
+                        "usage: /ci watch <number> [--once] [--no-fix]"
+                    );
+                    return true;
+                };
+                let once = tokens.iter().any(|token| token == "--once");
+                let fix = !tokens.iter().any(|token| token == "--no-fix");
+                let mut options = tipple_tools::CiWatchOptions::from_config(&self.config.ci_watch);
+                options.once = once;
+                options.fix = fix;
+                let mut lines: Vec<String> = Vec::new();
+                let result = tipple_tools::watch_loop(
+                    &self.cwd,
+                    number,
+                    &options,
+                    &mut |name, value| match name {
+                        "ci/status" => {
+                            let state = value
+                                .get("state")
+                                .and_then(serde_json::Value::as_str)
+                                .unwrap_or("unknown");
+                            lines.push(format!("ci: PR #{number} checks {state}"));
+                        }
+                        "ci/fix" => {
+                            let message = value
+                                .get("message")
+                                .and_then(serde_json::Value::as_str)
+                                .unwrap_or("");
+                            lines.push(format!("ci: fix: {message}"));
+                        }
+                        _ => {}
+                    },
+                );
+                for line in &lines {
+                    let _ = writeln!(out, "{line}");
+                }
+                match result {
+                    Ok(report) => {
+                        let _ = writeln!(out, "{}", tipple_tools::format_ci_report(&report));
+                    }
+                    Err(error) => {
+                        let _ = writeln!(err, "ci watch error: {error}");
+                    }
+                }
+                true
+            }
             ChatCommand::Git(args) => {
                 self.git_command(args.as_deref().unwrap_or("status"), out, err);
                 true
@@ -979,6 +1043,10 @@ mod tests {
         assert_eq!(
             parse_chat_input("/pr review 42 --apply"),
             ChatCommand::Pr(Some("review 42 --apply".to_string()))
+        );
+        assert_eq!(
+            parse_chat_input("/ci watch 9 --once"),
+            ChatCommand::Ci(Some("watch 9 --once".to_string()))
         );
         assert_eq!(parse_chat_input("/quit"), ChatCommand::Quit);
         assert_eq!(
