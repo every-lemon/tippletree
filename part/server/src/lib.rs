@@ -226,6 +226,7 @@ struct ApprovalGate {
     pending: Mutex<HashMap<String, oneshot::Sender<ApprovalDecision>>>,
     always_allowed: Mutex<HashSet<String>>,
     batch_queue: Mutex<Vec<(String, String, Value)>>,
+    batch_members: Mutex<HashMap<String, Vec<String>>>,
     batch_flushing: AtomicBool,
 }
 
@@ -239,6 +240,7 @@ impl ApprovalGate {
             pending: Mutex::new(HashMap::new()),
             always_allowed: Mutex::new(HashSet::new()),
             batch_queue: Mutex::new(Vec::new()),
+            batch_members: Mutex::new(HashMap::new()),
             batch_flushing: AtomicBool::new(false),
         }
     }
@@ -292,6 +294,13 @@ impl ApprovalGate {
                         })
                     })
                     .collect();
+                self.batch_members.lock().unwrap().insert(
+                    batch_id.clone(),
+                    items
+                        .iter()
+                        .map(|(request_id, _, _)| request_id.clone())
+                        .collect(),
+                );
                 let _ = self.out_tx.send(json!({
                     "jsonrpc": "2.0",
                     "id": batch_id,
@@ -315,14 +324,20 @@ impl ApprovalGate {
             .and_then(|result| result.get("decisions"))
             .and_then(Value::as_object)
         {
+            let batch_id = response.get("id").and_then(Value::as_str).unwrap_or("");
+            let batch_members = self
+                .batch_members
+                .lock()
+                .unwrap()
+                .remove(batch_id)
+                .unwrap_or_default();
             let mut pending = self.pending.lock().unwrap();
-            let pending_ids: Vec<String> = pending.keys().cloned().collect();
             for (request_id, value) in decisions {
                 if let Some(tx) = pending.remove(request_id) {
                     let _ = tx.send(parse_decision(Some(value)));
                 }
             }
-            for request_id in pending_ids {
+            for request_id in batch_members {
                 if !decisions.contains_key(&request_id) {
                     if let Some(tx) = pending.remove(&request_id) {
                         let _ = tx.send(ApprovalDecision::Deny);
@@ -3511,5 +3526,57 @@ mod tests {
         }));
         assert_eq!(first.await.unwrap(), ApprovalDecision::AllowOnce);
         assert_eq!(second.await.unwrap(), ApprovalDecision::Deny);
+    }
+
+    #[tokio::test]
+    async fn approval_batch_resolution_leaves_other_batches_pending() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let gate = Arc::new(ApprovalGate::new(tx));
+        let first = {
+            let gate = gate.clone();
+            tokio::spawn(async move { gate.request("write", &json!({"path": "a.txt"})).await })
+        };
+        let first_batch = tokio::time::timeout(std::time::Duration::from_secs(1), rx.recv())
+            .await
+            .expect("first batch timed out")
+            .expect("first batch message");
+        let first_request = first_batch["params"]["requests"][0]["requestId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let mut second = {
+            let gate = gate.clone();
+            tokio::spawn(async move { gate.request("shell", &json!({"command": "echo hi"})).await })
+        };
+        let second_batch = tokio::time::timeout(std::time::Duration::from_secs(1), rx.recv())
+            .await
+            .expect("second batch timed out")
+            .expect("second batch message");
+        let second_request = second_batch["params"]["requests"][0]["requestId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let mut decisions = serde_json::Map::new();
+        decisions.insert(first_request, json!("allow_once"));
+        gate.resolve(&json!({
+            "jsonrpc": "2.0",
+            "id": first_batch["id"],
+            "result": { "decisions": decisions }
+        }));
+        assert_eq!(first.await.unwrap(), ApprovalDecision::AllowOnce);
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(100), &mut second)
+                .await
+                .is_err(),
+            "resolving one batch must not deny another batch"
+        );
+        let mut decisions = serde_json::Map::new();
+        decisions.insert(second_request, json!("allow_once"));
+        gate.resolve(&json!({
+            "jsonrpc": "2.0",
+            "id": second_batch["id"],
+            "result": { "decisions": decisions }
+        }));
+        assert_eq!(second.await.unwrap(), ApprovalDecision::AllowOnce);
     }
 }
