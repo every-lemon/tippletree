@@ -7,6 +7,7 @@ pub mod eval_commands;
 pub mod extension_commands;
 pub mod init_commands;
 pub mod logging;
+pub mod man;
 pub mod mcp_commands;
 pub mod run;
 pub mod safeguard_commands;
@@ -948,6 +949,8 @@ pub enum Command {
         #[arg(help = "Target shell")]
         shell: Shell,
     },
+    #[command(about = "Print or install man pages for tipple and its subcommands")]
+    Man(ManArgs),
 }
 
 #[derive(Args, Debug)]
@@ -967,6 +970,19 @@ pub struct AttachArgs {
         help = "Client label shown in the transcript"
     )]
     pub label: String,
+}
+
+#[derive(Args, Debug)]
+pub struct ManArgs {
+    #[arg(help = "Command path, e.g. `run` or `sessions export` (omit for tipple)")]
+    pub command: Vec<String>,
+    #[arg(
+        long,
+        help = "Write every man page into this directory as NAME.1 files"
+    )]
+    pub dir: Option<PathBuf>,
+    #[arg(long, help = "List the names of every available man page")]
+    pub list: bool,
 }
 
 #[derive(Args, Debug)]
@@ -3338,6 +3354,39 @@ async fn serve_command(args: ServeArgs, agent: Option<String>, demo: bool) -> Ou
     }
 }
 
+pub fn man_command(args: ManArgs) -> Output {
+    let root = Cli::command();
+    if args.list {
+        let names: Vec<String> = man::paths(&root)
+            .into_iter()
+            .map(|path| man::page_name(&path))
+            .collect();
+        return Output::ok(names.join("\n"));
+    }
+    if let Some(dir) = args.dir {
+        return match man::write_pages(&root, &dir) {
+            Ok(files) => Output::ok(
+                files
+                    .iter()
+                    .map(|file| file.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            ),
+            Err(err) => Output::error(format!(
+                "tipple man: cannot write to {}: {err}",
+                dir.display()
+            )),
+        };
+    }
+    match man::render_page(&root, &args.command) {
+        Some(page) => Output::ok(page),
+        None => Output::error(format!(
+            "tipple man: unknown command: {} (run `tipple man --list` for available pages)",
+            args.command.join(" ")
+        )),
+    }
+}
+
 pub fn format_keys(keymap: &tipple_tui::keymap::Keymap) -> String {
     let rows = keymap.rows();
     let name_width = rows.iter().map(|row| row.0.len()).max().unwrap_or(4).max(8);
@@ -3860,6 +3909,7 @@ pub fn execute(cli: Cli) -> Output {
             clap_complete::generate(shell, &mut command, "tipple", &mut buffer);
             Output::ok(String::from_utf8_lossy(&buffer).into_owned())
         }
+        Some(Command::Man(args)) => man_command(args),
     }
 }
 
@@ -4086,6 +4136,71 @@ mod tests {
             assert_eq!(output.code, 0);
             assert!(output.stdout.contains("tipple"));
         }
+    }
+
+    #[test]
+    fn man_pages_cover_every_subcommand() {
+        let root = Cli::command();
+        let pages = man::pages(&root);
+        let names: Vec<String> = pages.iter().map(|(name, _)| name.clone()).collect();
+        for (name, page) in &pages {
+            assert!(
+                page.starts_with(&format!(".TH \"{}\" \"1\"", name.to_uppercase())),
+                "bad header for {name}"
+            );
+            assert!(page.contains(".SH SYNOPSIS"), "missing synopsis for {name}");
+            assert!(
+                !page.contains("[OPTIONS] <COMMAND>\n\n"),
+                "malformed page {name}"
+            );
+        }
+        fn check(command: &clap::Command, prefix: Vec<String>, names: &[String]) {
+            for sub in command.get_subcommands() {
+                if sub.is_hide_set() {
+                    continue;
+                }
+                let mut path = prefix.clone();
+                path.push(sub.get_name().to_string());
+                let page = man::page_name(&path);
+                assert!(names.contains(&page), "missing man page for {page}");
+                check(sub, path, names);
+            }
+        }
+        check(&root, Vec::new(), &names);
+    }
+
+    #[test]
+    fn man_command_prints_root_and_subcommand_pages() {
+        let root = run(["tipple", "man"]);
+        assert_eq!(root.code, 0);
+        assert!(root.stdout.contains(".TH \"TIPPLE\" \"1\""));
+        assert!(root.stdout.contains(".SH COMMANDS"));
+        let run_page = run(["tipple", "man", "run"]);
+        assert_eq!(run_page.code, 0);
+        assert!(run_page.stdout.contains("\\-\\-model"));
+        assert!(run_page.stdout.contains(".SH GLOBAL OPTIONS"));
+        let nested = run(["tipple", "man", "sessions", "export"]);
+        assert_eq!(nested.code, 0);
+        assert!(nested.stdout.contains("TIPPLE-SESSIONS-EXPORT"));
+        let unknown = run(["tipple", "man", "frobnicate"]);
+        assert_eq!(unknown.code, 1);
+        assert!(unknown.stderr.contains("unknown command"));
+    }
+
+    #[test]
+    fn man_list_and_dir_write_pages() {
+        let listed = run(["tipple", "man", "--list"]);
+        assert_eq!(listed.code, 0);
+        assert!(listed.stdout.contains("tipple-sessions-export"));
+        let dir = std::env::temp_dir().join(format!("tipple-cli-man-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let written = run(["tipple", "man", "--dir", dir.to_str().unwrap()]);
+        assert_eq!(written.code, 0);
+        assert!(written.stdout.contains("tipple.1"));
+        assert!(dir.join("tipple-run.1").is_file());
+        let content = std::fs::read_to_string(dir.join("tipple-run.1")).unwrap();
+        assert!(content.contains(".TH \"TIPPLE-RUN\" \"1\""));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
