@@ -10,8 +10,8 @@ use tipple_provider::{Message, Provider};
 use tipple_session::{Session, SessionStore};
 
 use crate::run::{
-    apply_agent_instructions, apply_agent_tools, loop_config, resolve_agent, stream_agent_with_history_cancel,
-    tool_registry_in, AgentSelection,
+    apply_agent_instructions, apply_agent_tools, loop_config, resolve_agent,
+    stream_agent_with_history_cancel, tool_registry_in, AgentSelection,
 };
 
 pub const PROMPT: &str = "› ";
@@ -27,6 +27,7 @@ Commands:
   /pr review <n> [--apply] read review comments, apply suggested fixes, reply, and re-request review
   /ci watch <n> [--once] [--no-fix] watch CI checks for a pull request and attempt fixes
   /issue <n> | /issue list [query] | /issue create <title> load, list, or create tracker issues
+  /commit [message] scan staged changes for secrets, then commit
   /sessions       list saved sessions
   /subagents      list child sessions spawned from this session
   /resume <id>    continue a saved session
@@ -52,6 +53,7 @@ pub enum ChatCommand {
     Pr(Option<String>),
     Ci(Option<String>),
     Issue(Option<String>),
+    Commit(Option<String>),
     Sessions,
     Subagents,
     Resume(Option<String>),
@@ -85,6 +87,7 @@ pub fn parse_chat_input(input: &str) -> ChatCommand {
         "pr" => ChatCommand::Pr(arg),
         "ci" => ChatCommand::Ci(arg),
         "issue" | "issues" => ChatCommand::Issue(arg),
+        "commit" => ChatCommand::Commit(arg),
         "sessions" => ChatCommand::Sessions,
         "subagent" | "subagents" => ChatCommand::Subagents,
         "resume" => ChatCommand::Resume(arg),
@@ -180,7 +183,13 @@ pub fn review_change_blocking<R: BufRead, W: Write>(
     let _ = out.flush();
     let mut choices = Vec::with_capacity(change.hunks.len());
     for (index, hunk) in change.hunks.iter().enumerate() {
-        let _ = writeln!(out, "  hunk {}/{} {}", index + 1, change.hunks.len(), hunk.header());
+        let _ = writeln!(
+            out,
+            "  hunk {}/{} {}",
+            index + 1,
+            change.hunks.len(),
+            hunk.header()
+        );
         for line in &hunk.old_lines {
             let _ = writeln!(out, "  -{line}");
         }
@@ -276,16 +285,14 @@ impl ChatRuntime {
         let image_paths = tipple_tui::mentions::image_attachment_paths(&prompt, &self.cwd);
         let mut images = Vec::new();
         for path in &image_paths {
-            match tipple_provider::ImageContent::from_path(path, tipple_provider::MAX_IMAGE_BYTES)
-            {
+            match tipple_provider::ImageContent::from_path(path, tipple_provider::MAX_IMAGE_BYTES) {
                 Ok(image) => images.push(image),
                 Err(error) => {
                     let _ = writeln!(err, "warning: image {} skipped: {error}", path.display());
                 }
             }
         }
-        if !images.is_empty()
-            && !tipple_provider::supports_images(&self.provider_name, &self.model)
+        if !images.is_empty() && !tipple_provider::supports_images(&self.provider_name, &self.model)
         {
             let _ = writeln!(
                 err,
@@ -382,7 +389,8 @@ impl ChatRuntime {
         if let Some(model) = invocation.model.as_deref() {
             self.model = model.to_string();
         }
-        self.run_turn(invocation.prompt, out, err, watch_signals).await;
+        self.run_turn(invocation.prompt, out, err, watch_signals)
+            .await;
     }
 
     async fn compact(&mut self, out: &mut dyn Write, err: &mut dyn Write) {
@@ -469,8 +477,16 @@ impl ChatRuntime {
         use tipple_tools::git_ops;
         let tokens: Vec<&str> = raw.split_whitespace().collect();
         let command = tokens.first().copied().unwrap_or("status");
-        let rest: Vec<String> = tokens.iter().skip(1).map(|value| value.to_string()).collect();
-        let sanitized: Vec<String> = rest.iter().filter(|value| *value != "--yes").cloned().collect();
+        let rest: Vec<String> = tokens
+            .iter()
+            .skip(1)
+            .map(|value| value.to_string())
+            .collect();
+        let sanitized: Vec<String> = rest
+            .iter()
+            .filter(|value| *value != "--yes")
+            .cloned()
+            .collect();
         if git_ops::discover_repo(&self.cwd).is_none() {
             let _ = writeln!(err, "no git repository in {}", self.cwd.display());
             return;
@@ -489,7 +505,9 @@ impl ChatRuntime {
             }),
             "stage" | "add" => {
                 if sanitized.len() >= 3 && sanitized[0] == "-p" {
-                    let line = sanitized.get(3).and_then(|value| value.parse::<usize>().ok());
+                    let line = sanitized
+                        .get(3)
+                        .and_then(|value| value.parse::<usize>().ok());
                     git_ops::stage_hunk(
                         &self.cwd,
                         &sanitized[1],
@@ -578,11 +596,17 @@ impl ChatRuntime {
                 Some("pop") => git_ops::stash_pop(&self.cwd),
                 Some("apply") => git_ops::stash_apply(
                     &self.cwd,
-                    sanitized.get(1).and_then(|value| value.parse().ok()).unwrap_or(0),
+                    sanitized
+                        .get(1)
+                        .and_then(|value| value.parse().ok())
+                        .unwrap_or(0),
                 ),
                 Some("drop") => git_ops::stash_drop(
                     &self.cwd,
-                    sanitized.get(1).and_then(|value| value.parse().ok()).unwrap_or(0),
+                    sanitized
+                        .get(1)
+                        .and_then(|value| value.parse().ok())
+                        .unwrap_or(0),
                 ),
                 Some(other) => Err(format!("unknown stash subcommand: {other}")),
             },
@@ -591,11 +615,21 @@ impl ChatRuntime {
             "push" => git_ops::push(&self.cwd),
             "pr" => git_ops::create_pr(&self.cwd),
             "log" => {
-                let limit = sanitized.first().and_then(|value| value.parse().ok()).unwrap_or(10);
+                let limit = sanitized
+                    .first()
+                    .and_then(|value| value.parse().ok())
+                    .unwrap_or(10);
                 git_ops::log_list(&self.cwd, limit).map(|commits| {
                     commits
                         .into_iter()
-                        .map(|commit| format!("{} {} — {}\n", &commit.hash[..7.min(commit.hash.len())], commit.subject, commit.author))
+                        .map(|commit| {
+                            format!(
+                                "{} {} — {}\n",
+                                &commit.hash[..7.min(commit.hash.len())],
+                                commit.subject,
+                                commit.author
+                            )
+                        })
                         .collect()
                 })
             }
@@ -606,7 +640,15 @@ impl ChatRuntime {
                     git_ops::blame(&self.cwd, path, None, None).map(|lines| {
                         lines
                             .into_iter()
-                            .map(|line| format!("{} {} {}: {}\n", &line.hash[..7.min(line.hash.len())], line.author, line.line, line.text))
+                            .map(|line| {
+                                format!(
+                                    "{} {} {}: {}\n",
+                                    &line.hash[..7.min(line.hash.len())],
+                                    line.author,
+                                    line.line,
+                                    line.text
+                                )
+                            })
                             .collect()
                     })
                 }),
@@ -720,11 +762,8 @@ impl ChatRuntime {
                     };
                     match tipple_tools::review_pr(&self.cwd, number, &options) {
                         Ok(report) => {
-                            let _ = writeln!(
-                                out,
-                                "{}",
-                                tipple_tools::format_review_report(&report)
-                            );
+                            let _ =
+                                writeln!(out, "{}", tipple_tools::format_review_report(&report));
                         }
                         Err(error) => {
                             let _ = writeln!(err, "pr review error: {error}");
@@ -769,10 +808,7 @@ impl ChatRuntime {
                     })
                     .and_then(|token| token.trim_start_matches('#').parse::<u64>().ok());
                 let Some(number) = number else {
-                    let _ = writeln!(
-                        err,
-                        "usage: /ci watch <number> [--once] [--no-fix]"
-                    );
+                    let _ = writeln!(err, "usage: /ci watch <number> [--once] [--no-fix]");
                     return true;
                 };
                 let once = tokens.iter().any(|token| token == "--once");
@@ -781,28 +817,26 @@ impl ChatRuntime {
                 options.once = once;
                 options.fix = fix;
                 let mut lines: Vec<String> = Vec::new();
-                let result = tipple_tools::watch_loop(
-                    &self.cwd,
-                    number,
-                    &options,
-                    &mut |name, value| match name {
-                        "ci/status" => {
-                            let state = value
-                                .get("state")
-                                .and_then(serde_json::Value::as_str)
-                                .unwrap_or("unknown");
-                            lines.push(format!("ci: PR #{number} checks {state}"));
+                let result =
+                    tipple_tools::watch_loop(&self.cwd, number, &options, &mut |name, value| {
+                        match name {
+                            "ci/status" => {
+                                let state = value
+                                    .get("state")
+                                    .and_then(serde_json::Value::as_str)
+                                    .unwrap_or("unknown");
+                                lines.push(format!("ci: PR #{number} checks {state}"));
+                            }
+                            "ci/fix" => {
+                                let message = value
+                                    .get("message")
+                                    .and_then(serde_json::Value::as_str)
+                                    .unwrap_or("");
+                                lines.push(format!("ci: fix: {message}"));
+                            }
+                            _ => {}
                         }
-                        "ci/fix" => {
-                            let message = value
-                                .get("message")
-                                .and_then(serde_json::Value::as_str)
-                                .unwrap_or("");
-                            lines.push(format!("ci: fix: {message}"));
-                        }
-                        _ => {}
-                    },
-                );
+                    });
                 for line in &lines {
                     let _ = writeln!(out, "{line}");
                 }
@@ -819,9 +853,12 @@ impl ChatRuntime {
             ChatCommand::Issue(raw) => {
                 let raw = raw.unwrap_or_default();
                 let tokens: Vec<&str> = raw.split_whitespace().collect();
-                let options =
-                    tipple_tools::IssueTrackerOptions::from_config(&self.config.issues);
-                match tokens.first().map(|token| token.to_ascii_lowercase()).as_deref() {
+                let options = tipple_tools::IssueTrackerOptions::from_config(&self.config.issues);
+                match tokens
+                    .first()
+                    .map(|token| token.to_ascii_lowercase())
+                    .as_deref()
+                {
                     None => {
                         let _ = writeln!(
                             err,
@@ -835,15 +872,11 @@ impl ChatRuntime {
                         } else {
                             Some(query)
                         };
-                        match tipple_tools::list_issues(&self.cwd, query.as_deref(), &options)
-                            .await
+                        match tipple_tools::list_issues(&self.cwd, query.as_deref(), &options).await
                         {
                             Ok(issues) => {
-                                let _ = writeln!(
-                                    out,
-                                    "{}",
-                                    tipple_tools::format_issue_list(&issues)
-                                );
+                                let _ =
+                                    writeln!(out, "{}", tipple_tools::format_issue_list(&issues));
                             }
                             Err(error) => {
                                 let _ = writeln!(err, "issue error: {error}");
@@ -856,8 +889,7 @@ impl ChatRuntime {
                             let _ = writeln!(err, "usage: /issue create <title>");
                             return true;
                         }
-                        match tipple_tools::create_issue(&self.cwd, &title, "", &[], &options)
-                            .await
+                        match tipple_tools::create_issue(&self.cwd, &title, "", &[], &options).await
                         {
                             Ok(issue) => {
                                 let _ = writeln!(
@@ -877,14 +909,42 @@ impl ChatRuntime {
                             Ok(detail) => {
                                 let text = tipple_tools::format_issue_detail(&detail);
                                 let _ = writeln!(out, "{text}");
-                                self.history.push(Message::user(format!(
-                                    "Issue context:\n{text}"
-                                )));
+                                self.history
+                                    .push(Message::user(format!("Issue context:\n{text}")));
                             }
                             Err(error) => {
                                 let _ = writeln!(err, "issue error: {error}");
                             }
                         }
+                    }
+                }
+                true
+            }
+            ChatCommand::Commit(raw) => {
+                let raw = raw.unwrap_or_default();
+                let mut options = tipple_tools::CommitOptions::from_config(&self.config.commit);
+                let mut words: Vec<&str> = Vec::new();
+                for token in raw.split_whitespace() {
+                    match token {
+                        "--all" | "-a" => options.stage_all = true,
+                        "--allow-secrets" => options.allow_secrets = true,
+                        other => words.push(other),
+                    }
+                }
+                let message = if words.is_empty() {
+                    None
+                } else {
+                    Some(words.join(" "))
+                };
+                match tipple_tools::commit_changes(&self.cwd, message.as_deref(), &options) {
+                    Ok(outcome) if outcome.blocked => {
+                        let _ = write!(err, "{}", tipple_tools::format_commit_outcome(&outcome));
+                    }
+                    Ok(outcome) => {
+                        let _ = write!(out, "{}", tipple_tools::format_commit_outcome(&outcome));
+                    }
+                    Err(error) => {
+                        let _ = writeln!(err, "commit error: {error}");
                     }
                 }
                 true
@@ -1012,7 +1072,10 @@ pub async fn run_chat_loop<R: BufRead, W: Write, E: Write>(
     0
 }
 
-pub fn initial_agent(cwd: &std::path::Path, requested: Option<&str>) -> Result<AgentSelection, String> {
+pub fn initial_agent(
+    cwd: &std::path::Path,
+    requested: Option<&str>,
+) -> Result<AgentSelection, String> {
     resolve_agent(cwd, requested)
 }
 
@@ -1115,7 +1178,10 @@ mod tests {
     #[test]
     fn parses_slash_commands_and_prompts() {
         assert_eq!(parse_chat_input("   "), ChatCommand::Empty);
-        assert_eq!(parse_chat_input("hello"), ChatCommand::Prompt("hello".to_string()));
+        assert_eq!(
+            parse_chat_input("hello"),
+            ChatCommand::Prompt("hello".to_string())
+        );
         assert_eq!(
             parse_chat_input("/model gpt-5"),
             ChatCommand::Model(Some("gpt-5".to_string()))
@@ -1177,7 +1243,13 @@ mod tests {
         let mut input = Cursor::new(b"hi there\n/model mock-2\n/quit\n".to_vec());
         let mut out: Vec<u8> = Vec::new();
         let mut err: Vec<u8> = Vec::new();
-        let code = block_on(run_chat_loop(&mut runtime, &mut input, &mut out, &mut err, false));
+        let code = block_on(run_chat_loop(
+            &mut runtime,
+            &mut input,
+            &mut out,
+            &mut err,
+            false,
+        ));
         assert_eq!(code, 0);
         let text = String::from_utf8(out).unwrap();
         assert!(text.contains("› "));
@@ -1206,12 +1278,21 @@ mod tests {
             template: "Review $1 carefully: $ARGUMENTS".to_string(),
             source: std::path::PathBuf::from("/tmp/review.md"),
         }]);
-        let mut input = Cursor::new(b"/review src/main.rs
+        let mut input = Cursor::new(
+            b"/review src/main.rs
 /quit
-".to_vec());
+"
+            .to_vec(),
+        );
         let mut out: Vec<u8> = Vec::new();
         let mut err: Vec<u8> = Vec::new();
-        let code = block_on(run_chat_loop(&mut runtime, &mut input, &mut out, &mut err, false));
+        let code = block_on(run_chat_loop(
+            &mut runtime,
+            &mut input,
+            &mut out,
+            &mut err,
+            false,
+        ));
         assert_eq!(code, 0);
         let text = String::from_utf8(out).unwrap();
         assert!(text.contains("from command"));
@@ -1219,7 +1300,10 @@ mod tests {
         assert_eq!(runtime.agent.name, "plan");
         let session = runtime.session.as_ref().unwrap();
         let state = session.state().unwrap();
-        assert_eq!(state.messages[0].text(), "Review src/main.rs carefully: src/main.rs");
+        assert_eq!(
+            state.messages[0].text(),
+            "Review src/main.rs carefully: src/main.rs"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1261,6 +1345,17 @@ mod tests {
     }
 
     #[test]
+    fn commit_slash_command_parses() {
+        assert!(matches!(
+            parse_chat_input("/commit fix parser"),
+            ChatCommand::Commit(Some(_))
+        ));
+        assert!(matches!(
+            parse_chat_input("/commit"),
+            ChatCommand::Commit(None)
+        ));
+    }
+
     fn git_slash_commands_stage_commit_and_create_branch() {
         let (mut runtime, dir) = test_runtime("unused");
         let repo = dir.join("repo");
@@ -1285,7 +1380,13 @@ mod tests {
         );
         let mut out: Vec<u8> = Vec::new();
         let mut err: Vec<u8> = Vec::new();
-        let code = block_on(run_chat_loop(&mut runtime, &mut input, &mut out, &mut err, false));
+        let code = block_on(run_chat_loop(
+            &mut runtime,
+            &mut input,
+            &mut out,
+            &mut err,
+            false,
+        ));
         assert_eq!(code, 0);
         let text = String::from_utf8(out).unwrap();
         assert!(text.contains("a.txt"));
@@ -1309,7 +1410,13 @@ mod tests {
         let mut out: Vec<u8> = Vec::new();
         let mut err: Vec<u8> = Vec::new();
         assert_eq!(
-            block_on(run_chat_loop(&mut runtime, &mut input, &mut out, &mut err, false)),
+            block_on(run_chat_loop(
+                &mut runtime,
+                &mut input,
+                &mut out,
+                &mut err,
+                false
+            )),
             0
         );
         let out_text = String::from_utf8(out).unwrap();
@@ -1334,7 +1441,13 @@ mod tests {
         let mut out: Vec<u8> = Vec::new();
         let mut err: Vec<u8> = Vec::new();
         assert_eq!(
-            block_on(run_chat_loop(&mut runtime2, &mut input, &mut out, &mut err, false)),
+            block_on(run_chat_loop(
+                &mut runtime2,
+                &mut input,
+                &mut out,
+                &mut err,
+                false
+            )),
             0
         );
         let text = String::from_utf8(out).unwrap();

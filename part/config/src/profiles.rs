@@ -150,7 +150,8 @@ pub fn apply_profile(base: &Config, paths: &Paths, name: &str) -> Result<Config,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
             let available = list_profiles(paths);
             let hint = if available.is_empty() {
-                "no profiles exist yet (create one with `tipple config profile create <name>`)".to_string()
+                "no profiles exist yet (create one with `tipple config profile create <name>`)"
+                    .to_string()
             } else {
                 format!("available profiles: {}", available.join(", "))
             };
@@ -176,13 +177,16 @@ pub fn apply_profile(base: &Config, paths: &Paths, name: &str) -> Result<Config,
             message: "profile must be a TOML table of config overrides".to_string(),
         });
     }
-    let mut merged = toml::Value::try_from(base).map_err(|err| ConfigError::Serialize(err.to_string()))?;
+    let mut merged =
+        toml::Value::try_from(base).map_err(|err| ConfigError::Serialize(err.to_string()))?;
     merge_values(&mut merged, &overlay);
-    merged.try_into::<Config>().map_err(|err| ConfigError::Profile {
-        name: name.to_string(),
-        path,
-        message: format!("invalid settings: {err}"),
-    })
+    merged
+        .try_into::<Config>()
+        .map_err(|err| ConfigError::Profile {
+            name: name.to_string(),
+            path,
+            message: format!("invalid settings: {err}"),
+        })
 }
 
 pub fn load_detailed_from(
@@ -300,13 +304,17 @@ mod tests {
         let root = temp_root("select");
         let paths = test_paths(&root);
         fs::create_dir_all(paths.config_dir.join(PROFILES_DIR)).unwrap();
+        fs::write(&paths.config_file, "[general]\nprofile = \"home\"\n").unwrap();
         fs::write(
-            &paths.config_file,
-            "[general]\nprofile = \"home\"\n",
+            profile_path(&paths, "home"),
+            "[general]\ntheme = \"light\"\n",
         )
         .unwrap();
-        fs::write(profile_path(&paths, "home"), "[general]\ntheme = \"light\"\n").unwrap();
-        fs::write(profile_path(&paths, "work"), "[general]\ntheme = \"dark\"\n").unwrap();
+        fs::write(
+            profile_path(&paths, "work"),
+            "[general]\ntheme = \"dark\"\n",
+        )
+        .unwrap();
         let work = root.join("work").join("repo");
         fs::create_dir_all(work.join(".tippletree")).unwrap();
         fs::write(work.join(".tippletree").join("profile"), "work\n").unwrap();
@@ -325,8 +333,16 @@ mod tests {
         let paths = test_paths(&root);
         fs::create_dir_all(paths.config_dir.join(PROFILES_DIR)).unwrap();
         fs::write(&paths.config_file, "[general]\nprofile = \"home\"\n").unwrap();
-        fs::write(profile_path(&paths, "home"), "[general]\ntheme = \"light\"\n").unwrap();
-        fs::write(profile_path(&paths, "studio"), "[general]\ntheme = \"sunset\"\n").unwrap();
+        fs::write(
+            profile_path(&paths, "home"),
+            "[general]\ntheme = \"light\"\n",
+        )
+        .unwrap();
+        fs::write(
+            profile_path(&paths, "studio"),
+            "[general]\ntheme = \"sunset\"\n",
+        )
+        .unwrap();
         let cwd = root.join("work");
         let lookup = |key: &str| {
             if key == PROFILE_ENV {
@@ -374,7 +390,10 @@ mod tests {
         fs::write(profile_path(&paths, "work"), "[general]\n").unwrap();
         fs::write(profile_path(&paths, "home"), "[general]\n").unwrap();
         fs::write(profiles_dir(&paths).join("notes.txt"), "ignore").unwrap();
-        assert_eq!(list_profiles(&paths), vec!["home".to_string(), "work".to_string()]);
+        assert_eq!(
+            list_profiles(&paths),
+            vec!["home".to_string(), "work".to_string()]
+        );
         let cwd = root.join("work");
         let path = write_project_profile(&cwd, "home").unwrap();
         assert_eq!(read_project_profile(&path).as_deref(), Some("home"));

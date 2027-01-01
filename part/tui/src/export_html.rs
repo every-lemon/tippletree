@@ -130,7 +130,10 @@ pub fn highlight_code(code: &str) -> String {
                 index += 1;
             }
             let segment: String = chars[start..index.min(chars.len())].iter().collect();
-            out.push_str(&format!("<span class=\"str\">{}</span>", escape_html(&segment)));
+            out.push_str(&format!(
+                "<span class=\"str\">{}</span>",
+                escape_html(&segment)
+            ));
             continue;
         }
         if ch == '/' && index + 1 < chars.len() && chars[index + 1] == '/' {
@@ -139,7 +142,10 @@ pub fn highlight_code(code: &str) -> String {
                 index += 1;
             }
             let segment: String = chars[start..index].iter().collect();
-            out.push_str(&format!("<span class=\"com\">{}</span>", escape_html(&segment)));
+            out.push_str(&format!(
+                "<span class=\"com\">{}</span>",
+                escape_html(&segment)
+            ));
             continue;
         }
         if ch == '#' && (index == 0 || chars[index - 1] == '\n') {
@@ -148,28 +154,41 @@ pub fn highlight_code(code: &str) -> String {
                 index += 1;
             }
             let segment: String = chars[start..index].iter().collect();
-            out.push_str(&format!("<span class=\"com\">{}</span>", escape_html(&segment)));
+            out.push_str(&format!(
+                "<span class=\"com\">{}</span>",
+                escape_html(&segment)
+            ));
             continue;
         }
         if ch.is_ascii_digit() {
             let start = index;
             while index < chars.len()
-                && (chars[index].is_ascii_alphanumeric() || chars[index] == '.' || chars[index] == '_')
+                && (chars[index].is_ascii_alphanumeric()
+                    || chars[index] == '.'
+                    || chars[index] == '_')
             {
                 index += 1;
             }
             let segment: String = chars[start..index].iter().collect();
-            out.push_str(&format!("<span class=\"num\">{}</span>", escape_html(&segment)));
+            out.push_str(&format!(
+                "<span class=\"num\">{}</span>",
+                escape_html(&segment)
+            ));
             continue;
         }
         if ch.is_ascii_alphabetic() || ch == '_' {
             let start = index;
-            while index < chars.len() && (chars[index].is_ascii_alphanumeric() || chars[index] == '_') {
+            while index < chars.len()
+                && (chars[index].is_ascii_alphanumeric() || chars[index] == '_')
+            {
                 index += 1;
             }
             let segment: String = chars[start..index].iter().collect();
             if KEYWORDS.contains(&segment.as_str()) {
-                out.push_str(&format!("<span class=\"kw\">{}</span>", escape_html(&segment)));
+                out.push_str(&format!(
+                    "<span class=\"kw\">{}</span>",
+                    escape_html(&segment)
+                ));
             } else {
                 out.push_str(&escape_html(&segment));
             }
@@ -381,7 +400,10 @@ pub fn render_transcript_html(state: &TuiState, theme: &Theme) -> String {
 }
 
 pub fn render_session_html(state: &SessionState, theme: &Theme) -> String {
-    let title = state.title.clone().unwrap_or_else(|| format!("Session {}", state.id));
+    let title = state
+        .title
+        .clone()
+        .unwrap_or_else(|| format!("Session {}", state.id));
     let meta = format!(
         "<span>session {}</span><span>model {}</span><span>cwd {}</span>",
         escape_html(&state.id),
@@ -409,9 +431,7 @@ pub fn render_session_html(state: &SessionState, theme: &Theme) -> String {
                     inner.push_str(&tool_html(name, "", "run", &input.to_string()));
                 }
                 tipple_provider::Content::ToolResult {
-                    content,
-                    is_error,
-                    ..
+                    content, is_error, ..
                 } => {
                     inner.push_str(&tool_html(
                         "tool result",
@@ -541,7 +561,9 @@ mod tests {
 
     #[test]
     fn renders_session_state_messages() {
-        use tipple_provider::{Content, Message as ProviderMessage, Role as ProviderRole, TokenUsage};
+        use tipple_provider::{
+            Content, Message as ProviderMessage, Role as ProviderRole, TokenUsage,
+        };
         let theme = theme_by_name("dark");
         let state = SessionState {
             id: "abc".to_string(),

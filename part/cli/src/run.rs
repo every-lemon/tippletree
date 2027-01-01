@@ -14,11 +14,7 @@ pub struct RunPlan {
     pub max_turns: usize,
 }
 
-pub fn select_provider(
-    config: &Config,
-    available: &[String],
-    explicit: Option<&str>,
-) -> String {
+pub fn select_provider(config: &Config, available: &[String], explicit: Option<&str>) -> String {
     if let Some(provider) = explicit {
         return provider.to_ascii_lowercase();
     }
@@ -89,9 +85,16 @@ pub fn builtin_agent_instructions(kind: SubagentType) -> Option<&'static str> {
     }
 }
 
-pub fn resolve_agent(cwd: &std::path::Path, requested: Option<&str>) -> Result<AgentSelection, String> {
+pub fn resolve_agent(
+    cwd: &std::path::Path,
+    requested: Option<&str>,
+) -> Result<AgentSelection, String> {
     let requested = requested.map(str::trim).unwrap_or("");
-    let name = if requested.is_empty() { "general" } else { requested };
+    let name = if requested.is_empty() {
+        "general"
+    } else {
+        requested
+    };
     if let Some(kind) = SubagentType::parse(name) {
         return Ok(AgentSelection {
             name: kind.as_str().to_string(),
@@ -124,7 +127,10 @@ pub fn resolve_agent(cwd: &std::path::Path, requested: Option<&str>) -> Result<A
             provider: agent.provider.clone(),
         });
     }
-    let mut available: Vec<String> = BUILTIN_AGENTS.iter().map(|name| (*name).to_string()).collect();
+    let mut available: Vec<String> = BUILTIN_AGENTS
+        .iter()
+        .map(|name| (*name).to_string())
+        .collect();
     for name in report.names() {
         if !available.contains(&name) {
             available.push(name);
@@ -202,10 +208,9 @@ fn first_line(text: &str, limit: usize) -> String {
 pub fn format_subagent_status(subagent_id: &str, event: &AgentEvent) -> Option<String> {
     match event {
         AgentEvent::TurnStarted { .. } => Some(format!("[{subagent_id}] started")),
-        AgentEvent::ToolStart { name, input, .. } => Some(format!(
-            "[{subagent_id}] → {name} {}",
-            compact_input(input)
-        )),
+        AgentEvent::ToolStart { name, input, .. } => {
+            Some(format!("[{subagent_id}] → {name} {}", compact_input(input)))
+        }
         AgentEvent::ToolOutput {
             name,
             content,
@@ -232,7 +237,10 @@ pub fn format_subagent_status(subagent_id: &str, event: &AgentEvent) -> Option<S
                 usage.input_tokens, usage.output_tokens
             ))
         }
-        AgentEvent::Error { message } => Some(format!("[{subagent_id}] error: {}", first_line(message, 160))),
+        AgentEvent::Error { message } => Some(format!(
+            "[{subagent_id}] error: {}",
+            first_line(message, 160)
+        )),
         AgentEvent::SafeguardBlocked { rule, decision, .. } => {
             Some(format!("[{subagent_id}] safeguard {decision}: {rule}"))
         }
@@ -481,10 +489,7 @@ async fn stream_history_cancel(
                 }
                 AgentEvent::Usage { .. } => {}
                 AgentEvent::Compacted { .. } | AgentEvent::ContextUsage { .. } => {}
-                AgentEvent::SubagentEvent {
-                    subagent_id,
-                    event,
-                } => {
+                AgentEvent::SubagentEvent { subagent_id, event } => {
                     if let Some(line) = format_subagent_status(subagent_id, event) {
                         if need_newline {
                             let _ = writeln!(out);
@@ -523,9 +528,7 @@ async fn stream_history_cancel(
                         let _ = writeln!(err, "stopped: {stop_reason:?}");
                         if matches!(
                             stop_reason,
-                            StopReason::Unknown
-                                | StopReason::Cancelled
-                                | StopReason::PauseTurn
+                            StopReason::Unknown | StopReason::Cancelled | StopReason::PauseTurn
                         ) {
                             exit_code = 1;
                         }
@@ -598,7 +601,11 @@ async fn stream_history_cancel(
             }
             if let Some(report) = &outcome.second_opinion {
                 if report.blocking {
-                    match second_opinion_override.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+                    match second_opinion_override
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|v| !v.is_empty())
+                    {
                         Some(reason) => match tipple_loop::log_override(report, reason) {
                             Ok(path) => {
                                 let _ = writeln!(
@@ -608,7 +615,8 @@ async fn stream_history_cancel(
                                 );
                             }
                             Err(error) => {
-                                let _ = writeln!(err, "cannot log second opinion override: {error}");
+                                let _ =
+                                    writeln!(err, "cannot log second opinion override: {error}");
                                 exit_code = 1;
                             }
                         },
@@ -622,8 +630,10 @@ async fn stream_history_cancel(
                     }
                 }
             }
-            if matches!(outcome.stop_reason, StopReason::Unknown | StopReason::Cancelled)
-                && exit_code == 0
+            if matches!(
+                outcome.stop_reason,
+                StopReason::Unknown | StopReason::Cancelled
+            ) && exit_code == 0
             {
                 exit_code = 1;
             }
@@ -728,7 +738,8 @@ pub async fn stream_long_session(
                     }
                 }
                 AgentEvent::Error { message } => {
-                    let friendly = tipple_tui::errors::classify_error(message, Some(&provider_name));
+                    let friendly =
+                        tipple_tui::errors::classify_error(message, Some(&provider_name));
                     let _ = writeln!(err, "error: {}", friendly.one_line());
                 }
                 AgentEvent::Done { .. } => {}
@@ -769,8 +780,8 @@ mod tests {
     use std::collections::VecDeque;
     use std::sync::Mutex;
     use tipple_loop::DEFAULT_MAX_TURNS;
-    use tipple_provider::{ChatRequest, ChatStream, ModelInfo, ProviderError, StreamEvent};
     use tipple_provider::TokenUsage;
+    use tipple_provider::{ChatRequest, ChatStream, ModelInfo, ProviderError, StreamEvent};
 
     struct MockProvider {
         events: Mutex<VecDeque<Result<StreamEvent, ProviderError>>>,
@@ -874,11 +885,13 @@ mod tests {
         assert!(lines.len() >= 3);
         for line in lines {
             let value: serde_json::Value = serde_json::from_str(line).unwrap();
-            assert!(value.get("TextDelta").is_some()
-                || value.get("Done").is_some()
-                || value.get("Usage").is_some()
-                || value.get("ContextUsage").is_some()
-                || value.get("TurnStarted").is_some());
+            assert!(
+                value.get("TextDelta").is_some()
+                    || value.get("Done").is_some()
+                    || value.get("Usage").is_some()
+                    || value.get("ContextUsage").is_some()
+                    || value.get("TurnStarted").is_some()
+            );
         }
     }
 
@@ -1014,8 +1027,16 @@ mod tests {
     fn chat_flags_parse_via_subcommand_and_short_flag() {
         use clap::Parser;
         let cli = crate::Cli::try_parse_from([
-            "tipple", "chat", "--resume", "abc123", "--model", "m", "--provider", "p",
-            "--max-turns", "4",
+            "tipple",
+            "chat",
+            "--resume",
+            "abc123",
+            "--model",
+            "m",
+            "--provider",
+            "p",
+            "--max-turns",
+            "4",
         ])
         .unwrap();
         let Some(crate::Command::Chat(crate::ChatArgs {
@@ -1040,10 +1061,19 @@ mod tests {
     fn run_subagent_flag_parses_and_formats_child_events() {
         use clap::Parser;
         let cli = crate::Cli::try_parse_from([
-            "tipple", "run", "--subagent", "explore", "inspect", "the", "repo",
+            "tipple",
+            "run",
+            "--subagent",
+            "explore",
+            "inspect",
+            "the",
+            "repo",
         ])
         .unwrap();
-        let Some(crate::Command::Run(RunArgs { subagent, prompt, .. })) = cli.command else {
+        let Some(crate::Command::Run(RunArgs {
+            subagent, prompt, ..
+        })) = cli.command
+        else {
             panic!("expected run command");
         };
         assert_eq!(subagent.as_deref(), Some("explore"));
@@ -1116,11 +1146,8 @@ mod tests {
         let full = apply_agent_tools(tool_registry(&config), &general);
         assert!(full.names().contains(&"write".to_string()));
 
-        let loop_config = apply_agent_instructions(
-            loop_config("anthropic", "model", 3),
-            &tools,
-            &selection,
-        );
+        let loop_config =
+            apply_agent_instructions(loop_config("anthropic", "model", 3), &tools, &selection);
         let system = loop_config.system.unwrap();
         assert!(system.contains("plan mode"));
         assert!(system.contains("Available tools:"));

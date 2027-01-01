@@ -154,8 +154,7 @@ mod tests {
         assert!(tokens >= 100 && tokens <= 106);
         let system = "system prompt";
         assert!(
-            estimate_messages_tokens(&[message], Some(system), &[])
-                > estimate_text_tokens(system)
+            estimate_messages_tokens(&[message], Some(system), &[]) > estimate_text_tokens(system)
         );
         let tool = ToolDef {
             name: "shell".to_string(),
@@ -193,7 +192,11 @@ mod tests {
             Message::user("check files"),
             Message::new(
                 Role::Assistant,
-                vec![Content::tool_use("call_1", "shell", json!({"command": "ls"}))],
+                vec![Content::tool_use(
+                    "call_1",
+                    "shell",
+                    json!({"command": "ls"}),
+                )],
             ),
             Message::new(
                 Role::Tool,
@@ -216,9 +219,21 @@ mod tests {
 
     #[test]
     fn context_window_comes_from_catalog() {
-        assert_eq!(context_window_for("anthropic", "claude-sonnet-4-5"), 200_000);
-        assert_eq!(context_window_for("anthropic", "claude-sonnet-4-5-20250929"), 200_000);
-        assert_eq!(context_window_for("anthropic", "anthropic/claude-haiku-4-5"), 200_000);
-        assert_eq!(context_window_for("unknown", "unknown-model"), DEFAULT_CONTEXT_WINDOW);
+        assert_eq!(
+            context_window_for("anthropic", "claude-sonnet-4-5"),
+            200_000
+        );
+        assert_eq!(
+            context_window_for("anthropic", "claude-sonnet-4-5-20250929"),
+            200_000
+        );
+        assert_eq!(
+            context_window_for("anthropic", "anthropic/claude-haiku-4-5"),
+            200_000
+        );
+        assert_eq!(
+            context_window_for("unknown", "unknown-model"),
+            DEFAULT_CONTEXT_WINDOW
+        );
     }
 }

@@ -283,7 +283,11 @@ impl LspClient {
         }
     }
 
-    async fn read_message_timeout(&mut self, timeout: Duration, context: &str) -> Result<Value, String> {
+    async fn read_message_timeout(
+        &mut self,
+        timeout: Duration,
+        context: &str,
+    ) -> Result<Value, String> {
         match tokio::time::timeout(timeout, self.read_message()).await {
             Ok(result) => result,
             Err(_) => Err(format!("{context} timed out")),
@@ -392,15 +396,14 @@ impl LspClient {
         loop {
             let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
             if remaining.is_zero() {
-                return Err(format!(
-                    "{} diagnostics timed out",
-                    self.spec.command
-                ));
+                return Err(format!("{} diagnostics timed out", self.spec.command));
             }
             let message = self
                 .read_message_timeout(remaining, &format!("{} diagnostics", self.spec.command))
                 .await?;
-            if message.get("method").and_then(Value::as_str) == Some("textDocument/publishDiagnostics") {
+            if message.get("method").and_then(Value::as_str)
+                == Some("textDocument/publishDiagnostics")
+            {
                 if let Some(params) = message.get("params") {
                     if params.get("uri").and_then(Value::as_str) == Some(uri) {
                         return Ok(params
@@ -425,7 +428,12 @@ impl LspClient {
         .await
     }
 
-    pub async fn definition(&mut self, uri: &str, line: u32, character: u32) -> Result<Value, String> {
+    pub async fn definition(
+        &mut self,
+        uri: &str,
+        line: u32,
+        character: u32,
+    ) -> Result<Value, String> {
         self.request(
             "textDocument/definition",
             json!({
@@ -500,8 +508,16 @@ pub async fn lsp_action(
                 let diagnostics = format_diagnostics(&raw);
                 Ok(summarize(language, &server, &diagnostics))
             }
-            "hover" => client.hover(&uri, line.unwrap_or(0), character.unwrap_or(0)).await,
-            "definition" => client.definition(&uri, line.unwrap_or(0), character.unwrap_or(0)).await,
+            "hover" => {
+                client
+                    .hover(&uri, line.unwrap_or(0), character.unwrap_or(0))
+                    .await
+            }
+            "definition" => {
+                client
+                    .definition(&uri, line.unwrap_or(0), character.unwrap_or(0))
+                    .await
+            }
             "symbols" => client.symbols(&uri).await,
             other => Err(format!("unknown lsp action `{other}`")),
         }
@@ -696,15 +712,39 @@ while True:
 
     #[test]
     fn detects_languages_by_extension() {
-        assert_eq!(Language::from_path(Path::new("app.ts")), Some(Language::TypeScript));
-        assert_eq!(Language::from_path(Path::new("app.tsx")), Some(Language::TypeScript));
-        assert_eq!(Language::from_path(Path::new("app.js")), Some(Language::TypeScript));
-        assert_eq!(Language::from_path(Path::new("main.py")), Some(Language::Python));
-        assert_eq!(Language::from_path(Path::new("main.go")), Some(Language::Go));
-        assert_eq!(Language::from_path(Path::new("main.rs")), Some(Language::Rust));
+        assert_eq!(
+            Language::from_path(Path::new("app.ts")),
+            Some(Language::TypeScript)
+        );
+        assert_eq!(
+            Language::from_path(Path::new("app.tsx")),
+            Some(Language::TypeScript)
+        );
+        assert_eq!(
+            Language::from_path(Path::new("app.js")),
+            Some(Language::TypeScript)
+        );
+        assert_eq!(
+            Language::from_path(Path::new("main.py")),
+            Some(Language::Python)
+        );
+        assert_eq!(
+            Language::from_path(Path::new("main.go")),
+            Some(Language::Go)
+        );
+        assert_eq!(
+            Language::from_path(Path::new("main.rs")),
+            Some(Language::Rust)
+        );
         assert_eq!(Language::from_path(Path::new("notes.txt")), None);
-        assert_eq!(Language::TypeScript.language_id(Path::new("view.tsx")), "typescriptreact");
-        assert_eq!(Language::TypeScript.language_id(Path::new("view.js")), "javascript");
+        assert_eq!(
+            Language::TypeScript.language_id(Path::new("view.tsx")),
+            "typescriptreact"
+        );
+        assert_eq!(
+            Language::TypeScript.language_id(Path::new("view.js")),
+            "javascript"
+        );
         assert_eq!(Language::Python.language_id(Path::new("main.py")), "python");
         assert_eq!(Language::Go.candidates(), vec!["gopls"]);
         assert_eq!(
@@ -764,7 +804,10 @@ while True:
         let uri = client.open_document(&doc, "const ok = 1;\n").await.unwrap();
         let clean = client.diagnostics(&uri).await.unwrap();
         assert!(clean.is_empty());
-        client.change_document(&uri, "const bad = 1;\n").await.unwrap();
+        client
+            .change_document(&uri, "const bad = 1;\n")
+            .await
+            .unwrap();
         let broken = client.diagnostics(&uri).await.unwrap();
         assert_eq!(broken.len(), 1);
         let formatted = format_diagnostics(&broken);

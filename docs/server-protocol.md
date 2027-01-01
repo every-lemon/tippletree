@@ -394,6 +394,22 @@ Notifications: `issue/listed`, `issue/loaded`, `issue/created`,
 web UI can show progress. Missing credentials return a friendly error that
 names the env var or config key to set.
 
+### `commit/scan`, `commit/create`
+
+Secret scan and commit for a session workspace. `commit/scan` scans the staged
+diff (or the whole working tree with `include_unstaged: true`). `commit/create`
+stages when `stage_all` is set, scans, and commits unless the scan blocks it;
+`allow_secrets` and `sign` override `[commit]` config.
+
+```json
+{ "id": 1, "method": "commit/scan", "params": {} }
+{ "id": 2, "method": "commit/create", "params": { "message": "Fix parser", "stage_all": true } }
+```
+
+Result: `{ committed, blocked, hash, message, files, findings, summary }`.
+Notifications: `commit/scanned` — `{ sessionId, findings, files }` and
+`commit/finished` — `{ sessionId, committed, blocked, hash, message, findings }`.
+
 ### `jobs/list`
 
 Lists background work visible to the server (currently the active turn and

@@ -135,7 +135,12 @@ pub fn validate_config(
         }
     }
     if let (Some(session), Some(daily)) = (config.budget.session_usd, config.budget.daily_usd) {
-        if session.is_finite() && daily.is_finite() && session > 0.0 && daily > 0.0 && daily < session {
+        if session.is_finite()
+            && daily.is_finite()
+            && session > 0.0
+            && daily > 0.0
+            && daily < session
+        {
             issues.push(ConfigIssue::warning(
                 "budget.daily_usd",
                 format!(
@@ -193,7 +198,10 @@ pub fn validate_config(
     for (index, entry) in config.tools.diagnostics.entries.iter().enumerate() {
         let key = format!("tools.diagnostics.entries[{index}].glob");
         if entry.glob.trim().is_empty() {
-            issues.push(ConfigIssue::error(key, "diagnostics entry is missing a glob"));
+            issues.push(ConfigIssue::error(
+                key,
+                "diagnostics entry is missing a glob",
+            ));
         } else if let Err(err) = Pattern::new(&entry.glob) {
             issues.push(ConfigIssue::error(
                 key,
@@ -323,9 +331,7 @@ pub fn validate_config(
 }
 
 pub fn has_errors(issues: &[ConfigIssue]) -> bool {
-    issues
-        .iter()
-        .any(|issue| issue.severity == Severity::Error)
+    issues.iter().any(|issue| issue.severity == Severity::Error)
 }
 
 pub fn format_validation_report(
@@ -343,7 +349,11 @@ pub fn format_validation_report(
     out.push_str(&format!("config: {}\n", path.display()));
     out.push_str(&format!(
         "exists: {}\n",
-        if exists { "yes" } else { "no (defaults in use)" }
+        if exists {
+            "yes"
+        } else {
+            "no (defaults in use)"
+        }
     ));
     out.push_str(&format!("version: {}\n", config.config_version));
     for issue in issues {
@@ -627,7 +637,10 @@ pub fn apply_config_set(
                 Ok("general.log_level = (unset)".to_string())
             } else {
                 let lowered = value.to_ascii_lowercase();
-                if !matches!(lowered.as_str(), "error" | "warn" | "info" | "debug" | "off") {
+                if !matches!(
+                    lowered.as_str(),
+                    "error" | "warn" | "info" | "debug" | "off"
+                ) {
                     return Err(format!(
                         "general.log_level: expected error, warn, info, debug, or off, got `{value}`"
                     ));
@@ -650,7 +663,9 @@ pub fn apply_config_set(
             config.budget.session_usd = parsed;
             Ok(format!(
                 "budget.session_usd = {}",
-                parsed.map(|v| v.to_string()).unwrap_or_else(|| "(unset)".to_string())
+                parsed
+                    .map(|v| v.to_string())
+                    .unwrap_or_else(|| "(unset)".to_string())
             ))
         }
         "budget.daily_usd" => {
@@ -658,7 +673,9 @@ pub fn apply_config_set(
             config.budget.daily_usd = parsed;
             Ok(format!(
                 "budget.daily_usd = {}",
-                parsed.map(|v| v.to_string()).unwrap_or_else(|| "(unset)".to_string())
+                parsed
+                    .map(|v| v.to_string())
+                    .unwrap_or_else(|| "(unset)".to_string())
             ))
         }
         "compaction.enabled" => {
@@ -726,7 +743,10 @@ pub fn apply_config_set(
         }
         "long_session.start_at" => {
             config.long_session.start_at = value.trim().to_string();
-            Ok(format!("long_session.start_at = {}", config.long_session.start_at))
+            Ok(format!(
+                "long_session.start_at = {}",
+                config.long_session.start_at
+            ))
         }
         "long_session.min_duration_secs" => {
             let parsed = parse_usize(key, value, 0)? as u64;
@@ -835,9 +855,7 @@ pub fn apply_config_set(
         "issues.provider" => {
             let provider = value.trim().to_ascii_lowercase();
             if !matches!(provider.as_str(), "github" | "linear") {
-                return Err(format!(
-                    "{key}: expected github or linear, got `{value}`"
-                ));
+                return Err(format!("{key}: expected github or linear, got `{value}`"));
             }
             config.issues.provider = provider.clone();
             Ok(format!("issues.provider = {provider}"))
@@ -888,6 +906,38 @@ pub fn apply_config_set(
             config.issues.labels = labels.clone();
             Ok(format!("issues.labels = {}", labels.join(", ")))
         }
+        "commit.scan_secrets" => {
+            let parsed: bool = value
+                .trim()
+                .parse()
+                .map_err(|_| format!("{key}: expected true or false, got `{value}`"))?;
+            config.commit.scan_secrets = parsed;
+            Ok(format!("commit.scan_secrets = {parsed}"))
+        }
+        "commit.allow_secrets" => {
+            let parsed: bool = value
+                .trim()
+                .parse()
+                .map_err(|_| format!("{key}: expected true or false, got `{value}`"))?;
+            config.commit.allow_secrets = parsed;
+            Ok(format!("commit.allow_secrets = {parsed}"))
+        }
+        "commit.stage_all" => {
+            let parsed: bool = value
+                .trim()
+                .parse()
+                .map_err(|_| format!("{key}: expected true or false, got `{value}`"))?;
+            config.commit.stage_all = parsed;
+            Ok(format!("commit.stage_all = {parsed}"))
+        }
+        "commit.sign" => {
+            let parsed: bool = value
+                .trim()
+                .parse()
+                .map_err(|_| format!("{key}: expected true or false, got `{value}`"))?;
+            config.commit.sign = parsed;
+            Ok(format!("commit.sign = {parsed}"))
+        }
         "sessions.auto_prune_days" => {
             if is_unset(value) {
                 config.sessions.auto_prune_days = None;
@@ -916,10 +966,7 @@ pub fn apply_config_set(
                 }
             };
             config.tools.default = permission;
-            Ok(format!(
-                "tools.default = {}",
-                value.to_ascii_lowercase()
-            ))
+            Ok(format!("tools.default = {}", value.to_ascii_lowercase()))
         }
         _ => {
             if let Some(action) = key.strip_prefix("keys.") {
@@ -941,7 +988,9 @@ pub fn apply_config_set(
                     let relevant: Vec<&str> = candidate
                         .warnings
                         .iter()
-                        .filter(|warning| warning.contains(spec.name) || warning.contains("conflicts"))
+                        .filter(|warning| {
+                            warning.contains(spec.name) || warning.contains("conflicts")
+                        })
                         .map(String::as_str)
                         .collect();
                     if !relevant.is_empty() {
@@ -1038,10 +1087,7 @@ pub fn profile_command(action: Option<ProfileAction>) -> Output {
             let mut snapshot = detailed.config;
             snapshot.general.profile = None;
             match profiles::save_profile(&paths, &name, &snapshot) {
-                Ok(saved) => profile_ok(format!(
-                    "created profile {name} at {}\n",
-                    saved.display()
-                )),
+                Ok(saved) => profile_ok(format!("created profile {name} at {}\n", saved.display())),
                 Err(err) => profile_error(err.to_string()),
             }
         }
@@ -1145,7 +1191,14 @@ mod tests {
     use tipple_config::McpServerConfig;
     use tipple_provider::known_providers;
 
-    const THEMES: &[&str] = &["dark", "light", "high-contrast", "forest", "tippletree", "sunset"];
+    const THEMES: &[&str] = &[
+        "dark",
+        "light",
+        "high-contrast",
+        "forest",
+        "tippletree",
+        "sunset",
+    ];
 
     fn providers_ok(_: &str) -> bool {
         true
@@ -1168,7 +1221,9 @@ mod tests {
         config.budget.session_usd = Some(-5.0);
         config.budget.daily_usd = Some(0.0);
         config.keys.insert("quit".to_string(), "ctrl+".to_string());
-        config.keys.insert("not_an_action".to_string(), "ctrl+z".to_string());
+        config
+            .keys
+            .insert("not_an_action".to_string(), "ctrl+z".to_string());
         config
             .tools
             .rules
@@ -1198,12 +1253,18 @@ mod tests {
         let mut config = Config::default();
         config.general.theme = "missing".to_string();
         let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
-        let report = format_validation_report(Path::new("/tmp/config.toml"), true, &config, &issues);
+        let report =
+            format_validation_report(Path::new("/tmp/config.toml"), true, &config, &issues);
         assert!(report.contains("config: /tmp/config.toml"));
         assert!(report.contains("version: 1"));
         assert!(report.contains("error: general.theme: unknown theme `missing`"));
         assert!(report.contains("config validation failed: 1 error, 0 warnings"));
-        let clean = format_validation_report(Path::new("/tmp/config.toml"), false, &Config::default(), &[]);
+        let clean = format_validation_report(
+            Path::new("/tmp/config.toml"),
+            false,
+            &Config::default(),
+            &[],
+        );
         assert!(clean.contains("config is valid"));
         assert!(!has_errors(&[]));
     }
@@ -1223,9 +1284,12 @@ mod tests {
             "docs".to_string(),
             McpServerConfig {
                 bearer_token: Some("bearer-secret".to_string()),
-                headers: [("Authorization".to_string(), "Bearer header-secret".to_string())]
-                    .into_iter()
-                    .collect(),
+                headers: [(
+                    "Authorization".to_string(),
+                    "Bearer header-secret".to_string(),
+                )]
+                .into_iter()
+                .collect(),
                 env: [("TOKEN".to_string(), "env-secret".to_string())]
                     .into_iter()
                     .collect(),
@@ -1250,7 +1314,10 @@ mod tests {
         }
         let parsed: Config = toml::from_str(&shown).unwrap();
         assert_eq!(
-            parsed.providers.get("anthropic").and_then(|p| p.api_key.as_deref()),
+            parsed
+                .providers
+                .get("anthropic")
+                .and_then(|p| p.api_key.as_deref()),
             Some("<redacted>")
         );
     }
@@ -1259,10 +1326,20 @@ mod tests {
     fn set_parses_common_scalar_keys() {
         let mut config = Config::default();
         assert_eq!(
-            apply_config_set(&mut config, "general.model", "claude-sonnet", THEMES, known_providers()).unwrap(),
+            apply_config_set(
+                &mut config,
+                "general.model",
+                "claude-sonnet",
+                THEMES,
+                known_providers()
+            )
+            .unwrap(),
             "general.default_model = claude-sonnet"
         );
-        assert_eq!(config.general.default_model.as_deref(), Some("claude-sonnet"));
+        assert_eq!(
+            config.general.default_model.as_deref(),
+            Some("claude-sonnet")
+        );
         apply_config_set(
             &mut config,
             "general.default_provider",
@@ -1271,45 +1348,148 @@ mod tests {
             known_providers(),
         )
         .unwrap();
-        assert_eq!(config.general.default_provider.as_deref(), Some("anthropic"));
-        apply_config_set(&mut config, "general.theme", "forest", THEMES, known_providers()).unwrap();
+        assert_eq!(
+            config.general.default_provider.as_deref(),
+            Some("anthropic")
+        );
+        apply_config_set(
+            &mut config,
+            "general.theme",
+            "forest",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap();
         assert_eq!(config.general.theme, "forest");
         apply_config_set(&mut config, "tui.theme", "dark", THEMES, known_providers()).unwrap();
         assert_eq!(config.general.theme, "dark");
-        apply_config_set(&mut config, "budget.daily_usd", "12.5", THEMES, known_providers()).unwrap();
+        apply_config_set(
+            &mut config,
+            "budget.daily_usd",
+            "12.5",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap();
         assert_eq!(config.budget.daily_usd, Some(12.5));
-        apply_config_set(&mut config, "budget.session_usd", "none", THEMES, known_providers()).unwrap();
+        apply_config_set(
+            &mut config,
+            "budget.session_usd",
+            "none",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap();
         assert_eq!(config.budget.session_usd, None);
-        apply_config_set(&mut config, "general.check_for_updates", "false", THEMES, known_providers()).unwrap();
+        apply_config_set(
+            &mut config,
+            "general.check_for_updates",
+            "false",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap();
         assert!(!config.general.check_for_updates);
-        apply_config_set(&mut config, "general.max_concurrent", "4", THEMES, known_providers()).unwrap();
+        apply_config_set(
+            &mut config,
+            "general.max_concurrent",
+            "4",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap();
         assert_eq!(config.general.max_concurrent, 4);
-        apply_config_set(&mut config, "compaction.threshold", "0.65", THEMES, known_providers()).unwrap();
+        apply_config_set(
+            &mut config,
+            "compaction.threshold",
+            "0.65",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap();
         assert!((config.compaction.threshold - 0.65).abs() < f64::EPSILON);
-        apply_config_set(&mut config, "tools.default", "allow", THEMES, known_providers()).unwrap();
+        apply_config_set(
+            &mut config,
+            "tools.default",
+            "allow",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap();
         assert_eq!(config.tools.default, Permission::Allow);
-        apply_config_set(&mut config, "keys.quit", "ctrl+q", THEMES, known_providers()).unwrap();
+        apply_config_set(
+            &mut config,
+            "keys.quit",
+            "ctrl+q",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap();
         assert_eq!(config.keys.get("quit").map(String::as_str), Some("ctrl+q"));
-        apply_config_set(&mut config, "general.model", "unset", THEMES, known_providers()).unwrap();
+        apply_config_set(
+            &mut config,
+            "general.model",
+            "unset",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap();
         assert_eq!(config.general.default_model, None);
     }
 
     #[test]
     fn set_rejects_bad_keys_and_values() {
         let mut config = Config::default();
-        let err = apply_config_set(&mut config, "general.theme", "nope", THEMES, known_providers()).unwrap_err();
+        let err = apply_config_set(
+            &mut config,
+            "general.theme",
+            "nope",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap_err();
         assert!(err.contains("unknown theme"));
-        let err = apply_config_set(&mut config, "general.default_provider", "nope", THEMES, known_providers()).unwrap_err();
+        let err = apply_config_set(
+            &mut config,
+            "general.default_provider",
+            "nope",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap_err();
         assert!(err.contains("unknown provider"));
-        let err = apply_config_set(&mut config, "budget.session_usd", "-1", THEMES, known_providers()).unwrap_err();
+        let err = apply_config_set(
+            &mut config,
+            "budget.session_usd",
+            "-1",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap_err();
         assert!(err.contains("positive finite"));
-        let err = apply_config_set(&mut config, "general.max_concurrent", "0", THEMES, known_providers()).unwrap_err();
+        let err = apply_config_set(
+            &mut config,
+            "general.max_concurrent",
+            "0",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap_err();
         assert!(err.contains("at least 1"));
-        let err = apply_config_set(&mut config, "keys.quit", "ctrl+", THEMES, known_providers()).unwrap_err();
+        let err = apply_config_set(&mut config, "keys.quit", "ctrl+", THEMES, known_providers())
+            .unwrap_err();
         assert!(err.contains("invalid key chord"));
-        let err = apply_config_set(&mut config, "keys.bogus", "ctrl+q", THEMES, known_providers()).unwrap_err();
+        let err = apply_config_set(
+            &mut config,
+            "keys.bogus",
+            "ctrl+q",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap_err();
         assert!(err.contains("unknown action"));
-        let err = apply_config_set(&mut config, "nope.nope", "1", THEMES, known_providers()).unwrap_err();
+        let err =
+            apply_config_set(&mut config, "nope.nope", "1", THEMES, known_providers()).unwrap_err();
         assert!(err.contains("unknown config key"));
         assert_eq!(config, Config::default());
     }

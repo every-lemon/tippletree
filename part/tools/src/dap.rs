@@ -49,8 +49,14 @@ pub fn find_executable(command: &str) -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
-pub fn detect_adapter(program: &Path, override_command: Option<&str>) -> Result<AdapterSpec, String> {
-    if let Some(command) = override_command.map(str::trim).filter(|value| !value.is_empty()) {
+pub fn detect_adapter(
+    program: &Path,
+    override_command: Option<&str>,
+) -> Result<AdapterSpec, String> {
+    if let Some(command) = override_command
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
         let argv = tipple_config::split_arguments(command);
         let Some((program, args)) = argv.split_first() else {
             return Err("debug adapter command is empty".to_string());
@@ -98,7 +104,10 @@ pub fn detect_adapter(program: &Path, override_command: Option<&str>) -> Result<
                     });
                 }
             }
-            Err("no Node debug adapter found; install js-debug or set [tools.debug] adapter".to_string())
+            Err(
+                "no Node debug adapter found; install js-debug or set [tools.debug] adapter"
+                    .to_string(),
+            )
         }
         _ => Err(format!("no debug adapter for {}", program.display())),
     }
@@ -166,7 +175,8 @@ impl DapClient {
                 return Err("debug adapter timed out".to_string());
             }
             let mut line = String::new();
-            let read = match tokio::time::timeout(remaining, self.reader.read_line(&mut line)).await {
+            let read = match tokio::time::timeout(remaining, self.reader.read_line(&mut line)).await
+            {
                 Ok(Ok(read)) => read,
                 Ok(Err(err)) => return Err(format!("debug adapter read failed: {err}")),
                 Err(_) => return Err("debug adapter timed out".to_string()),
@@ -193,7 +203,8 @@ impl DapClient {
             Ok(Err(err)) => return Err(format!("debug adapter read failed: {err}")),
             Err(_) => return Err("debug adapter timed out".to_string()),
         }
-        serde_json::from_slice(&buffer).map_err(|err| format!("invalid debug adapter message: {err}"))
+        serde_json::from_slice(&buffer)
+            .map_err(|err| format!("invalid debug adapter message: {err}"))
     }
 
     async fn respond_reverse(&mut self, message: &Value) -> Result<(), String> {
@@ -216,7 +227,12 @@ impl DapClient {
         Ok(())
     }
 
-    pub async fn request(&mut self, command: &str, arguments: Value, timeout_ms: u64) -> Result<Value, String> {
+    pub async fn request(
+        &mut self,
+        command: &str,
+        arguments: Value,
+        timeout_ms: u64,
+    ) -> Result<Value, String> {
         let seq = self.seq;
         self.seq += 1;
         self.send(&json!({
@@ -270,7 +286,11 @@ impl DapClient {
         None
     }
 
-    pub async fn wait_event(&mut self, names: &[&str], timeout_ms: u64) -> Result<(String, Value), String> {
+    pub async fn wait_event(
+        &mut self,
+        names: &[&str],
+        timeout_ms: u64,
+    ) -> Result<(String, Value), String> {
         if let Some(found) = self.take_event(names) {
             return Ok(found);
         }
@@ -300,7 +320,8 @@ impl DapClient {
         let mut output = Vec::new();
         let mut index = 0;
         while index < self.events.len() {
-            let is_output = self.events[index].get("event").and_then(Value::as_str) == Some("output");
+            let is_output =
+                self.events[index].get("event").and_then(Value::as_str) == Some("output");
             if is_output {
                 if let Some(message) = self.events.remove(index) {
                     if let Some(text) = message.pointer("/body/output").and_then(Value::as_str) {
@@ -410,7 +431,11 @@ impl DebugManager {
             spec.language = language.to_string();
         }
         let mut client = DapClient::start(workspace, &spec).await?;
-        let timeout = if timeout_ms == 0 { DEFAULT_TIMEOUT_MS } else { timeout_ms };
+        let timeout = if timeout_ms == 0 {
+            DEFAULT_TIMEOUT_MS
+        } else {
+            timeout_ms
+        };
         if let Err(message) = client
             .request(
                 "initialize",
@@ -452,7 +477,10 @@ impl DebugManager {
             client.shutdown().await;
             return Err(message);
         }
-        if let Err(message) = client.request("configurationDone", json!({}), timeout).await {
+        if let Err(message) = client
+            .request("configurationDone", json!({}), timeout)
+            .await
+        {
             client.shutdown().await;
             return Err(message);
         }
@@ -486,7 +514,11 @@ impl DebugManager {
         condition: Option<&str>,
         timeout_ms: u64,
     ) -> Result<Value, String> {
-        let timeout = if timeout_ms == 0 { DEFAULT_TIMEOUT_MS } else { timeout_ms };
+        let timeout = if timeout_ms == 0 {
+            DEFAULT_TIMEOUT_MS
+        } else {
+            timeout_ms
+        };
         let session = self.session_mut(session)?;
         let key = path.to_string_lossy().to_string();
         let breakpoints: Vec<Value> = lines
@@ -520,7 +552,11 @@ impl DebugManager {
         }))
     }
 
-    pub fn clear_breakpoints(&mut self, session: Option<&str>, path: Option<&Path>) -> Result<Value, String> {
+    pub fn clear_breakpoints(
+        &mut self,
+        session: Option<&str>,
+        path: Option<&Path>,
+    ) -> Result<Value, String> {
         let session = self.session_mut(session)?;
         match path {
             Some(path) => {
@@ -543,7 +579,13 @@ impl DebugManager {
         }))
     }
 
-    async fn apply_stop_event(&mut self, id: &str, event: &str, body: Value, timeout: u64) -> Result<Value, String> {
+    async fn apply_stop_event(
+        &mut self,
+        id: &str,
+        event: &str,
+        body: Value,
+        timeout: u64,
+    ) -> Result<Value, String> {
         let mut summary = {
             let session = self
                 .sessions
@@ -611,7 +653,11 @@ impl DebugManager {
         action: &str,
         timeout_ms: u64,
     ) -> Result<Value, String> {
-        let timeout = if timeout_ms == 0 { DEFAULT_TIMEOUT_MS } else { timeout_ms };
+        let timeout = if timeout_ms == 0 {
+            DEFAULT_TIMEOUT_MS
+        } else {
+            timeout_ms
+        };
         let id = self.resolve_id(session)?;
         let command = match action {
             "continue" => "continue",
@@ -671,7 +717,11 @@ impl DebugManager {
     }
 
     pub async fn stack(&mut self, session: Option<&str>, timeout_ms: u64) -> Result<Value, String> {
-        let timeout = if timeout_ms == 0 { DEFAULT_TIMEOUT_MS } else { timeout_ms };
+        let timeout = if timeout_ms == 0 {
+            DEFAULT_TIMEOUT_MS
+        } else {
+            timeout_ms
+        };
         let session = self.session_mut(session)?;
         let frames = fetch_stack(session, timeout).await?;
         if let Some(frame_id) = frames
@@ -694,7 +744,11 @@ impl DebugManager {
         frame_id: Option<i64>,
         timeout_ms: u64,
     ) -> Result<Value, String> {
-        let timeout = if timeout_ms == 0 { DEFAULT_TIMEOUT_MS } else { timeout_ms };
+        let timeout = if timeout_ms == 0 {
+            DEFAULT_TIMEOUT_MS
+        } else {
+            timeout_ms
+        };
         let session = self.session_mut(session)?;
         let frame = match frame_id.or(session.frame_id) {
             Some(frame) => frame,
@@ -726,7 +780,11 @@ impl DebugManager {
         frame_id: Option<i64>,
         timeout_ms: u64,
     ) -> Result<Value, String> {
-        let timeout = if timeout_ms == 0 { DEFAULT_TIMEOUT_MS } else { timeout_ms };
+        let timeout = if timeout_ms == 0 {
+            DEFAULT_TIMEOUT_MS
+        } else {
+            timeout_ms
+        };
         let session = self.session_mut(session)?;
         let frame = frame_id.or(session.frame_id);
         let body = session
@@ -765,7 +823,11 @@ impl DebugManager {
         }))
     }
 
-    pub fn remove_watch(&mut self, session: Option<&str>, expression: &str) -> Result<Value, String> {
+    pub fn remove_watch(
+        &mut self,
+        session: Option<&str>,
+        expression: &str,
+    ) -> Result<Value, String> {
         let session = self.session_mut(session)?;
         session.watches.retain(|watch| watch != expression);
         Ok(json!({
@@ -774,8 +836,16 @@ impl DebugManager {
         }))
     }
 
-    pub async fn watches(&mut self, session: Option<&str>, timeout_ms: u64) -> Result<Value, String> {
-        let timeout = if timeout_ms == 0 { DEFAULT_TIMEOUT_MS } else { timeout_ms };
+    pub async fn watches(
+        &mut self,
+        session: Option<&str>,
+        timeout_ms: u64,
+    ) -> Result<Value, String> {
+        let timeout = if timeout_ms == 0 {
+            DEFAULT_TIMEOUT_MS
+        } else {
+            timeout_ms
+        };
         let session = self.session_mut(session)?;
         let expressions = session.watches.clone();
         let frame = session.frame_id;
@@ -845,7 +915,10 @@ async fn ensure_thread(session: &mut DebugSession, timeout: u64) -> Result<i64, 
     if let Some(thread_id) = session.thread_id {
         return Ok(thread_id);
     }
-    let body = session.client.request("threads", json!({}), timeout).await?;
+    let body = session
+        .client
+        .request("threads", json!({}), timeout)
+        .await?;
     let thread_id = body
         .get("threads")
         .and_then(Value::as_array)
@@ -909,13 +982,20 @@ async fn fetch_locals(
     let Some(scope) = scope else {
         return Ok(Vec::new());
     };
-    let reference = scope.get("variablesReference").and_then(Value::as_i64).unwrap_or(0);
+    let reference = scope
+        .get("variablesReference")
+        .and_then(Value::as_i64)
+        .unwrap_or(0);
     if reference <= 0 {
         return Ok(Vec::new());
     }
     let body = session
         .client
-        .request("variables", json!({"variablesReference": reference}), timeout)
+        .request(
+            "variables",
+            json!({"variablesReference": reference}),
+            timeout,
+        )
         .await?;
     let variables: Vec<Value> = body
         .get("variables")
@@ -1045,7 +1125,8 @@ while True:
     #[test]
     fn detects_debug_adapter_by_language() {
         assert!(detect_adapter(Path::new("notes.txt"), None).is_err());
-        let override_spec = detect_adapter(Path::new("app.py"), Some("python3 -u mock_dap.py")).unwrap();
+        let override_spec =
+            detect_adapter(Path::new("app.py"), Some("python3 -u mock_dap.py")).unwrap();
         assert_eq!(override_spec.command, "python3");
         assert_eq!(override_spec.args, vec!["-u", "mock_dap.py"]);
         assert_eq!(language_for_program(Path::new("main.rs")), Some("lldb"));
@@ -1066,7 +1147,14 @@ while True:
         let adapter = format!("python3 -u {}", script.display());
         let mut manager = DebugManager::new();
         let summary = manager
-            .launch(&dir, &program, vec!["--flag".to_string()], false, Some(&adapter), 5000)
+            .launch(
+                &dir,
+                &program,
+                vec!["--flag".to_string()],
+                false,
+                Some(&adapter),
+                5000,
+            )
             .await
             .unwrap();
         let session = summary["session"].as_str().unwrap().to_string();
@@ -1077,8 +1165,14 @@ while True:
             .unwrap();
         assert_eq!(breakpoints["breakpoints"][0]["verified"], true);
         let listed = manager.list_breakpoints(Some(&session)).unwrap();
-        assert_eq!(listed["breakpoints"][program.to_string_lossy().as_ref()][0], 3);
-        let step = manager.step(Some(&session), "continue", 5000).await.unwrap();
+        assert_eq!(
+            listed["breakpoints"][program.to_string_lossy().as_ref()][0],
+            3
+        );
+        let step = manager
+            .step(Some(&session), "continue", 5000)
+            .await
+            .unwrap();
         assert_eq!(step["stopped"], true);
         assert_eq!(step["top_frame"]["name"], "main");
         assert_eq!(step["top_frame"]["line"], 12);
@@ -1086,7 +1180,10 @@ while True:
         let locals = manager.locals(Some(&session), None, 5000).await.unwrap();
         assert_eq!(locals["variables"][0]["name"], "x");
         assert_eq!(locals["variables"][0]["value"], "42");
-        let evaluated = manager.evaluate(Some(&session), "x * 2", None, 5000).await.unwrap();
+        let evaluated = manager
+            .evaluate(Some(&session), "x * 2", None, 5000)
+            .await
+            .unwrap();
         assert_eq!(evaluated["result"], "84");
         manager.add_watch(Some(&session), "x * 2").await.unwrap();
         let watches = manager.watches(Some(&session), 5000).await.unwrap();

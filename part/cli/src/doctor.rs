@@ -50,7 +50,10 @@ pub fn format_doctor(status: &DoctorStatus) -> String {
         "[ok]"
     };
     match &status.config_error {
-        Some(err) => out.push_str(&format!("{config_flag} config: {} ({err})\n", status.config_path)),
+        Some(err) => out.push_str(&format!(
+            "{config_flag} config: {} ({err})\n",
+            status.config_path
+        )),
         None => out.push_str(&format!(
             "{config_flag} config: {} (portable: {}, exists: {})\n",
             status.config_path,
@@ -59,7 +62,11 @@ pub fn format_doctor(status: &DoctorStatus) -> String {
         )),
     }
     for (provider, source) in &status.providers {
-        let flag = if source == "not set" { "[warn]" } else { "[ok]" };
+        let flag = if source == "not set" {
+            "[warn]"
+        } else {
+            "[ok]"
+        };
         out.push_str(&format!("{flag} provider {provider}: {source}\n"));
     }
     out.push_str(&format!(
@@ -103,7 +110,9 @@ pub fn format_doctor(status: &DoctorStatus) -> String {
     out.push_str(&format!("[info] budget: {budget_line}\n"));
     let update_line = match status.update_reachable {
         Some(true) => "api.github.com reachable".to_string(),
-        Some(false) => "api.github.com unreachable (offline-safe; update will fail cleanly)".to_string(),
+        Some(false) => {
+            "api.github.com unreachable (offline-safe; update will fail cleanly)".to_string()
+        }
         None => "not checked".to_string(),
     };
     out.push_str(&format!("[info] update channel: {update_line}\n"));
@@ -119,7 +128,11 @@ pub fn format_doctor(status: &DoctorStatus) -> String {
     ));
     out.push_str(&format!(
         "result: {}\n",
-        if status.healthy() { "healthy" } else { "problems found" }
+        if status.healthy() {
+            "healthy"
+        } else {
+            "problems found"
+        }
     ));
     out
 }
@@ -188,7 +201,9 @@ pub fn collect_doctor() -> DoctorStatus {
         })
         .collect();
     let term = std::env::var("TERM").unwrap_or_default();
-    let colorterm = std::env::var("COLORTERM").unwrap_or_default().to_ascii_lowercase();
+    let colorterm = std::env::var("COLORTERM")
+        .unwrap_or_default()
+        .to_ascii_lowercase();
     let truecolor = colorterm.contains("truecolor")
         || colorterm.contains("24bit")
         || term.to_ascii_lowercase().contains("direct");
@@ -205,7 +220,9 @@ pub fn collect_doctor() -> DoctorStatus {
         budget_daily: config.budget.daily_usd,
         state_dir: paths.state_dir.display().to_string(),
         state_writable: check_state_writable(&paths.state_dir),
-        log_dir: crate::logging::logs_dir(&paths.state_dir).display().to_string(),
+        log_dir: crate::logging::logs_dir(&paths.state_dir)
+            .display()
+            .to_string(),
         last_crash: crate::logging::last_crash_file(&paths.state_dir)
             .map(|path| path.display().to_string()),
         update_reachable: check_update_reachable(),
@@ -303,7 +320,9 @@ mod tests {
         let mut status = sample_status();
         status.last_crash = Some("/home/u/.local/state/tippletree/logs/crash-1.log".to_string());
         let report = format_doctor(&status);
-        assert!(report.contains("[warn] last crash: /home/u/.local/state/tippletree/logs/crash-1.log"));
+        assert!(
+            report.contains("[warn] last crash: /home/u/.local/state/tippletree/logs/crash-1.log")
+        );
     }
 
     #[test]
@@ -325,5 +344,4 @@ mod tests {
         status.budget_daily = None;
         assert!(format_doctor(&status).contains("budget: session $1.0000"));
     }
-
 }

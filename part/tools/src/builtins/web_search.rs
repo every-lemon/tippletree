@@ -273,14 +273,11 @@ fn parse_results_array(value: Option<&Value>, snippet_key: &str) -> Vec<WebSearc
 }
 
 fn parse_duckduckgo(html: &str) -> Vec<WebSearchResult> {
-    let anchor_re = Regex::new(
-        r#"(?s)<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>"#,
-    )
-    .expect("anchor regex");
-    let snippet_re = Regex::new(
-        r#"(?s)<a[^>]*class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</a>"#,
-    )
-    .expect("snippet regex");
+    let anchor_re =
+        Regex::new(r#"(?s)<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>(.*?)</a>"#)
+            .expect("anchor regex");
+    let snippet_re = Regex::new(r#"(?s)<a[^>]*class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</a>"#)
+        .expect("snippet regex");
     let mut snippets = Vec::new();
     for capture in snippet_re.captures_iter(html) {
         let text = capture.get(1).map(|m| m.as_str()).unwrap_or_default();
@@ -448,11 +445,7 @@ impl Tool for WebSearchTool {
                     ToolDisplay::new(ToolKind::Other, "web search").with_preview(preview),
                 ))
             }
-            Err(message) => Ok(ToolOutput::error(
-                ToolKind::Other,
-                "web_search",
-                message,
-            )),
+            Err(message) => Ok(ToolOutput::error(ToolKind::Other, "web_search", message)),
         }
     }
 }

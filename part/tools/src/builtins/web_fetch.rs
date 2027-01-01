@@ -116,8 +116,8 @@ impl Tool for WebFetchTool {
             .unwrap_or(DEFAULT_MAX_CHARS)
             .min(MAX_MAX_CHARS);
         check_policy(ctx, raw_url)?;
-        let mut current = reqwest::Url::parse(raw_url)
-            .map_err(|err| ToolError::InvalidArgs(err.to_string()))?;
+        let mut current =
+            reqwest::Url::parse(raw_url).map_err(|err| ToolError::InvalidArgs(err.to_string()))?;
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(15))
@@ -148,11 +148,16 @@ impl Tool for WebFetchTool {
             response = Some(fetched);
             break;
         }
-        let response = response.ok_or_else(|| ToolError::Other("too many redirects".to_string()))?;
+        let response =
+            response.ok_or_else(|| ToolError::Other("too many redirects".to_string()))?;
         if !response.status().is_success() {
             let status = response.status().as_u16();
             let message = format!("HTTP status {status} for {}", current.as_str());
-            return Ok(ToolOutput::error(ToolKind::Other, current.as_str(), message));
+            return Ok(ToolOutput::error(
+                ToolKind::Other,
+                current.as_str(),
+                message,
+            ));
         }
         let content_type = response
             .headers()

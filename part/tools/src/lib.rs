@@ -1,71 +1,75 @@
-pub mod auto_pr;
 pub mod ast;
+pub mod auto_pr;
 pub mod builtins;
-pub mod ci_watch;
-pub mod issues;
-pub mod pr_review;
 pub mod checkpoint;
+pub mod ci_watch;
+pub mod commit;
 pub mod custom;
 pub mod dap;
 pub mod git_ops;
+pub mod issues;
 pub mod lsp_support;
 pub mod mcp;
+pub mod pr_review;
 pub mod quality;
 pub mod registry;
 pub mod remote;
+pub mod review;
 pub mod rust_support;
 pub mod shell_session;
-pub mod review;
 pub mod snapshot;
 pub mod types;
 pub mod util;
 
-pub use builtins::{all_builtin_tools, all_builtin_tools_with_todo};
 pub use auto_pr::{
     create_auto_pr, default_base, format_report, read_conventions, slugify, AutoPrOptions,
     AutoPrReport, PrConventions,
 };
+pub use builtins::todo::{TodoItem, TodoList, TodoStatus};
+pub use builtins::web_search::{WebSearchResult, WebSearchTool};
+pub use builtins::{all_builtin_tools, all_builtin_tools_with_todo};
+pub use checkpoint::{CheckpointError, CheckpointRecord, CheckpointStore};
 pub use ci_watch::{
     format_ci_report, watch_loop, watch_once, CiCheck, CiWatchOptions, CiWatchReport,
     FailureMapping,
+};
+pub use commit::{
+    commit_changes, format_commit_outcome, format_secret_scan, mask_value, scan_diff, scan_paths,
+    scan_staged, scan_staged_or_all, scan_text, CommitOptions, CommitOutcome, SecretFinding,
+    SecretScanReport,
+};
+pub use git_ops::{
+    blame, branches, conflict_report, current_branch, discover_repo, parse_porcelain, remotes,
+    run_git, stash_list, status, suggest_commit_message, worktrees, GitBlameLine, GitBranchInfo,
+    GitConflictReport, GitRemoteInfo, GitStashEntry, GitStatusEntry, GitStatusReport,
+    GitWorktreeInfo,
 };
 pub use issues::{
     assign_issue, close_issue, comment_issue, create_issue, format_issue_detail, format_issue_list,
     get_issue, label_issue, list_issues, IssueComment, IssueDetail, IssueSummary,
     IssueTrackerOptions,
 };
-pub use pr_review::{
-    format_review_report, review_pr, PrReviewOptions, PrReviewReport, ReviewGroup, ReviewItem,
-};
-pub use builtins::todo::{TodoItem, TodoList, TodoStatus};
-pub use builtins::web_search::{WebSearchResult, WebSearchTool};
-pub use checkpoint::{CheckpointError, CheckpointRecord, CheckpointStore};
-pub use mcp::{
-    load_mcp_servers, McpCallResult, McpClient, McpError, McpPrompt, McpPromptArgument,
-    McpPromptCommand, McpPromptResult, McpReport, McpResource, McpResourceContent,
-    McpResourceTool, McpTool, McpToolDefinition,
-};
-pub use registry::{permission_for_config, Execution, McpConnection, Tool, ToolRegistry};
-pub use git_ops::{
-    blame, branches, conflict_report, current_branch, discover_repo, parse_porcelain, remotes,
-    run_git, status, stash_list, suggest_commit_message, worktrees, GitBlameLine, GitBranchInfo,
-    GitConflictReport, GitRemoteInfo, GitStatusEntry, GitStatusReport, GitStashEntry,
-    GitWorktreeInfo,
-};
 pub use lsp_support::{
     detect_server, diagnostics_for_files, language_for_path, Language, LspClient, ServerSpec,
 };
-pub use rust_support::{
-    detect_project, diagnostics_json, lsp_action, parse_cargo_messages, run_cargo,
-    RustDiagnostic, RustProjectInfo,
+pub use mcp::{
+    load_mcp_servers, McpCallResult, McpClient, McpError, McpPrompt, McpPromptArgument,
+    McpPromptCommand, McpPromptResult, McpReport, McpResource, McpResourceContent, McpResourceTool,
+    McpTool, McpToolDefinition,
 };
-pub use snapshot::{
-    is_risky_command, RestoreReport, SnapshotLimits, SnapshotMeta, SnapshotStore,
+pub use pr_review::{
+    format_review_report, review_pr, PrReviewOptions, PrReviewReport, ReviewGroup, ReviewItem,
 };
+pub use registry::{permission_for_config, Execution, McpConnection, Tool, ToolRegistry};
 pub use review::{
     apply_choices, diff_hunks, preview_change, AutoApproveReviewer, ChangeReviewer, HunkChoice,
     PendingChange, PendingHunk, ReviewResponse, ReviewTool,
 };
+pub use rust_support::{
+    detect_project, diagnostics_json, lsp_action, parse_cargo_messages, run_cargo, RustDiagnostic,
+    RustProjectInfo,
+};
+pub use snapshot::{is_risky_command, RestoreReport, SnapshotLimits, SnapshotMeta, SnapshotStore};
 pub use types::{
     ToolContext, ToolDefinition, ToolDisplay, ToolError, ToolKind, ToolOutput, ToolSource,
 };

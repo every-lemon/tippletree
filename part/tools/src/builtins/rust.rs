@@ -21,11 +21,16 @@ fn resolve_file(ctx: &ToolContext, path: &str) -> Result<PathBuf, ToolError> {
     }
     let candidate = Path::new(trimmed);
     if candidate.is_absolute()
-        || candidate
-            .components()
-            .any(|component| matches!(component, Component::ParentDir | Component::RootDir | Component::Prefix(_)))
+        || candidate.components().any(|component| {
+            matches!(
+                component,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        })
     {
-        return Err(ToolError::InvalidArgs("path must stay inside the workspace".to_string()));
+        return Err(ToolError::InvalidArgs(
+            "path must stay inside the workspace".to_string(),
+        ));
     }
     let resolved = workspace_root(ctx).join(candidate);
     if let Some(sandbox) = &ctx.sandbox {
@@ -37,7 +42,13 @@ fn resolve_file(ctx: &ToolContext, path: &str) -> Result<PathBuf, ToolError> {
 }
 
 fn preview_content(content: String) -> String {
-    content.lines().next().unwrap_or("").chars().take(120).collect()
+    content
+        .lines()
+        .next()
+        .unwrap_or("")
+        .chars()
+        .take(120)
+        .collect()
 }
 
 pub struct RustProjectTool;
@@ -74,7 +85,8 @@ impl Tool for RustProjectTool {
                 .unwrap_or_else(|_| "{}".to_string());
                 Ok(ToolOutput::new(
                     content.clone(),
-                    ToolDisplay::new(ToolKind::Other, "rust project").with_preview(preview_content(content)),
+                    ToolDisplay::new(ToolKind::Other, "rust project")
+                        .with_preview(preview_content(content)),
                 ))
             }
             None => Ok(ToolOutput::error(
@@ -114,7 +126,11 @@ impl Tool for RustCheckTool {
     async fn execute(&self, _input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
         let root = workspace_root(ctx);
         if rust_support::detect_project(root).is_none() {
-            return Ok(ToolOutput::error(ToolKind::Other, "rust check", "no Cargo.toml found"));
+            return Ok(ToolOutput::error(
+                ToolKind::Other,
+                "rust check",
+                "no Cargo.toml found",
+            ));
         }
         let args = vec![
             "check".to_string(),
@@ -142,7 +158,8 @@ impl Tool for RustCheckTool {
                 .unwrap_or_else(|_| "{}".to_string());
                 Ok(ToolOutput::new(
                     content.clone(),
-                    ToolDisplay::new(ToolKind::Other, "cargo check").with_preview(preview_content(content)),
+                    ToolDisplay::new(ToolKind::Other, "cargo check")
+                        .with_preview(preview_content(content)),
                 ))
             }
             Err(message) => Ok(ToolOutput::error(ToolKind::Other, "rust check", message)),
@@ -182,16 +199,28 @@ impl Tool for CargoTaskTool {
         let root = workspace_root(ctx);
         let task = input.get("task").and_then(Value::as_str).unwrap_or("check");
         if rust_support::detect_project(root).is_none() {
-            return Ok(ToolOutput::error(ToolKind::Other, "cargo task", "no Cargo.toml found"));
+            return Ok(ToolOutput::error(
+                ToolKind::Other,
+                "cargo task",
+                "no Cargo.toml found",
+            ));
         }
         if !matches!(task, "build" | "check" | "test" | "clippy" | "fmt") {
-            return Err(ToolError::InvalidArgs(format!("unknown cargo task `{task}`")));
+            return Err(ToolError::InvalidArgs(format!(
+                "unknown cargo task `{task}`"
+            )));
         }
         let mut args = vec![task.to_string()];
         let extra: Vec<String> = input
             .get("args")
             .and_then(Value::as_array)
-            .map(|items| items.iter().filter_map(Value::as_str).map(str::to_string).collect())
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
             .unwrap_or_default();
         if task == "fmt" {
             if input.get("check").and_then(Value::as_bool).unwrap_or(false) {
@@ -263,10 +292,18 @@ impl Tool for RustFixTool {
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
         let root = workspace_root(ctx);
         if rust_support::detect_project(root).is_none() {
-            return Ok(ToolOutput::error(ToolKind::Other, "rust fix", "no Cargo.toml found"));
+            return Ok(ToolOutput::error(
+                ToolKind::Other,
+                "rust fix",
+                "no Cargo.toml found",
+            ));
         }
         let mode = input.get("mode").and_then(Value::as_str).unwrap_or("all");
-        let rounds = input.get("max_rounds").and_then(Value::as_u64).unwrap_or(2).clamp(1, 4) as usize;
+        let rounds = input
+            .get("max_rounds")
+            .and_then(Value::as_u64)
+            .unwrap_or(2)
+            .clamp(1, 4) as usize;
         let mut steps = Vec::new();
         if matches!(mode, "fmt" | "all") {
             match rust_support::run_cargo(root, &["fmt".to_string()]) {
@@ -287,7 +324,10 @@ impl Tool for RustFixTool {
                 match rust_support::run_cargo(root, &args) {
                     Ok((ok, stdout, stderr)) => {
                         let diagnostics = rust_support::parse_cargo_messages(&stdout);
-                        let fixed = diagnostics.iter().filter(|item| item.level == "warning").count();
+                        let fixed = diagnostics
+                            .iter()
+                            .filter(|item| item.level == "warning")
+                            .count();
                         steps.push(json!({"step": format!("clippy fix round {}", round + 1), "ok": ok, "diagnostics": diagnostics.len(), "stderr": stderr.chars().take(1000).collect::<String>()}));
                         if ok || fixed == 0 {
                             break;
@@ -302,7 +342,11 @@ impl Tool for RustFixTool {
         }
         let check = rust_support::run_cargo(
             root,
-            &["check".to_string(), "--message-format=json".to_string(), "--quiet".to_string()],
+            &[
+                "check".to_string(),
+                "--message-format=json".to_string(),
+                "--quiet".to_string(),
+            ],
         );
         let (ok, diagnostics) = match check {
             Ok((ok, stdout, stderr)) => (
@@ -316,8 +360,10 @@ impl Tool for RustFixTool {
             ),
             Err(message) => (false, json!({"stderr": message})),
         };
-        let content = serde_json::to_string_pretty(&json!({"ok": ok, "mode": mode, "steps": steps, "check": diagnostics}))
-            .unwrap_or_else(|_| "{}".to_string());
+        let content = serde_json::to_string_pretty(
+            &json!({"ok": ok, "mode": mode, "steps": steps, "check": diagnostics}),
+        )
+        .unwrap_or_else(|_| "{}".to_string());
         Ok(ToolOutput::new(
             content.clone(),
             ToolDisplay::new(ToolKind::Other, "rust fix").with_preview(preview_content(content)),
@@ -355,7 +401,10 @@ impl Tool for RustLspTool {
     }
 
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
-        let action = input.get("action").and_then(Value::as_str).unwrap_or("diagnostics");
+        let action = input
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or("diagnostics");
         let path_text = input
             .get("path")
             .and_then(Value::as_str)
@@ -372,7 +421,8 @@ impl Tool for RustLspTool {
         let cwd = workspace_root(ctx).to_path_buf();
         match rust_support::lsp_action(&cwd, action, &path, line, character).await {
             Ok(result) => {
-                let content = serde_json::to_string_pretty(&result).unwrap_or_else(|_| "{}".to_string());
+                let content =
+                    serde_json::to_string_pretty(&result).unwrap_or_else(|_| "{}".to_string());
                 Ok(ToolOutput::new(
                     content.clone(),
                     ToolDisplay::new(ToolKind::Other, format!("rust-analyzer {action}"))
