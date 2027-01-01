@@ -126,10 +126,7 @@ impl Tool for ToolOutputTool {
             .get("id")
             .and_then(Value::as_str)
             .ok_or_else(|| ToolError::InvalidArgs("missing id".to_string()))?;
-        let text = self
-            .store
-            .load(id)
-            .map_err(|err| ToolError::NotFound(err))?;
+        let text = self.store.load(id).map_err(ToolError::NotFound)?;
         match action {
             "read" => {
                 let offset = input
