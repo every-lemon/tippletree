@@ -312,6 +312,24 @@ impl Default for CoverageConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct AuditConfig {
+    pub auto_after_edit: bool,
+    pub command: String,
+    pub timeout: u64,
+}
+
+impl Default for AuditConfig {
+    fn default() -> Self {
+        Self {
+            auto_after_edit: false,
+            command: String::new(),
+            timeout: 180_000,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ShellConfig {
     pub persistent: bool,
 }
@@ -340,6 +358,26 @@ impl Default for DebugConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct ToolOutputConfig {
+    pub compress: bool,
+    pub max_chars: usize,
+    pub head_lines: usize,
+    pub tail_lines: usize,
+}
+
+impl Default for ToolOutputConfig {
+    fn default() -> Self {
+        Self {
+            compress: true,
+            max_chars: 20_000,
+            head_lines: 80,
+            tail_lines: 40,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ToolsConfig {
     pub default: Permission,
     pub permissions: BTreeMap<String, Permission>,
@@ -350,8 +388,10 @@ pub struct ToolsConfig {
     pub snapshot: SnapshotConfig,
     pub lint: LintConfig,
     pub coverage: CoverageConfig,
+    pub audit: AuditConfig,
     pub shell: ShellConfig,
     pub debug: DebugConfig,
+    pub tool_output: ToolOutputConfig,
 }
 
 impl Default for ToolsConfig {
@@ -366,8 +406,10 @@ impl Default for ToolsConfig {
             snapshot: SnapshotConfig::default(),
             lint: LintConfig::default(),
             coverage: CoverageConfig::default(),
+            audit: AuditConfig::default(),
             shell: ShellConfig::default(),
             debug: DebugConfig::default(),
+            tool_output: ToolOutputConfig::default(),
         }
     }
 }
@@ -884,6 +926,28 @@ impl Default for TriageConfig {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct ApprovalPushConfig {
+    pub enabled: bool,
+    pub provider: String,
+    pub url: String,
+    pub public_url: String,
+    pub timeout_secs: u64,
+}
+
+impl Default for ApprovalPushConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            provider: "ntfy".to_string(),
+            url: String::new(),
+            public_url: String::new(),
+            timeout_secs: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct IssuesConfig {
     pub provider: String,
     pub repo: Option<String>,
@@ -1012,6 +1076,7 @@ pub struct Config {
     pub pr_review: PrReviewConfig,
     pub ci_watch: CiWatchConfig,
     pub commit: CommitConfig,
+    pub approval_push: ApprovalPushConfig,
     pub issues: IssuesConfig,
     pub budget: BudgetConfig,
     pub roles: ModelRolesConfig,
@@ -1042,6 +1107,7 @@ impl Default for Config {
             pr_review: PrReviewConfig::default(),
             ci_watch: CiWatchConfig::default(),
             commit: CommitConfig::default(),
+            approval_push: ApprovalPushConfig::default(),
             issues: IssuesConfig::default(),
             budget: BudgetConfig::default(),
             roles: ModelRolesConfig::default(),
