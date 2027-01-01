@@ -28,6 +28,36 @@ response reports `truncated: true` when the cap bites.
 Offline mode (`--offline`, `TIPPLETREE_OFFLINE=1`, or `[general] offline = true`)
 refuses the tool before any socket is opened.
 
+## Saved requests
+
+Reusable requests live in TOML files under `.tippletree/http-requests/` in the
+project and `~/.config/tippletree/http-requests/` for the user; a project file
+wins when both define the same name. Each file is a table of named requests:
+
+```toml
+[get_user]
+description = "Fetch one user"
+method = "GET"
+url = "https://api.example.test/users/{{id}}"
+headers = { Accept = "application/json" }
+auth = { kind = "bearer", secret = "env:API_TOKEN" }
+params = { id = "1" }
+```
+
+`{{name}}` placeholders in `url`, `query`, `headers`, `form`, `body`, and JSON
+body strings are filled from the request's `params` defaults and then from the
+override passed at call time; a placeholder with no value fails the call and
+names the missing parameters.
+
+- Run one from the tool with `request: "get_user"` plus `params: {"id": "42"}`
+  in place of the request fields, or from the CLI with
+  `tipple http run get_user --param id=42`.
+- `tipple http list` prints each saved request's name, method, URL, and
+  description; `tipple http show get_user` prints its full definition with
+  sensitive header values and auth secrets shown only as their reference.
+- A malformed TOML file is reported as a warning and skipped instead of
+  breaking the other files.
+
 ## Auth and secret references
 
 `auth` names a `kind` and a `secret` reference:

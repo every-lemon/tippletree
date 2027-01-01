@@ -31,6 +31,12 @@ First release of TippleTree, a terminal coding agent.
   from `env:NAME` or `[secrets] refs` references (bearer, basic, custom header),
   returning status, headers, and a size-capped body with resolved secrets and
   sensitive headers redacted to `***`; documented in docs/http-client.md.
+- Saved HTTP requests: `.tippletree/http-requests/*.toml` (and the user-level
+  `~/.config/tippletree/http-requests/`) hold named requests with `{{param}}`
+  placeholders and default values; `http_request` runs one by name through
+  `request` plus `params`, and `tipple http list|show|run` lists, shows, and
+  sends them with `--param name=value` overrides, showing sensitive header
+  values as `***` in `show` output.
 
 - Shell allowlist mode for policy rules: `[policy] shell_allowlist_mode = true` with `shell_allowlist` command prefixes or glob patterns lets listed shell commands run without asking while everything else asks, with explicit denies still winning, conservative handling of env assignments, pipelines, subshells, and sudo, and dry-run explanations naming the matched entry.
 - SQL tool `indexes` action: lists each index with its table, name,

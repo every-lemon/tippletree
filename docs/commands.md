@@ -496,6 +496,25 @@ tipple snippets list
 tipple snippets show tests
 ```
 
+### `tipple http`
+
+Saved HTTP requests are reusable API calls stored as TOML under
+`.tippletree/http-requests/*.toml` and
+`$XDG_CONFIG_HOME/tippletree/http-requests/*.toml` (project overrides global).
+A file holds one table per request name with `url`, `method`, `headers`,
+`query`, `body`/`json`/`form`, `auth`, and `params` defaults; `{{name}}`
+placeholders in the request are filled from the defaults plus `--param`
+overrides. `tipple http list` prints each request, `tipple http show` prints
+one with sensitive header values masked as `***`, and `tipple http run` sends
+it; the `http_request` tool runs the same saved requests through `request` and
+`params` (see [http-client.md](http-client.md)).
+
+```sh
+tipple http list
+tipple http show get_user
+tipple http run get_user --param id=42
+```
+
 ## `tipple agent`
 
 Manage user-defined agents (markdown files in the config or project `agents/`
