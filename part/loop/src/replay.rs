@@ -500,7 +500,7 @@ pub fn replay_tools(fixture: &SessionFixture) -> Vec<Arc<dyn Tool>> {
     order
         .into_iter()
         .map(|name| {
-            let outputs = queues.remove(&name).unwrap();
+            let outputs = queues.remove(&name).unwrap_or_default();
             Arc::new(ReplayTool {
                 description: format!("replayed output for {name}"),
                 schema: serde_json::json!({"type": "object"}),
