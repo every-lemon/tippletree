@@ -1111,6 +1111,8 @@ pub struct Config {
     pub issues: IssuesConfig,
     pub budget: BudgetConfig,
     pub roles: ModelRolesConfig,
+    pub policy: PolicyConfig,
+    pub audit: AuditConfig,
     pub semantic_search: SemanticSearchConfig,
     #[serde(default)]
     pub keys: BTreeMap<String, String>,
@@ -1141,6 +1143,8 @@ impl Default for Config {
             issues: IssuesConfig::default(),
             budget: BudgetConfig::default(),
             roles: ModelRolesConfig::default(),
+            policy: PolicyConfig::default(),
+            audit: AuditConfig::default(),
             semantic_search: SemanticSearchConfig::default(),
             keys: BTreeMap::new(),
         }
