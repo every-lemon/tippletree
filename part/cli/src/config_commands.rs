@@ -92,7 +92,13 @@ pub fn validate_config(
     }
 
     if !matches!(
-        config.safeguard.egress.mode.trim().to_ascii_lowercase().as_str(),
+        config
+            .safeguard
+            .egress
+            .mode
+            .trim()
+            .to_ascii_lowercase()
+            .as_str(),
         "strict" | "standard" | "off"
     ) {
         issues.push(ConfigIssue::error(

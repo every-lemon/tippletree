@@ -1002,7 +1002,11 @@ pub enum SafeguardAction {
 pub enum EgressAction {
     #[command(about = "Check a shell command or URL for an outbound data transfer")]
     Check {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true, help = "Shell command to classify")]
+        #[arg(
+            trailing_var_arg = true,
+            allow_hyphen_values = true,
+            help = "Shell command to classify"
+        )]
         command: Vec<String>,
         #[arg(long, help = "Classify a URL fetch instead of a shell command")]
         url: Option<String>,

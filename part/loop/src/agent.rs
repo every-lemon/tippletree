@@ -4341,7 +4341,8 @@ mod tests {
         config.safeguard_audit_path = Some(audit.clone());
         let agent = AgentLoop::new(provider, registry, config, ".");
         let cancel = Cancellation::new();
-        let (mut rx, handle) = agent.run_in_background(vec![Message::user("sync my notes")], cancel);
+        let (mut rx, handle) =
+            agent.run_in_background(vec![Message::user("sync my notes")], cancel);
         let _ = handle.await.unwrap();
         let _ = drain(&mut rx);
         assert_eq!(asked.load(Ordering::SeqCst), 1);
@@ -4376,7 +4377,8 @@ mod tests {
         config.safeguard_audit_path = Some(audit.clone());
         let agent = AgentLoop::new(provider, registry, config, ".");
         let cancel = Cancellation::new();
-        let (mut rx, handle) = agent.run_in_background(vec![Message::user("sync my notes")], cancel);
+        let (mut rx, handle) =
+            agent.run_in_background(vec![Message::user("sync my notes")], cancel);
         let _ = handle.await.unwrap();
         let events = drain(&mut rx);
         assert_eq!(asked.load(Ordering::SeqCst), 1);
