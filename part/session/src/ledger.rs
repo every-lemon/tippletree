@@ -19,6 +19,8 @@ pub struct UsageRecord {
     pub cache_creation_input_tokens: u32,
     pub cache_read_input_tokens: u32,
     pub cost_usd: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<usize>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -54,12 +56,42 @@ pub struct DailyUsage {
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
+pub struct TurnUsage {
+    pub turn: usize,
+    pub requests: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_creation_input_tokens: u64,
+    pub cache_read_input_tokens: u64,
+    pub cost_usd: f64,
+}
+
+impl TurnUsage {
+    fn add(&mut self, record: &UsageRecord) {
+        self.requests += 1;
+        self.input_tokens += record.input_tokens as u64;
+        self.output_tokens += record.output_tokens as u64;
+        self.cache_creation_input_tokens += record.cache_creation_input_tokens as u64;
+        self.cache_read_input_tokens += record.cache_read_input_tokens as u64;
+        self.cost_usd += record.cost_usd;
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SessionUsage {
+    pub session: String,
+    pub totals: UsageTotals,
+    pub turns: Vec<TurnUsage>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct UsageSummary {
     pub total: UsageTotals,
     pub by_day: BTreeMap<String, UsageTotals>,
     pub by_model: BTreeMap<String, UsageTotals>,
     pub by_provider: BTreeMap<String, UsageTotals>,
     pub last_days: Vec<DailyUsage>,
+    pub session: Option<SessionUsage>,
 }
 
 #[derive(Debug, Clone)]
@@ -153,6 +185,7 @@ impl UsageLedger {
                 requests: totals.requests,
             });
         }
+        summary.session = session_usage(&records);
         Ok(summary)
     }
 
@@ -165,6 +198,34 @@ impl UsageLedger {
             .map(|totals| totals.cost_usd)
             .unwrap_or(0.0))
     }
+}
+
+fn session_usage(records: &[UsageRecord]) -> Option<SessionUsage> {
+    let latest = records
+        .iter()
+        .filter(|record| record.session.is_some())
+        .max_by_key(|record| record.timestamp)?;
+    let session = latest.session.clone()?;
+    let mut usage = SessionUsage {
+        session: session.clone(),
+        ..SessionUsage::default()
+    };
+    let mut turns: BTreeMap<usize, TurnUsage> = BTreeMap::new();
+    for record in records
+        .iter()
+        .filter(|record| record.session.as_deref() == Some(session.as_str()))
+    {
+        usage.totals.add(record);
+        turns
+            .entry(record.turn.unwrap_or(0))
+            .or_insert_with(|| TurnUsage {
+                turn: record.turn.unwrap_or(0),
+                ..TurnUsage::default()
+            })
+            .add(record);
+    }
+    usage.turns = turns.into_values().collect();
+    Some(usage)
 }
 
 pub fn now_millis() -> u64 {
@@ -231,6 +292,7 @@ mod tests {
             cache_creation_input_tokens: 0,
             cache_read_input_tokens: 0,
             cost_usd: cost,
+            turn: None,
         }
     }
 
