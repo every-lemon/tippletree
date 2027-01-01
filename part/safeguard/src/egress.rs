@@ -502,11 +502,26 @@ fn parse_remote(spec: &str) -> Option<String> {
             return host_from_authority(authority);
         }
     }
-    if let Some((left, right)) = spec.split_once(':') {
+    if let Some(index) = colon_outside_brackets(spec) {
+        let (left, right) = spec.split_at(index);
+        let right = &right[1..];
         if left.is_empty() || left.contains('/') || left.contains('=') || right.starts_with("//") {
             return None;
         }
         return host_from_authority(left);
+    }
+    None
+}
+
+fn colon_outside_brackets(spec: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    for (index, ch) in spec.char_indices() {
+        match ch {
+            '[' => depth += 1,
+            ']' => depth = depth.saturating_sub(1),
+            ':' if depth == 0 => return Some(index),
+            _ => {}
+        }
     }
     None
 }
@@ -1777,6 +1792,18 @@ mod tests {
         assert_eq!(outcome.host.as_deref(), Some("[fd00::1]"));
         assert_eq!(outcome.rule, "egress.unknown_host");
         assert!(matches!(outcome.decision, Decision::Confirm(_)));
+        assert_eq!(
+            parse_remote("scp://user@[fd00::1]/tmp/").as_deref(),
+            Some("[fd00::1]")
+        );
+        assert_eq!(
+            parse_remote("user@[fd00::1]:/tmp/").as_deref(),
+            Some("[fd00::1]")
+        );
+        assert_eq!(
+            parse_remote("user@host.example:repo").as_deref(),
+            Some("host.example")
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
