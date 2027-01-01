@@ -59,6 +59,7 @@ First release of TippleTree, a terminal coding agent.
   the related docs pages, and `tipple init` prints where to find them.
 
 ### CLI
+- Policy rules resolve symlinks before matching: `[policy]` write/read rules now also test the canonical path of a target, so a symlink inside the workspace that points into a denied directory (`secrets/**`) no longer bypasses the rule.
 - `http_request` redirects re-check the web host policy on every hop instead of following internal targets after a public redirect, and stop after five hops with a clear error.
 - Container sandbox commands scrub the environment: `docker info`, `docker run`/`exec`/`rm`/`build`, and container cleanup spawn with the same blocked-variable filter as the `shell` and `remote` tools, so provider keys and tokens are not inherited by the docker CLI.
 - Policy docs: docs/policy.md now lists the git tools under the read, write, and exec actions and describes how their equivalent commands and path arguments are matched.
