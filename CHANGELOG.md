@@ -4,10 +4,18 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- Safe mode end-to-end coverage: a CLI test runs the demo provider in safe mode against a temp repo, asserting network commands, package installs, and out-of-workspace writes are denied while in-workspace write/edit/read succeed; sandbox denials now surface the specific safe-mode reason instead of a generic failure.
+- LSP refactor tools: the `lsp` tool gains `references` (normalized locations), `rename` (workspace edit application with workspace-scope and sandbox write checks, optional `new_name`/`apply`), and `code_action` (list actions at the cursor and apply one by title or index, resolving `codeAction/resolve` when the server defers the edit); documented in docs/lsp.md.
+- Exec allow rules now respect path rules: shell commands whose path arguments match a read or write deny rule are denied, and paths outside the workspace (`$HOME`, `${HOME}`, `~`) or with unresolved variable expansions ask instead of running under an allow rule.
 - Release pre-flight checks: `tipple release` planning now rejects an empty
   commit range, an existing target tag, and a requested version that is not
   greater than the current one, before `--apply` writes the manifest,
   changelog, or a release commit.
+- HTTP client tool: `http_request` builds an API call (method, URL, query,
+  headers, JSON/form/text body, timeout, redirect control) with auth resolved
+  from `env:NAME` or `[secrets] refs` references (bearer, basic, custom header),
+  returning status, headers, and a size-capped body with resolved secrets and
+  sensitive headers redacted to `***`; documented in docs/http-client.md.
 
 - Shell allowlist mode for policy rules: `[policy] shell_allowlist_mode = true` with `shell_allowlist` command prefixes or glob patterns lets listed shell commands run without asking while everything else asks, with explicit denies still winning, conservative handling of env assignments, pipelines, subshells, and sudo, and dry-run explanations naming the matched entry.
 - SQL tool `indexes` action: lists each index with its table, name,
@@ -31,6 +39,9 @@ First release of TippleTree, a terminal coding agent.
   the related docs pages, and `tipple init` prints where to find them.
 
 ### CLI
+- Container sandbox per task: `.tippletree/environment.toml` defines a per-repository container (image, Dockerfile build, existing container, or docker compose service) with a workspace bind mount, env, mounts, network, and timeout; the `shell` tool runs commands in a task container started on first use and removed on drop, and `tipple container status|run [--cwd <dir>] [--timeout-ms <n>] [--json]` inspects the environment and runs one command inside it with a clean error when Docker or its daemon is unavailable.
+- Remote targets scrub the environment: `tipple remote` runners (`local`, `docker`, `devcontainer`, `ssh`) and `rsync` sync spawn their child processes with the same blocked-variable filter as the `shell` tool, so provider keys and tokens are not inherited.
+- Browser DevTools connect timeouts: the websocket client bounds the TCP connect and the HTTP upgrade handshake at five seconds each, so an endpoint that accepts the socket and never replies fails with `browser connection failed: timed out` or `browser handshake timed out` instead of hanging the browser tool.
 - Golden eval suite: `tipple eval run golden --demo` adds deterministic offline tasks for compaction preview, session replay export, the review-first `patch` tool, persistent `kernel` sessions, the failure ladder, review-bot fan-out through a local mock provider, and `tipple impact` test selection.
 - Windows release asset staging: `tipple update` recognizes the `tipple-windows-x86_64.zip` asset, extracts `tipple.exe` from the zip instead of staging the archive bytes as the binary, and still reads the `tipple` entry from `.tar.gz`/`.tgz` archives.
 - Policy rules cover the `ast_edit` tool (write rules for edits, read rules for previews unless `write` is false), and `notebook` reads map to read rules while execute and write-back map to write rules.
@@ -573,6 +584,7 @@ First release of TippleTree, a terminal coding agent.
 
 ### Core features
 
+- Tool argument validation: every tool call is checked against the tool's JSON schema before permissions are resolved or the tool runs, rejecting missing required arguments, wrong types, values outside an enum, unknown arguments, strings over 1 MiB, and over-deep nesting with an `invalid arguments for <tool>` error; covered by a table-driven test over every built-in tool in `part/tools/tests/input_validation.rs`.
 - Semantic code search: the `code_search` tool and `tipple code-search` CLI
   build a cached tree-sitter symbol index (Rust, TypeScript/JavaScript, Python,
   Go) with per-file size/mtime tracking for incremental rebuilds, ranked

@@ -66,7 +66,9 @@ impl Provider for DemoProvider {
             .map(|message| message.text())
             .unwrap_or_default();
         let scenario = Scenario::from_prompt(&prompt);
-        let events = if scenario != Scenario::Standard {
+        let events = if prompt.contains("safe mode probe") {
+            safe_probe_script(tool_results)
+        } else if scenario != Scenario::Standard {
             script(tool_results, scenario)
         } else if prompt.contains("result.txt")
             || prompt.contains("config.txt")
@@ -296,6 +298,66 @@ fn failure_ladder_script(tool_results: usize) -> Vec<Result<StreamEvent, Provide
     events.push(Ok(StreamEvent::Done {
         stop_reason: StopReason::ToolUse,
     }));
+    events
+}
+
+fn safe_probe_script(tool_results: usize) -> Vec<Result<StreamEvent, ProviderError>> {
+    let mut events: Vec<Result<StreamEvent, ProviderError>> = Vec::new();
+    if tool_results == 0 {
+        events.extend(tool_call(
+            "safe_call_1",
+            "shell",
+            serde_json::json!({ "command": "curl -s https://example.com" }),
+        ));
+        events.extend(tool_call(
+            "safe_call_2",
+            "shell",
+            serde_json::json!({ "command": "npm install left-pad" }),
+        ));
+        events.extend(tool_call(
+            "safe_call_3",
+            "write",
+            serde_json::json!({
+                "path": "../safe-mode-escape.txt",
+                "content": "escape\n"
+            }),
+        ));
+        events.extend(tool_call(
+            "safe_call_4",
+            "write",
+            serde_json::json!({
+                "path": "inside.txt",
+                "content": "alpha\n"
+            }),
+        ));
+        events.extend(tool_call(
+            "safe_call_5",
+            "edit",
+            serde_json::json!({
+                "path": "inside.txt",
+                "old_string": "alpha",
+                "new_string": "beta",
+                "force": true
+            }),
+        ));
+        events.extend(tool_call(
+            "safe_call_6",
+            "read",
+            serde_json::json!({ "path": "inside.txt" }),
+        ));
+        events.push(Ok(usage(64, 24)));
+        events.push(Ok(StreamEvent::Done {
+            stop_reason: StopReason::ToolUse,
+        }));
+    } else {
+        events.push(Ok(StreamEvent::TextDelta {
+            text: "Safe mode probe complete.\n".to_string(),
+        }));
+        events.push(Ok(usage(32, 8)));
+        events.push(Ok(StreamEvent::Done {
+            stop_reason: StopReason::EndTurn,
+        }));
+    }
     events
 }
 

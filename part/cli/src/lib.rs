@@ -7,6 +7,8 @@ pub mod bench_commands;
 pub mod chat;
 pub mod checklist_commands;
 pub mod config_commands;
+pub mod conflict_commands;
+pub mod container_commands;
 pub mod dashboard;
 pub mod dashboard_serve;
 pub mod db_commands;
@@ -1113,6 +1115,43 @@ pub struct SkillsArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct ConflictsArgs {
+    #[command(subcommand)]
+    pub action: Option<ConflictsAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ConflictsAction {
+    #[command(about = "List files with unresolved merge conflicts")]
+    List {
+        #[arg(long, help = "Print the conflict list as JSON")]
+        json: bool,
+    },
+    #[command(about = "Show both sides of every conflict with context and recent commits")]
+    Show {
+        #[arg(help = "Conflicted file to show (defaults to all of them)")]
+        file: Option<String>,
+        #[arg(long, help = "Print the conflicts as JSON")]
+        json: bool,
+    },
+    #[command(about = "Resolve a conflicted file and print every choice made")]
+    Resolve {
+        #[arg(help = "Conflicted file to resolve")]
+        file: String,
+        #[arg(
+            long,
+            value_name = "SIDE",
+            help = "Resolution to apply: ours, theirs, or union"
+        )]
+        choose: String,
+        #[arg(long, help = "Print the resolved content without writing the file")]
+        dry_run: bool,
+        #[arg(long, help = "Compile the affected crate after writing")]
+        verify: bool,
+    },
+}
+
+#[derive(Args, Debug)]
 pub struct ReplayArgs {
     #[arg(help = "Session fixture recorded from a previous run")]
     pub fixture: PathBuf,
@@ -2145,6 +2184,8 @@ pub struct MigrateArgs {
 pub enum Command {
     #[command(about = "Replay a recorded session fixture offline")]
     Replay(ReplayArgs),
+    #[command(about = "Inspect and resolve merge conflicts")]
+    Conflicts(ConflictsArgs),
     #[command(about = "Initialize project or global TippleTree files")]
     Init(InitArgs),
     #[command(
@@ -2297,6 +2338,10 @@ pub enum Command {
     Team(TeamArgs),
     #[command(about = "List, show, or run environment recipes from .tippletree/env.md")]
     Env(EnvArgs),
+    #[command(
+        about = "Inspect the per-repository container environment and run commands inside it"
+    )]
+    Container(ContainerArgs),
     #[command(about = "Inspect or clear local telemetry events")]
     Telemetry(TelemetryArgs),
     #[command(about = "Create a redacted diagnostic bug bundle")]
@@ -2908,6 +2953,38 @@ pub enum EgressAction {
         url: Option<String>,
         #[arg(long, help = "Emit the decision as JSON")]
         json: bool,
+    },
+}
+
+#[derive(Args, Debug)]
+pub struct ContainerArgs {
+    #[command(subcommand)]
+    pub action: Option<ContainerAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ContainerAction {
+    #[command(about = "Show the repository container environment and runtime availability")]
+    Status {
+        #[arg(long, help = "Workspace directory (defaults to the working directory)")]
+        cwd: Option<PathBuf>,
+        #[arg(long, help = "Emit the status as JSON")]
+        json: bool,
+    },
+    #[command(about = "Run a command inside a task container for this repository")]
+    Run {
+        #[arg(long, help = "Workspace directory (defaults to the working directory)")]
+        cwd: Option<PathBuf>,
+        #[arg(long, help = "Timeout in milliseconds")]
+        timeout_ms: Option<u64>,
+        #[arg(long, help = "Emit the run result as JSON")]
+        json: bool,
+        #[arg(
+            trailing_var_arg = true,
+            allow_hyphen_values = true,
+            help = "Command to run"
+        )]
+        command: Vec<String>,
     },
 }
 
@@ -7129,7 +7206,9 @@ fn policy_command(args: PolicyCheckArgs) -> Output {
                 .map(PathBuf::from)
                 .or_else(|| std::env::current_dir().ok())
                 .unwrap_or_else(|| PathBuf::from("."));
-            let mut evaluation = rules.evaluate(parsed, &target, &workspace);
+            let home = std::env::var_os("HOME").map(PathBuf::from);
+            let mut evaluation =
+                rules.evaluate_with_home(parsed, &target, &workspace, home.as_deref());
             if parsed == tipple_sandbox::PolicyAction::Exec
                 && evaluation.decision.is_none()
                 && config.policy.shell_allowlist_mode
@@ -8997,11 +9076,13 @@ fn command_label(command: Option<&Command>) -> &'static str {
         Some(Command::Plugins(_)) => "plugins",
         Some(Command::Eval(_)) => "eval",
         Some(Command::Replay(_)) => "replay",
+        Some(Command::Conflicts(_)) => "conflicts",
         Some(Command::Themes(_)) => "themes",
         Some(Command::Git(_)) => "git",
         Some(Command::Jobs(_)) => "jobs",
         Some(Command::Safeguard(_)) => "safeguard",
         Some(Command::Env(_)) => "env",
+        Some(Command::Container(_)) => "container",
         Some(Command::Telemetry(_)) => "telemetry",
         Some(Command::Bug(_)) => "bug",
         Some(Command::Attach(_)) => "attach",
@@ -9106,6 +9187,9 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Replay(args)) => {
             with_runtime(replay_commands::replay_command(args, cli.cwd.clone()))
         }
+        Some(Command::Conflicts(args)) => {
+            conflict_commands::conflicts_command(args, cli.cwd.clone())
+        }
         Some(Command::Remote(args)) => with_runtime(remote_command(args)),
         Some(Command::Bench(args)) => with_runtime(bench_commands::bench_command(args, demo)),
         Some(Command::Perf(args)) => perf_commands::perf_command(args),
@@ -9122,6 +9206,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Swarm(args)) => swarm_commands::swarm_command(args, cli.cwd.as_deref()),
         Some(Command::Team(args)) => team_commands::team_command(args),
         Some(Command::Env(args)) => env_commands::env_command(args),
+        Some(Command::Container(args)) => with_runtime(container_commands::container_command(args)),
         Some(Command::Telemetry(args)) => telemetry_commands::telemetry_command(args),
         Some(Command::Bug(args)) => telemetry_commands::bug_command(args),
         Some(Command::Attach(args)) => attach_commands::attach_command(args),
