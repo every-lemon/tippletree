@@ -578,12 +578,10 @@ mod tests {
         assert_eq!(registry.permission_for("read"), Permission::Deny);
         assert!(registry.contains("shell"));
         assert!(registry.contains("read"));
-        assert!(
-            registry
-                .definitions()
-                .iter()
-                .any(|definition| definition.name == "grep")
-        );
+        assert!(registry
+            .definitions()
+            .iter()
+            .any(|definition| definition.name == "grep"));
     }
 
     #[test]
