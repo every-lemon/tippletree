@@ -27,6 +27,7 @@ every section has defaults, so an empty file behaves like no file at all.
 | `$XDG_STATE_HOME/tippletree/workspaces.json` | recent workspaces for the `/cwd` picker |
 | `$XDG_CONFIG_HOME/tippletree/memory.md` | global persistent memory entries (one `- entry` per line) |
 | `.tippletree/memory.md` in the workspace | project-scoped persistent memory entries |
+| `.tippletree/env.md` in the workspace or an ancestor | environment recipes listed in the system prompt and runnable with `tipple env` |
 | `.tippletree/agents/`, `.tippletree/commands/`, `.tippletree/skills/` in the workspace | project-scoped definitions (project wins over global on name clashes) |
 | `TIPPLE.md` in the workspace or any ancestor, plus `~/.config/tippletree/TIPPLE.md` | context appended to the system prompt (legacy `TIPPLETREE.md` and `AGENTS.md` fallbacks are still read when `TIPPLE.md` is absent) |
 
@@ -78,6 +79,7 @@ validates the value before saving:
 | `general.log_level` | `error`, `warn`, `info`, `debug`, or `off` |
 | `general.log_file` | log file path |
 | `budget.session_usd`, `budget.daily_usd` | positive amount (`none`/`unset` clears) |
+| `budget.warn_at` | comma-separated fractions between 0 and 1 (`none` restores `0.8`) |
 | `compaction.enabled`, `compaction.threshold`, `compaction.keep_recent_turns` | bool, 0–1 number, integer |
 | `subagents.enabled`, `subagents.max_turns`, `subagents.max_parallel`, `subagents.timeout_secs` | bool and positive integers |
 | `sessions.auto_prune_days` | positive integer (`none`/`unset` clears) |
@@ -354,6 +356,18 @@ built-ins in the `/theme` picker (command palette and `/theme <name>`), the
 settings overlay cycle, `--theme <name>`, and `[general] theme`; selecting a
 theme persists the name in `[general] theme`.
 
+### Theme editor
+
+`/theme editor` (or the "Edit theme" command-palette entry) opens an
+interactive overlay over the 16 colour tokens with live preview. `↑`/`↓`
+select a token, `←`/`→` darken or lighten it, `Enter` applies an exact
+`#rrggbb` hex colour, `n` renames the theme, `r` resets the draft, and `s`
+saves `<name>.toml` into `$XDG_CONFIG_HOME/tippletree/themes/`, reloads the
+catalog, and switches to the new theme. `Esc` cancels and restores the
+previous theme. The saved file is a plain token table, so it can be shared by
+copying it into another machine's user themes folder or into
+`.tippletree/themes/` for a project.
+
 ### `[providers.<name>]`
 
 One table per provider. Known providers: `anthropic`, `openai`,
@@ -568,8 +582,15 @@ See [review.md](review.md) for controls.
 | `blocking_severities` | array | `["critical", "high"]` | severities that require resolution or a logged override |
 | `timeout_secs` | integer | `45` | per-route reviewer timeout before falling back |
 | `fallback` | array | `[]` | optional `[[second_opinion.fallback]]` routes with `model`/`provider` |
+| `consensus` | bool | `false` | require a second model to approve high-risk tool calls before they run |
+| `consensus_tools` | array | `["write", "edit", "apply_patch"]` | tools gated by consensus approval |
+| `block_on_unavailable` | bool | `false` | reject gated calls when no reviewer route is reachable instead of warning and allowing |
 
 Reviewer routes reuse `[roles.reviewer]` and `[general].fallback_models`.
+With `consensus = true`, each gated tool call is sent to a reviewer model with a
+different route before it executes; a rejection returns an error tool result to
+the agent instead of applying the change, and an unreachable reviewer warns and
+allows unless `block_on_unavailable = true`.
 See [review.md](review.md#second-opinion-review-gate) for controls.
 
 ### `[subagents]`
@@ -748,16 +769,20 @@ sign = false
 | --- | --- | --- | --- |
 | `session_usd` | float | unset | per-session spend cap in USD; turns stop once the cap is reached |
 | `daily_usd` | float | unset | per-day spend cap in USD across all sessions |
+| `warn_at` | array of floats | `[0.8]` | cap fractions that trigger threshold alerts, each at most once per session (e.g. `[0.5, 0.8, 0.95]`) |
 
 ```toml
 [budget]
 session_usd = 2.0
 daily_usd = 10.0
+warn_at = [0.5, 0.8, 0.95]
 ```
 
-At 80% of a configured cap the TUI prints a warning notice and tints the
-status-bar cost; at the cap the running turn stops with a notice naming the
-cap. Raise `[budget] session_usd` or `daily_usd` in `config.toml` to lift it.
+Each time spend crosses a `warn_at` fraction of a configured cap the TUI
+prints a warning notice and tints the status-bar cost; at the cap the running
+turn stops with a notice naming the cap. Raise `[budget] session_usd` or
+`daily_usd` in `config.toml` to lift it. `tipple config set budget.warn_at
+0.5,0.8,0.95` edits the thresholds (`none` restores the default `[0.8]`).
 The TUI `/usage` panel and `tipple usage` read the ledger to report totals
 for today, the last days, and by model and provider.
 
