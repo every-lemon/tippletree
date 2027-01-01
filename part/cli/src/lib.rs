@@ -18,7 +18,7 @@ use crate::run::{
 #[derive(Parser, Debug)]
 #[command(
     name = "tipple",
-    about = "Tippletree coding agent",
+    about = "TippleTree coding agent",
     disable_version_flag = true,
     arg_required_else_help = false
 )]

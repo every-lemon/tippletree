@@ -1,6 +1,6 @@
-# Installing Tippletree
+# Installing TippleTree
 
-Tippletree ships as a single Linux x86_64 binary named `tipple`, also
+TippleTree ships as a single Linux x86_64 binary named `tipple`, also
 installed as `tt`.
 
 ## Install script
@@ -52,7 +52,7 @@ verification pass.
 ## Portable mode
 
 If a directory named `tippletree-data` exists next to the `tipple` binary,
-Tippletree runs in portable mode: config and state live inside that folder
+TippleTree runs in portable mode: config and state live inside that folder
 (`tippletree-data/config.toml`, `tippletree-data/state/`) instead of
 `~/.config` and `~/.local/state`. This is useful for USB sticks or
 self-contained project installs.

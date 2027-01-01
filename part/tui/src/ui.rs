@@ -1015,33 +1015,71 @@ fn markdown_lines_opt(
     out
 }
 
+const TERMINAL_ART: &str = include_str!("../../../assets/brand/tippletree-terminal.txt");
+
+fn terminal_art() -> Vec<&'static str> {
+    TERMINAL_ART
+        .split("\n\n")
+        .next()
+        .unwrap_or_default()
+        .lines()
+        .skip(1)
+        .collect()
+}
+
 fn splash_lines(state: &TuiState, width: u16) -> Vec<Line<'static>> {
     let theme = state.theme;
     let title = "T I P P L E T R E E";
     let phase = state.shimmer_phase();
-    let mut spans: Vec<Span<'static>> = vec![Span::raw("   ✻  ")];
+    let center = |text_width: usize| " ".repeat((width as usize).saturating_sub(text_width) / 2);
+    let mut lines: Vec<Line<'static>> = vec![Line::from("")];
+    let art = terminal_art();
+    let art_width = art
+        .iter()
+        .map(|row| row.chars().count())
+        .max()
+        .unwrap_or(0);
+    if art_width > 0 && (width as usize) >= art_width + 4 {
+        let pad = center(art_width);
+        for row in art {
+            if row.is_empty() {
+                lines.push(Line::from(""));
+            } else {
+                lines.push(Line::from(Span::styled(
+                    format!("{pad}{row}"),
+                    Style::default().fg(theme.accent),
+                )));
+            }
+        }
+        lines.push(Line::from(""));
+    }
+    let mut spans: Vec<Span<'static>> = vec![Span::raw(format!("{}✻  ", center(title.chars().count() + 6)))];
     spans.extend(shimmer_spans(title, phase, &theme));
     spans.push(Span::raw("  ✻"));
     let subtitle = format!(
-        "   {}  TippleTree · protocol v{} · offline-ready",
+        "{}  TippleTree · protocol v{} · offline-ready",
         state.spinner_frame(),
         tipple_core::protocol::PROTOCOL_VERSION
     );
-    let tagline = "   Type a prompt and press Enter. / commands · @ files · Esc or q quits.";
-    let rule = format!("   {}", "─".repeat(width.saturating_sub(6).min(34) as usize));
-    vec![
-        Line::from(""),
-        Line::from(spans),
-        Line::from(Span::styled(rule, Style::default().fg(theme.muted))),
-        Line::from(Span::styled(
-            subtitle,
-            Style::default()
-                .fg(theme.foreground)
-                .add_modifier(Modifier::BOLD),
-        )),
-        Line::from(Span::styled(tagline, Style::default().fg(theme.muted))),
-        Line::from(""),
-    ]
+    let tagline = "Type a prompt and press Enter. / commands · @ files · Esc or q quits.";
+    let rule = "─".repeat(width.saturating_sub(6).min(34) as usize);
+    lines.push(Line::from(spans));
+    lines.push(Line::from(Span::styled(
+        format!("{}{rule}", center(rule.chars().count())),
+        Style::default().fg(theme.muted),
+    )));
+    lines.push(Line::from(Span::styled(
+        format!("{}{subtitle}", center(subtitle.chars().count())),
+        Style::default()
+            .fg(theme.foreground)
+            .add_modifier(Modifier::BOLD),
+    )));
+    lines.push(Line::from(Span::styled(
+        format!("{}{tagline}", center(tagline.chars().count())),
+        Style::default().fg(theme.muted),
+    )));
+    lines.push(Line::from(""));
+    lines
 }
 
 fn draw_transcript(frame: &mut Frame, state: &mut TuiState, area: Rect) {
@@ -3870,6 +3908,18 @@ mod tests {
         let text = render(&mut state, 100, 30);
         assert!(text.contains("T I P P L E T R E E"));
         assert!(text.contains("────"));
+    }
+
+    #[test]
+    fn splash_renders_terminal_mark() {
+        let art = terminal_art();
+        assert!(art.iter().any(|row| row.contains('█')));
+        assert!(art.iter().all(|row| row.chars().count() <= 60));
+        let mut state = TuiState::new();
+        let text = render(&mut state, 100, 40);
+        assert!(text.contains("▄▄▄██▄▄▄"));
+        assert!(text.contains("T I P P L E T R E E"));
+        assert!(text.contains("TippleTree"));
     }
 
     #[test]

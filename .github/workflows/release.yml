@@ -37,7 +37,7 @@ jobs:
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
           gh release view "$TAG" >/dev/null 2>&1 || \
-            gh release create "$TAG" --title "Tippletree ${TAG}" --generate-notes
+            gh release create "$TAG" --title "TippleTree ${TAG}" --generate-notes
           gh release upload "$TAG" \
             tipple-linux-x86_64.tar.gz \
             tipple-linux-x86_64.tar.gz.sha256 \
