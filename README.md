@@ -87,6 +87,7 @@ writes `config.toml` for you.
 | `tipple audit` | Audit dependencies for known vulnerabilities (`cargo audit`, `npm audit`, `pip-audit`, or a configured command), sorted by severity with fixed versions and advisory links (`--fix`, `--command`, `--json`); also the `dependency_audit` agent tool, chat/TUI `/audit`, and `[tools.audit]` config |
 | `tipple worklog [start\|stop\|add\|list\|summary\|status]` | Track time per session and task with a start/stop timer or manual entries, list entries with filters, and summarise totals by task and session |
 | `tipple memory [add "<text>" [--project]] [remove <index-or-text>]` | List, add, or remove persistent global/project memory entries |
+| `tipple knowledge [add \"<text>\" [--tag t] [--source s]] [search \"<query>\"] [remove <id-or-text>] [ingest [--path dir]]` | Durable project knowledge entries plus search and doc ingestion (`knowledge` agent tool) |
 | `tipple config [show\|validate\|migrate\|set <key> <value>\|profile ...]` | Print config path/defaults, show redacted TOML, validate values, migrate/back up config, set a scalar key, or manage named profiles per project |
 | `tipple search --semantic <query>` | Search code semantically over a lazy local chunk index with offline token ranking or local Ollama/llama.cpp embeddings (`--rebuild`, `--json`) |
 | `tipple doctor` | Diagnose config, providers, state dir, sandbox, update reachability, terminal |

@@ -13,6 +13,7 @@ pub mod glob;
 pub mod grep;
 pub mod issues;
 pub mod jobs;
+pub mod knowledge;
 pub mod lsp;
 pub mod memory;
 pub mod notebook;

@@ -1283,6 +1283,53 @@ pub struct MemoryArgs {
     pub action: Option<MemoryAction>,
 }
 
+#[derive(Subcommand, Debug)]
+pub enum KnowledgeAction {
+    #[command(about = "Add a knowledge entry")]
+    Add {
+        #[arg(help = "Knowledge text")]
+        text: Vec<String>,
+        #[arg(long = "tag", help = "Attach a tag to the entry")]
+        tag: Vec<String>,
+        #[arg(long, help = "Reference file or URL the fact came from")]
+        source: Option<String>,
+    },
+    #[command(about = "Search knowledge entries")]
+    Search {
+        #[arg(help = "Search query")]
+        query: Vec<String>,
+        #[arg(long, default_value_t = 8, help = "Maximum number of results")]
+        limit: usize,
+    },
+    #[command(about = "Remove a knowledge entry by id, text, or substring")]
+    Remove {
+        #[arg(help = "Entry id, text, or substring")]
+        target: Vec<String>,
+    },
+    #[command(about = "Ingest repository docs and notes into knowledge")]
+    Ingest {
+        #[arg(
+            long,
+            help = "Root directory to scan; defaults to the current directory"
+        )]
+        path: Option<PathBuf>,
+    },
+}
+
+#[derive(Args, Debug)]
+pub struct KnowledgeArgs {
+    #[command(subcommand)]
+    pub action: Option<KnowledgeAction>,
+    #[arg(
+        long,
+        global = true,
+        help = "Use global knowledge instead of project knowledge"
+    )]
+    pub global: bool,
+    #[arg(long, global = true, help = "Emit output as JSON")]
+    pub json: bool,
+}
+
 #[derive(Args, Debug)]
 pub struct InitArgs {
     #[arg(default_value = ".", help = "Project directory to initialize")]
@@ -1372,6 +1419,8 @@ pub enum Command {
     Worklog(WorklogArgs),
     #[command(about = "List, add, or remove persistent memory entries")]
     Memory(MemoryArgs),
+    #[command(about = "Add, search, remove, or ingest project knowledge")]
+    Knowledge(KnowledgeArgs),
     #[command(about = "Check for and apply updates")]
     Update(UpdateArgs),
     #[command(about = "Show, validate, migrate, or set configuration")]
@@ -5244,6 +5293,162 @@ fn remove_memory_entry(
     )))
 }
 
+fn knowledge_entry_json(entry: &tipple_config::KnowledgeEntry) -> serde_json::Value {
+    serde_json::json!({
+        "id": entry.id,
+        "scope": entry.scope.as_str(),
+        "text": entry.text,
+        "tags": entry.tags,
+        "source": entry.source,
+        "created_at": entry.created_at,
+        "updated_at": entry.updated_at,
+    })
+}
+
+fn knowledge_command(args: KnowledgeArgs) -> Output {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let store = tipple_config::KnowledgeStore::from_project_root(&cwd);
+    let selected_scope = if args.global {
+        Some(tipple_config::KnowledgeScope::Global)
+    } else {
+        None
+    };
+    match args.action {
+        None => {
+            let entries = match selected_scope {
+                Some(scope) => store.list_scope(scope),
+                None => store.list(),
+            };
+            match entries {
+                Ok(entries) => {
+                    if args.json {
+                        let values: Vec<serde_json::Value> =
+                            entries.iter().map(knowledge_entry_json).collect();
+                        Output::ok(serde_json::to_string_pretty(&values).unwrap_or_default())
+                    } else if entries.is_empty() {
+                        Output::ok("No knowledge entries.".to_string())
+                    } else {
+                        let hits: Vec<tipple_config::KnowledgeHit> = entries
+                            .into_iter()
+                            .map(|entry| tipple_config::KnowledgeHit { entry, score: 0 })
+                            .collect();
+                        Output::ok(tipple_config::format_hits(&hits, 64_000))
+                    }
+                }
+                Err(err) => Output::error(format!("tipple knowledge: {err}")),
+            }
+        }
+        Some(KnowledgeAction::Add { text, tag, source }) => {
+            let content = text.join(" ");
+            let scope = selected_scope.unwrap_or(tipple_config::KnowledgeScope::Project);
+            match store.add(scope, &content, &tag, source.as_deref()) {
+                Ok(entry) => {
+                    if args.json {
+                        Output::ok(
+                            serde_json::to_string_pretty(&knowledge_entry_json(&entry))
+                                .unwrap_or_default(),
+                        )
+                    } else {
+                        Output::ok(format!(
+                            "added to {} knowledge: {} [{}]",
+                            entry.scope.as_str(),
+                            entry.text,
+                            entry.id
+                        ))
+                    }
+                }
+                Err(err) => Output::error(format!("tipple knowledge: {err}")),
+            }
+        }
+        Some(KnowledgeAction::Search { query, limit }) => {
+            let query = query.join(" ");
+            match store.search(&query, selected_scope, limit.clamp(1, 50)) {
+                Ok(hits) => {
+                    if args.json {
+                        let values: Vec<serde_json::Value> = hits
+                            .iter()
+                            .map(|hit| {
+                                let mut value = knowledge_entry_json(&hit.entry);
+                                if let Some(object) = value.as_object_mut() {
+                                    object.insert(
+                                        "score".to_string(),
+                                        serde_json::Value::from(hit.score),
+                                    );
+                                }
+                                value
+                            })
+                            .collect();
+                        Output::ok(serde_json::to_string_pretty(&values).unwrap_or_default())
+                    } else if hits.is_empty() {
+                        Output::ok("No matching knowledge entries.".to_string())
+                    } else {
+                        Output::ok(tipple_config::format_hits(&hits, 64_000))
+                    }
+                }
+                Err(err) => Output::error(format!("tipple knowledge: {err}")),
+            }
+        }
+        Some(KnowledgeAction::Remove { target }) => {
+            let target = target.join(" ");
+            let scope = selected_scope.unwrap_or(tipple_config::KnowledgeScope::Project);
+            match store.remove(Some(scope), &target) {
+                Ok(removed) => {
+                    if removed == 0 {
+                        Output::error(format!(
+                            "tipple knowledge: no knowledge entry matches: {target}"
+                        ))
+                    } else {
+                        Output::ok(format!(
+                            "removed {removed} knowledge entr{}",
+                            if removed == 1 { "y" } else { "ies" }
+                        ))
+                    }
+                }
+                Err(err) => Output::error(format!("tipple knowledge: {err}")),
+            }
+        }
+        Some(KnowledgeAction::Ingest { path }) => {
+            let root = match path {
+                Some(path) if path.is_absolute() => path,
+                Some(path) => cwd.join(path),
+                None => cwd.clone(),
+            };
+            let scope = selected_scope.unwrap_or(tipple_config::KnowledgeScope::Project);
+            match store.ingest_docs(&root, scope) {
+                Ok(report) => {
+                    if args.json {
+                        Output::ok(
+                            serde_json::json!({
+                                "files_scanned": report.files_scanned,
+                                "files_ingested": report.files_ingested,
+                                "chunks_added": report.chunks_added,
+                                "chunks_unchanged": report.chunks_unchanged,
+                                "entries_removed": report.entries_removed,
+                                "truncated": report.truncated,
+                            })
+                            .to_string(),
+                        )
+                    } else {
+                        Output::ok(format!(
+                            "ingested {} chunks from {} files ({} unchanged, {} removed){}",
+                            report.chunks_added,
+                            report.files_ingested,
+                            report.chunks_unchanged,
+                            report.entries_removed,
+                            if report.truncated {
+                                ", store cap reached"
+                            } else {
+                                ""
+                            }
+                        ))
+                    }
+                }
+                Err(err) => Output::error(format!("tipple knowledge: {err}")),
+            }
+        }
+    }
+}
+
 fn usage_totals_json(totals: &tipple_tui::usage::UsageTotalsView) -> serde_json::Value {
     serde_json::json!({
         "cost_usd": totals.cost_micros as f64 / 1_000_000.0,
@@ -5944,6 +6149,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Audit(args)) => with_runtime(audit_command(args, cli.cwd.clone())),
         Some(Command::Worklog(args)) => worklog_command(args),
         Some(Command::Memory(args)) => memory_command(args),
+        Some(Command::Knowledge(args)) => knowledge_command(args),
         Some(Command::Hooks(args)) => with_runtime(hooks_command(args)),
         Some(Command::Undo(args)) => undo_command(args),
         Some(Command::Rewind(args)) => rewind_command(args),

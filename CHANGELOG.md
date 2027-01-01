@@ -16,6 +16,13 @@ First release of TippleTree, a terminal coding agent.
 - Update channels: `[general] update_channel = "stable" | "beta" | "nightly"` (edited with `tipple config set general.update_channel`) and `tipple update --channel <name>` select which GitHub releases the updater and TUI update notice consider; `stable` accepts published releases only, `beta` adds `-beta`/`-rc` pre-releases, and `nightly` accepts nightly pre-releases too.
 - Failure triage: failed `shell` commands append a `[failure triage] <category>: <summary>` line, and the `triage_failure` agent tool classifies build, test, permission, missing-dependency, network, timeout, not-found, and runtime failures with next-step hints; documented in `docs/failure-triage.md`.
 
+- Project knowledge base: `tipple knowledge add|search|remove|ingest` stores
+  tagged facts and Markdown/reStructuredText/text doc chunks in
+  `.tippletree/knowledge.json` (global entries in
+  `$XDG_CONFIG_HOME/tippletree/knowledge.json`) with ranked retrieval over
+  text, tags, and sources; the `knowledge` agent tool exposes the same
+  `add`/`search`/`list`/`remove`/`ingest` actions and re-ingesting a changed
+  file replaces its stale chunks.
 - Generated PR narrative: `tipple pr narrative [--base ref] [--issue ref] [--title text] [--verify step] [--out file] [--json]`
   turns the branch diff into a pull request body — commits, changed files
   grouped by area with line counts, verification steps inferred from the
