@@ -18,6 +18,7 @@ pub mod failure_log;
 pub mod failure_triage;
 pub mod fix_loop;
 pub mod git_ops;
+pub mod git_workflow;
 pub mod health;
 pub mod hotspots;
 pub mod injection;
