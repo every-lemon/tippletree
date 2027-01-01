@@ -97,6 +97,15 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("/clear", "Clear the transcript"),
     ("/help", "Show keys and commands"),
     ("/quit", "Exit TippleTree"),
+    ("/stack", "Stacked branches: create, restack, submit, list"),
+    (
+        "/cherry-pick",
+        "Cherry-pick commits onto the current branch",
+    ),
+    (
+        "/bisect",
+        "Bisect history with a test command to find the culprit",
+    ),
 ];
 
 fn env_flag(name: &str) -> bool {
@@ -1205,6 +1214,7 @@ pub enum Effect {
     CompactPreview,
     RefreshWorkspace,
     GitCommand(String),
+    GitWorkflowCommand(String),
     UndoLast,
     ListCheckpoints,
     RevertToCheckpoint(u64),
@@ -6285,6 +6295,30 @@ impl TuiState {
                 self.sidebar_open = true;
                 return vec![Effect::GitCommand(argument.to_string())];
             }
+            "/stack" => {
+                self.tab = SideTab::Git;
+                self.sidebar_open = true;
+                return vec![Effect::GitWorkflowCommand(format!(
+                    "stack {}",
+                    argument.trim()
+                ))];
+            }
+            "/cherry-pick" => {
+                self.tab = SideTab::Git;
+                self.sidebar_open = true;
+                return vec![Effect::GitWorkflowCommand(format!(
+                    "cherry-pick {}",
+                    argument.trim()
+                ))];
+            }
+            "/bisect" => {
+                self.tab = SideTab::Git;
+                self.sidebar_open = true;
+                return vec![Effect::GitWorkflowCommand(format!(
+                    "bisect {}",
+                    argument.trim()
+                ))];
+            }
             "/pr" => {
                 let parts: Vec<&str> = argument.split_whitespace().collect();
                 if parts
@@ -9053,6 +9087,29 @@ mod tests {
         assert_eq!(state.tab, SideTab::Git);
         assert!(state.sidebar_open);
         assert_eq!(state.input, "");
+    }
+
+    #[test]
+    fn git_workflow_slash_commands_emit_workflow_effects() {
+        for (input, expected) in [
+            (
+                "/stack create feature-a main",
+                "stack create feature-a main",
+            ),
+            ("/cherry-pick abc123", "cherry-pick abc123"),
+            ("/bisect cargo test", "bisect cargo test"),
+        ] {
+            let mut state = TuiState::new();
+            typed(&mut state, input);
+            let effects = state.apply(key(KeyCode::Enter));
+            assert_eq!(
+                effects,
+                vec![Effect::GitWorkflowCommand(expected.to_string())]
+            );
+            assert_eq!(state.tab, SideTab::Git);
+            assert!(state.sidebar_open);
+            assert_eq!(state.input, "");
+        }
     }
 
     #[test]
