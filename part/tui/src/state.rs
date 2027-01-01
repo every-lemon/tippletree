@@ -434,6 +434,7 @@ pub struct SessionSearchEntry {
     pub title: Option<String>,
     pub snippet: String,
     pub last_used: u64,
+    pub message_index: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -876,6 +877,7 @@ pub enum AppEvent {
     SearchResults { seq: u64, output: SearchOutput },
     SkillsLoaded(Vec<(String, String)>),
     SessionSearchResults(Vec<SessionSearchEntry>),
+    JumpToTurn(usize),
     UpdateAvailable(String),
     BudgetWarning {
         scope: String,
@@ -926,6 +928,7 @@ pub enum Effect {
     SwitchModel { provider: String, model: String },
     NewSession,
     ResumeSession(String),
+    ResumeSessionAt { id: String, message_index: usize },
     RefreshSessions,
     DeleteSession(String),
     SaveProvider { provider: String, api_key: String, model: String },
@@ -1056,6 +1059,7 @@ pub struct TuiState {
     pub skill_picker: Option<SkillPicker>,
     pub session_search: String,
     pub session_search_results: Vec<SessionSearchEntry>,
+    pub jump_target: Option<usize>,
     pub session_import: Option<String>,
     pub update_notice: Option<String>,
     pub budget_warning: bool,
@@ -1194,6 +1198,7 @@ impl TuiState {
             skill_picker: None,
             session_search: String::new(),
             session_search_results: Vec::new(),
+            jump_target: None,
             session_import: None,
             update_notice: None,
             budget_warning: false,
@@ -2505,6 +2510,7 @@ impl TuiState {
                 self.approval = None;
                 self.budget_warning = false;
                 self.budget_exceeded = false;
+                self.jump_target = None;
                 self.scroll_from_bottom = 0;
             }
             AppEvent::RuntimeReady {
@@ -2606,6 +2612,11 @@ impl TuiState {
             }
             AppEvent::SessionSearchResults(results) => {
                 self.session_search_results = results;
+            }
+            AppEvent::JumpToTurn(index) => {
+                self.jump_target = Some(index);
+                self.scroll_from_bottom = 0;
+                self.focus = Focus::Transcript;
             }
             AppEvent::UpdateAvailable(notice) => {
                 self.update_notice = Some(notice);
@@ -4280,7 +4291,10 @@ impl TuiState {
                         self.session_picker = None;
                         self.session_search.clear();
                         self.session_search_results.clear();
-                        return vec![Effect::ResumeSession(entry.session_id)];
+                        return vec![Effect::ResumeSessionAt {
+                            id: entry.session_id,
+                            message_index: entry.message_index,
+                        }];
                     }
                 }
                 KeyCode::Char(ch)
@@ -6771,19 +6785,37 @@ mod tests {
                 title: Some("Cache pass".to_string()),
                 snippet: "the render cache is warm".to_string(),
                 last_used: 10,
+                message_index: 0,
             },
             SessionSearchEntry {
                 session_id: "def".to_string(),
                 title: None,
                 snippet: "another cache mention".to_string(),
                 last_used: 9,
+                message_index: 4,
             },
         ])));
         state.apply(key(KeyCode::Down));
         let effects = state.apply(key(KeyCode::Enter));
-        assert_eq!(effects, vec![Effect::ResumeSession("def".to_string())]);
+        assert_eq!(
+            effects,
+            vec![Effect::ResumeSessionAt {
+                id: "def".to_string(),
+                message_index: 4,
+            }]
+        );
         assert!(state.session_picker.is_none());
         assert!(state.session_search.is_empty());
+    }
+
+    #[test]
+    fn jump_to_turn_sets_transcript_target() {
+        let mut state = TuiState::new();
+        state.scroll_from_bottom = 12;
+        state.apply(Event::App(AppEvent::JumpToTurn(3)));
+        assert_eq!(state.jump_target, Some(3));
+        assert_eq!(state.scroll_from_bottom, 0);
+        assert_eq!(state.focus, Focus::Transcript);
     }
 
     #[test]

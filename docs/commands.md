@@ -418,14 +418,43 @@ tipple auth status
 ## `tipple sessions`
 
 Without options, lists saved sessions (title, id, model, message count,
-time, cwd).
+time, cwd). Session search runs over a local inverted index stored beside the
+JSONL sessions (`<sessions dir>/.search-index.json`). It ranks matches with
+BM25 over message text and titles, refreshes changed sessions automatically,
+and updates the index as new messages are written.
 
 | Flag | Meaning |
 | --- | --- |
-| `--search <text>` | search message text; prints title/id, time, message number, and the matching snippet |
-| `--cwd <dir>` | with `--search`, only sessions from that working directory |
-| `--model <model>` | with `--search`, only sessions using that model |
-| `--since <days>` | with `--search`, only sessions updated in the last N days |
+| `--search <text>` | search indexed sessions; prints rank, title/id, score, time, turn number, and the matching snippet |
+| `--cwd <dir>` | only sessions from that working directory |
+| `--model <model>` | only sessions using that model |
+| `--since <days>` | only sessions updated in the last N days |
+
+### `tipple sessions search <query>...`
+
+Ranked full-text search over past sessions. Terms are AND-ed, quoted words
+must appear as a phrase (`"render cache"`), and titles are indexed alongside
+messages.
+
+| Flag | Meaning |
+| --- | --- |
+| `--cwd <dir>` | only sessions from that working directory |
+| `--model <model>` | only sessions using that model |
+| `--since <days>` | only sessions updated in the last N days |
+| `--limit <n>` | maximum number of sessions returned (default 20) |
+| `--json` | emit results as JSON (`rank`, `session_id`, `title`, `score`, `message_index`, `last_used`, `snippet`) |
+
+```sh
+tipple sessions search render cache --since 7
+tipple sessions search '"render cache"' --cwd /work/app --limit 5
+tipple sessions search login --json
+```
+
+### `tipple sessions reindex`
+
+Rebuild the search index from the JSONL session files and print the session,
+document, and term counts. Use it after restoring or hand-editing session
+files; `tipple doctor` reports the current index size and points here.
 
 ### `tipple sessions export <id>`
 
@@ -445,6 +474,8 @@ Delete sessions not updated in the given number of days; prints the pruned ids.
 ```sh
 tipple sessions
 tipple sessions --search "render cache" --since 7
+tipple sessions search "render cache" --since 7
+tipple sessions reindex
 tipple sessions export 1a2cd91e9c3f34405 --format md -o session.md
 tipple sessions export 1a2cd91e9c3f34405 --format json -o dump.json
 tipple sessions import dump.json

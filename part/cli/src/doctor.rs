@@ -19,6 +19,9 @@ pub struct DoctorStatus {
     pub log_dir: String,
     pub last_crash: Option<String>,
     pub update_reachable: Option<bool>,
+    pub session_index_sessions: usize,
+    pub session_index_documents: usize,
+    pub session_index_terms: usize,
     pub truecolor: bool,
     pub mouse: bool,
     pub term: String,
@@ -74,6 +77,12 @@ pub fn format_doctor(status: &DoctorStatus) -> String {
         status.tools_default
     ));
     out.push_str(&format!("[info] log dir: {}\n", status.log_dir));
+    out.push_str(&format!(
+        "[info] session index: {} sessions, {} documents, {} terms (rebuild with `tipple sessions reindex`)\n",
+        status.session_index_sessions,
+        status.session_index_documents,
+        status.session_index_terms
+    ));
     match &status.last_crash {
         Some(crash) => out.push_str(&format!("[warn] last crash: {crash}\n")),
         None => out.push_str("[info] last crash: none\n"),
@@ -183,6 +192,7 @@ pub fn collect_doctor() -> DoctorStatus {
     let truecolor = colorterm.contains("truecolor")
         || colorterm.contains("24bit")
         || term.to_ascii_lowercase().contains("direct");
+    let index = tipple_session::SessionStore::from_paths(&paths).read_index_stats();
     DoctorStatus {
         version: tipple_core::version_string(),
         config_path: paths.config_file.display().to_string(),
@@ -199,6 +209,9 @@ pub fn collect_doctor() -> DoctorStatus {
         last_crash: crate::logging::last_crash_file(&paths.state_dir)
             .map(|path| path.display().to_string()),
         update_reachable: check_update_reachable(),
+        session_index_sessions: index.sessions,
+        session_index_documents: index.documents,
+        session_index_terms: index.terms,
         truecolor,
         mouse: !term.is_empty() && term != "dumb",
         term,
@@ -235,6 +248,9 @@ mod tests {
             log_dir: "/home/u/.local/state/tippletree/logs".to_string(),
             last_crash: None,
             update_reachable: Some(true),
+            session_index_sessions: 2,
+            session_index_documents: 5,
+            session_index_terms: 9,
             truecolor: true,
             mouse: true,
             term: "xterm-256color".to_string(),
@@ -255,6 +271,7 @@ mod tests {
         assert!(report.contains("writable"));
         assert!(report.contains("sandbox: tools default ask"));
         assert!(report.contains("log dir: /home/u/.local/state/tippletree/logs"));
+        assert!(report.contains("session index: 2 sessions, 5 documents, 9 terms"));
         assert!(report.contains("last crash: none"));
         assert!(report.contains("api.github.com reachable"));
         assert!(report.contains("truecolor yes"));

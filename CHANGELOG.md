@@ -13,8 +13,12 @@ First release of TippleTree, a terminal coding agent.
   `tipple config`, `tipple doctor`, `tipple update [--check-only]`, and
   `tipple completions`.
 - Session management: `tipple sessions` with `--search` and `--cwd` /
-  `--model` / `--since` filters, `sessions export` (JSON or markdown),
-  `sessions import`, and `sessions prune --older-than <days>`.
+  `--model` / `--since` filters, ranked full-text `tipple sessions search
+  <query>` (BM25 over a local inverted index with snippets, turn numbers,
+  phrase queries, `--limit`, `--json`), incremental index updates on writes,
+  `tipple sessions reindex`, `tipple doctor` index reporting, TUI picker
+  results that jump to the matching turn, `sessions export` (JSON or
+  markdown), `sessions import`, and `sessions prune --older-than <days>`.
 - `tipple skills [show <name>]` and `tipple hooks list`.
 - Image input: `@image` and pasted paths in the TUI/chat, `Ctrl+V` clipboard image capture (wl-paste/xclip), image chips with dimensions/size and removal, `tipple run --image`, app-server `session/prompt` image params, provider base64 image parts with size limits, text-only model warnings/fallback, and path+hash session persistence.
 - Long Session mode (`[long_session]`, `tipple run --long`, `tipple sessions long <id>`): bounded autonomous runs with start time, minimum/maximum duration, tick cadence, check-ins, per-turn/total budget caps, goal/no-progress/error-loop stops, persistent JSONL logs and markdown reports, resumable state, and a TUI status-bar countdown.

@@ -53,6 +53,7 @@ pub enum CoreCommand {
     ImportSession(String),
     NewSession,
     ResumeSession(String),
+    ResumeSessionAt { id: String, message_index: usize },
     RefreshSessions,
     DeleteSession(String),
     SaveProvider {
@@ -1375,6 +1376,10 @@ impl Worker {
     }
 
     fn resume_session(&mut self, id: &str) {
+        self.resume_session_at(id, None);
+    }
+
+    fn resume_session_at(&mut self, id: &str, message_index: Option<usize>) {
         match self.store.resume(id) {
             Ok(state) => {
                 self.history = state.messages.clone();
@@ -1403,6 +1408,15 @@ impl Worker {
                     })
                     .collect();
                 self.emit(AppEvent::TodoUpdated(todos));
+                let target = message_index.map(|index| {
+                    let mut restored = 0usize;
+                    for message in state.messages.iter().take(index.saturating_add(1)) {
+                        if to_restored(message).is_some() {
+                            restored += 1;
+                        }
+                    }
+                    restored.saturating_sub(1)
+                });
                 self.session = None;
                 self.emit(AppEvent::SessionRestored {
                     id: state.id,
@@ -1410,6 +1424,9 @@ impl Worker {
                     tokens,
                     cost_micros,
                 });
+                if let Some(target) = target {
+                    self.emit(AppEvent::JumpToTurn(target));
+                }
             }
             Err(err) => self.emit(AppEvent::TurnError(format!("session resume failed: {err}"))),
         }
@@ -1477,6 +1494,7 @@ impl Worker {
                         title: result.title,
                         snippet: result.snippet,
                         last_used: result.last_used,
+                        message_index: result.message_index,
                     })
                     .collect();
                 self.emit(AppEvent::SessionSearchResults(entries));
@@ -1719,6 +1737,7 @@ async fn run_worker(
                         | Some(CoreCommand::SubmitTemplate(_))
                         | Some(CoreCommand::NewSession)
                         | Some(CoreCommand::ResumeSession(_))
+                        | Some(CoreCommand::ResumeSessionAt { .. })
                         | Some(CoreCommand::RefreshSessions)
                         | Some(CoreCommand::DeleteSession(_))
                         | Some(CoreCommand::SaveProvider { .. })
@@ -1778,6 +1797,9 @@ async fn run_worker(
                 }
                 Some(CoreCommand::NewSession) => worker.new_session(),
                 Some(CoreCommand::ResumeSession(id)) => worker.resume_session(&id),
+                Some(CoreCommand::ResumeSessionAt { id, message_index }) => {
+                    worker.resume_session_at(&id, Some(message_index))
+                }
                 Some(CoreCommand::RefreshSessions) => worker.refresh_sessions(),
                 Some(CoreCommand::DeleteSession(id)) => worker.delete_session(&id),
                 Some(CoreCommand::SaveProvider {

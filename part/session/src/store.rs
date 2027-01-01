@@ -10,6 +10,7 @@ use tipple_config::Paths;
 use tipple_provider::{Message, Role, TokenUsage};
 
 use crate::error::SessionError;
+use crate::index::SessionIndex;
 
 static ID_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -229,13 +230,14 @@ pub struct SessionSearchFilter {
     pub since: Option<u64>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SessionSearchResult {
     pub session_id: String,
     pub title: Option<String>,
     pub last_used: u64,
     pub snippet: String,
     pub message_index: usize,
+    pub score: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -443,53 +445,39 @@ impl SessionStore {
         query: &str,
         filter: &SessionSearchFilter,
     ) -> Result<Vec<SessionSearchResult>, SessionError> {
-        let query = query.trim();
-        if query.is_empty() {
+        self.search_limited(query, filter, 0)
+    }
+
+    pub fn search_limited(
+        &self,
+        query: &str,
+        filter: &SessionSearchFilter,
+        limit: usize,
+    ) -> Result<Vec<SessionSearchResult>, SessionError> {
+        if query.trim().is_empty() {
             return Ok(Vec::new());
         }
-        let needle = query.to_lowercase();
-        let mut results = Vec::new();
-        for summary in self.list()? {
-            if let Some(cwd) = &filter.cwd {
-                if summary.cwd != *cwd {
-                    continue;
-                }
-            }
-            if let Some(model) = &filter.model {
-                if summary.model != *model {
-                    continue;
-                }
-            }
-            if let Some(since) = filter.since {
-                if summary.updated_at < since {
-                    continue;
-                }
-            }
-            let state = match self.load(&summary.id) {
-                Ok(state) => state,
-                Err(_) => continue,
-            };
-            for (index, message) in state.messages.iter().enumerate() {
-                let text = searchable_text(message);
-                if let Some(snippet) = extract_snippet(&text, &needle) {
-                    results.push(SessionSearchResult {
-                        session_id: state.id.clone(),
-                        title: state.title.clone(),
-                        last_used: state.updated_at,
-                        snippet,
-                        message_index: index,
-                    });
-                    break;
-                }
-            }
-        }
-        results.sort_by(|left, right| {
-            right
-                .last_used
-                .cmp(&left.last_used)
-                .then_with(|| left.session_id.cmp(&right.session_id))
-        });
-        Ok(results)
+        SessionIndex::from_store(self).search(query, filter, limit)
+    }
+
+    pub fn reindex(&self) -> Result<crate::index::IndexStats, SessionError> {
+        SessionIndex::from_store(self).reindex()
+    }
+
+    pub fn index_stats(&self) -> Result<crate::index::IndexStats, SessionError> {
+        SessionIndex::from_store(self).refresh()
+    }
+
+    pub fn read_index_stats(&self) -> crate::index::IndexStats {
+        SessionIndex::from_store(self).read_stats()
+    }
+
+    fn refresh_index_session(&self, id: &str) {
+        let _ = SessionIndex::from_store(self).refresh_session(id);
+    }
+
+    fn drop_index_session(&self, id: &str) {
+        let _ = SessionIndex::from_store(self).remove_session(id);
     }
 
     pub fn export_json(&self, id: &str) -> Result<String, SessionError> {
@@ -581,7 +569,10 @@ impl SessionStore {
         validate_id(id)?;
         let path = self.session_path(id);
         match fs::remove_file(&path) {
-            Ok(()) => Ok(()),
+            Ok(()) => {
+                self.drop_index_session(id);
+                Ok(())
+            }
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                 Err(SessionError::NotFound(id.to_string()))
             }
@@ -599,7 +590,7 @@ fn write_export(path: &Path, contents: &str) -> Result<(), SessionError> {
     fs::write(path, contents).map_err(|err| SessionError::Io(err.to_string()))
 }
 
-fn searchable_text(message: &Message) -> String {
+pub(crate) fn searchable_text(message: &Message) -> String {
     let mut text = String::new();
     for block in &message.content {
         match block {
@@ -621,7 +612,7 @@ fn searchable_text(message: &Message) -> String {
     text
 }
 
-fn extract_snippet(text: &str, needle_lower: &str) -> Option<String> {
+pub(crate) fn extract_snippet(text: &str, needle_lower: &str) -> Option<String> {
     let lower = text.to_lowercase();
     let byte_pos = lower.find(needle_lower)?;
     let char_pos = lower[..byte_pos].chars().count();
@@ -887,7 +878,9 @@ impl Session {
     }
 
     pub fn append_event(&self, event: &SessionEvent) -> Result<(), SessionError> {
-        append_line(&self.path(), event)
+        append_line(&self.path(), event)?;
+        self.store.refresh_index_session(&self.meta.id);
+        Ok(())
     }
 
     pub fn append_message(&self, message: &Message) -> Result<(), SessionError> {
@@ -934,6 +927,7 @@ impl Session {
         let mut rewritten = kept_lines.join("\n");
         rewritten.push('\n');
         fs::write(&path, rewritten).map_err(|err| SessionError::Io(err.to_string()))?;
+        self.store.refresh_index_session(&self.meta.id);
         Ok(removed)
     }
 
@@ -975,6 +969,7 @@ impl Session {
         let mut rewritten = kept_lines.join("\n");
         rewritten.push('\n');
         fs::write(&path, rewritten).map_err(|err| SessionError::Io(err.to_string()))?;
+        self.store.refresh_index_session(&self.meta.id);
         Ok(removed)
     }
 

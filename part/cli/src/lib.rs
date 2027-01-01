@@ -178,6 +178,23 @@ pub enum SessionsAction {
         #[arg(help = "Long session id")]
         id: String,
     },
+    #[command(about = "Search indexed sessions by text")]
+    Search {
+        #[arg(help = "Query text (terms are AND-ed; wrap words in quotes for a phrase)")]
+        query: Vec<String>,
+        #[arg(long, help = "Only search sessions from this working directory")]
+        cwd: Option<String>,
+        #[arg(long, help = "Only search sessions using this model")]
+        model: Option<String>,
+        #[arg(long, help = "Only search sessions updated within the last N days")]
+        since: Option<u64>,
+        #[arg(long, default_value = "20", help = "Maximum number of sessions to return")]
+        limit: usize,
+        #[arg(long, help = "Emit ranked results as JSON")]
+        json: bool,
+    },
+    #[command(about = "Rebuild the session search index")]
+    Reindex,
     #[command(about = "Delete sessions older than a number of days")]
     Prune {
         #[arg(long, help = "Remove sessions not updated in this many days")]
@@ -1334,20 +1351,61 @@ pub fn format_session_search(
         return "no matching sessions\n".to_string();
     }
     let mut out = String::new();
-    for result in results {
+    for (rank, result) in results.iter().enumerate() {
         let label = match result.title.as_deref().filter(|title| !title.trim().is_empty()) {
             Some(title) => format!("{title}  {}", result.session_id),
             None => result.session_id.clone(),
         };
         out.push_str(&format!(
-            "{}  {}  msg #{}\n    {}\n",
+            "{}. {}  score {:.2}  {}  turn #{}\n    {}\n",
+            rank + 1,
             label,
+            result.score,
             format_timestamp(result.last_used),
             result.message_index + 1,
             result.snippet.trim()
         ));
     }
     out
+}
+
+pub fn format_session_search_json(
+    results: &[tipple_session::SessionSearchResult],
+) -> String {
+    let rows: Vec<serde_json::Value> = results
+        .iter()
+        .enumerate()
+        .map(|(rank, result)| {
+            serde_json::json!({
+                "rank": rank + 1,
+                "session_id": result.session_id,
+                "title": result.title,
+                "score": result.score,
+                "message_index": result.message_index,
+                "last_used": result.last_used,
+                "snippet": result.snippet,
+            })
+        })
+        .collect();
+    serde_json::to_string_pretty(&rows).unwrap_or_else(|_| "[]".to_string())
+}
+
+fn session_search_filter(
+    cwd: Option<String>,
+    model: Option<String>,
+    since: Option<u64>,
+) -> tipple_session::SessionSearchFilter {
+    tipple_session::SessionSearchFilter {
+        cwd,
+        model,
+        since: since.map(|days| {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_millis() as u64)
+                .unwrap_or(0);
+            now.saturating_sub(days.saturating_mul(86_400_000))
+        }),
+    }
 }
 
 async fn sessions_command(args: SessionsArgs) -> Output {
@@ -1395,6 +1453,34 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                 Ok(session) => Output::ok(format!("imported session {}\n", session.id())),
                 Err(err) => Output::error(format!("tipple sessions: {err}")),
             },
+            SessionsAction::Search {
+                query,
+                cwd,
+                model,
+                since,
+                limit,
+                json,
+            } => {
+                let query = query.join(" ");
+                let filter = session_search_filter(cwd, model, since);
+                return match store.search_limited(&query, &filter, limit) {
+                    Ok(results) if json => {
+                        Output::ok(format!("{}\n", format_session_search_json(&results)))
+                    }
+                    Ok(results) => Output::ok(format_session_search(&results)),
+                    Err(err) => Output::error(format!("tipple sessions: {err}")),
+                };
+            }
+            SessionsAction::Reindex => match store.reindex() {
+                Ok(stats) => Output::ok(format!(
+                    "indexed {} session{} ({} documents, {} terms)\n",
+                    stats.sessions,
+                    if stats.sessions == 1 { "" } else { "s" },
+                    stats.documents,
+                    stats.terms
+                )),
+                Err(err) => Output::error(format!("tipple sessions: {err}")),
+            },
             SessionsAction::Prune { older_than } => match store.prune_days(older_than) {
                 Ok(removed) if removed.is_empty() => {
                     Output::ok("no sessions pruned\n".to_string())
@@ -1410,17 +1496,7 @@ async fn sessions_command(args: SessionsArgs) -> Output {
         };
     }
     if let Some(query) = &args.search {
-        let filter = tipple_session::SessionSearchFilter {
-            cwd: args.cwd.clone(),
-            model: args.model.clone(),
-            since: args.since.map(|days| {
-                let now = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|duration| duration.as_millis() as u64)
-                    .unwrap_or(0);
-                now.saturating_sub(days.saturating_mul(86_400_000))
-            }),
-        };
+        let filter = session_search_filter(args.cwd.clone(), args.model.clone(), args.since);
         return match store.search_with(query, &filter) {
             Ok(results) => Output::ok(format_session_search(&results)),
             Err(err) => Output::error(format!("tipple sessions: {err}")),
@@ -2791,6 +2867,58 @@ mod tests {
     }
 
     #[test]
+    fn sessions_search_and_reindex_subcommands_parse() {
+        match Cli::try_parse_from([
+            "tipple",
+            "sessions",
+            "search",
+            "render",
+            "cache",
+            "--cwd",
+            "/tmp",
+            "--model",
+            "m",
+            "--since",
+            "7",
+            "--limit",
+            "5",
+            "--json",
+        ])
+        .expect("parse search")
+        .command
+        {
+            Some(Command::Sessions(args)) => match args.action {
+                Some(SessionsAction::Search {
+                    query,
+                    cwd,
+                    model,
+                    since,
+                    limit,
+                    json,
+                }) => {
+                    assert_eq!(query, vec!["render".to_string(), "cache".to_string()]);
+                    assert_eq!(cwd.as_deref(), Some("/tmp"));
+                    assert_eq!(model.as_deref(), Some("m"));
+                    assert_eq!(since, Some(7));
+                    assert_eq!(limit, 5);
+                    assert!(json);
+                }
+                _ => panic!("expected search"),
+            },
+            _ => panic!("expected sessions"),
+        }
+        match Cli::try_parse_from(["tipple", "sessions", "reindex"])
+            .expect("parse reindex")
+            .command
+        {
+            Some(Command::Sessions(args)) => {
+                assert!(matches!(args.action, Some(SessionsAction::Reindex)))
+            }
+            _ => panic!("expected sessions"),
+        }
+    }
+
+    #[test]
     fn sessions_subcommands_and_search_flags_parse() {
         let parse = |args: &[&str]| Cli::try_parse_from(args).expect("parse sessions");
         match parse(&["tipple", "sessions", "--search", "cache", "--cwd", "/tmp", "--model", "m", "--since", "7"]).command {
@@ -2837,12 +2965,18 @@ mod tests {
             last_used: 1_700_000_000_000,
             snippet: "...the render cache is warm...".to_string(),
             message_index: 2,
+            score: 1.5,
         }];
         let text = format_session_search(&results);
-        assert!(text.contains("Cache pass  abc123"));
-        assert!(text.contains("msg #3"));
+        assert!(text.contains("1. Cache pass  abc123"));
+        assert!(text.contains("score 1.50"));
+        assert!(text.contains("turn #3"));
         assert!(text.contains("render cache is warm"));
         assert!(format_session_search(&[]).contains("no matching sessions"));
+        let json = format_session_search_json(&results);
+        assert!(json.contains("\"rank\": 1"));
+        assert!(json.contains("\"session_id\": \"abc123\""));
+        assert!(json.contains("\"score\": 1.5"));
     }
     #[test]
     fn usage_args_parse_days_and_json_flag() {
