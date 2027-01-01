@@ -700,6 +700,26 @@ impl Default for CiWatchConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct CommitConfig {
+    pub scan_secrets: bool,
+    pub allow_secrets: bool,
+    pub stage_all: bool,
+    pub sign: bool,
+}
+
+impl Default for CommitConfig {
+    fn default() -> Self {
+        Self {
+            scan_secrets: true,
+            allow_secrets: false,
+            stage_all: false,
+            sign: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct IssuesConfig {
     pub provider: String,
     pub repo: Option<String>,
@@ -795,6 +815,7 @@ pub struct Config {
     pub auto_pr: AutoPrConfig,
     pub pr_review: PrReviewConfig,
     pub ci_watch: CiWatchConfig,
+    pub commit: CommitConfig,
     pub issues: IssuesConfig,
     pub budget: BudgetConfig,
     pub roles: ModelRolesConfig,
@@ -822,6 +843,7 @@ impl Default for Config {
             auto_pr: AutoPrConfig::default(),
             pr_review: PrReviewConfig::default(),
             ci_watch: CiWatchConfig::default(),
+            commit: CommitConfig::default(),
             issues: IssuesConfig::default(),
             budget: BudgetConfig::default(),
             roles: ModelRolesConfig::default(),

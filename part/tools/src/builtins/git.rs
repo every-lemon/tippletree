@@ -645,7 +645,9 @@ impl Tool for GitCommitTool {
                 "message": {"type": "string"},
                 "amend": {"type": "boolean"},
                 "all": {"type": "boolean"},
-                "allow_empty": {"type": "boolean"}
+                "allow_empty": {"type": "boolean"},
+                "allow_secrets": {"type": "boolean"},
+                "scan": {"type": "boolean"}
             }
         })
     }
@@ -656,6 +658,31 @@ impl Tool for GitCommitTool {
 
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
         let amend = input.get("amend").and_then(Value::as_bool).unwrap_or(false);
+        let all = input.get("all").and_then(Value::as_bool).unwrap_or(false);
+        let allow_secrets = input
+            .get("allow_secrets")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let scan_secrets = input.get("scan").and_then(Value::as_bool).unwrap_or(true);
+        if scan_secrets && !allow_secrets {
+            let report = match crate::commit::scan_staged_or_all(workspace_root(ctx), all) {
+                Ok(report) => report,
+                Err(message) => {
+                    return Ok(ToolOutput::error(ToolKind::Other, "git_commit", message));
+                }
+            };
+            if !report.clean() {
+                return Ok(ToolOutput::error(
+                    ToolKind::Other,
+                    "git_commit",
+                    format!(
+                        "commit blocked: {} potential secret(s)\n{}",
+                        report.findings.len(),
+                        crate::commit::format_secret_scan(&report)
+                    ),
+                ));
+            }
+        }
         let message = match input
             .get("message")
             .and_then(Value::as_str)

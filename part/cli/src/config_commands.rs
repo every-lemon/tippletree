@@ -746,6 +746,38 @@ pub fn apply_config_set(
             config.issues.labels = labels.clone();
             Ok(format!("issues.labels = {}", labels.join(", ")))
         }
+        "commit.scan_secrets" => {
+            let parsed: bool = value
+                .trim()
+                .parse()
+                .map_err(|_| format!("{key}: expected true or false, got `{value}`"))?;
+            config.commit.scan_secrets = parsed;
+            Ok(format!("commit.scan_secrets = {parsed}"))
+        }
+        "commit.allow_secrets" => {
+            let parsed: bool = value
+                .trim()
+                .parse()
+                .map_err(|_| format!("{key}: expected true or false, got `{value}`"))?;
+            config.commit.allow_secrets = parsed;
+            Ok(format!("commit.allow_secrets = {parsed}"))
+        }
+        "commit.stage_all" => {
+            let parsed: bool = value
+                .trim()
+                .parse()
+                .map_err(|_| format!("{key}: expected true or false, got `{value}`"))?;
+            config.commit.stage_all = parsed;
+            Ok(format!("commit.stage_all = {parsed}"))
+        }
+        "commit.sign" => {
+            let parsed: bool = value
+                .trim()
+                .parse()
+                .map_err(|_| format!("{key}: expected true or false, got `{value}`"))?;
+            config.commit.sign = parsed;
+            Ok(format!("commit.sign = {parsed}"))
+        }
         "sessions.auto_prune_days" => {
             if is_unset(value) {
                 config.sessions.auto_prune_days = None;

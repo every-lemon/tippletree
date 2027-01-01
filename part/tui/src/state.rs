@@ -34,7 +34,7 @@ pub const BUILTIN_AGENTS: [(&str, &str); 3] = [
 
 pub const LONG_TURN_MS: u64 = 1500;
 
-pub const COMMANDS: [(&str, &str); 32] = [
+pub const COMMANDS: [(&str, &str); 33] = [
     ("/agent", "Switch agent mode (general, plan, explore)"),
     ("/usage", "Show usage totals from the ledger"),
     ("/cwd", "Switch workspace directory"),
@@ -54,6 +54,7 @@ pub const COMMANDS: [(&str, &str); 32] = [
     ("/pr", "Commit, push, and open a pull request"),
     ("/ci", "Watch pull request CI checks and attempt fixes"),
     ("/issue", "Load a tracker issue into context"),
+    ("/commit", "Scan staged changes for secrets and commit"),
     ("/compact", "Compact the conversation now"),
     ("/model", "Switch the active model"),
     ("/sessions", "New fetch, resume, or delete sessions"),
@@ -64,7 +65,10 @@ pub const COMMANDS: [(&str, &str); 32] = [
     ("/open", "Open a workspace file in the editor"),
     ("/search", "Search workspace file contents"),
     ("/rewind", "Rewind to an earlier user message"),
-    ("/theme", "Pick a theme by name, or cycle with no name"),
+    (
+        "/theme",
+        "Pick a theme by name, edit one with `editor`, or cycle with no name",
+    ),
     ("/mouse", "Toggle mouse capture"),
     ("/animations", "Toggle reduced motion"),
     ("/clear", "Clear the transcript"),
@@ -212,6 +216,24 @@ pub struct PermissionEntry {
 pub struct PermissionsOverlay {
     pub selected: usize,
     pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ThemeEditorInput {
+    Name(String),
+    Hex(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThemeEditor {
+    pub name: String,
+    pub original_name: String,
+    pub original: Theme,
+    pub draft: Theme,
+    pub selected: usize,
+    pub input: Option<ThemeEditorInput>,
+    pub message: Option<String>,
+    pub dir: std::path::PathBuf,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1032,6 +1054,7 @@ pub enum AppEvent {
     IssueLoaded {
         text: String,
     },
+    CommitFinished(String),
     UpdateAvailable(String),
     BudgetWarning {
         scope: String,
@@ -1134,6 +1157,7 @@ pub enum Effect {
         fix: bool,
     },
     IssueCommand(String),
+    CommitCommand(String),
     RefreshSessions,
     DeleteSession(String),
     SaveProvider {
@@ -1296,6 +1320,7 @@ pub struct TuiState {
     pub memory_entries: Vec<tipple_config::MemoryEntry>,
     pub permissions_overlay: Option<PermissionsOverlay>,
     pub permissions: Vec<PermissionEntry>,
+    pub theme_editor: Option<ThemeEditor>,
 }
 
 impl Default for TuiState {
@@ -1453,6 +1478,7 @@ impl TuiState {
             memory_entries: Vec::new(),
             permissions_overlay: None,
             permissions: Vec::new(),
+            theme_editor: None,
         }
     }
 
@@ -1791,6 +1817,13 @@ impl TuiState {
                 &["git", "stage", "branch", "commit", "stash", "pr"],
             ),
             PaletteItem::new(
+                "cmd:/commit",
+                "Scan and commit",
+                "Scan staged changes for secrets and commit",
+                "/commit",
+                &["commit", "secret", "scan", "save"],
+            ),
+            PaletteItem::new(
                 "cmd:/pr",
                 "Open pull request",
                 "Commit, push, and open a pull request",
@@ -1838,6 +1871,13 @@ impl TuiState {
                 "Cycle the colour theme",
                 "/theme",
                 &["theme", "colour", "color"],
+            ),
+            PaletteItem::new(
+                "cmd:/theme editor",
+                "Edit theme",
+                "Tune colour tokens and save a custom theme",
+                "/theme editor",
+                &["theme", "editor", "custom", "colour", "color", "palette"],
             ),
             PaletteItem::new(
                 "cmd:/mouse",
@@ -2592,6 +2632,7 @@ impl TuiState {
             || self.workspace_picker.is_some()
             || self.memory_overlay.is_some()
             || self.permissions_overlay.is_some()
+            || self.theme_editor.is_some()
             || self.model_picker.is_some()
             || self.help_open
             || self.session_picker.is_some()
@@ -3175,6 +3216,10 @@ impl TuiState {
                 self.scroll_from_bottom = 0;
             }
             AppEvent::IssueLoaded { text } => {
+                self.messages.push(Message::new(Role::System, text));
+                self.scroll_from_bottom = 0;
+            }
+            AppEvent::CommitFinished(text) => {
                 self.messages.push(Message::new(Role::System, text));
                 self.scroll_from_bottom = 0;
             }
@@ -3863,6 +3908,9 @@ impl TuiState {
         if self.permissions_overlay.is_some() {
             return self.handle_permissions_key(key);
         }
+        if self.theme_editor.is_some() {
+            return self.handle_theme_editor_key(key);
+        }
         if self.onboarding.is_some() {
             return self.handle_onboarding_key(key);
         }
@@ -4429,6 +4477,166 @@ impl TuiState {
             _ => {}
         }
         self.onboarding = Some(onboarding);
+        Vec::new()
+    }
+
+    pub fn open_theme_editor(&mut self) {
+        let is_builtin = crate::theme::THEMES
+            .iter()
+            .any(|theme| theme.name == self.theme_name);
+        let name = if is_builtin {
+            "custom".to_string()
+        } else {
+            self.theme_name.clone()
+        };
+        self.theme_editor = Some(ThemeEditor {
+            name,
+            original_name: self.theme_name.clone(),
+            original: self.theme,
+            draft: self.theme,
+            selected: 0,
+            input: None,
+            message: None,
+            dir: crate::theme::config_themes_dir(),
+        });
+    }
+
+    fn preview_theme_editor(&mut self, overlay: &ThemeEditor) {
+        self.theme = overlay.draft;
+        self.theme_name = overlay.name.clone();
+    }
+
+    fn close_theme_editor(&mut self, overlay: &ThemeEditor) {
+        self.theme = overlay.original;
+        self.theme_name = overlay.original_name.clone();
+        self.theme_editor = None;
+    }
+
+    fn handle_theme_editor_key(&mut self, key: KeyEvent) -> Vec<Effect> {
+        let Some(mut overlay) = self.theme_editor.clone() else {
+            return Vec::new();
+        };
+        if let Some(input) = overlay.input.clone() {
+            match input {
+                ThemeEditorInput::Name(mut buffer) => match key.code {
+                    KeyCode::Esc => {
+                        overlay.input = None;
+                        overlay.message = None;
+                    }
+                    KeyCode::Backspace => {
+                        buffer.pop();
+                        overlay.input = Some(ThemeEditorInput::Name(buffer));
+                    }
+                    KeyCode::Enter => match crate::theme::normalize_theme_name(&buffer) {
+                        Ok(name) => {
+                            overlay.name = name;
+                            overlay.input = None;
+                            overlay.message = Some(format!("theme name set to {}", overlay.name));
+                        }
+                        Err(err) => {
+                            overlay.input = Some(ThemeEditorInput::Name(buffer));
+                            overlay.message = Some(err);
+                        }
+                    },
+                    KeyCode::Char(ch)
+                        if !key.modifiers.contains(KeyModifiers::CONTROL)
+                            && !key.modifiers.contains(KeyModifiers::ALT) =>
+                    {
+                        buffer.push(ch);
+                        overlay.input = Some(ThemeEditorInput::Name(buffer));
+                    }
+                    _ => {}
+                },
+                ThemeEditorInput::Hex(mut buffer) => match key.code {
+                    KeyCode::Esc => {
+                        overlay.input = None;
+                        overlay.message = None;
+                    }
+                    KeyCode::Backspace => {
+                        buffer.pop();
+                        overlay.input = Some(ThemeEditorInput::Hex(buffer));
+                    }
+                    KeyCode::Enter => {
+                        if let Some(color) = crate::theme::parse_hex(&buffer) {
+                            crate::theme::set_token_color(
+                                &mut overlay.draft,
+                                overlay.selected,
+                                color,
+                            );
+                            overlay.input = None;
+                            overlay.message = None;
+                        } else {
+                            overlay.message = Some(format!("not a hex colour: {buffer:?}"));
+                            overlay.input = Some(ThemeEditorInput::Hex(buffer));
+                        }
+                    }
+                    KeyCode::Char(ch) if ch.is_ascii_hexdigit() || ch == '#' => {
+                        buffer.push(ch);
+                        overlay.input = Some(ThemeEditorInput::Hex(buffer));
+                    }
+                    _ => {}
+                },
+            }
+            self.preview_theme_editor(&overlay);
+            self.theme_editor = Some(overlay);
+            return Vec::new();
+        }
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => {
+                self.close_theme_editor(&overlay);
+                return Vec::new();
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                overlay.selected = overlay.selected.saturating_sub(1);
+                overlay.message = None;
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                let last = crate::theme::TOKEN_NAMES.len() - 1;
+                overlay.selected = (overlay.selected + 1).min(last);
+                overlay.message = None;
+            }
+            KeyCode::Left | KeyCode::Char('h') => {
+                crate::theme::adjust_token(&mut overlay.draft, overlay.selected, -12);
+                overlay.message = None;
+            }
+            KeyCode::Right | KeyCode::Char('l') => {
+                crate::theme::adjust_token(&mut overlay.draft, overlay.selected, 12);
+                overlay.message = None;
+            }
+            KeyCode::Enter => {
+                let last = crate::theme::TOKEN_NAMES.len() - 1;
+                let index = overlay.selected.min(last);
+                let token = crate::theme::TOKEN_NAMES[index];
+                overlay.input = Some(ThemeEditorInput::Hex(String::new()));
+                overlay.message = Some(format!("type a hex colour for {token}"));
+            }
+            KeyCode::Char('n') => {
+                overlay.input = Some(ThemeEditorInput::Name(overlay.name.clone()));
+                overlay.message = Some("type a theme name".to_string());
+            }
+            KeyCode::Char('r') => {
+                overlay.draft = overlay.original;
+                overlay.message = Some("reverted edits".to_string());
+            }
+            KeyCode::Char('s') => {
+                match crate::theme::save_theme_file(&overlay.dir, &overlay.name, &overlay.draft) {
+                    Ok(path) => {
+                        crate::theme::reload_catalog();
+                        let name = overlay.name.clone();
+                        self.theme_editor = None;
+                        self.set_theme(&name);
+                        self.info = Some(format!("saved theme {name} to {}", path.display()));
+                        return vec![Effect::SaveTheme { theme: name }];
+                    }
+                    Err(err) => {
+                        overlay.message = Some(err);
+                    }
+                }
+            }
+            _ => {}
+        }
+        self.preview_theme_editor(&overlay);
+        self.theme_editor = Some(overlay);
         Vec::new()
     }
 
@@ -5459,6 +5667,9 @@ impl TuiState {
                 }
                 return vec![Effect::IssueCommand(argument.to_string())];
             }
+            "/commit" => {
+                return vec![Effect::CommitCommand(argument.trim().to_string())];
+            }
             "/undo" => {
                 return vec![Effect::UndoLast];
             }
@@ -5568,6 +5779,10 @@ impl TuiState {
                     .next()
                     .unwrap_or("")
                     .to_ascii_lowercase();
+                if wanted == "editor" || wanted == "edit" {
+                    self.open_theme_editor();
+                    return Vec::new();
+                }
                 if crate::theme::theme_names().contains(&wanted.as_str()) {
                     self.set_theme(&wanted);
                     return vec![Effect::SaveTheme {
@@ -6440,7 +6655,7 @@ mod tests {
         let mut state = TuiState::new();
         typed(&mut state, "/");
         assert!(state.palette_active());
-        assert_eq!(state.palette_matches().len(), 32);
+        assert_eq!(state.palette_matches().len(), 33);
         assert!(state
             .palette_matches()
             .iter()
@@ -7036,6 +7251,123 @@ mod tests {
     }
 
     #[test]
+    fn theme_editor_edits_tokens_with_live_preview_and_cancel_restores() {
+        let mut state = TuiState::new();
+        state.set_theme("forest");
+        let forest = state.theme;
+        typed(&mut state, "/theme editor");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(effects.is_empty());
+        let overlay = state.theme_editor.as_ref().expect("theme editor");
+        assert_eq!(overlay.name, "custom");
+        assert_eq!(overlay.draft, forest);
+        assert_eq!(overlay.selected, 0);
+        state.apply(key(KeyCode::Down));
+        assert_eq!(state.theme_editor.as_ref().unwrap().selected, 1);
+        state.apply(key(KeyCode::Up));
+        state.apply(key(KeyCode::Up));
+        assert_eq!(state.theme_editor.as_ref().unwrap().selected, 0);
+        let before = state.theme.accent;
+        state.apply(key(KeyCode::Right));
+        assert_ne!(state.theme.accent, before);
+        assert_eq!(
+            state.theme.accent,
+            state.theme_editor.as_ref().unwrap().draft.accent
+        );
+        state.apply(key(KeyCode::Enter));
+        for ch in "#112233".chars() {
+            state.apply(key(KeyCode::Char(ch)));
+        }
+        state.apply(key(KeyCode::Enter));
+        assert_eq!(
+            state.theme.accent,
+            crate::canvas::Color::Rgb(0x11, 0x22, 0x33)
+        );
+        state.apply(key(KeyCode::Enter));
+        state.apply(key(KeyCode::Char('z')));
+        state.apply(key(KeyCode::Enter));
+        assert!(state
+            .theme_editor
+            .as_ref()
+            .unwrap()
+            .message
+            .as_deref()
+            .unwrap_or("")
+            .contains("not a hex colour"));
+        state.apply(key(KeyCode::Esc));
+        assert!(state.theme_editor.is_some());
+        state.apply(key(KeyCode::Char('r')));
+        assert_eq!(state.theme_editor.as_ref().unwrap().draft, forest);
+        state.apply(key(KeyCode::Esc));
+        assert!(state.theme_editor.is_none());
+        assert_eq!(state.theme.accent, forest.accent);
+        assert_eq!(state.theme_name, "forest");
+    }
+
+    #[test]
+    fn theme_editor_names_and_saves_a_custom_theme_file() {
+        let root = std::env::temp_dir().join(format!("tipple-theme-editor-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut state = TuiState::new();
+        typed(&mut state, "/theme editor");
+        state.apply(key(KeyCode::Enter));
+        state.theme_editor.as_mut().unwrap().dir = root.clone();
+        state.apply(key(KeyCode::Char('n')));
+        for ch in "Aurora!".chars() {
+            state.apply(key(KeyCode::Char(ch)));
+        }
+        state.apply(key(KeyCode::Enter));
+        assert!(state
+            .theme_editor
+            .as_ref()
+            .unwrap()
+            .message
+            .as_deref()
+            .unwrap_or("")
+            .contains("letters, digits"));
+        state.apply(key(KeyCode::Esc));
+        state.apply(key(KeyCode::Char('n')));
+        for _ in 0.."custom".len() {
+            state.apply(key(KeyCode::Backspace));
+        }
+        for ch in "Aurora".chars() {
+            state.apply(key(KeyCode::Char(ch)));
+        }
+        state.apply(key(KeyCode::Enter));
+        assert_eq!(state.theme_editor.as_ref().unwrap().name, "aurora");
+        state.apply(key(KeyCode::Down));
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(effects.is_empty());
+        for ch in "#7fd1ff".chars() {
+            state.apply(key(KeyCode::Char(ch)));
+        }
+        state.apply(key(KeyCode::Enter));
+        let effects = state.apply(key(KeyCode::Char('s')));
+        assert_eq!(
+            effects,
+            vec![Effect::SaveTheme {
+                theme: "aurora".to_string()
+            }]
+        );
+        assert!(state.theme_editor.is_none());
+        let path = root.join("aurora.toml");
+        let saved = std::fs::read_to_string(&path).expect("saved theme file");
+        assert!(saved.contains("shimmer_base = \"#7fd1ff\""));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn palette_lists_theme_editor_action() {
+        let state = TuiState::new();
+        let items = state.command_palette_items();
+        let editor = items
+            .iter()
+            .find(|item| item.id == "cmd:/theme editor")
+            .expect("theme editor palette item");
+        assert_eq!(editor.title, "Edit theme");
+    }
+
+    #[test]
     fn new_tabs_have_readable_titles_and_ellipsis() {
         let mut state = TuiState::new();
         state.open_new_tab();
@@ -7469,6 +7801,20 @@ mod tests {
             .messages
             .iter()
             .any(|message| message.text().contains("PR #42 CI: success")));
+    }
+
+    #[test]
+    fn commit_command_emits_commit_command_effect() {
+        let mut state = TuiState::new();
+        typed(&mut state, "/commit");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(effects, vec![Effect::CommitCommand(String::new())]);
+        typed(&mut state, "/commit --all fix parser");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(
+            effects,
+            vec![Effect::CommitCommand("--all fix parser".to_string())]
+        );
     }
 
     #[test]

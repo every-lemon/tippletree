@@ -44,7 +44,7 @@ tipple --demo
 
 The TUI has a `/` palette (`/agent`, `/skill`, `/compact`, `/undo`,
 `/checkpoints`, `/diff`, `/copy`, `/tool`, `/export`, `/usage`, `/cwd`, `/memory`, `/permissions`, `/model`, `/sessions`,
-`/new`, `/settings`, `/theme [name]`, `/edit`, `/rewind [n]`, `/open <path>[:line]`, `/search <query>`, `/find`, `/mouse`, `/animations`, `/clear`,
+`/new`, `/settings`, `/theme [name|editor]`, `/edit`, `/rewind [n]`, `/open <path>[:line]`, `/search <query>`, `/find`, `/mouse`, `/animations`, `/clear`,
 `/help`, `/quit`), `@` file mentions (including image attachments such as
 `@shot.png`), `Ctrl+V` clipboard image attachments (Linux `wl-paste`/`xclip`), command
 templates, and an `@`-mention context injector. Image chips show filename,
@@ -270,7 +270,9 @@ The first run writes a starter template to
 `$XDG_CONFIG_HOME/tippletree/themes/template.toml.example` so the full token
 list is discoverable. Copy it to `<name>.toml`, edit the hex colours, and pick
 the new theme with `/theme <name>`, the command palette, the settings overlay,
-`--theme <name>`, or `[general] theme`.
+`--theme <name>`, or `[general] theme`. In the TUI, `/theme editor` opens an
+overlay that edits the same tokens with live preview and saves the file for
+you.
 
 ## `tipple run --long`
 
@@ -541,6 +543,36 @@ and conversation context, `/issue list [query]` lists issues, and
 `issue/show`, `issue/create`, `issue/comment`, and `issue/close` with
 `issue/listed`, `issue/loaded`, `issue/created`, `issue/commented`, and
 `issue/closed` notifications for the web UI.
+
+## `tipple commit`
+
+Scan staged changes for secrets, then commit. The scan runs on every commit by
+default and blocks when it finds credentials (AWS access keys, GitHub, Slack,
+Stripe, OpenAI, Anthropic, Google API keys, npm tokens, JWTs, private key
+blocks, and high-entropy `password`/`token`/`secret`/`api_key` assignments).
+Values are always masked in output; add `tipple:allow-secret` to a line to
+skip it, or pass `--allow-secrets` to commit anyway.
+
+| Command | Meaning |
+| --- | --- |
+| `tipple commit` | commit staged changes with a generated message |
+| `tipple commit -m <message>` | commit with an explicit message |
+| `tipple commit --all` | stage all changes first |
+| `tipple commit --scan-only` | print findings and exit without committing |
+| `tipple commit --allow-secrets` | commit even with findings |
+| `tipple commit --sign` | create a signed commit (`git commit -S`) |
+| `tipple commit --json` | emit the outcome as JSON |
+
+```sh
+tipple commit --all -m "Fix parser crash"
+tipple commit --scan-only
+```
+
+In `tipple chat` and the TUI, `/commit [--all] [--allow-secrets] [message]`
+runs the same flow. Agent tools: `secret_scan` scans the staged diff or given
+paths, and `git_commit` refuses to commit when the scan finds secrets unless
+`allow_secrets` is set. The app-server exposes `commit/scan` and `commit/create`
+with `commit/scanned` and `commit/finished` notifications.
 
 ## `tipple git <args>`
 
