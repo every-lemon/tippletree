@@ -38,7 +38,7 @@ pub const BUILTIN_AGENTS: [(&str, &str); 3] = [
 
 pub const LONG_TURN_MS: u64 = 1500;
 
-pub const COMMANDS: [(&str, &str); 29] = [
+pub const COMMANDS: [(&str, &str); 30] = [
     ("/agent", "Switch agent mode (general, plan, explore)"),
     ("/usage", "Show usage totals from the ledger"),
     ("/cwd", "Switch workspace directory"),
@@ -52,6 +52,7 @@ pub const COMMANDS: [(&str, &str); 29] = [
     ("/export", "Write the transcript as markdown or HTML (`/export html`)"),
     ("/diff", "Open the diff panel for workspace changes"),
     ("/git", "Git actions: status, stage, branch, commit, stash"),
+    ("/pr", "Commit, push, and open a pull request"),
     ("/compact", "Compact the conversation now"),
     ("/model", "Switch the active model"),
     ("/sessions", "New fetch, resume, or delete sessions"),
@@ -5723,7 +5724,11 @@ mod tests {
         let mut state = TuiState::new();
         typed(&mut state, "/");
         assert!(state.palette_active());
-        assert_eq!(state.palette_matches().len(), 29);
+        assert_eq!(state.palette_matches().len(), 30);
+        assert!(state
+            .palette_matches()
+            .iter()
+            .any(|(name, _)| name == "/pr"));
         typed(&mut state, "he");
         assert_eq!(state.palette_matches().len(), 1);
         assert_eq!(state.palette_matches()[0].0, "/help");

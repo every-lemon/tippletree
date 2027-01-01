@@ -4255,9 +4255,10 @@ mod tests {
         let mut state = TuiState::new();
         state.had_user_message = true;
         state.apply(pressed(crossterm::event::KeyCode::Char('/')));
-        let text = render(&mut state, 100, 30);
+        let text = render(&mut state, 100, 34);
         assert!(text.contains("/model"));
         assert!(text.contains("/clear"));
+        assert!(text.contains("/pr"));
         assert!(text.contains("/help"));
         assert!(text.contains("/quit"));
         for ch in "mo".chars() {

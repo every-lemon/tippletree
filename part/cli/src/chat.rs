@@ -685,6 +685,7 @@ impl ChatRuntime {
                         let _ = writeln!(err, "pr error: {error}");
                     }
                 }
+                true
             }
             ChatCommand::Git(args) => {
                 self.git_command(args.as_deref().unwrap_or("status"), out, err);
