@@ -4,6 +4,10 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- SQL tool `indexes` action: lists each index with its table, name,
+  uniqueness, and indexed columns for SQLite (`PRAGMA index_list`/`index_info`,
+  skipping internal `sqlite_autoindex_*` entries), PostgreSQL (`pg_indexes`),
+  and MySQL (`information_schema.statistics`).
 - Database clients: `tipple db list|introspect|query|migrate` for SQLite and
   PostgreSQL with named `[databases.<name>]` connections (`url`, `read_only`);
   introspection covers tables, columns, and indexes, queries run read-only by
@@ -21,9 +25,20 @@ First release of TippleTree, a terminal coding agent.
   the related docs pages, and `tipple init` prints where to find them.
 
 ### CLI
+- Offline eval smoke suite: `tipple eval run demo --demo` uses a built-in `demo` suite matched to the scripted demo provider, writes and reads `tipple-demo.md`, and the `core` suite is documented as needing a real provider.
 - Context compaction v2: budget-aware compaction enforces `threshold × context window`, trims kept recent turns until the compacted transcript fits, carries pinned task/open-file/decision facts plus per-file memory snippets verbatim into the summary, and adds `/compact preview` in the TUI and chat to show kept, summarized, dropped, and pinned content before it runs.
 - Plugin marketplace index: `[marketplace] index` (local path, `file://`, or `https://`) plus `tipple plugins search [query] [--index <src>] [--json]` reads a JSON index of plugins, skills, and themes (name, version, kind, description, author, source, sha256, tags), validates it (version, duplicate names, sha256 shape, kind), and searches names, descriptions, authors, and tags; unreachable or malformed indexes fail with the source named and nothing is written. `tipple plugins install <name> [--index <src>] [--force] [--json]` installs an index entry: it fetches the `.tar.gz`/`.tgz` archive (or reads a local directory source), verifies the bytes against the entry's sha256 before anything is written, unpacks into a staging directory rejecting absolute or `..` paths, requires `.tipple-plugin.toml` at the root or in a single top-level directory whose name and version match the index, and records the install in `installed.json`.
 
+- Local web dashboard server: `tipple dashboard serve` binds `127.0.0.1`
+  (`--port`, default 8788) and serves a read-only, self-contained HTML/JS
+  dashboard with sessions, cost analytics, repo health, active tasks, and
+  recent activity; access is tokenised (`--token` or a per-run token, delivered
+  by the printed URL, `Authorization: Bearer`, `X-Dashboard-Token`, or an
+  HttpOnly `SameSite=Strict` cookie) with loopback Host and Origin checks, and
+  JSON routes `/api/dashboard`, `/api/stats`, `/api/health`, `/api/sessions`,
+  `/api/tasks`, `/api/activity`, and `/healthz`; documented in docs/health.md.
+
+- Multi-agent review bots: `tipple review --bots` runs the built-in `correctness`, `security`, `tests`, `performance`, and `docs` reviewer bots (or bots from `[review_bots]` with `name`, `focus`, `prompt`, `provider`, `model`, and `timeout_secs`) concurrently over the working-tree diff, merges findings that share a file, line, and reason while keeping the highest severity and every contributing bot, ranks them by severity and file:line, prints a text or `--json` report, and posts the merged findings as inline PR comments with `--pr <number>`.
 - Project memory through the sync hub: `.tippletree/memory.md` at the repository root uploads and downloads as the record `projects/<project>/memory.md` (repository directory name in kebab-case), with the same last-synced hash and conflict-copy handling as other hub records.
 - Hub-backed `tipple sync`: with `[sync_server]` set and no `[sync] remote`, `tipple sync` (download then upload), `pull`, `push`, and `status` use the sync hub instead of a git remote, with `status` listing pending uploads and downloads; a configured git remote still wins.
 - Semver and breaking-change analyzer: `tipple semver [--base <ref>] [--head <ref>] [--json]` compares the public items (`pub fn/struct/enum/trait/const/static/type/mod`) of every workspace crate between two refs using `git show`, classifies removed or signature-changed items as breaking and new items as additive, counts changed files that touch no public item as internal, suggests the next version (breaking is major on 1.x and minor on 0.x; additive is minor on 1.x and patch on 0.x), and prints a changelog-ready summary grouped into Breaking and Added.

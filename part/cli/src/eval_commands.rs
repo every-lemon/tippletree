@@ -13,8 +13,9 @@ use tipple_provider::Provider;
 use crate::run::{apply_agent_instructions, loop_config, tool_registry_in};
 use crate::{EvalAction, EvalArgs, Output};
 
-const BUILTIN_SUITES: [(&str, &str); 2] = [
+const BUILTIN_SUITES: [(&str, &str); 3] = [
     ("core", include_str!("../evals/core.toml")),
+    ("demo", include_str!("../evals/demo.toml")),
     ("prompts", include_str!("../evals/prompts.toml")),
 ];
 
@@ -908,6 +909,7 @@ mod tests {
         assert!(resolve_suite("does-not-exist").is_err());
         let builtins: Vec<String> = builtin_suites().into_iter().map(|(name, _)| name).collect();
         assert!(builtins.contains(&"core".to_string()));
+        assert!(builtins.contains(&"demo".to_string()));
         assert!(builtins.contains(&"prompts".to_string()));
         for (_, text) in builtin_suites() {
             parse_suite(&text, "builtin").unwrap();

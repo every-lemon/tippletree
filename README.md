@@ -24,8 +24,9 @@ macOS, x86_64 or aarch64), verifies it against the published SHA256 file,
 installs `tipple` into `~/.local/bin` (use `--prefix DIR` to change that),
 and links `tt` beside it. `--version vX.Y.Z` pins a release. Releases also
 ship aarch64 Linux, macOS (Apple silicon and Intel), and Windows x86_64
-builds; see [docs/install.md](docs/install.md) for manual install, portable
-mode, and update details.
+builds, and every archive carries the man pages, shell completions, and docs
+beside the binary; see [docs/install.md](docs/install.md) for manual install,
+portable mode, and update details.
 
 ## Quick start
 
@@ -57,6 +58,7 @@ writes `config.toml` for you.
 | `tipple run [prompt]` | One-shot agent run; flags `--model`, `--provider`, `--cwd`, `--max-turns`, `--subagent <agent>`, `--team <team>`, `--image <path>` (repeatable), `--resume <session>`, `--agent <name>`, `--demo`, `--json`, `--override-second-opinion <reason>` |
 | `tipple run --resume <id>` (no prompt) | Crash recovery: resume an interrupted turn from its last persisted message, repairing orphaned tool calls |
 | `tipple review --diff [--override-reason <reason>]` | Run the second-opinion review gate manually on the working-tree diff |
+| `tipple review --bots [--bot <name>] [--json] [--pr <number>]` | Multi-bot review fan-out over the working-tree diff: built-in correctness, security, tests, performance, and docs reviewers (`[review_bots]` config), findings deduplicated and ranked by severity with file:line anchors, `--pr` posts inline PR comments |
 | `tipple fix-last [--dry-run] [--run] [--json]` | Explain the last failed shell command (from the shell tool `last-error.json` record or the `tipple shell-hook` terminal hook) and propose a corrected command |
 | `tipple record-last --exit-code <n> [--output <text>] [--cwd <path>] -- <command>` | Record a failed command (and its output) so `tipple fix-last` can explain it; `tipple shell-hook <bash\|zsh\|fish>` prints the shell hook that calls it after a non-zero exit |
 | `tipple approvals [--threshold N] [--apply] [--json] [--clear]` | Approval telemetry: summarize noted allow/deny decisions and suggest `[tools.rules]` policy rules for what you always approve |
@@ -101,6 +103,7 @@ writes `config.toml` for you.
 | `tipple sessions list --live` / `tipple attach <id>` | List sessions hosted by running servers and attach to one from another terminal over the web bridge (live transcript/events, prompts into the same session, `/detach` leaves it running) |
 | `tipple preview [list\|start\|stop\|output]` | Live preview: start a dev server as a background job, detect or take its port, wait until it listens, and print the URL (`--port`, `--name`, `--cwd`, `--timeout`); `list`, `stop <id>`, and `output <id>` manage it; also the `preview` agent tool and `[tools.preview]` config |
 | `tipple usage [--days N] [--json]` | Show spend totals by day, model, and provider from the usage ledger |
+| `tipple dashboard serve [--port 8788] [--token <token>] [--days 30] [--print-url]` | Serve the local-only, read-only web dashboard on `127.0.0.1` with sessions, cost analytics, repo health, active tasks, and recent activity; tokenised URL plus Host/Origin checks, self-contained HTML/JS embedded in the binary |
 | `tipple dashboard [path...]` | Multi-workspace dashboard: each repository's health side by side with session activity (sessions, messages, spend, tokens, last active), hotspots, and recent sessions (`--days`, `--limit`, `--session-limit`, `--no-issues`, `--json`, `--html`) |
 | `tipple health [path...]` | Repository health dashboard: test files/cases, coverage, dependency count and lockfile age, open issues, and git churn hotspots (`--days`, `--limit`, `--no-issues`, `--json`, `--html` for a self-contained dashboard across several repos); also the `repo_health` agent tool |
 | `tipple stats [--days N] [--json]` | Cost analytics from the usage ledger: spend, tokens, sessions, averages, peak day, daily series, and model/provider shares |

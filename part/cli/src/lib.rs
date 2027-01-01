@@ -8,6 +8,7 @@ pub mod chat;
 pub mod checklist_commands;
 pub mod config_commands;
 pub mod dashboard;
+pub mod dashboard_serve;
 pub mod db_commands;
 pub mod docs_commands;
 pub mod docs_site;
@@ -380,6 +381,25 @@ pub struct ReviewArgs {
         help = "Override blocking findings with a logged reason"
     )]
     pub override_reason: Option<String>,
+    #[arg(
+        long,
+        help = "Run the multi-bot review fan-out over the working-tree diff"
+    )]
+    pub bots: bool,
+    #[arg(
+        long,
+        value_name = "NAME",
+        help = "Limit the fan-out to the named review bots (repeatable)"
+    )]
+    pub bot: Vec<String>,
+    #[arg(long, help = "Print the merged review bot report as JSON")]
+    pub json: bool,
+    #[arg(
+        long,
+        value_name = "NUMBER",
+        help = "Post the merged findings as inline comments on a pull request"
+    )]
+    pub pr: Option<u64>,
 }
 
 #[derive(Args, Debug)]
@@ -1737,7 +1757,10 @@ pub enum WorklogAction {
 }
 
 #[derive(Args, Debug)]
+#[command(args_conflicts_with_subcommands = true)]
 pub struct DashboardArgs {
+    #[command(subcommand)]
+    pub action: Option<DashboardAction>,
     #[arg(help = "Repository paths to show side by side (defaults to the current directory)")]
     pub paths: Vec<PathBuf>,
     #[arg(
@@ -1764,6 +1787,36 @@ pub struct DashboardArgs {
     pub json: bool,
     #[arg(long, help = "Render a self-contained HTML dashboard")]
     pub html: bool,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum DashboardAction {
+    #[command(about = "Serve a local-only web dashboard on 127.0.0.1")]
+    Serve(DashboardServeArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct DashboardServeArgs {
+    #[arg(long, default_value_t = 8788, help = "Port to bind on 127.0.0.1")]
+    pub port: u16,
+    #[arg(long, help = "Access token (generated per run when omitted)")]
+    pub token: Option<String>,
+    #[arg(
+        long,
+        default_value_t = 30,
+        help = "Days for cost analytics and activity"
+    )]
+    pub days: u64,
+    #[arg(
+        long,
+        default_value_t = 10,
+        help = "Maximum saved sessions to list and inspect"
+    )]
+    pub session_limit: usize,
+    #[arg(long, help = "Skip open issue queries in the repo health card")]
+    pub no_issues: bool,
+    #[arg(long, help = "Print the dashboard URL and exit without serving")]
+    pub print_url: bool,
 }
 
 #[derive(Subcommand, Debug)]
@@ -4429,8 +4482,11 @@ fn format_second_opinion_output(report: &tipple_loop::SecondOpinionReport) -> St
 }
 
 async fn review_command(args: ReviewArgs) -> Output {
+    if args.bots {
+        return review_bots_command(args).await;
+    }
     if !args.diff {
-        return Output::error("tipple: review currently supports --diff".to_string());
+        return Output::error("tipple: review supports --diff or --bots".to_string());
     }
     let config = match load_config() {
         Ok(config) => config,
@@ -4522,6 +4578,149 @@ async fn review_command(args: ReviewArgs) -> Output {
             }
         }
     }
+}
+
+async fn review_bots_command(args: ReviewArgs) -> Output {
+    let config = match load_config() {
+        Ok(config) => config,
+        Err(output) => return output,
+    };
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let diff = tipple_loop::collect_workspace_diff(&cwd);
+    if diff.trim().is_empty() {
+        return Output::ok("review: no working-tree changes\n".to_string());
+    }
+    let bots = config.review_bots.selected(&args.bot);
+    if bots.is_empty() {
+        return Output::error(format!(
+            "tipple: no review bot matches {}",
+            args.bot.join(", ")
+        ));
+    }
+    let registry = tipple_provider::ProviderRegistry::from_config(&config);
+    let names = registry.names();
+    let default_provider = select_provider(&config, &names, None);
+    let default_model = select_model(&config, &default_provider, None);
+    let mut providers = std::collections::BTreeMap::new();
+    for name in &names {
+        if let Ok(provider) = registry.resolve(name) {
+            providers.insert(name.to_ascii_lowercase(), provider);
+        }
+    }
+    let report = tipple_loop::run_review_bots(
+        &bots,
+        &diff,
+        &providers,
+        &default_provider,
+        &default_model,
+        config.review_bots.timeout_secs,
+        &config.review_bots.blocking_severities,
+    )
+    .await;
+    let mut text = if args.json {
+        format!(
+            "{}\n",
+            serde_json::to_string_pretty(&tipple_loop::review_bots_value(&report))
+                .unwrap_or_else(|_| "{}".to_string())
+        )
+    } else {
+        tipple_loop::format_review_bots_report(&report)
+    };
+    if let Some(pr) = args.pr {
+        match post_review_bot_comments(&cwd, pr, &report.findings) {
+            Ok(posted) => text.push_str(&format!(
+                "posted {posted} inline comment(s) on pull request #{pr}\n"
+            )),
+            Err(err) => {
+                text.push_str(&format!("warning: {err}\n"));
+                return Output {
+                    stdout: text,
+                    stderr: String::new(),
+                    code: 1,
+                };
+            }
+        }
+    }
+    Output::ok(text)
+}
+
+fn post_review_bot_comments(
+    cwd: &Path,
+    pr: u64,
+    findings: &[tipple_loop::MergedFinding],
+) -> Result<usize, String> {
+    let inline: Vec<&tipple_loop::MergedFinding> = findings
+        .iter()
+        .filter(|finding| finding.file.is_some() && finding.line.is_some())
+        .collect();
+    if inline.is_empty() {
+        return Ok(0);
+    }
+    let repo = tipple_tools::pr_review::repo_from_remote(cwd)
+        .ok_or_else(|| "cannot determine repository from git remote".to_string())?;
+    let pr_number = pr.to_string();
+    let head = gh_stdout(&[
+        "pr",
+        "view",
+        &pr_number,
+        "--repo",
+        &repo,
+        "--json",
+        "headRefOid",
+        "--jq",
+        ".headRefOid",
+    ])?;
+    let endpoint = format!("repos/{repo}/pulls/{pr}/comments");
+    let mut posted = 0usize;
+    for finding in inline {
+        let file = finding.file.clone().unwrap_or_default();
+        let line = finding.line.unwrap_or(1).to_string();
+        let body = format!(
+            "**{}** ({})\n\n{}",
+            finding.severity,
+            finding.bots.join(", "),
+            finding.reason
+        );
+        let body_arg = format!("body={body}");
+        let commit_arg = format!("commit_id={head}");
+        let path_arg = format!("path={file}");
+        let line_arg = format!("line={line}");
+        let output = std::process::Command::new("gh")
+            .args([
+                "api",
+                &endpoint,
+                "-f",
+                &body_arg,
+                "-f",
+                &commit_arg,
+                "-f",
+                &path_arg,
+                "-F",
+                &line_arg,
+                "-f",
+                "side=RIGHT",
+            ])
+            .output()
+            .map_err(|err| format!("cannot run gh: {err}"))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            return Err(format!("gh api failed: {stderr}"));
+        }
+        posted += 1;
+    }
+    Ok(posted)
+}
+
+fn gh_stdout(args: &[&str]) -> Result<String, String> {
+    let output = std::process::Command::new("gh")
+        .args(args)
+        .output()
+        .map_err(|err| format!("cannot run gh: {err}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(format!("gh {} failed: {stderr}", args.join(" ")));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
 async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output {
@@ -7771,7 +7970,42 @@ async fn health_command(args: HealthArgs) -> Output {
     Output::ok(format!("{}\n", text.join("\n\n")))
 }
 
+async fn dashboard_serve_command(args: DashboardServeArgs) -> Output {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let token = args
+        .token
+        .clone()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(tipple_server::web::generate_token);
+    let state = dashboard_serve::DashboardServerState::new(
+        cwd,
+        token.clone(),
+        args.days,
+        args.session_limit,
+        args.no_issues,
+    );
+    let (addr, task) = match dashboard_serve::bind_dashboard(args.port, state).await {
+        Ok(value) => value,
+        Err(err) => return Output::error(format!("tipple dashboard serve: {err}")),
+    };
+    let url = format!("http://{addr}/?token={token}");
+    if args.print_url {
+        task.abort();
+        return Output::ok(format!("{url}\n"));
+    }
+    println!("TippleTree dashboard: {url}");
+    println!("Local only (127.0.0.1). Press Ctrl+C to stop.");
+    let _ = std::io::Write::flush(&mut std::io::stdout());
+    let _ = tokio::signal::ctrl_c().await;
+    task.abort();
+    Output::ok(String::new())
+}
+
 async fn dashboard_command(args: DashboardArgs) -> Output {
+    if let Some(DashboardAction::Serve(serve)) = args.action {
+        return dashboard_serve_command(serve).await;
+    }
     let paths = if args.paths.is_empty() {
         vec![std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))]
     } else {
@@ -10122,6 +10356,55 @@ mod tests {
                 assert!(!args.json);
             }
             _ => panic!("expected usage args"),
+        }
+    }
+
+    #[test]
+    fn dashboard_serve_args_parse_flags() {
+        let parsed = Cli::try_parse_from([
+            "tipple",
+            "dashboard",
+            "serve",
+            "--port",
+            "9001",
+            "--token",
+            "abc123",
+            "--days",
+            "7",
+            "--session-limit",
+            "4",
+            "--no-issues",
+            "--print-url",
+        ])
+        .expect("dashboard serve");
+        match parsed.command {
+            Some(Command::Dashboard(args)) => match args.action {
+                Some(DashboardAction::Serve(serve)) => {
+                    assert_eq!(serve.port, 9001);
+                    assert_eq!(serve.token.as_deref(), Some("abc123"));
+                    assert_eq!(serve.days, 7);
+                    assert_eq!(serve.session_limit, 4);
+                    assert!(serve.no_issues);
+                    assert!(serve.print_url);
+                }
+                _ => panic!("expected dashboard serve action"),
+            },
+            _ => panic!("expected dashboard command"),
+        }
+        let defaults = Cli::try_parse_from(["tipple", "dashboard", "serve", "--print-url"])
+            .expect("dashboard serve defaults");
+        match defaults.command {
+            Some(Command::Dashboard(args)) => match args.action {
+                Some(DashboardAction::Serve(serve)) => {
+                    assert_eq!(serve.port, 8788);
+                    assert_eq!(serve.days, 30);
+                    assert_eq!(serve.session_limit, 10);
+                    assert!(serve.token.is_none());
+                    assert!(!serve.no_issues);
+                }
+                _ => panic!("expected dashboard serve action"),
+            },
+            _ => panic!("expected dashboard command"),
         }
     }
 
