@@ -274,13 +274,23 @@ pub fn format_style(style: &CommitStyle) -> String {
     out
 }
 
+fn area_for(path: &str) -> String {
+    let parts: Vec<&str> = path.split('/').collect();
+    if parts.len() >= 2 && parts[0] == "part" {
+        return parts[1].to_string();
+    }
+    if parts.len() >= 2 && parts[0] == ".github" {
+        return "github".to_string();
+    }
+    if parts.len() >= 2 {
+        return parts[0].to_string();
+    }
+    "root".to_string()
+}
+
 fn describe_paths(paths: &[String]) -> String {
-    let areas: Vec<&str> = paths
-        .iter()
-        .map(|path| crate::pr_narrative::area_for(path))
-        .collect::<std::collections::BTreeSet<_>>()
-        .into_iter()
-        .collect();
+    let areas: std::collections::BTreeSet<String> =
+        paths.iter().map(|path| area_for(path)).collect();
     let stem = |path: &str| -> String {
         Path::new(path)
             .file_stem()
@@ -292,9 +302,8 @@ fn describe_paths(paths: &[String]) -> String {
         [] => "workspace change".to_string(),
         [single] => stem(single),
         many if areas.len() == 1 => {
-            let area = areas[0].trim_start_matches("part/");
-            let count = many.len();
-            format!("{area} {}", stem(many[0]))
+            let area = areas.iter().next().cloned().unwrap_or_default();
+            format!("{area} {}", stem(&many[0]))
         }
         many => format!("{} files", many.len()),
     }
@@ -307,8 +316,7 @@ pub fn suggest_subject(paths: &[String], style: &CommitStyle) -> String {
             let kind = template.split('(').next().unwrap_or("feat").trim();
             let scope = paths
                 .first()
-                .map(|path| crate::pr_narrative::area_for(path))
-                .map(|area| area.trim_start_matches("part/").to_string())
+                .map(|path| area_for(path))
                 .unwrap_or_else(|| "workspace".to_string());
             format!("{kind}({scope}): {thing}")
         }
