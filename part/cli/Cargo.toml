@@ -26,7 +26,7 @@ tipple-session.workspace = true
 tipple-tools.workspace = true
 tipple-tui.workspace = true
 tipple-updater.workspace = true
-tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal"] }
 
 [target.'cfg(unix)'.dev-dependencies]
 libc = "0.2"

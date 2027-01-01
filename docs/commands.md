@@ -255,6 +255,45 @@ tipple run --demo "show me the offline demo"
 
 Every run persists a session in the state dir; find it with `tipple sessions`.
 
+## `tipple chat` (line REPL)
+
+A lightweight interactive mode that works in any terminal without the full
+TUI. `tipple -i` is an alias for `tipple chat`.
+
+- Prompt `›` reads plain lines; a trailing backslash or an open code fence
+  (` ``` `) continues the message on the next line with the `…` prompt.
+- Assistant text streams to stdout as it arrives, tool calls print as
+  one-line status entries, and each turn ends with a token/cost footer.
+- `Ctrl+C` cancels the current turn without leaving chat; `Ctrl+D` exits.
+
+| Flag | Meaning |
+| --- | --- |
+| `--resume <session-id>` | continue an existing saved session |
+| `-m`, `--model <model>` | initial model (switch with `/model`) |
+| `--provider <provider>` | provider to use |
+| `--max-turns <n>` | maximum agent turns per message |
+
+Slash commands:
+
+| Command | Meaning |
+| --- | --- |
+| `/model <name>` | switch model (`/model` shows the current one) |
+| `/agent <name>` | switch agent (`general`, `plan`, `explore`, or custom) |
+| `/compact` | compact the conversation history |
+| `/sessions` | list saved sessions |
+| `/resume <id>` | continue a saved session |
+| `/new` | start a new session |
+| `/help` | show chat help |
+| `/quit` | exit chat |
+
+Chat sessions persist in the state dir just like `tipple run` and the TUI.
+
+```sh
+tipple chat
+tipple -i
+tipple chat --resume abc123
+```
+
 ## `tipple models [provider]`
 
 List the static model catalog, marking the configured default. Pass a
