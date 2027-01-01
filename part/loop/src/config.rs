@@ -24,6 +24,8 @@ pub struct LoopConfig {
     pub subagent_timeout_secs: u64,
     pub subagent_models: BTreeMap<String, String>,
     pub subagent_type_max_turns: BTreeMap<String, usize>,
+    pub teams: BTreeMap<String, tipple_config::TeamConfig>,
+    pub active_team: Option<String>,
     pub hooks: tipple_config::HooksConfig,
     pub fallback_models: Vec<String>,
     pub roles: Option<tipple_config::ModelRolesConfig>,
@@ -63,6 +65,8 @@ impl LoopConfig {
             subagent_timeout_secs: 300,
             subagent_models: BTreeMap::new(),
             subagent_type_max_turns: BTreeMap::new(),
+            teams: BTreeMap::new(),
+            active_team: None,
             hooks: tipple_config::HooksConfig::default(),
             fallback_models: Vec::new(),
             roles: None,
@@ -236,6 +240,19 @@ impl LoopConfig {
         let mode = mode.into();
         if !mode.trim().is_empty() {
             self.agent_mode = Some(mode);
+        }
+        self
+    }
+
+    pub fn with_teams(mut self, teams: &BTreeMap<String, tipple_config::TeamConfig>) -> Self {
+        self.teams = teams.clone();
+        self
+    }
+
+    pub fn with_active_team(mut self, team: impl Into<String>) -> Self {
+        let team = team.into();
+        if !team.trim().is_empty() {
+            self.active_team = Some(team.trim().to_string());
         }
         self
     }
