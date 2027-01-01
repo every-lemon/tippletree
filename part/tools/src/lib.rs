@@ -12,6 +12,7 @@ pub mod mcp;
 pub mod quality;
 pub mod registry;
 pub mod rust_support;
+pub mod shell_session;
 pub mod review;
 pub mod snapshot;
 pub mod types;

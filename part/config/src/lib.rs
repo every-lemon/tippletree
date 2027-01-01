@@ -297,6 +297,18 @@ impl Default for CoverageConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct ShellConfig {
+    pub persistent: bool,
+}
+
+impl Default for ShellConfig {
+    fn default() -> Self {
+        Self { persistent: true }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ToolsConfig {
     pub default: Permission,
     pub permissions: BTreeMap<String, Permission>,
@@ -307,6 +319,7 @@ pub struct ToolsConfig {
     pub snapshot: SnapshotConfig,
     pub lint: LintConfig,
     pub coverage: CoverageConfig,
+    pub shell: ShellConfig,
 }
 
 impl Default for ToolsConfig {
@@ -321,6 +334,7 @@ impl Default for ToolsConfig {
             snapshot: SnapshotConfig::default(),
             lint: LintConfig::default(),
             coverage: CoverageConfig::default(),
+            shell: ShellConfig::default(),
         }
     }
 }
