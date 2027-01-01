@@ -1688,6 +1688,7 @@ mod tests {
         ));
     }
 
+    #[test]
     fn git_slash_commands_stage_commit_and_create_branch() {
         let (mut runtime, dir) = test_runtime("unused");
         let repo = dir.join("repo");
@@ -1787,6 +1788,27 @@ mod tests {
         assert!(text.contains("/model <name>"));
         assert_eq!(runtime2.session.as_ref().unwrap().id(), old_id);
         assert_eq!(runtime2.history.len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn surface_qa_chat_commands_run_without_panicking() {
+        let (mut runtime, dir) = test_runtime("qa reply");
+        let id = runtime.session.as_ref().unwrap().id().to_string();
+        let script = format!(
+            "/help\n/model\n/agent\n/agent plan\n/agent general\n/compact\n/commit-style\n/sessions\n/subagent\n/snippet\n/snippet explain what is this\n/fork qa-fork\n/forks\n/new\n/resume {id}\n/quit\n"
+        );
+        let mut input = Cursor::new(script.into_bytes());
+        let mut out: Vec<u8> = Vec::new();
+        let mut err: Vec<u8> = Vec::new();
+        let code = block_on(run_chat_loop(
+            &mut runtime,
+            &mut input,
+            &mut out,
+            &mut err,
+            false,
+        ));
+        assert_eq!(code, 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

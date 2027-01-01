@@ -37,6 +37,10 @@ tipple init --global
 tipple init --force
 ```
 
+Ready-made templates covering the same files, plus agents, commands, snippets,
+and a fully commented `config.toml`, live in `examples/` of the repository;
+see [examples.md](examples.md).
+
 ## `tipple migrate`
 
 Import instruction files and settings from Claude Code (`CLAUDE.md`,
@@ -1011,19 +1015,34 @@ configured. Suggested entries print as ready-to-paste TOML:
 "cargo *" = "allow"
 ```
 
+## `tipple checklist`
+
+Show the repository review checklist from `.tipple/review.md` (appended to the
+agent system prompt and enforced as findings by the second-opinion review
+gate). Items print as `- [R1] text`; `--json` emits `{"path","items":[{"id","text"}]}`.
+
+```sh
+tipple checklist
+tipple checklist --json
+tipple checklist ./path/to/repo
+```
+
 ## `tipple models [provider]`
 
 List the static model catalog, marking the configured default. Pass a
-provider name to filter, or `roles` to show the model role table with
-fallbacks, provider, model, and reasoning effort per role (planner, coder,
-summariser, subagent, and per-tool overrides). `--roles` is the flag form of
-`tipple models roles`.
+provider name to filter, `roles` to show the model role table with fallbacks,
+provider, model, and reasoning effort per role, or `routes` to show the
+resolved routing policy chain with the reason each route was chosen
+(planner, coder, summariser, subagent, and per-tool overrides). `--roles` and
+`--routes` are the flag forms.
 
 ```sh
 tipple models
 tipple models openai
 tipple models roles
 tipple models --roles
+tipple models routes
+tipple models --routes
 ```
 
 ## `tipple auth`
@@ -1075,7 +1094,7 @@ targets. Each subcommand accepts `--json`: status emits the fields above, run
 emits `target`, `output`, `exit_code`, and `timed_out`, and sync emits
 `synced` with the sync report.
 
-## `tipple search --semantic <query>`
+## `tipple search <query>`
 
 Rank code chunks by meaning. The first query for a workspace builds the
 chunk index lazily (a progress line is printed to stderr) and stores it under
@@ -1088,12 +1107,13 @@ ranking runs offline. Each hit shows `path:start-end`, the symbol, a snippet,
 and why it matched.
 
 ```sh
-tipple search --semantic "parse the config file"
-tipple search --semantic --rebuild --json "session persistence"
-tipple search --semantic --cwd /repo --limit 5 "retry backoff"
+tipple search "parse the config file"
+tipple search --rebuild --json "session persistence"
+tipple search --cwd /repo --limit 5 "retry backoff"
 ```
 
-Flags: `--semantic` (required), `--rebuild` (ignore the cached index),
+Flags: `--semantic` (accepted for compatibility; semantic search is the only
+mode), `--rebuild` (ignore the cached index),
 `--cwd <dir>` (workspace to index, defaults to the current directory),
 `--limit <n>`, and `--json`.
 
@@ -1414,6 +1434,53 @@ chunked by Markdown headings and tagged `doc`. Project knowledge lives in
 
 All subcommands accept `--json`. The agent also has a `knowledge` tool with
 `add`, `search`, `list`, `remove`, and `ingest` actions.
+## `tipple multi`
+
+Send one prompt to several repositories and open a pull request in each, with
+the pull requests linked to one another.
+
+| Flag | Meaning |
+| --- | --- |
+| `--repo <path>` | repository directory (repeatable; defaults to `[multi_repo] repos`) |
+| `--no-pr` | run the prompt without opening pull requests |
+| `--json` | emit per-repository outcomes (`repo`, `run_exit`, `pr_url`, `error`) |
+
+```sh
+tipple multi "rename the retry flag to attempts" --repo ../api --repo ../web
+```
+
+Each repository runs `tipple run` in its own directory, then `tipple pr` opens
+a pull request titled from the prompt with the prompt in its body. Once every
+repository has a pull request, each body gets a `### Linked pull requests`
+list naming the others, updated through `gh pr edit`. A repository whose run
+exits non-zero is reported and skipped for pull request creation.
+## `tipple tools`
+
+Define custom tools in TOML without touching Rust or `config.toml`. A tool file
+lives in `$XDG_CONFIG_HOME/tippletree/tools/<name>.toml` (global) or
+`.tippletree/tools/<name>.toml` in the workspace (project, wins on name
+clashes); the file stem is the tool name unless `name` is set.
+
+| Command | Meaning |
+| --- | --- |
+| `tipple tools` / `tipple tools list [--json]` | list custom tools from tool files and `[tools.custom]`, with their source and description |
+| `tipple tools validate [file]` | validate one tool file, or every discovered tool file |
+| `tipple tools new <name> [--dir <path>]` | write a template tool file into `.tippletree/tools` |
+
+```toml
+# .tippletree/tools/hello.toml
+description = "Print a greeting"
+command = ["echo", "hello {name}"]
+parameters = { type = "object", properties = { name = { type = "string" } }, required = ["name"] }
+timeout = 5000
+permission = "ask"
+```
+
+Tool files take the same keys as `[tools.custom.<name>]`: `description`,
+`command` (shell line or argv array), `parameters` (JSON schema), `timeout`,
+`permission`, and `env_allowlist`. A `command` entry of `[tools.custom]` with
+the same name wins over a tool file.
+
 ## `tipple workspace`
 
 A team workspace is a shared folder that a team keeps sessions, memory, and
@@ -1429,19 +1496,41 @@ share work into it or apply what others shared.
 | `tipple workspace sessions [--import]` | list shared sessions, or import them into the local session store |
 | `tipple workspace memory [--add "<text>"]` | list shared memory entries, or add one |
 | `tipple workspace permissions [<tool> <allow\|ask\|deny>]` | show the shared tool permissions, or set one |
+| `tipple workspace members [add <name> <role> \| set <name> <role> \| remove <name>]` | list workspace members and their roles, or manage them |
 | `tipple workspace apply` | import new shared sessions, merge shared memory into global memory, and apply shared permissions |
 
 The folder holds `workspace.toml` (name and description), `memory.md` (one
 `- entry` per line), `permissions.toml` (`default` and a `[permissions]` table
-of tool to `allow`, `ask`, or `deny`), and `sessions/` with JSONL transcripts.
+of tool to `allow`, `ask`, or `deny`), `members.toml` (`[[members]]` with
+`name` and `role`), and `sessions/` with JSONL transcripts.
 
 ```sh
 tipple workspace init acme
+tipple workspace members add bob editor
 tipple workspace share 1a2cd91e9c3f34405
 tipple workspace memory --add "run cargo fmt before pushing"
 tipple workspace permissions write allow
 tipple workspace apply
 ```
+
+### Workspace roles
+
+Every workspace action resolves the acting user and checks their role.
+`tipple workspace init` records the initializing user as `owner` in
+`members.toml`; a workspace without `members.toml` entries still acts as
+single-user with the current user as owner. Outside that case only listed
+members can use the workspace.
+
+| Role | Allowed |
+| --- | --- |
+| `owner` | everything, including `permissions <tool> <level>` and `members add\|set\|remove` |
+| `editor` | read the workspace, `share`, and `memory --add` |
+| `viewer` | read only: `status`, `sessions`, `memory`, `permissions`, `members`, and `apply` |
+
+The acting user comes from `TIPPLE_WORKSPACE_USER`, then `[workspace] user`
+in `config.toml`, then `$USER`. A denied action exits non-zero and names the
+user's role and the role the action requires. The last owner cannot be removed
+or demoted.
 
 `apply` copies shared sessions that are not present locally and rebuilds the
 session search index, adds shared memory entries to
@@ -1481,6 +1570,30 @@ sides changed the same file, the local copy wins and the remote version is
 kept beside it as `<name>.sync-conflict`. Credentials are never written into
 the sync repository; pulling `config.toml` merges remote settings over the
 local file and leaves the local keys intact.
+
+### Sync hub: `tipple sync serve`, `connect`, `upload`, `download`
+
+A machine can act as the sync hub for other machines.
+
+| Command | Meaning |
+| --- | --- |
+| `tipple sync serve --port 8787 --token <token> [--storage <dir>]` | serve the hub on `127.0.0.1:<port>`; the token can come from `--token` or `TIPPLETREE_SYNC_TOKEN`, storage defaults to `$XDG_STATE_HOME/tippletree/hub` |
+| `tipple sync connect <url> <token> [--workspace <name>]` | point this machine at a hub and store it in `[sync_server]` |
+| `tipple sync upload` | send local settings and session records to the hub |
+| `tipple sync download` | apply hub records locally, reporting conflicts |
+
+The hub keeps one record per synced path and workspace with `content`,
+`version`, `updated_at`, and `hash`, exposed as JSON:
+
+- `GET /v1/health` returns `{"status":"ok"}`
+- `GET /v1/records?workspace=<name>` returns every record
+- `PUT /v1/records?workspace=<name>` with `{"path","content","base_version"}` stores the record when `base_version` matches the stored version (bumping it) and answers `409` with the current record when another machine got there first
+
+Every request carries `Authorization: Bearer <token>`, and a missing or wrong
+token answers `401`. `upload` sends each changed record with the hub version it
+last saw; `download` pulls records the local copy has not touched since the
+last sync, keeps the local copy when both sides changed, and saves the hub
+version beside it as `<name>.sync-conflict`.
 
 ## `tipple usage`
 
@@ -1685,6 +1798,32 @@ tipple rewind --turn 2 --no-files
 the last `n` user turns from the transcript before the new prompt, without
 touching workspace files.
 
+## `tipple undo-tree`
+
+Every agent turn captures the workspace, so you can list turns, diff them, and
+restore a single file or the whole tree to an earlier turn.
+
+| Subcommand | Meaning |
+| --- | --- |
+| `list [--json]` | list captured turns (turn, time, file count, label) |
+| `diff --turn <n> [--path <file>] [--json]` | list the files a turn changed, or show a line diff for one file |
+| `restore --turn <n> [--path <file>] [--force] [--cwd <dir>] [--json]` | restore one file or the whole tree to that turn |
+| `capture [<label>] [--cwd <dir>]` | capture the workspace as a new turn by hand |
+
+Restores stop with a conflict report and a non-zero exit code when a file
+changed on disk after the last recorded turn; `--force` overwrites. A
+successful restore records a fresh turn, so repeating the same restore is a
+no-op.
+
+```sh
+tipple undo-tree list
+tipple undo-tree diff --turn 3 --path src/lib.rs
+tipple undo-tree restore --turn 2
+tipple undo-tree restore --turn 2 --path src/lib.rs --force
+```
+
+See [undo-tree.md](undo-tree.md) for capture rules and conflict handling.
+
 ## `tipple snapshot`
 
 Capture the workspace tree and roll it back later; the agent loop also takes
@@ -1776,7 +1915,7 @@ defaults (theme, default provider/model, tool permissions, providers).
 | `tipple config profile set <name> <key> <value>` | validate and set a scalar key inside a profile |
 | `tipple config profile delete <name>` | delete a saved profile |
 | `tipple remote status\|run\|sync` | show the remote target and tool availability, run a command in Docker/devcontainer/SSH, or sync the workspace over SSH |
-| `tipple search --semantic <query>` | search code semantically with the local chunk index; `--rebuild`, `--cwd`, `--limit`, `--json` |
+| `tipple search <query>` | search code semantically with the local chunk index; `--rebuild`, `--cwd`, `--limit`, `--json` |
 
 ```sh
 tipple config validate

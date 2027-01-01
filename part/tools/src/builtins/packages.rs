@@ -476,8 +476,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    #[tokio::test]
-    async fn executes_confirmed_add_with_a_fake_manager() {
+    #[test]
+    fn executes_confirmed_add_with_a_fake_manager() {
         let root = temp_dir("execute");
         std::fs::write(root.join("Cargo.toml"), "[package]\nname = \"demo\"\n").unwrap();
         let bin = root.join(".bin");
@@ -495,14 +495,17 @@ mod tests {
         }
         let ctx = ctx_for(&root);
         let _guard = crate::TEST_ENV_LOCK.lock().unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
         let previous = std::env::var("PATH").unwrap_or_default();
         std::env::set_var("PATH", format!("{}:{previous}", bin.display()));
-        let output = PackageAddTool
-            .execute(
+        let output = rt
+            .block_on(PackageAddTool.execute(
                 json!({"package": "serde", "confirm": true, "timeout_ms": 10_000}),
                 &ctx,
-            )
-            .await
+            ))
             .unwrap();
         std::env::set_var("PATH", previous);
         assert!(!output.is_error, "{}", output.content);

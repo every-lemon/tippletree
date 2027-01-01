@@ -1,15 +1,17 @@
 use std::collections::BTreeMap;
+use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use tipple_config::{MemoryPaths, MemoryScope, MemoryStore, Paths, Permission};
 
-use crate::{Output, WorkspaceAction, WorkspaceArgs};
+use crate::{Output, WorkspaceAction, WorkspaceArgs, WorkspaceMembersAction};
 
 const MANIFEST: &str = "workspace.toml";
 const MEMORY_FILE: &str = "memory.md";
 const PERMISSIONS_FILE: &str = "permissions.toml";
+const MEMBERS_FILE: &str = "members.toml";
 const SESSIONS_DIR: &str = "sessions";
 const MAX_MEMORY_ENTRIES: usize = 256;
 
@@ -25,6 +27,60 @@ struct Manifest {
 struct SharedPermissions {
     default: Option<String>,
     permissions: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WorkspaceRole {
+    Viewer,
+    Editor,
+    Owner,
+}
+
+impl WorkspaceRole {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "owner" => Some(Self::Owner),
+            "editor" => Some(Self::Editor),
+            "viewer" => Some(Self::Viewer),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Owner => "owner",
+            Self::Editor => "editor",
+            Self::Viewer => "viewer",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct WorkspaceMember {
+    name: String,
+    role: WorkspaceRole,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+struct MembersFile {
+    members: Vec<WorkspaceMember>,
+}
+
+impl MembersFile {
+    fn find(&self, name: &str) -> Option<&WorkspaceMember> {
+        self.members
+            .iter()
+            .find(|member| member.name.eq_ignore_ascii_case(name))
+    }
+
+    fn owner_count(&self) -> usize {
+        self.members
+            .iter()
+            .filter(|member| member.role == WorkspaceRole::Owner)
+            .count()
+    }
 }
 
 pub fn workspace_command(args: WorkspaceArgs) -> Output {
@@ -53,6 +109,12 @@ pub fn workspace_command(args: WorkspaceArgs) -> Output {
             ),
         },
         WorkspaceAction::Apply => apply(&paths),
+        WorkspaceAction::Members { action } => match action {
+            Some(WorkspaceMembersAction::Add { name, role }) => member_add(&paths, &name, &role),
+            Some(WorkspaceMembersAction::Set { name, role }) => member_set(&paths, &name, &role),
+            Some(WorkspaceMembersAction::Remove { name }) => member_remove(&paths, &name),
+            None => member_list(&paths),
+        },
     }
 }
 
@@ -66,11 +128,117 @@ fn workspace_root(paths: &Paths) -> Result<PathBuf, String> {
     }
 }
 
+fn acting_user(paths: &Paths) -> Result<String, String> {
+    if let Ok(user) = env::var("TIPPLE_WORKSPACE_USER") {
+        let user = user.trim();
+        if !user.is_empty() {
+            return Ok(user.to_string());
+        }
+    }
+    let config = tipple_config::load_from(&paths.config_file).unwrap_or_default();
+    if let Some(user) = config
+        .workspace
+        .user
+        .as_deref()
+        .map(str::trim)
+        .filter(|user| !user.is_empty())
+    {
+        return Ok(user.to_string());
+    }
+    for key in ["USER", "USERNAME", "LOGNAME"] {
+        if let Ok(user) = env::var(key) {
+            let user = user.trim();
+            if !user.is_empty() {
+                return Ok(user.to_string());
+            }
+        }
+    }
+    Err(
+        "cannot determine the workspace user; set [workspace] user or TIPPLE_WORKSPACE_USER"
+            .to_string(),
+    )
+}
+
+fn role_for(root: &Path, user: &str) -> Result<WorkspaceRole, String> {
+    let members = read_members(root)?;
+    if members.members.is_empty() {
+        return Ok(WorkspaceRole::Owner);
+    }
+    match members.find(user) {
+        Some(member) => Ok(member.role),
+        None => Err(format!(
+            "user `{user}` is not a member of this workspace (ask an owner to run `tipple workspace members add {user} viewer`)"
+        )),
+    }
+}
+
+fn authorize(
+    paths: &Paths,
+    required: WorkspaceRole,
+    action: &str,
+) -> Result<(PathBuf, String, WorkspaceRole), String> {
+    let root = workspace_root(paths)?;
+    let user = acting_user(paths)?;
+    let role = role_for(&root, &user)?;
+    if role < required {
+        return Err(format!(
+            "user `{user}` has role {} in this workspace; {action} requires {}",
+            role.as_str(),
+            required.as_str()
+        ));
+    }
+    Ok((root, user, role))
+}
+
+fn validate_member_name(name: &str) -> Result<String, String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("member name is empty".to_string());
+    }
+    if !name.chars().all(|character| {
+        character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '@' | '-')
+    }) {
+        return Err(format!(
+            "invalid member name `{name}` (use letters, digits, dots, underscores, @, or hyphens)"
+        ));
+    }
+    Ok(name.to_string())
+}
+
+fn parse_role(value: &str) -> Result<WorkspaceRole, String> {
+    WorkspaceRole::parse(value).ok_or_else(|| {
+        format!(
+            "`{}` is not a role (use owner, editor, or viewer)",
+            value.trim()
+        )
+    })
+}
+
+fn read_members(root: &Path) -> Result<MembersFile, String> {
+    let path = root.join(MEMBERS_FILE);
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(MembersFile::default()),
+        Err(err) => return Err(format!("{}: {err}", path.display())),
+    };
+    toml::from_str(&text).map_err(|err| format!("{}: invalid members file: {err}", path.display()))
+}
+
+fn write_members(root: &Path, members: &MembersFile) -> Result<(), String> {
+    let text = toml::to_string_pretty(members).map_err(|err| err.to_string())?;
+    let path = root.join(MEMBERS_FILE);
+    fs::write(&path, text).map_err(|err| format!("{}: {err}", path.display()))
+}
+
 fn init(paths: &Paths, name: &str, dir: Option<PathBuf>) -> Output {
     let name = name.trim();
     if name.is_empty() {
         return Output::error("tipple workspace: workspace name is empty".to_string());
     }
+    let user = match acting_user(paths) {
+        Ok(user) => user,
+        Err(err) => return Output::error(format!("tipple workspace: {err}")),
+    };
     let root = dir.unwrap_or_else(|| paths.state_dir.join("workspaces").join(slug(name)));
     if let Err(err) = fs::create_dir_all(root.join(SESSIONS_DIR)) {
         return Output::error(format!("tipple workspace: {}: {err}", root.display()));
@@ -93,6 +261,17 @@ fn init(paths: &Paths, name: &str, dir: Option<PathBuf>) -> Output {
             }
         }
     }
+    if !root.join(MEMBERS_FILE).is_file() {
+        let members = MembersFile {
+            members: vec![WorkspaceMember {
+                name: user.clone(),
+                role: WorkspaceRole::Owner,
+            }],
+        };
+        if let Err(err) = write_members(&root, &members) {
+            return Output::error(format!("tipple workspace: {err}"));
+        }
+    }
     let mut config = tipple_config::load_from(&paths.config_file).unwrap_or_default();
     config.workspace.path = Some(root.display().to_string());
     if let Err(err) = tipple_config::save_to(&config, &paths.config_file) {
@@ -102,8 +281,9 @@ fn init(paths: &Paths, name: &str, dir: Option<PathBuf>) -> Output {
 }
 
 fn status(paths: &Paths) -> Output {
-    let root = match workspace_root(paths) {
-        Ok(root) => root,
+    let (root, user, role) = match authorize(paths, WorkspaceRole::Viewer, "viewing the workspace")
+    {
+        Ok(context) => context,
         Err(err) => return Output::error(format!("tipple workspace: {err}")),
     };
     let manifest = read_manifest(&root);
@@ -111,13 +291,15 @@ fn status(paths: &Paths) -> Output {
     let memory = read_memory(&root);
     let permissions = read_permissions(&root);
     let mut text = format!(
-        "workspace: {}\npath: {}\nsessions: {}\nmemory entries: {}\nshared permissions: {}",
+        "workspace: {}\npath: {}\nuser: {} ({})\nsessions: {}\nmemory entries: {}\nshared permissions: {}",
         if manifest.name.is_empty() {
             "(unnamed)".to_string()
         } else {
             manifest.name.clone()
         },
         root.display(),
+        user,
+        role.as_str(),
         sessions.len(),
         memory.len(),
         permissions.permissions.len()
@@ -141,8 +323,8 @@ fn status(paths: &Paths) -> Output {
 }
 
 fn share(paths: &Paths, session: &str) -> Output {
-    let root = match workspace_root(paths) {
-        Ok(root) => root,
+    let (root, _user, _role) = match authorize(paths, WorkspaceRole::Editor, "sharing a session") {
+        Ok(context) => context,
         Err(err) => return Output::error(format!("tipple workspace: {err}")),
     };
     let id = session.trim();
@@ -175,10 +357,11 @@ fn share(paths: &Paths, session: &str) -> Output {
 }
 
 fn list_sessions(paths: &Paths) -> Output {
-    let root = match workspace_root(paths) {
-        Ok(root) => root,
-        Err(err) => return Output::error(format!("tipple workspace: {err}")),
-    };
+    let (root, _user, _role) =
+        match authorize(paths, WorkspaceRole::Viewer, "listing shared sessions") {
+            Ok(context) => context,
+            Err(err) => return Output::error(format!("tipple workspace: {err}")),
+        };
     let ids = shared_session_ids(&root);
     if ids.is_empty() {
         return Output::ok("no shared sessions\n".to_string());
@@ -191,10 +374,11 @@ fn list_sessions(paths: &Paths) -> Output {
 }
 
 fn import_sessions(paths: &Paths) -> Output {
-    let root = match workspace_root(paths) {
-        Ok(root) => root,
-        Err(err) => return Output::error(format!("tipple workspace: {err}")),
-    };
+    let (root, _user, _role) =
+        match authorize(paths, WorkspaceRole::Viewer, "importing shared sessions") {
+            Ok(context) => context,
+            Err(err) => return Output::error(format!("tipple workspace: {err}")),
+        };
     match copy_shared_sessions(paths, &root) {
         Ok(imported) => {
             if !imported.is_empty() {
@@ -242,10 +426,11 @@ fn copy_shared_sessions(paths: &Paths, root: &Path) -> Result<Vec<String>, Strin
 }
 
 fn memory_list(paths: &Paths) -> Output {
-    let root = match workspace_root(paths) {
-        Ok(root) => root,
-        Err(err) => return Output::error(format!("tipple workspace: {err}")),
-    };
+    let (root, _user, _role) =
+        match authorize(paths, WorkspaceRole::Viewer, "listing shared memory") {
+            Ok(context) => context,
+            Err(err) => return Output::error(format!("tipple workspace: {err}")),
+        };
     let entries = read_memory(&root);
     if entries.is_empty() {
         return Output::ok("no shared memory entries\n".to_string());
@@ -258,8 +443,9 @@ fn memory_list(paths: &Paths) -> Output {
 }
 
 fn memory_add(paths: &Paths, text: &str) -> Output {
-    let root = match workspace_root(paths) {
-        Ok(root) => root,
+    let (root, _user, _role) = match authorize(paths, WorkspaceRole::Editor, "adding shared memory")
+    {
+        Ok(context) => context,
         Err(err) => return Output::error(format!("tipple workspace: {err}")),
     };
     let entry = text.trim().trim_start_matches('-').trim().to_string();
@@ -283,10 +469,11 @@ fn memory_add(paths: &Paths, text: &str) -> Output {
 }
 
 fn permissions_show(paths: &Paths) -> Output {
-    let root = match workspace_root(paths) {
-        Ok(root) => root,
-        Err(err) => return Output::error(format!("tipple workspace: {err}")),
-    };
+    let (root, _user, _role) =
+        match authorize(paths, WorkspaceRole::Viewer, "showing shared permissions") {
+            Ok(context) => context,
+            Err(err) => return Output::error(format!("tipple workspace: {err}")),
+        };
     let shared = read_permissions(&root);
     if shared.permissions.is_empty() && shared.default.is_none() {
         return Output::ok("no shared permissions\n".to_string());
@@ -302,10 +489,11 @@ fn permissions_show(paths: &Paths) -> Output {
 }
 
 fn permissions_set(paths: &Paths, tool: &str, level: &str) -> Output {
-    let root = match workspace_root(paths) {
-        Ok(root) => root,
-        Err(err) => return Output::error(format!("tipple workspace: {err}")),
-    };
+    let (root, _user, _role) =
+        match authorize(paths, WorkspaceRole::Owner, "setting shared permissions") {
+            Ok(context) => context,
+            Err(err) => return Output::error(format!("tipple workspace: {err}")),
+        };
     let tool = tool.trim();
     if tool.is_empty() {
         return Output::error("tipple workspace: tool name is empty".to_string());
@@ -331,10 +519,11 @@ fn permissions_set(paths: &Paths, tool: &str, level: &str) -> Output {
 }
 
 fn apply(paths: &Paths) -> Output {
-    let root = match workspace_root(paths) {
-        Ok(root) => root,
-        Err(err) => return Output::error(format!("tipple workspace: {err}")),
-    };
+    let (root, _user, _role) =
+        match authorize(paths, WorkspaceRole::Viewer, "applying the workspace") {
+            Ok(context) => context,
+            Err(err) => return Output::error(format!("tipple workspace: {err}")),
+        };
     let imported = match copy_shared_sessions(paths, &root) {
         Ok(imported) => imported,
         Err(err) => return Output::error(format!("tipple workspace: {err}")),
@@ -394,6 +583,155 @@ fn apply(paths: &Paths) -> Output {
         text.push_str(&format!("  memory skipped: {error}\n"));
     }
     Output::ok(text)
+}
+
+fn member_list(paths: &Paths) -> Output {
+    let (root, user, _role) =
+        match authorize(paths, WorkspaceRole::Viewer, "listing workspace members") {
+            Ok(context) => context,
+            Err(err) => return Output::error(format!("tipple workspace: {err}")),
+        };
+    let members = match read_members(&root) {
+        Ok(members) => members,
+        Err(err) => return Output::error(format!("tipple workspace: {err}")),
+    };
+    if members.members.is_empty() {
+        return Output::ok(
+            "no workspace members recorded; the workspace acts as single-user with the current user as owner\n"
+                .to_string(),
+        );
+    }
+    let mut text = String::new();
+    for member in &members.members {
+        text.push_str(&format!(
+            "{}\t{}{}\n",
+            member.name,
+            member.role.as_str(),
+            if member.name.eq_ignore_ascii_case(&user) {
+                "\t(you)"
+            } else {
+                ""
+            }
+        ));
+    }
+    Output::ok(text)
+}
+
+fn member_add(paths: &Paths, name: &str, role: &str) -> Output {
+    let (root, user, _role) =
+        match authorize(paths, WorkspaceRole::Owner, "managing workspace members") {
+            Ok(context) => context,
+            Err(err) => return Output::error(format!("tipple workspace: {err}")),
+        };
+    let name = match validate_member_name(name) {
+        Ok(name) => name,
+        Err(err) => return Output::error(format!("tipple workspace: {err}")),
+    };
+    let role = match parse_role(role) {
+        Ok(role) => role,
+        Err(err) => return Output::error(format!("tipple workspace: {err}")),
+    };
+    let mut members = match read_members(&root) {
+        Ok(members) => members,
+        Err(err) => return Output::error(format!("tipple workspace: {err}")),
+    };
+    if let Some(existing) = members.find(&name) {
+        return Output::error(format!(
+            "tipple workspace: member `{name}` already exists as {}; use `tipple workspace members set {name} <role>`",
+            existing.role.as_str()
+        ));
+    }
+    if members.members.is_empty() && !name.eq_ignore_ascii_case(&user) {
+        members.members.push(WorkspaceMember {
+            name: user,
+            role: WorkspaceRole::Owner,
+        });
+    }
+    members.members.push(WorkspaceMember {
+        name: name.clone(),
+        role,
+    });
+    match write_members(&root, &members) {
+        Ok(()) => Output::ok(format!("added member {name} as {}\n", role.as_str())),
+        Err(err) => Output::error(format!("tipple workspace: {err}")),
+    }
+}
+
+fn member_set(paths: &Paths, name: &str, role: &str) -> Output {
+    let (root, _user, _role) =
+        match authorize(paths, WorkspaceRole::Owner, "managing workspace members") {
+            Ok(context) => context,
+            Err(err) => return Output::error(format!("tipple workspace: {err}")),
+        };
+    let name = match validate_member_name(name) {
+        Ok(name) => name,
+        Err(err) => return Output::error(format!("tipple workspace: {err}")),
+    };
+    let role = match parse_role(role) {
+        Ok(role) => role,
+        Err(err) => return Output::error(format!("tipple workspace: {err}")),
+    };
+    let mut members = match read_members(&root) {
+        Ok(members) => members,
+        Err(err) => return Output::error(format!("tipple workspace: {err}")),
+    };
+    let Some(index) = members
+        .members
+        .iter()
+        .position(|member| member.name.eq_ignore_ascii_case(&name))
+    else {
+        return Output::error(format!("tipple workspace: member `{name}` not found"));
+    };
+    let current = members.members[index].role;
+    if current == role {
+        return Output::ok(format!("member {name} is already {}\n", role.as_str()));
+    }
+    if current == WorkspaceRole::Owner && role != WorkspaceRole::Owner && members.owner_count() <= 1
+    {
+        return Output::error(
+            "tipple workspace: cannot change the last owner; promote another member to owner first"
+                .to_string(),
+        );
+    }
+    members.members[index].role = role;
+    match write_members(&root, &members) {
+        Ok(()) => Output::ok(format!("changed member {name} to {}\n", role.as_str())),
+        Err(err) => Output::error(format!("tipple workspace: {err}")),
+    }
+}
+
+fn member_remove(paths: &Paths, name: &str) -> Output {
+    let (root, _user, _role) =
+        match authorize(paths, WorkspaceRole::Owner, "managing workspace members") {
+            Ok(context) => context,
+            Err(err) => return Output::error(format!("tipple workspace: {err}")),
+        };
+    let name = match validate_member_name(name) {
+        Ok(name) => name,
+        Err(err) => return Output::error(format!("tipple workspace: {err}")),
+    };
+    let mut members = match read_members(&root) {
+        Ok(members) => members,
+        Err(err) => return Output::error(format!("tipple workspace: {err}")),
+    };
+    let Some(index) = members
+        .members
+        .iter()
+        .position(|member| member.name.eq_ignore_ascii_case(&name))
+    else {
+        return Output::error(format!("tipple workspace: member `{name}` not found"));
+    };
+    if members.members[index].role == WorkspaceRole::Owner && members.owner_count() <= 1 {
+        return Output::error(
+            "tipple workspace: cannot remove the last owner; promote another member to owner first"
+                .to_string(),
+        );
+    }
+    let removed = members.members.remove(index);
+    match write_members(&root, &members) {
+        Ok(()) => Output::ok(format!("removed member {}\n", removed.name)),
+        Err(err) => Output::error(format!("tipple workspace: {err}")),
+    }
 }
 
 fn parse_permission(value: &str) -> Option<Permission> {
@@ -477,14 +815,7 @@ fn read_permissions(root: &Path) -> SharedPermissions {
 }
 
 fn write_permissions(root: &Path, shared: &SharedPermissions) -> Result<(), String> {
-    let mut text = String::new();
-    if let Some(default) = &shared.default {
-        text.push_str(&format!("default = \"{default}\"\n"));
-    }
-    text.push_str("[permissions]\n");
-    for (tool, level) in &shared.permissions {
-        text.push_str(&format!("{tool} = \"{level}\"\n"));
-    }
+    let text = toml::to_string_pretty(shared).map_err(|err| err.to_string())?;
     let path = root.join(PERMISSIONS_FILE);
     fs::write(&path, text).map_err(|err| format!("{}: {err}", path.display()))
 }
@@ -538,6 +869,7 @@ mod tests {
         .unwrap();
         let mut config = tipple_config::Config::default();
         config.workspace.path = Some(dir.display().to_string());
+        config.workspace.user = Some("alice".to_string());
         tipple_config::save_to(&config, &paths.config_file).unwrap();
         (paths, dir)
     }
@@ -551,6 +883,9 @@ mod tests {
     #[test]
     fn init_writes_layout_and_config() {
         let paths = temp_paths("init");
+        let mut config = tipple_config::Config::default();
+        config.workspace.user = Some("alice".to_string());
+        tipple_config::save_to(&config, &paths.config_file).unwrap();
         let output = init(&paths, "Acme Team", None);
         assert_eq!(output.code, 0, "{}", output.stderr);
         let root = paths.state_dir.join("workspaces").join("acme-team");
@@ -623,6 +958,33 @@ mod tests {
     }
 
     #[test]
+    fn permissions_survive_tool_names_outside_bare_toml_keys() {
+        let (paths, dir) = sample_paths("dotted");
+        assert_eq!(permissions_set(&paths, "shell", "deny").code, 0);
+        assert_eq!(permissions_set(&paths, "mcp.search.web", "allow").code, 0);
+        assert_eq!(permissions_set(&paths, "default", "allow").code, 0);
+        let shared = read_permissions(&dir);
+        assert_eq!(
+            shared.permissions.get("shell").map(String::as_str),
+            Some("deny")
+        );
+        assert_eq!(
+            shared.permissions.get("mcp.search.web").map(String::as_str),
+            Some("allow")
+        );
+        assert_eq!(shared.default.as_deref(), Some("allow"));
+        let text = fs::read_to_string(dir.join(PERMISSIONS_FILE)).unwrap();
+        assert!(toml::from_str::<SharedPermissions>(&text).is_ok(), "{text}");
+        assert_eq!(apply(&paths).code, 0);
+        let config = tipple_config::load_from(&paths.config_file).unwrap();
+        assert_eq!(
+            config.tools.permissions.get("mcp.search.web"),
+            Some(&Permission::Allow)
+        );
+        assert_eq!(config.tools.default, Permission::Allow);
+    }
+
+    #[test]
     fn apply_merges_memory_permissions_and_sessions() {
         let (paths, dir) = sample_paths("apply");
         fs::write(dir.join(SESSIONS_DIR).join("team1.jsonl"), "{}\n").unwrap();
@@ -641,5 +1003,192 @@ mod tests {
             Some(&Permission::Allow)
         );
         assert_eq!(config.tools.default, Permission::Ask);
+    }
+
+    fn set_user(paths: &Paths, user: &str) {
+        let mut config = tipple_config::load_from(&paths.config_file).unwrap_or_default();
+        config.workspace.user = Some(user.to_string());
+        tipple_config::save_to(&config, &paths.config_file).unwrap();
+    }
+
+    fn write_roles(dir: &Path, members: &[(&str, &str)]) {
+        let members = MembersFile {
+            members: members
+                .iter()
+                .map(|(name, role)| WorkspaceMember {
+                    name: name.to_string(),
+                    role: parse_role(role).unwrap(),
+                })
+                .collect(),
+        };
+        write_members(dir, &members).unwrap();
+    }
+
+    #[test]
+    fn init_seeds_the_acting_user_as_owner() {
+        let paths = temp_paths("init-owner");
+        let mut config = tipple_config::Config::default();
+        config.workspace.user = Some("alice".to_string());
+        tipple_config::save_to(&config, &paths.config_file).unwrap();
+        let output = init(&paths, "Acme", None);
+        assert_eq!(output.code, 0, "{}", output.stderr);
+        let root = paths.state_dir.join("workspaces").join("acme");
+        let members = read_members(&root).unwrap();
+        assert_eq!(
+            members.members,
+            vec![WorkspaceMember {
+                name: "alice".to_string(),
+                role: WorkspaceRole::Owner,
+            }]
+        );
+    }
+
+    #[test]
+    fn roles_are_enforced_on_reads_and_writes() {
+        let (paths, dir) = sample_paths("roles");
+        write_roles(
+            &dir,
+            &[("alice", "owner"), ("bob", "editor"), ("carol", "viewer")],
+        );
+        fs::write(paths.sessions_dir.join("abc123.jsonl"), "{}\n").unwrap();
+
+        set_user(&paths, "carol");
+        assert_eq!(memory_list(&paths).code, 0);
+        let denied = memory_add(&paths, "viewer cannot write");
+        assert_eq!(denied.code, 1);
+        assert!(
+            denied.stderr.contains("requires editor"),
+            "{}",
+            denied.stderr
+        );
+        let denied = share(&paths, "abc123");
+        assert_eq!(denied.code, 1);
+        assert!(
+            denied.stderr.contains("requires editor"),
+            "{}",
+            denied.stderr
+        );
+        let denied = permissions_set(&paths, "shell", "allow");
+        assert_eq!(denied.code, 1);
+        assert!(
+            denied.stderr.contains("requires owner"),
+            "{}",
+            denied.stderr
+        );
+
+        set_user(&paths, "bob");
+        assert_eq!(memory_add(&paths, "editor can write").code, 0);
+        assert_eq!(share(&paths, "abc123").code, 0);
+        let denied = permissions_set(&paths, "shell", "allow");
+        assert_eq!(denied.code, 1);
+        assert!(
+            denied.stderr.contains("requires owner"),
+            "{}",
+            denied.stderr
+        );
+        let denied = member_add(&paths, "dave", "viewer");
+        assert_eq!(denied.code, 1);
+        assert!(
+            denied.stderr.contains("requires owner"),
+            "{}",
+            denied.stderr
+        );
+
+        set_user(&paths, "alice");
+        assert_eq!(permissions_set(&paths, "shell", "deny").code, 0);
+        assert_eq!(member_add(&paths, "dave", "viewer").code, 0);
+        let err = member_add(&paths, "dave", "editor").stderr;
+        assert!(err.contains("already exists"), "{err}");
+        assert_eq!(member_set(&paths, "dave", "editor").code, 0);
+        let listed = member_list(&paths);
+        assert_eq!(listed.code, 0);
+        assert!(listed.stdout.contains("dave\teditor"), "{}", listed.stdout);
+    }
+
+    #[test]
+    fn non_members_are_denied_every_workspace_action() {
+        let (paths, dir) = sample_paths("outsider");
+        write_roles(&dir, &[("alice", "owner")]);
+        set_user(&paths, "mallory");
+        for output in [
+            status(&paths),
+            list_sessions(&paths),
+            memory_list(&paths),
+            permissions_show(&paths),
+            apply(&paths),
+            member_list(&paths),
+        ] {
+            assert_eq!(output.code, 1);
+            assert!(output.stderr.contains("not a member"), "{}", output.stderr);
+        }
+        assert_eq!(memory_add(&paths, "nope").code, 1);
+        assert_eq!(share(&paths, "abc").code, 1);
+    }
+
+    #[test]
+    fn the_last_owner_cannot_be_removed_or_demoted() {
+        let (paths, dir) = sample_paths("last-owner");
+        write_roles(&dir, &[("alice", "owner"), ("bob", "editor")]);
+        set_user(&paths, "alice");
+        let demote = member_set(&paths, "alice", "editor");
+        assert_eq!(demote.code, 1);
+        assert!(demote.stderr.contains("last owner"), "{}", demote.stderr);
+        let remove = member_remove(&paths, "alice");
+        assert_eq!(remove.code, 1);
+        assert!(remove.stderr.contains("last owner"), "{}", remove.stderr);
+        assert_eq!(member_set(&paths, "bob", "owner").code, 0);
+        assert_eq!(member_remove(&paths, "alice").code, 0);
+        let missing = member_remove(&paths, "alice");
+        assert_eq!(missing.code, 1);
+        assert!(
+            missing.stderr.contains("not a member"),
+            "{}",
+            missing.stderr
+        );
+    }
+
+    #[test]
+    fn first_member_add_keeps_the_acting_owner() {
+        let (paths, dir) = sample_paths("bootstrap");
+        set_user(&paths, "alice");
+        assert_eq!(member_add(&paths, "bob", "viewer").code, 0);
+        let members = read_members(&dir).unwrap();
+        assert_eq!(
+            members.members,
+            vec![
+                WorkspaceMember {
+                    name: "alice".to_string(),
+                    role: WorkspaceRole::Owner,
+                },
+                WorkspaceMember {
+                    name: "bob".to_string(),
+                    role: WorkspaceRole::Viewer,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn invalid_roles_and_member_names_are_rejected() {
+        let (paths, dir) = sample_paths("invalid-members");
+        set_user(&paths, "alice");
+        assert_eq!(
+            member_add(&paths, "bob", "admin").code,
+            1,
+            "unknown roles fail"
+        );
+        assert_eq!(member_add(&paths, "bad name", "viewer").code, 1);
+        fs::write(
+            dir.join(MEMBERS_FILE),
+            "[[members]]\nname = \"bob\"\nrole = \"admin\"\n",
+        )
+        .unwrap();
+        let output = member_list(&paths);
+        assert_eq!(output.code, 1);
+        assert!(
+            output.stderr.contains("invalid members file"),
+            "{}",
+            output.stderr
+        );
     }
 }
