@@ -926,8 +926,8 @@ mod tests {
         let frame = encode_text_frame("hi");
         assert_eq!(frame[0], 0x81);
         assert_eq!(frame[1], 0x82);
-        assert_eq!(frame[2] ^ 0x37, b'h');
-        assert_eq!(frame[3] ^ 0xfa, b'i');
+        assert_eq!(frame[6] ^ 0x37, b'h');
+        assert_eq!(frame[7] ^ 0xfa, b'i');
         let large = encode_masked_frame(0x1, &vec![b'a'; 300]);
         assert_eq!(large[1], 0x80 | 126);
         assert_eq!(u16::from_be_bytes([large[2], large[3]]), 300);
@@ -975,7 +975,16 @@ mod tests {
                 if socket.read_exact(&mut header).await.is_err() {
                     return;
                 }
-                let length = (header[1] & 0x7F) as usize;
+                let mut length = (header[1] & 0x7F) as usize;
+                if length == 126 {
+                    let mut extended = [0u8; 2];
+                    socket.read_exact(&mut extended).await.unwrap();
+                    length = u16::from_be_bytes(extended) as usize;
+                } else if length == 127 {
+                    let mut extended = [0u8; 8];
+                    socket.read_exact(&mut extended).await.unwrap();
+                    length = u64::from_be_bytes(extended) as usize;
+                }
                 let mut mask = [0u8; 4];
                 socket.read_exact(&mut mask).await.unwrap();
                 let mut payload = vec![0u8; length];
