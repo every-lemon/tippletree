@@ -378,11 +378,12 @@ pub(crate) fn rerun_watch(
     options: &RerunOptions,
     run: &mut dyn FnMut(&str) -> CommandOutcome,
     emit: &mut dyn FnMut(&str),
-) -> Result<usize, String> {
+) -> Result<(usize, bool), String> {
     let poll = Duration::from_millis(options.poll_ms.max(10));
     let debounce = Duration::from_millis(options.debounce_ms.max(1));
     let mut snapshot = snapshot_tree(&options.root);
     let mut runs = 0usize;
+    let mut last_green = true;
     loop {
         std::thread::sleep(poll);
         let current = snapshot_tree(&options.root);
@@ -412,6 +413,7 @@ pub(crate) fn rerun_watch(
         let started = Instant::now();
         let outcome = run(&options.command);
         let elapsed = started.elapsed().as_millis();
+        last_green = outcome.success;
         let status = if outcome.timed_out {
             "timed out".to_string()
         } else if outcome.success {
@@ -428,7 +430,7 @@ pub(crate) fn rerun_watch(
             emit(&tail);
         }
         if options.max_runs > 0 && runs >= options.max_runs {
-            return Ok(runs);
+            return Ok((runs, last_green));
         }
     }
 }
@@ -447,7 +449,7 @@ fn rerun_watch_command(args: &WatchArgs, command: &str) -> Output {
     let mut run = |command: &str| run_shell(&cwd, command, args.timeout_secs.max(1));
     let mut emit = |line: &str| lines.push(line.to_string());
     match rerun_watch(&options, &mut run, &mut emit) {
-        Ok(runs) => {
+        Ok((runs, green)) => {
             let mut text = lines.join("\n");
             if !text.is_empty() && !text.ends_with('\n') {
                 text.push('\n');
@@ -455,7 +457,11 @@ fn rerun_watch_command(args: &WatchArgs, command: &str) -> Output {
             if args.max_runs > 0 {
                 text.push_str(&format!("watch: stopped after {runs} run(s)\n"));
             }
-            Output::ok(text)
+            Output {
+                stdout: text,
+                stderr: String::new(),
+                code: if green { 0 } else { 1 },
+            }
         }
         Err(err) => Output::error(format!("tipple watch: {err}")),
     }
@@ -578,10 +584,12 @@ mod tests {
             max_runs: 1,
             clear: false,
         };
-        let runs = rerun_watch(&options, &mut run, &mut |line| lines.push(line.to_string()))
-            .expect("rerun watch");
+        let (runs, green) =
+            rerun_watch(&options, &mut run, &mut |line| lines.push(line.to_string()))
+                .expect("rerun watch");
         writer.join().unwrap();
         assert_eq!(runs, 1);
+        assert!(green);
         assert_eq!(calls, 1);
         assert!(
             lines.iter().any(|line| line.contains("change in a.txt")),
@@ -618,8 +626,10 @@ mod tests {
             max_runs: 1,
             clear: true,
         };
-        rerun_watch(&options, &mut run, &mut |line| lines.push(line.to_string()))
-            .expect("rerun watch");
+        let (_runs, green) =
+            rerun_watch(&options, &mut run, &mut |line| lines.push(line.to_string()))
+                .expect("rerun watch");
+        assert!(green);
         writer.join().unwrap();
         assert!(
             lines
@@ -664,10 +674,12 @@ mod tests {
             max_runs: 1,
             clear: false,
         };
-        let runs = rerun_watch(&options, &mut run, &mut |line| lines.push(line.to_string()))
-            .expect("rerun watch");
+        let (runs, green) =
+            rerun_watch(&options, &mut run, &mut |line| lines.push(line.to_string()))
+                .expect("rerun watch");
         writer.join().unwrap();
         assert_eq!(runs, 1);
+        assert!(!green);
         assert_eq!(calls, 1);
         assert!(
             lines.iter().any(|line| line.contains("fail (exit 1)")),
