@@ -1034,6 +1034,16 @@ impl AgentLoop {
             }
             if turns >= self.config.max_turns {
                 stop_reason = StopReason::MaxTurns;
+                let note = crate::handoff::build_handoff_note(
+                    &crate::handoff::HandoffReason::TurnLimit {
+                        turns,
+                        max_turns: self.config.max_turns,
+                    },
+                    &messages,
+                    &self.tools.todo_list().items(),
+                );
+                self.persist_message(&sink, &note);
+                messages.push(note);
                 let _ = sink.send(AgentEvent::Error {
                     message: format!("maximum turns ({}) reached", self.config.max_turns),
                 });
@@ -1218,10 +1228,20 @@ impl AgentLoop {
                             active_route = routes[route_index].clone();
                             context_overflow_retries = 0;
                             let _ = sink.send(AgentEvent::ModelFallback {
-                                from,
+                                from: from.clone(),
                                 to: active_route.label(),
                                 reason: error.to_string(),
                             });
+                            let note = crate::handoff::build_handoff_note(
+                                &crate::handoff::HandoffReason::ModelSwitch {
+                                    from,
+                                    to: active_route.label(),
+                                },
+                                &messages,
+                                &self.tools.todo_list().items(),
+                            );
+                            self.persist_message(sink, &note);
+                            messages.push(note);
                             tokio::time::sleep(Duration::from_millis(50 * (route_index as u64)))
                                 .await;
                             continue 'turns;
@@ -1342,10 +1362,20 @@ impl AgentLoop {
                         active_route = routes[route_index].clone();
                         context_overflow_retries = 0;
                         let _ = sink.send(AgentEvent::ModelFallback {
-                            from,
+                            from: from.clone(),
                             to: active_route.label(),
                             reason: error.to_string(),
                         });
+                        let note = crate::handoff::build_handoff_note(
+                            &crate::handoff::HandoffReason::ModelSwitch {
+                                from,
+                                to: active_route.label(),
+                            },
+                            &messages,
+                            &self.tools.todo_list().items(),
+                        );
+                        self.persist_message(sink, &note);
+                        messages.push(note);
                         tokio::time::sleep(Duration::from_millis(50 * (route_index as u64))).await;
                         continue 'turns;
                     }
@@ -2736,6 +2766,73 @@ mod tests {
         assert_eq!(outcome.turns, 2);
         assert_eq!(outcome.stop_reason, StopReason::MaxTurns);
         assert!(events.iter().any(|event| matches!(event, AgentEvent::Error { message } if message.contains("maximum turns"))));
+    }
+
+    #[tokio::test]
+    async fn turn_limit_writes_handoff_note_for_the_next_turn() {
+        let responses = vec![
+            tool_events("call_1", "echo", json!({})),
+            tool_events("call_2", "echo", json!({})),
+        ];
+        let provider = Arc::new(MockProvider::new("anthropic", responses));
+        let registry = Arc::new(registry_with(&["echo"]));
+        let config = LoopConfig::new("model").with_max_turns(1);
+        let agent = AgentLoop::new(provider, registry, config, ".");
+        let cancel = Cancellation::new();
+        let (mut rx, handle) =
+            agent.run_in_background(vec![Message::user("port the handoff note")], cancel);
+        let outcome = handle.await.unwrap();
+        let _ = drain(&mut rx);
+        let note = outcome.messages.last().expect("handoff note");
+        assert_eq!(note.role, Role::System);
+        let text = note.text();
+        assert!(text.contains("Handoff note (turn limit)"));
+        assert!(text.contains("1 of 1 turns"));
+        assert!(text.contains("Goal: port the handoff note"));
+        assert!(text.contains("Last step: tool result: echo"));
+    }
+
+    #[tokio::test]
+    async fn model_fallback_writes_handoff_note_for_the_new_model() {
+        let mut roles = tipple_config::ModelRolesConfig::default();
+        roles.coder.model = Some("primary-role".to_string());
+        roles.coder.fallback.push(tipple_config::ModelRouteConfig {
+            model: "backup-role".to_string(),
+            provider: Some("anthropic".to_string()),
+            reasoning_effort: None,
+        });
+        let provider = Arc::new(FallibleProvider::new(vec![
+            Err(ProviderError::Status {
+                status: 503,
+                body: "service unavailable".to_string(),
+            }),
+            Ok(text_events("fallback reply")),
+        ]));
+        let agent = AgentLoop::new(
+            provider.clone(),
+            Arc::new(registry_with(&["echo"])),
+            LoopConfig::new("session-model").with_model_roles(&roles),
+            ".",
+        );
+        let cancel = Cancellation::new();
+        let (mut rx, handle) =
+            agent.run_in_background(vec![Message::user("finish the parser")], cancel);
+        let outcome = handle.await.unwrap();
+        let _ = drain(&mut rx);
+        let requests = provider.requests();
+        assert_eq!(requests.len(), 2);
+        let note = requests[1]
+            .messages
+            .iter()
+            .find(|message| {
+                message.role == Role::System && message.text().starts_with("Handoff note")
+            })
+            .expect("handoff note reaches the fallback model");
+        assert!(note.text().contains("Handoff note (model switch)"));
+        assert!(note.text().contains("switched from"));
+        assert!(note.text().contains("backup-role"));
+        assert!(note.text().contains("Goal: finish the parser"));
+        assert_eq!(outcome.stop_reason, StopReason::EndTurn);
     }
 
     #[tokio::test]

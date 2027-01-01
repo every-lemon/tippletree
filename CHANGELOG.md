@@ -89,6 +89,13 @@ First release of TippleTree, a terminal coding agent.
   launch [--dry-run]` starts `llama-server` with `-ngl`, `--ctx-size`, `-t`,
   and `--flash-attn` (or `ollama serve` with `OLLAMA_HOST`), and `tipple local
   use` routes the default provider and model at the local server.
+- Release builds for every desktop target: the Release workflow builds
+  Linux x86_64 and aarch64, macOS aarch64 and x86_64, and Windows x86_64 on
+  tag pushes, packages each as a `.tar.gz` (`.zip` on Windows) with a
+  `.sha256` beside it, and publishes them with a combined `SHA256SUMS`;
+  `scripts/install.sh` picks the archive from `uname` (with
+  `TIPPLETREE_ARCHIVE` override), verifies it with `sha256sum` or `shasum`,
+  and links `tt`; docs/install.md documents manual install and Windows.
 - `tipple commit` with a built-in secret scan: blocks commits when the staged
   diff contains AWS keys, GitHub/Slack/Stripe/OpenAI/Anthropic/Google/npm
   tokens, JWTs, private key blocks, or high-entropy `password`/`token`/`secret`
@@ -98,6 +105,11 @@ First release of TippleTree, a terminal coding agent.
   `git_commit`; app-server `commit/scan` and `commit/create` with
   `commit/scanned` and `commit/finished` notifications; `[commit]` config
   (`scan_secrets`, `allow_secrets`, `stage_all`, `sign`).
+- Session replay export: `tipple sessions export <id> --format cast` (alias
+  `asciinema`) writes an asciinema v2 `.cast` recording of the stored session
+  from its recorded event timestamps, with colored user prompts, assistant
+  text, thinking, tool calls, truncated tool output, and usage lines for
+  playback in `asciinema play` or any v2 player.
 - Approval forwarding to a phone: `tipple serve --web` registers each
   `permission/request` as a forwarded approval, pushes its mobile `/approve`
   link through an ntfy topic or generic JSON webhook (`[approval_push]`
@@ -334,12 +346,24 @@ First release of TippleTree, a terminal coding agent.
 
 ### Core features
 
+- Notebook tool: the `notebook` tool reads Jupyter `.ipynb` cells and stored
+  outputs and executes code cells in order with the local `python3`, capturing
+  stdout, stderr, the trailing expression value, and tracebacks; outputs and
+  execution counts are written back to the notebook, execution stops at the
+  first failing cell, and cell subsets plus `write_back = false` are supported;
+  documented in docs/notebook.md.
 - Blame the commit (auto-bisect): `tipple bisect --test "<cmd>"` and the
   `bisect` agent tool bisect first-parent history in throwaway git worktrees
   without touching the user's branch, auto-find a good revision when omitted,
   bound attempts with `--max-steps` and per-commit `--timeout-ms`, and return
   the culprit commit, patch excerpt, command steps, and `git revert` hint;
   documented in docs/bisect.md.
+- Handoff notes: when a run stops at `max_turns` or a provider error switches
+  the loop to a fallback model, the loop appends a short system note (reason,
+  original goal, last tool result or assistant step, open todos) to the
+  session and the running history, so the next turn or model continues from
+  the right state instead of restarting; new `part/loop/src/handoff.rs` and
+  documented in docs/architecture.md.
 - Undo-aware sessions: `tipple rewind --list` lists a session's turns and
   `tipple rewind --turn <n>` rewinds it to the end of turn `n` in one step,
   dropping later messages, reverting every file checkpoint captured after that

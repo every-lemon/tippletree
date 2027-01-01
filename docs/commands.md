@@ -902,8 +902,19 @@ files; `tipple doctor` reports the current index size and points here.
 
 | Flag | Meaning |
 | --- | --- |
-| `--format <json\|md>` | output format, default `md` |
+| `--format <json\|md\|html\|cast>` | output format, default `md`; `cast` (alias `asciinema`) writes an asciinema v2 `.cast` replay |
 | `-o`, `--output <file>` | write to a file instead of stdout |
+
+The `cast` format replays the session like a terminal recording: the header
+line carries `version: 2`, `width: 100`, `height: 32`, the session title and
+`TIPPLETREE_SESSION` env, and each output event prints colored user prompts,
+assistant text, thinking, tool calls, truncated tool output, and usage lines
+with timestamps derived from the session's stored event times. Play it with
+`asciinema play session.cast` or any asciinema v2 player.
+
+```sh
+tipple sessions export 1a2cd91e9c3f34405 --format cast -o session.cast
+```
 
 ### `tipple sessions diff <left> <right>`
 
@@ -929,6 +940,7 @@ changed, removed, and added steps, followed by `-`/`+` diff lines.
 tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1
 tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1 --only-changes --ignore-whitespace
 tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1 --json -o diff.json
+```
 ```
 
 ### `tipple sessions import <file>`
@@ -1273,6 +1285,29 @@ tipple env run test --dry-run
 `run` executes each recipe step with `bash -lc` in the workspace, printing
 output and stopping at the first failing step. `--dry-run` only prints the
 commands. See [env.md](env.md) for the file format.
+
+## `tipple telemetry`
+
+Inspect local telemetry events (stored under the state dir, never sent
+anywhere).
+
+```sh
+tipple telemetry
+tipple telemetry summary --json
+tipple telemetry clear
+```
+
+See [telemetry.md](telemetry.md).
+
+## `tipple bug bundle`
+
+Write a redacted diagnostic archive with the doctor report, redacted config,
+platform information, telemetry summary, and newest log tail.
+
+```sh
+tipple bug bundle
+tipple bug bundle --out /tmp/tipple-bundle.tar.gz
+```
 
 ## `tipple update [--check]`
 
