@@ -1048,6 +1048,15 @@ Send one saved HTTP request
 | `<NAME>` | Saved request name |  |
 | `--param <NAME=VALUE>` | Override a saved request parameter |  |
 
+### `tipple http mock`
+
+Serve canned responses from a route table for offline runs
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<ROUTES>` | TOML file of [[route]] entries with method, path, status, headers, and body |  |
+| `--port <PORT>` | Port to bind on 127.0.0.1 (default: an ephemeral port) |  |
+
 ## `tipple doctor`
 
 Diagnose the installation and environment

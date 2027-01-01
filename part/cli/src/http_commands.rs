@@ -4,6 +4,7 @@ use tipple_tools::http_client::{
     format_response, is_sensitive_header, parse_param_overrides, resolve_saved_request, send,
     SavedRequest, SavedRequestLoader, SavedRequestReport,
 };
+use tipple_tools::http_mock::{MockRouteTable, MockServer};
 
 use crate::{load_config, HttpAction, HttpArgs, Output};
 
@@ -166,6 +167,30 @@ pub fn http_command(args: HttpArgs) -> Output {
                     Err(message) => Output::error(format!("tipple: http: {message}")),
                 }
             })
+        }
+        HttpAction::Mock { routes, port } => {
+            let text = match std::fs::read_to_string(&routes) {
+                Ok(text) => text,
+                Err(err) => {
+                    return Output::error(format!(
+                        "tipple: http: cannot read {}: {err}",
+                        routes.display()
+                    ))
+                }
+            };
+            let routes = match MockRouteTable::parse(&text) {
+                Ok(routes) => routes,
+                Err(message) => return Output::error(format!("tipple: http: {message}")),
+            };
+            let addr = format!("127.0.0.1:{}", port.unwrap_or(0));
+            let server = match MockServer::start_on(&addr, routes) {
+                Ok(server) => server,
+                Err(message) => return Output::error(format!("tipple: http: {message}")),
+            };
+            eprintln!("tipple: mock server listening on {}", server.base_url());
+            loop {
+                std::thread::sleep(std::time::Duration::from_secs(3600));
+            }
         }
     }
 }

@@ -57,6 +57,33 @@ names the missing parameters.
 - A malformed TOML file is reported as a warning and skipped instead of
   breaking the other files.
 
+## Local mock server
+
+`tipple http mock routes.toml [--port N]` serves canned responses from a route
+table on `127.0.0.1` (an ephemeral port unless `--port` is given) and prints the
+base URL on stderr, so saved requests can be exercised offline:
+
+```toml
+[[route]]
+method = "GET"
+path = "/users/*"
+status = 200
+headers = { Content-Type = "application/json" }
+body = "{\"id\": 42}"
+```
+
+- `method` matches case-insensitively; `*`, `ANY`, or an empty value matches any
+  method.
+- `path` is an exact match or a glob pattern (`/users/*`); the query string is
+  ignored when matching.
+- A request with no matching route gets `404` with a body naming the method and
+  path; `status` defaults to `200`.
+
+The same server is available to tests as `tipple_tools::http_mock::MockServer`:
+`start(routes)` binds an ephemeral port, `url(path)` builds request URLs,
+`records()` returns the method, path, query, headers, and body of every request
+it received, and dropping the server shuts it down.
+
 ## Auth and secret references
 
 `auth` names a `kind` and a `secret` reference:

@@ -50,6 +50,11 @@ First release of TippleTree, a terminal coding agent.
   `request` plus `params`, and `tipple http list|show|run` lists, shows, and
   sends them with `--param name=value` overrides, showing sensitive header
   values as `***` in `show` output.
+- Local HTTP mock server: `tipple http mock routes.toml [--port N]` serves
+  canned responses from `[[route]]` entries (method, path glob, status,
+  headers, body) on `127.0.0.1`, returning `404` for unmatched requests, with
+  the same server available as `tipple_tools::http_mock::MockServer` for tests
+  that record each request they receive.
 
 - Usage ledger appends are crash-safe: `UsageLedger::record` starts the file on a fresh line when a crash left a partial trailing record, so the new usage entry parses instead of being glued to the broken line and dropped, and malformed or partial lines are still skipped when reading.
 - Interrupted-turn repair covers the whole history: `repair_interrupted` fills in an error tool result for every unanswered tool call in the transcript, not only the calls of the last assistant message, so a session crashed twice (or resumed after an earlier interrupted tool call with no result) no longer hands the provider a transcript with unpaired tool calls; partially answered tool turns keep their existing results and gain placeholders for the missing ones.

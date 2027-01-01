@@ -515,7 +515,12 @@ it; the `http_request` tool runs the same saved requests through `request` and
 tipple http list
 tipple http show get_user
 tipple http run get_user --param id=42
+tipple http mock routes.toml --port 8080
 ```
+
+`tipple http mock <routes.toml>` serves canned responses from `[[route]]`
+entries (`method`, `path`, `status`, `headers`, `body`) on `127.0.0.1` for
+offline runs.
 
 ## `tipple agent`
 
