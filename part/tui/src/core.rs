@@ -89,6 +89,25 @@ pub enum CoreCommand {
     AuditCommand(String),
     RefreshSessions,
     DeleteSession(String),
+    SetSessionPinned {
+        id: String,
+        pinned: bool,
+    },
+    SetSessionTags {
+        id: String,
+        tags: Vec<String>,
+    },
+    SetSessionFolder {
+        id: String,
+        folder: Option<String>,
+    },
+    AddBookmark {
+        message_index: usize,
+        label: String,
+    },
+    RemoveBookmark {
+        message_index: usize,
+    },
     SaveProvider {
         provider: String,
         api_key: String,
@@ -1770,6 +1789,7 @@ impl Worker {
                     tokens: 0,
                     cost_micros: 0,
                 });
+                self.emit(AppEvent::SessionBookmarks(Vec::new()));
             }
             Err(err) => self.emit(AppEvent::TurnError(format!("session create failed: {err}"))),
         }
@@ -1835,6 +1855,23 @@ impl Worker {
                     }
                     restored.saturating_sub(1)
                 });
+                let bookmarks: Vec<usize> = state
+                    .bookmarks
+                    .iter()
+                    .filter_map(|bookmark| {
+                        let mut restored = 0usize;
+                        for message in state
+                            .messages
+                            .iter()
+                            .take(bookmark.message_index.saturating_add(1))
+                        {
+                            if to_restored(message).is_some() {
+                                restored += 1;
+                            }
+                        }
+                        restored.checked_sub(1)
+                    })
+                    .collect();
                 self.session = None;
                 self.emit(AppEvent::SessionRestored {
                     id: state.id,
@@ -1842,6 +1879,7 @@ impl Worker {
                     tokens,
                     cost_micros,
                 });
+                self.emit(AppEvent::SessionBookmarks(bookmarks));
                 if let Some(target) = target {
                     self.emit(AppEvent::JumpToTurn(target));
                 }
@@ -1954,6 +1992,64 @@ impl Worker {
         }
     }
 
+    fn set_session_pinned(&mut self, id: &str, pinned: bool) {
+        let result = self
+            .store
+            .open(id)
+            .and_then(|session| session.set_pinned(pinned));
+        match result {
+            Ok(()) => self.emit(AppEvent::Info(format!(
+                "{} session {id}",
+                if pinned { "pinned" } else { "unpinned" }
+            ))),
+            Err(err) => self.emit(AppEvent::TurnError(format!("session pin failed: {err}"))),
+        }
+        self.refresh_sessions();
+    }
+
+    fn set_session_tags(&mut self, id: &str, tags: Vec<String>) {
+        let result = self
+            .store
+            .open(id)
+            .and_then(|session| session.set_tags(&tags));
+        match result {
+            Ok(()) => self.emit(AppEvent::Info(format!("updated tags for session {id}"))),
+            Err(err) => self.emit(AppEvent::TurnError(format!("session tag failed: {err}"))),
+        }
+        self.refresh_sessions();
+    }
+
+    fn set_session_folder(&mut self, id: &str, folder: Option<String>) {
+        let result = self
+            .store
+            .open(id)
+            .and_then(|session| session.set_folder(folder.as_deref()));
+        match result {
+            Ok(()) => self.emit(AppEvent::Info(match &folder {
+                Some(folder) => format!("moved session {id} to folder {folder}"),
+                None => format!("cleared folder for session {id}"),
+            })),
+            Err(err) => self.emit(AppEvent::TurnError(format!("session folder failed: {err}"))),
+        }
+        self.refresh_sessions();
+    }
+
+    fn add_bookmark(&mut self, message_index: usize, label: String) {
+        if let Some(session) = self.session.as_ref() {
+            if let Err(err) = session.add_bookmark(message_index, &label) {
+                self.emit(AppEvent::TurnError(format!("bookmark failed: {err}")));
+            }
+        }
+    }
+
+    fn remove_bookmark(&mut self, message_index: usize) {
+        if let Some(session) = self.session.as_ref() {
+            if let Err(err) = session.remove_bookmark(message_index) {
+                self.emit(AppEvent::TurnError(format!("bookmark failed: {err}")));
+            }
+        }
+    }
+
     fn refresh_sessions(&self) {
         let entries = match self.store.list() {
             Ok(list) => list
@@ -1969,6 +2065,9 @@ impl Worker {
                         model: summary.model,
                         messages: summary.message_count,
                         updated_at: summary.updated_at,
+                        tags: summary.tags,
+                        pinned: summary.pinned,
+                        folder: summary.folder,
                     }
                 })
                 .collect(),
@@ -2140,6 +2239,22 @@ async fn run_worker(
                         Some(CoreCommand::RenameSession { id, title }) => {
                             worker.rename_session(id, title);
                         }
+                        Some(CoreCommand::SetSessionPinned { id, pinned }) => {
+                            worker.set_session_pinned(&id, pinned);
+                        }
+                        Some(CoreCommand::SetSessionTags { id, tags }) => {
+                            worker.set_session_tags(&id, tags);
+                        }
+                        Some(CoreCommand::SetSessionFolder { id, folder }) => {
+                            worker.set_session_folder(&id, folder);
+                        }
+                        Some(CoreCommand::AddBookmark {
+                            message_index,
+                            label,
+                        }) => worker.add_bookmark(message_index, label),
+                        Some(CoreCommand::RemoveBookmark { message_index }) => {
+                            worker.remove_bookmark(message_index);
+                        }
                         Some(CoreCommand::RefreshPermissions) => worker.emit_permissions(),
                         Some(CoreCommand::ReloadConfig(config)) => worker.reload_config(config),
                         Some(CoreCommand::TogglePermission(entry)) => {
@@ -2230,6 +2345,22 @@ async fn run_worker(
                 }
                 Some(CoreCommand::RenameSession { id, title }) => {
                     worker.rename_session(id, title);
+                }
+                Some(CoreCommand::SetSessionPinned { id, pinned }) => {
+                    worker.set_session_pinned(&id, pinned);
+                }
+                Some(CoreCommand::SetSessionTags { id, tags }) => {
+                    worker.set_session_tags(&id, tags);
+                }
+                Some(CoreCommand::SetSessionFolder { id, folder }) => {
+                    worker.set_session_folder(&id, folder);
+                }
+                Some(CoreCommand::AddBookmark {
+                    message_index,
+                    label,
+                }) => worker.add_bookmark(message_index, label),
+                Some(CoreCommand::RemoveBookmark { message_index }) => {
+                    worker.remove_bookmark(message_index);
                 }
                 Some(CoreCommand::SetAgent(name)) => worker.set_agent(name),
                 Some(CoreCommand::Compact) => worker.compact_history().await,

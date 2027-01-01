@@ -71,6 +71,25 @@ impl Backend {
                         Effect::RenameSession { id, title } => {
                             CoreCommand::RenameSession { id, title }
                         }
+                        Effect::SetSessionPinned { id, pinned } => {
+                            CoreCommand::SetSessionPinned { id, pinned }
+                        }
+                        Effect::SetSessionTags { id, tags } => {
+                            CoreCommand::SetSessionTags { id, tags }
+                        }
+                        Effect::SetSessionFolder { id, folder } => {
+                            CoreCommand::SetSessionFolder { id, folder }
+                        }
+                        Effect::AddBookmark {
+                            message_index,
+                            label,
+                        } => CoreCommand::AddBookmark {
+                            message_index,
+                            label,
+                        },
+                        Effect::RemoveBookmark { message_index } => {
+                            CoreCommand::RemoveBookmark { message_index }
+                        }
                         Effect::SetAgent(name) => CoreCommand::SetAgent(name),
                         Effect::Compact => CoreCommand::Compact,
                         Effect::RefreshWorkspace => CoreCommand::RefreshWorkspace,
@@ -852,6 +871,9 @@ mod tests {
                 model: "m".to_string(),
                 messages: 2,
                 updated_at: 10,
+                tags: Vec::new(),
+                pinned: false,
+                folder: None,
             },
         ])));
         state.session_picker = Some(crate::state::SessionPicker {
