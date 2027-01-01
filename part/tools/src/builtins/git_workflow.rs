@@ -236,3 +236,104 @@ impl Tool for PrReviewTool {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("tipple-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn tools_declare_their_names_schemas_and_permission() {
+        assert_eq!(GitStackTool.name(), "git_stack");
+        assert_eq!(GitCherryPickTool.name(), "git_cherry_pick");
+        assert_eq!(PrReviewTool.name(), "pr_review");
+        assert_eq!(GitStackTool.default_permission(), Some(Permission::Ask));
+        assert_eq!(GitCherryPickTool.default_permission(), Some(Permission::Ask));
+        assert_eq!(PrReviewTool.default_permission(), Some(Permission::Ask));
+
+        let actions = GitStackTool.input_schema()["properties"]["action"]["enum"]
+            .as_array()
+            .unwrap()
+            .clone();
+        for action in ["create", "restack", "submit", "list"] {
+            assert!(actions.iter().any(|value| value == action), "{action}");
+        }
+        assert_eq!(
+            GitCherryPickTool.input_schema()["required"][0],
+            json!("commits")
+        );
+        assert_eq!(
+            PrReviewTool.input_schema()["properties"]["max_comments"]["type"],
+            json!("integer")
+        );
+    }
+
+    #[tokio::test]
+    async fn git_stack_rejects_unknown_actions_and_missing_branches() {
+        let ctx = ToolContext::new(temp_dir("git-stack-args"));
+        let output = GitStackTool
+            .execute(json!({"action": "frobnicate"}), &ctx)
+            .await
+            .unwrap();
+        assert!(output.is_error);
+        assert!(output.content.contains("unknown stack action `frobnicate`"));
+
+        let error = GitStackTool
+            .execute(json!({"action": "create"}), &ctx)
+            .await
+            .err()
+            .unwrap();
+        assert!(matches!(error, ToolError::InvalidArgs(_)));
+        assert!(error.to_string().contains("branch is required for create"));
+
+        let blank = GitStackTool
+            .execute(json!({"action": "create", "branch": "   "}), &ctx)
+            .await
+            .err()
+            .unwrap();
+        assert!(blank.to_string().contains("branch is required for create"));
+    }
+
+    #[tokio::test]
+    async fn git_stack_list_reports_the_git_failure_outside_a_repository() {
+        let ctx = ToolContext::new(temp_dir("git-stack-list"));
+        let output = GitStackTool.execute(json!({}), &ctx).await.unwrap();
+        assert!(output.is_error);
+    }
+
+    #[tokio::test]
+    async fn git_cherry_pick_requires_at_least_one_commit() {
+        let ctx = ToolContext::new(temp_dir("git-cherry-args"));
+        for input in [
+            json!({}),
+            json!({"commits": []}),
+            json!({"commits": ["   "]}),
+            json!({"commits": "abc123"}),
+        ] {
+            let error = GitCherryPickTool.execute(input, &ctx).await.err().unwrap();
+            assert!(matches!(error, ToolError::InvalidArgs(_)));
+            assert!(error.to_string().contains("commits is required"));
+        }
+    }
+
+    #[tokio::test]
+    async fn pr_review_requires_a_number() {
+        let ctx = ToolContext::new(temp_dir("pr-review-args"));
+        let error = PrReviewTool.execute(json!({}), &ctx).await.err().unwrap();
+        assert!(matches!(error, ToolError::InvalidArgs(_)));
+        assert!(error.to_string().contains("number is required"));
+
+        let wrong_type = PrReviewTool
+            .execute(json!({"number": "12"}), &ctx)
+            .await
+            .err()
+            .unwrap();
+        assert!(wrong_type.to_string().contains("number is required"));
+    }
+}
