@@ -71,7 +71,7 @@ pub struct AgentSelection {
     pub provider: Option<String>,
 }
 
-pub const BUILTIN_AGENTS: [&str; 3] = ["general", "plan", "explore"];
+pub const BUILTIN_AGENTS: [&str; 4] = ["general", "plan", "explore", "testgen"];
 
 pub fn builtin_agent_instructions(kind: SubagentType) -> Option<&'static str> {
     match kind {
@@ -81,6 +81,9 @@ pub fn builtin_agent_instructions(kind: SubagentType) -> Option<&'static str> {
         ),
         SubagentType::Explore => Some(
             "You are in explore mode. Search and read the workspace with the available read-only tools and report what you found. Do not modify files or run commands that change the workspace.",
+        ),
+        SubagentType::Testgen => Some(
+            "You are in test-generation mode. Write tests for existing code: read the target files and their uncovered paths, add or update test files only, match the project's test framework and conventions, run the tests to verify they pass, and never modify production source files. Report which tests you added and what they cover.",
         ),
     }
 }
@@ -1121,6 +1124,13 @@ mod tests {
         let explore = resolve_agent(cwd, Some("explore")).unwrap();
         assert!(explore.read_only);
         assert!(explore.instructions.unwrap().contains("explore mode"));
+
+        let testgen = resolve_agent(cwd, Some("testgen")).unwrap();
+        assert!(!testgen.read_only);
+        assert!(testgen
+            .instructions
+            .unwrap()
+            .contains("test-generation mode"));
 
         let err = resolve_agent(cwd, Some("nonexistent-agent")).unwrap_err();
         assert!(err.contains("unknown agent"));

@@ -28,14 +28,37 @@ runner and summarises line coverage:
 
 | Project marker | Command | Artifact |
 | --- | --- | --- |
-| `Cargo.toml` | `cargo llvm-cov --workspace --json --summary-only` | stdout JSON |
+| `Cargo.toml` | `cargo llvm-cov --workspace --json` | stdout JSON |
 | `go.mod` | `go test ./... -coverprofile=coverage.out` | `coverage.out` |
 | `package.json` / ESLint config | `npm test -- --coverage --coverageReporters=json-summary` | `coverage/coverage-summary.json` |
 | Python project | `pytest --cov --cov-report=json` | `coverage.json` |
 
 The result reports overall `percent` and up to 100 per-file entries sorted
-from least to most covered. Missing runners surface their install error and
-the exact command that was tried.
+from least to most covered. Each file carries `gaps`: inclusive uncovered
+line ranges (`[[start, end], ...]`) read from llvm-cov segments, coverage.py
+`missing_lines`, or zero-count Go cover blocks (jest summaries have no
+per-line data, so their `gaps` stay empty). A configured or per-call `command`
+override is parsed automatically as llvm-cov JSON, coverage.py JSON, jest
+summary JSON, or a Go cover profile. Missing runners surface their install
+error and the exact command that was tried.
+
+## Test-generation mode
+
+`testgen` is a built-in agent mode for writing tests for existing code. Its
+prompt tells the model to read the uncovered code paths, add or update test
+files only, match the project's test framework, run the tests, and never
+change production source files. Select it with `tipple run --agent testgen`,
+`/agent testgen` in chat and the TUI, `--agent testgen` on `tipple serve`, or
+as a subagent type.
+
+`tipple testgen` drives the mode from coverage data: it runs the coverage
+tool, skips test files, ranks the lowest-coverage source files by percent,
+attaches their uncovered line ranges, and sends that gap report to the
+`testgen` agent. The agent edits tests and verifies them; the command then
+re-runs coverage and prints the before/after score plus any files whose
+coverage improved. `--target <pct>` makes the command exit non-zero when the
+target is missed, `--top <n>` and path substrings narrow the file set, and
+`--dry-run` prints the plan and prompt without calling a model.
 
 ## `dependency_audit` tool
 
