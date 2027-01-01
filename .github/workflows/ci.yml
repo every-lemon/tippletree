@@ -49,6 +49,8 @@ jobs:
         run: bash scripts/test-install.sh
       - name: Checksum combiner fixture test
         run: bash scripts/test-combine-checksums.sh
+      - name: Release version check fixture test
+        run: bash scripts/test-release-version.sh
       - name: Compatibility matrix check
         run: python3 scripts/test-compatibility.py
 
