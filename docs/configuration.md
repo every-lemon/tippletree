@@ -457,6 +457,15 @@ See [quality.md](quality.md).
 
 See [shell.md](shell.md).
 
+#### Debugging: `[tools.debug]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `adapter` | string | `""` | override the auto-detected debug adapter command |
+| `timeout` | milliseconds | `10000` | timeout for each debug adapter request |
+
+See [debugging.md](debugging.md).
+
 ### `[mcp.<name>]`
 
 MCP servers are keyed by name directly under `[mcp]` (the older

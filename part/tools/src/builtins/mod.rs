@@ -1,5 +1,6 @@
 pub mod apply_patch;
 pub mod ast;
+pub mod debug;
 pub mod diagnostics;
 pub mod edit;
 pub mod git;
@@ -31,6 +32,7 @@ pub fn all_builtin_tools() -> Vec<Arc<dyn Tool>> {
 }
 
 pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
+    let debug_manager = Arc::new(tokio::sync::Mutex::new(crate::dap::DebugManager::new()));
     vec![
         Arc::new(shell::ShellTool::new()),
         Arc::new(read::ReadTool),
@@ -78,5 +80,10 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(issues::IssueCloseTool),
         Arc::new(issues::IssueLabelTool),
         Arc::new(issues::IssueAssignTool),
+        Arc::new(debug::DebugLaunchTool::new(debug_manager.clone())),
+        Arc::new(debug::DebugBreakpointTool::new(debug_manager.clone())),
+        Arc::new(debug::DebugStepTool::new(debug_manager.clone())),
+        Arc::new(debug::DebugInspectTool::new(debug_manager.clone())),
+        Arc::new(debug::DebugStopTool::new(debug_manager)),
     ]
 }
