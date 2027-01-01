@@ -2283,7 +2283,11 @@ running.
 
 ## `tipple audit-log`
 
-Read the tool-call audit log (see [policy.md](policy.md)).
+Read the tool-call audit log (see [policy.md](policy.md)). Recorded
+arguments are scrubbed before they are written: fields named like tokens,
+secrets, passwords, credentials, or authorizations, `NAME=value` lines with
+those names, `Bearer` tokens, secret-looking prefixes (`ghp_`, `sk-`, `AKIA`),
+and query parameters such as `?token=` are replaced with `[redacted]`.
 
 ```sh
 tipple audit-log
