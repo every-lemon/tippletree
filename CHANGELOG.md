@@ -218,6 +218,12 @@ First release of TippleTree, a terminal coding agent.
   files; deny-listed hosts are blocked; decisions are written to the audit
   log; `tipple safeguard egress check <command>` / `--url` and richer TUI and
   app-server confirmation payloads.
+- Runtime detection: the `runtime_detect` tool scans nvm, pyenv, uv, rustup,
+  and mise installs, reads project requirements from `.nvmrc`,
+  `.node-version`, `package.json` engines, `.python-version`,
+  `pyproject.toml`, `rust-toolchain.toml`, and `go.mod`, resolves the
+  newest matching runtime, and wires the resolved toolchain onto `PATH`
+  for test, build, and package tool commands.
 - Fix-the-build loop: the `fix_build` tool runs the detected build check
   (cargo check, go build, tsc, ruff, npm run build), runs the project's
   auto-fixer between attempts (cargo fix, gofmt, eslint --fix, ruff
