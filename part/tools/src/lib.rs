@@ -19,6 +19,7 @@ pub mod fix_loop;
 pub mod git_ops;
 pub mod health;
 pub mod hotspots;
+pub mod injection;
 pub mod issue_pr;
 pub mod issues;
 pub mod last_error;

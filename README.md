@@ -248,6 +248,12 @@ writes `config.toml` for you.
   npm, pnpm, yarn, uv, and pip with dry-run planning, ask-permission
   confirmation, manifest and lockfile snapshots with rollback on failure,
   and `requirements.txt` upkeep; see [docs/packages.md](docs/packages.md).
+- Prompt-injection guard: content from `read`, `web_fetch`, `web_search`, and
+  issue tracker tools is scanned for instruction overrides, role overrides,
+  system-prompt exfiltration, concealment requests, chat-template markers, and
+  hidden characters; flagged output is wrapped in an `<untrusted-content>`
+  block with a warning, and `tipple safeguard check --injection <text>` checks
+  text directly; see [docs/safeguard.md](docs/safeguard.md).
 - Snapshot sandbox: `tipple snapshot` and the `snapshot` tool fork the workspace
   tree before risky shell commands (`rm`, `git reset`, `git clean`, installs,
   ...) and roll back restored and removed files on demand; limits and

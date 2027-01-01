@@ -2182,6 +2182,11 @@ pub enum SafeguardAction {
         text: Vec<String>,
         #[arg(long, help = "Check as a user prompt instead of a shell command")]
         prompt: bool,
+        #[arg(
+            long,
+            help = "Scan untrusted text (repo, issue, or web content) for prompt injection"
+        )]
+        injection: bool,
         #[arg(long, help = "Emit the decision as JSON")]
         json: bool,
     },
