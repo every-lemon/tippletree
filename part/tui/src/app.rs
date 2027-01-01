@@ -7,7 +7,7 @@ use crate::backend::TermBackend;
 use crate::core::{CoreCommand, CoreRuntime};
 use crate::mock::MockFeed;
 use crate::prefs::{load_prefs, save_prefs, TuiPrefs};
-use crate::state::{AppEvent, Effect, Event, SideTab, TuiState};
+use crate::state::{AppEvent, Effect, Event, JobOutput, JobView, SideTab, TuiState};
 use crate::terminal::TerminalGuard;
 use crate::ui;
 
@@ -119,6 +119,7 @@ impl Backend {
                         },
                         Effect::SaveTheme { theme } => CoreCommand::SaveTheme { theme },
                         Effect::RefreshUsage => continue,
+                        Effect::RefreshJobs => continue,
                         Effect::ChangeWorkspace(path) => {
                             let _ = crate::workspaces::remember(&path);
                             CoreCommand::ChangeWorkspace(path)
@@ -218,6 +219,49 @@ pub fn refresh_usage(state: &mut TuiState) {
     }
 }
 
+pub fn refresh_jobs(state: &mut TuiState) {
+    let registry = tipple_jobs::JobRegistry::from_env();
+    let records = registry.list().unwrap_or_default();
+    let now = tipple_jobs::now_ms();
+    let jobs = records
+        .iter()
+        .map(|record| {
+            let status = match record.status {
+                tipple_jobs::JobStatus::Exited => match record.exit_code {
+                    Some(code) => format!("exited({code})"),
+                    None => "exited".to_string(),
+                },
+                other => other.label().to_string(),
+            };
+            JobView {
+                id: record.id.clone(),
+                command: record.command.clone(),
+                status,
+                pid: record.pid,
+                elapsed_ms: record.elapsed_ms(now),
+                running: record.status.is_running(),
+            }
+        })
+        .collect();
+    let output = records.first().map(|record| {
+        let raw = registry.tail(&record.id, 16 * 1024).unwrap_or_default();
+        let lines: Vec<String> = raw
+            .lines()
+            .rev()
+            .take(12)
+            .collect::<Vec<_>>()
+            .into_iter()
+            .rev()
+            .map(str::to_string)
+            .collect();
+        JobOutput {
+            id: record.id.clone(),
+            lines,
+        }
+    });
+    state.apply(Event::App(AppEvent::JobsUpdated { jobs, output }));
+}
+
 pub fn sync_backends(state: &TuiState, backends: &mut HashMap<u64, Backend>) {
     let ids: Vec<u64> = state.session_tabs.iter().map(|tab| tab.id).collect();
     let stale: Vec<u64> = backends
@@ -246,7 +290,8 @@ pub fn drive(
     state.refresh_file_links();
     let returned = effects.clone();
     let refresh = effects.iter().any(|effect| *effect == Effect::RefreshUsage);
-    effects.retain(|effect| *effect != Effect::RefreshUsage);
+    let refresh_jobs_now = effects.iter().any(|effect| *effect == Effect::RefreshJobs);
+    effects.retain(|effect| *effect != Effect::RefreshUsage && *effect != Effect::RefreshJobs);
     let active_id = state.active_tab_id();
     if let Some(backend) = backends.get_mut(&active_id) {
         backend.dispatch(effects);
@@ -262,6 +307,9 @@ pub fn drive(
         || (drained && state.tab == SideTab::Usage && state.sidebar_open)
     {
         refresh_usage(state);
+    }
+    if refresh_jobs_now || (drained && state.tab == SideTab::Jobs && state.sidebar_open) {
+        refresh_jobs(state);
     }
     returned
 }
@@ -523,6 +571,8 @@ fn event_loop(
         state.memory_entries = crate::memory::load_entries(&state.cwd);
         state.refresh_file_links();
     }
+    refresh_jobs(&mut state);
+    let mut last_jobs_refresh = Instant::now();
     let mut last = Instant::now();
     let mut last_title = String::new();
     loop {
@@ -583,6 +633,10 @@ fn event_loop(
         let now = Instant::now();
         let dt = now.duration_since(last).as_millis() as u64;
         last = now;
+        if now.duration_since(last_jobs_refresh) >= Duration::from_millis(1000) {
+            last_jobs_refresh = now;
+            refresh_jobs(&mut state);
+        }
         if last_config_poll.elapsed() >= Duration::from_millis(750) {
             last_config_poll = Instant::now();
             apply_config_watch(

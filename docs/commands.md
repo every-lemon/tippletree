@@ -976,8 +976,52 @@ Generate shell completions for `bash`, `zsh`, `fish`, `elvish`, or
 tipple completions zsh > ~/.zfunc/_tipple
 ```
 
+## `tipple jobs`
+
+List, inspect, follow, and stop background shell jobs that outlive a turn.
+Job records and output logs live under `<state dir>/jobs/`; see
+[jobs.md](jobs.md) for the registry layout and the model-facing
+`background_jobs` tool.
+
+```sh
+tipple jobs list
+tipple jobs show <id> [--tail N]
+tipple jobs attach <id> [--lines N]
+tipple jobs kill <id>
+```
+
+`show` prints the job metadata and the last `--tail` lines of output
+(default 30). `attach` prints the last `--lines` lines (default 20) and
+then follows the log until the job exits, finishing with its final status.
+
+In the TUI, key `7` (or the command palette's **Panel: Jobs**) opens the Jobs
+side-panel tab and a `● N jobs` chip appears in the status bar while jobs are
+running.
+
+## `tipple safeguard`
+
+Inspect and exercise the built-in Safeguard policy for offensive security
+requests.
+
+```sh
+tipple safeguard status
+tipple safeguard check nmap -sV 203.0.113.10
+tipple safeguard check --prompt "crack this password hash"
+tipple safeguard check --prompt --json "write a keylogger"
+tipple safeguard log --tail 50
+```
+
+`status` prints the mode, authorized-security-testing flag, exempt hosts,
+audit log path, and block/confirm/override counts. `check` classifies a
+shell command by default (`--prompt` treats the text as a user prompt) and
+exits `0` when allowed or `2` when blocked or confirmation is required;
+`--json` prints the decision payload. `log` shows the newest audit entries
+from `<state dir>/safeguard/audit.jsonl`.
+
 ## Related docs
 
+- [Safeguard](safeguard.md)
+- [Background jobs](jobs.md)
 - [Configuration reference](configuration.md)
 - [Plugins and skill installs](plugins.md)
 - [Eval suites](evals.md)

@@ -297,6 +297,18 @@ impl Default for CoverageConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct ShellConfig {
+    pub persistent: bool,
+}
+
+impl Default for ShellConfig {
+    fn default() -> Self {
+        Self { persistent: true }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ToolsConfig {
     pub default: Permission,
     pub permissions: BTreeMap<String, Permission>,
@@ -307,6 +319,7 @@ pub struct ToolsConfig {
     pub snapshot: SnapshotConfig,
     pub lint: LintConfig,
     pub coverage: CoverageConfig,
+    pub shell: ShellConfig,
 }
 
 impl Default for ToolsConfig {
@@ -321,6 +334,7 @@ impl Default for ToolsConfig {
             snapshot: SnapshotConfig::default(),
             lint: LintConfig::default(),
             coverage: CoverageConfig::default(),
+            shell: ShellConfig::default(),
         }
     }
 }
@@ -538,6 +552,29 @@ impl Default for LongSessionConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct SafeguardConfig {
+    pub mode: String,
+    pub authorized_security_testing: bool,
+    pub exempt_hosts: Vec<String>,
+}
+
+impl Default for SafeguardConfig {
+    fn default() -> Self {
+        Self {
+            mode: "standard".to_string(),
+            authorized_security_testing: false,
+            exempt_hosts: vec![
+                "localhost".to_string(),
+                "127.0.0.1".to_string(),
+                "::1".to_string(),
+                "scanme.nmap.org".to_string(),
+            ],
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ReviewConfig {
     pub enabled: bool,
     pub auto_approve: bool,
@@ -744,6 +781,7 @@ pub struct Config {
     pub subagents: SubagentsConfig,
     pub hooks: HooksConfig,
     pub review: ReviewConfig,
+    pub safeguard: SafeguardConfig,
     pub second_opinion: SecondOpinionConfig,
     pub long_session: LongSessionConfig,
     pub sessions: SessionsConfig,
@@ -770,6 +808,7 @@ impl Default for Config {
             subagents: SubagentsConfig::default(),
             hooks: HooksConfig::default(),
             review: ReviewConfig::default(),
+            safeguard: SafeguardConfig::default(),
             second_opinion: SecondOpinionConfig::default(),
             long_session: LongSessionConfig::default(),
             sessions: SessionsConfig::default(),

@@ -448,6 +448,44 @@ Result:
 }
 ```
 
+### `jobs/list`
+
+Lists background jobs from the state-dir registry, newest first.
+
+Result:
+
+```json
+{
+  "jobs": [
+    {
+      "id": "job-18e5-1a2b",
+      "command": "cargo test --workspace",
+      "cwd": "/work/repo",
+      "pid": 4210,
+      "status": "running",
+      "exitCode": null,
+      "startedAtMs": 1798000000000,
+      "endedAtMs": null,
+      "elapsedMs": 1250,
+      "logPath": "/state/tippletree/jobs/job-18e5-1a2b.log",
+      "running": true
+    }
+  ]
+}
+```
+
+### `jobs/kill`
+
+Stops a running job (SIGTERM to the process group, then SIGKILL).
+
+Params:
+
+```json
+{ "id": "job-18e5-1a2b" }
+```
+
+Result: `{ "job": { ... } }` with `status: "killed"`.
+
 ## Notifications
 
 All turn notifications include `sessionId`.
@@ -470,6 +508,8 @@ All turn notifications include `sessionId`.
 - `budget/warning` / `budget/exceeded` — `{ "sessionId": "...", "scope": "session", "spentUsd": 0.8, "capUsd": 1.0 }`
 - `context/compacted` — `{ "sessionId": "...", "savedTokens": 1200 }`
 - `context/update` — `{ "sessionId": "...", "usedTokens": 12000, "windowTokens": 200000 }`
+- `jobs/update` — `{ "jobs": [ ... ] }` (not session-scoped; sent on `initialize` when jobs exist, after `background_jobs` tool calls, on turn completion, and while idle whenever job state changes)
+- `safeguard/blocked` — `{ "sessionId": "...", "rule": "...", "category": "...", "message": "...", "decision": "block"|"confirm", "tool": "shell"|null }` emitted when Safeguard blocks a prompt or tool call, or when an authorized-mode confirmation is denied. Authorized-mode confirmations arrive through the normal `permission/request` flow with `tool: "safeguard"`.
 - `second_opinion/started` — `{ "sessionId": "...", "provider": "anthropic", "model": "claude-sonnet-4-5" }`
 - `second_opinion/report` — `{ "sessionId": "...", "report": { "summary": "...", "findings": [], "blocking": false } }`
 - `second_opinion/warning` — `{ "sessionId": "...", "message": "reviewer timed out; trying next route" }`

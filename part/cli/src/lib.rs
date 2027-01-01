@@ -9,6 +9,7 @@ pub mod init_commands;
 pub mod logging;
 pub mod mcp_commands;
 pub mod run;
+pub mod safeguard_commands;
 
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -837,6 +838,10 @@ pub enum Command {
     Themes(ThemesArgs),
     #[command(about = "Run git commands in the workspace")]
     Git(GitArgs),
+    #[command(about = "List, show, attach to, or kill background jobs")]
+    Jobs(JobsArgs),
+    #[command(about = "Inspect the safeguard policy, check text, and read its audit log")]
+    Safeguard(SafeguardArgs),
     #[command(about = "Attach to a running session from another terminal")]
     Attach(AttachArgs),
     #[command(about = "Run the second-opinion review gate on the working-tree diff")]
@@ -868,6 +873,65 @@ pub struct AttachArgs {
 pub struct GitArgs {
     #[arg(trailing_var_arg = true, allow_hyphen_values = true, help = "Arguments passed to git")]
     pub args: Vec<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct SafeguardArgs {
+    #[command(subcommand)]
+    pub action: Option<SafeguardAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum SafeguardAction {
+    #[command(about = "Show safeguard mode, exempt hosts, and audit log summary")]
+    Status,
+    #[command(about = "Check a command or prompt against the safeguard policy")]
+    Check {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, help = "Text to classify")]
+        text: Vec<String>,
+        #[arg(long, help = "Check as a user prompt instead of a shell command")]
+        prompt: bool,
+        #[arg(long, help = "Emit the decision as JSON")]
+        json: bool,
+    },
+    #[command(about = "Show the safeguard audit log")]
+    Log {
+        #[arg(long, default_value_t = 20, help = "Maximum entries to show")]
+        tail: usize,
+        #[arg(long, help = "Emit raw JSON lines")]
+        json: bool,
+    },
+}
+
+#[derive(Args, Debug)]
+pub struct JobsArgs {
+    #[command(subcommand)]
+    pub action: Option<JobsAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum JobsAction {
+    #[command(about = "List background jobs")]
+    List,
+    #[command(about = "Show one job's details and output tail")]
+    Show {
+        #[arg(help = "Job id")]
+        id: String,
+        #[arg(long, default_value_t = 30, help = "Output lines to show")]
+        tail: usize,
+    },
+    #[command(about = "Follow a job's output until it finishes")]
+    Attach {
+        #[arg(help = "Job id")]
+        id: String,
+        #[arg(long, default_value_t = 20, help = "Output lines to show before following")]
+        lines: usize,
+    },
+    #[command(about = "Stop a running background job")]
+    Kill {
+        #[arg(help = "Job id")]
+        id: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1298,6 +1362,166 @@ async fn chat_command(args: ChatArgs, agent: Option<String>, demo: bool) -> Outp
         stdout: String::new(),
         stderr: String::new(),
         code,
+    }
+}
+
+fn format_jobs_elapsed(ms: u64) -> String {
+    let secs = ms / 1000;
+    if secs < 60 {
+        format!("{}.{}s", secs, (ms % 1000) / 100)
+    } else if secs < 3600 {
+        format!("{}m{}s", secs / 60, secs % 60)
+    } else {
+        format!("{}h{}m", secs / 3600, (secs % 3600) / 60)
+    }
+}
+
+fn format_jobs_list(records: &[tipple_jobs::JobRecord]) -> String {
+    if records.is_empty() {
+        return "no background jobs".to_string();
+    }
+    let now = tipple_jobs::now_ms();
+    let mut lines = vec![format!("{:<22} {:<12} {:<8} {:<8} {}", "ID", "STATUS", "ELAPSED", "PID", "COMMAND")];
+    for record in records {
+        let status = match record.status {
+            tipple_jobs::JobStatus::Exited => match record.exit_code {
+                Some(code) => format!("exited({code})"),
+                None => "exited".to_string(),
+            },
+            other => other.label().to_string(),
+        };
+        lines.push(format!(
+            "{:<22} {:<12} {:<8} {:<8} {}",
+            record.id,
+            status,
+            format_jobs_elapsed(record.elapsed_ms(now)),
+            record.pid,
+            record.command
+        ));
+    }
+    lines.join("\n")
+}
+
+fn format_job_show(record: &tipple_jobs::JobRecord, output_tail: &str) -> String {
+    let now = tipple_jobs::now_ms();
+    let status = match record.status {
+        tipple_jobs::JobStatus::Exited => match record.exit_code {
+            Some(code) => format!("exited (code {code})"),
+            None => "exited".to_string(),
+        },
+        other => other.label().to_string(),
+    };
+    let mut text = format!(
+        "id: {}\nstatus: {}\ncommand: {}\ncwd: {}\npid: {}\nelapsed: {}\nlog: {}\n",
+        record.id,
+        status,
+        record.command,
+        record.cwd,
+        record.pid,
+        format_jobs_elapsed(record.elapsed_ms(now)),
+        record.log_path
+    );
+    if output_tail.trim().is_empty() {
+        text.push_str("output: (empty)");
+    } else {
+        text.push_str("--- output ---\n");
+        text.push_str(output_tail.trim_end_matches('\n'));
+    }
+    text
+}
+
+fn tail_job_lines(raw: &str, lines: usize) -> String {
+    let all: Vec<&str> = raw.lines().collect();
+    let start = all.len().saturating_sub(lines.max(1));
+    all[start..].join("\n")
+}
+
+fn attach_job(registry: &tipple_jobs::JobRegistry, id: &str, lines: usize) -> Output {
+    match registry.get(id) {
+        Ok(Some(_)) => {}
+        Ok(None) => return Output::error(format!("tipple jobs: no background job with id {id}")),
+        Err(err) => return Output::error(format!("tipple jobs: {err}")),
+    }
+    let stdout = std::io::stdout();
+    let mut handle = stdout.lock();
+    let raw = match registry.tail(id, 512 * 1024) {
+        Ok(text) => text,
+        Err(err) => return Output::error(format!("tipple jobs: {err}")),
+    };
+    let prefix = tail_job_lines(&raw, lines);
+    if !prefix.is_empty() {
+        let _ = writeln!(handle, "{prefix}");
+        let _ = handle.flush();
+    }
+    let mut offset = std::fs::metadata(registry.log_path(id))
+        .map(|meta| meta.len())
+        .unwrap_or(0);
+    loop {
+        match registry.tail_after(id, offset, 64 * 1024) {
+            Ok((chunk, new_offset)) => {
+                if !chunk.is_empty() {
+                    let _ = handle.write_all(chunk.as_bytes());
+                    let _ = handle.flush();
+                }
+                offset = new_offset;
+            }
+            Err(err) => return Output::error(format!("tipple jobs: {err}")),
+        }
+        let record = match registry.get(id) {
+            Ok(Some(record)) => record,
+            Ok(None) => break,
+            Err(err) => return Output::error(format!("tipple jobs: {err}")),
+        };
+        if !record.status.is_running() {
+            if let Ok((rest, _)) = registry.tail_after(id, offset, 64 * 1024) {
+                if !rest.is_empty() {
+                    let _ = handle.write_all(rest.as_bytes());
+                    let _ = handle.flush();
+                }
+            }
+            let status = match record.exit_code {
+                Some(code) => format!("{} (code {code})", record.status.label()),
+                None => record.status.label().to_string(),
+            };
+            let _ = writeln!(handle, "\njob {} {}", record.id, status);
+            let _ = handle.flush();
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    Output::ok(String::new())
+}
+
+fn jobs_command(args: JobsArgs) -> Output {
+    let registry = tipple_jobs::JobRegistry::from_env();
+    match args.action.unwrap_or(JobsAction::List) {
+        JobsAction::List => match registry.list() {
+            Ok(records) => Output::ok(format_jobs_list(&records)),
+            Err(err) => Output::error(format!("tipple jobs: {err}")),
+        },
+        JobsAction::Show { id, tail } => match registry.get(&id) {
+            Ok(Some(record)) => {
+                let raw = registry.tail(&id, 512 * 1024).unwrap_or_default();
+                Output::ok(format_job_show(&record, &tail_job_lines(&raw, tail)))
+            }
+            Ok(None) => Output::error(format!("tipple jobs: no background job with id {id}")),
+            Err(err) => Output::error(format!("tipple jobs: {err}")),
+        },
+        JobsAction::Attach { id, lines } => attach_job(&registry, &id, lines),
+        JobsAction::Kill { id } => match registry.kill(&id) {
+            Ok(record) => Output::ok(format!(
+                "job {} {}",
+                record.id,
+                match record.exit_code {
+                    Some(code) => format!("{} (code {code})", record.status.label()),
+                    None => record.status.label().to_string(),
+                }
+            )),
+            Err(tipple_jobs::JobError::NotFound(_)) => {
+                Output::error(format!("tipple jobs: no background job with id {id}"))
+            }
+            Err(err) => Output::error(format!("tipple jobs: {err}")),
+        },
     }
 }
 
@@ -2913,6 +3137,7 @@ async fn serve_command(args: ServeArgs, agent: Option<String>, demo: bool) -> Ou
         session_store: tipple_session::SessionStore::from_paths(&tipple_config::paths()),
         provider_factory,
         default_agent: Some(selection.name),
+        jobs: tipple_jobs::JobRegistry::from_env(),
         live: Default::default(),
         on_config_reload: Some(on_config_reload),
     };
@@ -3429,6 +3654,8 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Eval(args)) => with_runtime(eval_commands::eval_command(args, demo)),
         Some(Command::Themes(args)) => themes_command(args),
         Some(Command::Git(args)) => git_command(args, cli.cwd.clone()),
+        Some(Command::Jobs(args)) => jobs_command(args),
+        Some(Command::Safeguard(args)) => safeguard_commands::safeguard_command(args),
         Some(Command::Attach(args)) => attach_commands::attach_command(args),
         Some(Command::Review(args)) => with_runtime(review_command(args)),
         Some(Command::Pr(args)) => pr_command(args, cli.cwd.clone()),

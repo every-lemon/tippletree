@@ -1,9 +1,12 @@
 use std::process::Stdio;
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{json, Value};
+use tokio::sync::Mutex;
 
 use crate::registry::Tool;
+use crate::shell_session::ShellSession;
 use crate::types::{ToolContext, ToolDisplay, ToolError, ToolKind, ToolOutput};
 use crate::util::{first_lines, truncate_output};
 use tipple_sandbox::{apply_limits, kill_process_group, PathMode};
@@ -11,7 +14,23 @@ use tipple_sandbox::{apply_limits, kill_process_group, PathMode};
 pub const DEFAULT_TIMEOUT_MS: u64 = 120_000;
 const MAX_OUTPUT_CHARS: usize = 100_000;
 
-pub struct ShellTool;
+pub struct ShellTool {
+    session: Arc<Mutex<Option<ShellSession>>>,
+}
+
+impl ShellTool {
+    pub fn new() -> Self {
+        Self {
+            session: Arc::new(Mutex::new(None)),
+        }
+    }
+}
+
+impl Default for ShellTool {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 #[async_trait::async_trait]
 impl Tool for ShellTool {
@@ -20,7 +39,7 @@ impl Tool for ShellTool {
     }
 
     fn description(&self) -> &str {
-        "Run a shell command with bash -c in the working directory"
+        "Run a shell command in the working directory; persistent mode keeps cwd, env, and shell state between calls"
     }
 
     fn input_schema(&self) -> Value {
@@ -55,6 +74,64 @@ impl Tool for ShellTool {
             .get("timeout_ms")
             .and_then(Value::as_u64)
             .unwrap_or(DEFAULT_TIMEOUT_MS);
+        let persistent = tipple_config::load()
+            .map(|config| config.tools.shell.persistent)
+            .unwrap_or(true);
+        if persistent {
+            let mut guard = self.session.lock().await;
+            if guard.is_none() {
+                match ShellSession::start(&cwd, ctx.sandbox.as_deref()).await {
+                    Ok(session) => *guard = Some(session),
+                    Err(message) => {
+                        return Ok(ToolOutput::error(ToolKind::Shell, "shell", message));
+                    }
+                }
+            }
+            let cwd_override = input.get("cwd").and_then(Value::as_str).map(|_| cwd.as_path());
+            let result = match guard.as_mut() {
+                Some(session) => session.run(command, cwd_override, timeout_ms).await,
+                None => Err("persistent shell unavailable".to_string()),
+            };
+            match result {
+                Ok(result) if result.timed_out => {
+                    if let Some(session) = guard.take() {
+                        session.shutdown().await;
+                    }
+                    let message = format!("command timed out after {timeout_ms} ms");
+                    return Ok(ToolOutput {
+                        content: message.clone(),
+                        is_error: true,
+                        display: ToolDisplay::new(ToolKind::Shell, command.to_string())
+                            .with_preview(message),
+                        images: Vec::new(),
+                        usage: None,
+                        cost_usd: None,
+                    });
+                }
+                Ok(result) => {
+                    let mut content = truncate_output(&result.output, MAX_OUTPUT_CHARS);
+                    if content.is_empty() {
+                        content = format!("exited with status {}", result.exit_code);
+                    }
+                    let preview = first_lines(&content, 12);
+                    return Ok(ToolOutput {
+                        content,
+                        is_error: result.exit_code != 0,
+                        display: ToolDisplay::new(ToolKind::Shell, command.to_string())
+                            .with_preview(preview),
+                        images: Vec::new(),
+                        usage: None,
+                        cost_usd: None,
+                    });
+                }
+                Err(message) => {
+                    if let Some(session) = guard.take() {
+                        session.shutdown().await;
+                    }
+                    return Ok(ToolOutput::error(ToolKind::Shell, "shell", message));
+                }
+            }
+        }
 
         let mut command_builder = tokio::process::Command::new("bash");
         command_builder
@@ -135,5 +212,38 @@ impl Tool for ShellTool {
             usage: None,
             cost_usd: None,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn persistent_shell_keeps_state_between_tool_calls() {
+        let dir = std::env::temp_dir().join(format!("tipple-shell-tool-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let ctx = ToolContext::new(dir.clone());
+        let tool = ShellTool::new();
+        let first = tool
+            .execute(
+                json!({"command": "export TIPPLE_PERSIST=ok; mkdir -p sub && cd sub"}),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert!(!first.is_error);
+        let second = tool
+            .execute(
+                json!({"command": "printf '%s:%s' \"$TIPPLE_PERSIST\" \"$PWD\""}),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert!(!second.is_error);
+        assert!(second.content.contains("ok:"));
+        assert!(second.content.contains("sub"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

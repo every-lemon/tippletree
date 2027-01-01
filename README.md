@@ -77,6 +77,8 @@ writes `config.toml` for you.
 | `tipple skills [list\|show <name>\|add <git-url>\|remove <name>\|update [name]]` | List, show, install, update, or remove skills; installs pin the fetched commit in the config skills directory |
 | `tipple plugins list\|add\|remove\|enable\|disable` | Manage `.tipple-plugin.toml` plugins that contribute skills dirs and hook entry points |
 | `tipple eval suites` / `tipple eval run <suite>` | Run prompt/eval regression suites (built-in `core`, `prompts`, or project `.tippletree/evals/*.toml`) in isolated workspaces with file, output, and command checks |
+| `tipple jobs list\|show <id>\|attach <id>\|kill <id>` | Manage background shell jobs that outlive a turn (registry in the state dir, output tailing, follow, kill) |
+| `tipple safeguard status\|check\|log` | Inspect the built-in Safeguard policy, classify a command or prompt, and read the audit log |
 | `tipple agent list\|show <name>` | List built-in and user-defined agents (config/project `agents/*.md`) or show one agent's metadata and prompt |
 | `tipple update [--check]` | Check GitHub Releases, download with SHA256SUMS verification, stage, atomically apply, and verify health (restores backup on failure) |
 | `tipple completions <shell>` | Generate bash/zsh/fish completions |
@@ -107,13 +109,17 @@ writes `config.toml` for you.
   sessions, export, model switching, agents, skills, themes, side-panel tabs,
   and keybinding help — with fuzzy matching, recent choices first, and
   shortcut hints; `/` keeps the prompt-level slash palette.
-- Side panel (`Ctrl+B`) with Files, Diff, Todo, and Usage tabs; `/diff`
+- Side panel (`Ctrl+B`) with Files, Diff, Todo, Usage, Git, Sessions, and Jobs tabs; `/diff`
   jumps to the Diff tab for the current workspace changes and the Files
   tab refreshes after write/edit tools.
 - Role-based model routing (`[roles]` planner/coder/summariser/subagent plus per-tool overrides): per-role provider, model, reasoning effort, ordered fallback routes with backoff, auth-failure reporting, cost-aware summariser defaults, and `tipple models roles`.
 - Default TippleTree brand theme (Canopy Green, Deep Canopy, Ink, Snow) with
   splash bulb light-up, streaming pulse, tool spinner, completion flourish,
   and reduced-motion controls.
+- Persistent shell session: the `shell` tool keeps one bash process so cwd,
+  env, aliases, and history persist between calls, with timeout reset and
+  `[tools.shell] persistent = false` for one-off commands; see
+  [docs/shell.md](docs/shell.md).
 - Structural search and AST edits: `ast_search` (tree-sitter queries across
   Rust, TypeScript/JavaScript, Python, and Go) and `ast_edit` (capture-based
   replacements and identifier renames with preview), see
@@ -228,9 +234,26 @@ markdown answer.
 - [docs/evals.md](docs/evals.md) — eval suites, checks, and regression workflow
 - [docs/configuration.md](docs/configuration.md) — full config.toml, tui.toml, and state layout reference
 - [docs/brand.md](docs/brand.md) — naming rules, logo files, palette, and the terminal mark
+- [docs/jobs.md](docs/jobs.md) — background jobs: tool, CLI, TUI panel, and app-server events
+- [docs/safeguard.md](docs/safeguard.md) — the built-in Safeguard safety layer for offensive security requests
 - [CHANGELOG.md](CHANGELOG.md) — what shipped in 0.0.1
 - [docs/install.md](docs/install.md), [docs/architecture.md](docs/architecture.md),
   [docs/security.md](docs/security.md), [docs/tui-design.md](docs/tui-design.md)
+
+## Safeguard
+
+TippleTree ships with **Safeguard**, a built-in safety layer that blocks
+offensive security work — hacking, password/hash cracking, credential
+stuffing or theft, malware, exploit delivery, third-party scanning, and DDoS
+tooling — at both the user prompt and every tool call. Blocks name the
+matched rule, explain why, and point to a legitimate alternative. Obfuscated
+requests (base64/hex, spaced or leet words, Unicode confusables) are
+normalized before classification. `[safeguard]` configures `mode`
+(`strict` / `standard` / `off`), an explicit
+`authorized_security_testing` switch that turns blocks into logged
+confirmation prompts, and `exempt_hosts`; every block and override is
+written to an audit log with `tipple safeguard status|check|log`. See
+[docs/safeguard.md](docs/safeguard.md).
 
 ## Configuration
 
