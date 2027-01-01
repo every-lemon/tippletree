@@ -105,7 +105,10 @@ impl CheckpointStore {
         }
     }
 
-    pub fn list_checkpoints(&self, session: &str) -> Result<Vec<CheckpointRecord>, CheckpointError> {
+    pub fn list_checkpoints(
+        &self,
+        session: &str,
+    ) -> Result<Vec<CheckpointRecord>, CheckpointError> {
         self.list(session)
     }
 

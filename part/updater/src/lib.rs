@@ -133,12 +133,13 @@ pub async fn prepare_update<C: ReleaseClient + ?Sized>(
         .download(&candidate.checksum_asset.browser_download_url)
         .await?;
     let checksums_text = String::from_utf8_lossy(&checksums_text).into_owned();
-    let expected = parse_checksum_file(&checksums_text, &candidate.asset.name).ok_or_else(|| {
-        UpdateError::MissingAsset(format!(
-            "no checksum entry for {} in {}",
-            candidate.asset.name, candidate.checksum_asset.name
-        ))
-    })?;
+    let expected =
+        parse_checksum_file(&checksums_text, &candidate.asset.name).ok_or_else(|| {
+            UpdateError::MissingAsset(format!(
+                "no checksum entry for {} in {}",
+                candidate.asset.name, candidate.checksum_asset.name
+            ))
+        })?;
     let _ = writeln!(out, "downloading {}", candidate.asset.name);
     let downloaded = client
         .download(&candidate.asset.browser_download_url)
@@ -237,10 +238,8 @@ mod tests {
     }
 
     fn temp_dir(label: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "tipple-updater-{label}-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("tipple-updater-{label}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -248,11 +247,7 @@ mod tests {
 
     #[test]
     fn prepare_reports_up_to_date() {
-        let client = FakeClient::new(
-            release_fixture("v0.0.1"),
-            String::new(),
-            b"binary".to_vec(),
-        );
+        let client = FakeClient::new(release_fixture("v0.0.1"), String::new(), b"binary".to_vec());
         let mut out: Vec<u8> = Vec::new();
         let dir = temp_dir("uptodate");
         let outcome = block_on(prepare_update(
@@ -413,7 +408,9 @@ mod tests {
         let manifest = staging::read_manifest(&RealFs, &staging_dir).unwrap();
         assert_eq!(manifest.sha256, sha256_hex(binary));
         assert_eq!(manifest.asset_name, "tipple-linux-x86_64");
-        assert!(String::from_utf8(out).unwrap().contains("update available: v0.0.2"));
+        assert!(String::from_utf8(out)
+            .unwrap()
+            .contains("update available: v0.0.2"));
 
         std::fs::write(&binary_path, b"tampered").unwrap();
         let mut out: Vec<u8> = Vec::new();

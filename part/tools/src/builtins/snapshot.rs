@@ -15,7 +15,13 @@ fn workspace_root(ctx: &ToolContext) -> &Path {
 }
 
 fn preview_content(content: String) -> String {
-    content.lines().next().unwrap_or("").chars().take(120).collect()
+    content
+        .lines()
+        .next()
+        .unwrap_or("")
+        .chars()
+        .take(120)
+        .collect()
 }
 
 fn format_meta(meta: &SnapshotMeta) -> String {

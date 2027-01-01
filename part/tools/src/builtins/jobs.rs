@@ -187,7 +187,9 @@ impl Tool for BackgroundJobsTool {
                     .registry
                     .get(id)
                     .map_err(|err| ToolError::Io(err.to_string()))?
-                    .ok_or_else(|| ToolError::InvalidArgs(format!("no background job with id {id}")))?;
+                    .ok_or_else(|| {
+                        ToolError::InvalidArgs(format!("no background job with id {id}"))
+                    })?;
                 let lines = input
                     .get("lines")
                     .and_then(Value::as_u64)
@@ -212,10 +214,11 @@ impl Tool for BackgroundJobsTool {
                     .min(MAX_WAIT_MS);
                 let registry = self.registry.clone();
                 let wait_id = id.clone();
-                let record = tokio::task::spawn_blocking(move || registry.wait(&wait_id, timeout_ms))
-                    .await
-                    .map_err(|err| ToolError::Io(err.to_string()))?
-                    .map_err(|err| ToolError::Io(err.to_string()))?;
+                let record =
+                    tokio::task::spawn_blocking(move || registry.wait(&wait_id, timeout_ms))
+                        .await
+                        .map_err(|err| ToolError::Io(err.to_string()))?
+                        .map_err(|err| ToolError::Io(err.to_string()))?;
                 let lines = input
                     .get("lines")
                     .and_then(Value::as_u64)
@@ -298,13 +301,13 @@ mod tests {
             .unwrap()
             .to_string();
         assert!(id.starts_with("job-"));
-        let listed = tool
-            .execute(json!({"action": "list"}), &ctx)
-            .await
-            .unwrap();
+        let listed = tool.execute(json!({"action": "list"}), &ctx).await.unwrap();
         assert!(listed.content.contains(&id));
         let waited = tool
-            .execute(json!({"action": "wait", "id": id, "timeout_ms": 4000}), &ctx)
+            .execute(
+                json!({"action": "wait", "id": id, "timeout_ms": 4000}),
+                &ctx,
+            )
             .await
             .unwrap();
         assert!(waited.content.contains("status=exited(0)"));
@@ -321,7 +324,10 @@ mod tests {
             .unwrap();
         let long_id = long.content.split_whitespace().next().unwrap().to_string();
         let waited = tool
-            .execute(json!({"action": "wait", "id": long_id, "timeout_ms": 100}), &ctx)
+            .execute(
+                json!({"action": "wait", "id": long_id, "timeout_ms": 100}),
+                &ctx,
+            )
             .await
             .unwrap();
         assert!(waited.content.contains("status=running"));
@@ -346,10 +352,7 @@ mod tests {
         assert!(unknown.is_err());
         let action = tool.execute(json!({"action": "bogus"}), &ctx).await;
         assert!(action.is_err());
-        let empty = tool
-            .execute(json!({"action": "list"}), &ctx)
-            .await
-            .unwrap();
+        let empty = tool.execute(json!({"action": "list"}), &ctx).await.unwrap();
         assert!(empty.content.contains("no background jobs"));
         let _ = std::fs::remove_dir_all(&root);
     }

@@ -74,7 +74,12 @@ fn binary_on_path(name: &str) -> bool {
 pub fn parse_reference(raw: &str, cwd: &Path) -> Option<FileRef> {
     let cleaned = raw
         .trim()
-        .trim_matches(|ch: char| matches!(ch, '`' | '"' | '\'' | '(' | ')' | '[' | ']' | '{' | '}' | ',' | ';'))
+        .trim_matches(|ch: char| {
+            matches!(
+                ch,
+                '`' | '"' | '\'' | '(' | ')' | '[' | ']' | '{' | '}' | ',' | ';'
+            )
+        })
         .trim_end_matches('.');
     if cleaned.is_empty()
         || cleaned.contains("://")
@@ -87,7 +92,11 @@ pub fn parse_reference(raw: &str, cwd: &Path) -> Option<FileRef> {
         Some((head, tail))
             if !tail.is_empty()
                 && tail.chars().all(|ch| ch.is_ascii_digit())
-                && tail.parse::<usize>().ok().filter(|value| *value > 0).is_some() =>
+                && tail
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|value| *value > 0)
+                    .is_some() =>
         {
             (head, tail.parse::<usize>().ok())
         }
@@ -115,10 +124,9 @@ pub fn parse_reference(raw: &str, cwd: &Path) -> Option<FileRef> {
 pub fn detect_in_text(text: &str, cwd: &Path) -> Vec<FileRef> {
     let mut refs = Vec::new();
     let mut push = |reference: FileRef| {
-        if !refs
-            .iter()
-            .any(|existing: &FileRef| existing.path == reference.path && existing.line == reference.line)
-        {
+        if !refs.iter().any(|existing: &FileRef| {
+            existing.path == reference.path && existing.line == reference.line
+        }) {
             refs.push(reference);
         }
     };
@@ -166,10 +174,9 @@ pub fn detect_in_tool(name: &str, summary: &str, output: &str, cwd: &Path) -> Ve
             .replace('"', " ")
             .replace(':', " ");
         for reference in detect_in_text(&cleaned, cwd) {
-            if !refs
-                .iter()
-                .any(|existing: &FileRef| existing.path == reference.path && existing.line == reference.line)
-            {
+            if !refs.iter().any(|existing: &FileRef| {
+                existing.path == reference.path && existing.line == reference.line
+            }) {
                 refs.push(reference);
             }
         }
@@ -212,7 +219,10 @@ mod tests {
         assert_eq!(parse_reference("src/lib.rs", &dir).unwrap().line, None);
         assert!(parse_reference("src/missing.rs", &dir).is_none());
         assert!(parse_reference("https://example.com/x.rs", &dir).is_none());
-        assert_eq!(parse_reference("./README.md", &dir).unwrap().path, "README.md");
+        assert_eq!(
+            parse_reference("./README.md", &dir).unwrap().path,
+            "README.md"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

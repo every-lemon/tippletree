@@ -5,7 +5,6 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
 use serde_json::{json, Value};
-use tokio::sync::{mpsc, oneshot};
 use tipple_config::{
     AgentDefinition, AgentLoader, CommandLoader, CommandResolver, Config, HookEvent, Permission,
     ProviderConfig, SkillResolver,
@@ -15,8 +14,9 @@ use tipple_provider::{Message, ProviderRegistry, Role as ProviderRole};
 use tipple_session::{Session, SessionStore};
 use tipple_tools::{
     all_builtin_tools, permission_for_config, ChangeReviewer, PendingChange, ReviewResponse,
-    ReviewTool, Tool, ToolContext, ToolError, ToolOutput, ToolRegistry, ToolKind,
+    ReviewTool, Tool, ToolContext, ToolError, ToolKind, ToolOutput, ToolRegistry,
 };
+use tokio::sync::{mpsc, oneshot};
 
 use crate::state::{
     AppEvent, ApprovalDecision, CheckpointEntry, ModelOption, PermissionEntry, RestoredMessage,
@@ -30,7 +30,10 @@ pub enum CoreCommand {
     Submit(String),
     SubmitTemplate(String),
     Cancel,
-    Approve { request_id: u64, decision: ApprovalDecision },
+    Approve {
+        request_id: u64,
+        decision: ApprovalDecision,
+    },
     ResolveReview {
         request_id: u64,
         response: tipple_tools::ReviewResponse,
@@ -39,8 +42,14 @@ pub enum CoreCommand {
         request_id: u64,
         override_reason: Option<String>,
     },
-    SwitchModel { provider: String, model: String },
-    RenameSession { id: String, title: String },
+    SwitchModel {
+        provider: String,
+        model: String,
+    },
+    RenameSession {
+        id: String,
+        title: String,
+    },
     SetAgent(String),
     Compact,
     RefreshWorkspace,
@@ -58,11 +67,24 @@ pub enum CoreCommand {
     ImportSession(String),
     NewSession,
     ResumeSession(String),
-    ResumeSessionAt { id: String, message_index: usize },
-    CreatePr { title: Option<String> },
-    ReviewPr { number: u64, apply: bool },
-    WatchCi { number: u64, once: bool, fix: bool },
+    ResumeSessionAt {
+        id: String,
+        message_index: usize,
+    },
+    CreatePr {
+        title: Option<String>,
+    },
+    ReviewPr {
+        number: u64,
+        apply: bool,
+    },
+    WatchCi {
+        number: u64,
+        once: bool,
+        fix: bool,
+    },
     IssueCommand(String),
+    CommitCommand(String),
     RefreshSessions,
     DeleteSession(String),
     SaveProvider {
@@ -102,14 +124,16 @@ impl SecondOpinionState {
         }
     }
 
-    fn request(&self, report: tipple_loop::SecondOpinionReport) -> oneshot::Receiver<Option<String>> {
+    fn request(
+        &self,
+        report: tipple_loop::SecondOpinionReport,
+    ) -> oneshot::Receiver<Option<String>> {
         let request_id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = oneshot::channel();
         self.pending.lock().unwrap().insert(request_id, tx);
-        let _ = self.events.send(AppEvent::SecondOpinionRequested {
-            request_id,
-            report,
-        });
+        let _ = self
+            .events
+            .send(AppEvent::SecondOpinionRequested { request_id, report });
         rx
     }
 
@@ -218,7 +242,6 @@ impl ApprovalState {
             let _ = tx.send(decision);
         }
     }
-
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -463,13 +486,12 @@ fn build_tool_registry_with_permissions(
     reviews: Arc<ReviewState>,
 ) -> Arc<ToolRegistry> {
     let mut registry = ToolRegistry::new();
-    let reviewer: Option<Arc<dyn ChangeReviewer>> = if config.review.enabled
-        && !config.review.auto_approve
-    {
-        Some(reviews as Arc<dyn ChangeReviewer>)
-    } else {
-        None
-    };
+    let reviewer: Option<Arc<dyn ChangeReviewer>> =
+        if config.review.enabled && !config.review.auto_approve {
+            Some(reviews as Arc<dyn ChangeReviewer>)
+        } else {
+            None
+        };
     for tool in all_builtin_tools() {
         let permission = permission_for_config(config, tool.name());
         let inner = match &reviewer {
@@ -522,7 +544,9 @@ pub fn agent_event_to_app_events(event: AgentEvent) -> Vec<AppEvent> {
         } => vec![AppEvent::Usage {
             input_tokens: total_usage.input_tokens as u64,
             output_tokens: total_usage.output_tokens as u64,
-            cost_micros: cost_usd.map(|cost| (cost * 1_000_000.0) as u64).unwrap_or(0),
+            cost_micros: cost_usd
+                .map(|cost| (cost * 1_000_000.0) as u64)
+                .unwrap_or(0),
         }],
         AgentEvent::Done { .. } => Vec::new(),
         AgentEvent::Compacted { saved_tokens } => vec![AppEvent::Compacted { saved_tokens }],
@@ -533,10 +557,7 @@ pub fn agent_event_to_app_events(event: AgentEvent) -> Vec<AppEvent> {
             used_tokens: used_tokens as u64,
             window_tokens: window_tokens as u64,
         }],
-        AgentEvent::SubagentEvent {
-            subagent_id,
-            event,
-        } => {
+        AgentEvent::SubagentEvent { subagent_id, event } => {
             let text = subagent_text(&event);
             if text.is_empty() {
                 Vec::new()
@@ -655,7 +676,13 @@ fn subagent_text(event: &AgentEvent) -> String {
             ..
         } => {
             let marker = if *is_error { "✗" } else { "✓" };
-            let line: String = content.lines().next().unwrap_or("").chars().take(100).collect();
+            let line: String = content
+                .lines()
+                .next()
+                .unwrap_or("")
+                .chars()
+                .take(100)
+                .collect();
             format!("{marker} {name}: {line}\n")
         }
         AgentEvent::ToolEnd { .. } => String::new(),
@@ -664,22 +691,19 @@ fn subagent_text(event: &AgentEvent) -> String {
             format!("\n(context compacted, saved {saved_tokens} tokens)\n")
         }
         AgentEvent::ProviderWait {
-            provider,
-            reason,
-            ..
+            provider, reason, ..
         } => format!("\n… waiting for {reason} ({provider})\n"),
         AgentEvent::Error { message } => format!("\n! {message}\n"),
-        AgentEvent::SubagentEvent {
-            subagent_id,
-            event,
-        } => format!("[{subagent_id}] {}", subagent_text(event)),
+        AgentEvent::SubagentEvent { subagent_id, event } => {
+            format!("[{subagent_id}] {}", subagent_text(event))
+        }
         AgentEvent::PermissionRequired { tool, .. } => format!("\npermission required: {tool}\n"),
         AgentEvent::Usage { .. }
         | AgentEvent::ContextUsage { .. }
         | AgentEvent::TurnStarted { .. } => String::new(),
-        AgentEvent::SafeguardBlocked {
-            rule, decision, ..
-        } => format!("\n⚠ safeguard {decision}: {rule}\n"),
+        AgentEvent::SafeguardBlocked { rule, decision, .. } => {
+            format!("\n⚠ safeguard {decision}: {rule}\n")
+        }
         AgentEvent::SecondOpinionStarted { .. }
         | AgentEvent::SecondOpinionReport { .. }
         | AgentEvent::SecondOpinionWarning { .. } => String::new(),
@@ -884,8 +908,7 @@ impl Worker {
         let image_paths = crate::mentions::image_attachment_paths(&text, &self.cwd);
         let mut images = Vec::new();
         for path in &image_paths {
-            match tipple_provider::ImageContent::from_path(path, tipple_provider::MAX_IMAGE_BYTES)
-            {
+            match tipple_provider::ImageContent::from_path(path, tipple_provider::MAX_IMAGE_BYTES) {
                 Ok(image) => images.push(image),
                 Err(err) => {
                     self.emit(AppEvent::Info(format!(
@@ -895,9 +918,7 @@ impl Worker {
                 }
             }
         }
-        if !images.is_empty()
-            && !tipple_provider::supports_images(&self.provider, &self.model)
-        {
+        if !images.is_empty() && !tipple_provider::supports_images(&self.provider, &self.model) {
             self.emit(AppEvent::Info(format!(
                 "{} does not accept images; dropping {} attachment(s)",
                 self.model,
@@ -977,8 +998,7 @@ impl Worker {
         let agent = AgentLoop::new(provider, tools, loop_config, self.cwd.clone())
             .with_provider_registry(&self.registry)
             .with_mcp_config(self.config.clone());
-        let (events, handle) =
-            agent.run_in_background(self.history.clone(), cancellation.clone());
+        let (events, handle) = agent.run_in_background(self.history.clone(), cancellation.clone());
         self.emit(AppEvent::MessageStarted(Role::Assistant));
         Some((
             ActiveTurn {
@@ -1025,7 +1045,9 @@ impl Worker {
         self.emit(AppEvent::Info("config reloaded".to_string()));
     }
 
-    fn resolve_provider(&self) -> Result<Arc<dyn tipple_provider::Provider>, tipple_provider::ProviderError> {
+    fn resolve_provider(
+        &self,
+    ) -> Result<Arc<dyn tipple_provider::Provider>, tipple_provider::ProviderError> {
         if self.demo {
             return Ok(Arc::new(crate::demo::DemoProvider));
         }
@@ -1139,7 +1161,10 @@ impl Worker {
         let mut agents: Vec<(String, String)> = vec![
             ("general".to_string(), "Full read/write agent".to_string()),
             ("plan".to_string(), "Read-only planning agent".to_string()),
-            ("explore".to_string(), "Read-only exploration agent".to_string()),
+            (
+                "explore".to_string(),
+                "Read-only exploration agent".to_string(),
+            ),
         ];
         for custom in &self.custom_agents {
             if agents.iter().any(|(name, _)| name == &custom.name) {
@@ -1152,10 +1177,7 @@ impl Worker {
 
     fn set_agent(&mut self, name: String) {
         let name = name.trim().to_ascii_lowercase();
-        let known = !self
-            .agent_options()
-            .iter()
-            .any(|(agent, _)| agent == &name);
+        let known = !self.agent_options().iter().any(|(agent, _)| agent == &name);
         if known {
             let available: Vec<String> = self
                 .agent_options()
@@ -1308,7 +1330,9 @@ impl Worker {
 
     fn undo_checkpoints(&mut self, target: Option<u64>) {
         let Some(session) = &self.session else {
-            self.emit(AppEvent::Info("nothing to undo: no active session".to_string()));
+            self.emit(AppEvent::Info(
+                "nothing to undo: no active session".to_string(),
+            ));
             return;
         };
         let session_id = session.id().to_string();
@@ -1339,7 +1363,8 @@ impl Worker {
         };
         match store.undo_last(&session_id, count) {
             Ok(reverted) => {
-                let paths: Vec<String> = reverted.iter().map(|record| record.path.clone()).collect();
+                let paths: Vec<String> =
+                    reverted.iter().map(|record| record.path.clone()).collect();
                 let remaining = records.len().saturating_sub(reverted.len());
                 self.emit(AppEvent::CheckpointsReverted {
                     count: reverted.len(),
@@ -1353,7 +1378,11 @@ impl Worker {
     }
 
     fn has_pre_tool_hooks(&self) -> bool {
-        !self.config.hooks.entries_for(HookEvent::PreToolUse).is_empty()
+        !self
+            .config
+            .hooks
+            .entries_for(HookEvent::PreToolUse)
+            .is_empty()
     }
 
     fn rename_session(&mut self, id: String, title: String) {
@@ -1402,7 +1431,9 @@ impl Worker {
                                     "second opinion override logged to {}: {reason}",
                                     path.display()
                                 ),
-                                Err(error) => format!("cannot log second opinion override: {error}"),
+                                Err(error) => {
+                                    format!("cannot log second opinion override: {error}")
+                                }
                             },
                             None => "second opinion findings acknowledged as resolved".to_string(),
                         };
@@ -1517,9 +1548,7 @@ impl Worker {
         match tipple_tools::create_auto_pr(&self.cwd, &options) {
             Ok(report) => {
                 let url = report.url.clone();
-                let summary = tipple_tools::format_report(&report)
-                    .trim_end()
-                    .to_string();
+                let summary = tipple_tools::format_report(&report).trim_end().to_string();
                 self.emit(AppEvent::PrCreated {
                     url,
                     branch: report.branch,
@@ -1558,7 +1587,9 @@ impl Worker {
         options.once = once;
         options.fix = fix;
         let events = self.events.clone();
-        let _ = events.send(AppEvent::CiWatchStatus(Some(format!("PR #{number} checking"))));
+        let _ = events.send(AppEvent::CiWatchStatus(Some(format!(
+            "PR #{number} checking"
+        ))));
         let result = tipple_tools::watch_loop(&self.cwd, number, &options, &mut |name, value| {
             if name == "ci/status" {
                 let state = value
@@ -1591,6 +1622,36 @@ impl Worker {
                     "ci watch error: {error}"
                 )));
             }
+        }
+        self.refresh_workspace();
+    }
+
+    fn commit_command(&mut self, raw: String) {
+        let mut options = tipple_tools::CommitOptions::from_config(&self.config.commit);
+        let mut words: Vec<&str> = Vec::new();
+        for token in raw.split_whitespace() {
+            match token {
+                "--all" | "-a" => options.stage_all = true,
+                "--allow-secrets" => options.allow_secrets = true,
+                other => words.push(other),
+            }
+        }
+        let message = if words.is_empty() {
+            None
+        } else {
+            Some(words.join(" "))
+        };
+        let cwd = self.cwd.clone();
+        let result = tokio::task::block_in_place(|| {
+            tipple_tools::commit_changes(&cwd, message.as_deref(), &options)
+        });
+        match result {
+            Ok(outcome) => self.emit(AppEvent::CommitFinished(
+                tipple_tools::format_commit_outcome(&outcome)
+                    .trim_end()
+                    .to_string(),
+            )),
+            Err(error) => self.emit(AppEvent::Info(format!("commit error: {error}"))),
         }
         self.refresh_workspace();
     }
@@ -1828,9 +1889,7 @@ impl Worker {
     }
 
     fn import_session(&mut self, path: String) {
-        let result = self
-            .store
-            .import_json_from(std::path::Path::new(&path));
+        let result = self.store.import_json_from(std::path::Path::new(&path));
         match result {
             Ok(session) => {
                 self.emit(AppEvent::Info(format!("imported session {}", session.id())));
@@ -1882,10 +1941,7 @@ fn append_session_title(path: &std::path::Path, title: &str) -> Result<(), Strin
         .map_err(|err| err.to_string())
 }
 
-fn hook_denied_notice(
-    has_pre_tool_hooks: bool,
-    event: &AgentEvent,
-) -> Option<(String, String)> {
+fn hook_denied_notice(has_pre_tool_hooks: bool, event: &AgentEvent) -> Option<(String, String)> {
     if !has_pre_tool_hooks {
         return None;
     }
@@ -1968,8 +2024,7 @@ async fn run_worker(
         });
     }
     worker.emit(AppEvent::TemplatesLoaded(worker.template_commands()));
-    let plugin_hook_count =
-        tipple_config::plugin_hooks(&tipple_config::paths().config_dir).len();
+    let plugin_hook_count = tipple_config::plugin_hooks(&tipple_config::paths().config_dir).len();
     worker.emit(AppEvent::HooksLoaded(
         worker.config.hooks.entries.len() + plugin_hook_count,
     ));
@@ -2071,6 +2126,7 @@ async fn run_worker(
                         | Some(CoreCommand::ReviewPr { .. })
                         | Some(CoreCommand::WatchCi { .. })
                         | Some(CoreCommand::IssueCommand(_))
+                        | Some(CoreCommand::CommitCommand(_))
                         | Some(CoreCommand::RefreshSessions)
                         | Some(CoreCommand::DeleteSession(_))
                         | Some(CoreCommand::SaveProvider { .. })
@@ -2094,7 +2150,10 @@ async fn run_worker(
                     }
                 }
                 Some(CoreCommand::Cancel) => {}
-                Some(CoreCommand::Approve { request_id, decision }) => {
+                Some(CoreCommand::Approve {
+                    request_id,
+                    decision,
+                }) => {
                     worker.approvals.resolve(request_id, decision);
                 }
                 Some(CoreCommand::ResolveReview {
@@ -2107,9 +2166,7 @@ async fn run_worker(
                     request_id,
                     override_reason,
                 }) => {
-                    worker
-                        .second_opinions
-                        .resolve(request_id, override_reason);
+                    worker.second_opinions.resolve(request_id, override_reason);
                 }
                 Some(CoreCommand::SwitchModel { provider, model }) => {
                     worker.switch_model(provider, model);
@@ -2143,13 +2200,12 @@ async fn run_worker(
                     worker.resume_session_at(&id, Some(message_index))
                 }
                 Some(CoreCommand::CreatePr { title }) => worker.create_pr(title),
-                Some(CoreCommand::ReviewPr { number, apply }) => {
-                    worker.review_pr(number, apply)
-                }
+                Some(CoreCommand::ReviewPr { number, apply }) => worker.review_pr(number, apply),
                 Some(CoreCommand::WatchCi { number, once, fix }) => {
                     worker.watch_ci(number, once, fix)
                 }
                 Some(CoreCommand::IssueCommand(raw)) => worker.issue_command(raw),
+                Some(CoreCommand::CommitCommand(raw)) => worker.commit_command(raw),
                 Some(CoreCommand::RefreshSessions) => worker.refresh_sessions(),
                 Some(CoreCommand::DeleteSession(id)) => worker.delete_session(&id),
                 Some(CoreCommand::SaveProvider {
@@ -2231,9 +2287,9 @@ impl Drop for CoreRuntime {
 mod tests {
     use super::*;
     use crate::state::{Effect, Event as TuiEvent, Status, TuiState};
-    use std::collections::VecDeque;
     use futures_util::stream;
-    use tipple_provider::{ChatRequest, ChatStream, ModelInfo, Provider, TokenUsage, StreamEvent};
+    use std::collections::VecDeque;
+    use tipple_provider::{ChatRequest, ChatStream, ModelInfo, Provider, StreamEvent, TokenUsage};
     use tipple_tools::ToolError;
 
     struct ScriptedProvider {
@@ -2261,12 +2317,8 @@ mod tests {
         }
 
         async fn stream_chat(&self, _request: ChatRequest) -> Result<ChatStream, ProviderError> {
-            let events: Vec<Result<StreamEvent, ProviderError>> = self
-                .events
-                .lock()
-                .unwrap()
-                .pop_front()
-                .unwrap_or_default();
+            let events: Vec<Result<StreamEvent, ProviderError>> =
+                self.events.lock().unwrap().pop_front().unwrap_or_default();
             Ok(Box::pin(stream::iter(events)))
         }
     }
@@ -2309,10 +2361,8 @@ mod tests {
         let mut state = TuiState::new();
         state.apply(TuiEvent::App(AppEvent::MessageStarted(Role::Assistant)));
         block_on(async {
-            let (mut rx, handle) = agent.run_in_background(
-                vec![Message::user("hi")],
-                Cancellation::new(),
-            );
+            let (mut rx, handle) =
+                agent.run_in_background(vec![Message::user("hi")], Cancellation::new());
             while let Some(event) = rx.recv().await {
                 for app_event in agent_event_to_app_events(event) {
                     state.apply(TuiEvent::App(app_event));
@@ -2332,10 +2382,10 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let approvals = Arc::new(ApprovalState::new(tx));
         let mut config = Config::default();
-        config.tools.permissions.insert(
-            "read".to_string(),
-            Permission::Ask,
-        );
+        config
+            .tools
+            .permissions
+            .insert("read".to_string(), Permission::Ask);
         let registry = build_tool_registry(&config, approvals.clone());
         let input = serde_json::json!({"path": "Cargo.toml"});
         let mut state = TuiState::new();
@@ -2423,7 +2473,11 @@ mod tests {
         assert_eq!(restored.text, "hello");
         let tool_only = Message::new(
             ProviderRole::Assistant,
-            vec![tipple_provider::Content::tool_use("1", "read", serde_json::json!({}))],
+            vec![tipple_provider::Content::tool_use(
+                "1",
+                "read",
+                serde_json::json!({}),
+            )],
         );
         assert!(to_restored(&tool_only).is_none());
     }
@@ -2455,13 +2509,9 @@ mod tests {
         );
     }
 
-
     #[test]
     fn permission_runtime_persists_patterns_and_resets_session_grants() {
-        let dir = std::env::temp_dir().join(format!(
-            "tipple-permissions-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("tipple-permissions-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let workspace = dir.join("workspace");
         std::fs::create_dir_all(&workspace).unwrap();
@@ -2598,10 +2648,7 @@ mod tests {
 
     #[test]
     fn append_session_title_round_trips_through_the_store() {
-        let dir = std::env::temp_dir().join(format!(
-            "tipple-core-title-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("tipple-core-title-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let store = SessionStore::new(&dir);

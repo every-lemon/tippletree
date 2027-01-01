@@ -33,7 +33,14 @@ pub fn curated_models_for(provider: &str) -> Vec<ModelInfo> {
             model("anthropic", "claude-opus-4-1", 200_000, 32_000, 15.0, 75.0),
             model("anthropic", "claude-sonnet-4-5", 200_000, 64_000, 3.0, 15.0),
             model("anthropic", "claude-haiku-4-5", 200_000, 64_000, 1.0, 5.0),
-            model("anthropic", "claude-3-5-haiku-latest", 200_000, 8_192, 0.8, 4.0),
+            model(
+                "anthropic",
+                "claude-3-5-haiku-latest",
+                200_000,
+                8_192,
+                0.8,
+                4.0,
+            ),
         ],
         "openai" => vec![
             model("openai", "gpt-5", 400_000, 128_000, 1.25, 10.0),
@@ -55,14 +62,7 @@ pub fn curated_models_for(provider: &str) -> Vec<ModelInfo> {
                 0.59,
                 0.79,
             ),
-            model(
-                "groq",
-                "llama-3.1-8b-instant",
-                131_072,
-                8_192,
-                0.05,
-                0.08,
-            ),
+            model("groq", "llama-3.1-8b-instant", 131_072, 8_192, 0.05, 0.08),
         ],
         "deepseek" => vec![
             model("deepseek", "deepseek-chat", 128_000, 8_192, 0.27, 1.1),
@@ -116,8 +116,22 @@ pub fn curated_models_for(provider: &str) -> Vec<ModelInfo> {
                 5.0,
             ),
             model("bedrock", "amazon.nova-pro-v1:0", 300_000, 5_000, 0.8, 3.2),
-            model("bedrock", "amazon.nova-lite-v1:0", 300_000, 5_000, 0.06, 0.24),
-            model("bedrock", "amazon.nova-micro-v1:0", 128_000, 5_000, 0.035, 0.14),
+            model(
+                "bedrock",
+                "amazon.nova-lite-v1:0",
+                300_000,
+                5_000,
+                0.06,
+                0.24,
+            ),
+            model(
+                "bedrock",
+                "amazon.nova-micro-v1:0",
+                128_000,
+                5_000,
+                0.035,
+                0.14,
+            ),
         ],
         "copilot" => vec![
             model("copilot", "gpt-4o", 128_000, 16_384, 2.5, 10.0),
@@ -154,7 +168,12 @@ pub fn enrich_model(provider: &str, id: &str) -> Option<ModelInfo> {
                 value == prefix
                     || value
                         .strip_prefix(prefix)
-                        .map(|rest| rest.starts_with('-') || rest.starts_with(':') || rest.starts_with('@') || rest.starts_with('.'))
+                        .map(|rest| {
+                            rest.starts_with('-')
+                                || rest.starts_with(':')
+                                || rest.starts_with('@')
+                                || rest.starts_with('.')
+                        })
                         .unwrap_or(false)
             };
             matches_prefix(&candidate_id, unprefixed) || matches_prefix(unprefixed, &candidate_id)
@@ -184,10 +203,16 @@ mod tests {
 
     #[test]
     fn curated_models_cover_key_providers() {
-        assert!(curated_models_for("anthropic").iter().any(|m| m.id == "claude-sonnet-4-5"));
+        assert!(curated_models_for("anthropic")
+            .iter()
+            .any(|m| m.id == "claude-sonnet-4-5"));
         assert!(curated_models_for("openai").iter().any(|m| m.id == "gpt-5"));
-        assert!(curated_models_for("gemini").iter().any(|m| m.id == "gemini-2.5-pro"));
-        assert!(curated_models_for("deepseek").iter().any(|m| m.id == "deepseek-reasoner"));
+        assert!(curated_models_for("gemini")
+            .iter()
+            .any(|m| m.id == "gemini-2.5-pro"));
+        assert!(curated_models_for("deepseek")
+            .iter()
+            .any(|m| m.id == "deepseek-reasoner"));
         assert!(curated_models().len() >= 15);
     }
 
@@ -213,6 +238,8 @@ mod tests {
         let catalog = static_catalog();
         assert_eq!(catalog.len(), known_providers().len());
         assert!(catalog.iter().any(|entry| entry.provider == "openai"));
-        assert!(catalog.iter().all(|entry| !entry.live && entry.error.is_none()));
+        assert!(catalog
+            .iter()
+            .all(|entry| !entry.live && entry.error.is_none()));
     }
 }

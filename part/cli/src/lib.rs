@@ -55,7 +55,11 @@ pub struct Cli {
     pub theme: Option<String>,
     #[arg(long, help = "Working directory for the TUI workspace")]
     pub cwd: Option<PathBuf>,
-    #[arg(short = 'i', long = "interactive", help = "Start the line-based interactive chat")]
+    #[arg(
+        short = 'i',
+        long = "interactive",
+        help = "Start the line-based interactive chat"
+    )]
     pub interactive: bool,
     #[arg(
         long,
@@ -99,7 +103,11 @@ pub struct RunArgs {
     pub cwd: Option<PathBuf>,
     #[arg(long, help = "Maximum agent turns")]
     pub max_turns: Option<usize>,
-    #[arg(long, value_name = "AGENT", help = "Run as a subagent agent type (built-in or custom)")]
+    #[arg(
+        long,
+        value_name = "AGENT",
+        help = "Run as a subagent agent type (built-in or custom)"
+    )]
     pub subagent: Option<String>,
     #[arg(long, help = "Emit agent events as JSON lines")]
     pub json: bool,
@@ -107,11 +115,18 @@ pub struct RunArgs {
     pub verbose: bool,
     #[arg(long, help = "Resume a saved session id")]
     pub resume: Option<String>,
-    #[arg(long, help = "With --resume, drop the last N user turn(s) before running")]
+    #[arg(
+        long,
+        help = "With --resume, drop the last N user turn(s) before running"
+    )]
     pub rewind: Option<usize>,
     #[arg(long, help = "Run as a bounded autonomous long session")]
     pub long: bool,
-    #[arg(long, value_name = "START", help = "Long session start: now, HH:MM, or in 30m")]
+    #[arg(
+        long,
+        value_name = "START",
+        help = "Long session start: now, HH:MM, or in 30m"
+    )]
     pub start_at: Option<String>,
     #[arg(long, value_name = "SECS", help = "Minimum long session duration")]
     pub min_duration: Option<u64>,
@@ -127,19 +142,37 @@ pub struct RunArgs {
     pub total_budget: Option<f64>,
     #[arg(long, value_name = "GOAL", help = "Long session goal")]
     pub goal: Option<String>,
-    #[arg(long = "image", value_name = "PATH", help = "Attach an image to the prompt (repeatable)")]
+    #[arg(
+        long = "image",
+        value_name = "PATH",
+        help = "Attach an image to the prompt (repeatable)"
+    )]
     pub images: Vec<PathBuf>,
-    #[arg(long = "override-second-opinion", value_name = "REASON", help = "Override blocking second-opinion findings with a logged reason")]
+    #[arg(
+        long = "override-second-opinion",
+        value_name = "REASON",
+        help = "Override blocking second-opinion findings with a logged reason"
+    )]
     pub override_second_opinion: Option<String>,
-    #[arg(long, help = "Open a pull request for the workspace changes after a successful run")]
+    #[arg(
+        long,
+        help = "Open a pull request for the workspace changes after a successful run"
+    )]
     pub pr: bool,
 }
 
 #[derive(Args, Debug)]
 pub struct ReviewArgs {
-    #[arg(long, help = "Run the second-opinion review gate on the working-tree diff")]
+    #[arg(
+        long,
+        help = "Run the second-opinion review gate on the working-tree diff"
+    )]
     pub diff: bool,
-    #[arg(long, value_name = "REASON", help = "Override blocking findings with a logged reason")]
+    #[arg(
+        long,
+        value_name = "REASON",
+        help = "Override blocking findings with a logged reason"
+    )]
     pub override_reason: Option<String>,
 }
 
@@ -164,9 +197,15 @@ pub enum PrAction {
 pub struct PrReviewArgs {
     #[arg(help = "Pull request number")]
     pub number: u64,
-    #[arg(long, help = "List the comments that would be addressed without changing anything")]
+    #[arg(
+        long,
+        help = "List the comments that would be addressed without changing anything"
+    )]
     pub dry_run: bool,
-    #[arg(long, help = "Apply suggested fixes, reply in-thread, resolve threads, and push")]
+    #[arg(
+        long,
+        help = "Apply suggested fixes, reply in-thread, resolve threads, and push"
+    )]
     pub apply: bool,
     #[arg(long, help = "Maximum comments to address in one pass")]
     pub max_comments: Option<usize>,
@@ -240,6 +279,22 @@ pub enum IssueAction {
 }
 
 #[derive(Args, Debug)]
+pub struct CommitArgs {
+    #[arg(short, long, help = "Commit message (generated when omitted)")]
+    pub message: Option<String>,
+    #[arg(long, help = "Stage all changes before committing")]
+    pub all: bool,
+    #[arg(long, help = "Scan for secrets without committing")]
+    pub scan_only: bool,
+    #[arg(long, help = "Commit even when the secret scan finds matches")]
+    pub allow_secrets: bool,
+    #[arg(long, help = "Sign the commit")]
+    pub sign: bool,
+    #[arg(long, help = "Emit the result as JSON")]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
 pub struct CiArgs {
     #[command(subcommand)]
     pub action: CiAction,
@@ -287,7 +342,10 @@ pub struct PrCreateArgs {
     pub issue: Option<String>,
     #[arg(long, help = "Commit message override")]
     pub message: Option<String>,
-    #[arg(long = "verify", help = "Verification step for the PR body (repeatable)")]
+    #[arg(
+        long = "verify",
+        help = "Verification step for the PR body (repeatable)"
+    )]
     pub verification: Vec<String>,
     #[arg(long, help = "Emit the result as JSON")]
     pub json: bool,
@@ -333,7 +391,9 @@ pub enum HooksAction {
     List,
     #[command(about = "Run matching hooks against a sample payload")]
     Test {
-        #[arg(help = "Hook event: session_start, user_prompt_submit, pre_tool_use, post_tool_use, permission_decision, agent_stop")]
+        #[arg(
+            help = "Hook event: session_start, user_prompt_submit, pre_tool_use, post_tool_use, permission_decision, agent_stop"
+        )]
         event: String,
         #[arg(long, help = "Tool name used for matchers and payload")]
         tool: Option<String>,
@@ -376,7 +436,11 @@ pub enum SessionsAction {
         model: Option<String>,
         #[arg(long, help = "Only search sessions updated within the last N days")]
         since: Option<u64>,
-        #[arg(long, default_value = "20", help = "Maximum number of sessions to return")]
+        #[arg(
+            long,
+            default_value = "20",
+            help = "Maximum number of sessions to return"
+        )]
         limit: usize,
         #[arg(long, help = "Emit ranked results as JSON")]
         json: bool,
@@ -420,7 +484,11 @@ pub enum SkillsAction {
     Add {
         #[arg(help = "Git repository URL")]
         url: String,
-        #[arg(long = "ref", value_name = "REF", help = "Branch, tag, or ref to install")]
+        #[arg(
+            long = "ref",
+            value_name = "REF",
+            help = "Branch, tag, or ref to install"
+        )]
         git_ref: Option<String>,
         #[arg(long, help = "Replace an existing skill with the same name")]
         force: bool,
@@ -482,7 +550,11 @@ pub enum PluginsAction {
     Add {
         #[arg(help = "Git repository URL")]
         url: String,
-        #[arg(long = "ref", value_name = "REF", help = "Branch, tag, or ref to install")]
+        #[arg(
+            long = "ref",
+            value_name = "REF",
+            help = "Branch, tag, or ref to install"
+        )]
         git_ref: Option<String>,
         #[arg(long, help = "Replace an existing plugin with the same name")]
         force: bool,
@@ -529,11 +601,22 @@ pub struct ServeArgs {
     pub model: Option<String>,
     #[arg(long, help = "Default provider for new sessions")]
     pub provider: Option<String>,
-    #[arg(long, help = "Serve the embedded browser UI over HTTP instead of stdio JSON-RPC")]
+    #[arg(
+        long,
+        help = "Serve the embedded browser UI over HTTP instead of stdio JSON-RPC"
+    )]
     pub web: bool,
-    #[arg(long, default_value = "127.0.0.1", help = "Bind address for --web (use 0.0.0.0 only on trusted networks)")]
+    #[arg(
+        long,
+        default_value = "127.0.0.1",
+        help = "Bind address for --web (use 0.0.0.0 only on trusted networks)"
+    )]
     pub host: String,
-    #[arg(long, default_value_t = 8787, help = "Port for --web (0 picks a free port)")]
+    #[arg(
+        long,
+        default_value_t = 8787,
+        help = "Port for --web (0 picks a free port)"
+    )]
     pub port: u16,
     #[arg(long, help = "Use a fixed web access token instead of generating one")]
     pub token: Option<String>,
@@ -572,11 +655,23 @@ pub enum McpAction {
         name: String,
         #[arg(long, help = "Server URL for streamable HTTP instead of a command")]
         url: Option<String>,
-        #[arg(long = "header", value_name = "KEY=VALUE", help = "HTTP header (repeatable)")]
+        #[arg(
+            long = "header",
+            value_name = "KEY=VALUE",
+            help = "HTTP header (repeatable)"
+        )]
         headers: Vec<String>,
-        #[arg(long = "env", value_name = "KEY=VALUE", help = "Environment variable (repeatable)")]
+        #[arg(
+            long = "env",
+            value_name = "KEY=VALUE",
+            help = "Environment variable (repeatable)"
+        )]
         env: Vec<String>,
-        #[arg(last = true, value_name = "COMMAND", help = "Server command followed by its arguments")]
+        #[arg(
+            last = true,
+            value_name = "COMMAND",
+            help = "Server command followed by its arguments"
+        )]
         command: Vec<String>,
     },
     #[command(about = "Remove a configured MCP server")]
@@ -642,12 +737,18 @@ pub enum ProfileAction {
     Use {
         #[arg(help = "Profile name")]
         name: String,
-        #[arg(long, help = "Set the global default profile instead of the project one")]
+        #[arg(
+            long,
+            help = "Set the global default profile instead of the project one"
+        )]
         global: bool,
     },
     #[command(about = "Clear the project or global profile selection")]
     Off {
-        #[arg(long, help = "Clear the global default profile instead of the project one")]
+        #[arg(
+            long,
+            help = "Clear the global default profile instead of the project one"
+        )]
         global: bool,
     },
     #[command(about = "Delete a saved profile")]
@@ -727,13 +828,21 @@ pub struct HooksArgs {
 
 #[derive(Args, Debug)]
 pub struct UpdateArgs {
-    #[arg(long = "check", visible_alias = "check-only", help = "Only check for a newer release")]
+    #[arg(
+        long = "check",
+        visible_alias = "check-only",
+        help = "Only check for a newer release"
+    )]
     pub check: bool,
 }
 
 #[derive(Args, Debug)]
 pub struct UsageArgs {
-    #[arg(long, default_value_t = 7, help = "Days to include in the daily breakdown")]
+    #[arg(
+        long,
+        default_value_t = 7,
+        help = "Days to include in the daily breakdown"
+    )]
     pub days: u64,
     #[arg(long, help = "Emit usage totals as JSON")]
     pub json: bool,
@@ -791,6 +900,8 @@ pub enum Command {
     Ci(CiArgs),
     #[command(about = "List, show, create, comment, label, assign, or close issues")]
     Issue(IssueArgs),
+    #[command(about = "Scan staged changes for secrets, then commit")]
+    Commit(CommitArgs),
     #[command(about = "Show usage totals by day, model, and provider")]
     Usage(UsageArgs),
     #[command(about = "List, add, or remove persistent memory entries")]
@@ -870,17 +981,28 @@ pub enum DocsAction {
 pub struct AttachArgs {
     #[arg(help = "Session id (omit to list live sessions)")]
     pub id: Option<String>,
-    #[arg(long, help = "Web server URL for the session (defaults to the live registry)")]
+    #[arg(
+        long,
+        help = "Web server URL for the session (defaults to the live registry)"
+    )]
     pub url: Option<String>,
     #[arg(long, help = "Web server token (defaults to the live registry)")]
     pub token: Option<String>,
-    #[arg(long, default_value = "attach", help = "Client label shown in the transcript")]
+    #[arg(
+        long,
+        default_value = "attach",
+        help = "Client label shown in the transcript"
+    )]
     pub label: String,
 }
 
 #[derive(Args, Debug)]
 pub struct GitArgs {
-    #[arg(trailing_var_arg = true, allow_hyphen_values = true, help = "Arguments passed to git")]
+    #[arg(
+        trailing_var_arg = true,
+        allow_hyphen_values = true,
+        help = "Arguments passed to git"
+    )]
     pub args: Vec<String>,
 }
 
@@ -896,7 +1018,11 @@ pub enum SafeguardAction {
     Status,
     #[command(about = "Check a command or prompt against the safeguard policy")]
     Check {
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true, help = "Text to classify")]
+        #[arg(
+            trailing_var_arg = true,
+            allow_hyphen_values = true,
+            help = "Text to classify"
+        )]
         text: Vec<String>,
         #[arg(long, help = "Check as a user prompt instead of a shell command")]
         prompt: bool,
@@ -933,7 +1059,11 @@ pub enum JobsAction {
     Attach {
         #[arg(help = "Job id")]
         id: String,
-        #[arg(long, default_value_t = 20, help = "Output lines to show before following")]
+        #[arg(
+            long,
+            default_value_t = 20,
+            help = "Output lines to show before following"
+        )]
         lines: usize,
     },
     #[command(about = "Stop a running background job")]
@@ -1000,7 +1130,9 @@ pub fn format_models(
             let is_default = default_provider
                 .map(|provider| provider.eq_ignore_ascii_case(&catalog.provider))
                 .unwrap_or(false)
-                && default_model.map(|model_id| model_id == model.id).unwrap_or(false);
+                && default_model
+                    .map(|model_id| model_id == model.id)
+                    .unwrap_or(false);
             let mark = if is_default { "*" } else { " " };
             let context = if model.context_window > 0 {
                 format!("  {}k ctx", model.context_window / 1000)
@@ -1108,10 +1240,7 @@ pub fn format_model_roles(
                     .or(primary.reasoning_effort.as_deref())
                     .map(|effort| format!(" · reasoning {effort}"))
                     .unwrap_or_default();
-                out.push_str(&format!(
-                    "    {tool:<12} {}{reasoning}\n",
-                    primary.label()
-                ));
+                out.push_str(&format!("    {tool:<12} {}{reasoning}\n", primary.label()));
             }
         }
     }
@@ -1166,12 +1295,20 @@ pub fn format_config_report(path: &Path, exists: bool, config: &Config) -> Strin
     out.push_str(&format!("config: {}\n", path.display()));
     out.push_str(&format!(
         "exists: {}\n",
-        if exists { "yes" } else { "no (defaults in use)" }
+        if exists {
+            "yes"
+        } else {
+            "no (defaults in use)"
+        }
     ));
     out.push_str(&format!("theme: {}\n", config.general.theme));
     out.push_str(&format!(
         "default_provider: {}\n",
-        config.general.default_provider.as_deref().unwrap_or("(unset)")
+        config
+            .general
+            .default_provider
+            .as_deref()
+            .unwrap_or("(unset)")
     ));
     out.push_str(&format!(
         "default_model: {}\n",
@@ -1190,7 +1327,12 @@ pub fn format_config_report(path: &Path, exists: bool, config: &Config) -> Strin
     } else {
         for (name, entry) in &config.providers {
             let mut parts: Vec<&str> = Vec::new();
-            if entry.api_key.as_deref().map(|k| !k.trim().is_empty()).unwrap_or(false) {
+            if entry
+                .api_key
+                .as_deref()
+                .map(|k| !k.trim().is_empty())
+                .unwrap_or(false)
+            {
                 parts.push("key set");
             }
             if entry.base_url.is_some() {
@@ -1267,9 +1409,11 @@ async fn chat_command(args: ChatArgs, agent: Option<String>, demo: bool) -> Outp
         }
         None => (None, None),
     };
-    let restored_agent = agent
-        .clone()
-        .or_else(|| resumed_state.as_ref().and_then(|state| state.agent_mode.clone()));
+    let restored_agent = agent.clone().or_else(|| {
+        resumed_state
+            .as_ref()
+            .and_then(|state| state.agent_mode.clone())
+    });
     let selection = match resolve_agent(&cwd, restored_agent.as_deref()) {
         Ok(selection) => selection,
         Err(err) => return Output::error(format!("tipple: {err}")),
@@ -1291,7 +1435,9 @@ async fn chat_command(args: ChatArgs, agent: Option<String>, demo: bool) -> Outp
         );
         let provider = match registry.resolve(&provider_name) {
             Ok(provider) => provider,
-            Err(err) => return friendly_error_output(&err.to_string(), Some(&provider_name), false),
+            Err(err) => {
+                return friendly_error_output(&err.to_string(), Some(&provider_name), false)
+            }
         };
         let model = args
             .model
@@ -1309,22 +1455,24 @@ async fn chat_command(args: ChatArgs, agent: Option<String>, demo: bool) -> Outp
     let max_turns = chat::default_max_turns(args.max_turns);
     let (session, history) = match resumed_session {
         Some(session) => {
-            let state = resumed_state.unwrap_or_else(|| store.resume(session.id()).unwrap_or_else(|_| {
-                tipple_session::SessionState {
-                    id: session.id().to_string(),
-                    created_at: 0,
-                    updated_at: 0,
-                    cwd: cwd.display().to_string(),
-                    model: model.clone(),
-                    parent_id: None,
-                    title: None,
-                    agent_mode: None,
-                    messages: Vec::new(),
-                    todos: Vec::new(),
-                    usage: Default::default(),
-                    cost_usd: None,
-                }
-            }));
+            let state = resumed_state.unwrap_or_else(|| {
+                store
+                    .resume(session.id())
+                    .unwrap_or_else(|_| tipple_session::SessionState {
+                        id: session.id().to_string(),
+                        created_at: 0,
+                        updated_at: 0,
+                        cwd: cwd.display().to_string(),
+                        model: model.clone(),
+                        parent_id: None,
+                        title: None,
+                        agent_mode: None,
+                        messages: Vec::new(),
+                        todos: Vec::new(),
+                        usage: Default::default(),
+                        cost_usd: None,
+                    })
+            });
             let _ = session.set_agent_mode(&selection.name);
             (Some(session), state.messages)
         }
@@ -1390,7 +1538,10 @@ fn format_jobs_list(records: &[tipple_jobs::JobRecord]) -> String {
         return "no background jobs".to_string();
     }
     let now = tipple_jobs::now_ms();
-    let mut lines = vec![format!("{:<22} {:<12} {:<8} {:<8} {}", "ID", "STATUS", "ELAPSED", "PID", "COMMAND")];
+    let mut lines = vec![format!(
+        "{:<22} {:<12} {:<8} {:<8} {}",
+        "ID", "STATUS", "ELAPSED", "PID", "COMMAND"
+    )];
     for record in records {
         let status = match record.status {
             tipple_jobs::JobStatus::Exited => match record.exit_code {
@@ -1630,15 +1781,21 @@ async fn issue_command(args: IssueArgs, cwd: Option<PathBuf>) -> Output {
                 Err(err) => Output::error(format!("tipple issue: {err}")),
             }
         }
-        IssueAction::Show { id } => match tipple_tools::get_issue(&directory, &id, &options).await {
-            Ok(detail) if args.json => match serde_json::to_string_pretty(&detail) {
-                Ok(json) => Output::ok(format!("{json}\n")),
+        IssueAction::Show { id } => {
+            match tipple_tools::get_issue(&directory, &id, &options).await {
+                Ok(detail) if args.json => match serde_json::to_string_pretty(&detail) {
+                    Ok(json) => Output::ok(format!("{json}\n")),
+                    Err(err) => Output::error(format!("tipple issue: {err}")),
+                },
+                Ok(detail) => Output::ok(tipple_tools::format_issue_detail(&detail)),
                 Err(err) => Output::error(format!("tipple issue: {err}")),
-            },
-            Ok(detail) => Output::ok(tipple_tools::format_issue_detail(&detail)),
-            Err(err) => Output::error(format!("tipple issue: {err}")),
-        },
-        IssueAction::Create { title, body, labels } => {
+            }
+        }
+        IssueAction::Create {
+            title,
+            body,
+            labels,
+        } => {
             let body = body.unwrap_or_default();
             match tipple_tools::create_issue(&directory, &title, &body, &labels, &options).await {
                 Ok(issue) if args.json => match serde_json::to_string_pretty(&issue) {
@@ -1696,6 +1853,46 @@ async fn issue_command(args: IssueArgs, cwd: Option<PathBuf>) -> Output {
     }
 }
 
+fn commit_command(args: CommitArgs, cwd: Option<PathBuf>) -> Output {
+    let directory =
+        cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let config = match load_config() {
+        Ok(config) => config,
+        Err(output) => return output,
+    };
+    let mut options = tipple_tools::CommitOptions::from_config(&config.commit);
+    if args.all {
+        options.stage_all = true;
+    }
+    if args.allow_secrets {
+        options.allow_secrets = true;
+    }
+    if args.sign {
+        options.sign = true;
+    }
+    if args.scan_only {
+        return match tipple_tools::scan_staged_or_all(&directory, args.all) {
+            Ok(report) if args.json => match serde_json::to_string_pretty(&report) {
+                Ok(json) => Output::ok(format!("{json}\n")),
+                Err(err) => Output::error(format!("tipple commit: {err}")),
+            },
+            Ok(report) => Output::ok(tipple_tools::format_secret_scan(&report)),
+            Err(err) => Output::error(format!("tipple commit: {err}")),
+        };
+    }
+    match tipple_tools::commit_changes(&directory, args.message.as_deref(), &options) {
+        Ok(outcome) if args.json => match serde_json::to_string_pretty(&outcome) {
+            Ok(json) => Output::ok(format!("{json}\n")),
+            Err(err) => Output::error(format!("tipple commit: {err}")),
+        },
+        Ok(outcome) if outcome.blocked => {
+            Output::error(tipple_tools::format_commit_outcome(&outcome))
+        }
+        Ok(outcome) => Output::ok(tipple_tools::format_commit_outcome(&outcome)),
+        Err(err) => Output::error(format!("tipple commit: {err}")),
+    }
+}
+
 fn ci_command(args: CiArgs, cwd: Option<PathBuf>) -> Output {
     let directory =
         cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
@@ -1721,43 +1918,47 @@ fn ci_watch_command(args: CiWatchArgs, directory: &Path, config: &Config) -> Out
         options.max_attempts = max_attempts;
     }
     let mut progress = Vec::new();
-    let result = tipple_tools::watch_loop(directory, args.number, &options, &mut |name, value| {
-        match name {
-            "ci/status" => {
-                let state = value
-                    .get("state")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or("unknown");
-                progress.push(format!("ci: PR #{} checks {state}", args.number));
-            }
-            "ci/failure" => {
-                let failing = value
-                    .get("failing")
-                    .and_then(serde_json::Value::as_array)
-                    .map(|items| {
-                        items
-                            .iter()
-                            .filter_map(serde_json::Value::as_str)
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    })
-                    .unwrap_or_default();
-                progress.push(format!("ci: failing checks: {failing}"));
-            }
-            "ci/fix" => {
-                let attempt = value
-                    .get("attempt")
-                    .and_then(serde_json::Value::as_u64)
-                    .unwrap_or(0);
-                let message = value
-                    .get("message")
-                    .and_then(serde_json::Value::as_str)
-                    .unwrap_or("");
-                progress.push(format!("ci: fix attempt {attempt}: {message}"));
-            }
-            _ => {}
-        }
-    });
+    let result =
+        tipple_tools::watch_loop(
+            directory,
+            args.number,
+            &options,
+            &mut |name, value| match name {
+                "ci/status" => {
+                    let state = value
+                        .get("state")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("unknown");
+                    progress.push(format!("ci: PR #{} checks {state}", args.number));
+                }
+                "ci/failure" => {
+                    let failing = value
+                        .get("failing")
+                        .and_then(serde_json::Value::as_array)
+                        .map(|items| {
+                            items
+                                .iter()
+                                .filter_map(serde_json::Value::as_str)
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        })
+                        .unwrap_or_default();
+                    progress.push(format!("ci: failing checks: {failing}"));
+                }
+                "ci/fix" => {
+                    let attempt = value
+                        .get("attempt")
+                        .and_then(serde_json::Value::as_u64)
+                        .unwrap_or(0);
+                    let message = value
+                        .get("message")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("");
+                    progress.push(format!("ci: fix attempt {attempt}: {message}"));
+                }
+                _ => {}
+            },
+        );
     let mut stdout = String::new();
     for line in &progress {
         stdout.push_str(line);
@@ -1786,7 +1987,8 @@ fn ci_watch_command(args: CiWatchArgs, directory: &Path, config: &Config) -> Out
 }
 
 fn git_command(args: GitArgs, cwd: Option<PathBuf>) -> Output {
-    let directory = cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let directory =
+        cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
     match std::process::Command::new("git")
         .args(&args.args)
         .current_dir(&directory)
@@ -1853,8 +2055,7 @@ async fn review_command(args: ReviewArgs) -> Output {
     let mut second = config.second_opinion.clone();
     second.enabled = true;
     second.trigger = "always".to_string();
-    let provider_names: std::collections::BTreeSet<String> =
-        providers.keys().cloned().collect();
+    let provider_names: std::collections::BTreeSet<String> = providers.keys().cloned().collect();
     let routes = tipple_loop::reviewer_routes(
         &second,
         &config.roles,
@@ -1890,13 +2091,20 @@ async fn review_command(args: ReviewArgs) -> Output {
         tipple_loop::SecondOpinionOutcome::Completed(report) => {
             let mut text = format_second_opinion_output(&report);
             if report.blocking {
-                if let Some(reason) = args.override_reason.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+                if let Some(reason) = args
+                    .override_reason
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty())
+                {
                     match tipple_loop::log_override(&report, reason) {
                         Ok(path) => text.push_str(&format!(
                             "override logged to {}: {reason}\n",
                             path.display()
                         )),
-                        Err(err) => return Output::error(format!("tipple: cannot log override: {err}")),
+                        Err(err) => {
+                            return Output::error(format!("tipple: cannot log override: {err}"))
+                        }
                     }
                     Output::ok(text)
                 } else {
@@ -1997,7 +2205,11 @@ async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output
         .clone()
         .or_else(|| agent.clone())
         .or(command_agent)
-        .or_else(|| resumed_state.as_ref().and_then(|state| state.agent_mode.clone()));
+        .or_else(|| {
+            resumed_state
+                .as_ref()
+                .and_then(|state| state.agent_mode.clone())
+        });
     let selection = match resolve_agent(&cwd, restored_agent.as_deref()) {
         Ok(selection) => selection,
         Err(err) => return Output::error(format!("tipple: {err}")),
@@ -2026,7 +2238,10 @@ async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output
         let model = select_model(
             &config,
             &provider_name,
-            args.model.as_deref().or(command_model.as_deref()).or(selection.model.as_deref()),
+            args.model
+                .as_deref()
+                .or(command_model.as_deref())
+                .or(selection.model.as_deref()),
         );
         (provider_name, provider, model)
     };
@@ -2220,7 +2435,13 @@ fn models_command(args: ModelsArgs) -> Output {
     let provider_names = tipple_provider::ProviderRegistry::from_config(&config).names();
     let default_provider = select_provider(&config, &provider_names, None);
     let default_model = select_model(&config, &default_provider, None);
-    if args.roles || args.provider.as_deref().map(|value| value.eq_ignore_ascii_case("roles")).unwrap_or(false) {
+    if args.roles
+        || args
+            .provider
+            .as_deref()
+            .map(|value| value.eq_ignore_ascii_case("roles"))
+            .unwrap_or(false)
+    {
         return Output::ok(format_model_roles(
             &config,
             &default_provider,
@@ -2275,7 +2496,9 @@ fn prompt_api_key(provider: &str, key: Option<String>) -> Result<String, Output>
         }
     };
     if key.trim().is_empty() {
-        return Err(Output::error("tipple: API key must not be empty".to_string()));
+        return Err(Output::error(
+            "tipple: API key must not be empty".to_string(),
+        ));
     }
     Ok(key.trim().to_string())
 }
@@ -2317,9 +2540,7 @@ fn auth_set_command(provider: &str, key: Option<String>) -> Output {
     if let Err(output) = clear_plaintext_key(&provider) {
         return output;
     }
-    Output::ok(format!(
-        "saved API key for {provider} in {description}\n"
-    ))
+    Output::ok(format!("saved API key for {provider} in {description}\n"))
 }
 
 fn auth_remove_command(provider: &str) -> Output {
@@ -2335,7 +2556,9 @@ fn auth_remove_command(provider: &str) -> Output {
         Err(output) => return output,
     };
     if removed_stored {
-        Output::ok(format!("removed API key for {provider} from {description}\n"))
+        Output::ok(format!(
+            "removed API key for {provider} from {description}\n"
+        ))
     } else if removed_plain {
         Output::ok(format!(
             "removed plaintext API key for {provider} from {}\n",
@@ -2400,9 +2623,9 @@ fn auth_migrate_command() -> Output {
 
 fn update_error_notice(err: &tipple_updater::UpdateError) -> Option<String> {
     match err {
-        tipple_updater::UpdateError::Http { status: 404, .. } => Some(
-            "no published releases found (the update check will retry later)".to_string(),
-        ),
+        tipple_updater::UpdateError::Http { status: 404, .. } => {
+            Some("no published releases found (the update check will retry later)".to_string())
+        }
         _ => None,
     }
 }
@@ -2457,10 +2680,7 @@ async fn update_command(args: UpdateArgs) -> Output {
                 },
                 Ok(status) => Output {
                     stdout: String::new(),
-                    stderr: format!(
-                        "tipple update: updater exited with {:?}\n",
-                        status.code()
-                    ),
+                    stderr: format!("tipple update: updater exited with {:?}\n", status.code()),
                     code: 1,
                 },
                 Err(err) => Output::error(format!("tipple update: {err}")),
@@ -2518,7 +2738,11 @@ pub fn format_hooks(entries: &[tipple_config::HookEntry]) -> String {
     out
 }
 
-fn format_hooks_report(outcome: &tipple_loop::HookOutcome, event: &str, tool: Option<&str>) -> String {
+fn format_hooks_report(
+    outcome: &tipple_loop::HookOutcome,
+    event: &str,
+    tool: Option<&str>,
+) -> String {
     let mut out = String::new();
     if outcome.reports.is_empty() {
         let target = tool.map_or(String::new(), |name| format!(" for tool {name}"));
@@ -2572,9 +2796,7 @@ async fn hooks_command(args: HooksArgs) -> Output {
             let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
             let registry = tipple_tools::ToolRegistry::from_config_in(&config, &cwd);
             let engine = tipple_loop::HookEngine::from_config(&hooks);
-            let target = tool
-                .clone()
-                .unwrap_or_else(|| parsed.as_str().to_string());
+            let target = tool.clone().unwrap_or_else(|| parsed.as_str().to_string());
             let mut payload = serde_json::json!({
                 "event": parsed.as_str(),
                 "session_id": "test-session",
@@ -2583,7 +2805,8 @@ async fn hooks_command(args: HooksArgs) -> Output {
             });
             if let Some(name) = &tool {
                 payload["tool_name"] = serde_json::json!(name);
-                payload["tool_args"] = serde_json::json!({"path": "example.txt", "content": "sample"});
+                payload["tool_args"] =
+                    serde_json::json!({"path": "example.txt", "content": "sample"});
             }
             if parsed == tipple_config::HookEvent::UserPromptSubmit {
                 payload["prompt"] = serde_json::json!("sample prompt");
@@ -2604,7 +2827,11 @@ async fn hooks_command(args: HooksArgs) -> Output {
                     registry.sandbox(),
                 )
                 .await;
-            Output::ok(format_hooks_report(&outcome, parsed.as_str(), tool.as_deref()))
+            Output::ok(format_hooks_report(
+                &outcome,
+                parsed.as_str(),
+                tool.as_deref(),
+            ))
         }
     }
 }
@@ -2628,15 +2855,17 @@ fn format_timestamp(ms: u64) -> String {
     format!("{year:04}-{m:02}-{d:02} {hour:02}:{minute:02}")
 }
 
-pub fn format_session_search(
-    results: &[tipple_session::SessionSearchResult],
-) -> String {
+pub fn format_session_search(results: &[tipple_session::SessionSearchResult]) -> String {
     if results.is_empty() {
         return "no matching sessions\n".to_string();
     }
     let mut out = String::new();
     for (rank, result) in results.iter().enumerate() {
-        let label = match result.title.as_deref().filter(|title| !title.trim().is_empty()) {
+        let label = match result
+            .title
+            .as_deref()
+            .filter(|title| !title.trim().is_empty())
+        {
             Some(title) => format!("{title}  {}", result.session_id),
             None => result.session_id.clone(),
         };
@@ -2653,9 +2882,7 @@ pub fn format_session_search(
     out
 }
 
-pub fn format_session_search_json(
-    results: &[tipple_session::SessionSearchResult],
-) -> String {
+pub fn format_session_search_json(results: &[tipple_session::SessionSearchResult]) -> String {
     let rows: Vec<serde_json::Value> = results
         .iter()
         .enumerate()
@@ -2707,11 +2934,7 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                 }
             }
             SessionsAction::Long { id } => resume_long_session_command(&id).await,
-            SessionsAction::Export {
-                id,
-                format,
-                output,
-            } => {
+            SessionsAction::Export { id, format, output } => {
                 let lower = format.trim().to_ascii_lowercase();
                 let rendered = match lower.as_str() {
                     "json" => store.export_json(&id),
@@ -2776,9 +2999,7 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                 Err(err) => Output::error(format!("tipple sessions: {err}")),
             },
             SessionsAction::Prune { older_than } => match store.prune_days(older_than) {
-                Ok(removed) if removed.is_empty() => {
-                    Output::ok("no sessions pruned\n".to_string())
-                }
+                Ok(removed) if removed.is_empty() => Output::ok("no sessions pruned\n".to_string()),
                 Ok(removed) => Output::ok(format!(
                     "pruned {} session{}: {}\n",
                     removed.len(),
@@ -2855,7 +3076,11 @@ async fn resume_long_session_command(id: &str) -> Output {
     };
     let model = select_model(&config, &provider_name, Some(&session_state.model));
     let tools = tool_registry_in(&config, &cwd);
-    let loop_cfg = loop_config(&provider_name, &model, state.config.max_turns_per_tick.max(1));
+    let loop_cfg = loop_config(
+        &provider_name,
+        &model,
+        state.config.max_turns_per_tick.max(1),
+    );
     let session = match store.open(id) {
         Ok(session) => std::sync::Arc::new(session),
         Err(err) => return Output::error(format!("tipple sessions long: {err}")),
@@ -3017,10 +3242,7 @@ fn undo_command(args: UndoArgs) -> Output {
     }
 }
 
-pub fn format_skills(
-    skills: &[tipple_config::SkillDefinition],
-    project_dir: &Path,
-) -> String {
+pub fn format_skills(skills: &[tipple_config::SkillDefinition], project_dir: &Path) -> String {
     if skills.is_empty() {
         return "no skills loaded\n".to_string();
     }
@@ -3053,7 +3275,11 @@ pub fn format_themes(catalog: &tipple_tui::theme::ThemeCatalog) -> String {
     for (theme, source, path) in catalog.entries() {
         let name = format!("{:width$}", theme.name);
         match path {
-            Some(path) => out.push_str(&format!("{name}  {:<8}  {}\n", source.label(), path.display())),
+            Some(path) => out.push_str(&format!(
+                "{name}  {:<8}  {}\n",
+                source.label(),
+                path.display()
+            )),
             None => out.push_str(&format!("{name}  {}\n", source.label())),
         }
     }
@@ -3121,7 +3347,8 @@ async fn serve_command(args: ServeArgs, agent: Option<String>, demo: bool) -> Ou
                 args.host
             );
         }
-        let handle = match tipple_server::web::bind_web(&args.host, args.port, token, options).await {
+        let handle = match tipple_server::web::bind_web(&args.host, args.port, token, options).await
+        {
             Ok(handle) => handle,
             Err(err) => return Output::error(format!("tipple: serve --web failed: {err}")),
         };
@@ -3207,7 +3434,9 @@ fn keys_command(args: KeysArgs) -> Output {
                     ));
                 }
             }
-            config.keys.insert(action.trim().to_string(), parsed.display());
+            config
+                .keys
+                .insert(action.trim().to_string(), parsed.display());
             match tipple_config::save(&config) {
                 Ok(()) => Output::ok(format!(
                     "{} = {} ({})",
@@ -3240,7 +3469,9 @@ fn skills_command(args: SkillsArgs) -> Output {
     let report = loader.load();
     match args.action {
         None => Output::ok(format_skills(&report.skills, &loader.project_dir())),
-        Some(SkillsAction::List) => Output::ok(format_skills(&report.skills, &loader.project_dir())),
+        Some(SkillsAction::List) => {
+            Output::ok(format_skills(&report.skills, &loader.project_dir()))
+        }
         Some(SkillsAction::Show { name }) => {
             let resolver = tipple_config::SkillResolver::from_skills(report.skills);
             match resolver.expand(&name) {
@@ -3335,7 +3566,8 @@ fn memory_command(args: MemoryArgs) -> Output {
 fn memory_error_text(err: &tipple_config::MemoryError) -> String {
     match err {
         tipple_config::MemoryError::Invalid(message)
-            if message.starts_with("no memory entry") || message.starts_with("multiple entries") =>
+            if message.starts_with("no memory entry")
+                || message.starts_with("multiple entries") =>
         {
             message.clone()
         }
@@ -3476,16 +3708,17 @@ fn config_command(args: ConfigArgs) -> Output {
     match args.action {
         None => {
             let mut report = format_config_report(&paths.config_file, exists, &config);
-            match detailed.as_ref().and_then(|loaded| loaded.profile.as_deref()) {
+            match detailed
+                .as_ref()
+                .and_then(|loaded| loaded.profile.as_deref())
+            {
                 Some(profile) => report.push_str(&format!("profile: {profile}\n")),
                 None => report.push_str("profile: none\n"),
             }
             Output::ok(report)
         }
         Some(ConfigAction::Profile(args)) => config_commands::profile_command(args.action),
-        Some(ConfigAction::Show) => {
-            Output::ok(config_commands::format_config_show(&config))
-        }
+        Some(ConfigAction::Show) => Output::ok(config_commands::format_config_show(&config)),
         Some(ConfigAction::Validate) => {
             let themes = tipple_tui::theme::theme_names();
             let issues = config_commands::validate_config(
@@ -3503,7 +3736,11 @@ fn config_command(args: ConfigArgs) -> Output {
             Output {
                 stdout: report,
                 stderr: String::new(),
-                code: if config_commands::has_errors(&issues) { 1 } else { 0 },
+                code: if config_commands::has_errors(&issues) {
+                    1
+                } else {
+                    0
+                },
             }
         }
         Some(ConfigAction::Migrate) => match tipple_config::migrate_from(&paths.config_file) {
@@ -3512,10 +3749,9 @@ fn config_command(args: ConfigArgs) -> Output {
                 paths.config_file.display(),
                 outcome.to
             )),
-            Ok(outcome) if outcome.backup.is_none() => Output::ok(format!(
-                "config is already at version {}\n",
-                outcome.to
-            )),
+            Ok(outcome) if outcome.backup.is_none() => {
+                Output::ok(format!("config is already at version {}\n", outcome.to))
+            }
             Ok(outcome) => {
                 let from = if outcome.from == 0 {
                     "unversioned".to_string()
@@ -3630,6 +3866,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Pr(args)) => pr_command(args, cli.cwd.clone()),
         Some(Command::Ci(args)) => ci_command(args, cli.cwd.clone()),
         Some(Command::Issue(args)) => with_runtime(issue_command(args, cli.cwd.clone())),
+        Some(Command::Commit(args)) => commit_command(args, cli.cwd.clone()),
         Some(Command::Serve(args)) => with_runtime(serve_command(args, agent, demo)),
         Some(Command::Keys(args)) => keys_command(args),
         Some(Command::Docs(args)) => docs_commands::docs_command(args),
@@ -3744,13 +3981,7 @@ mod tests {
     #[test]
     fn image_flag_parses_repeatable_paths() {
         let cli = Cli::try_parse_from([
-            "tipple",
-            "run",
-            "--image",
-            "a.png",
-            "--image",
-            "b.jpg",
-            "describe",
+            "tipple", "run", "--image", "a.png", "--image", "b.jpg", "describe",
         ])
         .unwrap();
         match cli.command {
@@ -3836,14 +4067,26 @@ mod tests {
         let output = run(["tipple", "--help"]);
         assert_eq!(output.code, 0);
         for needle in [
-            "run", "models", "auth", "sessions", "update", "config", "doctor", "completions",
+            "run",
+            "models",
+            "auth",
+            "sessions",
+            "update",
+            "config",
+            "doctor",
+            "completions",
         ] {
             assert!(output.stdout.contains(needle), "missing {needle}");
         }
         let run_help = run(["tipple", "run", "--help"]);
         assert_eq!(run_help.code, 0);
         for flag in [
-            "--model", "--provider", "--cwd", "--max-turns", "--json", "--resume",
+            "--model",
+            "--provider",
+            "--cwd",
+            "--max-turns",
+            "--json",
+            "--resume",
         ] {
             assert!(run_help.stdout.contains(flag), "missing {flag}");
         }
@@ -3939,12 +4182,7 @@ mod tests {
     #[test]
     fn models_listing_marks_the_default() {
         let catalogs = fake_catalogs();
-        let text = format_models(
-            &catalogs,
-            Some("anthropic"),
-            Some("claude-sonnet"),
-            None,
-        );
+        let text = format_models(&catalogs, Some("anthropic"), Some("claude-sonnet"), None);
         assert!(text.contains("anthropic\n"));
         assert!(text.contains("  * claude-sonnet"));
         assert!(text.contains("   claude-opus"));
@@ -3955,7 +4193,12 @@ mod tests {
     #[test]
     fn models_listing_filters_by_provider() {
         let catalogs = fake_catalogs();
-        let text = format_models(&catalogs, Some("anthropic"), Some("claude-sonnet"), Some("openai"));
+        let text = format_models(
+            &catalogs,
+            Some("anthropic"),
+            Some("claude-sonnet"),
+            Some("openai"),
+        );
         assert!(text.contains("gpt-5"));
         assert!(!text.contains("claude-sonnet"));
         let missing = format_models(&catalogs, None, None, Some("nope"));
@@ -3975,11 +4218,15 @@ mod tests {
         config.roles.coder.model = Some("claude-sonnet-4-5".to_string());
         config.roles.coder.provider = Some("anthropic".to_string());
         config.roles.coder.reasoning_effort = Some("medium".to_string());
-        config.roles.coder.fallback.push(tipple_config::ModelRouteConfig {
-            model: "gpt-5-mini".to_string(),
-            provider: Some("openai".to_string()),
-            reasoning_effort: None,
-        });
+        config
+            .roles
+            .coder
+            .fallback
+            .push(tipple_config::ModelRouteConfig {
+                model: "gpt-5-mini".to_string(),
+                provider: Some("openai".to_string()),
+                reasoning_effort: None,
+            });
         config.roles.subagent.model = Some("claude-haiku-4-5".to_string());
         config.roles.subagent.provider = Some("anthropic".to_string());
         let text = format_model_roles(
@@ -4080,7 +4327,9 @@ mod tests {
         );
         assert_eq!(verbose.code, 3);
         assert!(verbose.stderr.contains("rejected the API key"));
-        assert!(verbose.stderr.contains("detail: provider authentication error"));
+        assert!(verbose
+            .stderr
+            .contains("detail: provider authentication error"));
     }
 
     #[test]
@@ -4267,7 +4516,8 @@ mod tests {
     fn demo_flag_parses_globally_and_for_run() {
         let top = Cli::try_parse_from(["tipple", "--demo"]).expect("parse top level demo");
         assert!(top.demo);
-        let run = Cli::try_parse_from(["tipple", "run", "--demo", "hello"]).expect("parse run demo");
+        let run =
+            Cli::try_parse_from(["tipple", "run", "--demo", "hello"]).expect("parse run demo");
         assert!(run.demo);
         let plain = Cli::try_parse_from(["tipple", "run", "hello"]).expect("parse plain");
         assert!(!plain.demo);
@@ -4488,6 +4738,38 @@ mod tests {
     }
 
     #[test]
+    fn commit_commands_parse() {
+        match Cli::try_parse_from([
+            "tipple",
+            "commit",
+            "--all",
+            "--allow-secrets",
+            "-m",
+            "fix parser",
+            "--json",
+        ])
+        .expect("parse commit")
+        .command
+        {
+            Some(Command::Commit(args)) => {
+                assert!(args.all);
+                assert!(args.allow_secrets);
+                assert_eq!(args.message.as_deref(), Some("fix parser"));
+                assert!(args.json);
+                assert!(!args.scan_only);
+            }
+            _ => panic!("expected commit"),
+        }
+        match Cli::try_parse_from(["tipple", "commit", "--scan-only"])
+            .expect("parse commit scan")
+            .command
+        {
+            Some(Command::Commit(args)) => assert!(args.scan_only),
+            _ => panic!("expected commit"),
+        }
+    }
+
+    #[test]
     fn issue_commands_parse() {
         match Cli::try_parse_from([
             "tipple",
@@ -4516,16 +4798,9 @@ mod tests {
             }
             _ => panic!("expected issue"),
         }
-        match Cli::try_parse_from([
-            "tipple",
-            "issue",
-            "comment",
-            "42",
-            "fixed",
-            "now",
-        ])
-        .expect("parse issue comment")
-        .command
+        match Cli::try_parse_from(["tipple", "issue", "comment", "42", "fixed", "now"])
+            .expect("parse issue comment")
+            .command
         {
             Some(Command::Issue(args)) => match args.action {
                 IssueAction::Comment { id, text } => {
@@ -4541,20 +4816,8 @@ mod tests {
     #[test]
     fn sessions_search_and_reindex_subcommands_parse() {
         match Cli::try_parse_from([
-            "tipple",
-            "sessions",
-            "search",
-            "render",
-            "cache",
-            "--cwd",
-            "/tmp",
-            "--model",
-            "m",
-            "--since",
-            "7",
-            "--limit",
-            "5",
-            "--json",
+            "tipple", "sessions", "search", "render", "cache", "--cwd", "/tmp", "--model", "m",
+            "--since", "7", "--limit", "5", "--json",
         ])
         .expect("parse search")
         .command
@@ -4593,7 +4856,12 @@ mod tests {
     #[test]
     fn sessions_subcommands_and_search_flags_parse() {
         let parse = |args: &[&str]| Cli::try_parse_from(args).expect("parse sessions");
-        match parse(&["tipple", "sessions", "--search", "cache", "--cwd", "/tmp", "--model", "m", "--since", "7"]).command {
+        match parse(&[
+            "tipple", "sessions", "--search", "cache", "--cwd", "/tmp", "--model", "m", "--since",
+            "7",
+        ])
+        .command
+        {
             Some(Command::Sessions(args)) => {
                 assert_eq!(args.search.as_deref(), Some("cache"));
                 assert_eq!(args.cwd.as_deref(), Some("/tmp"));
@@ -4603,7 +4871,11 @@ mod tests {
             }
             _ => panic!("expected sessions args"),
         }
-        match parse(&["tipple", "sessions", "export", "abc", "--format", "json", "-o", "out.json"]).command {
+        match parse(&[
+            "tipple", "sessions", "export", "abc", "--format", "json", "-o", "out.json",
+        ])
+        .command
+        {
             Some(Command::Sessions(args)) => match args.action {
                 Some(SessionsAction::Export { id, format, output }) => {
                     assert_eq!(id, "abc");
@@ -4652,7 +4924,8 @@ mod tests {
     }
     #[test]
     fn usage_args_parse_days_and_json_flag() {
-        let parsed = Cli::try_parse_from(["tipple", "usage", "--days", "3", "--json"]).expect("usage");
+        let parsed =
+            Cli::try_parse_from(["tipple", "usage", "--days", "3", "--json"]).expect("usage");
         match parsed.command {
             Some(Command::Usage(args)) => {
                 assert_eq!(args.days, 3);
@@ -4825,13 +5098,11 @@ mod tests {
 
     #[test]
     fn memory_remove_errors_drop_the_invalid_entry_prefix() {
-        let missing = tipple_config::MemoryError::Invalid(
-            "no memory entry matches: nope".to_string(),
-        );
+        let missing =
+            tipple_config::MemoryError::Invalid("no memory entry matches: nope".to_string());
         assert_eq!(memory_error_text(&missing), "no memory entry matches: nope");
-        let ambiguous = tipple_config::MemoryError::Invalid(
-            "multiple entries match: small".to_string(),
-        );
+        let ambiguous =
+            tipple_config::MemoryError::Invalid("multiple entries match: small".to_string());
         assert_eq!(
             memory_error_text(&ambiguous),
             "multiple entries match: small"
@@ -4882,5 +5153,4 @@ mod tests {
             _ => panic!("expected git command"),
         }
     }
-
 }

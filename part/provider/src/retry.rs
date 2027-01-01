@@ -55,7 +55,11 @@ impl RetryingProvider {
         Self::with_limit(inner, policy, 2)
     }
 
-    pub fn with_limit(inner: Arc<dyn Provider>, policy: RetryPolicy, max_concurrent: usize) -> Self {
+    pub fn with_limit(
+        inner: Arc<dyn Provider>,
+        policy: RetryPolicy,
+        max_concurrent: usize,
+    ) -> Self {
         let coordinator = shared_coordinator(inner.name(), max_concurrent);
         Self::with_coordinator(inner, policy, coordinator)
     }
@@ -99,7 +103,10 @@ impl RetryingProvider {
             .map(|duration| duration.subsec_nanos() as u64)
             .unwrap_or(0);
         let span = (base / 4).max(1);
-        let jitter = (counter.wrapping_mul(6364136223846793005).wrapping_add(nanos)) % span;
+        let jitter = (counter
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(nanos))
+            % span;
         (base + jitter).min(self.policy.max_delay_ms.max(base))
     }
 
@@ -233,11 +240,14 @@ mod tests {
 
         async fn stream_chat(&self, _request: ChatRequest) -> Result<ChatStream, ProviderError> {
             *self.calls.lock().unwrap() += 1;
-            let next = self.responses.lock().unwrap().pop_front().unwrap_or(Ok(vec![
-                StreamEvent::Done {
+            let next = self
+                .responses
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or(Ok(vec![StreamEvent::Done {
                     stop_reason: StopReason::EndTurn,
-                },
-            ]));
+                }]));
             match next {
                 Ok(events) => Ok(futures_util::stream::iter(events.into_iter().map(Ok)).boxed()),
                 Err(error) => Err(error),
@@ -315,7 +325,13 @@ mod tests {
             },
         );
         let error = expect_error(provider.stream_chat(request()).await);
-        assert!(matches!(error, ProviderError::Protocol { status: Some(400), .. }));
+        assert!(matches!(
+            error,
+            ProviderError::Protocol {
+                status: Some(400),
+                ..
+            }
+        ));
         assert_eq!(*mock.calls.lock().unwrap(), 1);
     }
 
@@ -394,10 +410,15 @@ mod tests {
         }
 
         async fn stream_chat(&self, _request: ChatRequest) -> Result<ChatStream, ProviderError> {
-            let current = self.active.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
-            self.max_active.fetch_max(current, std::sync::atomic::Ordering::SeqCst);
+            let current = self
+                .active
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                + 1;
+            self.max_active
+                .fetch_max(current, std::sync::atomic::Ordering::SeqCst);
             tokio::time::sleep(Duration::from_millis(self.delay_ms)).await;
-            self.active.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+            self.active
+                .fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
             Ok(futures_util::stream::iter(vec![Ok(StreamEvent::Done {
                 stop_reason: StopReason::EndTurn,
             })])
@@ -412,7 +433,10 @@ mod tests {
     }
 
     impl TimedProvider {
-        fn new(name: &'static str, responses: Vec<Result<Vec<StreamEvent>, ProviderError>>) -> Self {
+        fn new(
+            name: &'static str,
+            responses: Vec<Result<Vec<StreamEvent>, ProviderError>>,
+        ) -> Self {
             Self {
                 name,
                 responses: Mutex::new(VecDeque::from(responses)),
@@ -478,10 +502,7 @@ mod tests {
         for task in tasks {
             task.await.unwrap();
         }
-        assert_eq!(
-            mock.max_active.load(std::sync::atomic::Ordering::SeqCst),
-            2
-        );
+        assert_eq!(mock.max_active.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 
     #[tokio::test]

@@ -1,19 +1,15 @@
-use crossterm::event::{
-    KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
-};
-use crate::canvas::Rect;
 use crate::canvas::Line;
+use crate::canvas::Rect;
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 
+use crate::errors::FriendlyError;
 use crate::fileopen::FileRef;
 use crate::keymap::{Action, Keymap};
-use crate::errors::FriendlyError;
-use crate::search::{group_matches, SearchGroup, SearchMatch, SearchOutput};
 use crate::mentions::{active_mention_token, fuzzy_filter, replace_mention_token};
+use crate::search::{group_matches, SearchGroup, SearchMatch, SearchOutput};
 use crate::theme::{theme_by_name, theme_count, theme_index, theme_name_at, Theme, DEFAULT_THEME};
 
-pub const SPINNER_FRAMES: [&str; 10] = [
-    "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏",
-];
+pub const SPINNER_FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 pub const SPINNER_FRAME_MS: u64 = 80;
 pub const CURSOR_BLINK_MS: u64 = 500;
@@ -38,7 +34,7 @@ pub const BUILTIN_AGENTS: [(&str, &str); 3] = [
 
 pub const LONG_TURN_MS: u64 = 1500;
 
-pub const COMMANDS: [(&str, &str); 32] = [
+pub const COMMANDS: [(&str, &str); 33] = [
     ("/agent", "Switch agent mode (general, plan, explore)"),
     ("/usage", "Show usage totals from the ledger"),
     ("/cwd", "Switch workspace directory"),
@@ -49,12 +45,16 @@ pub const COMMANDS: [(&str, &str); 32] = [
     ("/copy", "Copy the last assistant reply"),
     ("/undo", "Revert the most recent checkpoint"),
     ("/tool", "Expand the last tool output"),
-    ("/export", "Write the transcript as markdown or HTML (`/export html`)"),
+    (
+        "/export",
+        "Write the transcript as markdown or HTML (`/export html`)",
+    ),
     ("/diff", "Open the diff panel for workspace changes"),
     ("/git", "Git actions: status, stage, branch, commit, stash"),
     ("/pr", "Commit, push, and open a pull request"),
     ("/ci", "Watch pull request CI checks and attempt fixes"),
     ("/issue", "Load a tracker issue into context"),
+    ("/commit", "Scan staged changes for secrets and commit"),
     ("/compact", "Compact the conversation now"),
     ("/model", "Switch the active model"),
     ("/sessions", "New fetch, resume, or delete sessions"),
@@ -896,19 +896,44 @@ pub enum AppEvent {
     MessageStarted(Role),
     Delta(String),
     ReasoningDelta(String),
-    ToolCallStarted { name: String, summary: String },
+    ToolCallStarted {
+        name: String,
+        summary: String,
+    },
     ToolCallProgress(String),
-    ToolCallCompleted { ok: bool },
+    ToolCallCompleted {
+        ok: bool,
+    },
     MessageCompleted,
-    Usage { input_tokens: u64, output_tokens: u64, cost_micros: u64 },
-    ContextUsage { used_tokens: u64, window_tokens: u64 },
+    Usage {
+        input_tokens: u64,
+        output_tokens: u64,
+        cost_micros: u64,
+    },
+    ContextUsage {
+        used_tokens: u64,
+        window_tokens: u64,
+    },
     Info(String),
-    PermissionRequested { request_id: u64, tool: String, input: String },
-    ReviewRequested { request_id: u64, change: tipple_tools::PendingChange },
-    SecondOpinionStarted { provider: String, model: String },
+    PermissionRequested {
+        request_id: u64,
+        tool: String,
+        input: String,
+    },
+    ReviewRequested {
+        request_id: u64,
+        change: tipple_tools::PendingChange,
+    },
+    SecondOpinionStarted {
+        provider: String,
+        model: String,
+    },
     SecondOpinionReport(tipple_loop::SecondOpinionReport),
     SecondOpinionWarning(String),
-    SecondOpinionRequested { request_id: u64, report: tipple_loop::SecondOpinionReport },
+    SecondOpinionRequested {
+        request_id: u64,
+        report: tipple_loop::SecondOpinionReport,
+    },
     LongSessionUpdate {
         status: String,
         tick: usize,
@@ -917,28 +942,63 @@ pub enum AppEvent {
         cost_micros: u64,
         report_path: Option<String>,
     },
-    SessionChanged { id: String },
+    SessionChanged {
+        id: String,
+    },
     SessionsLoaded(Vec<SessionEntry>),
-    SessionRestored { id: String, messages: Vec<RestoredMessage>, tokens: u64, cost_micros: u64 },
-    RuntimeReady { provider: String, model: String, models: Vec<ModelOption> },
+    SessionRestored {
+        id: String,
+        messages: Vec<RestoredMessage>,
+        tokens: u64,
+        cost_micros: u64,
+    },
+    RuntimeReady {
+        provider: String,
+        model: String,
+        models: Vec<ModelOption>,
+    },
     TurnError(String),
-    Compacted { saved_tokens: u32 },
-    SubagentEvent { subagent_id: String, text: String },
+    Compacted {
+        saved_tokens: u32,
+    },
+    SubagentEvent {
+        subagent_id: String,
+        text: String,
+    },
     TodoUpdated(Vec<TodoItem>),
     FilesUpdated(Vec<FileEntry>),
     DiffUpdated(Vec<DiffLine>),
-    OnboardingRequired { providers: Vec<String> },
+    OnboardingRequired {
+        providers: Vec<String>,
+    },
     WorkspaceFiles(Vec<String>),
     TemplatesLoaded(Vec<(String, String)>),
-    SessionTitleChanged { id: String, title: String },
-    ModelFallback { from: String, to: String, reason: String },
-    HookDenied { tool: String, reason: String },
+    SessionTitleChanged {
+        id: String,
+        title: String,
+    },
+    ModelFallback {
+        from: String,
+        to: String,
+        reason: String,
+    },
+    HookDenied {
+        tool: String,
+        reason: String,
+    },
     HooksLoaded(usize),
     AgentsLoaded(Vec<(String, String)>),
     AgentChanged(String),
     PermissionMode(String),
-    GitContext { cwd: String, branch: Option<String>, dirty: usize },
-    GitDetails { entries: Vec<tipple_tools::GitStatusEntry>, staged_diff: Vec<DiffLine> },
+    GitContext {
+        cwd: String,
+        branch: Option<String>,
+        dirty: usize,
+    },
+    GitDetails {
+        entries: Vec<tipple_tools::GitStatusEntry>,
+        staged_diff: Vec<DiffLine>,
+    },
     GitPanel {
         branches: Vec<tipple_tools::git_ops::GitBranchInfo>,
         stashes: Vec<tipple_tools::git_ops::GitStashEntry>,
@@ -948,8 +1008,14 @@ pub enum AppEvent {
     ToolCheckpoint(u64),
     CheckpointsUpdated(usize),
     CheckpointsList(Vec<CheckpointEntry>),
-    CheckpointsReverted { count: usize, paths: Vec<String> },
-    SearchResults { seq: u64, output: SearchOutput },
+    CheckpointsReverted {
+        count: usize,
+        paths: Vec<String>,
+    },
+    SearchResults {
+        seq: u64,
+        output: SearchOutput,
+    },
     SkillsLoaded(Vec<(String, String)>),
     SessionSearchResults(Vec<SessionSearchEntry>),
     JumpToTurn(usize),
@@ -964,7 +1030,10 @@ pub enum AppEvent {
     },
     CiWatchStatus(Option<String>),
     CiWatchFinished(String),
-    IssueLoaded { text: String },
+    IssueLoaded {
+        text: String,
+    },
+    CommitFinished(String),
     UpdateAvailable(String),
     BudgetWarning {
         scope: String,
@@ -1008,7 +1077,10 @@ pub enum Effect {
     Quit,
     Submit(String),
     SubmitTemplate(String),
-    RenameSession { id: String, title: String },
+    RenameSession {
+        id: String,
+        title: String,
+    },
     SetAgent(String),
     Compact,
     RefreshWorkspace,
@@ -1016,28 +1088,65 @@ pub enum Effect {
     UndoLast,
     ListCheckpoints,
     RevertToCheckpoint(u64),
-    Rewind { keep_user_messages: usize, revert_checkpoint: Option<u64> },
-    OpenFile { path: String, line: Option<usize> },
+    Rewind {
+        keep_user_messages: usize,
+        revert_checkpoint: Option<u64>,
+    },
+    OpenFile {
+        path: String,
+        line: Option<usize>,
+    },
     RunSkill(String),
     SearchSessions(String),
     ExportSession(String),
     ImportSession(String),
     Interrupt,
-    Approve { request_id: u64, decision: ApprovalDecision },
-    ResolveReview { request_id: u64, response: tipple_tools::ReviewResponse },
-    ResolveSecondOpinion { request_id: u64, override_reason: Option<String> },
-    SwitchModel { provider: String, model: String },
+    Approve {
+        request_id: u64,
+        decision: ApprovalDecision,
+    },
+    ResolveReview {
+        request_id: u64,
+        response: tipple_tools::ReviewResponse,
+    },
+    ResolveSecondOpinion {
+        request_id: u64,
+        override_reason: Option<String>,
+    },
+    SwitchModel {
+        provider: String,
+        model: String,
+    },
     NewSession,
     ResumeSession(String),
-    ResumeSessionAt { id: String, message_index: usize },
-    CreatePr { title: Option<String> },
-    ReviewPr { number: u64, apply: bool },
-    WatchCi { number: u64, once: bool, fix: bool },
+    ResumeSessionAt {
+        id: String,
+        message_index: usize,
+    },
+    CreatePr {
+        title: Option<String>,
+    },
+    ReviewPr {
+        number: u64,
+        apply: bool,
+    },
+    WatchCi {
+        number: u64,
+        once: bool,
+        fix: bool,
+    },
     IssueCommand(String),
+    CommitCommand(String),
     RefreshSessions,
     DeleteSession(String),
-    SaveProvider { provider: String, api_key: String, model: String },
-    SaveTheme { theme: String },
+    SaveProvider {
+        provider: String,
+        api_key: String,
+        model: String,
+    },
+    SaveTheme {
+        theme: String,
+    },
     RefreshUsage,
     RefreshJobs,
     ChangeWorkspace(String),
@@ -1204,7 +1313,13 @@ pub fn palette_theme_items(names: &[&str]) -> Vec<crate::palette::PaletteItem> {
         .map(|theme| {
             let title = format!("Theme: {theme}");
             let id = format!("theme:{theme}");
-            crate::palette::PaletteItem::new(&id, &title, "Switch colour theme", "/theme", &["theme", "colour", "color", theme])
+            crate::palette::PaletteItem::new(
+                &id,
+                &title,
+                "Switch colour theme",
+                "/theme",
+                &["theme", "colour", "color", theme],
+            )
         })
         .collect()
 }
@@ -1517,9 +1632,7 @@ impl TuiState {
         };
         match active {
             Some((_, query)) => {
-                if self.mention.as_ref().map(|state| state.query.as_str())
-                    != Some(query.as_str())
-                {
+                if self.mention.as_ref().map(|state| state.query.as_str()) != Some(query.as_str()) {
                     self.mention = Some(MentionState { query, selected: 0 });
                 }
             }
@@ -1554,41 +1667,258 @@ impl TuiState {
     pub fn command_palette_items(&self) -> Vec<crate::palette::PaletteItem> {
         use crate::palette::PaletteItem;
         let mut items: Vec<PaletteItem> = vec![
-            PaletteItem::new("session.new", "New session", "Start a fresh session", "/new", &["new", "session", "start"]),
-            PaletteItem::new("session.switch", "Switch session", "Resume or pick another session", "/sessions", &["switch", "session", "resume", "pick"]),
-            PaletteItem::new("session.search", "Search sessions", "Search saved sessions by text", "/sessions", &["search", "session", "find"]),
-            PaletteItem::new("cmd:/export", "Export transcript", "Write the transcript as markdown", "/export", &["export", "save", "markdown", "session"]),
-            PaletteItem::new("cmd:/cwd", "Switch workspace", "Open the workspace picker", "/cwd", &["workspace", "cwd", "directory", "project"]),
-            PaletteItem::new("model.pick", "Switch model", "Pick a provider and model", "/model", &["model", "provider", "switch"]),
-            PaletteItem::new("cmd:/memory", "Memory", "Show, add, or remove saved memory entries", "/memory", &["memory", "remember", "notes", "preferences"]),
-            PaletteItem::new("cmd:/permissions", "Permissions", "Review and edit tool permission rules", "/permissions", &["permissions", "approval", "rules", "grants", "allow"]),
-            PaletteItem::new("cmd:/usage", "Show usage", "Usage panel wired to the ledger", "/usage", &["usage", "cost", "spend", "tokens"]),
-            PaletteItem::new("cmd:/compact", "Compact conversation", "Compact the conversation now", "/compact", &["compact", "summarize", "context"]),
-            PaletteItem::new("cmd:/undo", "Undo last checkpoint", "Revert the most recent file checkpoint", "/undo", &["undo", "revert", "checkpoint"]),
-            PaletteItem::new("cmd:/checkpoints", "Browse checkpoints", "Browse and revert file checkpoints", "/checkpoints", &["checkpoints", "restore", "undo"]),
-            PaletteItem::new("cmd:/edit", "Edit last message", "Edit and resend the last user message", "/edit", &["edit", "resend", "retry"]),
-            PaletteItem::new("cmd:/rewind", "Rewind conversation", "Jump back to an earlier user message", "/rewind", &["rewind", "truncate", "back"]),
-            PaletteItem::new("cmd:/open", "Open file", "Open a workspace file in your editor", "/open", &["open", "edit", "file", "editor"]),
-            PaletteItem::new("cmd:/search", "Search workspace", "Search file contents across the workspace", "/search", &["search", "grep", "find", "content"]),
-            PaletteItem::new("cmd:/diff", "Open diff panel", "Workspace changes in the side panel", "/diff", &["diff", "changes", "panel"]),
-            PaletteItem::new("cmd:/git", "Git actions", "Stage, unstage, branch, commit, stash, fetch and pull", "/git", &["git", "stage", "branch", "commit", "stash", "pr"]),
-            PaletteItem::new("cmd:/pr", "Open pull request", "Commit, push, and open a pull request", "/pr", &["pr", "pull", "request", "push", "commit"]),
-            PaletteItem::new("cmd:/find", "Find in transcript", "Search the transcript", "Ctrl+F", &["find", "search", "transcript"]),
-            PaletteItem::new("cmd:/copy", "Copy last reply", "Copy the last assistant reply", "Ctrl+Shift+Y", &["copy", "clipboard", "reply"]),
-            PaletteItem::new("cmd:/tool", "Expand tool output", "Expand the last tool output", "/tool", &["tool", "expand", "output"]),
-            PaletteItem::new("cmd:/clear", "Clear transcript", "Clear the visible transcript", "/clear", &["clear", "reset", "transcript"]),
-            PaletteItem::new("cmd:/settings", "Open settings", "Theme, motion, mouse, notifications", "Ctrl+,", &["settings", "preferences", "config"]),
-            PaletteItem::new("cmd:/theme", "Cycle theme", "Cycle the colour theme", "/theme", &["theme", "colour", "color"]),
-            PaletteItem::new("cmd:/mouse", "Toggle mouse capture", "Turn mouse capture on or off", "/mouse", &["mouse", "capture"]),
-            PaletteItem::new("cmd:/animations", "Toggle reduced motion", "Turn animations down", "/animations", &["animations", "motion", "reduced"]),
-            PaletteItem::new("cmd:/quit", "Quit TippleTree", "Exit the TUI", "/quit", &["quit", "exit", "close"]),
-            PaletteItem::new("help", "Keybinding help", "Show keys and shortcuts", "?", &["help", "keys", "shortcuts", "bindings"]),
-            PaletteItem::new("tab.files", "Panel: Files", "Side panel workspace files", "1", &["panel", "tab", "files", "sidebar"]),
-            PaletteItem::new("tab.diff", "Panel: Diff", "Side panel workspace changes", "2", &["panel", "tab", "diff", "sidebar"]),
-            PaletteItem::new("tab.todo", "Panel: Todo", "Side panel todo list", "3", &["panel", "tab", "todo", "sidebar"]),
-            PaletteItem::new("tab.usage", "Panel: Usage", "Side panel usage ledger", "4", &["panel", "tab", "usage", "sidebar"]),
-            PaletteItem::new("tab.sessions", "Panel: Sessions", "Side panel session list", "6", &["panel", "tab", "sessions", "sidebar"]),
-            PaletteItem::new("tab.jobs", "Panel: Jobs", "Side panel background jobs", "7", &["panel", "tab", "jobs", "background", "sidebar"]),
+            PaletteItem::new(
+                "session.new",
+                "New session",
+                "Start a fresh session",
+                "/new",
+                &["new", "session", "start"],
+            ),
+            PaletteItem::new(
+                "session.switch",
+                "Switch session",
+                "Resume or pick another session",
+                "/sessions",
+                &["switch", "session", "resume", "pick"],
+            ),
+            PaletteItem::new(
+                "session.search",
+                "Search sessions",
+                "Search saved sessions by text",
+                "/sessions",
+                &["search", "session", "find"],
+            ),
+            PaletteItem::new(
+                "cmd:/export",
+                "Export transcript",
+                "Write the transcript as markdown",
+                "/export",
+                &["export", "save", "markdown", "session"],
+            ),
+            PaletteItem::new(
+                "cmd:/cwd",
+                "Switch workspace",
+                "Open the workspace picker",
+                "/cwd",
+                &["workspace", "cwd", "directory", "project"],
+            ),
+            PaletteItem::new(
+                "model.pick",
+                "Switch model",
+                "Pick a provider and model",
+                "/model",
+                &["model", "provider", "switch"],
+            ),
+            PaletteItem::new(
+                "cmd:/memory",
+                "Memory",
+                "Show, add, or remove saved memory entries",
+                "/memory",
+                &["memory", "remember", "notes", "preferences"],
+            ),
+            PaletteItem::new(
+                "cmd:/permissions",
+                "Permissions",
+                "Review and edit tool permission rules",
+                "/permissions",
+                &["permissions", "approval", "rules", "grants", "allow"],
+            ),
+            PaletteItem::new(
+                "cmd:/usage",
+                "Show usage",
+                "Usage panel wired to the ledger",
+                "/usage",
+                &["usage", "cost", "spend", "tokens"],
+            ),
+            PaletteItem::new(
+                "cmd:/compact",
+                "Compact conversation",
+                "Compact the conversation now",
+                "/compact",
+                &["compact", "summarize", "context"],
+            ),
+            PaletteItem::new(
+                "cmd:/undo",
+                "Undo last checkpoint",
+                "Revert the most recent file checkpoint",
+                "/undo",
+                &["undo", "revert", "checkpoint"],
+            ),
+            PaletteItem::new(
+                "cmd:/checkpoints",
+                "Browse checkpoints",
+                "Browse and revert file checkpoints",
+                "/checkpoints",
+                &["checkpoints", "restore", "undo"],
+            ),
+            PaletteItem::new(
+                "cmd:/edit",
+                "Edit last message",
+                "Edit and resend the last user message",
+                "/edit",
+                &["edit", "resend", "retry"],
+            ),
+            PaletteItem::new(
+                "cmd:/rewind",
+                "Rewind conversation",
+                "Jump back to an earlier user message",
+                "/rewind",
+                &["rewind", "truncate", "back"],
+            ),
+            PaletteItem::new(
+                "cmd:/open",
+                "Open file",
+                "Open a workspace file in your editor",
+                "/open",
+                &["open", "edit", "file", "editor"],
+            ),
+            PaletteItem::new(
+                "cmd:/search",
+                "Search workspace",
+                "Search file contents across the workspace",
+                "/search",
+                &["search", "grep", "find", "content"],
+            ),
+            PaletteItem::new(
+                "cmd:/diff",
+                "Open diff panel",
+                "Workspace changes in the side panel",
+                "/diff",
+                &["diff", "changes", "panel"],
+            ),
+            PaletteItem::new(
+                "cmd:/git",
+                "Git actions",
+                "Stage, unstage, branch, commit, stash, fetch and pull",
+                "/git",
+                &["git", "stage", "branch", "commit", "stash", "pr"],
+            ),
+            PaletteItem::new(
+                "cmd:/commit",
+                "Scan and commit",
+                "Scan staged changes for secrets and commit",
+                "/commit",
+                &["commit", "secret", "scan", "save"],
+            ),
+            PaletteItem::new(
+                "cmd:/pr",
+                "Open pull request",
+                "Commit, push, and open a pull request",
+                "/pr",
+                &["pr", "pull", "request", "push", "commit"],
+            ),
+            PaletteItem::new(
+                "cmd:/find",
+                "Find in transcript",
+                "Search the transcript",
+                "Ctrl+F",
+                &["find", "search", "transcript"],
+            ),
+            PaletteItem::new(
+                "cmd:/copy",
+                "Copy last reply",
+                "Copy the last assistant reply",
+                "Ctrl+Shift+Y",
+                &["copy", "clipboard", "reply"],
+            ),
+            PaletteItem::new(
+                "cmd:/tool",
+                "Expand tool output",
+                "Expand the last tool output",
+                "/tool",
+                &["tool", "expand", "output"],
+            ),
+            PaletteItem::new(
+                "cmd:/clear",
+                "Clear transcript",
+                "Clear the visible transcript",
+                "/clear",
+                &["clear", "reset", "transcript"],
+            ),
+            PaletteItem::new(
+                "cmd:/settings",
+                "Open settings",
+                "Theme, motion, mouse, notifications",
+                "Ctrl+,",
+                &["settings", "preferences", "config"],
+            ),
+            PaletteItem::new(
+                "cmd:/theme",
+                "Cycle theme",
+                "Cycle the colour theme",
+                "/theme",
+                &["theme", "colour", "color"],
+            ),
+            PaletteItem::new(
+                "cmd:/mouse",
+                "Toggle mouse capture",
+                "Turn mouse capture on or off",
+                "/mouse",
+                &["mouse", "capture"],
+            ),
+            PaletteItem::new(
+                "cmd:/animations",
+                "Toggle reduced motion",
+                "Turn animations down",
+                "/animations",
+                &["animations", "motion", "reduced"],
+            ),
+            PaletteItem::new(
+                "cmd:/quit",
+                "Quit TippleTree",
+                "Exit the TUI",
+                "/quit",
+                &["quit", "exit", "close"],
+            ),
+            PaletteItem::new(
+                "help",
+                "Keybinding help",
+                "Show keys and shortcuts",
+                "?",
+                &["help", "keys", "shortcuts", "bindings"],
+            ),
+            PaletteItem::new(
+                "tab.files",
+                "Panel: Files",
+                "Side panel workspace files",
+                "1",
+                &["panel", "tab", "files", "sidebar"],
+            ),
+            PaletteItem::new(
+                "tab.diff",
+                "Panel: Diff",
+                "Side panel workspace changes",
+                "2",
+                &["panel", "tab", "diff", "sidebar"],
+            ),
+            PaletteItem::new(
+                "tab.todo",
+                "Panel: Todo",
+                "Side panel todo list",
+                "3",
+                &["panel", "tab", "todo", "sidebar"],
+            ),
+            PaletteItem::new(
+                "tab.usage",
+                "Panel: Usage",
+                "Side panel usage ledger",
+                "4",
+                &["panel", "tab", "usage", "sidebar"],
+            ),
+            PaletteItem::new(
+                "tab.sessions",
+                "Panel: Sessions",
+                "Side panel session list",
+                "6",
+                &["panel", "tab", "sessions", "sidebar"],
+            ),
+            PaletteItem::new(
+                "tab.jobs",
+                "Panel: Jobs",
+                "Side panel background jobs",
+                "7",
+                &["panel", "tab", "jobs", "background", "sidebar"],
+            ),
         ];
         let agent_rows: Vec<(String, String)> = if self.agents.is_empty() {
             BUILTIN_AGENTS
@@ -1602,12 +1932,24 @@ impl TuiState {
             let title = format!("Agent: {name}");
             let id = format!("agent:{name}");
             let keywords = vec!["agent", "mode", name.as_str()];
-            items.push(PaletteItem::new(&id, &title, &description, "Ctrl+G", &keywords));
+            items.push(PaletteItem::new(
+                &id,
+                &title,
+                &description,
+                "Ctrl+G",
+                &keywords,
+            ));
         }
         for (name, description) in &self.skills {
             let title = format!("Skill: {name}");
             let id = format!("skill:{name}");
-            items.push(PaletteItem::new(&id, &title, description, "/skill", &["skill", "run", name.as_str()]));
+            items.push(PaletteItem::new(
+                &id,
+                &title,
+                description,
+                "/skill",
+                &["skill", "run", name.as_str()],
+            ));
         }
         items.extend(palette_theme_items(&crate::theme::theme_names()));
         items
@@ -1860,7 +2202,11 @@ impl TuiState {
         {
             return vec![Effect::RunSkill(name.clone())];
         }
-        let available: Vec<&str> = self.skills.iter().map(|(skill, _)| skill.as_str()).collect();
+        let available: Vec<&str> = self
+            .skills
+            .iter()
+            .map(|(skill, _)| skill.as_str())
+            .collect();
         self.messages.push(Message::new(
             Role::System,
             format!(
@@ -2020,10 +2366,8 @@ impl TuiState {
                 self.scroll_from_bottom = 0;
             }
             Err(err) => {
-                self.messages.push(Message::new(
-                    Role::System,
-                    format!("export failed: {err}"),
-                ));
+                self.messages
+                    .push(Message::new(Role::System, format!("export failed: {err}")));
                 self.scroll_from_bottom = 0;
             }
         }
@@ -2382,9 +2726,7 @@ impl TuiState {
         if self.info != previous_info && self.info.is_some() {
             self.toast_started_ms = self.elapsed_ms;
         }
-        if self.info.is_some()
-            && self.elapsed_ms.saturating_sub(self.toast_started_ms) > 6_000
-        {
+        if self.info.is_some() && self.elapsed_ms.saturating_sub(self.toast_started_ms) > 6_000 {
             self.info = None;
         }
         effects
@@ -2469,7 +2811,12 @@ impl TuiState {
             }
             AppEvent::ToolCallStarted { name, summary } => {
                 let started_ms = self.elapsed_ms;
-                let detected = crate::fileopen::detect_in_tool(&name, &summary, "", std::path::Path::new(&self.cwd));
+                let detected = crate::fileopen::detect_in_tool(
+                    &name,
+                    &summary,
+                    "",
+                    std::path::Path::new(&self.cwd),
+                );
                 for reference in detected {
                     if !self.touched_files.contains(&reference.path) {
                         self.touched_files.push(reference.path);
@@ -2841,6 +3188,10 @@ impl TuiState {
                 self.messages.push(Message::new(Role::System, text));
                 self.scroll_from_bottom = 0;
             }
+            AppEvent::CommitFinished(text) => {
+                self.messages.push(Message::new(Role::System, text));
+                self.scroll_from_bottom = 0;
+            }
             AppEvent::UpdateAvailable(notice) => {
                 self.update_notice = Some(notice);
             }
@@ -2850,7 +3201,11 @@ impl TuiState {
                 cap_micros,
             } => {
                 self.budget_warning = true;
-                let cap_key = if scope == "daily" { "daily_usd" } else { "session_usd" };
+                let cap_key = if scope == "daily" {
+                    "daily_usd"
+                } else {
+                    "session_usd"
+                };
                 let percent = if cap_micros > 0 {
                     (spent_micros as f64 / cap_micros as f64) * 100.0
                 } else {
@@ -2875,7 +3230,11 @@ impl TuiState {
                 self.budget_exceeded = true;
                 self.status = Status::Idle;
                 self.approval = None;
-                let cap_key = if scope == "daily" { "daily_usd" } else { "session_usd" };
+                let cap_key = if scope == "daily" {
+                    "daily_usd"
+                } else {
+                    "session_usd"
+                };
                 self.messages.push(Message::new(
                     Role::System,
                     format!(
@@ -2921,9 +3280,8 @@ impl TuiState {
                 } else {
                     "blocked"
                 };
-                self.safeguard_banner = Some(format!(
-                    "Safeguard {label}: {rule} ({category}) · {scope}"
-                ));
+                self.safeguard_banner =
+                    Some(format!("Safeguard {label}: {rule} ({category}) · {scope}"));
                 self.messages.push(Message::new(Role::System, message));
                 self.scroll_from_bottom = 0;
             }
@@ -2945,10 +3303,7 @@ impl TuiState {
             }
             AppEvent::TurnError(message) => {
                 let provider = self.provider.clone();
-                let friendly = crate::errors::classify_error(
-                    &message,
-                    Some(provider.as_str()),
-                );
+                let friendly = crate::errors::classify_error(&message, Some(provider.as_str()));
                 self.messages.push(Message::new(
                     Role::System,
                     format!("error: {}", friendly.headline),
@@ -3010,13 +3365,7 @@ impl TuiState {
     }
 
     fn rewind_preview(text: &str) -> String {
-        let single: String = text
-            .lines()
-            .next()
-            .unwrap_or("")
-            .chars()
-            .take(60)
-            .collect();
+        let single: String = text.lines().next().unwrap_or("").chars().take(60).collect();
         if text.lines().count() > 1 || text.chars().count() > 60 {
             format!("{single}…")
         } else {
@@ -3115,7 +3464,12 @@ impl TuiState {
             .count()
     }
 
-    fn execute_rewind(&mut self, keep: usize, text: String, revert_checkpoint: Option<u64>) -> Vec<Effect> {
+    fn execute_rewind(
+        &mut self,
+        keep: usize,
+        text: String,
+        revert_checkpoint: Option<u64>,
+    ) -> Vec<Effect> {
         let keep = keep.min(self.messages.len());
         let keep_user_messages = self.user_messages_before(keep);
         self.messages.truncate(keep);
@@ -3304,7 +3658,8 @@ impl TuiState {
     pub fn request_close_tab(&mut self) -> Vec<Effect> {
         if self.is_streaming() {
             self.tab_close_confirm = true;
-            self.info = Some("turn is streaming: press y to close and cancel, Esc to keep".to_string());
+            self.info =
+                Some("turn is streaming: press y to close and cancel, Esc to keep".to_string());
             return Vec::new();
         }
         self.close_active_tab(false)
@@ -3378,7 +3733,11 @@ impl TuiState {
         let mut out = Vec::new();
         for (index, tab) in self.session_tabs.iter().enumerate() {
             let active = index == self.active_tab;
-            let streaming = if active { self.is_streaming() } else { tab.streaming };
+            let streaming = if active {
+                self.is_streaming()
+            } else {
+                tab.streaming
+            };
             let label = if active {
                 let title = self.session_title();
                 let mut view = tab.clone();
@@ -3436,7 +3795,9 @@ impl TuiState {
         }
         if self.tab_close_confirm {
             return match key.code {
-                KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => self.close_active_tab(true),
+                KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => {
+                    self.close_active_tab(true)
+                }
                 KeyCode::Esc | KeyCode::Char('n') | KeyCode::Char('N') => {
                     self.tab_close_confirm = false;
                     self.info = None;
@@ -3705,7 +4066,8 @@ impl TuiState {
     }
 
     fn cycle_selection(&mut self, forward: bool) {
-        let sidebar_files = self.sidebar_open && self.tab == SideTab::Files && !self.touched_files.is_empty();
+        let sidebar_files =
+            self.sidebar_open && self.tab == SideTab::Files && !self.touched_files.is_empty();
         let len = if sidebar_files {
             self.touched_files.len()
         } else {
@@ -3752,7 +4114,10 @@ impl TuiState {
     }
 
     fn open_path_command(&mut self, argument: &str) -> Vec<Effect> {
-        let raw = argument.split_whitespace().next().unwrap_or(argument.trim());
+        let raw = argument
+            .split_whitespace()
+            .next()
+            .unwrap_or(argument.trim());
         let cwd = std::path::PathBuf::from(&self.cwd);
         match crate::fileopen::parse_reference(raw, &cwd) {
             Some(reference) => vec![Effect::OpenFile {
@@ -4002,10 +4367,14 @@ impl TuiState {
                 OnboardingStep::Provider => {
                     let len = onboarding.providers.len();
                     if len > 0 {
-                        let delta: isize = if matches!(key.code, KeyCode::Up) { -1 } else { 1 };
-                        onboarding.provider_index =
-                            (onboarding.provider_index as isize + delta).clamp(0, len as isize - 1)
-                                as usize;
+                        let delta: isize = if matches!(key.code, KeyCode::Up) {
+                            -1
+                        } else {
+                            1
+                        };
+                        onboarding.provider_index = (onboarding.provider_index as isize + delta)
+                            .clamp(0, len as isize - 1)
+                            as usize;
                         let provider = onboarding.providers[onboarding.provider_index].clone();
                         onboarding.models = self.onboarding_models_for(&provider);
                         onboarding.model_index = 0;
@@ -4014,10 +4383,14 @@ impl TuiState {
                 OnboardingStep::Model => {
                     let len = onboarding.models.len();
                     if len > 0 {
-                        let delta: isize = if matches!(key.code, KeyCode::Up) { -1 } else { 1 };
-                        onboarding.model_index =
-                            (onboarding.model_index as isize + delta).clamp(0, len as isize - 1)
-                                as usize;
+                        let delta: isize = if matches!(key.code, KeyCode::Up) {
+                            -1
+                        } else {
+                            1
+                        };
+                        onboarding.model_index = (onboarding.model_index as isize + delta)
+                            .clamp(0, len as isize - 1)
+                            as usize;
                     }
                 }
                 OnboardingStep::ApiKey => {}
@@ -4141,12 +4514,9 @@ impl TuiState {
                     match crate::memory::add_entry(&self.cwd, overlay.add_scope, &buffer) {
                         Ok(_) => {
                             self.memory_entries = crate::memory::load_entries(&self.cwd);
-                            overlay.selected =
-                                self.memory_entries.len().saturating_sub(1);
-                            overlay.message = Some(format!(
-                                "added to {} memory",
-                                overlay.add_scope.as_str()
-                            ));
+                            overlay.selected = self.memory_entries.len().saturating_sub(1);
+                            overlay.message =
+                                Some(format!("added to {} memory", overlay.add_scope.as_str()));
                             overlay.adding = None;
                         }
                         Err(err) => {
@@ -4220,7 +4590,11 @@ impl TuiState {
             }
             KeyCode::Left | KeyCode::Right => {
                 if self.settings_selected == 0 {
-                    return self.cycle_theme(if matches!(key.code, KeyCode::Left) { -1 } else { 1 });
+                    return self.cycle_theme(if matches!(key.code, KeyCode::Left) {
+                        -1
+                    } else {
+                        1
+                    });
                 }
                 if self.settings_selected == 1 {
                     self.mouse_enabled = !self.mouse_enabled;
@@ -4563,8 +4937,12 @@ impl TuiState {
         let decision = match key.code {
             KeyCode::Char('y') | KeyCode::Char('Y') => ApprovalDecision::AllowOnce,
             KeyCode::Char('a') | KeyCode::Char('A') => ApprovalDecision::AlwaysAllow,
-            KeyCode::Char('d') | KeyCode::Char('D') | KeyCode::Char('n') | KeyCode::Char('N')
-            | KeyCode::Enter | KeyCode::Esc => ApprovalDecision::Deny,
+            KeyCode::Char('d')
+            | KeyCode::Char('D')
+            | KeyCode::Char('n')
+            | KeyCode::Char('N')
+            | KeyCode::Enter
+            | KeyCode::Esc => ApprovalDecision::Deny,
             _ => return Vec::new(),
         };
         self.approval = None;
@@ -4633,11 +5011,7 @@ impl TuiState {
                     }
                 }
                 KeyCode::Enter => {
-                    if let Some(entry) = self
-                        .session_search_results
-                        .get(selected)
-                        .cloned()
-                    {
+                    if let Some(entry) = self.session_search_results.get(selected).cloned() {
                         self.session_picker = None;
                         self.session_search.clear();
                         self.session_search_results.clear();
@@ -4962,7 +5336,10 @@ impl TuiState {
                     self.provider = provider.clone();
                     self.model = id.clone();
                     self.model_picker = None;
-                    return vec![Effect::SwitchModel { provider, model: id }];
+                    return vec![Effect::SwitchModel {
+                        provider,
+                        model: id,
+                    }];
                 }
             }
             KeyCode::Backspace => {
@@ -5091,11 +5468,13 @@ impl TuiState {
             "/issue" => {
                 let argument = argument.trim();
                 if argument.is_empty() {
-                    self.info =
-                        Some("usage: /issue <n> | /issue list [query]".to_string());
+                    self.info = Some("usage: /issue <n> | /issue list [query]".to_string());
                     return Vec::new();
                 }
                 return vec![Effect::IssueCommand(argument.to_string())];
+            }
+            "/commit" => {
+                return vec![Effect::CommitCommand(argument.trim().to_string())];
             }
             "/undo" => {
                 return vec![Effect::UndoLast];
@@ -5201,7 +5580,11 @@ impl TuiState {
                 if argument.is_empty() {
                     return self.cycle_theme(1);
                 }
-                let wanted = argument.split_whitespace().next().unwrap_or("").to_ascii_lowercase();
+                let wanted = argument
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
                 if crate::theme::theme_names().contains(&wanted.as_str()) {
                     self.set_theme(&wanted);
                     return vec![Effect::SaveTheme {
@@ -5245,7 +5628,11 @@ impl TuiState {
             let available: Vec<&str> = self.agents.iter().map(|(name, _)| name.as_str()).collect();
             self.messages.push(Message::new(
                 Role::System,
-                format!("agent: {} (available: {})", self.agent, available.join(", ")),
+                format!(
+                    "agent: {} (available: {})",
+                    self.agent,
+                    available.join(", ")
+                ),
             ));
             self.scroll_from_bottom = 0;
             return Vec::new();
@@ -5254,7 +5641,10 @@ impl TuiState {
             let available: Vec<&str> = self.agents.iter().map(|(name, _)| name.as_str()).collect();
             self.messages.push(Message::new(
                 Role::System,
-                format!("unknown agent: {name} (available: {})", available.join(", ")),
+                format!(
+                    "unknown agent: {name} (available: {})",
+                    available.join(", ")
+                ),
             ));
             self.scroll_from_bottom = 0;
             return Vec::new();
@@ -5296,7 +5686,12 @@ impl TuiState {
                 if !self.is_streaming() {
                     let text = self.input.trim().to_string();
                     if !text.is_empty() {
-                        if self.history.last().map(|last| last != &text).unwrap_or(true) {
+                        if self
+                            .history
+                            .last()
+                            .map(|last| last != &text)
+                            .unwrap_or(true)
+                        {
                             self.history.push(text.clone());
                         }
                         self.history_pos = None;
@@ -5456,7 +5851,10 @@ impl TuiState {
                         .width
                         .saturating_add(1)
                         .min(SIDEBAR_MAX_PANE) as i32;
-                    let clamped = next.clamp(SIDEBAR_MIN_PANE as i32, max_width.max(SIDEBAR_MIN_PANE as i32));
+                    let clamped = next.clamp(
+                        SIDEBAR_MIN_PANE as i32,
+                        max_width.max(SIDEBAR_MIN_PANE as i32),
+                    );
                     self.sidebar_width = clamped as u16;
                     self.prefs_dirty = true;
                 }
@@ -6044,7 +6442,10 @@ mod tests {
         }));
         assert_eq!(state.jobs.len(), 1);
         assert_eq!(state.jobs[0].status, "running");
-        assert_eq!(state.jobs_output.as_ref().unwrap().lines, vec!["line".to_string()]);
+        assert_eq!(
+            state.jobs_output.as_ref().unwrap().lines,
+            vec!["line".to_string()]
+        );
         state.tab = SideTab::Files;
         let effects = state.run_palette_action("tab.jobs");
         assert_eq!(effects, vec![Effect::RefreshJobs]);
@@ -6056,7 +6457,7 @@ mod tests {
         let mut state = TuiState::new();
         typed(&mut state, "/");
         assert!(state.palette_active());
-        assert_eq!(state.palette_matches().len(), 32);
+        assert_eq!(state.palette_matches().len(), 33);
         assert!(state
             .palette_matches()
             .iter()
@@ -6142,9 +6543,7 @@ mod tests {
         state.apply(Event::App(AppEvent::ReasoningDelta(
             "thinking ".to_string(),
         )));
-        state.apply(Event::App(AppEvent::ReasoningDelta(
-            "hard".to_string(),
-        )));
+        state.apply(Event::App(AppEvent::ReasoningDelta("hard".to_string())));
         state.apply(Event::App(AppEvent::Delta("Hello".to_string())));
         state.apply(Event::App(AppEvent::Delta(", world".to_string())));
         let message = &state.messages[0];
@@ -6165,7 +6564,9 @@ mod tests {
             summary: "src/lib.rs".to_string(),
         }));
         assert_eq!(state.messages[0].tools()[0].status, ToolStatus::Running);
-        state.apply(Event::App(AppEvent::ToolCallProgress("line1\n".to_string())));
+        state.apply(Event::App(AppEvent::ToolCallProgress(
+            "line1\n".to_string(),
+        )));
         state.apply(Event::App(AppEvent::ToolCallCompleted { ok: true }));
         let call = state.messages[0].tools()[0].clone();
         assert_eq!(call.status, ToolStatus::Done);
@@ -6336,7 +6737,7 @@ mod tests {
     fn mention_picker_ignores_plain_text_and_handles_backspace() {
         let mut state = TuiState::new();
         state.apply(Event::App(AppEvent::WorkspaceFiles(vec![
-            "src/lib.rs".to_string(),
+            "src/lib.rs".to_string()
         ])));
         typed(&mut state, "plain");
         assert!(state.mention.is_none());
@@ -6657,9 +7058,10 @@ mod tests {
         state.open_new_tab();
         let labels = state.tab_labels();
         assert!(labels.iter().any(|(label, _, _)| label == "New session"));
-        state
-            .messages
-            .push(Message::new(Role::User, "a very long first prompt that will be shortened"));
+        state.messages.push(Message::new(
+            Role::User,
+            "a very long first prompt that will be shortened",
+        ));
         let labels = state.tab_labels();
         assert!(labels.iter().any(|(label, _, _)| label.ends_with('…')));
     }
@@ -6778,7 +7180,10 @@ mod tests {
         )));
         state.apply(key(KeyCode::Tab));
         state.apply(key(KeyCode::Char('c')));
-        assert_eq!(state.take_clipboard().as_deref(), Some("let x = 1;\nlet y = 2;"));
+        assert_eq!(
+            state.take_clipboard().as_deref(),
+            Some("let x = 1;\nlet y = 2;")
+        );
     }
 
     #[test]
@@ -6800,7 +7205,9 @@ mod tests {
         assert_eq!(state.model, "claude-haiku");
         assert_eq!(state.messages.len(), 1);
         assert_eq!(state.messages[0].role, Role::Divider);
-        assert!(state.messages[0].text().contains("claude-sonnet → claude-haiku"));
+        assert!(state.messages[0]
+            .text()
+            .contains("claude-sonnet → claude-haiku"));
         assert!(state.messages[0].text().contains("overloaded"));
     }
 
@@ -6903,12 +7310,22 @@ mod tests {
         let effects = state.apply(key(KeyCode::Enter));
         assert!(effects.is_empty());
         assert_eq!(state.agent, "plan");
-        assert!(state.messages.last().unwrap().text().contains("unknown agent: nope"));
+        assert!(state
+            .messages
+            .last()
+            .unwrap()
+            .text()
+            .contains("unknown agent: nope"));
 
         typed(&mut state, "/agent");
         let effects = state.apply(key(KeyCode::Enter));
         assert!(effects.is_empty());
-        assert!(state.messages.last().unwrap().text().contains("general, plan, explore"));
+        assert!(state
+            .messages
+            .last()
+            .unwrap()
+            .text()
+            .contains("general, plan, explore"));
     }
 
     #[test]
@@ -7072,6 +7489,20 @@ mod tests {
     }
 
     #[test]
+    fn commit_command_emits_commit_command_effect() {
+        let mut state = TuiState::new();
+        typed(&mut state, "/commit");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(effects, vec![Effect::CommitCommand(String::new())]);
+        typed(&mut state, "/commit --all fix parser");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(
+            effects,
+            vec![Effect::CommitCommand("--all fix parser".to_string())]
+        );
+    }
+
+    #[test]
     fn issue_command_emits_issue_command_effect() {
         let mut state = TuiState::new();
         typed(&mut state, "/issue 42");
@@ -7216,12 +7647,14 @@ mod tests {
         assert_eq!(effects, vec![Effect::RevertToCheckpoint(2)]);
         assert!(state.checkpoints_overlay.is_none());
 
-        state.apply(Event::App(AppEvent::CheckpointsList(vec![CheckpointEntry {
-            id: 1,
-            tool: "write".to_string(),
-            path: "/tmp/c.rs".to_string(),
-            timestamp: 1,
-        }])));
+        state.apply(Event::App(AppEvent::CheckpointsList(vec![
+            CheckpointEntry {
+                id: 1,
+                tool: "write".to_string(),
+                path: "/tmp/c.rs".to_string(),
+                timestamp: 1,
+            },
+        ])));
         let effects = state.apply(key(KeyCode::Esc));
         assert!(effects.is_empty());
         assert!(state.checkpoints_overlay.is_none());
@@ -7379,7 +7812,12 @@ mod tests {
             .unwrap()
             .text()
             .contains("unknown skill: nope"));
-        assert!(state.messages.last().unwrap().text().contains("reviewer, deploy"));
+        assert!(state
+            .messages
+            .last()
+            .unwrap()
+            .text()
+            .contains("reviewer, deploy"));
     }
 
     #[test]
@@ -7746,10 +8184,7 @@ mod tests {
 
     #[test]
     fn cwd_command_opens_workspace_picker_and_selecting_returns_change_effect() {
-        let root = std::env::temp_dir().join(format!(
-            "tipple-state-cwd-{}",
-            std::process::id()
-        ));
+        let root = std::env::temp_dir().join(format!("tipple-state-cwd-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("sub")).unwrap();
         let mut state = TuiState::new();
@@ -7759,13 +8194,15 @@ mod tests {
         assert!(effects.is_empty());
         let picker = state.workspace_picker.as_ref().expect("picker");
         assert_eq!(picker.current, root.display().to_string());
-        assert!(picker
-            .entries
-            .iter()
-            .any(|entry| entry.name == "sub"));
+        assert!(picker.entries.iter().any(|entry| entry.name == "sub"));
         typed(&mut state, "sub");
         let effects = state.apply(key(KeyCode::Enter));
-        let expected = root.join("sub").canonicalize().unwrap().display().to_string();
+        let expected = root
+            .join("sub")
+            .canonicalize()
+            .unwrap()
+            .display()
+            .to_string();
         assert_eq!(effects, vec![Effect::ChangeWorkspace(expected.clone())]);
         assert!(state.workspace_picker.is_none());
         assert_eq!(state.cwd, expected);
@@ -7775,10 +8212,8 @@ mod tests {
 
     #[test]
     fn cwd_command_with_path_and_missing_path() {
-        let root = std::env::temp_dir().join(format!(
-            "tipple-state-cwd-path-{}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("tipple-state-cwd-path-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("project")).unwrap();
         let mut state = TuiState::new();
@@ -7791,16 +8226,17 @@ mod tests {
         typed(&mut state, "/cwd /definitely/missing/path");
         let effects = state.apply(key(KeyCode::Enter));
         assert!(effects.is_empty());
-        assert!(state.info.as_deref().unwrap_or("").contains("not a directory"));
+        assert!(state
+            .info
+            .as_deref()
+            .unwrap_or("")
+            .contains("not a directory"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
     fn workspace_picker_browses_and_closes() {
-        let root = std::env::temp_dir().join(format!(
-            "tipple-state-browse-{}",
-            std::process::id()
-        ));
+        let root = std::env::temp_dir().join(format!("tipple-state-browse-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("child")).unwrap();
         let mut state = TuiState::new();
@@ -7812,12 +8248,19 @@ mod tests {
         let picker = state.workspace_picker.as_ref().expect("picker");
         assert_eq!(
             picker.current,
-            root.join("child").canonicalize().unwrap().display().to_string()
+            root.join("child")
+                .canonicalize()
+                .unwrap()
+                .display()
+                .to_string()
         );
         assert_eq!(picker.query, "");
         state.apply(key(KeyCode::Left));
         let picker = state.workspace_picker.as_ref().expect("picker");
-        assert_eq!(picker.current, root.canonicalize().unwrap().display().to_string());
+        assert_eq!(
+            picker.current,
+            root.canonicalize().unwrap().display().to_string()
+        );
         state.apply(key(KeyCode::Esc));
         assert!(state.workspace_picker.is_none());
         let _ = std::fs::remove_dir_all(&root);
@@ -7896,10 +8339,7 @@ mod tests {
 
     #[test]
     fn memory_overlay_lists_adds_and_removes_project_entries() {
-        let root = std::env::temp_dir().join(format!(
-            "tipple-state-memory-{}",
-            std::process::id()
-        ));
+        let root = std::env::temp_dir().join(format!("tipple-state-memory-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join(".tippletree")).unwrap();
         std::fs::write(root.join(".tippletree/memory.md"), "- Prefer small diffs\n").unwrap();
@@ -7949,10 +8389,8 @@ mod tests {
 
     #[test]
     fn memory_overlay_scope_toggle_and_selection_navigation() {
-        let root = std::env::temp_dir().join(format!(
-            "tipple-state-memory-nav-{}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("tipple-state-memory-nav-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let mut state = TuiState::new();
@@ -8045,7 +8483,10 @@ mod tests {
         let effects = state.apply(key(KeyCode::Enter));
         assert_eq!(effects.len(), 1);
         match &effects[0] {
-            Effect::ResolveReview { request_id, response } => {
+            Effect::ResolveReview {
+                request_id,
+                response,
+            } => {
                 assert_eq!(*request_id, 9);
                 assert!(response.accepted);
                 assert_eq!(
@@ -8172,7 +8613,10 @@ mod tests {
         assert!(state.permissions_overlay.is_some());
         assert_eq!(state.permissions.len(), 2);
         let effects = state.apply(key(KeyCode::Enter));
-        assert_eq!(effects, vec![Effect::TogglePermission(config_entry.clone())]);
+        assert_eq!(
+            effects,
+            vec![Effect::TogglePermission(config_entry.clone())]
+        );
         let effects = state.apply(key(KeyCode::Char('d')));
         assert!(effects.is_empty());
         assert_eq!(
@@ -8184,7 +8628,10 @@ mod tests {
         );
         state.apply(key(KeyCode::Down));
         let effects = state.apply(key(KeyCode::Enter));
-        assert_eq!(effects, vec![Effect::TogglePermission(session_entry.clone())]);
+        assert_eq!(
+            effects,
+            vec![Effect::TogglePermission(session_entry.clone())]
+        );
         let effects = state.apply(key(KeyCode::Char('d')));
         assert_eq!(effects, vec![Effect::RemoveSessionGrant(session_entry)]);
         let effects = state.apply(key(KeyCode::Char('r')));
@@ -8196,7 +8643,8 @@ mod tests {
     #[test]
     fn palette_lists_custom_themes_with_builtins() {
         let user = std::env::temp_dir().join(format!("tipple-palette-user-{}", std::process::id()));
-        let project = std::env::temp_dir().join(format!("tipple-palette-project-{}", std::process::id()));
+        let project =
+            std::env::temp_dir().join(format!("tipple-palette-project-{}", std::process::id()));
         std::fs::create_dir_all(&user).unwrap();
         std::fs::create_dir_all(&project).unwrap();
         std::fs::write(user.join("aurora.toml"), "accent = \"#112233\"\n").unwrap();
@@ -8215,7 +8663,9 @@ mod tests {
     fn prompt(state: &mut TuiState, text: &str) {
         typed(state, text);
         let effects = state.apply(key(KeyCode::Enter));
-        assert!(effects.iter().any(|effect| matches!(effect, Effect::Submit(_))));
+        assert!(effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Submit(_))));
         state.apply(Event::App(AppEvent::MessageCompleted));
     }
 
@@ -8233,9 +8683,14 @@ mod tests {
         let effects = state.apply(key(KeyCode::Enter));
         assert!(effects.iter().any(|effect| matches!(
             effect,
-            Effect::Rewind { keep_user_messages: 1, revert_checkpoint: None }
+            Effect::Rewind {
+                keep_user_messages: 1,
+                revert_checkpoint: None
+            }
         )));
-        assert!(effects.iter().any(|effect| matches!(effect, Effect::Submit(text) if text == "second edited")));
+        assert!(effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Submit(text) if text == "second edited")));
         assert_eq!(state.messages.len(), 2);
         assert_eq!(state.messages[0].text(), "first");
         assert_eq!(state.messages[1].text(), "second edited");
@@ -8270,7 +8725,10 @@ mod tests {
         let effects = state.apply(key(KeyCode::Enter));
         assert!(effects.iter().any(|effect| matches!(
             effect,
-            Effect::Rewind { keep_user_messages: 0, revert_checkpoint: None }
+            Effect::Rewind {
+                keep_user_messages: 0,
+                revert_checkpoint: None
+            }
         )));
         assert!(state.rewind_picker.is_none());
         assert!(state.messages.is_empty());
@@ -8287,7 +8745,10 @@ mod tests {
         let effects = state.apply(key(KeyCode::Enter));
         assert!(effects.iter().any(|effect| matches!(
             effect,
-            Effect::Rewind { keep_user_messages: 1, revert_checkpoint: None }
+            Effect::Rewind {
+                keep_user_messages: 1,
+                revert_checkpoint: None
+            }
         )));
         assert_eq!(state.messages.len(), 1);
         assert_eq!(state.messages[0].text(), "first");
@@ -8306,7 +8767,10 @@ mod tests {
         let effects = confirm_state.apply(key(KeyCode::Char('y')));
         assert!(effects.iter().any(|effect| matches!(
             effect,
-            Effect::Rewind { keep_user_messages: 1, revert_checkpoint: Some(7) }
+            Effect::Rewind {
+                keep_user_messages: 1,
+                revert_checkpoint: Some(7)
+            }
         )));
         assert_eq!(confirm_state.messages.len(), 1);
         assert_eq!(confirm_state.input, "two");
@@ -8322,14 +8786,18 @@ mod tests {
         typed(&mut state, "/rewind 1");
         let effects = state.apply(key(KeyCode::Enter));
         assert!(effects.is_empty());
-        assert!(state.messages.iter().any(|message| message.role == Role::System
-            && message.text().contains("cannot rewind")));
+        assert!(state.messages.iter().any(
+            |message| message.role == Role::System && message.text().contains("cannot rewind")
+        ));
         state.apply(Event::App(AppEvent::MessageCompleted));
         typed(&mut state, "/rewind 5");
         let effects = state.apply(key(KeyCode::Enter));
         assert!(effects.is_empty());
-        assert!(state.messages.iter().any(|message| message.role == Role::System
-            && message.text().contains("not enough user turns")));
+        assert!(state
+            .messages
+            .iter()
+            .any(|message| message.role == Role::System
+                && message.text().contains("not enough user turns")));
     }
 
     fn temp_workspace(label: &str) -> std::path::PathBuf {
@@ -8434,7 +8902,10 @@ mod tests {
         state.cwd = "/repo".to_string();
         typed(&mut state, "/search needle");
         state.apply(key(KeyCode::Enter));
-        let search = state.workspace_search.as_ref().expect("search overlay open");
+        let search = state
+            .workspace_search
+            .as_ref()
+            .expect("search overlay open");
         assert_eq!(search.query, "needle");
         assert_eq!(search.focus, SearchFocus::Query);
         assert!(state.take_search_request().is_none());
@@ -8470,7 +8941,11 @@ mod tests {
         state.apply(Event::Key(KeyEvent::new(KeyCode::Char('F'), modifiers)));
         assert!(state.workspace_search.is_some());
         state.workspace_search.as_mut().unwrap().query = "needle".to_string();
-        state.workspace_search.as_mut().unwrap().mark_dirty(state.elapsed_ms);
+        state
+            .workspace_search
+            .as_mut()
+            .unwrap()
+            .mark_dirty(state.elapsed_ms);
         state.apply(Event::Tick(130));
         let request = state.take_search_request().unwrap();
         let output = crate::search::SearchOutput {
@@ -8524,24 +8999,30 @@ mod tests {
         state.elapsed_ms = 200;
         let request = state.take_search_request().unwrap();
         let mut search = state.workspace_search.take().unwrap();
-        search.apply_output(request.seq + 1, SearchOutput {
-            matches: vec![crate::search::SearchMatch {
-                path: "new.rs".to_string(),
-                line: 1,
-                text: "new".to_string(),
-            }],
-            truncated: false,
-            error: None,
-        });
-        search.apply_output(request.seq, SearchOutput {
-            matches: vec![crate::search::SearchMatch {
-                path: "old.rs".to_string(),
-                line: 1,
-                text: "old".to_string(),
-            }],
-            truncated: false,
-            error: None,
-        });
+        search.apply_output(
+            request.seq + 1,
+            SearchOutput {
+                matches: vec![crate::search::SearchMatch {
+                    path: "new.rs".to_string(),
+                    line: 1,
+                    text: "new".to_string(),
+                }],
+                truncated: false,
+                error: None,
+            },
+        );
+        search.apply_output(
+            request.seq,
+            SearchOutput {
+                matches: vec![crate::search::SearchMatch {
+                    path: "old.rs".to_string(),
+                    line: 1,
+                    text: "old".to_string(),
+                }],
+                truncated: false,
+                error: None,
+            },
+        );
         assert_eq!(search.matches.len(), 1);
         assert_eq!(search.matches[0].path, "new.rs");
     }
@@ -8625,7 +9106,9 @@ mod tests {
         let mut state = TuiState::new();
         let tab_one = state.active_tab_id();
         state.session_id = "one".to_string();
-        state.messages.push(Message::new(Role::User, "first tab prompt"));
+        state
+            .messages
+            .push(Message::new(Role::User, "first tab prompt"));
         state.apply(ctrl_key('t'));
         let tab_two = state.active_tab_id();
         assert_ne!(tab_one, tab_two);
@@ -8647,7 +9130,9 @@ mod tests {
             .iter()
             .any(|message| message.text() == "background answer"));
         let labels = state.tab_labels();
-        assert!(labels.iter().any(|(_, active, streaming)| !*active && *streaming));
+        assert!(labels
+            .iter()
+            .any(|(_, active, streaming)| !*active && *streaming));
         state.apply_tab_event(tab_one, AppEvent::MessageCompleted);
         state.apply_tab_event(tab_two, AppEvent::MessageCompleted);
         let snapshot = state
@@ -8739,7 +9224,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let mut state = TuiState::new();
         state.cwd = dir.display().to_string();
-        state.messages
+        state
+            .messages
             .push(Message::new(Role::User, "hello <world>"));
         typed(&mut state, "/export html");
         state.apply(key(KeyCode::Enter));
@@ -8778,10 +9264,9 @@ mod tests {
                 && message.text().contains("no API key configured for openai")));
         state.apply(key(KeyCode::Char('a')));
         assert!(state.error_card.is_none());
-        assert!(state
-            .messages
-            .iter()
-            .any(|message| message.text().contains("auth help: run `tipple auth set openai")));
+        assert!(state.messages.iter().any(|message| message
+            .text()
+            .contains("auth help: run `tipple auth set openai")));
         state.apply(Event::App(AppEvent::TurnError(
             "provider context overflow: maximum context length".to_string(),
         )));
@@ -8791,8 +9276,4 @@ mod tests {
         state.apply(key(KeyCode::Esc));
         assert!(state.error_card.is_none());
     }
-
 }
-
-
-

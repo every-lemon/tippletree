@@ -94,7 +94,8 @@ pub fn query_matches(source: &str, path: &Path, query_text: &str) -> Result<Vec<
         .ok_or_else(|| format!("unsupported language for {}", path.display()))?;
     let tree = parse(source, language, path)?;
     let grammar = language.grammar(path);
-    let query = Query::new(&grammar, query_text).map_err(|err| format!("invalid query: {err:?}"))?;
+    let query =
+        Query::new(&grammar, query_text).map_err(|err| format!("invalid query: {err:?}"))?;
     let names = query.capture_names();
     let mut cursor = QueryCursor::new();
     let mut matches = cursor.matches(&query, tree.root_node(), source.as_bytes());
@@ -148,8 +149,15 @@ fn walk_files(root: &Path, current: &Path, collected: &mut Vec<PathBuf>) {
     }
 }
 
-pub fn target_files(workspace: &Path, path: Option<&Path>, glob_pattern: Option<&str>) -> Result<Vec<PathBuf>, String> {
-    let pattern = match glob_pattern.map(str::trim).filter(|value| !value.is_empty()) {
+pub fn target_files(
+    workspace: &Path,
+    path: Option<&Path>,
+    glob_pattern: Option<&str>,
+) -> Result<Vec<PathBuf>, String> {
+    let pattern = match glob_pattern
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
         Some(text) => Some(glob::Pattern::new(text).map_err(|err| format!("invalid glob: {err}"))?),
         None => None,
     };
@@ -254,12 +262,14 @@ pub fn replace_capture(
     replacement: &str,
     write: bool,
 ) -> Result<Value, String> {
-    let source = fs::read_to_string(path).map_err(|err| format!("cannot read {}: {err}", path.display()))?;
+    let source =
+        fs::read_to_string(path).map_err(|err| format!("cannot read {}: {err}", path.display()))?;
     let language = AstLanguage::from_path(path)
         .ok_or_else(|| format!("unsupported language for {}", path.display()))?;
     let tree = parse(&source, language, path)?;
     let grammar = language.grammar(path);
-    let query = Query::new(&grammar, query_text).map_err(|err| format!("invalid query: {err:?}"))?;
+    let query =
+        Query::new(&grammar, query_text).map_err(|err| format!("invalid query: {err:?}"))?;
     let names = query.capture_names();
     let mut cursor = QueryCursor::new();
     let mut matches = cursor.matches(&query, tree.root_node(), source.as_bytes());
@@ -288,7 +298,10 @@ pub fn replace_capture(
             }
             let rendered = render_template(replacement, &named);
             let node = capture_ref.node;
-            let old = node.utf8_text(source.as_bytes()).unwrap_or_default().to_string();
+            let old = node
+                .utf8_text(source.as_bytes())
+                .unwrap_or_default()
+                .to_string();
             let position = node.start_position();
             edits.push((
                 node.start_byte(),
@@ -310,7 +323,8 @@ pub fn replace_capture(
         updated.replace_range(*start..*end, rendered);
     }
     if write && !edits.is_empty() {
-        fs::write(path, updated).map_err(|err| format!("cannot write {}: {err}", path.display()))?;
+        fs::write(path, updated)
+            .map_err(|err| format!("cannot write {}: {err}", path.display()))?;
     }
     let changes: Vec<Value> = edits
         .iter()
@@ -340,19 +354,16 @@ fn render_template(template: &str, captures: &[(String, String)]) -> String {
     rendered
 }
 
-pub fn rename_identifier(
-    path: &Path,
-    from: &str,
-    to: &str,
-    write: bool,
-) -> Result<Value, String> {
+pub fn rename_identifier(path: &Path, from: &str, to: &str, write: bool) -> Result<Value, String> {
     let language = AstLanguage::from_path(path)
         .ok_or_else(|| format!("unsupported language for {}", path.display()))?;
     let query_text = language.identifier_query();
-    let source = fs::read_to_string(path).map_err(|err| format!("cannot read {}: {err}", path.display()))?;
+    let source =
+        fs::read_to_string(path).map_err(|err| format!("cannot read {}: {err}", path.display()))?;
     let tree = parse(&source, language, path)?;
     let grammar = language.grammar(path);
-    let query = Query::new(&grammar, query_text).map_err(|err| format!("invalid query: {err:?}"))?;
+    let query =
+        Query::new(&grammar, query_text).map_err(|err| format!("invalid query: {err:?}"))?;
     let names = query.capture_names();
     let mut cursor = QueryCursor::new();
     let mut matches = cursor.matches(&query, tree.root_node(), source.as_bytes());
@@ -370,7 +381,12 @@ pub fn rename_identifier(
             let text = node.utf8_text(source.as_bytes()).unwrap_or_default();
             if text == from {
                 let position = node.start_position();
-                edits.push((node.start_byte(), node.end_byte(), position.row + 1, position.column + 1));
+                edits.push((
+                    node.start_byte(),
+                    node.end_byte(),
+                    position.row + 1,
+                    position.column + 1,
+                ));
             }
         }
     }
@@ -383,7 +399,8 @@ pub fn rename_identifier(
         updated.replace_range(*start..*end, to);
     }
     if write && !edits.is_empty() {
-        fs::write(path, updated).map_err(|err| format!("cannot write {}: {err}", path.display()))?;
+        fs::write(path, updated)
+            .map_err(|err| format!("cannot write {}: {err}", path.display()))?;
     }
     let changes: Vec<Value> = edits
         .iter()
@@ -413,7 +430,9 @@ mod tests {
         let dir = temp_dir("ast-search");
         let file = dir.join("lib.rs");
         fs::write(&file, "fn hello() {}\nfn world() {}\n").unwrap();
-        let result = structural_search(&dir, "(function_item name: (identifier) @name)", None, None).unwrap();
+        let result =
+            structural_search(&dir, "(function_item name: (identifier) @name)", None, None)
+                .unwrap();
         assert_eq!(result["count"], 2);
         assert_eq!(result["matches"][0]["capture"], "name");
         assert_eq!(result["matches"][0]["text"], "hello");
@@ -455,8 +474,18 @@ mod tests {
     fn go_struct_query_and_unsupported_files() {
         let dir = temp_dir("ast-go");
         let file = dir.join("main.go");
-        fs::write(&file, "package main\n\ntype Server struct{}\n\ntype Client struct{}\n").unwrap();
-        let result = structural_search(&dir, "(type_declaration (type_spec name: (type_identifier) @type))", None, None).unwrap();
+        fs::write(
+            &file,
+            "package main\n\ntype Server struct{}\n\ntype Client struct{}\n",
+        )
+        .unwrap();
+        let result = structural_search(
+            &dir,
+            "(type_declaration (type_spec name: (type_identifier) @type))",
+            None,
+            None,
+        )
+        .unwrap();
         assert_eq!(result["count"], 2);
         let notes = dir.join("notes.txt");
         fs::write(&notes, "hello").unwrap();

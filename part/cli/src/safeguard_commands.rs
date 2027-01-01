@@ -102,7 +102,9 @@ pub fn safeguard_command(args: SafeguardArgs) -> Output {
                 };
             }
             match &decision {
-                Decision::Allow => Output::ok("allowed: no offensive security intent detected".to_string()),
+                Decision::Allow => {
+                    Output::ok("allowed: no offensive security intent detected".to_string())
+                }
                 Decision::Block(finding) | Decision::Confirm(finding) => {
                     let verdict = match &decision {
                         Decision::Confirm(_) => "confirmation required",

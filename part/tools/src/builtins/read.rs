@@ -3,10 +3,10 @@ use std::fs;
 use serde_json::{json, Value};
 
 use crate::registry::Tool;
-use tipple_config::Permission;
 use crate::types::{ToolContext, ToolDisplay, ToolError, ToolKind, ToolOutput};
-use tipple_sandbox::PathMode;
 use crate::util::{first_lines, path_to_display, truncate_output};
+use tipple_config::Permission;
+use tipple_sandbox::PathMode;
 
 const MAX_CONTENT_CHARS: usize = 100_000;
 
@@ -57,10 +57,7 @@ impl Tool for ReadTool {
         };
         let lines: Vec<&str> = content.lines().collect();
         let total = lines.len();
-        let start = input
-            .get("start_line")
-            .and_then(Value::as_u64)
-            .unwrap_or(1) as usize;
+        let start = input.get("start_line").and_then(Value::as_u64).unwrap_or(1) as usize;
         let end = input
             .get("end_line")
             .and_then(Value::as_u64)
@@ -103,7 +100,10 @@ mod tests {
         let ctx = ToolContext::new(&dir);
         let tool = ReadTool;
         let output = tool
-            .execute(json!({"path": "sample.txt", "start_line": 2, "end_line": 3}), &ctx)
+            .execute(
+                json!({"path": "sample.txt", "start_line": 2, "end_line": 3}),
+                &ctx,
+            )
             .await
             .unwrap();
         assert!(!output.is_error);

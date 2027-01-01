@@ -298,8 +298,14 @@ mod tests {
     #[test]
     fn rejects_unsafe_manifest_values() {
         assert!(PluginManifest::parse("name = \"../evil\"\nversion = \"1.0.0\"\n").is_err());
-        assert!(PluginManifest::parse("name = \"ok\"\nversion = \"1.0.0\"\nskills = \"../shared\"\n").is_err());
-        assert!(PluginManifest::parse("name = \"ok\"\nversion = \"1.0.0\"\nskills = \"/etc\"\n").is_err());
+        assert!(PluginManifest::parse(
+            "name = \"ok\"\nversion = \"1.0.0\"\nskills = \"../shared\"\n"
+        )
+        .is_err());
+        assert!(
+            PluginManifest::parse("name = \"ok\"\nversion = \"1.0.0\"\nskills = \"/etc\"\n")
+                .is_err()
+        );
         assert!(PluginManifest::parse("name = \"ok\"\nversion = \"\"\n").is_err());
         assert!(PluginManifest::parse(
             "name = \"ok\"\nversion = \"1\"\n[[hooks]]\nevent = \"nope\"\ncommand = \"run.sh\"\n"

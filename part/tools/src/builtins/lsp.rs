@@ -21,11 +21,16 @@ fn resolve_file(ctx: &ToolContext, path: &str) -> Result<PathBuf, ToolError> {
     }
     let candidate = Path::new(trimmed);
     if candidate.is_absolute()
-        || candidate
-            .components()
-            .any(|component| matches!(component, Component::ParentDir | Component::RootDir | Component::Prefix(_)))
+        || candidate.components().any(|component| {
+            matches!(
+                component,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        })
     {
-        return Err(ToolError::InvalidArgs("path must stay inside the workspace".to_string()));
+        return Err(ToolError::InvalidArgs(
+            "path must stay inside the workspace".to_string(),
+        ));
     }
     let resolved = workspace_root(ctx).join(candidate);
     if let Some(sandbox) = &ctx.sandbox {
@@ -37,7 +42,13 @@ fn resolve_file(ctx: &ToolContext, path: &str) -> Result<PathBuf, ToolError> {
 }
 
 fn preview_content(content: String) -> String {
-    content.lines().next().unwrap_or("").chars().take(120).collect()
+    content
+        .lines()
+        .next()
+        .unwrap_or("")
+        .chars()
+        .take(120)
+        .collect()
 }
 
 pub struct LspTool;
@@ -84,9 +95,9 @@ impl Tool for LspTool {
             if let Some(items) = input.get("files").and_then(Value::as_array) {
                 let mut files = Vec::new();
                 for item in items {
-                    let text = item
-                        .as_str()
-                        .ok_or_else(|| ToolError::InvalidArgs("files must be strings".to_string()))?;
+                    let text = item.as_str().ok_or_else(|| {
+                        ToolError::InvalidArgs("files must be strings".to_string())
+                    })?;
                     files.push(resolve_file(ctx, text)?);
                 }
                 return match lsp_support::diagnostics_for_files(&cwd, &files).await {
@@ -118,8 +129,8 @@ impl Tool for LspTool {
             .map(|value| value as u32);
         match lsp_support::lsp_action(&cwd, action, &path, line, character).await {
             Ok(result) => {
-                let content = serde_json::to_string_pretty(&result)
-                    .unwrap_or_else(|_| "{}".to_string());
+                let content =
+                    serde_json::to_string_pretty(&result).unwrap_or_else(|_| "{}".to_string());
                 Ok(ToolOutput::new(
                     content.clone(),
                     ToolDisplay::new(ToolKind::Other, format!("lsp {action}"))

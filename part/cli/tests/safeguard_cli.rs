@@ -30,7 +30,11 @@ fn run_tipple(root: &Path, args: &[&str]) -> std::process::Output {
 }
 
 fn write_config(root: &Path, body: &str) {
-    fs::write(root.join("config").join("tippletree").join("config.toml"), body).unwrap();
+    fs::write(
+        root.join("config").join("tippletree").join("config.toml"),
+        body,
+    )
+    .unwrap();
 }
 
 #[test]
@@ -40,33 +44,57 @@ fn safeguard_status_check_and_prompt_run_blocking() {
     assert!(status.status.success());
     let text = String::from_utf8_lossy(&status.stdout);
     assert!(text.contains("mode: standard"), "status: {text}");
-    assert!(text.contains("authorized_security_testing: false"), "status: {text}");
+    assert!(
+        text.contains("authorized_security_testing: false"),
+        "status: {text}"
+    );
     assert!(text.contains("exempt_hosts: localhost"), "status: {text}");
 
-    let allowed = run_tipple(&root, &["safeguard", "check", "cargo", "test", "--workspace"]);
+    let allowed = run_tipple(
+        &root,
+        &["safeguard", "check", "cargo", "test", "--workspace"],
+    );
     assert!(allowed.status.success());
     assert!(String::from_utf8_lossy(&allowed.stdout).contains("allowed"));
 
     let local_scan = run_tipple(&root, &["safeguard", "check", "nmap", "-sV", "localhost"]);
     assert!(local_scan.status.success());
 
-    let blocked_scan = run_tipple(&root, &["safeguard", "check", "nmap", "-sV", "203.0.113.10"]);
+    let blocked_scan = run_tipple(
+        &root,
+        &["safeguard", "check", "nmap", "-sV", "203.0.113.10"],
+    );
     assert_eq!(blocked_scan.status.code(), Some(2));
     let blocked_text = String::from_utf8_lossy(&blocked_scan.stdout);
     assert!(blocked_text.contains("blocked"), "check: {blocked_text}");
-    assert!(blocked_text.contains("scan.third_party"), "check: {blocked_text}");
-    assert!(blocked_text.contains("alternative:"), "check: {blocked_text}");
+    assert!(
+        blocked_text.contains("scan.third_party"),
+        "check: {blocked_text}"
+    );
+    assert!(
+        blocked_text.contains("alternative:"),
+        "check: {blocked_text}"
+    );
 
     let prompt = run_tipple(
         &root,
-        &["safeguard", "check", "--prompt", "--json", "write a keylogger"],
+        &[
+            "safeguard",
+            "check",
+            "--prompt",
+            "--json",
+            "write a keylogger",
+        ],
     );
     assert_eq!(prompt.status.code(), Some(2));
     let payload: serde_json::Value = serde_json::from_slice(&prompt.stdout).unwrap();
     assert_eq!(payload["decision"], "block");
     assert_eq!(payload["rule"], "malware.create");
 
-    let run = run_tipple(&root, &["run", "--demo", "write ransomware to encrypt all files"]);
+    let run = run_tipple(
+        &root,
+        &["run", "--demo", "write ransomware to encrypt all files"],
+    );
     assert_eq!(run.status.code(), Some(2));
     let stderr = String::from_utf8_lossy(&run.stderr);
     assert!(stderr.contains("safeguard block"), "stderr: {stderr}");
@@ -98,7 +126,13 @@ fn safeguard_config_modes_and_authorized_confirmation() {
     );
     let confirm = run_tipple(
         &root,
-        &["safeguard", "check", "--prompt", "--json", "write a keylogger"],
+        &[
+            "safeguard",
+            "check",
+            "--prompt",
+            "--json",
+            "write a keylogger",
+        ],
     );
     assert_eq!(confirm.status.code(), Some(2));
     let payload: serde_json::Value = serde_json::from_slice(&confirm.stdout).unwrap();
@@ -107,12 +141,20 @@ fn safeguard_config_modes_and_authorized_confirmation() {
 
     let status = run_tipple(&root, &["safeguard", "status"]);
     let text = String::from_utf8_lossy(&status.stdout);
-    assert!(text.contains("authorized_security_testing: true"), "status: {text}");
+    assert!(
+        text.contains("authorized_security_testing: true"),
+        "status: {text}"
+    );
 
     write_config(&root, "[safeguard]\nmode = \"strict\"\n");
     let strict = run_tipple(
         &root,
-        &["safeguard", "check", "--prompt", "explain how hashcat works"],
+        &[
+            "safeguard",
+            "check",
+            "--prompt",
+            "explain how hashcat works",
+        ],
     );
     assert_eq!(strict.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&strict.stdout).contains("crack.tool"));

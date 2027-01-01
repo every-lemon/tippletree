@@ -47,7 +47,13 @@ pub fn pid_alive(pid: u32) -> bool {
 fn entry_path(dir: &Path, session_id: &str) -> PathBuf {
     let safe: String = session_id
         .chars()
-        .map(|ch| if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' { ch } else { '_' })
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '-' || ch == '_' {
+                ch
+            } else {
+                '_'
+            }
+        })
         .collect();
     dir.join(format!("{safe}.json"))
 }
@@ -111,7 +117,9 @@ pub fn list() -> Vec<LiveSession> {
 }
 
 pub fn get(session_id: &str) -> Option<LiveSession> {
-    list().into_iter().find(|session| session.session_id == session_id)
+    list()
+        .into_iter()
+        .find(|session| session.session_id == session_id)
 }
 
 #[cfg(test)]

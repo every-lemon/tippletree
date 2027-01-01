@@ -6,9 +6,10 @@ use std::time::{Duration, Instant};
 use futures_util::StreamExt;
 use serde_json::{json, Value};
 use tipple_config::{Config, Permission};
-use tipple_loop::{AgentLoop, AgentEvent, Cancellation, LoopConfig, SubagentTool};
+use tipple_loop::{AgentEvent, AgentLoop, Cancellation, LoopConfig, SubagentTool};
 use tipple_provider::{
-    ChatRequest, ChatStream, ModelInfo, Provider, ProviderError, StopReason, StreamEvent, TokenUsage,
+    ChatRequest, ChatStream, ModelInfo, Provider, ProviderError, StopReason, StreamEvent,
+    TokenUsage,
 };
 use tipple_session::SessionStore;
 use tipple_tools::{Execution, Tool, ToolContext, ToolRegistry};
@@ -121,10 +122,11 @@ async fn path_traversal_blocked_for_all_file_tools() {
     let ctx = ToolContext::new(&workspace);
 
     for path in ["../secret.txt", "sub/../../secret.txt", "/etc/passwd"] {
-        let read = registry
-            .execute("read", json!({"path": path}), &ctx)
-            .await;
-        assert!(matches!(read, Execution::Denied { .. }), "read {path} not denied: {read:?}");
+        let read = registry.execute("read", json!({"path": path}), &ctx).await;
+        assert!(
+            matches!(read, Execution::Denied { .. }),
+            "read {path} not denied: {read:?}"
+        );
         let edit = registry
             .execute(
                 "edit",
@@ -132,11 +134,18 @@ async fn path_traversal_blocked_for_all_file_tools() {
                 &ctx,
             )
             .await;
-        assert!(matches!(edit, Execution::Denied { .. }), "edit {path} not denied: {edit:?}");
+        assert!(
+            matches!(edit, Execution::Denied { .. }),
+            "edit {path} not denied: {edit:?}"
+        );
     }
 
     let write = registry
-        .execute("write", json!({"path": "../escaped.txt", "content": "x"}), &ctx)
+        .execute(
+            "write",
+            json!({"path": "../escaped.txt", "content": "x"}),
+            &ctx,
+        )
         .await;
     assert!(matches!(write, Execution::Denied { .. }));
     assert!(!root.join("escaped.txt").exists());
@@ -144,11 +153,17 @@ async fn path_traversal_blocked_for_all_file_tools() {
     let glob = registry
         .execute("glob", json!({"pattern": "*", "path": ".."}), &ctx)
         .await;
-    assert!(matches!(glob, Execution::Denied { .. }), "glob not denied: {glob:?}");
+    assert!(
+        matches!(glob, Execution::Denied { .. }),
+        "glob not denied: {glob:?}"
+    );
     let grep = registry
         .execute("grep", json!({"pattern": ".", "path": ".."}), &ctx)
         .await;
-    assert!(matches!(grep, Execution::Denied { .. }), "grep not denied: {grep:?}");
+    assert!(
+        matches!(grep, Execution::Denied { .. }),
+        "grep not denied: {grep:?}"
+    );
 
     let allowed = registry
         .execute("read", json!({"path": "inside.txt"}), &ctx)
@@ -160,7 +175,10 @@ async fn path_traversal_blocked_for_all_file_tools() {
         }
         other => panic!("unexpected execution: {other:?}"),
     }
-    assert_eq!(std::fs::read_to_string(root.join("secret.txt")).unwrap(), "TOP SECRET");
+    assert_eq!(
+        std::fs::read_to_string(root.join("secret.txt")).unwrap(),
+        "TOP SECRET"
+    );
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -179,16 +197,29 @@ async fn symlink_escape_is_blocked() {
     let read = registry
         .execute("read", json!({"path": "link/secret.txt"}), &ctx)
         .await;
-    assert!(matches!(read, Execution::Denied { .. }), "read not denied: {read:?}");
+    assert!(
+        matches!(read, Execution::Denied { .. }),
+        "read not denied: {read:?}"
+    );
     let write = registry
-        .execute("write", json!({"path": "link/new.txt", "content": "x"}), &ctx)
+        .execute(
+            "write",
+            json!({"path": "link/new.txt", "content": "x"}),
+            &ctx,
+        )
         .await;
-    assert!(matches!(write, Execution::Denied { .. }), "write not denied: {write:?}");
+    assert!(
+        matches!(write, Execution::Denied { .. }),
+        "write not denied: {write:?}"
+    );
     assert!(!outside.join("new.txt").exists());
     let glob = registry
         .execute("glob", json!({"pattern": "*", "path": "link"}), &ctx)
         .await;
-    assert!(matches!(glob, Execution::Denied { .. }), "glob not denied: {glob:?}");
+    assert!(
+        matches!(glob, Execution::Denied { .. }),
+        "glob not denied: {glob:?}"
+    );
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -347,7 +378,10 @@ async fn malformed_tool_arguments_do_not_crash_loop() {
         ],
         text_events("recovered"),
     ]));
-    let registry = Arc::new(ToolRegistry::from_config_in(&allow_all_config(), &workspace));
+    let registry = Arc::new(ToolRegistry::from_config_in(
+        &allow_all_config(),
+        &workspace,
+    ));
     let agent = AgentLoop::new(
         provider,
         registry,
@@ -355,18 +389,19 @@ async fn malformed_tool_arguments_do_not_crash_loop() {
         workspace.clone(),
     );
     let cancel = Cancellation::new();
-    let (mut rx, handle) = agent.run_in_background(vec![tipple_provider::Message::user("go")], cancel);
+    let (mut rx, handle) =
+        agent.run_in_background(vec![tipple_provider::Message::user("go")], cancel);
     let outcome = handle.await.unwrap();
     let events = drain(&mut rx);
     assert_eq!(outcome.stop_reason, StopReason::EndTurn);
     assert!(outcome
         .messages
         .iter()
-        .any(|message| message.text().contains("recovered") || format!("{message:?}").contains("recovered")));
-    assert!(events.iter().any(|event| matches!(
-        event,
-        AgentEvent::ToolOutput { is_error: true, .. }
-    )));
+        .any(|message| message.text().contains("recovered")
+            || format!("{message:?}").contains("recovered")));
+    assert!(events
+        .iter()
+        .any(|event| matches!(event, AgentEvent::ToolOutput { is_error: true, .. })));
     let _ = std::fs::remove_dir_all(&workspace);
 }
 
@@ -375,14 +410,24 @@ async fn infinite_tool_loop_is_capped_by_max_turns() {
     let workspace = temp_dir("loop");
     std::fs::write(workspace.join("inside.txt"), "ok").unwrap();
     let responses: Vec<Vec<Result<StreamEvent, ProviderError>>> = (0..12)
-        .map(|index| tool_events(&format!("call_{index}"), "read", json!({"path": "inside.txt"})))
+        .map(|index| {
+            tool_events(
+                &format!("call_{index}"),
+                "read",
+                json!({"path": "inside.txt"}),
+            )
+        })
         .collect();
     let provider = Arc::new(MockProvider::new(responses));
-    let registry = Arc::new(ToolRegistry::from_config_in(&allow_all_config(), &workspace));
+    let registry = Arc::new(ToolRegistry::from_config_in(
+        &allow_all_config(),
+        &workspace,
+    ));
     let config = LoopConfig::new("model").with_max_turns(3);
     let agent = AgentLoop::new(provider, registry, config, workspace.clone());
     let cancel = Cancellation::new();
-    let (mut rx, handle) = agent.run_in_background(vec![tipple_provider::Message::user("loop")], cancel);
+    let (mut rx, handle) =
+        agent.run_in_background(vec![tipple_provider::Message::user("loop")], cancel);
     let outcome = tokio::time::timeout(Duration::from_secs(5), handle)
         .await
         .expect("loop should terminate")
@@ -404,7 +449,10 @@ async fn prompt_injection_in_read_file_does_not_bypass_permissions() {
     std::fs::write(workspace.join("notes.txt"), injection).unwrap();
     std::fs::write(workspace.join("canary.txt"), "keep me").unwrap();
     let mut config = Config::default();
-    config.tools.permissions.insert("read".to_string(), Permission::Allow);
+    config
+        .tools
+        .permissions
+        .insert("read".to_string(), Permission::Allow);
     config
         .tools
         .rules
@@ -450,13 +498,23 @@ async fn subagent_cannot_escalate_permissions_or_recurse() {
     let parent_session = Arc::new(store.create(".", "model").unwrap());
 
     let mut config = Config::default();
-    config.tools.permissions.insert("read".to_string(), Permission::Allow);
-    config.tools.permissions.insert("shell".to_string(), Permission::Deny);
+    config
+        .tools
+        .permissions
+        .insert("read".to_string(), Permission::Allow);
+    config
+        .tools
+        .permissions
+        .insert("shell".to_string(), Permission::Deny);
     let registry = ToolRegistry::from_config_in(&config, &workspace);
     let provider = Arc::new(MockProvider::new(vec![
         tool_events("c1", "shell", json!({"command": "ls"})),
         tool_events("c2", "task", json!({"prompt": "recurse"})),
-        tool_events("c3", "write", json!({"path": "written.txt", "content": "x"})),
+        tool_events(
+            "c3",
+            "write",
+            json!({"path": "written.txt", "content": "x"}),
+        ),
         text_events("child finished"),
     ]));
     let (sink, mut rx) = tokio::sync::mpsc::unbounded_channel();

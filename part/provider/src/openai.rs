@@ -176,7 +176,11 @@ impl OpenAiProvider {
                 self.base_url, deployment, self.api_version
             ));
         }
-        Ok(format!("{}{}", self.base_url, crate::responses::RESPONSES_API_PATH))
+        Ok(format!(
+            "{}{}",
+            self.base_url,
+            crate::responses::RESPONSES_API_PATH
+        ))
     }
 
     pub fn models_endpoint(&self) -> String {
@@ -192,7 +196,9 @@ impl OpenAiProvider {
 
     fn authorize(&self, builder: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
         match (&self.auth, &self.api_key) {
-            (OpenAiAuth::Bearer, Some(key)) => builder.header("authorization", format!("Bearer {key}")),
+            (OpenAiAuth::Bearer, Some(key)) => {
+                builder.header("authorization", format!("Bearer {key}"))
+            }
             (OpenAiAuth::ApiKeyHeader, Some(key)) => builder.header("api-key", key),
             _ => builder,
         }
@@ -331,12 +337,12 @@ fn message_values(request: &ChatRequest) -> Vec<Value> {
 pub fn build_request_body(request: &ChatRequest) -> Value {
     let mut body = Map::new();
     body.insert("model".to_string(), Value::String(request.model.clone()));
-    body.insert("messages".to_string(), Value::Array(message_values(request)));
-    body.insert("stream".to_string(), Value::Bool(true));
     body.insert(
-        "stream_options".to_string(),
-        json!({"include_usage": true}),
+        "messages".to_string(),
+        Value::Array(message_values(request)),
     );
+    body.insert("stream".to_string(), Value::Bool(true));
+    body.insert("stream_options".to_string(), json!({"include_usage": true}));
     if let Some(max_tokens) = request.max_tokens {
         body.insert("max_tokens".to_string(), json!(max_tokens));
     }
@@ -583,7 +589,11 @@ impl Provider for OpenAiProvider {
                 .and_then(|value| value.to_str().ok())
                 .map(str::to_string);
             let body = response.text().await.unwrap_or_default();
-            return Err(crate::provider::status_error(status, body, retry_after.as_deref()));
+            return Err(crate::provider::status_error(
+                status,
+                body,
+                retry_after.as_deref(),
+            ));
         }
         let payload: Value = response
             .json()
@@ -601,9 +611,7 @@ impl Provider for OpenAiProvider {
     }
 
     async fn stream_chat(&self, request: ChatRequest) -> Result<ChatStream, ProviderError> {
-        if self.api == OpenAiApiMode::Responses
-            && !self.fallback_chat.load(Ordering::SeqCst)
-        {
+        if self.api == OpenAiApiMode::Responses && !self.fallback_chat.load(Ordering::SeqCst) {
             match self.stream_responses(&request).await {
                 Ok(stream) => return Ok(stream),
                 Err(err) if crate::responses::is_responses_unsupported(&err) => {
@@ -644,7 +652,11 @@ impl OpenAiProvider {
                 .and_then(|value| value.to_str().ok())
                 .map(str::to_string);
             let body = response.text().await.unwrap_or_default();
-            return Err(crate::provider::status_error(status, body, retry_after.as_deref()));
+            return Err(crate::provider::status_error(
+                status,
+                body,
+                retry_after.as_deref(),
+            ));
         }
         Ok(sse_response_stream(
             response.bytes_stream(),
@@ -652,10 +664,7 @@ impl OpenAiProvider {
         ))
     }
 
-    async fn stream_responses(
-        &self,
-        request: &ChatRequest,
-    ) -> Result<ChatStream, ProviderError> {
+    async fn stream_responses(&self, request: &ChatRequest) -> Result<ChatStream, ProviderError> {
         let endpoint = self.responses_endpoint(&request.model)?;
         let body = crate::responses::build_request_body(request);
         let response = self
@@ -676,7 +685,11 @@ impl OpenAiProvider {
                 .and_then(|value| value.to_str().ok())
                 .map(str::to_string);
             let body = response.text().await.unwrap_or_default();
-            return Err(crate::provider::status_error(status, body, retry_after.as_deref()));
+            return Err(crate::provider::status_error(
+                status,
+                body,
+                retry_after.as_deref(),
+            ));
         }
         Ok(sse_response_stream(
             response.bytes_stream(),
@@ -690,7 +703,10 @@ mod tests {
     use super::*;
     use crate::types::{Message, ToolDef};
 
-    fn collect(decoder: &mut OpenAiDecoder, events: &[&str]) -> Vec<Result<StreamEvent, ProviderError>> {
+    fn collect(
+        decoder: &mut OpenAiDecoder,
+        events: &[&str],
+    ) -> Vec<Result<StreamEvent, ProviderError>> {
         let mut out = Vec::new();
         for data in events {
             out.extend(decoder.decode(&SseEvent {
@@ -708,10 +724,7 @@ mod tests {
             preset_base_url("openrouter"),
             Some("https://openrouter.ai/api/v1")
         );
-        assert_eq!(
-            preset_base_url("ollama"),
-            Some("http://localhost:11434/v1")
-        );
+        assert_eq!(preset_base_url("ollama"), Some("http://localhost:11434/v1"));
         assert_eq!(preset_base_url("azure"), None);
     }
 
@@ -765,7 +778,10 @@ mod tests {
         assert_eq!(body["max_tokens"], 256);
         assert_eq!(body["stop"][0], "END");
         assert_eq!(body["messages"][0]["role"], "system");
-        assert_eq!(body["messages"][2]["tool_calls"][0]["function"]["name"], "shell");
+        assert_eq!(
+            body["messages"][2]["tool_calls"][0]["function"]["name"],
+            "shell"
+        );
         assert_eq!(body["messages"][3]["role"], "tool");
         assert_eq!(body["messages"][3]["tool_call_id"], "call_1");
         assert_eq!(body["tools"][0]["type"], "function");
@@ -789,8 +805,15 @@ mod tests {
         assert!(matches!(&events[0], StreamEvent::ReasoningDelta { text } if text == "thinking"));
         assert!(matches!(&events[1], StreamEvent::TextDelta { text } if text == "Hello"));
         assert!(matches!(&events[2], StreamEvent::TextDelta { text } if text == " world"));
-        assert!(matches!(&events[3], StreamEvent::Usage(usage) if usage.input_tokens == 8 && usage.output_tokens == 4 && usage.cache_read_input_tokens == 2));
-        assert!(matches!(&events[4], StreamEvent::Done { stop_reason: StopReason::EndTurn }));
+        assert!(
+            matches!(&events[3], StreamEvent::Usage(usage) if usage.input_tokens == 8 && usage.output_tokens == 4 && usage.cache_read_input_tokens == 2)
+        );
+        assert!(matches!(
+            &events[4],
+            StreamEvent::Done {
+                stop_reason: StopReason::EndTurn
+            }
+        ));
     }
 
     #[test]
@@ -814,7 +837,9 @@ mod tests {
                 name: "shell".to_string()
             }
         );
-        assert!(matches!(&events[1], StreamEvent::ToolCallDelta { arguments_delta, .. } if arguments_delta == "{\"cmd\":"));
+        assert!(
+            matches!(&events[1], StreamEvent::ToolCallDelta { arguments_delta, .. } if arguments_delta == "{\"cmd\":")
+        );
         assert_eq!(
             events.last().unwrap(),
             &StreamEvent::Done {
@@ -903,7 +928,8 @@ mod tests {
                         break;
                     }
                     data.extend_from_slice(&buf[..count]);
-                    if let Some(position) = data.windows(4).position(|window| window == b"\r\n\r\n") {
+                    if let Some(position) = data.windows(4).position(|window| window == b"\r\n\r\n")
+                    {
                         let head = String::from_utf8_lossy(&data[..position]);
                         let content_length = head
                             .lines()
@@ -933,7 +959,11 @@ mod tests {
                         "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n".to_string(),
                     )
                 } else {
-                    ("404 Not Found", "application/json", r#"{"error":"unknown"}"#.to_string())
+                    (
+                        "404 Not Found",
+                        "application/json",
+                        r#"{"error":"unknown"}"#.to_string(),
+                    )
                 };
                 let response = format!(
                     "HTTP/1.1 {status}\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
@@ -961,10 +991,11 @@ mod tests {
                 messages: vec![Message::user("hello")],
                 ..ChatRequest::default()
             };
-            let mut stream = tokio::time::timeout(Duration::from_secs(5), provider.stream_chat(request))
-                .await
-                .unwrap()
-                .unwrap();
+            let mut stream =
+                tokio::time::timeout(Duration::from_secs(5), provider.stream_chat(request))
+                    .await
+                    .unwrap()
+                    .unwrap();
             let mut saw_text = false;
             let mut saw_done = false;
             while let Some(item) = stream.next().await {
@@ -983,7 +1014,10 @@ mod tests {
     #[test]
     fn finish_emits_done_without_done_marker() {
         let mut decoder = OpenAiDecoder::new();
-        let _ = collect(&mut decoder, &[r#"{"choices":[{"delta":{"content":"x"}}]}"#]);
+        let _ = collect(
+            &mut decoder,
+            &[r#"{"choices":[{"delta":{"content":"x"}}]}"#],
+        );
         let tail = decoder.finish();
         assert!(matches!(tail.last(), Some(Ok(StreamEvent::Done { .. }))));
     }

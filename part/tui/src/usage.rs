@@ -61,8 +61,8 @@ pub fn bar(cost_micros: u64, max_micros: u64, width: usize) -> String {
     let filled = if max_micros == 0 || cost_micros == 0 {
         0
     } else {
-        let scaled = (cost_micros as u128 * width as u128 + (max_micros as u128 / 2))
-            / max_micros as u128;
+        let scaled =
+            (cost_micros as u128 * width as u128 + (max_micros as u128 / 2)) / max_micros as u128;
         (scaled as usize).clamp(1, width)
     };
     let mut out = String::new();

@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use crate::staging::{cleanup_staging, read_manifest, verify_sha256, StagingManifest};
-use crate::{backup_path, format_verify_args, VerifyRequest};
 use crate::UpdateError;
+use crate::{backup_path, format_verify_args, VerifyRequest};
 
 pub const APPLY_FLAG: &str = "--apply-update";
 pub const VERIFY_FLAG: &str = "--verify-update";
@@ -36,8 +36,9 @@ impl FileSystem for RealFs {
     }
 
     fn rename(&self, from: &Path, to: &Path) -> Result<(), UpdateError> {
-        fs::rename(from, to)
-            .map_err(|err| UpdateError::Io(format!("{} -> {}: {err}", from.display(), to.display())))
+        fs::rename(from, to).map_err(|err| {
+            UpdateError::Io(format!("{} -> {}: {err}", from.display(), to.display()))
+        })
     }
 
     fn remove_file(&self, path: &Path) -> Result<(), UpdateError> {
@@ -128,13 +129,11 @@ pub fn parse_apply_args(args: &[String]) -> Result<ApplyRequest, UpdateError> {
         }
         index += 2;
     }
-    let staged = staged
-        .ok_or_else(|| UpdateError::Parse("missing staged binary".to_string()))?;
+    let staged = staged.ok_or_else(|| UpdateError::Parse("missing staged binary".to_string()))?;
     let target = match target {
         Some(target) => target,
-        None => std::env::current_exe().map_err(|err| {
-            UpdateError::Parse(format!("cannot locate target binary: {err}"))
-        })?,
+        None => std::env::current_exe()
+            .map_err(|err| UpdateError::Parse(format!("cannot locate target binary: {err}")))?,
     };
     let backup = backup.unwrap_or_else(|| backup_path(&target));
     let staging_dir = staging_dir.unwrap_or_else(|| {
@@ -322,10 +321,7 @@ pub fn verify_main(args: &[String]) -> i32 {
     ) {
         Ok(_) => {
             println!("health: ok");
-            println!(
-                "tippletree {} installed and verified",
-                tipple_core::VERSION
-            );
+            println!("tippletree {} installed and verified", tipple_core::VERSION);
             0
         }
         Err(err) => {
@@ -374,7 +370,9 @@ mod tests {
         }
 
         fn write(&self, path: &Path, bytes: &[u8]) -> Result<(), UpdateError> {
-            self.files.borrow_mut().insert(path.to_path_buf(), bytes.to_vec());
+            self.files
+                .borrow_mut()
+                .insert(path.to_path_buf(), bytes.to_vec());
             Ok(())
         }
 
@@ -391,7 +389,9 @@ mod tests {
         }
 
         fn remove_dir_all(&self, path: &Path) -> Result<(), UpdateError> {
-            self.files.borrow_mut().retain(|key, _| !key.starts_with(path));
+            self.files
+                .borrow_mut()
+                .retain(|key, _| !key.starts_with(path));
             Ok(())
         }
 

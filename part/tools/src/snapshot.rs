@@ -95,7 +95,9 @@ impl SnapshotStore {
             let Ok(metadata) = fs::metadata(&source) else {
                 continue;
             };
-            if file_count >= limits.max_files || total_bytes.saturating_add(metadata.len()) > limits.max_bytes {
+            if file_count >= limits.max_files
+                || total_bytes.saturating_add(metadata.len()) > limits.max_bytes
+            {
                 truncated = true;
                 continue;
             }
@@ -151,7 +153,8 @@ impl SnapshotStore {
     pub fn meta(&self, id: &str) -> Result<SnapshotMeta, String> {
         validate_id(id)?;
         let path = self.root.join(id).join("meta.json");
-        let contents = fs::read_to_string(&path).map_err(|err| format!("snapshot {id} not found: {err}"))?;
+        let contents =
+            fs::read_to_string(&path).map_err(|err| format!("snapshot {id} not found: {err}"))?;
         serde_json::from_str(&contents).map_err(|err| format!("snapshot {id} is corrupt: {err}"))
     }
 
@@ -250,7 +253,12 @@ pub fn is_risky_command(command: &str) -> bool {
 
 fn next_snapshot_id() -> String {
     let counter = SNAPSHOT_COUNTER.fetch_add(1, Ordering::SeqCst);
-    format!("{:x}-{:04x}-{:02x}", now_millis(), std::process::id() & 0xffff, counter & 0xff)
+    format!(
+        "{:x}-{:04x}-{:02x}",
+        now_millis(),
+        std::process::id() & 0xffff,
+        counter & 0xff
+    )
 }
 
 fn now_millis() -> u64 {
@@ -262,9 +270,9 @@ fn now_millis() -> u64 {
 
 fn validate_id(id: &str) -> Result<(), String> {
     if id.is_empty()
-        || !id
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || character == '-' || character == '_')
+        || !id.chars().all(|character| {
+            character.is_ascii_alphanumeric() || character == '-' || character == '_'
+        })
     {
         return Err(format!("invalid snapshot id: {id}"));
     }
@@ -316,7 +324,10 @@ fn prune_empty_dirs(root: &Path, current: &Path) {
             continue;
         }
         prune_empty_dirs(root, &path);
-        if fs::read_dir(&path).map(|mut entries| entries.next().is_none()).unwrap_or(false) {
+        if fs::read_dir(&path)
+            .map(|mut entries| entries.next().is_none())
+            .unwrap_or(false)
+        {
             let _ = fs::remove_dir(&path);
         }
     }
@@ -342,7 +353,12 @@ mod tests {
         fs::write(workspace.join("notes.txt"), "keep\n").unwrap();
         let store = SnapshotStore::new(base.join("snapshots"));
         let meta = store
-            .create(&workspace, "before risky command", Some("sess"), &SnapshotLimits::default())
+            .create(
+                &workspace,
+                "before risky command",
+                Some("sess"),
+                &SnapshotLimits::default(),
+            )
             .unwrap();
         assert_eq!(meta.file_count, 2);
         assert_eq!(store.list().len(), 1);
@@ -352,7 +368,10 @@ mod tests {
         let report = store.restore(&meta.id, &workspace).unwrap();
         assert_eq!(report.restored, vec!["src/lib.rs"]);
         assert_eq!(report.removed, vec!["new.txt"]);
-        assert_eq!(fs::read_to_string(workspace.join("src/lib.rs")).unwrap(), "original\n");
+        assert_eq!(
+            fs::read_to_string(workspace.join("src/lib.rs")).unwrap(),
+            "original\n"
+        );
         assert!(!workspace.join("new.txt").exists());
         store.delete(&meta.id).unwrap();
         assert!(store.list().is_empty());
