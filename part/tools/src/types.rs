@@ -247,3 +247,184 @@ impl fmt::Display for ToolError {
 }
 
 impl std::error::Error for ToolError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static DIRS: AtomicUsize = AtomicUsize::new(0);
+
+    struct TempDir {
+        path: PathBuf,
+    }
+
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            let id = DIRS.fetch_add(1, Ordering::SeqCst);
+            let path = std::env::temp_dir().join(format!(
+                "tipple-tool-types-{label}-{}-{id}",
+                std::process::id()
+            ));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).unwrap();
+            Self { path }
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+
+    #[test]
+    fn tool_display_builders_chain_optional_fields() {
+        let display = ToolDisplay::new(ToolKind::Write, "Write file")
+            .with_source(ToolSource::Mcp)
+            .with_checkpoint(7)
+            .with_preview("preview")
+            .with_diff("diff");
+        assert_eq!(display.kind, ToolKind::Write);
+        assert_eq!(display.title, "Write file");
+        assert_eq!(display.source, ToolSource::Mcp);
+        assert_eq!(display.checkpoint_id, Some(7));
+        assert_eq!(display.preview.as_deref(), Some("preview"));
+        assert_eq!(display.diff.as_deref(), Some("diff"));
+        let default = ToolDisplay::new(ToolKind::Read, "Read");
+        assert_eq!(default.source, ToolSource::Builtin);
+        assert!(default.preview.is_none());
+        assert!(default.diff.is_none());
+        assert!(default.checkpoint_id.is_none());
+    }
+
+    #[test]
+    fn tool_output_constructors_mark_errors_and_carry_display() {
+        let ok = ToolOutput::new("done", ToolDisplay::new(ToolKind::Other, "Run"));
+        assert!(!ok.is_error);
+        assert_eq!(ok.content, "done");
+        assert!(ok.images.is_empty());
+        assert!(ok.usage.is_none());
+        assert_eq!(ok.cost_usd, None);
+        assert_eq!(ok.display.kind, ToolKind::Other);
+        let err = ToolOutput::error(ToolKind::Shell, "Shell", "boom");
+        assert!(err.is_error);
+        assert_eq!(err.content, "boom");
+        assert_eq!(err.display.kind, ToolKind::Shell);
+        assert_eq!(err.display.title, "Shell");
+        assert_eq!(err.display.preview.as_deref(), Some("boom"));
+        assert!(err.display.diff.is_none());
+    }
+
+    #[test]
+    fn tool_error_display_prefixes_each_variant() {
+        assert_eq!(
+            ToolError::InvalidArgs("bad".to_string()).to_string(),
+            "invalid arguments: bad"
+        );
+        assert_eq!(ToolError::Io("io".to_string()).to_string(), "io error: io");
+        assert_eq!(
+            ToolError::NotFound("gone".to_string()).to_string(),
+            "not found: gone"
+        );
+        assert_eq!(
+            ToolError::Timeout("slow".to_string()).to_string(),
+            "timed out: slow"
+        );
+        assert_eq!(
+            ToolError::Denied("no".to_string()).to_string(),
+            "permission denied: no"
+        );
+        assert_eq!(ToolError::Other("plain".to_string()).to_string(), "plain");
+    }
+
+    #[test]
+    fn display_and_kinds_round_trip_through_json() {
+        let display = ToolDisplay::new(ToolKind::Grep, "Grep")
+            .with_source(ToolSource::Custom)
+            .with_checkpoint(3)
+            .with_preview("pattern")
+            .with_diff("changes");
+        let encoded = serde_json::to_value(&display).unwrap();
+        assert_eq!(encoded["kind"], "grep");
+        assert_eq!(encoded["source"], "custom");
+        assert_eq!(encoded["checkpoint_id"], 3);
+        let decoded: ToolDisplay = serde_json::from_value(encoded).unwrap();
+        assert_eq!(decoded, display);
+        assert_eq!(serde_json::to_string(&ToolKind::Edit).unwrap(), "\"edit\"");
+        assert_eq!(
+            serde_json::to_string(&ToolSource::Subagent).unwrap(),
+            "\"subagent\""
+        );
+        let without_source: ToolDisplay = serde_json::from_value(serde_json::json!({
+            "kind": "shell",
+            "title": "Shell",
+            "preview": null,
+            "diff": null,
+            "checkpoint_id": null
+        }))
+        .unwrap();
+        assert_eq!(without_source.source, ToolSource::Builtin);
+    }
+
+    #[test]
+    fn context_resolves_relative_and_absolute_paths() {
+        let ctx = ToolContext::new("/workspace/demo");
+        assert_eq!(
+            ctx.resolve("src/main.rs"),
+            PathBuf::from("/workspace/demo/src/main.rs")
+        );
+        assert_eq!(ctx.resolve("/etc/hosts"), PathBuf::from("/etc/hosts"));
+        assert!(!ctx.offline);
+        assert!(ctx.sandbox.is_none());
+        assert!(
+            ToolContext::new("/workspace/demo")
+                .with_offline(true)
+                .offline
+        );
+    }
+
+    #[test]
+    fn context_check_path_maps_sandbox_errors_to_tool_errors() {
+        let dir = TempDir::new("sandbox");
+        let sandbox = Arc::new(Sandbox::new(&dir.path));
+        let ctx = ToolContext::new(&dir.path).with_sandbox(sandbox);
+        let inside = ctx.check_path("notes.txt", PathMode::Write).unwrap();
+        assert_eq!(inside, dir.path.canonicalize().unwrap().join("notes.txt"));
+        let escape = ctx.check_path("/etc/passwd", PathMode::Read).unwrap_err();
+        assert!(matches!(escape, ToolError::Denied(_)), "{escape:?}");
+        let empty = ctx.check_path("   ", PathMode::Read).unwrap_err();
+        assert!(matches!(empty, ToolError::InvalidArgs(_)), "{empty:?}");
+        let plain = ToolContext::new(&dir.path);
+        assert_eq!(
+            plain.check_path("notes.txt", PathMode::Write).unwrap(),
+            dir.path.join("notes.txt")
+        );
+    }
+
+    #[test]
+    fn recorded_content_flags_external_edits_until_rerecorded() {
+        let dir = TempDir::new("fresh");
+        let path = dir.path.join("notes.txt");
+        fs::write(&path, "one").unwrap();
+        let ctx = ToolContext::new(&dir.path);
+        assert!(ctx.ensure_fresh(&path).is_ok());
+        ctx.record_content(&path, "one");
+        assert!(ctx.ensure_fresh(&path).is_ok());
+        fs::write(&path, "two").unwrap();
+        let error = ctx.ensure_fresh(&path).unwrap_err();
+        assert!(error.contains("file changed since last read"), "{error}");
+        ctx.record_content(&path, "two");
+        assert!(ctx.ensure_fresh(&path).is_ok());
+        ctx.forget_content(&path);
+        fs::write(&path, "three").unwrap();
+        assert!(ctx.ensure_fresh(&path).is_ok());
+        ctx.record_content(&path, "recorded");
+        fs::remove_file(&path).unwrap();
+        assert!(ctx.ensure_fresh(&path).is_err());
+        let missing = dir.path.join("missing.txt");
+        ctx.record_content(&missing, "x");
+        assert!(ctx.ensure_fresh(&missing).is_err());
+    }
+}
