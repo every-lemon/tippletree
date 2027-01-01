@@ -12,6 +12,7 @@ pub mod issues;
 pub mod jobs;
 pub mod lsp;
 pub mod memory;
+pub mod packages;
 pub mod quality;
 pub mod read;
 pub mod read_image;
@@ -74,6 +75,9 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(snapshot::SnapshotTool::default()),
         Arc::new(quality::LintTool),
         Arc::new(quality::CoverageTool),
+        Arc::new(packages::PackageProjectsTool),
+        Arc::new(packages::PackageAddTool),
+        Arc::new(packages::PackageRemoveTool),
         Arc::new(ast::AstSearchTool),
         Arc::new(ast::AstEditTool),
         Arc::new(issues::IssueListTool),

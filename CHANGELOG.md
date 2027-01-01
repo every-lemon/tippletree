@@ -129,6 +129,12 @@ First release of TippleTree, a terminal coding agent.
   files; deny-listed hosts are blocked; decisions are written to the audit
   log; `tipple safeguard egress check <command>` / `--url` and richer TUI and
   app-server confirmation payloads.
+- Package manager tools: `package_projects` detects manifests, package
+  managers, lockfiles, and declared dependencies across cargo, npm, pnpm,
+  yarn, uv, and pip; `package_add` and `package_remove` run the project's
+  own manager behind an ask-permission confirmation, support dry-run
+  planning, snapshot the manifest and lockfile and roll back on failure,
+  report changed and created files, and keep `requirements.txt` in step.
 - Background jobs: shell commands that outlive a turn and a restart, with a
   file-per-job registry under `<state dir>/jobs/` (id, command, cwd, pid,
   start/end time, status, exit code, output log), `tipple jobs

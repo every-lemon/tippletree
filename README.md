@@ -139,6 +139,11 @@ writes `config.toml` for you.
   `coverage` (cargo llvm-cov, go cover, jest, pytest-cov) tools with structured
   results and auto-detection, optional `[tools.lint] auto_after_edit` appending
   lint issues to edit results; see [docs/quality.md](docs/quality.md).
+- Package manager tools: `package_projects` (manifest, manager, lockfile
+  and dependency detection), `package_add`, and `package_remove` for cargo,
+  npm, pnpm, yarn, uv, and pip with dry-run planning, ask-permission
+  confirmation, manifest and lockfile snapshots with rollback on failure,
+  and `requirements.txt` upkeep; see [docs/packages.md](docs/packages.md).
 - Snapshot sandbox: `tipple snapshot` and the `snapshot` tool fork the workspace
   tree before risky shell commands (`rm`, `git reset`, `git clean`, installs,
   ...) and roll back restored and removed files on demand; limits and
@@ -253,6 +258,7 @@ markdown answer.
 - [docs/configuration.md](docs/configuration.md) — full config.toml, tui.toml, and state layout reference
 - [docs/brand.md](docs/brand.md) — naming rules, logo files, palette, and the terminal mark
 - [docs/jobs.md](docs/jobs.md) — background jobs: tool, CLI, TUI panel, and app-server events
+- [docs/packages.md](docs/packages.md) — package manager tools for cargo, npm/pnpm/yarn, and pip/uv
 - [docs/safeguard.md](docs/safeguard.md) — the built-in Safeguard safety layer for offensive security requests
 - [docs/env.md](docs/env.md) — environment recipes in `.tippletree/env.md` and `tipple env`
 - [CHANGELOG.md](CHANGELOG.md) — what shipped in 0.0.1

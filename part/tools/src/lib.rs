@@ -11,6 +11,7 @@ pub mod git_ops;
 pub mod issues;
 pub mod lsp_support;
 pub mod mcp;
+pub mod packages;
 pub mod pr_review;
 pub mod quality;
 pub mod registry;
