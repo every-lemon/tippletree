@@ -48,7 +48,7 @@ impl SubagentType {
     }
 
     pub fn read_only(&self) -> bool {
-        !matches!(self, Self::General)
+        matches!(self, Self::Explore | Self::Plan)
     }
 
     pub fn system_prompt(&self) -> &'static str {
