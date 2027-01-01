@@ -11,7 +11,7 @@ use crate::registry::Tool;
 use crate::shell_session::ShellSession;
 use crate::types::{ToolContext, ToolDisplay, ToolError, ToolKind, ToolOutput};
 use crate::util::{first_lines, truncate_output};
-use tipple_sandbox::{apply_limits, kill_process_group, PathMode};
+use tipple_sandbox::{kill_process_group, PathMode};
 
 pub const DEFAULT_TIMEOUT_MS: u64 = 120_000;
 const MAX_OUTPUT_CHARS: usize = 100_000;
@@ -282,22 +282,15 @@ impl Tool for ShellTool {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .process_group(0);
+            .kill_on_drop(true);
+        tipple_sandbox::isolate_process_group(&mut command_builder);
         if let Some(sandbox) = &ctx.sandbox {
             command_builder.env_clear();
             for (key, value) in sandbox.scrubbed_env() {
                 command_builder.env(key, value);
             }
             let limits = *sandbox.limits();
-            if !limits.is_empty() {
-                unsafe {
-                    command_builder.pre_exec(move || {
-                        apply_limits(&limits);
-                        Ok(())
-                    });
-                }
-            }
+            tipple_sandbox::apply_start_limits(&mut command_builder, &limits);
         }
 
         let child = command_builder
