@@ -19,6 +19,7 @@ pub mod packages;
 pub mod pr_review;
 pub mod quality;
 pub mod registry;
+pub mod remote;
 pub mod review;
 pub mod rust_support;
 pub mod semantic;

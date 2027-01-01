@@ -1228,6 +1228,8 @@ pub enum Command {
     Plugins(PluginsArgs),
     #[command(about = "List and run eval suites for regression testing")]
     Eval(EvalArgs),
+    #[command(about = "Run commands in Docker, devcontainer, or SSH targets")]
+    Remote(RemoteArgs),
     #[command(about = "Search code semantically with a local index")]
     Search(SearchArgs),
     #[command(about = "List built-in and custom themes")]
@@ -1358,6 +1360,41 @@ pub struct AttachArgs {
         help = "Client label shown in the transcript"
     )]
     pub label: String,
+}
+
+#[derive(Args, Debug)]
+pub struct RemoteArgs {
+    #[command(subcommand)]
+    pub action: Option<RemoteAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum RemoteAction {
+    #[command(about = "Show the configured remote target and available programs")]
+    Status {
+        #[arg(long, help = "Workspace directory (defaults to the working directory)")]
+        cwd: Option<PathBuf>,
+    },
+    #[command(about = "Run a shell command on the configured remote target")]
+    Run {
+        #[arg(long, help = "Target override: local, docker, devcontainer, or ssh")]
+        target: Option<String>,
+        #[arg(long, help = "Working directory on the host workspace")]
+        cwd: Option<PathBuf>,
+        #[arg(long, help = "Timeout in milliseconds")]
+        timeout_ms: Option<u64>,
+        #[arg(
+            trailing_var_arg = true,
+            allow_hyphen_values = true,
+            help = "Command to run"
+        )]
+        command: Vec<String>,
+    },
+    #[command(about = "Sync the workspace to the SSH remote root with rsync")]
+    Sync {
+        #[arg(long, help = "Workspace directory (defaults to the working directory)")]
+        cwd: Option<PathBuf>,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -4984,6 +5021,103 @@ fn config_command(args: ConfigArgs) -> Output {
     }
 }
 
+fn remote_workspace(config: &tipple_config::Config, cwd: &Path) -> PathBuf {
+    config
+        .remote
+        .workspace
+        .as_deref()
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .map(|path| {
+            let candidate = PathBuf::from(path);
+            if candidate.is_absolute() {
+                candidate
+            } else {
+                cwd.join(candidate)
+            }
+        })
+        .unwrap_or_else(|| cwd.to_path_buf())
+}
+
+async fn remote_command(args: RemoteArgs) -> Output {
+    let config = match load_config() {
+        Ok(config) => config,
+        Err(output) => return output,
+    };
+    let current = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    match args.action {
+        None | Some(RemoteAction::Status { cwd: None }) => {
+            let status = tipple_tools::remote::status(&config.remote, &current);
+            Output::ok(tipple_tools::remote::format_status(&status))
+        }
+        Some(RemoteAction::Status { cwd: Some(dir) }) => {
+            let root = resolve_cli_cwd(&dir);
+            let status = tipple_tools::remote::status(&config.remote, &root);
+            Output::ok(tipple_tools::remote::format_status(&status))
+        }
+        Some(RemoteAction::Run {
+            target,
+            cwd,
+            timeout_ms,
+            command,
+        }) => {
+            let text = command.join(" ");
+            if text.trim().is_empty() {
+                return Output::error("tipple remote run: command must not be empty".to_string());
+            }
+            let root = cwd
+                .as_deref()
+                .map(resolve_cli_cwd)
+                .unwrap_or_else(|| current.clone());
+            let workspace = remote_workspace(&config, &current);
+            match tipple_tools::remote::run_command(
+                &config.remote,
+                target.as_deref(),
+                &workspace,
+                &root,
+                &text,
+                timeout_ms,
+            )
+            .await
+            {
+                Ok(run) => {
+                    let mut stdout = run.output;
+                    if !stdout.is_empty() && !stdout.ends_with('\n') {
+                        stdout.push('\n');
+                    }
+                    Output {
+                        stdout,
+                        stderr: String::new(),
+                        code: run.exit_code,
+                    }
+                }
+                Err(err) => Output::error(format!("tipple remote run: {err}")),
+            }
+        }
+        Some(RemoteAction::Sync { cwd }) => {
+            let root = cwd
+                .as_deref()
+                .map(resolve_cli_cwd)
+                .unwrap_or_else(|| current.clone());
+            let workspace = remote_workspace(&config, &root);
+            match tipple_tools::remote::sync_workspace(&config.remote, &workspace, None).await {
+                Ok(report) => Output::ok(format!("{report}\n")),
+                Err(err) => Output::error(format!("tipple remote sync: {err}")),
+            }
+        }
+    }
+}
+
+fn resolve_cli_cwd(dir: &Path) -> PathBuf {
+    if dir.is_absolute() {
+        dir.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(dir))
+            .unwrap_or_else(|_| dir.to_path_buf())
+    }
+}
+
 pub fn format_semantic_results(
     query: &str,
     outcome: &tipple_tools::semantic::SemanticOutcome,
@@ -5168,6 +5302,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Plugins(args)) => extension_commands::plugins_command(args),
         Some(Command::Search(args)) => search_command(args),
         Some(Command::Eval(args)) => with_runtime(eval_commands::eval_command(args, demo)),
+        Some(Command::Remote(args)) => with_runtime(remote_command(args)),
         Some(Command::Themes(args)) => themes_command(args),
         Some(Command::Git(args)) => git_command(args, cli.cwd.clone()),
         Some(Command::Jobs(args)) => jobs_command(args),
