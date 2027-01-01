@@ -21,6 +21,7 @@ pub struct LoopConfig {
     pub subagents_enabled: bool,
     pub subagent_max_turns: usize,
     pub subagent_max_parallel: usize,
+    pub subagent_timeout_secs: u64,
     pub subagent_models: BTreeMap<String, String>,
     pub subagent_type_max_turns: BTreeMap<String, usize>,
     pub hooks: tipple_config::HooksConfig,
@@ -50,6 +51,7 @@ impl LoopConfig {
             subagents_enabled: true,
             subagent_max_turns: 8,
             subagent_max_parallel: 4,
+            subagent_timeout_secs: 300,
             subagent_models: BTreeMap::new(),
             subagent_type_max_turns: BTreeMap::new(),
             hooks: tipple_config::HooksConfig::default(),
@@ -177,6 +179,7 @@ impl LoopConfig {
         self.subagents_enabled = subagents.enabled;
         self.subagent_max_turns = subagents.max_turns.max(1);
         self.subagent_max_parallel = subagents.max_parallel.max(1);
+        self.subagent_timeout_secs = subagents.timeout_secs.max(1);
         self.subagent_models.clear();
         self.subagent_type_max_turns.clear();
         for (name, config) in &subagents.types {

@@ -787,15 +787,63 @@ impl Server {
                     "items": items
                 }));
             }
-            AgentEvent::SubagentEvent { subagent_id, event } => {
-                if let AgentEvent::TextDelta { text } = event.as_ref() {
+            AgentEvent::SubagentEvent { subagent_id, event } => match event.as_ref() {
+                AgentEvent::TextDelta { text } | AgentEvent::ReasoningDelta { text } => {
                     self.send_notification("subagent/delta", json!({
                         "sessionId": session_id,
                         "subagentId": subagent_id,
                         "text": text
                     }));
                 }
-            }
+                AgentEvent::ToolStart { id, name, input, .. } => {
+                    self.send_notification("subagent/tool_start", json!({
+                        "sessionId": session_id,
+                        "subagentId": subagent_id,
+                        "id": id,
+                        "name": name,
+                        "input": input
+                    }));
+                }
+                AgentEvent::ToolOutput {
+                    id,
+                    name,
+                    content,
+                    is_error,
+                    ..
+                } => {
+                    self.send_notification("subagent/tool_output", json!({
+                        "sessionId": session_id,
+                        "subagentId": subagent_id,
+                        "id": id,
+                        "name": name,
+                        "content": content,
+                        "isError": is_error
+                    }));
+                }
+                AgentEvent::Done {
+                    stop_reason,
+                    turns,
+                    usage,
+                    cost_usd,
+                } => {
+                    self.send_notification("subagent/done", json!({
+                        "sessionId": session_id,
+                        "subagentId": subagent_id,
+                        "stopReason": format!("{stop_reason:?}"),
+                        "turns": turns,
+                        "usage": usage,
+                        "costUsd": cost_usd
+                    }));
+                }
+                AgentEvent::Error { message } => {
+                    self.send_notification("subagent/error", json!({
+                        "sessionId": session_id,
+                        "subagentId": subagent_id,
+                        "message": message
+                    }));
+                }
+                _ => {}
+            },
             AgentEvent::BudgetWarning { scope, spent_usd, cap_usd } => {
                 self.send_notification("budget/warning", json!({
                     "sessionId": session_id,

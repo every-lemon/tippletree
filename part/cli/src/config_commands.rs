@@ -481,6 +481,11 @@ pub fn apply_config_set(
             config.subagents.max_parallel = parsed;
             Ok(format!("subagents.max_parallel = {parsed}"))
         }
+        "subagents.timeout_secs" => {
+            let parsed = parse_usize(key, value, 1)?;
+            config.subagents.timeout_secs = parsed as u64;
+            Ok(format!("subagents.timeout_secs = {parsed}"))
+        }
         "sessions.auto_prune_days" => {
             if is_unset(value) {
                 config.sessions.auto_prune_days = None;

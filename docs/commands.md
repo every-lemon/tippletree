@@ -246,6 +246,7 @@ Custom agents and commands are listed with `tipple agent list` and
 | `--provider <provider>` | provider to use |
 | `--cwd <dir>` | working directory for tools and relative paths |
 | `--max-turns <n>` | maximum agent turns |
+| `--subagent <agent>` | run the prompt directly as a subagent agent type (built-in or custom) |
 | `--resume <session-id>` | prepend the history of a saved session |
 | `--json` | emit one JSON line per agent event instead of formatted text |
 | `--agent <name>` | run as a built-in or custom agent |
@@ -256,6 +257,7 @@ tipple run "explain this repo"
 tipple run --provider anthropic --model claude-sonnet-4-5 "fix the failing test"
 tipple run --cwd /tmp/playground --json "write hello.txt"
 tipple run --agent plan "map out the refactor"
+tipple run --subagent explore "find where config is loaded"
 tipple run --demo "show me the offline demo"
 ```
 
