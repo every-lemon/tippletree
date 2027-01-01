@@ -63,6 +63,10 @@ writes `config.toml` for you.
   `/settings`, `/theme`, `/find`, `/mouse`, `/animations`, `/clear`, `/help`,
   `/undo`, `/checkpoints`, `/copy`, `/tool`, `/export`, `/skill`, `/quit`) plus command templates from `.tippletree/commands` and
   `~/.config/tippletree/commands`, and an `@` file mention picker.
+- Command palette (`Ctrl+P`, or `Ctrl+X` then `p`) listing app actions —
+  sessions, export, model switching, agents, skills, themes, side-panel tabs,
+  and keybinding help — with fuzzy matching, recent choices first, and
+  shortcut hints; `/` keeps the prompt-level slash palette.
 - Side panel (`Ctrl+B`) with Files, Diff, Todo, and Usage tabs; `/diff`
   jumps to the Diff tab for the current workspace changes and the Files
   tab refreshes after write/edit tools.

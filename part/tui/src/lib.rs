@@ -3,6 +3,7 @@ pub mod core;
 pub mod demo;
 pub mod mentions;
 pub mod mock;
+pub mod palette;
 pub mod prefs;
 pub mod state;
 pub mod terminal;

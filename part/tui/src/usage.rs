@@ -209,6 +209,8 @@ mod tests {
             cost_usd: cost,
             input_tokens: input,
             output_tokens: output,
+            cache_creation_input_tokens: 0,
+            cache_read_input_tokens: 0,
             requests,
         }
     }
@@ -234,6 +236,8 @@ mod tests {
                     cost_usd: 0.25,
                     input_tokens: 40,
                     output_tokens: 10,
+                    cache_creation_input_tokens: 0,
+                    cache_read_input_tokens: 0,
                     requests: 1,
                 },
                 tipple_session::DailyUsage {
@@ -241,6 +245,8 @@ mod tests {
                     cost_usd: 1.5,
                     input_tokens: 100,
                     output_tokens: 50,
+                    cache_creation_input_tokens: 0,
+                    cache_read_input_tokens: 0,
                     requests: 2,
                 },
             ],

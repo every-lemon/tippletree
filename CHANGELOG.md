@@ -51,6 +51,10 @@ First release of TippleTree, a terminal coding agent.
   a stop notice naming the cap and how to raise it when a budget is hit.
 - `/usage` command and Usage side-panel tab wired to the usage ledger, with
   today, last seven days, by-model, and by-provider totals and bar charts.
+- Command palette (`Ctrl+P` or leader `Ctrl+X` then `p`): fuzzy search across
+  slash commands, session actions, model switching, agents, skills, themes,
+  side-panel tabs, and keybinding help, with recent choices first and shortcut
+  hints; each item dispatches through the same path as its keybinding.
 - pty-driven TUI tests covering the demo flow, the help overlay, and
   terminal restore.
 - Status bar with provider/model, agent and permission chips, session
