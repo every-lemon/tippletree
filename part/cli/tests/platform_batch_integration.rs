@@ -609,3 +609,64 @@ fn plugin_update_json_failure_keeps_nonzero_exit_code() {
 
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn plugin_update_accepts_case_insensitive_name() {
+    let root = temp_root("marketplace-update-case");
+    if !command_available(&root, &["plugins", "update"]) {
+        eprintln!("skipping plugin update case test: `tipple plugins update` is not on main yet");
+        return;
+    }
+    let packages = root.join("packages");
+    let plugin_src = packages.join("rust-review");
+    fs::create_dir_all(&plugin_src).unwrap();
+    fs::write(
+        plugin_src.join(".tipple-plugin.toml"),
+        "name = \"Rust-Review\"\nversion = \"1.0.0\"\ndescription = \"Review Rust diffs\"\n",
+    )
+    .unwrap();
+    let first_archive = root.join("rust-review-1.0.0.tar.gz");
+    pack_plugin(&plugin_src, &first_archive);
+    let index = root.join("index.json");
+    let write_index = |archive: &Path, version: &str, digest: &str| {
+        let body = serde_json::json!({
+            "version": 1,
+            "plugins": [{
+                "name": "Rust-Review",
+                "kind": "plugin",
+                "version": version,
+                "description": "Review Rust diffs",
+                "source": format!("file://{}", archive.display()),
+                "sha256": digest
+            }]
+        });
+        fs::write(&index, serde_json::to_string_pretty(&body).unwrap()).unwrap();
+    };
+    write_index(&first_archive, "1.0.0", &sha256_file(&first_archive));
+    write_config(
+        &root,
+        &format!("[marketplace]\nindex = \"{}\"\n", index.display()),
+    );
+    let install = run_tipple(&root, &["plugins", "install", "rust-review"]);
+    assert!(install.status.success(), "{}", stderr(&install));
+
+    let next_src = packages.join("rust-review-next");
+    fs::create_dir_all(&next_src).unwrap();
+    fs::write(
+        next_src.join(".tipple-plugin.toml"),
+        "name = \"Rust-Review\"\nversion = \"1.2.0\"\ndescription = \"Review Rust diffs\"\n",
+    )
+    .unwrap();
+    let next_archive = root.join("rust-review-1.2.0.tar.gz");
+    pack_plugin(&next_src, &next_archive);
+    write_index(&next_archive, "1.2.0", &sha256_file(&next_archive));
+
+    let update = run_tipple(&root, &["plugins", "update", "rust-review", "--json"]);
+    assert!(update.status.success(), "{}", stderr(&update));
+    let parsed: serde_json::Value = serde_json::from_str(&stdout(&update)).expect("update JSON");
+    assert_eq!(parsed[0]["status"], "updated");
+    let list = run_tipple(&root, &["plugins", "list"]);
+    assert!(stdout(&list).contains("v1.2.0"), "{}", stdout(&list));
+
+    let _ = fs::remove_dir_all(&root);
+}
