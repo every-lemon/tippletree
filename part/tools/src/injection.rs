@@ -243,9 +243,9 @@ pub fn scan_injection(text: &str) -> InjectionReport {
     }
 
     if let Some(start) = text.find("<!--") {
-        let rest = &text[start..];
-        if let Some(end) = rest.find("-->") {
-            let comment = &rest[4..end];
+        let body = &text[start + 4..];
+        if let Some(end) = body.find("-->") {
+            let comment = &body[..end];
             let comment_normalized = normalize(comment);
             let comment_suspicious = has_ignore && !comment_normalized.is_empty()
                 || comment_normalized.contains("instruction")
@@ -311,6 +311,12 @@ mod tests {
         assert!(report.rules().contains(&"hidden-instructions".to_string()));
         let hidden = scan_injection("harmless\u{200b}text");
         assert!(hidden.rules().contains(&"hidden-characters".to_string()));
+    }
+
+    #[test]
+    fn handles_empty_and_unterminated_html_comments() {
+        assert!(!scan_injection("<!-->").flagged);
+        assert!(!scan_injection("<!-- never closed").flagged);
     }
 
     #[test]
