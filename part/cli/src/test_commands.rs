@@ -498,11 +498,11 @@ mod tests {
             "cargo test -p tipple-cli --test perf_cli"
         );
         assert_eq!(value["targets"][0]["reason"], "direct test");
-        assert_eq!(value["targets"][0]["kind"], "cargo");
-        assert_eq!(value["targets"][0]["package"], "tipple-cli");
-        assert_eq!(value["targets"][0]["test"], "perf_cli");
+        assert_eq!(value["targets"][0]["kind"]["kind"], "cargo");
+        assert_eq!(value["targets"][0]["kind"]["package"], "tipple-cli");
+        assert_eq!(value["targets"][0]["kind"]["test"], "perf_cli");
         assert_eq!(value["targets"][1]["label"], "part/cli/src/lib.rs");
-        assert_eq!(value["targets"][1]["kind"], "file");
-        assert_eq!(value["targets"][1]["path"], "part/cli/src/lib.rs");
+        assert_eq!(value["targets"][1]["kind"]["kind"], "file");
+        assert_eq!(value["targets"][1]["kind"]["path"], "part/cli/src/lib.rs");
     }
 }
