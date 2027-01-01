@@ -277,6 +277,21 @@ pub fn validate_config(
         }
     }
 
+    if config.general.max_concurrent == 0 {
+        issues.push(ConfigIssue::error(
+            "general.max_concurrent",
+            "concurrency limit must be at least 1, got 0",
+        ));
+    }
+    for (name, provider) in &config.providers {
+        if provider.max_concurrent == Some(0) {
+            issues.push(ConfigIssue::error(
+                format!("providers.{name}.max_concurrent"),
+                "concurrency limit must be at least 1, got 0",
+            ));
+        }
+    }
+
     for name in config.providers.keys() {
         if !provider_known(providers, name) {
             issues.push(ConfigIssue::error(
@@ -1700,6 +1715,29 @@ mod tests {
         assert!(joined.contains("error: general.theme: unknown theme"));
         assert!(joined.contains("error: general.update_channel:"));
         assert!(joined.contains("error: general.editor: editor program"));
+        assert!(has_errors(&issues));
+    }
+
+    #[test]
+    fn validation_rejects_zero_concurrency_limits() {
+        let mut config = Config::default();
+        config.general.max_concurrent = 0;
+        config
+            .providers
+            .insert("anthropic".to_string(), Default::default());
+        if let Some(provider) = config.providers.get_mut("anthropic") {
+            provider.max_concurrent = Some(0);
+        }
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        let joined = issues
+            .iter()
+            .map(ConfigIssue::line)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            joined.contains("error: general.max_concurrent: concurrency limit must be at least 1")
+        );
+        assert!(joined.contains("error: providers.anthropic.max_concurrent:"));
         assert!(has_errors(&issues));
     }
 
