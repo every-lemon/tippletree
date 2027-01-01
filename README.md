@@ -159,9 +159,10 @@ writes `config.toml` for you.
   hint in the status bar; turn it off with `[general] check_for_updates = false`.
 - Usage and budgets: `/usage` opens the Usage side panel (today, last seven
   days, by model, by provider, with bar charts) from the real usage ledger;
-  `[budget] session_usd` / `daily_usd` caps show a warning notice at 80% and
-  stop the turn at the cap. `tipple usage` prints the same breakdown and
-  `tipple doctor` lists configured caps.
+  `[budget] session_usd` / `daily_usd` caps raise warning notices at each
+  `budget.warn_at` threshold (default 80%) and stop the turn at the cap.
+  `tipple usage` prints the same breakdown and `tipple doctor` lists
+  configured caps.
 - `/undo` reverts the latest file checkpoint; `/checkpoints` lists them
   (time, tool, path) and lets you pick one to revert to.
 - Skills: `/skill <name>` runs a loaded skill (fuzzy picker when the name is

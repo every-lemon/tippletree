@@ -78,6 +78,7 @@ validates the value before saving:
 | `general.log_level` | `error`, `warn`, `info`, `debug`, or `off` |
 | `general.log_file` | log file path |
 | `budget.session_usd`, `budget.daily_usd` | positive amount (`none`/`unset` clears) |
+| `budget.warn_at` | comma-separated fractions between 0 and 1 (`none` restores `0.8`) |
 | `compaction.enabled`, `compaction.threshold`, `compaction.keep_recent_turns` | bool, 0–1 number, integer |
 | `subagents.enabled`, `subagents.max_turns`, `subagents.max_parallel`, `subagents.timeout_secs` | bool and positive integers |
 | `sessions.auto_prune_days` | positive integer (`none`/`unset` clears) |
@@ -745,16 +746,20 @@ sign = false
 | --- | --- | --- | --- |
 | `session_usd` | float | unset | per-session spend cap in USD; turns stop once the cap is reached |
 | `daily_usd` | float | unset | per-day spend cap in USD across all sessions |
+| `warn_at` | array of floats | `[0.8]` | cap fractions that trigger threshold alerts, each at most once per session (e.g. `[0.5, 0.8, 0.95]`) |
 
 ```toml
 [budget]
 session_usd = 2.0
 daily_usd = 10.0
+warn_at = [0.5, 0.8, 0.95]
 ```
 
-At 80% of a configured cap the TUI prints a warning notice and tints the
-status-bar cost; at the cap the running turn stops with a notice naming the
-cap. Raise `[budget] session_usd` or `daily_usd` in `config.toml` to lift it.
+Each time spend crosses a `warn_at` fraction of a configured cap the TUI
+prints a warning notice and tints the status-bar cost; at the cap the running
+turn stops with a notice naming the cap. Raise `[budget] session_usd` or
+`daily_usd` in `config.toml` to lift it. `tipple config set budget.warn_at
+0.5,0.8,0.95` edits the thresholds (`none` restores the default `[0.8]`).
 The TUI `/usage` panel and `tipple usage` read the ledger to report totals
 for today, the last days, and by model and provider.
 
