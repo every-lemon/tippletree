@@ -296,6 +296,17 @@ pub enum IssueAction {
         #[arg(help = "Assignee login")]
         assignee: String,
     },
+    #[command(about = "Triage open issues: labels, duplicates, assignee, and a plan")]
+    Triage {
+        #[arg(help = "Issue numbers or identifiers to triage (default: all open)")]
+        ids: Vec<String>,
+        #[arg(long, help = "Apply labels, assignee, and the plan comment")]
+        apply: bool,
+        #[arg(long, help = "Do not comment the plan when applying")]
+        no_comment: bool,
+        #[arg(long, help = "Maximum issues to triage")]
+        limit: Option<usize>,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -1995,6 +2006,27 @@ async fn issue_command(args: IssueArgs, cwd: Option<PathBuf>) -> Output {
                     Output::ok(format!("{}\n", serde_json::json!({"message": message})))
                 }
                 Ok(message) => Output::ok(format!("{message}\n")),
+                Err(err) => Output::error(format!("tipple issue: {err}")),
+            }
+        }
+        IssueAction::Triage {
+            ids,
+            apply,
+            no_comment,
+            limit,
+        } => {
+            let mut triage = config.issues.triage.clone();
+            if no_comment {
+                triage.comment = false;
+            }
+            match tipple_tools::triage_issues(&directory, &options, &triage, apply, &ids, limit)
+                .await
+            {
+                Ok(report) if args.json => match serde_json::to_string_pretty(&report) {
+                    Ok(json) => Output::ok(format!("{json}\n")),
+                    Err(err) => Output::error(format!("tipple issue: {err}")),
+                },
+                Ok(report) => Output::ok(tipple_tools::format_triage_report(&report)),
                 Err(err) => Output::error(format!("tipple issue: {err}")),
             }
         }

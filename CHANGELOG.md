@@ -53,7 +53,10 @@ First release of TippleTree, a terminal coding agent.
   chat/TUI `/issue <n>` (loads into context), and app-server `issue/*` methods
   with `issue/listed`, `issue/loaded`, `issue/created`, `issue/commented`, and
   `issue/closed` notifications; `[issues]` config with redacted secrets and
-  friendly missing-auth errors.
+  friendly missing-auth errors. Issue triage: `tipple issue triage` and the
+  `issue_triage` tool label, detect duplicates, pick an assignee, and propose
+  a plan from `[issues.triage]` rules, with `--apply` writing labels,
+  assignment, and the plan comment (`--no-comment` skips the comment).
 - CI watch loop: `tipple ci watch <number>` (plus chat/TUI `/ci watch <n>` with a
   TUI status-bar indicator and app-server `ci/watch` with `ci/status`,
   `ci/failure`, `ci/fix`, `ci/result` notifications) polls a PR's check runs,
