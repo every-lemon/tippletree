@@ -352,3 +352,8 @@ automatically. Idle frames render statically with no continuous redraw cost.
 - **Prompt composer**: multiline editing with `Shift+Enter`, Up/Down history,
   `/` fuzzy command palette with descriptions, `@` file autocomplete, image
   paste with chips, and a persistent hint row above the status bar.
+- **Dialogs and palette**: centered bordered dialogs over a dimmed backdrop
+  with content-sized height; `Ctrl+P` command palette with fuzzy filtering,
+  descriptions, shortcut hints, recent choices; model/agent/session/theme
+  pickers; permission and review prompts; slash palette and @ file popup
+  ellipsize long rows instead of clipping mid-word.

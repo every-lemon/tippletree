@@ -2989,15 +2989,6 @@ fn draw_review_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
     };
     let progress = state.overlay_progress();
     let width = area.width.saturating_sub(6).min(88);
-    let height = area.height.saturating_sub(4).min(26).max(10);
-    let overlay = animated_rect(area, width, height, progress);
-    frame.render_widget(Clear, overlay);
-    let block = Block::bordered()
-        .border_style(Style::default().fg(fade_color(theme.warning, progress)))
-        .title(Span::styled(
-            " Review file change ",
-            overlay_title_style(progress, theme.warning),
-        ));
     let mut lines: Vec<Line> = Vec::new();
     lines.push(Line::from(Span::styled(
         format!("  {}", review.change.summary()),
@@ -3054,6 +3045,15 @@ fn draw_review_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
             Style::default().fg(theme.muted),
         )));
     }
+    let height = (lines.len() as u16 + 2).min(26).max(6).min(area.height);
+    let overlay = animated_rect(area, width, height, progress);
+    frame.render_widget(Clear, overlay);
+    let block = Block::bordered()
+        .border_style(Style::default().fg(fade_color(theme.warning, progress)))
+        .title(Span::styled(
+            " Review file change ",
+            overlay_title_style(progress, theme.warning),
+        ));
     frame.render_widget(Paragraph::new(lines).block(block), overlay);
 }
 
@@ -3131,10 +3131,9 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
                 Style::default().fg(theme.foreground)
             };
             let marker = if is_selected { "▸ " } else { "  " };
-            lines.push(Line::from(Span::styled(
-                format!("{marker}{name:<11} {description}"),
-                style,
-            )));
+            let row = format!("{marker}{name:<11} {description}");
+            let row = truncate_display(&row, width.saturating_sub(4) as usize);
+            lines.push(Line::from(Span::styled(row, style)));
         }
         frame.render_widget(Paragraph::new(lines).block(block), palette_area);
     }
@@ -3751,7 +3750,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
             let hint = item.hint.clone();
             let remaining = inner_width
                 .saturating_sub(2 + title_width + hint.chars().count() + 4);
-            let description: String = item.description.chars().take(remaining).collect();
+            let description = truncate_display(&item.description, remaining);
             lines.push(Line::from(vec![
                 Span::styled(format!("{marker}{:<title_width$}", item.title), style),
                 Span::styled(
