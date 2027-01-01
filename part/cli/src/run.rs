@@ -919,6 +919,7 @@ mod tests {
                 value.get("TextDelta").is_some()
                     || value.get("Done").is_some()
                     || value.get("Usage").is_some()
+                    || value.get("RequestUsage").is_some()
                     || value.get("ContextUsage").is_some()
                     || value.get("TurnStarted").is_some()
             );
