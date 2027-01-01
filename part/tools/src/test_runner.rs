@@ -467,7 +467,7 @@ pub fn parse_js_json(output: &str) -> ParsedTests {
                                     .join("\n")
                             })
                             .unwrap_or_default();
-                        let (line_file, line) = extract_location(&messages, r"\.\w+");
+                        let (line_file, line) = extract_location(&messages, true);
                         failures.push(TestFailure {
                             name,
                             file: line_file.or_else(|| file.clone()),
