@@ -36,6 +36,10 @@ fn stdout(output: &std::process::Output) -> String {
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
+fn stderr(output: &std::process::Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
 #[test]
 fn adds_searches_and_removes_project_knowledge() {
     let root = temp_root("actions");
@@ -112,17 +116,17 @@ fn knowledge_cli_json_and_failure_paths() {
     let empty_add = run_tipple(&root, &["knowledge", "add", "   "]);
     assert!(!empty_add.status.success());
     assert!(
-        stdout(&empty_add).contains("empty"),
+        stderr(&empty_add).contains("empty"),
         "{}",
-        stdout(&empty_add)
+        stderr(&empty_add)
     );
 
     let missing = run_tipple(&root, &["knowledge", "remove", "no-such-entry"]);
     assert!(!missing.status.success());
     assert!(
-        stdout(&missing).contains("no knowledge entry matches"),
+        stderr(&missing).contains("no knowledge entry matches"),
         "{}",
-        stdout(&missing)
+        stderr(&missing)
     );
 
     let missing_search = run_tipple(&root, &["knowledge", "search", "unmatched"]);
