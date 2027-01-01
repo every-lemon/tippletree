@@ -358,3 +358,132 @@ fn pretty(value: Value) -> String {
         serde_json::to_string_pretty(&value).unwrap_or_else(|_| "{}".to_string())
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tipple_tools::db::{DatabaseEngine, IndexSchema};
+
+    fn connection() -> DatabaseConnection {
+        DatabaseConnection {
+            name: Some("main".to_string()),
+            target: "sqlite://data.db".to_string(),
+            display: "sqlite://data.db".to_string(),
+            engine: DatabaseEngine::Sqlite(PathBuf::from("data.db")),
+            read_only: true,
+        }
+    }
+
+    fn schema() -> Schema {
+        Schema {
+            tables: vec![TableSchema {
+                name: "users".to_string(),
+                columns: vec![
+                    ColumnSchema {
+                        name: "id".to_string(),
+                        data_type: "integer".to_string(),
+                        nullable: false,
+                        default: None,
+                        primary_key_order: 1,
+                    },
+                    ColumnSchema {
+                        name: "email".to_string(),
+                        data_type: "text".to_string(),
+                        nullable: false,
+                        default: Some("''".to_string()),
+                        primary_key_order: 0,
+                    },
+                    ColumnSchema {
+                        name: "note".to_string(),
+                        data_type: String::new(),
+                        nullable: true,
+                        default: None,
+                        primary_key_order: 0,
+                    },
+                ],
+                indexes: vec![IndexSchema {
+                    name: "users_email_idx".to_string(),
+                    unique: true,
+                    columns: vec!["email".to_string()],
+                }],
+            }],
+        }
+    }
+
+    #[test]
+    fn column_line_renders_type_nullability_key_and_default() {
+        let columns = &schema().tables[0].columns;
+        assert_eq!(column_line(&columns[0]), "id integer NOT NULL PRIMARY KEY");
+        assert_eq!(column_line(&columns[1]), "email text NOT NULL DEFAULT ''");
+        assert_eq!(column_line(&columns[2]), "note");
+    }
+
+    #[test]
+    fn format_schema_renders_text_and_json() {
+        let connection = connection();
+        let schema = schema();
+        let text = format_schema(&connection, &schema, false);
+        assert!(text.contains("connection: "), "{text}");
+        assert!(text.contains("tables: 1"), "{text}");
+        assert!(text.contains("table users"), "{text}");
+        assert!(text.contains("users_email_idx (email) UNIQUE"), "{text}");
+
+        let json = format_schema(&connection, &schema, true);
+        let parsed: Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed["engine"], "sqlite");
+        assert_eq!(parsed["tables"][0]["name"], "users");
+        assert_eq!(parsed["tables"][0]["columns"][0]["primary_key"], true);
+        assert_eq!(parsed["tables"][0]["indexes"][0]["unique"], true);
+    }
+
+    #[test]
+    fn format_result_handles_json_csv_table_and_unknown_formats() {
+        let result = QueryResult {
+            columns: vec!["id".to_string(), "name".to_string()],
+            rows: vec![
+                vec!["1".to_string(), "ada".to_string()],
+                vec!["2".to_string(), "grace, hopper".to_string()],
+            ],
+            truncated: false,
+        };
+        let json: Value = serde_json::from_str(&format_result(&result, "json").unwrap()).unwrap();
+        assert_eq!(json[1]["name"], "grace, hopper");
+
+        let csv = format_result(&result, "csv").unwrap();
+        let lines: Vec<&str> = csv.lines().collect();
+        assert_eq!(lines[0], "id,name");
+        assert_eq!(lines[1], "1,ada");
+        assert_eq!(lines[2], "2,\"grace, hopper\"");
+
+        assert!(format_result(&result, "table").unwrap().contains("ada"));
+        let error = format_result(&result, "yaml").err().unwrap();
+        assert!(error.contains("unknown format: yaml"), "{error}");
+    }
+
+    #[test]
+    fn format_query_reports_truncation_only_when_the_result_is_cut_off() {
+        let connection = connection();
+        let result = QueryResult {
+            columns: vec!["id".to_string()],
+            rows: vec![vec!["1".to_string()]],
+            truncated: true,
+        };
+        let rendered = format_query(&connection, &result, "1 row", 1);
+        assert!(rendered.contains("1 row(s) returned"), "{rendered}");
+        assert!(
+            rendered.contains("result truncated at 1 rows"),
+            "{rendered}"
+        );
+
+        let complete = format_query(
+            &connection,
+            &QueryResult {
+                truncated: false,
+                ..result
+            },
+            "1 row",
+            10,
+        );
+        assert!(!complete.contains("truncated"), "{complete}");
+    }
+}
