@@ -8,6 +8,7 @@ pub mod image;
 pub mod openai;
 pub mod provider;
 pub mod registry;
+pub mod responses;
 pub mod retry;
 pub mod sigv4;
 pub mod sse;
@@ -26,7 +27,8 @@ pub use sigv4::{sign_headers, AwsCredentials};
 pub use catalog::{
     curated_models, curated_models_for, enrich_model, model_with_fallback, static_catalog,
 };
-pub use openai::{preset_base_url, OpenAiAuth, OpenAiDecoder, OpenAiProvider};
+pub use openai::{preset_base_url, OpenAiApiMode, OpenAiAuth, OpenAiDecoder, OpenAiProvider};
+pub use responses::ResponsesDecoder;
 pub use provider::{
     normalize_error, parse_retry_after, sse_response_stream, status_error, ChatStream, Provider,
     StreamDecoder,

@@ -1165,6 +1165,9 @@ mod tests {
         config.providers.insert(
             "anthropic".to_string(),
             ProviderConfig {
+                api: "chat".to_string(),
+                deployment: None,
+                api_version: None,
                 prompt_cache: true,
                 api_key: Some("sk-secret".to_string()),
                 base_url: None,
@@ -1250,6 +1253,9 @@ mod tests {
         config.providers.insert(
             "anthropic".to_string(),
             ProviderConfig {
+                api: "chat".to_string(),
+                deployment: None,
+                api_version: None,
                 prompt_cache: true,
                 api_key: Some("sk-config".to_string()),
                 base_url: None,

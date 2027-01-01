@@ -766,6 +766,9 @@ mod tests {
         config.providers.insert(
             "bedrock".to_string(),
             tipple_config::ProviderConfig {
+                api: "chat".to_string(),
+                deployment: None,
+                api_version: None,
                 prompt_cache: true,
                 api_key: Some("CONFIGAK:CONFIGSK:CONFIGTOKEN".to_string()),
                 base_url: Some("ap-southeast-1".to_string()),

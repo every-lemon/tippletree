@@ -80,6 +80,9 @@ pub struct ProviderConfig {
     pub api_key: Option<String>,
     pub base_url: Option<String>,
     pub prompt_cache: bool,
+    pub api: String,
+    pub deployment: Option<String>,
+    pub api_version: Option<String>,
 }
 
 impl Default for ProviderConfig {
@@ -88,6 +91,9 @@ impl Default for ProviderConfig {
             api_key: None,
             base_url: None,
             prompt_cache: true,
+            api: "chat".to_string(),
+            deployment: None,
+            api_version: None,
         }
     }
 }
@@ -619,6 +625,25 @@ mod tests {
     }
 
     #[test]
+    fn openai_api_and_azure_provider_config_parse() {
+        assert_eq!(ProviderConfig::default().api, "chat");
+        let dir = TempDir::new("azure-config");
+        let path = dir.path.join("config.toml");
+        fs::write(
+            &path,
+            "[providers.openai]\napi_key = \"sk\"\napi = \"responses\"\n[providers.azure]\napi_key = \"az\"\nbase_url = \"https://example.openai.azure.com\"\ndeployment = \"prod\"\napi_version = \"2024-10-21\"\n",
+        )
+        .unwrap();
+        let loaded = load_from(&path).unwrap();
+        let openai = loaded.providers.get("openai").unwrap();
+        assert_eq!(openai.api, "responses");
+        let azure = loaded.providers.get("azure").unwrap();
+        assert_eq!(azure.deployment.as_deref(), Some("prod"));
+        assert_eq!(azure.api_version.as_deref(), Some("2024-10-21"));
+        assert_eq!(azure.base_url.as_deref(), Some("https://example.openai.azure.com"));
+    }
+
+    #[test]
     fn mcp_servers_parse() {
         let dir = TempDir::new("mcp");
         let path = dir.path.join("config.toml");
@@ -712,6 +737,9 @@ mod tests {
         config.providers.insert(
             "anthropic".to_string(),
             ProviderConfig {
+                api: "chat".to_string(),
+                deployment: None,
+                api_version: None,
                 prompt_cache: true,
                 api_key: Some("sk-test".to_string()),
                 base_url: Some("https://api.example.test".to_string()),
@@ -802,6 +830,9 @@ mod tests {
         config.providers.insert(
             "anthropic".to_string(),
             ProviderConfig {
+                api: "chat".to_string(),
+                deployment: None,
+                api_version: None,
                 prompt_cache: true,
                 api_key: Some("file-key".to_string()),
                 base_url: None,
@@ -826,6 +857,9 @@ mod tests {
         config.providers.insert(
             "openai".to_string(),
             ProviderConfig {
+                api: "chat".to_string(),
+                deployment: None,
+                api_version: None,
                 prompt_cache: true,
                 api_key: Some("file-key".to_string()),
                 base_url: None,
@@ -848,6 +882,9 @@ mod tests {
         config.providers.insert(
             "gemini".to_string(),
             ProviderConfig {
+                api: "chat".to_string(),
+                deployment: None,
+                api_version: None,
                 prompt_cache: true,
                 api_key: None,
                 base_url: None,
