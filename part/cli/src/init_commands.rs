@@ -53,7 +53,7 @@ fn run_init(args: &InitArgs) -> Result<String, String> {
         ensure_dir(&root.join("commands"), &mut created)?;
         ensure_dir(&root.join("skills"), &mut created)?;
         ensure_file(
-            &root.join("AGENTS.md"),
+            &root.join("TIPPLE.md"),
             "# Global instructions\n\nAdd standing instructions for every TippleTree session here.\n",
             args.force,
             &mut created,
@@ -93,7 +93,7 @@ fn run_init(args: &InitArgs) -> Result<String, String> {
             &mut skipped,
         )?;
         ensure_file(
-            &root.join("AGENTS.md"),
+            &root.join("TIPPLE.md"),
             "# Project instructions\n\nDescribe build commands, conventions, and constraints for this workspace.\n",
             args.force,
             &mut created,

@@ -22,7 +22,7 @@ are a terminal.
 
 Initialize a project for TippleTree. Creates `.tippletree/` with `agents/`,
 `commands/`, and `skills/` directories, a `memory.md` file, and a root
-`AGENTS.md` template. Existing files are kept unless `--force` is passed.
+`TIPPLE.md` instructions template. Existing files are kept unless `--force` is passed.
 Use `--global` to initialize the global config directory instead.
 
 ```sh
