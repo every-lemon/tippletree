@@ -918,7 +918,7 @@ pub fn wrap_text(text: &str, width: usize) -> Vec<String> {
                 }
             } else {
                 current.push_str(word);
-                current_len += word_width;
+                current_len += display_width(word);
             }
         }
         lines.push(current.trim_end().to_string());
