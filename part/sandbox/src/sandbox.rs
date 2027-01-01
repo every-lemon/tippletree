@@ -6,6 +6,7 @@ use serde_json::Value;
 use tipple_config::{Config, Permission};
 
 use crate::error::SandboxError;
+use crate::policy_rules::{PolicyDecision, PolicyRuleSet};
 use crate::types::{Decision, PathMode, ResourceLimits, Rule, WebPolicy};
 
 #[derive(Debug)]
@@ -17,6 +18,7 @@ pub struct Sandbox {
     permissions: RwLock<BTreeMap<String, Permission>>,
     default_permission: RwLock<Permission>,
     rules: Vec<Rule>,
+    policy_rules: PolicyRuleSet,
     grants: Mutex<Vec<Rule>>,
     limits: ResourceLimits,
     ask_as_deny: bool,
@@ -35,6 +37,7 @@ impl Sandbox {
             permissions: RwLock::new(BTreeMap::new()),
             default_permission: RwLock::new(Permission::Ask),
             rules: Vec::new(),
+            policy_rules: PolicyRuleSet::default(),
             grants: Mutex::new(Vec::new()),
             limits: ResourceLimits::default(),
             ask_as_deny: false,
@@ -52,6 +55,7 @@ impl Sandbox {
             permissions: RwLock::new(self.permissions.read().unwrap().clone()),
             default_permission: RwLock::new(*self.default_permission.read().unwrap()),
             rules: self.rules.clone(),
+            policy_rules: self.policy_rules.clone(),
             grants: Mutex::new(self.grants.lock().unwrap().clone()),
             limits: self.limits,
             ask_as_deny: true,
@@ -88,6 +92,7 @@ impl Sandbox {
             }
         }
         sandbox.rules = rules;
+        sandbox.policy_rules = PolicyRuleSet::lenient(&config.policy.rules);
         sandbox.safe_mode = config.safe_mode.enabled;
         sandbox
     }
@@ -189,6 +194,16 @@ impl Sandbox {
         }
         if self.safe_mode && self.safe_mode_denial(tool, args).is_some() {
             return Decision::Deny;
+        }
+        if let Some(evaluation) = self
+            .policy_rules
+            .evaluate_tool(tool, args, &self.workspace_root)
+        {
+            match evaluation.decision {
+                Some(PolicyDecision::Deny) => return Decision::Deny,
+                Some(PolicyDecision::Allow) => return Decision::Allow,
+                None => {}
+            }
         }
         let candidates = argument_candidates(tool, args, &self.workspace_root);
         let best = self.best_matching_rule(tool, &candidates);
@@ -1299,6 +1314,43 @@ mod tests {
         assert!(sandbox
             .check_path(netrc.to_str().unwrap(), PathMode::Read)
             .is_ok());
+    }
+
+    #[test]
+    fn policy_rules_deny_and_allow_tool_calls() {
+        let dir = TempDir::new("policy-rules");
+        let workspace = dir.path.join("workspace");
+        fs::create_dir_all(&workspace).unwrap();
+        let mut config = Config::default();
+        config.policy.rules = vec![
+            tipple_config::PolicyRuleConfig {
+                name: Some("no-secrets".to_string()),
+                action: "write".to_string(),
+                pattern: "secrets/**".to_string(),
+                decision: "deny".to_string(),
+                reason: None,
+            },
+            tipple_config::PolicyRuleConfig {
+                name: None,
+                action: "exec".to_string(),
+                pattern: "cargo test*".to_string(),
+                decision: "allow".to_string(),
+                reason: None,
+            },
+        ];
+        let sandbox = Sandbox::from_config(&config, &workspace);
+        assert_eq!(
+            sandbox.resolve("write", &json!({"path": "secrets/key.txt"})),
+            Decision::Deny
+        );
+        assert_eq!(
+            sandbox.resolve("shell", &json!({"command": "cargo test --all"})),
+            Decision::Allow
+        );
+        assert_ne!(
+            sandbox.resolve("write", &json!({"path": "src/lib.rs"})),
+            Decision::Deny
+        );
     }
 
     #[test]

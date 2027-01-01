@@ -58,3 +58,59 @@ The file is append-only JSON lines, so it can be tailed or shipped to
 whatever log pipeline you already have. Secrets are not filtered out of
 argument summaries beyond the 240-character truncation, so keep the default
 path inside the state directory.
+
+## Permission rules as code
+
+`[[policy.rules]]` lets the repo or user config allow or deny specific paths
+and commands, independently of the preset:
+
+```toml
+[[policy.rules]]
+name = "no-private-keys"
+action = "write"          # read | write | exec
+pattern = "**/*.pem"
+decision = "deny"         # allow | deny
+reason = "private keys must stay untouched"
+
+[[policy.rules]]
+action = "write"
+pattern = "src/**"
+decision = "allow"
+
+[[policy.rules]]
+action = "exec"
+pattern = "git push*"
+decision = "deny"
+```
+
+| Field | Meaning |
+| --- | --- |
+| `action` | `read` (read, grep, glob, ls), `write` (write, edit, apply_patch), or `exec` (shell, background_jobs) |
+| `pattern` | glob over the target: a workspace-relative path for `read`/`write`, or the command string for `exec` |
+| `decision` | `allow` or `deny` |
+| `name` | optional rule label used in messages and the dry run |
+| `reason` | optional explanation printed with the decision |
+
+Rules are evaluated for every read, write, and exec tool call. A matching
+`deny` rule always wins over a matching `allow` rule; when no rule matches, the
+normal permission defaults apply. Paths are normalized against the workspace
+root (so `./src/../src/lib.rs` and `/abs/path/to/workspace/src/lib.rs` both
+match `src/**`). Invalid rules are reported by `tipple config validate`.
+
+Dry-run an action against the configured rules:
+
+```sh
+tipple policy check write certs/server.pem
+tipple policy check exec "git push origin main"
+tipple policy check read src/lib.rs --json
+```
+
+The output names the decision, the matched rule and its reason, so you can
+confirm a rule set before a session runs:
+
+```
+decision: deny
+rule: no-private-keys (write **/*.pem)
+reason: private keys must stay untouched
+target: certs/server.pem
+```
