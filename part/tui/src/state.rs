@@ -6404,7 +6404,7 @@ impl TuiState {
                 match report.get(name) {
                     Some(snippet) => {
                         self.input = tipple_config::expand_snippet(snippet, args);
-                        self.cursor = self.input.len();
+                        self.cursor = self.char_len();
                         self.refresh_mention();
                     }
                     None => {
@@ -7801,6 +7801,27 @@ mod tests {
             state.execute_command("/fork"),
             vec![Effect::ForkSession(None)]
         );
+    }
+
+    #[test]
+    fn snippet_command_places_cursor_in_characters() {
+        let root = std::env::temp_dir().join(format!("tipple-snippet-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join(".tippletree").join("snippets");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("wide.md"),
+            "---\nname: wide\ndescription: multibyte\n---\nExplain — café $ARGUMENTS\n",
+        )
+        .unwrap();
+        let mut state = TuiState::new();
+        state.cwd = root.display().to_string();
+        state.execute_command("/snippet wide src/lib.rs");
+        assert!(state.input.contains("café"));
+        assert_eq!(state.cursor, state.input.chars().count());
+        state.apply(key(KeyCode::Left));
+        assert_eq!(state.cursor, state.input.chars().count() - 1);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
