@@ -182,8 +182,9 @@ for missing/rejected keys, `a` opens auth help; `Esc` dismisses the card.
 Starts the headless JSON-RPC 2.0 app-server on stdin/stdout, with no TUI and
 no log output on stdout (diagnostics go to stderr). It uses the same config,
 providers, tool registry, sessions, and permission checks as `tipple run`;
-`--cwd`, `--agent`, `--model`, and `--provider` set the defaults for new
-sessions, and `--demo` selects the offline demo provider. Config edits are
+`--agent`, `--model`, and `--provider` set the defaults for new sessions,
+`--demo` selects the offline demo provider, and the global `--cwd` option
+(`tipple --cwd <dir> serve`) sets the workspace root. Config edits are
 picked up before each request and announced with a `config/reloaded`
 notification (invalid edits emit `config/error` and keep the old config). The
 command exits cleanly when stdin closes.
@@ -196,7 +197,7 @@ See [web-ui.md](web-ui.md) for the screens, HTTP routes, and exposure rules
 when binding `--host 0.0.0.0`.
 
 ```sh
-tipple serve --cwd /repo --model gpt-5 --agent general
+tipple --cwd /repo serve --model gpt-5 --agent general
 tipple --demo serve
 tipple serve --web --port 8790
 tipple --demo serve --web --port 0
@@ -1125,8 +1126,6 @@ tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1
 tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1 --only-changes --ignore-whitespace
 tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1 --json -o diff.json
 ```
-```
-
 
 ### `tipple sessions import <file> [--format auto\|json\|openai\|anthropic]`
 
@@ -1539,9 +1538,12 @@ both surfaces see the same previews.
 
 The port is taken from `--port` or detected from common dev-server output
 (`http://localhost:5173`, `http://127.0.0.1:3000`, `0.0.0.0:8080`, `[::]:9000`).
-Start waits up to `--timeout` seconds (default `[tools.preview]
-ready_timeout_secs` = 20) for the port to open, fails early with the server's
-output if the process exits, and kills the job if it never listens.
+Start waits up to `--timeout` seconds (default 20) for the port to open,
+fails early with the server's output if the process exits, and kills the job
+if it never listens; the `preview` agent tool uses `[tools.preview]
+ready_timeout_secs` for the same wait. Previews are stored under
+`<state dir>/previews` (override with `TIPPLE_PREVIEWS_DIR`), and their
+background jobs live in the jobs directory.
 
 ```sh
 tipple preview start "npm run dev" --name web

@@ -609,7 +609,7 @@ pub enum SessionsAction {
         #[arg(long, help = "Only show pinned sessions")]
         pinned: bool,
     },
-    #[command(about = "Export a session as JSON or markdown")]
+    #[command(about = "Export a session as JSON, markdown, HTML, cast, OpenAI, or Anthropic")]
     Export {
         #[arg(help = "Session id")]
         id: String,
