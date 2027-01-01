@@ -469,10 +469,7 @@ async fn finish_child(
 ) -> Result<RemoteRun, RemoteError> {
     if let Some(data) = stdin_data {
         if let Some(mut stdin) = child.stdin.take() {
-            stdin
-                .write_all(data.as_bytes())
-                .await
-                .map_err(|err| RemoteError::Io(err.to_string()))?;
+            let _ = stdin.write_all(data.as_bytes()).await;
             drop(stdin);
         }
     }
@@ -1054,6 +1051,30 @@ mod tests {
         );
         assert_eq!(built.workspace_folder, "/workspace");
         assert_eq!(built.env.get("MODE").map(String::as_str), Some("test"));
+    }
+
+    #[tokio::test]
+    async fn stdin_write_failure_keeps_child_output_and_exit_code() {
+        let mut command = Command::new("sh");
+        command
+            .arg("-c")
+            .arg("exec 0<&-; echo 'Permission denied (publickey).' >&2; exit 255")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        let child = command.spawn().unwrap();
+        let data = "echo hi\n".repeat(100_000);
+        let run = finish_child(child, "ssh", 5_000, Some(&data))
+            .await
+            .unwrap();
+        assert_eq!(run.exit_code, 255);
+        assert!(!run.timed_out);
+        assert!(
+            run.output.contains("Permission denied (publickey)."),
+            "{}",
+            run.output
+        );
     }
 
     #[test]
