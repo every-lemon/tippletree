@@ -318,6 +318,7 @@ mod tests {
             budget: Default::default(),
             roles: Default::default(),
             remote: Default::default(),
+            semantic_search: Default::default(),
             keys: Default::default(),
         };
         for (name, entry) in providers {
