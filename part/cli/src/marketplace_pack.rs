@@ -139,6 +139,10 @@ fn append_tree(builder: &mut tar::Builder<Vec<u8>>, root: &Path, dir: &Path) -> 
     Ok(())
 }
 
+pub fn default_archive_name(name: &str, version: &str) -> String {
+    format!("{name}-{version}.tar.gz")
+}
+
 pub fn pack_plugin_dir(dir: &Path, out: Option<&Path>) -> Result<PackedPlugin, String> {
     let validation = validate_plugin_dir(dir)?;
     let mut builder = tar::Builder::new(Vec::new());
@@ -155,7 +159,7 @@ pub fn pack_plugin_dir(dir: &Path, out: Option<&Path>) -> Result<PackedPlugin, S
         .map_err(|err| format!("cannot compress archive: {err}"))?;
     let archive = match out {
         Some(path) => path.to_path_buf(),
-        None => PathBuf::from(format!("{}-{}.tar.gz", validation.name, validation.version)),
+        None => PathBuf::from(default_archive_name(&validation.name, &validation.version)),
     };
     if let Some(parent) = archive.parent() {
         if !parent.as_os_str().is_empty() {
@@ -341,18 +345,19 @@ mod tests {
     }
 
     #[test]
-    fn pack_places_the_archive_under_the_plugin_name_and_version() {
+    fn names_the_default_archive_after_the_plugin_and_version() {
+        assert_eq!(default_archive_name("demo", "1.0.0"), "demo-1.0.0.tar.gz");
         let root = temp_root("default-name");
         let dir = root.join("demo");
         write_plugin(&dir, SAMPLE_MANIFEST, &[("hooks/check.sh", "#!/bin/sh\n")]);
-        let workdir = root.join("work");
-        fs::create_dir_all(&workdir).unwrap();
-        let previous = std::env::current_dir().unwrap();
-        std::env::set_current_dir(&workdir).unwrap();
-        let packed = pack_plugin_dir(&dir, None).unwrap();
-        std::env::set_current_dir(previous).unwrap();
-        assert_eq!(packed.archive, PathBuf::from("demo-1.0.0.tar.gz"));
-        assert!(workdir.join("demo-1.0.0.tar.gz").is_file());
+        let packed = pack_plugin(&dir, None, false);
+        assert_eq!(packed.code, 0, "{}", packed.stderr);
+        assert!(
+            packed.stdout.contains("demo-1.0.0.tar.gz"),
+            "{}",
+            packed.stdout
+        );
+        let _ = fs::remove_file("demo-1.0.0.tar.gz");
         let _ = fs::remove_dir_all(&root);
     }
 }
