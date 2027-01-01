@@ -2284,6 +2284,10 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line> {
     lines
 }
 
+fn tabs_row_width(labels: &[&str]) -> usize {
+    labels.iter().map(|label| label.chars().count() + 1).sum()
+}
+
 fn draw_sidebar(frame: &mut Frame, state: &TuiState, area: Rect) {
     let theme = state.theme;
     frame.render_widget(Clear, area);
@@ -2323,10 +2327,24 @@ fn draw_sidebar(frame: &mut Frame, state: &TuiState, area: Rect) {
         SideTab::Sessions,
         SideTab::Jobs,
     ];
+    let full_labels: Vec<&str> = tabs.iter().map(|tab| tab.label()).collect();
+    let short_labels: Vec<&str> = tabs
+        .iter()
+        .map(|tab| match tab {
+            SideTab::Sessions => "Sess",
+            other => other.label(),
+        })
+        .collect();
+    let labels = if tabs_row_width(&full_labels) <= inner.width as usize {
+        &full_labels
+    } else if tabs_row_width(&short_labels) <= inner.width as usize {
+        &short_labels
+    } else {
+        &full_labels
+    };
     let mut tab_spans: Vec<Span> = Vec::new();
-    let mut tab_width = 0usize;
-    for tab in tabs {
-        let style = if tab == active {
+    for (tab, label) in tabs.iter().zip(labels.iter()) {
+        let style = if *tab == active {
             Style::default()
                 .fg(theme.selected_fg)
                 .bg(theme.accent)
@@ -2334,11 +2352,10 @@ fn draw_sidebar(frame: &mut Frame, state: &TuiState, area: Rect) {
         } else {
             Style::default().fg(theme.foreground)
         };
-        tab_spans.push(Span::styled(tab.label().to_string(), style));
+        tab_spans.push(Span::styled((*label).to_string(), style));
         tab_spans.push(Span::styled("│", Style::default().fg(theme.muted)));
-        tab_width += tab.label().chars().count() + 1;
     }
-    let tab_line = if tab_width > inner.width as usize {
+    let tab_line = if tabs_row_width(labels) > inner.width as usize {
         Line::from(Span::styled(
             truncate_display(
                 &format!(
