@@ -32,6 +32,7 @@ every section has defaults, so an empty file behaves like no file at all.
 | `.tippletree/knowledge.json` in the workspace | project knowledge entries and ingested doc chunks |
 | `.tippletree/safe-mode` in the workspace or an ancestor | enable safe mode for every run in that repository (empty marker file) |
 | `.tippletree/env.md` in the workspace or an ancestor | environment recipes listed in the system prompt and runnable with `tipple env` |
+| `.tippletree/environment.toml` in the workspace or an ancestor | container sandbox for this repository: `shell` runs inside a task container started from this file and `tipple container status\|run` inspects and drives it |
 | `$XDG_STATE_HOME/tippletree/telemetry/events.jsonl` | local telemetry events (JSON lines; no prompts or secrets) |
 | `$XDG_STATE_HOME/tippletree/bug-bundle.tar.gz` | default output of `tipple bug bundle` |
 | `.tippletree/agents/`, `.tippletree/commands/`, `.tippletree/skills/` in the workspace | project-scoped definitions (project wins over global on name clashes) |
@@ -647,6 +648,44 @@ The `devcontainer` target discovers `.devcontainer/devcontainer.json` (or
 the persistent shell session is bypassed for remote targets. SSH commands run
 `cd <remote_root>/<relative cwd> && bash -s` with the command on stdin; with
 `sync = true` the workspace is rsynced to `remote_root` first.
+
+### `.tippletree/environment.toml`
+
+A checked-in per-repository container environment. When the file is present
+anywhere in the workspace ancestry and `remote.target` is `local`, the `shell`
+tool starts one container for the task (`docker run -d --rm ... sleep infinity`
+or `docker compose run -d ... sleep infinity`) with the repository root mounted
+at `workdir`, executes every command through `docker exec`, and removes the
+container when the task ends. Commands time out after `timeout_ms` (124 on
+timeout). `tipple container status` and `tipple container run` use the same
+lifecycle for one-off commands.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `image` | string | unset | image for the task container |
+| `dockerfile` | string | unset | Dockerfile built once as `tippletree-env-<hash>` and used as the image |
+| `compose` | string | unset | docker compose file for the task container (requires `service`) |
+| `service` | string | unset | compose service to run |
+| `container` | string | unset | existing container to `docker exec` into (no start or cleanup) |
+| `workdir` | string | `"/workspace"` | absolute mount point and working directory inside the container |
+| `env` | table | `{}` | extra `-e KEY=VALUE` environment variables |
+| `mounts` | array | `[]` | extra `-v` mount arguments |
+| `network` | string | unset | `--network` value such as `none` or `bridge` |
+| `extra_args` | array | `[]` | extra arguments passed to the runtime before the image or service |
+| `timeout_ms` | integer | `120000` | start, build, and command timeout in milliseconds |
+
+```toml
+image = "rust:1.93"
+workdir = "/workspace"
+
+[env]
+RUST_BACKTRACE = "1"
+```
+
+Exactly one of `image`, `dockerfile`, `compose`, or `container` must be set;
+unknown keys and invalid combinations are reported with the file path and
+field name, and a missing Docker runtime or unreachable daemon produces a clean
+error instead of falling back to the host shell.
 
 ### `[local]`
 

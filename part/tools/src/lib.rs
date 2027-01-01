@@ -11,6 +11,7 @@ pub mod checkpoint;
 pub mod ci_watch;
 pub mod commit;
 pub mod commit_style;
+pub mod container;
 pub mod conventions;
 pub mod custom;
 pub mod dap;

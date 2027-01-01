@@ -1970,6 +1970,7 @@ defaults (theme, default provider/model, tool permissions, providers).
 | `tipple config profile set <name> <key> <value>` | validate and set a scalar key inside a profile |
 | `tipple config profile delete <name>` | delete a saved profile |
 | `tipple remote status\|run\|sync` | show the remote target and tool availability, run a command in Docker/devcontainer/SSH, or sync the workspace over SSH |
+| `tipple container status\|run` | show the repository container environment and run a command in a task container defined by `.tippletree/environment.toml` |
 | `tipple search <query>` | search code semantically with the local chunk index; `--rebuild`, `--cwd`, `--limit`, `--json` |
 
 ```sh
@@ -2007,6 +2008,30 @@ tipple env run test --dry-run
 `run` executes each recipe step with `bash -lc` in the workspace, printing
 output and stopping at the first failing step. `--dry-run` only prints the
 commands. See [env.md](env.md) for the file format.
+
+## `tipple container`
+
+Inspect and drive the per-repository container environment from
+`.tippletree/environment.toml` (see [configuration.md](configuration.md)).
+
+| Command | What it does |
+| --- | --- |
+| `tipple container status [--cwd <dir>] [--json]` | print the environment file, kind, image/dockerfile/compose service, workdir, timeout, and whether Docker and its daemon are available |
+| `tipple container run [--cwd <dir>] [--timeout-ms <n>] [--json] <command...>` | start a task container for the repository, run one command inside it, remove the container, and exit with the command's exit code |
+
+```sh
+tipple container status
+tipple container run cargo test
+tipple container run --json echo hi
+```
+
+The repository root is bind-mounted at `workdir` (default `/workspace`) and
+commands run with `sh -lc` through `docker exec`. With `compose` and `service`,
+the task container comes from `docker compose run --no-deps -d`; with
+`dockerfile`, the image is built once as `tippletree-env-<hash>`. A missing
+`docker` binary or unreachable daemon prints a clean `container sandbox: ...`
+error and exits non-zero; no environment file prints
+`no container environment found (create .tippletree/environment.toml)`.
 
 ## `tipple telemetry`
 

@@ -7,6 +7,7 @@ pub mod bench_commands;
 pub mod chat;
 pub mod checklist_commands;
 pub mod config_commands;
+pub mod container_commands;
 pub mod dashboard;
 pub mod docs_commands;
 pub mod docs_site;
@@ -1936,6 +1937,10 @@ pub enum Command {
     Team(TeamArgs),
     #[command(about = "List, show, or run environment recipes from .tippletree/env.md")]
     Env(EnvArgs),
+    #[command(
+        about = "Inspect the per-repository container environment and run commands inside it"
+    )]
+    Container(ContainerArgs),
     #[command(about = "Inspect or clear local telemetry events")]
     Telemetry(TelemetryArgs),
     #[command(about = "Create a redacted diagnostic bug bundle")]
@@ -2498,6 +2503,38 @@ pub enum EgressAction {
         url: Option<String>,
         #[arg(long, help = "Emit the decision as JSON")]
         json: bool,
+    },
+}
+
+#[derive(Args, Debug)]
+pub struct ContainerArgs {
+    #[command(subcommand)]
+    pub action: Option<ContainerAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ContainerAction {
+    #[command(about = "Show the repository container environment and runtime availability")]
+    Status {
+        #[arg(long, help = "Workspace directory (defaults to the working directory)")]
+        cwd: Option<PathBuf>,
+        #[arg(long, help = "Emit the status as JSON")]
+        json: bool,
+    },
+    #[command(about = "Run a command inside a task container for this repository")]
+    Run {
+        #[arg(long, help = "Workspace directory (defaults to the working directory)")]
+        cwd: Option<PathBuf>,
+        #[arg(long, help = "Timeout in milliseconds")]
+        timeout_ms: Option<u64>,
+        #[arg(long, help = "Emit the run result as JSON")]
+        json: bool,
+        #[arg(
+            trailing_var_arg = true,
+            allow_hyphen_values = true,
+            help = "Command to run"
+        )]
+        command: Vec<String>,
     },
 }
 
@@ -8109,6 +8146,7 @@ fn command_label(command: Option<&Command>) -> &'static str {
         Some(Command::Jobs(_)) => "jobs",
         Some(Command::Safeguard(_)) => "safeguard",
         Some(Command::Env(_)) => "env",
+        Some(Command::Container(_)) => "container",
         Some(Command::Telemetry(_)) => "telemetry",
         Some(Command::Bug(_)) => "bug",
         Some(Command::Attach(_)) => "attach",
@@ -8222,6 +8260,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Swarm(args)) => swarm_commands::swarm_command(args, cli.cwd.as_deref()),
         Some(Command::Team(args)) => team_commands::team_command(args),
         Some(Command::Env(args)) => env_commands::env_command(args),
+        Some(Command::Container(args)) => with_runtime(container_commands::container_command(args)),
         Some(Command::Telemetry(args)) => telemetry_commands::telemetry_command(args),
         Some(Command::Bug(args)) => telemetry_commands::bug_command(args),
         Some(Command::Attach(args)) => attach_commands::attach_command(args),
