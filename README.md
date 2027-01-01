@@ -107,6 +107,7 @@ writes `config.toml` for you.
 | `tipple dashboard [path...]` | Multi-workspace dashboard: each repository's health side by side with session activity (sessions, messages, spend, tokens, last active), hotspots, and recent sessions (`--days`, `--limit`, `--session-limit`, `--no-issues`, `--json`, `--html`) |
 | `tipple health [path...]` | Repository health dashboard: test files/cases, coverage, dependency count and lockfile age, open issues, and git churn hotspots (`--days`, `--limit`, `--no-issues`, `--json`, `--html` for a self-contained dashboard across several repos); also the `repo_health` agent tool |
 | `tipple stats [--days N] [--json]` | Cost analytics from the usage ledger: spend, tokens, sessions, averages, peak day, daily series, and model/provider shares |
+| `tipple upgrades` | Propose dependency upgrades (cargo, npm, pip, go) grouped into safe and risky with changelog and advisory summaries, and apply them while running project tests (`--json`, `--apply`, `--all`, `--package`, `--timeout`) |
 | `tipple audit` | Audit dependencies for known vulnerabilities (`cargo audit`, `npm audit`, `pip-audit`, or a configured command), sorted by severity with fixed versions and advisory links (`--fix`, `--command`, `--json`); also the `dependency_audit` agent tool, chat/TUI `/audit`, and `[tools.audit]` config |
 | `tipple worklog [start\|stop\|add\|list\|summary\|status]` | Track time per session and task with a start/stop timer or manual entries, list entries with filters, and summarise totals by task and session |
 | `tipple memory [add "<text>" [--project]] [remove <index-or-text>]` | List, add, or remove persistent global/project memory entries |
@@ -257,6 +258,12 @@ writes `config.toml` for you.
   optional `[tools.lint] auto_after_edit` appending lint issues to edit
   results, and `tipple testgen` / `--agent testgen` coverage-guided test
   writing; see [docs/quality.md](docs/quality.md).
+- Dependency upgrades: `tipple upgrades` queries `cargo update --dry-run`,
+  `npm outdated --json`, `pip list --outdated --format json`, and
+  `go list -u -m -json all`, groups proposals into safe (patch/minor) and
+  risky (major, 0.x minor) with changelog links and audit-matched advisory
+  summaries, and `--apply` runs the lockfile update per package followed by
+  the ecosystem test suite; see [docs/upgrades.md](docs/upgrades.md).
 - Dependency audit: `tipple audit` and the `dependency_audit` tool run
   `cargo audit`, `npm audit`, or `pip-audit` and return vulnerabilities sorted
   by severity with fixed versions and advisory links, with `--fix` for the

@@ -29,6 +29,13 @@ First release of TippleTree, a terminal coding agent.
 - Context compaction v2: budget-aware compaction enforces `threshold × context window`, trims kept recent turns until the compacted transcript fits, carries pinned task/open-file/decision facts plus per-file memory snippets verbatim into the summary, and adds `/compact preview` in the TUI and chat to show kept, summarized, dropped, and pinned content before it runs.
 - Plugin marketplace index: `[marketplace] index` (local path, `file://`, or `https://`) plus `tipple plugins search [query] [--index <src>] [--json]` reads a JSON index of plugins, skills, and themes (name, version, kind, description, author, source, sha256, tags), validates it (version, duplicate names, sha256 shape, kind), and searches names, descriptions, authors, and tags; unreachable or malformed indexes fail with the source named and nothing is written. `tipple plugins install <name> [--index <src>] [--force] [--json]` installs an index entry: it fetches the `.tar.gz`/`.tgz` archive (or reads a local directory source), verifies the bytes against the entry's sha256 before anything is written, unpacks into a staging directory rejecting absolute or `..` paths, requires `.tipple-plugin.toml` at the root or in a single top-level directory whose name and version match the index, and records the install in `installed.json`.
 
+- Dependency upgrades: `tipple upgrades` proposes cargo/npm/pip/go upgrades
+  grouped into safe and risky, with per-proposal changelog links and summaries
+  plus advisory summaries matched from the dependency audit, and `--apply`
+  updates each chosen package (`cargo update -p --precise`, `npm install`,
+  `pip install`, `go get`) before running the ecosystem test suite;
+  `--json`, `--all` for risky upgrades, `--package` filters, and `--timeout`;
+  documented in docs/upgrades.md.
 - Local web dashboard server: `tipple dashboard serve` binds `127.0.0.1`
   (`--port`, default 8788) and serves a read-only, self-contained HTML/JS
   dashboard with sessions, cost analytics, repo health, active tasks, and

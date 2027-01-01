@@ -55,6 +55,7 @@ pub mod test_runner;
 pub mod triage;
 pub mod types;
 pub mod undo_tree;
+pub mod upgrades;
 pub mod util;
 pub mod wasm_plugin;
 
