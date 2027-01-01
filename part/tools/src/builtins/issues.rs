@@ -448,3 +448,74 @@ impl Tool for IssueTriageTool {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ctx() -> ToolContext {
+        let root = std::env::temp_dir().join(format!("tipple-issues-tool-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&root);
+        ToolContext::new(&root)
+    }
+
+    #[tokio::test]
+    async fn offline_mode_refuses_network_calls_before_any_validation() {
+        let ctx = ctx().with_offline(true);
+        for (tool, input, name) in [
+            (
+                &IssueCreateTool as &dyn Tool,
+                json!({"title": "thing"}),
+                "issue_create",
+            ),
+            (
+                &IssueCommentTool,
+                json!({"id": "1", "body": "hi"}),
+                "issue_comment",
+            ),
+            (&IssueListTool, json!({}), "issue_list"),
+        ] {
+            let output = tool.execute(input, &ctx).await.unwrap();
+            assert!(output.is_error, "{name} should fail offline");
+            assert!(
+                output.content.contains("offline mode"),
+                "{name}: {}",
+                output.content
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn required_fields_are_validated_and_trimmed() {
+        let ctx = ctx();
+        let error = IssueCreateTool
+            .execute(json!({"title": "   "}), &ctx)
+            .await
+            .err()
+            .unwrap();
+        assert!(matches!(error, ToolError::InvalidArgs(_)));
+        assert!(error.to_string().contains("title is required"));
+
+        let missing_id = IssueCommentTool
+            .execute(json!({"body": "hello"}), &ctx)
+            .await
+            .err()
+            .unwrap();
+        assert!(missing_id.to_string().contains("id is required"));
+
+        let missing_body = IssueCommentTool
+            .execute(json!({"id": "42", "body": ""}), &ctx)
+            .await
+            .err()
+            .unwrap();
+        assert!(missing_body.to_string().contains("body is required"));
+    }
+
+    #[test]
+    fn string_list_keeps_only_string_entries() {
+        let input = json!({"labels": ["bug", 7, "needs triage"]});
+        assert_eq!(string_list(&input, "labels"), vec!["bug", "needs triage"]);
+        assert!(string_list(&json!({}), "labels").is_empty());
+        assert!(string_list(&json!({"labels": "bug"}), "labels").is_empty());
+    }
+}

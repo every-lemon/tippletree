@@ -97,6 +97,7 @@ writes `config.toml` for you.
 | `tipple sessions export\|import\|prune` | Export a session (`--format json\|md\|html\|cast\|pdf\|openai\|anthropic`, `-o file`; `cast` is an asciinema v2 replay, PDF needs `-o`), import a JSON export or OpenAI/Anthropic message files (`--format auto\|openai\|anthropic`), or prune sessions older than `--older-than <days>` |
 | `tipple sessions diff <left> <right>` | Compare two sessions step by step (text, tool calls, tool results) with `changed`/`removed`/`added` entries, per-side token/cost headers, `--only-changes`, `--ignore-whitespace`, `--include-thinking`, `--max-chars`, `--json`, `-o file`; also app-server `session/diff` |
 | `tipple replay <fixture>` | Replay a recorded session fixture offline: recorded provider responses and tool results are served in order for a byte-identical transcript, with `--prompt` to override the stored prompt and `--json` for `{ text, transcript, events }` |
+| `tipple conflicts list\|show\|resolve` | Inspect merge conflicts in the working tree and resolve a file with `--choose ours\|theirs\|union`, printing each choice, plus `--dry-run` and `--verify` to compile the affected crate |
 | `tipple artifacts` | Write brand-styled repo artifacts into one directory: an SVG architecture diagram plus mermaid source, a repository report, a changelog section, PDF exports of both, and an index page carrying the theme tokens (`--out`, `--from`, `--version`, `--json`) |
 | `tipple semver` | Public API diff between two git refs: breaking (removed or resignatured items), additive (new items) and internal changes per workspace crate, with a suggested version bump (major/minor/patch, 0.x aware) and a changelog-ready summary (`--base`, `--head`, `--json`) |
 | `tipple release` | Release assistant: reads the manifest version, computes the next version (`--bump patch\|minor\|major`, `--version`), drafts the changelog section and release notes with a compare link, and with `--apply` bumps the version, updates the changelog, commits, and tags (`--date`, `--from`, `--repo-url`, `--notes-file`, `--no-commit`, `--no-tag`, `--no-changelog`, `--allow-dirty`, `--json`) |
@@ -131,7 +132,7 @@ writes `config.toml` for you.
 | `tipple skills [list\|show <name>\|add <git-url>\|remove <name>\|update [name]]` | List, show, install, update, or remove skills; installs pin the fetched commit in the config skills directory |
 | `tipple plugins list\|add\|remove\|enable\|disable` | Manage `.tipple-plugin.toml` plugins that contribute skills dirs, hook entry points, and sandboxed WASM `[[tools]]` |
 | `tipple eval suites` / `tipple eval run <suite>` | Run prompt/eval regression suites (built-in `core`, `prompts`, or project `.tippletree/evals/*.toml`) in isolated workspaces with file, output, and command checks |
-| `tipple jobs list\|show <id>\|attach <id>\|kill <id>` | Manage background shell jobs that outlive a turn (registry in the state dir, output tailing, follow, kill) |
+| `tipple jobs list\|show <id>\|attach <id>\|kill <id>\|watch` | Manage background shell jobs that outlive a turn (registry in the state dir, output tailing, follow, kill, completion watch with notifications) |
 | `tipple safeguard status\|check\|log\|egress check` | Inspect the built-in Safeguard policy, classify a command or prompt, check outbound network egress, and read the audit log |
 | `tipple audit-log [--tail N] [--tool <name>] [--json]` | Read the tool-call audit log (decisions `allow`/`ask`/`deny`, session, arguments, denial reason) written by `[audit]` |
 | `tipple team list\|show <name>` | List configured `[teams.<name>]` rosters and members, or show one team's members, agent types, models, and turn budgets |
@@ -141,7 +142,6 @@ writes `config.toml` for you.
 | `tipple impact [files...] [--json]` | Map changed files to the tests likely to be affected via test naming conventions and the dependency graph (also the `test_impact` tool) |
 | `tipple hotspots [path] [--days N] [--limit N] [--json]` | Rank source files by churn times cyclomatic complexity from git history (also the `hotspots` tool) |
 | `tipple failure-log [file\|-] [--context N] [--top N] [--json]` | Parse a stack trace or CI log, resolve Rust/Python/JS/Go frames to source, rank the likely culprit, show surrounding code and the last commit that touched it |
-| `tipple replay <fixture> [--prompt <text>] [--json]` | Replay a recorded session fixture offline and print the transcript or JSON result |
 | `tipple snippets list\|show <name>` | List built-in and user-defined prompt snippets (`$ARGUMENTS` expansion, project snippets under `.tippletree/snippets/`) or show one snippet's prompt and source |
 | `tipple keys list\|set <action> <chord>\|preset [name]` | List TUI keybinding actions with chords, remap one action in config, or apply a `vim`, `emacs`, `chrome`, or `default` preset |
 | `tipple themes list` | List built-in and custom themes (`dark`, `light`, `high-contrast`, `forest`, `sunset`, or a custom theme) |

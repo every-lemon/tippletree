@@ -433,3 +433,109 @@ impl Tool for RustLspTool {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_root(label: &str) -> PathBuf {
+        static COUNTER: AtomicUsize = AtomicUsize::new(0);
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        let root = std::env::temp_dir().join(format!(
+            "tipple-rust-tool-{label}-{}-{nanos}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::SeqCst)
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    #[tokio::test]
+    async fn tools_report_when_the_workspace_has_no_cargo_manifest() {
+        let root = temp_root("no-manifest");
+        let ctx = ToolContext::new(&root);
+
+        let project = RustProjectTool.execute(json!({}), &ctx).await.unwrap();
+        assert!(project.is_error);
+        assert!(
+            project.content.contains("no Cargo.toml"),
+            "{}",
+            project.content
+        );
+
+        let check = RustCheckTool.execute(json!({}), &ctx).await.unwrap();
+        assert!(check.is_error);
+        assert!(
+            check.content.contains("no Cargo.toml found"),
+            "{}",
+            check.content
+        );
+
+        let task = CargoTaskTool
+            .execute(json!({"task": "test"}), &ctx)
+            .await
+            .unwrap();
+        assert!(task.is_error);
+        assert!(
+            task.content.contains("no Cargo.toml found"),
+            "{}",
+            task.content
+        );
+
+        let fix = RustFixTool
+            .execute(json!({"mode": "fmt"}), &ctx)
+            .await
+            .unwrap();
+        assert!(fix.is_error);
+        assert!(
+            fix.content.contains("no Cargo.toml found"),
+            "{}",
+            fix.content
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn cargo_task_rejects_an_unknown_task_inside_a_cargo_project() {
+        let root = temp_root("unknown-task");
+        std::fs::write(
+            root.join("Cargo.toml"),
+            "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+        )
+        .unwrap();
+        let ctx = ToolContext::new(&root);
+        let error = CargoTaskTool
+            .execute(json!({"task": "deploy"}), &ctx)
+            .await
+            .err()
+            .unwrap();
+        assert!(matches!(error, ToolError::InvalidArgs(_)));
+        assert!(
+            error.to_string().contains("unknown cargo task `deploy`"),
+            "{error}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn resolve_file_rejects_paths_outside_the_workspace() {
+        let root = temp_root("paths");
+        let ctx = ToolContext::new(&root);
+        for path in ["", "  ", "-x", "/etc/passwd", "../escape.rs"] {
+            let error = resolve_file(&ctx, path).err().unwrap();
+            assert!(
+                matches!(error, ToolError::InvalidArgs(_)),
+                "{path:?} should be rejected, got {error}"
+            );
+        }
+        let resolved = resolve_file(&ctx, "src/lib.rs").unwrap();
+        assert_eq!(resolved, root.join("src/lib.rs"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

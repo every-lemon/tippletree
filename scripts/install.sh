@@ -77,6 +77,10 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+if [ "$PREFIX" != "/" ]; then
+  PREFIX="${PREFIX%/}"
+fi
+
 need() {
   command -v "$1" >/dev/null 2>&1 || { echo "install.sh: missing required tool: $1" >&2; exit 1; }
 }
@@ -130,8 +134,8 @@ fi
 
 tar -xzf "${WORK}/${ARCHIVE}" -C "$WORK"
 
-if [ ! -f "${WORK}/tipple" ]; then
-  echo "install.sh: archive did not contain a tipple binary" >&2
+if [ -L "${WORK}/tipple" ] || [ ! -f "${WORK}/tipple" ]; then
+  echo "install.sh: archive did not contain a regular tipple binary" >&2
   exit 1
 fi
 

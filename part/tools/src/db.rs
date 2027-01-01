@@ -406,14 +406,36 @@ fn pragma_is_read_only(sql: &str) -> bool {
 fn contains_write_keyword(sql: &str) -> bool {
     const KEYWORDS: &[&str] = &[
         "INSERT", "UPDATE", "DELETE", "REPLACE", "CREATE", "DROP", "ALTER", "ATTACH", "DETACH",
-        "VACUUM", "REINDEX", "TRUNCATE",
+        "VACUUM", "REINDEX", "TRUNCATE", "INTO",
     ];
     let mut word = String::new();
     let mut quote: Option<char> = None;
-    for ch in sql.chars() {
+    let mut chars = sql.chars().peekable();
+    while let Some(ch) = chars.next() {
         if let Some(active) = quote {
             if ch == active {
                 quote = None;
+            }
+            continue;
+        }
+        if ch == '-' && chars.peek() == Some(&'-') {
+            word.clear();
+            for next in chars.by_ref() {
+                if next == '\n' {
+                    break;
+                }
+            }
+            continue;
+        }
+        if ch == '/' && chars.peek() == Some(&'*') {
+            word.clear();
+            chars.next();
+            let mut prev = ' ';
+            for next in chars.by_ref() {
+                if prev == '*' && next == '/' {
+                    break;
+                }
+                prev = next;
             }
             continue;
         }
@@ -443,7 +465,8 @@ pub fn is_read_only_sql(sql: &str) -> bool {
         .collect::<String>()
         .to_ascii_uppercase();
     match first.as_str() {
-        "SELECT" | "EXPLAIN" | "VALUES" | "SHOW" | "DESCRIBE" => true,
+        "SELECT" | "VALUES" | "SHOW" | "DESCRIBE" => !contains_write_keyword(trimmed),
+        "EXPLAIN" => !contains_write_keyword(trimmed),
         "PRAGMA" => pragma_is_read_only(trimmed),
         "WITH" => !contains_write_keyword(trimmed),
         _ => false,
@@ -1171,6 +1194,14 @@ mod tests {
         assert!(!is_read_only_sql("WITH x AS (SELECT 1) DELETE FROM t"));
         assert!(!is_read_only_sql("WITH x AS (SELECT 1) UPDATE t SET c = 1"));
         assert!(is_read_only_sql("SELECT 'delete from t' AS note"));
+        assert!(!is_read_only_sql("EXPLAIN ANALYZE DELETE FROM t"));
+        assert!(!is_read_only_sql(
+            "EXPLAIN QUERY PLAN INSERT INTO t VALUES (1)"
+        ));
+        assert!(!is_read_only_sql("SELECT * INTO backup FROM t"));
+        assert!(is_read_only_sql("EXPLAIN SELECT * FROM t"));
+        assert!(is_read_only_sql("SELECT 1 -- delete from t"));
+        assert!(is_read_only_sql("SELECT /* update */ 1"));
     }
 
     #[test]

@@ -4,8 +4,8 @@ use serde_json::{json, Value};
 use tipple_sandbox::WebPolicy;
 
 use crate::http_client::{
-    format_response, response_json, send, HttpAuth, HttpRequestSpec, DEFAULT_TIMEOUT_SECS,
-    MAX_TIMEOUT_SECS,
+    format_response, response_json, send_with_policy, HttpAuth, HttpRequestSpec,
+    DEFAULT_TIMEOUT_SECS, MAX_TIMEOUT_SECS,
 };
 use crate::registry::Tool;
 use crate::types::{ToolContext, ToolDisplay, ToolError, ToolKind, ToolOutput};
@@ -156,7 +156,11 @@ impl Tool for HttpRequestTool {
                 .map(|value| value as usize),
         };
         let config = tipple_config::load().unwrap_or_default();
-        match send(&spec, &config).await {
+        let web_policy = match &ctx.sandbox {
+            Some(sandbox) => sandbox.web_policy().clone(),
+            None => WebPolicy::default(),
+        };
+        match send_with_policy(&spec, &config, &web_policy).await {
             Ok(response) => {
                 let content = match input.get("format").and_then(Value::as_str) {
                     Some("json") => serde_json::to_string_pretty(&response_json(&response))

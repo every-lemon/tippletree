@@ -1452,7 +1452,10 @@ impl AgentLoop {
                                 step.attempt,
                                 crate::ladder::jitter_seed(),
                             );
-                            tokio::time::sleep(Duration::from_millis(delay)).await;
+                            if !wait_backoff(cancel, delay).await {
+                                stop_reason = StopReason::Cancelled;
+                                break 'turns;
+                            }
                             continue 'turns;
                         }
                         let step = if step.escalate {
@@ -1610,7 +1613,10 @@ impl AgentLoop {
                             step.attempt,
                             crate::ladder::jitter_seed(),
                         );
-                        tokio::time::sleep(Duration::from_millis(delay)).await;
+                        if !wait_backoff(cancel, delay).await {
+                            stop_reason = StopReason::Cancelled;
+                            break 'turns;
+                        }
                         continue 'turns;
                     }
                     let step = if step.escalate {
@@ -2677,6 +2683,13 @@ impl AgentLoop {
             session_id: self.session_id().map(str::to_string),
             ledger: turn_ledger,
         }
+    }
+}
+
+async fn wait_backoff(cancel: &Cancellation, delay_ms: u64) -> bool {
+    tokio::select! {
+        _ = cancel.cancelled() => false,
+        _ = tokio::time::sleep(Duration::from_millis(delay_ms)) => true,
     }
 }
 
@@ -5680,6 +5693,27 @@ mod tests {
             1
         );
         assert_eq!(outcome.stop_reason, StopReason::Unknown);
+    }
+
+    #[tokio::test]
+    async fn network_backoff_wait_stops_early_when_cancelled() {
+        let cancel = Cancellation::new();
+        let canceller = cancel.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            canceller.cancel();
+        });
+        let started = std::time::Instant::now();
+        assert!(!wait_backoff(&cancel, 5_000).await);
+        assert!(started.elapsed() < Duration::from_millis(1_000));
+    }
+
+    #[tokio::test]
+    async fn network_backoff_wait_sleeps_when_not_cancelled() {
+        let cancel = Cancellation::new();
+        assert!(wait_backoff(&cancel, 10).await);
+        cancel.cancel();
+        assert!(!wait_backoff(&cancel, 5_000).await);
     }
 
     #[tokio::test]

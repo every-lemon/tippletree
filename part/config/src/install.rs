@@ -533,3 +533,129 @@ pub fn list_plugins(config_dir: &Path) -> Vec<PluginSummary> {
     }
     summaries
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_root(label: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "tipple-install-{label}-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|duration| duration.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    fn write_skill(dir: &Path, name: &str) {
+        fs::create_dir_all(dir).unwrap();
+        fs::write(
+            dir.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: {name} skill\n---\nUse {name}.\n"),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn discovers_a_root_skill_file_and_sorted_skill_directories() {
+        let root = temp_root("discover");
+        let single = root.join("single");
+        write_skill(&single, "single");
+        let found = discover_skills(&single).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].definition.name, "single");
+
+        let repo = root.join("multi");
+        write_skill(&repo.join("skills/beta"), "beta");
+        write_skill(&repo.join("skills/alpha"), "alpha");
+        fs::create_dir_all(repo.join("skills/not-a-skill")).unwrap();
+        let found = discover_skills(&repo).unwrap();
+        let names: Vec<&str> = found
+            .iter()
+            .map(|skill| skill.definition.name.as_str())
+            .collect();
+        assert_eq!(names, vec!["alpha", "beta"]);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn discovery_reports_a_repository_without_any_skill() {
+        let root = temp_root("no-skills");
+        fs::create_dir_all(root.join("docs")).unwrap();
+        let error = discover_skills(&root).err().unwrap();
+        assert!(error.contains("no SKILL.md found"), "{error}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn installs_lists_toggles_and_removes_a_plugin_tree() {
+        let root = temp_root("plugin");
+        let config = root.join("config");
+        let source = root.join("source");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(
+            source.join(MANIFEST_FILE),
+            "name = \"demo\"\nversion = \"0.1.0\"\ndescription = \"demo plugin\"\nskills = \"skills\"\n",
+        )
+        .unwrap();
+        write_skill(&source.join("skills/demo"), "demo");
+
+        let manifest = find_manifest(&source).unwrap();
+        let outcome =
+            install_plugin_tree(&config, &source, &manifest, "local", "abc123", None, false)
+                .unwrap();
+        assert_eq!(outcome.name, "demo");
+        assert!(outcome.installed_dir.join(MANIFEST_FILE).is_file());
+
+        let listed = list_plugins(&config);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].name, "demo");
+        assert!(listed[0].enabled);
+        assert_eq!(listed[0].commit, "abc123");
+
+        set_plugin_enabled(&config, "demo", false).unwrap();
+        assert!(!list_plugins(&config)[0].enabled);
+
+        remove_plugin(&config, "demo").unwrap();
+        assert!(list_plugins(&config).is_empty());
+        assert!(!outcome.installed_dir.exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn refuses_to_replace_an_unmanaged_plugin_directory_without_force() {
+        let root = temp_root("unmanaged");
+        let config = root.join("config");
+        let source = root.join("source");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(
+            source.join(MANIFEST_FILE),
+            "name = \"demo\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        let manifest = find_manifest(&source).unwrap();
+        let dest = plugins_root(&config).join("demo");
+        fs::create_dir_all(&dest).unwrap();
+
+        let error = install_plugin_tree(&config, &source, &manifest, "local", "abc", None, false)
+            .unwrap_err();
+        assert!(error.contains("--force"), "{error}");
+
+        install_plugin_tree(&config, &source, &manifest, "local", "abc", None, true).unwrap();
+        assert!(dest.join(MANIFEST_FILE).is_file());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn manifest_lookup_rejects_a_repository_without_one() {
+        let root = temp_root("no-manifest");
+        let error = find_manifest(&root).err().unwrap();
+        assert!(error.contains(MANIFEST_FILE), "{error}");
+        let _ = fs::remove_dir_all(&root);
+    }
+}

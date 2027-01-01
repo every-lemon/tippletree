@@ -1561,6 +1561,16 @@ Stop a running background job
 | --- | --- | --- |
 | `<ID>` | Job id |  |
 
+### `tipple jobs watch`
+
+Wait for running jobs to finish and report each completion
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--interval-ms <INTERVAL_MS>` | Poll interval in milliseconds | `1000` |
+| `--notify` | Emit a terminal notification for each finished job |  |
+| `--once` | Report current state and return without waiting |  |
+
 ## `tipple map`
 
 Map the repository: ranked files with their symbols and dependencies
@@ -2121,6 +2131,31 @@ Build a static HTML docs site from the markdown docs
 | --- | --- | --- |
 | `--dir <DIR>` | Documentation directory to read | `docs` |
 | `--out <OUT>` | Directory to write the HTML site into | `site` |
+
+## `tipple codemod`
+
+List and run tree-sitter migration recipes
+
+### `tipple codemod list`
+
+List the built-in migration recipes
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--json` | Print recipes as JSON |  |
+
+### `tipple codemod run`
+
+Run a migration recipe, printing a diff unless --apply is passed
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<RECIPE>` | Recipe id to run |  |
+| `--dir <DIR>` | Directory to rewrite | `.` |
+| `--glob <GLOB>` | Only consider files matching this glob |  |
+| `--arg <KEY=VALUE>` | Recipe argument such as from=old_name or to=new_name |  |
+| `--apply` | Write the rewritten files instead of only showing a diff |  |
+| `--json` | Print the result as JSON |  |
 
 ## `tipple notify`
 

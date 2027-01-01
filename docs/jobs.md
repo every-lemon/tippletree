@@ -18,6 +18,10 @@ Jobs are started in their own session (`setsid`) so they keep running when
 the agent exits, and their status is reconciled on read: a missing exit file
 with a dead pid is reported as `lost`. Output is tailed from the log file by
 seeking to the last N bytes, so large logs never load entirely into memory.
+Because every read reconciles against `<id>.exit` and the recorded pid, jobs
+survive a `tipple` restart: a job that finished while no process was watching
+keeps its exit code, a job whose pid died without an exit file becomes `lost`,
+and log tails stay readable.
 
 ## Model tool: `background_jobs`
 
@@ -42,6 +46,7 @@ tipple jobs list
 tipple jobs show <id> [--tail N]
 tipple jobs attach <id> [--lines N]
 tipple jobs kill <id>
+tipple jobs watch [--once] [--notify] [--interval-ms N]
 ```
 
 - `list` prints id, status, elapsed time, pid, and command.
@@ -49,6 +54,12 @@ tipple jobs kill <id>
 - `attach` prints the last `--lines` lines (default 20) and then follows the
   log until the job finishes.
 - `kill` stops a running job and prints its final status.
+- `watch` waits for the running jobs to finish and prints one line per
+  completion (`job <id> exited (code 0) · <command>`), exiting 1 when any of
+  them failed. `--once` reports the current state and returns, `--notify` also
+  emits the terminal notification (OSC 777, bell, and
+  `TIPPLETREE_NOTIFY_COMMAND`) for each finished job, and `--interval-ms`
+  sets the poll interval (default 1000).
 
 ## TUI
 
@@ -58,6 +69,9 @@ tipple jobs kill <id>
 - The status bar shows a `● N jobs` chip while any background job is running.
 - The panel refreshes when opened, after tool activity, and once a second
   while the TUI is running.
+- When a job finishes while the TUI window is unfocused, the TUI sends the
+  same completion notice once per job (only with notifications enabled, and
+  only for jobs it saw running, so restarts do not re-notify).
 
 ## App-server
 

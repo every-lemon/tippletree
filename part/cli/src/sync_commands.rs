@@ -23,6 +23,7 @@ const SECRET_KEYS: [&str; 5] = [
     "web_search_api_key",
 ];
 const SECRET_TABLES: [&str; 2] = ["env", "headers"];
+const SECRET_PATHS: [&str; 1] = ["sync_server.token"];
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncState {
@@ -1095,30 +1096,46 @@ fn redact_config_text(text: &str) -> String {
     let Ok(value) = toml::from_str::<toml::Value>(text) else {
         return String::new();
     };
-    let redacted = redact_value(value);
+    let redacted = redact_value(value, "");
     toml::to_string_pretty(&redacted).unwrap_or_default()
 }
 
-fn redact_value(value: toml::Value) -> toml::Value {
+fn redact_value(value: toml::Value, prefix: &str) -> toml::Value {
     match value {
         toml::Value::Table(table) => {
             let mut out = toml::map::Map::new();
             for (key, child) in table {
-                if SECRET_KEYS.contains(&key.as_str()) {
+                let path = join_path(prefix, &key);
+                if is_secret_path(&key, &path) {
                     out.insert(key, toml::Value::String(REDACTED.to_string()));
                 } else if SECRET_TABLES.contains(&key.as_str()) {
                     out.insert(key, redact_all_values(child));
                 } else {
-                    out.insert(key, redact_value(child));
+                    out.insert(key, redact_value(child, &path));
                 }
             }
             toml::Value::Table(out)
         }
-        toml::Value::Array(items) => {
-            toml::Value::Array(items.into_iter().map(redact_value).collect())
-        }
+        toml::Value::Array(items) => toml::Value::Array(
+            items
+                .into_iter()
+                .map(|item| redact_value(item, prefix))
+                .collect(),
+        ),
         other => other,
     }
+}
+
+fn join_path(prefix: &str, key: &str) -> String {
+    if prefix.is_empty() {
+        key.to_string()
+    } else {
+        format!("{prefix}.{key}")
+    }
+}
+
+fn is_secret_path(key: &str, path: &str) -> bool {
+    SECRET_KEYS.contains(&key) || SECRET_PATHS.contains(&path)
 }
 
 fn redact_all_values(value: toml::Value) -> toml::Value {
@@ -1141,28 +1158,29 @@ fn merge_config_text(local: &str, remote: &str) -> Result<String, String> {
         .map_err(|err| format!("local config.toml is not valid TOML: {err}"))?;
     let remote_value: toml::Value = toml::from_str(remote)
         .map_err(|err| format!("remote config.toml is not valid TOML: {err}"))?;
-    merge_tables(&mut local_value, &remote_value);
+    merge_tables(&mut local_value, &remote_value, "");
     toml::to_string_pretty(&local_value).map_err(|err| err.to_string())
 }
 
-fn merge_tables(local: &mut toml::Value, remote: &toml::Value) {
+fn merge_tables(local: &mut toml::Value, remote: &toml::Value, prefix: &str) {
     let (Some(local_table), Some(remote_table)) = (local.as_table_mut(), remote.as_table()) else {
         return;
     };
     for (key, remote_child) in remote_table {
-        if SECRET_KEYS.contains(&key.as_str()) || SECRET_TABLES.contains(&key.as_str()) {
+        let path = join_path(prefix, key);
+        if is_secret_path(key, &path) || SECRET_TABLES.contains(&key.as_str()) {
             continue;
         }
         match local_table.get_mut(key) {
             Some(local_child) => {
                 if remote_child.is_table() {
-                    merge_tables(local_child, remote_child);
+                    merge_tables(local_child, remote_child, &path);
                 } else {
                     *local_child = remote_child.clone();
                 }
             }
             None => {
-                local_table.insert(key.clone(), redact_value(remote_child.clone()));
+                local_table.insert(key.clone(), redact_value(remote_child.clone(), &path));
             }
         }
     }
@@ -1283,6 +1301,27 @@ mod tests {
         assert!(!redacted.contains("tok-1"));
         assert!(!redacted.contains("ghp_secret"));
         assert!(redacted.contains("github"));
+    }
+
+    #[test]
+    fn redacts_the_hub_token_in_synced_config() {
+        let text = "[sync_server]\nurl = \"http://hub.local:8787\"\ntoken = \"hub-secret\"\nworkspace = \"team\"\n";
+        let redacted = redact_config_text(text);
+        assert!(!redacted.contains("hub-secret"));
+        assert!(redacted.contains(REDACTED));
+        assert!(redacted.contains("http://hub.local:8787"));
+        assert!(redacted.contains("team"));
+    }
+
+    #[test]
+    fn merge_keeps_the_local_hub_token() {
+        let local = "[sync_server]\nurl = \"http://moved.local:8787\"\ntoken = \"hub-secret\"\n";
+        let remote = "[sync_server]\nurl = \"http://hub.local:8787\"\ntoken = \"<redacted>\"\nworkspace = \"team\"\n";
+        let merged = merge_config_text(local, remote).unwrap();
+        assert!(merged.contains("hub-secret"));
+        assert!(!merged.contains("<redacted>"));
+        assert!(merged.contains("http://hub.local:8787"));
+        assert!(merged.contains("team"));
     }
 
     #[test]

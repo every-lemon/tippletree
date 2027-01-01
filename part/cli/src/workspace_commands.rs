@@ -555,14 +555,20 @@ fn apply(paths: &Paths) -> Output {
         .into_iter()
         .map(|entry| entry.text)
         .collect();
-    for entry in read_memory(&root) {
-        if existing.contains(&entry) {
-            continue;
+    let missing: Vec<String> = read_memory(&root)
+        .into_iter()
+        .filter(|entry| !existing.contains(entry))
+        .collect();
+    match store.add_many(MemoryScope::Global, &missing) {
+        Ok(results) => {
+            for (entry, result) in missing.iter().zip(results) {
+                match result {
+                    Ok(_) => added_memory += 1,
+                    Err(err) => memory_errors.push(format!("{entry}: {err}")),
+                }
+            }
         }
-        match store.add(MemoryScope::Global, &entry) {
-            Ok(_) => added_memory += 1,
-            Err(err) => memory_errors.push(format!("{entry}: {err}")),
-        }
+        Err(err) => memory_errors.push(format!("global memory: {err}")),
     }
     let shared = read_permissions(&root);
     let mut applied_permissions = 0;
