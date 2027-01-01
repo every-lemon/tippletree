@@ -414,7 +414,6 @@ fn combined_output(stdout: &[u8], stderr: &[u8]) -> String {
 
 async fn finish_child(
     mut child: tokio::process::Child,
-    program: &str,
     target: &str,
     timeout_ms: u64,
     stdin_data: Option<&str>,
@@ -474,7 +473,7 @@ async fn run_local(
     let child = process
         .spawn()
         .map_err(|err| spawn_error("bash", err))?;
-    finish_child(child, "bash", "local", timeout_ms, None).await
+    finish_child(child, "local", timeout_ms, None).await
 }
 
 async fn build_devcontainer_image(
@@ -524,7 +523,7 @@ async fn build_devcontainer_image(
     let child = build
         .spawn()
         .map_err(|err| spawn_error(program, err))?;
-    let run = finish_child(child, program, "docker", timeout_ms, None).await?;
+    let run = finish_child(child, "docker", timeout_ms, None).await?;
     if run.timed_out || run.exit_code != 0 {
         return Err(RemoteError::CommandFailed {
             program: program.to_string(),
@@ -564,7 +563,7 @@ async fn run_docker(
         let child = process
             .spawn()
             .map_err(|err| spawn_error(program, err))?;
-        return finish_child(child, program, "docker", timeout, None).await;
+        return finish_child(child, "docker", timeout, None).await;
     }
     let mut env: BTreeMap<String, String> = config.docker.env.clone();
     let mut mounts: Vec<String> = Vec::new();
@@ -643,7 +642,7 @@ async fn run_docker(
         .spawn()
         .map_err(|err| spawn_error(program, err))?;
     let target = if devcontainer { "devcontainer" } else { "docker" };
-    finish_child(child, program, target, timeout, None).await
+    finish_child(child, target, timeout, None).await
 }
 
 fn ssh_destination(config: &RemoteConfig) -> Result<String, RemoteError> {
@@ -724,7 +723,7 @@ pub async fn sync_workspace(
     let child = process
         .spawn()
         .map_err(|err| spawn_error("rsync", err))?;
-    let run = finish_child(child, "rsync", "ssh", timeout, None).await?;
+    let run = finish_child(child, "ssh", timeout, None).await?;
     if run.timed_out || run.exit_code != 0 {
         return Err(RemoteError::CommandFailed {
             program: "rsync".to_string(),
@@ -766,7 +765,7 @@ async fn run_ssh(
     let child = process
         .spawn()
         .map_err(|err| spawn_error("ssh", err))?;
-    finish_child(child, "ssh", "ssh", timeout, Some(command)).await
+    finish_child(child, "ssh", timeout, Some(command)).await
 }
 
 pub async fn run_command(
