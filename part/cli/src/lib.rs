@@ -1293,6 +1293,18 @@ pub enum PluginsAction {
         #[arg(long, help = "Print the matching entries as JSON")]
         json: bool,
     },
+    #[command(about = "Update installed plugins from the marketplace index")]
+    Update {
+        #[arg(help = "Installed plugin to update (all installed plugins when omitted)")]
+        name: Option<String>,
+        #[arg(
+            long,
+            help = "Marketplace index path or URL (overrides [marketplace] index)"
+        )]
+        index: Option<String>,
+        #[arg(long, help = "Print the results as JSON")]
+        json: bool,
+    },
     #[command(about = "Install a plugin from the marketplace index")]
     Install {
         #[arg(help = "Marketplace entry name")]
