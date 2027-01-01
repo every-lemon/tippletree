@@ -7,6 +7,7 @@ pub mod bench_commands;
 pub mod chat;
 pub mod checklist_commands;
 pub mod config_commands;
+pub mod conflict_commands;
 pub mod dashboard;
 pub mod dashboard_serve;
 pub mod db_commands;
@@ -1113,6 +1114,43 @@ pub struct SkillsArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct ConflictsArgs {
+    #[command(subcommand)]
+    pub action: Option<ConflictsAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ConflictsAction {
+    #[command(about = "List files with unresolved merge conflicts")]
+    List {
+        #[arg(long, help = "Print the conflict list as JSON")]
+        json: bool,
+    },
+    #[command(about = "Show both sides of every conflict with context and recent commits")]
+    Show {
+        #[arg(help = "Conflicted file to show (defaults to all of them)")]
+        file: Option<String>,
+        #[arg(long, help = "Print the conflicts as JSON")]
+        json: bool,
+    },
+    #[command(about = "Resolve a conflicted file and print every choice made")]
+    Resolve {
+        #[arg(help = "Conflicted file to resolve")]
+        file: String,
+        #[arg(
+            long,
+            value_name = "SIDE",
+            help = "Resolution to apply: ours, theirs, or union"
+        )]
+        choose: String,
+        #[arg(long, help = "Print the resolved content without writing the file")]
+        dry_run: bool,
+        #[arg(long, help = "Compile the affected crate after writing")]
+        verify: bool,
+    },
+}
+
+#[derive(Args, Debug)]
 pub struct ReplayArgs {
     #[arg(help = "Session fixture recorded from a previous run")]
     pub fixture: PathBuf,
@@ -2145,6 +2183,8 @@ pub struct MigrateArgs {
 pub enum Command {
     #[command(about = "Replay a recorded session fixture offline")]
     Replay(ReplayArgs),
+    #[command(about = "Inspect and resolve merge conflicts")]
+    Conflicts(ConflictsArgs),
     #[command(about = "Initialize project or global TippleTree files")]
     Init(InitArgs),
     #[command(
@@ -8888,6 +8928,7 @@ fn command_label(command: Option<&Command>) -> &'static str {
         Some(Command::Plugins(_)) => "plugins",
         Some(Command::Eval(_)) => "eval",
         Some(Command::Replay(_)) => "replay",
+        Some(Command::Conflicts(_)) => "conflicts",
         Some(Command::Themes(_)) => "themes",
         Some(Command::Git(_)) => "git",
         Some(Command::Jobs(_)) => "jobs",
@@ -8996,6 +9037,9 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Eval(args)) => with_runtime(eval_commands::eval_command(args, demo)),
         Some(Command::Replay(args)) => {
             with_runtime(replay_commands::replay_command(args, cli.cwd.clone()))
+        }
+        Some(Command::Conflicts(args)) => {
+            conflict_commands::conflicts_command(args, cli.cwd.clone())
         }
         Some(Command::Remote(args)) => with_runtime(remote_command(args)),
         Some(Command::Bench(args)) => with_runtime(bench_commands::bench_command(args, demo)),
