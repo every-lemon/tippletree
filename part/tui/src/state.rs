@@ -70,7 +70,6 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("/sessions", "New fetch, resume, or delete sessions"),
     ("/new", "Start a new session"),
     ("/fork", "Fork the current session into a new branch"),
-    ("/snippet", "Expand a prompt snippet into the composer"),
     ("/settings", "Open the settings overlay"),
     ("/find", "Search the transcript"),
     ("/edit", "Edit and resend the last user message"),
