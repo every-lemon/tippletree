@@ -48,17 +48,19 @@ to the agent interactively:
 {"action": "symbols", "path": "src/app.ts"}
 {"action": "references", "path": "src/app.ts", "line": 4, "character": 6}
 {"action": "rename", "path": "src/app.ts", "line": 4, "character": 6, "new_name": "total"}
+{"action": "code_action", "path": "src/app.ts", "line": 4, "character": 6}
+{"action": "code_action", "path": "src/app.ts", "line": 4, "character": 6, "title": "Organize imports"}
 ```
 
-- `action`: `diagnostics`, `hover`, `definition`, `symbols`, `references`, or `rename`.
+- `action`: `diagnostics`, `hover`, `definition`, `symbols`, `references`, `rename`, or `code_action`.
 - `path`: workspace-relative file path for single-file actions.
 - `files`: workspace-relative file paths for batch `diagnostics`; files are
   grouped per language and checked on one server per language.
 - `line`: 1-based line number for `hover`, `definition`, `references`, and `rename`.
 - `character`: 0-based character column.
 - `new_name`: replacement identifier for `rename`.
-- `apply`: apply the rename's workspace edits in place (default `true`); `false`
-  returns the raw `WorkspaceEdit`.
+- `apply`: apply the workspace edits in place for `rename`/`code_action` (default `true`); `false` returns the raw edits.
+- `title` / `index`: choose a code action from the listing by exact title, unique partial title, or list index; omit both to list them.
 
 `diagnostics` returns the detected server, counts, and one entry per
 diagnostic with `file`, `language`, `server`, `level`, `message`, `code`,
@@ -71,6 +73,13 @@ server for a `WorkspaceEdit`, rejects any edit path outside the workspace or
 blocked by the sandbox write policy, applies every file's text edits in
 descending position order, and reports `applied`, `total_edits`, and the edited
 files with their edit counts.
+
+`code_action` without `title` or `index` lists the actions at the cursor:
+`language`, `server`, `count`, and `actions` with `index`, `title`, `kind`,
+`preferred`, and `has_edit`. Selecting one resolves the action when the server
+defers its edit to `codeAction/resolve`, then applies its `WorkspaceEdit` with
+the same scope and sandbox write checks as `rename`. Actions that return a
+command instead of an edit are reported unapplied with the command payload.
 
 The existing `rust_lsp` tool shares the same client and remains available
 for rust-analyzer diagnostics, hover, definition, and document symbols.
