@@ -696,6 +696,31 @@ tipple review --diff
 tipple review --diff --override-reason "verified manually"
 ```
 
+## `tipple fix-last`
+
+Explain the last failed shell command and propose a corrected one. TippleTree
+records the command, exit code, output tail, and working directory of every
+failing shell tool call in `<state dir>/last-error.json`; a real terminal can
+feed the same file with the shell hook.
+
+```sh
+tipple fix-last                       # explain the failure and print a fix
+tipple fix-last --dry-run             # show the recorded failure and prompt
+tipple fix-last --json                # structured explanation + suggested command
+tipple fix-last --run                 # run the suggested command afterwards
+eval "$(tipple shell-hook bash)"      # record failures from your own terminal
+```
+
+| Command | Meaning |
+| --- | --- |
+| `tipple fix-last [--dry-run] [--run] [--json] [--model] [--provider]` | explain the last recorded failure and suggest (optionally run) a corrected command |
+| `tipple record-last --exit-code <n> [--output <text>] [--cwd <path>] -- <command>` | record a failed command manually or from a shell hook |
+| `tipple shell-hook <bash\|zsh\|fish>` | print the prompt hook snippet that records failed commands |
+
+The agent is asked to end with a `COMMAND: <corrected command>` line; the
+command prints the explanation, the suggested command, and with `--json` both
+fields.
+
 ## `tipple models [provider]`
 
 List the static model catalog, marking the configured default. Pass a
