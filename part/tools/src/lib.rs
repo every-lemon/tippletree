@@ -12,6 +12,7 @@ pub mod lsp_support;
 pub mod mcp;
 pub mod quality;
 pub mod registry;
+pub mod remote;
 pub mod rust_support;
 pub mod shell_session;
 pub mod review;

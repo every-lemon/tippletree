@@ -74,9 +74,53 @@ impl Tool for ShellTool {
             .get("timeout_ms")
             .and_then(Value::as_u64)
             .unwrap_or(DEFAULT_TIMEOUT_MS);
-        let persistent = tipple_config::load()
-            .map(|config| config.tools.shell.persistent)
-            .unwrap_or(true);
+        let loaded_config = tipple_config::load().unwrap_or_default();
+        let remote_config = loaded_config.remote.clone();
+        let remote_target = crate::remote::normalize_target(&remote_config.target);
+        if !remote_target.is_empty() && remote_target != "local" {
+            let workspace = remote_config
+                .workspace
+                .as_deref()
+                .map(str::trim)
+                .filter(|path| !path.is_empty())
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| {
+                    std::env::current_dir().unwrap_or_else(|_| cwd.clone())
+                });
+            return match crate::remote::run_command(
+                &remote_config,
+                Some(&remote_target),
+                &workspace,
+                &cwd,
+                command,
+                Some(timeout_ms),
+            )
+            .await
+            {
+                Ok(run) => {
+                    let mut content = truncate_output(&run.output, MAX_OUTPUT_CHARS);
+                    if content.is_empty() {
+                        content = format!("exited with status {}", run.exit_code);
+                    }
+                    let preview = first_lines(&content, 12);
+                    Ok(ToolOutput {
+                        content,
+                        is_error: run.exit_code != 0 || run.timed_out,
+                        display: ToolDisplay::new(ToolKind::Shell, command.to_string())
+                            .with_preview(preview),
+                        images: Vec::new(),
+                        usage: None,
+                        cost_usd: None,
+                    })
+                }
+                Err(err) => Ok(ToolOutput::error(
+                    ToolKind::Shell,
+                    "shell",
+                    err.to_string(),
+                )),
+            };
+        }
+        let persistent = loaded_config.tools.shell.persistent;
         if persistent {
             let mut guard = self.session.lock().await;
             if guard.is_none() {

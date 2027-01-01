@@ -768,6 +768,80 @@ impl Default for ModelRolesConfig {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct DockerRemoteConfig {
+    pub image: Option<String>,
+    pub container: Option<String>,
+    pub workdir: String,
+    pub network: Option<String>,
+    pub env: BTreeMap<String, String>,
+    pub extra_args: Vec<String>,
+    pub timeout_ms: u64,
+}
+
+impl Default for DockerRemoteConfig {
+    fn default() -> Self {
+        Self {
+            image: None,
+            container: None,
+            workdir: "/workspace".to_string(),
+            network: None,
+            env: BTreeMap::new(),
+            extra_args: Vec::new(),
+            timeout_ms: 120_000,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SshRemoteConfig {
+    pub host: Option<String>,
+    pub user: Option<String>,
+    pub port: Option<u16>,
+    pub identity: Option<String>,
+    pub remote_root: String,
+    pub options: Vec<String>,
+    pub sync: bool,
+    pub timeout_ms: u64,
+}
+
+impl Default for SshRemoteConfig {
+    fn default() -> Self {
+        Self {
+            host: None,
+            user: None,
+            port: None,
+            identity: None,
+            remote_root: ".".to_string(),
+            options: Vec::new(),
+            sync: false,
+            timeout_ms: 120_000,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RemoteConfig {
+    pub target: String,
+    pub workspace: Option<String>,
+    pub docker: DockerRemoteConfig,
+    pub ssh: SshRemoteConfig,
+}
+
+impl Default for RemoteConfig {
+    fn default() -> Self {
+        Self {
+            target: "local".to_string(),
+            workspace: None,
+            docker: DockerRemoteConfig::default(),
+            ssh: SshRemoteConfig::default(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Config {
     #[serde(default = "unversioned_config")]
     pub config_version: u32,
@@ -789,6 +863,7 @@ pub struct Config {
     pub issues: IssuesConfig,
     pub budget: BudgetConfig,
     pub roles: ModelRolesConfig,
+    pub remote: RemoteConfig,
     #[serde(default)]
     pub keys: BTreeMap<String, String>,
 }
@@ -815,6 +890,7 @@ impl Default for Config {
             issues: IssuesConfig::default(),
             budget: BudgetConfig::default(),
             roles: ModelRolesConfig::default(),
+            remote: RemoteConfig::default(),
             keys: BTreeMap::new(),
         }
     }
@@ -1671,6 +1747,33 @@ model = "task-model"
         assert_eq!(config.roles.summariser.fallback.len(), 1);
         assert_eq!(config.roles.summariser.fallback[0].model, "backup-model");
         assert_eq!(config.roles.tools["task"].model.as_deref(), Some("task-model"));
+    }
+
+    #[test]
+    fn remote_config_parses() {
+        let defaults = Config::default().remote;
+        assert_eq!(defaults.target, "local");
+        assert_eq!(defaults.docker.workdir, "/workspace");
+        assert_eq!(defaults.ssh.remote_root, ".");
+        assert!(!defaults.ssh.sync);
+        let config = crate::parse(
+            "[remote]\ntarget = \"ssh\"\nworkspace = \"/tmp/work\"\n[remote.docker]\nimage = \"ubuntu:24.04\"\nnetwork = \"none\"\n[remote.docker.env]\nRUST_LOG = \"debug\"\n[remote.ssh]\nhost = \"dev.example\"\nuser = \"ci\"\nport = 2222\nidentity = \"/tmp/key\"\nremote_root = \"/srv/app\"\nsync = true\noptions = [\"-o\", \"BatchMode=yes\"]\n",
+            Path::new("config.toml"),
+        )
+        .unwrap();
+        let remote = config.remote;
+        assert_eq!(remote.target, "ssh");
+        assert_eq!(remote.workspace.as_deref(), Some("/tmp/work"));
+        assert_eq!(remote.docker.image.as_deref(), Some("ubuntu:24.04"));
+        assert_eq!(remote.docker.network.as_deref(), Some("none"));
+        assert_eq!(remote.docker.env.get("RUST_LOG").map(String::as_str), Some("debug"));
+        assert_eq!(remote.ssh.host.as_deref(), Some("dev.example"));
+        assert_eq!(remote.ssh.user.as_deref(), Some("ci"));
+        assert_eq!(remote.ssh.port, Some(2222));
+        assert_eq!(remote.ssh.identity.as_deref(), Some("/tmp/key"));
+        assert_eq!(remote.ssh.remote_root, "/srv/app");
+        assert!(remote.ssh.sync);
+        assert_eq!(remote.ssh.options, vec!["-o".to_string(), "BatchMode=yes".to_string()]);
     }
 
     #[test]

@@ -73,6 +73,13 @@ validates the value before saving:
 | `general.default_provider` | known provider name (`none`/`unset` clears) |
 | `general.theme` (alias `tui.theme`) | built-in or custom theme name |
 | `general.editor` | editor command, e.g. `"code --wait"` |
+| `remote.target` | `local`, `docker`, `devcontainer`, or `ssh` |
+| `remote.workspace` | host workspace path (`none`/`unset` clears) |
+| `remote.docker.image`, `remote.docker.container`, `remote.docker.network` | Docker target settings (`none` clears) |
+| `remote.docker.workdir` | container working directory |
+| `remote.ssh.host`, `remote.ssh.user`, `remote.ssh.identity`, `remote.ssh.remote_root` | SSH target settings |
+| `remote.ssh.port` | SSH port (`none` clears) |
+| `remote.ssh.sync` | `true` or `false` |
 | `general.check_for_updates` | `true` or `false` |
 | `general.max_concurrent` | integer at least 1 |
 | `general.log_level` | `error`, `warn`, `info`, `debug`, or `off` |
@@ -377,6 +384,57 @@ max_concurrent = 2
 [providers.openai]
 base_url = "http://127.0.0.1:8080/v1"
 ```
+
+### `[remote]`
+
+Run shell commands on a remote target instead of the local host. When
+`remote.target` is not `local`, the `shell` tool routes every command through
+that target (and `tipple remote run` does the same from the CLI). File tools
+(`read`, `write`, `edit`, `glob`, `grep`) still work on the local workspace;
+the workspace directory is bind-mounted into containers and commands execute
+with the working directory mapped below the mount or remote root.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `remote.target` | string | `"local"` | `local`, `docker`, `devcontainer`, or `ssh` |
+| `remote.workspace` | string | unset | host workspace mounted/synced (defaults to the current directory) |
+| `remote.docker.image` | string | unset | image for one-off `docker run --rm -i` commands |
+| `remote.docker.container` | string | unset | existing container for `docker exec -i` (takes precedence over `image`) |
+| `remote.docker.workdir` | string | `"/workspace"` | mount point and working directory inside the container |
+| `remote.docker.network` | string | unset | `--network` value such as `none` or `bridge` |
+| `remote.docker.env` | table | `{}` | extra `-e KEY=VALUE` environment variables |
+| `remote.docker.extra_args` | array | `[]` | extra arguments passed to `docker run` before the image |
+| `remote.docker.timeout_ms` | integer | `120000` | command timeout inside Docker |
+| `remote.ssh.host` | string | unset | SSH host (required for the `ssh` target) |
+| `remote.ssh.user` | string | unset | SSH user |
+| `remote.ssh.port` | integer | unset | SSH port (`-p`) |
+| `remote.ssh.identity` | string | unset | SSH identity file (`-i`) |
+| `remote.ssh.remote_root` | string | `"."` | directory on the remote host that mirrors the workspace |
+| `remote.ssh.options` | array | `[]` | extra `ssh` options such as `["-o", "StrictHostKeyChecking=accept-new"]` |
+| `remote.ssh.sync` | bool | `false` | run `rsync -az --delete` before each SSH command |
+| `remote.ssh.timeout_ms` | integer | `120000` | SSH/sync timeout |
+
+```toml
+[remote]
+target = "devcontainer"
+
+[remote.docker]
+network = "none"
+
+[remote.ssh]
+host = "dev.example"
+user = "ci"
+remote_root = "/srv/app"
+sync = true
+```
+
+The `devcontainer` target discovers `.devcontainer/devcontainer.json` (or
+`.devcontainer.json`), honouring `image`, `build.dockerfile`/`build.context`
+(image built once as `tippletree-devcontainer-<hash>`), `workspaceFolder`,
+`containerEnv`/`remoteEnv`, and `mounts`. Commands are one-shot per call, so
+the persistent shell session is bypassed for remote targets. SSH commands run
+`cd <remote_root>/<relative cwd> && bash -s` with the command on stdin; with
+`sync = true` the workspace is rsynced to `remote_root` first.
 
 ### `[tools]`
 
