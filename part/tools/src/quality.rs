@@ -623,7 +623,7 @@ pub fn priority_files(files: &[CoverageFile], paths: &[String], top: usize) -> V
         .collect();
     let mut selected: Vec<CoverageFile> = files
         .iter()
-        .filter(|file| file.total > 0)
+        .filter(|file| file.total > 0 || !file.gaps.is_empty())
         .filter(|file| !filters.is_empty() || !is_test_path(&file.file))
         .filter(|file| {
             filters.is_empty()
@@ -712,6 +712,8 @@ fn parse_pytest_cov(contents: &str) -> Result<Value, String> {
                     json!({
                         "file": file,
                         "percent": data.pointer("/summary/percent_covered").and_then(Value::as_f64).unwrap_or(0.0),
+                        "covered": data.pointer("/summary/covered_lines").and_then(Value::as_u64).unwrap_or(0),
+                        "total": data.pointer("/summary/num_statements").and_then(Value::as_u64).unwrap_or(0),
                         "missing_lines": data.pointer("/summary/missing_lines").and_then(Value::as_u64).unwrap_or(0),
                         "gaps": gaps_json(&gaps),
                     })
