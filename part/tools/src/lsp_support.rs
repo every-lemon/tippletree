@@ -233,7 +233,7 @@ pub fn missing_server_message(language: Language) -> String {
     )
 }
 
-fn checked_content_length(raw: &str) -> Result<usize, String> {
+pub(crate) fn checked_content_length(raw: &str) -> Result<usize, String> {
     let length = raw
         .trim()
         .parse::<usize>()
@@ -246,7 +246,7 @@ fn checked_content_length(raw: &str) -> Result<usize, String> {
     Ok(length)
 }
 
-async fn read_header_line<R: tokio::io::AsyncBufRead + Unpin>(
+pub(crate) async fn read_header_line<R: tokio::io::AsyncBufRead + Unpin>(
     reader: &mut R,
 ) -> Result<Option<String>, String> {
     let mut line = Vec::new();
@@ -615,6 +615,42 @@ impl LspClient {
         )
         .await
     }
+
+    pub async fn references(
+        &mut self,
+        uri: &str,
+        line: u32,
+        character: u32,
+        include_declaration: bool,
+    ) -> Result<Value, String> {
+        self.request(
+            "textDocument/references",
+            json!({
+                "textDocument": {"uri": uri},
+                "position": {"line": line, "character": character},
+                "context": {"includeDeclaration": include_declaration}
+            }),
+        )
+        .await
+    }
+
+    pub async fn rename(
+        &mut self,
+        uri: &str,
+        line: u32,
+        character: u32,
+        new_name: &str,
+    ) -> Result<Value, String> {
+        self.request(
+            "textDocument/rename",
+            json!({
+                "textDocument": {"uri": uri},
+                "position": {"line": line, "character": character},
+                "newName": new_name
+            }),
+        )
+        .await
+    }
 }
 
 pub fn format_diagnostics(diagnostics: &[Value]) -> Vec<Value> {
@@ -689,6 +725,308 @@ pub async fn lsp_action(
     .await;
     client.stop().await;
     result
+}
+
+pub async fn lsp_refactor(
+    cwd: &Path,
+    action: &str,
+    path: &Path,
+    line: Option<u32>,
+    character: Option<u32>,
+    new_name: Option<&str>,
+    apply: bool,
+    write_check: Option<&(dyn Fn(&Path) -> Result<(), String> + Send + Sync)>,
+) -> Result<Value, String> {
+    let spec = resolve_server_for_path(path)?;
+    let language = spec.language;
+    let text = std::fs::read_to_string(path)
+        .map_err(|err| format!("cannot read {}: {err}", path.display()))?;
+    let mut client = LspClient::start_with(cwd, spec).await?;
+    let server = client.server_name().to_string();
+    let result = async {
+        let uri = client.open_document(path, &text).await?;
+        match action {
+            "references" => {
+                let raw = client
+                    .references(&uri, line.unwrap_or(0), character.unwrap_or(0), true)
+                    .await?;
+                let locations = normalize_locations(cwd, &raw);
+                Ok(json!({
+                    "language": language.id(),
+                    "server": server,
+                    "count": locations.len(),
+                    "locations": locations,
+                }))
+            }
+            "rename" => {
+                let new_name = new_name
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .ok_or_else(|| "new_name is required for rename".to_string())?;
+                let edit = client
+                    .rename(&uri, line.unwrap_or(0), character.unwrap_or(0), new_name)
+                    .await?;
+                if apply {
+                    let plan = plan_workspace_edit(cwd, &edit)?;
+                    apply_workspace_edit(cwd, &plan, write_check)?;
+                    let files: Vec<Value> = plan
+                        .iter()
+                        .map(|file| {
+                            json!({
+                                "file": relative_display(cwd, &file.path),
+                                "edits": file.edits.len(),
+                            })
+                        })
+                        .collect();
+                    let total: usize = plan.iter().map(|file| file.edits.len()).sum();
+                    Ok(json!({
+                        "language": language.id(),
+                        "server": server,
+                        "applied": true,
+                        "total_edits": total,
+                        "files": files,
+                    }))
+                } else {
+                    Ok(json!({
+                        "language": language.id(),
+                        "server": server,
+                        "applied": false,
+                        "edit": edit,
+                    }))
+                }
+            }
+            other => Err(format!("unknown lsp action `{other}`")),
+        }
+    }
+    .await;
+    client.stop().await;
+    result
+}
+
+fn relative_display(cwd: &Path, path: &Path) -> String {
+    path.strip_prefix(cwd).unwrap_or(path).display().to_string()
+}
+
+fn normalize_locations(cwd: &Path, raw: &Value) -> Vec<Value> {
+    let mut locations = Vec::new();
+    let Some(items) = raw.as_array() else {
+        return locations;
+    };
+    for item in items {
+        let uri = item
+            .get("uri")
+            .or_else(|| item.get("targetUri"))
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let range = item
+            .get("range")
+            .or_else(|| item.get("targetSelectionRange"))
+            .or_else(|| item.get("targetRange"));
+        let Some(range) = range else { continue };
+        let file = uri
+            .strip_prefix("file://")
+            .map(|path| relative_display(cwd, Path::new(path)))
+            .unwrap_or_else(|| uri.to_string());
+        let start = range.get("start");
+        locations.push(json!({
+            "file": file,
+            "line": start.and_then(|value| value.get("line")).and_then(Value::as_u64).map(|line| line + 1),
+            "character": start.and_then(|value| value.get("character")).and_then(Value::as_u64),
+        }));
+    }
+    locations
+}
+
+#[derive(Debug)]
+pub struct PlannedEdit {
+    pub path: PathBuf,
+    pub edits: Vec<Value>,
+}
+
+fn uri_path(cwd: &Path, uri: &str) -> Result<PathBuf, String> {
+    let raw = uri
+        .strip_prefix("file://")
+        .ok_or_else(|| format!("unsupported edit uri: {uri}"))?;
+    let decoded = percent_decode(raw);
+    let path = PathBuf::from(&decoded);
+    let root = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
+    if path.is_absolute() {
+        let canonical = path
+            .canonicalize()
+            .map_err(|err| format!("cannot resolve {}: {err}", path.display()))?;
+        if !canonical.starts_with(&root) {
+            return Err(format!(
+                "rename would edit a file outside the workspace: {}",
+                path.display()
+            ));
+        }
+        return Ok(canonical);
+    }
+    if path.components().any(|component| {
+        matches!(
+            component,
+            std::path::Component::ParentDir | std::path::Component::RootDir
+        )
+    }) {
+        return Err(format!("unsafe edit path: {}", path.display()));
+    }
+    Ok(root.join(path))
+}
+
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' && index + 2 < bytes.len() {
+            if let Ok(value) = u8::from_str_radix(&text[index + 1..index + 3], 16) {
+                out.push(value);
+                index += 3;
+                continue;
+            }
+        }
+        out.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+pub fn plan_workspace_edit(cwd: &Path, edit: &Value) -> Result<Vec<PlannedEdit>, String> {
+    if let Some(changes) = edit.get("changes").and_then(Value::as_object) {
+        let mut plan = Vec::new();
+        for (uri, edits) in changes {
+            let edits = edits
+                .as_array()
+                .cloned()
+                .ok_or_else(|| "invalid workspace edit".to_string())?;
+            if edits.is_empty() {
+                continue;
+            }
+            plan.push(PlannedEdit {
+                path: uri_path(cwd, uri)?,
+                edits,
+            });
+        }
+        return Ok(plan);
+    }
+    if let Some(changes) = edit.get("documentChanges").and_then(Value::as_array) {
+        let mut plan = Vec::new();
+        for change in changes {
+            if let Some(edits) = change.get("edits").and_then(Value::as_array) {
+                let uri = change
+                    .pointer("/textDocument/uri")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| "workspace edit is missing a document uri".to_string())?;
+                if !edits.is_empty() {
+                    plan.push(PlannedEdit {
+                        path: uri_path(cwd, uri)?,
+                        edits: edits.clone(),
+                    });
+                }
+            } else if change.get("kind").is_some() {
+                return Err("workspace edit file operations are not supported".to_string());
+            }
+        }
+        return Ok(plan);
+    }
+    Ok(Vec::new())
+}
+
+pub fn apply_workspace_edit(
+    cwd: &Path,
+    plan: &[PlannedEdit],
+    write_check: Option<&(dyn Fn(&Path) -> Result<(), String> + Send + Sync)>,
+) -> Result<(), String> {
+    let mut rendered: Vec<(PathBuf, String)> = Vec::new();
+    for file in plan {
+        if let Some(check) = write_check {
+            check(&file.path)?;
+        }
+        let text = std::fs::read_to_string(&file.path)
+            .map_err(|err| format!("cannot read {}: {err}", file.path.display()))?;
+        rendered.push((file.path.clone(), apply_text_edits(&text, &file.edits)?));
+    }
+    for (path, text) in rendered {
+        std::fs::write(&path, text)
+            .map_err(|err| format!("cannot write {}: {err}", relative_display(cwd, &path)))?;
+    }
+    Ok(())
+}
+
+pub fn apply_text_edits(text: &str, edits: &[Value]) -> Result<String, String> {
+    let mut ranges = Vec::with_capacity(edits.len());
+    for edit in edits {
+        let range = edit
+            .get("range")
+            .ok_or_else(|| "workspace edit is missing a range".to_string())?;
+        let start = range
+            .pointer("/start/line")
+            .and_then(Value::as_u64)
+            .zip(range.pointer("/start/character").and_then(Value::as_u64))
+            .ok_or_else(|| "workspace edit has an invalid start position".to_string())?;
+        let end = range
+            .pointer("/end/line")
+            .and_then(Value::as_u64)
+            .zip(range.pointer("/end/character").and_then(Value::as_u64))
+            .ok_or_else(|| "workspace edit has an invalid end position".to_string())?;
+        let start_offset = position_to_offset(text, start.0 as u32, start.1 as u32)?;
+        let end_offset = position_to_offset(text, end.0 as u32, end.1 as u32)?;
+        if end_offset < start_offset {
+            return Err("workspace edit range is inverted".to_string());
+        }
+        let replacement = edit
+            .get("newText")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_string();
+        ranges.push((start_offset, end_offset, replacement));
+    }
+    ranges.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
+    let mut result = text.to_string();
+    let mut previous_start = usize::MAX;
+    for (start, end, replacement) in ranges {
+        if end > previous_start {
+            return Err("workspace edit has overlapping edits".to_string());
+        }
+        if end > result.len() || start > end {
+            return Err("workspace edit range is outside the file".to_string());
+        }
+        result.replace_range(start..end, &replacement);
+        previous_start = start;
+    }
+    Ok(result)
+}
+
+fn position_to_offset(text: &str, line: u32, character: u32) -> Result<usize, String> {
+    let mut offset = 0usize;
+    let mut current = 0u32;
+    while current < line {
+        let rest = &text[offset..];
+        let Some(newline) = rest.find('\n') else {
+            return Err(format!("line {} is past the end of the file", line + 1));
+        };
+        offset += newline + 1;
+        current += 1;
+    }
+    let rest = &text[offset..];
+    let line_text = rest.split('\n').next().unwrap_or("");
+    let mut units = 0u32;
+    let mut bytes = 0usize;
+    for ch in line_text.chars() {
+        if units >= character {
+            break;
+        }
+        units += ch.len_utf16() as u32;
+        bytes += ch.len_utf8();
+    }
+    if units < character {
+        return Err(format!(
+            "character {} is past the end of line {}",
+            character,
+            line + 1
+        ));
+    }
+    Ok(offset + bytes)
 }
 
 fn summarize(language: Language, server: &str, diagnostics: &[Value]) -> Value {
@@ -869,6 +1207,17 @@ while True:
         send({"jsonrpc": "2.0", "id": msg["id"], "result": [{"uri": msg["params"]["textDocument"]["uri"], "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}}]})
     elif method == "textDocument/documentSymbol":
         send({"jsonrpc": "2.0", "id": msg["id"], "result": [{"name": "demo", "kind": 12, "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}, "selectionRange": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}}]})
+    elif method == "textDocument/references":
+        uri = msg["params"]["textDocument"]["uri"]
+        send({"jsonrpc": "2.0", "id": msg["id"], "result": [
+            {"uri": uri, "range": {"start": {"line": 0, "character": 6}, "end": {"line": 0, "character": 8}}},
+            {"uri": uri, "range": {"start": {"line": 1, "character": 4}, "end": {"line": 1, "character": 6}}}
+        ]})
+    elif method == "textDocument/rename":
+        uri = msg["params"]["textDocument"]["uri"]
+        send({"jsonrpc": "2.0", "id": msg["id"], "result": {"changes": {uri: [
+            {"range": {"start": {"line": 0, "character": 6}, "end": {"line": 0, "character": 8}}, "newText": msg["params"]["newName"]}
+        ]}}})
     elif method == "demo/slow":
         pass
     elif method == "shutdown":
@@ -1081,6 +1430,83 @@ while True:
         client.close_document(&uri).await.unwrap();
         client.stop().await;
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn references_and_rename_round_trip() {
+        if find_executable("python3").is_none() {
+            return;
+        }
+        let dir = temp_dir("lsp-refactor");
+        let script = dir.join("mock_lsp.py");
+        std::fs::write(&script, MOCK_SERVER).unwrap();
+        let doc = dir.join("demo.ts");
+        std::fs::write(&doc, "const ok = 1;\nconst ok2 = 2;\n").unwrap();
+        let spec = ServerSpec {
+            language: Language::TypeScript,
+            command: "python3".to_string(),
+            args: vec!["-u".to_string(), script.display().to_string()],
+            env: Vec::new(),
+        };
+        let mut client = LspClient::start_with(&dir, spec).await.unwrap();
+        let uri = client
+            .open_document(&doc, "const ok = 1;\nconst ok2 = 2;\n")
+            .await
+            .unwrap();
+        let refs = client.references(&uri, 0, 6, true).await.unwrap();
+        let locations = normalize_locations(&dir, &refs);
+        assert_eq!(locations.len(), 2);
+        assert_eq!(locations[0]["file"], "demo.ts");
+        assert_eq!(locations[0]["line"], 1);
+        assert_eq!(locations[1]["line"], 2);
+        let edit = client.rename(&uri, 0, 6, "renamed").await.unwrap();
+        let plan = plan_workspace_edit(&dir, &edit).unwrap();
+        assert_eq!(plan.len(), 1);
+        apply_workspace_edit(&dir, &plan, None).unwrap();
+        let updated = std::fs::read_to_string(&doc).unwrap();
+        assert_eq!(updated, "const renamed = 1;\nconst ok2 = 2;\n");
+        client.stop().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn workspace_edits_reject_paths_outside_the_workspace() {
+        let dir = temp_dir("lsp-edit-scope");
+        let outside = dir.join("other.ts");
+        std::fs::write(&outside, "const a = 1;\n").unwrap();
+        let inner = temp_dir("lsp-edit-scope-inner");
+        std::fs::write(inner.join("a.ts"), "const a = 1;\n").unwrap();
+        let edit = json!({"changes": {format!("file://{}", outside.display()): [
+            {"range": {"start": {"line": 0, "character": 6}, "end": {"line": 0, "character": 7}}, "newText": "b"}
+        ]}});
+        let error = plan_workspace_edit(&inner, &edit).unwrap_err();
+        assert!(error.contains("outside the workspace"));
+        let ops = json!({"documentChanges": [{"kind": "create", "uri": "file:///tmp/x.ts"}]});
+        assert!(plan_workspace_edit(&inner, &ops).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&inner);
+    }
+
+    #[test]
+    fn text_edits_apply_in_reverse_order_and_report_overlaps() {
+        let text = "let value = 1;\nlet other = value;\n";
+        let edits = vec![
+            json!({"range": {"start": {"line": 0, "character": 4}, "end": {"line": 0, "character": 9}}, "newText": "total"}),
+            json!({"range": {"start": {"line": 1, "character": 12}, "end": {"line": 1, "character": 17}}, "newText": "total"}),
+        ];
+        let updated = apply_text_edits(text, &edits).unwrap();
+        assert_eq!(updated, "let total = 1;\nlet other = total;\n");
+        let overlapping = vec![
+            json!({"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 5}}, "newText": "x"}),
+            json!({"range": {"start": {"line": 0, "character": 3}, "end": {"line": 0, "character": 7}}, "newText": "y"}),
+        ];
+        assert!(apply_text_edits(text, &overlapping)
+            .unwrap_err()
+            .contains("overlapping"));
+        let past_end = vec![
+            json!({"range": {"start": {"line": 40, "character": 0}, "end": {"line": 40, "character": 1}}, "newText": "x"}),
+        ];
+        assert!(apply_text_edits(text, &past_end).is_err());
     }
 
     #[tokio::test]

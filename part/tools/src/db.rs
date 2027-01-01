@@ -96,6 +96,7 @@ def main():
             path = request["path"]
             if request.get("read_only"):
                 conn = sqlite3.connect("file:" + path + "?mode=ro", uri=True)
+                conn.execute("PRAGMA query_only = ON")
             else:
                 conn = sqlite3.connect(path)
             if action == "introspect":
@@ -339,17 +340,109 @@ pub fn sanitize_message(message: &str, connection: &DatabaseConnection) -> Strin
     out
 }
 
+const READ_ONLY_PRAGMAS: &[&str] = &[
+    "table_info",
+    "table_xinfo",
+    "table_list",
+    "index_list",
+    "index_info",
+    "index_xinfo",
+    "foreign_key_list",
+    "foreign_key_check",
+    "database_list",
+    "compile_options",
+    "integrity_check",
+    "quick_check",
+    "schema_version",
+    "user_version",
+    "application_id",
+    "page_count",
+    "freelist_count",
+    "encoding",
+    "collation_list",
+    "function_list",
+    "module_list",
+    "pragma_list",
+];
+
+fn strip_leading_comments(sql: &str) -> &str {
+    let mut rest = sql.trim_start();
+    loop {
+        if let Some(after) = rest.strip_prefix("--") {
+            match after.find('\n') {
+                Some(index) => rest = after[index + 1..].trim_start(),
+                None => return "",
+            }
+        } else if let Some(after) = rest.strip_prefix("/*") {
+            match after.find("*/") {
+                Some(index) => rest = after[index + 2..].trim_start(),
+                None => return "",
+            }
+        } else {
+            return rest;
+        }
+    }
+}
+
+fn pragma_is_read_only(sql: &str) -> bool {
+    if sql.contains('=') {
+        return false;
+    }
+    let rest = sql.trim_start();
+    let rest = rest["PRAGMA".len()..].trim_start();
+    let token = rest
+        .split(|ch: char| ch == '(' || ch == ';' || ch.is_whitespace())
+        .next()
+        .unwrap_or("");
+    let name = token.rsplit('.').next().unwrap_or("").to_ascii_lowercase();
+    READ_ONLY_PRAGMAS.contains(&name.as_str())
+}
+
+fn contains_write_keyword(sql: &str) -> bool {
+    const KEYWORDS: &[&str] = &[
+        "INSERT", "UPDATE", "DELETE", "REPLACE", "CREATE", "DROP", "ALTER", "ATTACH", "DETACH",
+        "VACUUM", "REINDEX", "TRUNCATE",
+    ];
+    let mut word = String::new();
+    let mut quote: Option<char> = None;
+    for ch in sql.chars() {
+        if let Some(active) = quote {
+            if ch == active {
+                quote = None;
+            }
+            continue;
+        }
+        if ch == '\'' || ch == '"' || ch == '`' {
+            quote = Some(ch);
+            word.clear();
+            continue;
+        }
+        if ch.is_ascii_alphabetic() || ch == '_' {
+            word.push(ch.to_ascii_uppercase());
+        } else if !word.is_empty() {
+            if KEYWORDS.contains(&word.as_str()) {
+                return true;
+            }
+            word.clear();
+        }
+    }
+    !word.is_empty() && KEYWORDS.contains(&word.as_str())
+}
+
 pub fn is_read_only_sql(sql: &str) -> bool {
-    let trimmed = sql.trim_start_matches(|ch: char| ch == '(' || ch.is_whitespace());
+    let trimmed = strip_leading_comments(sql);
+    let trimmed = trimmed.trim_start_matches(|ch: char| ch == '(' || ch.is_whitespace());
     let first: String = trimmed
         .chars()
         .take_while(|ch| ch.is_ascii_alphabetic())
         .collect::<String>()
         .to_ascii_uppercase();
-    matches!(
-        first.as_str(),
-        "SELECT" | "PRAGMA" | "EXPLAIN" | "WITH" | "VALUES" | "SHOW" | "DESCRIBE"
-    )
+    match first.as_str() {
+        "SELECT" | "EXPLAIN" | "VALUES" | "SHOW" | "DESCRIBE" => true,
+        "PRAGMA" => pragma_is_read_only(trimmed),
+        "WITH" => !contains_write_keyword(trimmed),
+        _ => false,
+    }
 }
 
 fn value_to_string(value: &Value) -> String {
@@ -1038,8 +1131,18 @@ mod tests {
         assert!(is_read_only_sql("SELECT * FROM t"));
         assert!(is_read_only_sql("  WITH x AS (SELECT 1) SELECT * FROM x"));
         assert!(is_read_only_sql("PRAGMA table_info(t)"));
+        assert!(is_read_only_sql("PRAGMA main.index_list(users)"));
+        assert!(is_read_only_sql("-- explain the plan\nSELECT 1"));
+        assert!(is_read_only_sql("/* block */ SELECT 1"));
         assert!(!is_read_only_sql("INSERT INTO t VALUES (1)"));
         assert!(!is_read_only_sql("ALTER TABLE t ADD COLUMN c TEXT"));
+        assert!(!is_read_only_sql("PRAGMA user_version = 5"));
+        assert!(!is_read_only_sql("PRAGMA journal_mode(WAL)"));
+        assert!(!is_read_only_sql("ATTACH DATABASE 'side.db' AS side"));
+        assert!(!is_read_only_sql("DETACH DATABASE side"));
+        assert!(!is_read_only_sql("WITH x AS (SELECT 1) DELETE FROM t"));
+        assert!(!is_read_only_sql("WITH x AS (SELECT 1) UPDATE t SET c = 1"));
+        assert!(is_read_only_sql("SELECT 'delete from t' AS note"));
     }
 
     #[test]
