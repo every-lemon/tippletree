@@ -1148,6 +1148,29 @@ file = "CHANGELOG.md"
 repo_url = "https://github.com/every-lemon/tippletree"
 ```
 
+### `[release]`
+
+Release assistant behaviour for `tipple release`.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `tag_prefix` | string | `"v"` | prefix for the release tag (`v0.1.0`) |
+| `version_file` | string | `"Cargo.toml"` | manifest whose version is read and bumped |
+| `changelog_file` | string | `"CHANGELOG.md"` | changelog updated by `--apply` |
+| `commit` | bool | `true` | commit the version and changelog changes |
+| `tag` | bool | `true` | create the release tag |
+| `commit_message` | string | `"Release {tag}"` | commit subject; `{tag}` is replaced with the tag |
+
+```toml
+[release]
+tag_prefix = "v"
+version_file = "Cargo.toml"
+changelog_file = "CHANGELOG.md"
+commit = true
+tag = true
+commit_message = "Release {tag}"
+```
+
 ### `[budget]`
 
 | Key | Type | Default | Meaning |

@@ -808,6 +808,40 @@ existing `## Unreleased` block is replaced in place, while a versioned section
 is inserted under the `# Changelog` title. The file defaults to `CHANGELOG.md`
 and is set with `[changelog] file`.
 
+## `tipple release`
+
+Draft and cut a release. Reads the current version from the manifest
+(`[workspace.package] version`, else `[package] version`), computes the next
+version from `--bump` or `--version`, drafts the changelog section for the
+commits since the latest tag (or `--from`) with `tipple changelog`, and renders
+GitHub-ready release notes with a compare link when `--repo-url` is known.
+
+Without `--apply` the plan is printed and nothing is written. With `--apply`
+the manifest version is rewritten, the changelog section is inserted under the
+`# Changelog` title, `--notes-file` is written when given, the changed files are
+committed, and the tag is created. Applying refuses to run on a dirty working
+tree unless `--allow-dirty` is passed.
+
+| Command | Meaning |
+| --- | --- |
+| `tipple release` | print the plan for a patch bump |
+| `tipple release --bump minor` | bump the minor version (`patch`, `minor`, `major`) |
+| `tipple release --version 0.2.0` | use an explicit version |
+| `tipple release --date 2027-01-01` | set the release date (defaults to today) |
+| `tipple release --from v0.1.0` | start the changelog range at a ref instead of the latest tag |
+| `tipple release --repo-url <url>` | base URL for PR and compare links |
+| `tipple release --notes-file <path>` | write the release notes to a file |
+| `tipple release --apply` | bump, update the changelog, commit, and tag |
+| `tipple release --no-commit` / `--no-tag` / `--no-changelog` | skip a step when applying |
+| `tipple release --allow-dirty` | apply even with uncommitted changes |
+| `tipple release --json` | emit the plan or outcome as JSON |
+
+```sh
+tipple release --bump minor --repo-url https://github.com/every-lemon/tippletree
+tipple release --bump minor --apply --notes-file dist/notes.md
+gh release create v0.1.0 --notes-file dist/notes.md dist/*
+```
+
 ## `tipple git <args>`
 
 Pass-through to the system `git` command in the workspace (or `--cwd`). The
