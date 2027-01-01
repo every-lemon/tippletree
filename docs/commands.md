@@ -1626,7 +1626,7 @@ per-model and per-provider shares over a rolling window.
 
 | Flag | Meaning |
 | --- | --- |
-| `--days <n>` | days in the window, including today (default 30) |
+| `--days <n>` | days in the window, including today (default 30, clamped to 3650) |
 | `--json` | emit `days`, `total`, `average`, `peak_day`, `by_day`, `by_model`, and `by_provider` |
 
 ```sh
@@ -1780,6 +1780,10 @@ in `config.toml`, then `$USER`. A denied action exits non-zero and names the
 user's role and the role the action requires. The last owner cannot be removed
 or demoted.
 
+The app server enforces the same roles: `session/prompt`, `pr/create`, and
+`commit/create` require `editor`, and a viewer gets a `-32000` error naming the
+required role.
+
 `apply` copies shared sessions that are not present locally and rebuilds the
 session search index, adds shared memory entries to
 `$XDG_CONFIG_HOME/tippletree/memory.md` without duplicating existing ones, and
@@ -1866,7 +1870,7 @@ Show spend and token totals from the usage ledger by day, model, and provider.
 
 | Flag | Meaning |
 | --- | --- |
-| `--days <n>` | number of days in the daily breakdown (default 7) |
+| `--days <n>` | number of days in the daily breakdown (default 7, clamped to 3650) |
 | `--json` | emit totals as JSON: `total`, `today`, `last_days`, `by_model`, `by_provider` |
 
 ## `tipple audit`
