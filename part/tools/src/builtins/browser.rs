@@ -19,6 +19,8 @@ const MAX_FRAME_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_MESSAGE_BYTES: usize = MAX_FRAME_BYTES as usize;
 const DEFAULT_TIMEOUT_MS: u64 = 15_000;
 const MAX_TIMEOUT_MS: u64 = 120_000;
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 const DEFAULT_SCREENSHOT: &str = "screenshot.png";
 const BROWSER_BINARIES: [&str; 7] = [
     "chromium",
@@ -146,6 +148,14 @@ fn encode_text_frame(payload: &str) -> Vec<u8> {
 
 impl WsClient {
     async fn connect(url: &str) -> Result<Self, String> {
+        Self::connect_with_timeouts(url, CONNECT_TIMEOUT, HANDSHAKE_TIMEOUT).await
+    }
+
+    async fn connect_with_timeouts(
+        url: &str,
+        connect_timeout: Duration,
+        handshake_timeout: Duration,
+    ) -> Result<Self, String> {
         let stripped = url
             .strip_prefix("ws://")
             .ok_or_else(|| format!("unsupported websocket url: {url}"))?;
@@ -154,8 +164,9 @@ impl WsClient {
             None => (stripped, "/"),
         };
         let host = host_port.split(':').next().unwrap_or(host_port);
-        let mut stream = TcpStream::connect(host_port)
+        let mut stream = tokio::time::timeout(connect_timeout, TcpStream::connect(host_port))
             .await
+            .map_err(|_| "browser connection failed: timed out".to_string())?
             .map_err(|err| format!("browser connection failed: {err}"))?;
         let key_seed = format!(
             "{}-{}-{}",
@@ -170,36 +181,42 @@ impl WsClient {
         let request = format!(
             "GET {path} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n"
         );
-        stream
-            .write_all(request.as_bytes())
-            .await
-            .map_err(|err| err.to_string())?;
-        let mut buffer = Vec::new();
-        let mut chunk = [0u8; 1024];
-        loop {
-            if let Some(position) = find_header_end(&buffer) {
-                let head = String::from_utf8_lossy(&buffer[..position]).to_string();
-                if !head.contains(" 101 ") && !head.starts_with("HTTP/1.1 101") {
-                    return Err(format!(
-                        "websocket handshake failed: {}",
-                        head.lines().next().unwrap_or("")
-                    ));
-                }
-                buffer.drain(..position + 4);
-                return Ok(Self { stream, buffer });
-            }
-            let read = stream
-                .read(&mut chunk)
+        let handshake = async {
+            stream
+                .write_all(request.as_bytes())
                 .await
                 .map_err(|err| err.to_string())?;
-            if read == 0 {
-                return Err("browser closed the connection during handshake".to_string());
+            let mut buffer = Vec::new();
+            let mut chunk = [0u8; 1024];
+            loop {
+                if let Some(position) = find_header_end(&buffer) {
+                    let head = String::from_utf8_lossy(&buffer[..position]).to_string();
+                    if !head.contains(" 101 ") && !head.starts_with("HTTP/1.1 101") {
+                        return Err(format!(
+                            "websocket handshake failed: {}",
+                            head.lines().next().unwrap_or("")
+                        ));
+                    }
+                    buffer.drain(..position + 4);
+                    return Ok(buffer);
+                }
+                let read = stream
+                    .read(&mut chunk)
+                    .await
+                    .map_err(|err| err.to_string())?;
+                if read == 0 {
+                    return Err("browser closed the connection during handshake".to_string());
+                }
+                buffer.extend_from_slice(&chunk[..read]);
+                if buffer.len() > 16 * 1024 {
+                    return Err("websocket handshake response too large".to_string());
+                }
             }
-            buffer.extend_from_slice(&chunk[..read]);
-            if buffer.len() > 16 * 1024 {
-                return Err("websocket handshake response too large".to_string());
-            }
-        }
+        };
+        let buffer = tokio::time::timeout(handshake_timeout, handshake)
+            .await
+            .map_err(|_| "browser handshake timed out".to_string())??;
+        Ok(Self { stream, buffer })
     }
 
     async fn read_bytes(&mut self, count: usize) -> Result<Vec<u8>, String> {
@@ -1032,6 +1049,46 @@ mod tests {
         assert_eq!(
             http_endpoint("ws://127.0.0.1:9222/devtools/browser/x"),
             "http://127.0.0.1:9222"
+        );
+    }
+
+    #[tokio::test]
+    async fn websocket_handshake_times_out_on_a_stalled_endpoint() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            drop(socket);
+        });
+        let url = format!("ws://{addr}/devtools/page/1");
+        let error = WsClient::connect_with_timeouts(
+            &url,
+            Duration::from_millis(500),
+            Duration::from_millis(100),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error, "browser handshake timed out");
+        handle.abort();
+    }
+
+    #[tokio::test]
+    async fn websocket_connect_reports_a_closed_port() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        drop(listener);
+        let url = format!("ws://{addr}/devtools/page/1");
+        let error = WsClient::connect_with_timeouts(
+            &url,
+            Duration::from_millis(500),
+            Duration::from_millis(500),
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            error.starts_with("browser connection failed:"),
+            "unexpected error: {error}"
         );
     }
 
