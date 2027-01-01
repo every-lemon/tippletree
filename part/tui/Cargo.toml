@@ -21,5 +21,6 @@ tipple-provider.workspace = true
 tipple-sandbox.workspace = true
 tipple-session.workspace = true
 tipple-tools.workspace = true
+tipple-term.workspace = true
 tipple-updater.workspace = true
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }

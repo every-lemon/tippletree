@@ -65,7 +65,7 @@ impl MockFeed {
         }));
         steps.push(Step::Wait(120));
         steps.push(Step::Emit(AppEvent::ToolCallProgress(
-            "   1  use ratatui::Frame;\n".to_string(),
+            "   1  use tipple_term::Buffer;\n".to_string(),
         )));
         steps.push(Step::Wait(80));
         steps.push(Step::Emit(AppEvent::ToolCallProgress(
@@ -269,7 +269,7 @@ mod tests {
         let tools = reply.tools();
         assert_eq!(tools.len(), 2);
         assert_eq!(tools[0].name, "read_file");
-        assert!(tools[0].output.contains("ratatui"));
+        assert!(tools[0].output.contains("tipple_term"));
         assert_eq!(tools[1].name, "cargo test");
         assert!(reply.text().contains("mocked plan"));
         assert!(reply.text().contains("```rust"));

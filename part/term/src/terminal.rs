@@ -14,6 +14,15 @@ pub const DISABLE_BRACKETED_PASTE: &str = "\x1b[?2004l";
 static ORIGINAL_TERMIOS: Mutex<Option<libc::termios>> = Mutex::new(None);
 static PANIC_HOOK: Once = Once::new();
 
+pub fn terminal_size() -> io::Result<(u16, u16)> {
+    let mut size = unsafe { std::mem::zeroed::<libc::winsize>() };
+    let result = unsafe { libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, &mut size) };
+    if result != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok((size.ws_col.max(1), size.ws_row.max(1)))
+}
+
 pub fn write_enter<W: Write>(out: &mut W) -> io::Result<()> {
     out.write_all(ENTER_ALTERNATE_SCREEN.as_bytes())?;
     out.write_all(ENABLE_BRACKETED_PASTE.as_bytes())?;
