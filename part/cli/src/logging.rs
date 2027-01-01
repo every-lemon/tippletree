@@ -318,39 +318,54 @@ pub fn platform_label() -> String {
     format!("{} {}", std::env::consts::OS, std::env::consts::ARCH)
 }
 
-static ENV_ASSIGNMENT: OnceLock<Regex> = OnceLock::new();
-static SECRET_TOKEN: OnceLock<Regex> = OnceLock::new();
-static PATH_TOKEN: OnceLock<Regex> = OnceLock::new();
+static ENV_ASSIGNMENT: OnceLock<Option<Regex>> = OnceLock::new();
+static SECRET_TOKEN: OnceLock<Option<Regex>> = OnceLock::new();
+static PATH_TOKEN: OnceLock<Option<Regex>> = OnceLock::new();
 
-fn env_assignment_pattern() -> &'static Regex {
-    ENV_ASSIGNMENT.get_or_init(|| Regex::new(r"\b([A-Z][A-Z0-9_]{2,})=([^\s]+)").unwrap())
+fn env_assignment_pattern() -> Option<&'static Regex> {
+    ENV_ASSIGNMENT
+        .get_or_init(|| Regex::new(r"\b([A-Z][A-Z0-9_]{2,})=([^\s]+)").ok())
+        .as_ref()
 }
 
-fn secret_token_pattern() -> &'static Regex {
-    SECRET_TOKEN.get_or_init(|| {
-        Regex::new(
-            r"\b(?:gh[pousr]_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{16,}|sk-[A-Za-z0-9_-]{8,}|AKIA[0-9A-Z]{12,}|xox[abprs]-[A-Za-z0-9-]{8,}|AIza[0-9A-Za-z_-]{16,})",
-        )
-        .unwrap()
-    })
+fn secret_token_pattern() -> Option<&'static Regex> {
+    SECRET_TOKEN
+        .get_or_init(|| {
+            Regex::new(
+                r"\b(?:gh[pousr]_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{16,}|sk-[A-Za-z0-9_-]{8,}|AKIA[0-9A-Z]{12,}|xox[abprs]-[A-Za-z0-9-]{8,}|AIza[0-9A-Za-z_-]{16,})",
+            )
+            .ok()
+        })
+        .as_ref()
 }
 
-fn path_token_pattern() -> &'static Regex {
-    PATH_TOKEN.get_or_init(|| Regex::new(r#"(?:^|[\s(\["'=])((?:/|~/)[^\s"'`),;\]]+)"#).unwrap())
+fn path_token_pattern() -> Option<&'static Regex> {
+    PATH_TOKEN
+        .get_or_init(|| Regex::new(r#"(?:^|[\s(\["'=])((?:/|~/)[^\s"'`),;\]]+)"#).ok())
+        .as_ref()
 }
 
 pub fn redact_crash_text(text: &str, workspace: Option<&Path>, secrets: &[String]) -> String {
     let scrubbed = scrub_secrets(text, secrets);
-    let assignments = env_assignment_pattern().replace_all(&scrubbed, "$1=[REDACTED]");
-    let tokens = secret_token_pattern().replace_all(&assignments, "[REDACTED]");
+    let assignments = match env_assignment_pattern() {
+        Some(pattern) => pattern.replace_all(&scrubbed, "$1=[REDACTED]").into_owned(),
+        None => scrubbed,
+    };
+    let tokens = match secret_token_pattern() {
+        Some(pattern) => pattern.replace_all(&assignments, "[REDACTED]").into_owned(),
+        None => assignments,
+    };
     scrub_outside_paths(&tokens, workspace)
 }
 
 fn scrub_outside_paths(text: &str, workspace: Option<&Path>) -> String {
+    let Some(pattern) = path_token_pattern() else {
+        return text.to_string();
+    };
     let workspace = workspace
         .map(Path::to_path_buf)
         .or_else(|| std::env::current_dir().ok());
-    path_token_pattern()
+    pattern
         .replace_all(text, |caps: &regex::Captures| {
             let whole = caps.get(0).map(|item| item.as_str()).unwrap_or_default();
             let path = caps.get(1).map(|item| item.as_str()).unwrap_or_default();
