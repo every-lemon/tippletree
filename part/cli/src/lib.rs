@@ -151,6 +151,14 @@ pub struct SkillsArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct ServeArgs {
+    #[arg(long, help = "Default model for new sessions")]
+    pub model: Option<String>,
+    #[arg(long, help = "Default provider for new sessions")]
+    pub provider: Option<String>,
+}
+
+#[derive(Args, Debug)]
 pub struct ThemesArgs {
     #[command(subcommand)]
     pub action: Option<ThemesAction>,
@@ -242,6 +250,8 @@ pub enum Command {
     Skills(SkillsArgs),
     #[command(about = "List built-in and custom themes")]
     Themes(ThemesArgs),
+    #[command(about = "Start the JSON-RPC app-server on stdin/stdout")]
+    Serve(ServeArgs),
     #[command(about = "Generate shell completions")]
     Completions {
         #[arg(help = "Target shell")]
@@ -961,6 +971,47 @@ pub fn format_themes(catalog: &tipple_tui::theme::ThemeCatalog) -> String {
     out
 }
 
+async fn serve_command(args: ServeArgs, agent: Option<String>, demo: bool) -> Output {
+    let mut config = match load_config() {
+        Ok(config) => config,
+        Err(output) => return output,
+    };
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let selection = match resolve_agent(&cwd, agent.as_deref()) {
+        Ok(selection) => selection,
+        Err(err) => return Output::error(format!("tipple: {err}")),
+    };
+    if let Some(model) = args.model.clone() {
+        config.general.default_model = Some(model);
+    }
+    if let Some(provider) = args.provider.clone() {
+        config.general.default_provider = Some(provider);
+    }
+    if demo {
+        config.general.default_provider = Some(tipple_tui::demo::DEMO_PROVIDER.to_string());
+        config.general.default_model = Some(tipple_tui::demo::DEMO_MODEL.to_string());
+    }
+    let registry = tipple_provider::ProviderRegistry::from_config(&config);
+    let provider_factory = std::sync::Arc::new(move |provider: &str, _model: &str| {
+        if provider.eq_ignore_ascii_case(tipple_tui::demo::DEMO_PROVIDER) {
+            Ok(std::sync::Arc::new(tipple_tui::demo::DemoProvider)
+                as std::sync::Arc<dyn tipple_provider::Provider>)
+        } else {
+            registry.resolve(provider)
+        }
+    });
+    let options = tipple_server::ServeOptions {
+        config,
+        session_store: tipple_session::SessionStore::from_paths(&tipple_config::paths()),
+        provider_factory,
+        default_agent: Some(selection.name),
+    };
+    match tipple_server::serve_with(tokio::io::stdin(), tokio::io::stdout(), options).await {
+        Ok(()) => Output::ok(String::new()),
+        Err(err) => Output::error(format!("tipple: serve failed: {err}")),
+    }
+}
+
 fn themes_command(args: ThemesArgs) -> Output {
     match args.action {
         None | Some(ThemesAction::List) => {
@@ -1230,6 +1281,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Undo(args)) => undo_command(args),
         Some(Command::Skills(args)) => skills_command(args),
         Some(Command::Themes(args)) => themes_command(args),
+        Some(Command::Serve(args)) => with_runtime(serve_command(args, agent, demo)),
         Some(Command::Update(args)) => with_runtime(update_command(args)),
         Some(Command::Config) => config_command(),
         Some(Command::Doctor) => {
