@@ -9,8 +9,8 @@ until the first tag ships; the tag is what makes a release.
 ### 1. Before tagging
 
 - `origin/main` is green: the required `fmt, clippy, test, hardening` job
-  passed (`gh pr checks`), and the nightly cross-platform run (all four
-  targets) is clean.
+  passed (`gh pr checks`), the post-merge cross-compile legs on main are
+  green, and the nightly cross-platform run (all four targets) is clean.
 - The version under `[workspace.package]` in `Cargo.toml` is the one being
   released.
 - `CHANGELOG.md` has a curated section for that version and covers every
