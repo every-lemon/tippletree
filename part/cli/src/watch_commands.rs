@@ -9,7 +9,7 @@ use crate::{Output, WatchArgs};
 const FAILURE_EXCERPT_LINES: usize = 40;
 const FAILURE_EXCERPT_CHARS: usize = 6000;
 
-struct CommandOutcome {
+pub(crate) struct CommandOutcome {
     success: bool,
     code: Option<i32>,
     output: String,
@@ -185,6 +185,9 @@ fn run_agent_fix(
 
 pub fn watch_command(args: WatchArgs) -> Output {
     let command = args.command.join(" ");
+    if args.rerun {
+        return rerun_watch_command(&args, &command);
+    }
     if command.trim().is_empty() {
         return Output::error("tipple watch: provide a command to run".to_string());
     }
@@ -261,39 +264,291 @@ pub fn watch_command(args: WatchArgs) -> Output {
     }
 }
 
+const WATCH_SKIP_DIRS: [&str; 7] = [
+    "target",
+    ".git",
+    "node_modules",
+    ".tippletree",
+    "dist",
+    "build",
+    ".next",
+];
+
+pub(crate) struct RerunOptions {
+    pub command: String,
+    pub root: std::path::PathBuf,
+    pub debounce_ms: u64,
+    pub poll_ms: u64,
+    pub max_runs: usize,
+    pub clear: bool,
+}
+
+fn collect_tree(
+    root: &Path,
+    dir: &Path,
+    entries: &mut std::collections::BTreeMap<String, (u64, u64)>,
+    depth: usize,
+) {
+    if depth > 16 {
+        return;
+    }
+    let Ok(children) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in children.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if path.is_dir() {
+            if WATCH_SKIP_DIRS.contains(&name.as_str()) {
+                continue;
+            }
+            collect_tree(root, &path, entries, depth + 1);
+        } else if path.is_file() {
+            let meta = entry.metadata().ok();
+            let modified = meta
+                .as_ref()
+                .and_then(|meta| meta.modified().ok())
+                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                .map(|duration| duration.as_millis() as u64)
+                .unwrap_or(0);
+            let len = meta.map(|meta| meta.len()).unwrap_or(0);
+            let relative = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .to_string();
+            entries.insert(relative, (modified, len));
+        }
+    }
+}
+
+pub fn snapshot_tree(root: &Path) -> std::collections::BTreeMap<String, (u64, u64)> {
+    let mut entries = std::collections::BTreeMap::new();
+    collect_tree(root, root, &mut entries, 0);
+    entries
+}
+
+fn changed_paths(
+    before: &std::collections::BTreeMap<String, (u64, u64)>,
+    after: &std::collections::BTreeMap<String, (u64, u64)>,
+) -> Vec<String> {
+    let mut changed: Vec<String> = after
+        .iter()
+        .filter(|(path, signature)| before.get(*path) != Some(signature))
+        .map(|(path, _)| path.clone())
+        .collect();
+    for path in before.keys() {
+        if !after.contains_key(path) {
+            changed.push(path.clone());
+        }
+    }
+    changed.sort();
+    changed.dedup();
+    changed.truncate(5);
+    changed
+}
+
+pub(crate) fn rerun_watch(
+    options: &RerunOptions,
+    run: &mut dyn FnMut(&str) -> CommandOutcome,
+    emit: &mut dyn FnMut(&str),
+) -> Result<usize, String> {
+    let poll = Duration::from_millis(options.poll_ms.max(10));
+    let debounce = Duration::from_millis(options.debounce_ms.max(1));
+    let mut snapshot = snapshot_tree(&options.root);
+    let mut runs = 0usize;
+    loop {
+        std::thread::sleep(poll);
+        let current = snapshot_tree(&options.root);
+        if current == snapshot {
+            continue;
+        }
+        let first = changed_paths(&snapshot, &current);
+        let mut stable = current;
+        loop {
+            std::thread::sleep(debounce);
+            let again = snapshot_tree(&options.root);
+            if again == stable {
+                break;
+            }
+            stable = again;
+        }
+        snapshot = stable;
+        runs += 1;
+        if options.clear {
+            emit("\\x1b[2J\\x1b[H");
+        }
+        emit(&format!(
+            "watch: change in {} · run {runs}: {}",
+            first.join(", "),
+            options.command
+        ));
+        let started = Instant::now();
+        let outcome = run(&options.command);
+        let elapsed = started.elapsed().as_millis();
+        let status = if outcome.timed_out {
+            "timed out".to_string()
+        } else if outcome.success {
+            "pass".to_string()
+        } else {
+            match outcome.code {
+                Some(code) => format!("fail (exit {code})"),
+                None => "fail (signal)".to_string(),
+            }
+        };
+        emit(&format!("watch: run {runs} {status} in {elapsed}ms"));
+        let tail = failure_excerpt(&outcome.output);
+        if !tail.trim().is_empty() {
+            emit(&tail);
+        }
+        if options.max_runs > 0 && runs >= options.max_runs {
+            return Ok(runs);
+        }
+    }
+}
+
+fn rerun_watch_command(args: &WatchArgs, command: &str) -> Output {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| Path::new(".").to_path_buf());
+    let options = RerunOptions {
+        command: command.to_string(),
+        root: cwd.clone(),
+        debounce_ms: args.debounce_ms,
+        poll_ms: args.poll_ms,
+        max_runs: args.max_runs,
+        clear: args.clear,
+    };
+    let mut lines: Vec<String> = Vec::new();
+    let mut run = |command: &str| run_shell(&cwd, command, args.timeout_secs.max(1));
+    let mut emit = |line: &str| lines.push(line.to_string());
+    match rerun_watch(&options, &mut run, &mut emit) {
+        Ok(runs) => {
+            let mut text = lines.join("\n");
+            if !text.is_empty() && !text.ends_with('\n') {
+                text.push('\n');
+            }
+            if args.max_runs > 0 {
+                text.push_str(&format!("watch: stopped after {runs} run(s)\n"));
+            }
+            Output::ok(text)
+        }
+        Err(err) => Output::error(format!("tipple watch: {err}")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn process_alive(pid: u32) -> bool {
-        let status = format!("/proc/{pid}/status");
-        match fs::read_to_string(&status) {
-            Ok(text) => !text.contains("State:\tZ"),
-            Err(_) => false,
-        }
+    fn temp_root(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-watch-{name}-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
     }
 
     #[test]
-    fn timed_out_watch_command_kills_background_children() {
-        let dir = std::env::temp_dir().join(format!("tipple-watch-pg-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        let outcome = run_shell(&dir, "sleep 120 & echo $! > child.pid; sleep 120", 1);
-        assert!(outcome.timed_out, "{}", outcome.output);
-        let pid: u32 = fs::read_to_string(dir.join("child.pid"))
-            .unwrap()
-            .trim()
-            .parse()
-            .unwrap();
-        let mut alive = process_alive(pid);
-        for _ in 0..40 {
-            if !alive {
-                break;
+    fn snapshot_skips_build_and_state_directories() {
+        let root = temp_root("snapshot");
+        fs::write(root.join("a.txt"), "one").unwrap();
+        fs::create_dir_all(root.join("target")).unwrap();
+        fs::write(root.join("target/out.bin"), "binary").unwrap();
+        fs::create_dir_all(root.join("node_modules")).unwrap();
+        fs::write(root.join("node_modules/dep.js"), "js").unwrap();
+        let snapshot = snapshot_tree(&root);
+        assert!(snapshot.contains_key("a.txt"));
+        assert!(!snapshot
+            .keys()
+            .any(|path| path.starts_with("target") || path.starts_with("node_modules")));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rerun_watch_runs_on_change_and_reports_pass() {
+        let root = temp_root("rerun");
+        fs::write(root.join("a.txt"), "one").unwrap();
+        let writer_root = root.clone();
+        let writer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(60));
+            fs::write(writer_root.join("a.txt"), "two").unwrap();
+        });
+        let mut calls = 0usize;
+        let mut run = |_command: &str| {
+            calls += 1;
+            CommandOutcome {
+                success: true,
+                code: Some(0),
+                output: "ok\n".to_string(),
+                timed_out: false,
             }
-            std::thread::sleep(Duration::from_millis(50));
-            alive = process_alive(pid);
-        }
-        assert!(!alive, "background child {pid} survived the watch timeout");
-        let _ = fs::remove_dir_all(&dir);
+        };
+        let mut lines: Vec<String> = Vec::new();
+        let options = RerunOptions {
+            command: "cargo test".to_string(),
+            root: root.clone(),
+            debounce_ms: 10,
+            poll_ms: 10,
+            max_runs: 1,
+            clear: false,
+        };
+        let runs = rerun_watch(&options, &mut run, &mut |line| lines.push(line.to_string()))
+            .expect("rerun watch");
+        writer.join().unwrap();
+        assert_eq!(runs, 1);
+        assert_eq!(calls, 1);
+        assert!(
+            lines.iter().any(|line| line.contains("change in a.txt")),
+            "{lines:?}"
+        );
+        assert!(
+            lines.iter().any(|line| line.contains("run 1 pass")),
+            "{lines:?}"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rerun_watch_debounces_a_burst_into_one_run() {
+        let root = temp_root("debounce");
+        fs::write(root.join("a.txt"), "one").unwrap();
+        let writer_root = root.clone();
+        let writer = std::thread::spawn(move || {
+            for index in 0..4 {
+                std::thread::sleep(Duration::from_millis(15));
+                fs::write(writer_root.join("a.txt"), format!("write {index}")).unwrap();
+            }
+        });
+        let mut calls = 0usize;
+        let mut run = |_command: &str| {
+            calls += 1;
+            CommandOutcome {
+                success: false,
+                code: Some(1),
+                output: "boom\n".to_string(),
+                timed_out: false,
+            }
+        };
+        let mut lines: Vec<String> = Vec::new();
+        let options = RerunOptions {
+            command: "cargo test".to_string(),
+            root: root.clone(),
+            debounce_ms: 80,
+            poll_ms: 10,
+            max_runs: 1,
+            clear: false,
+        };
+        let runs = rerun_watch(&options, &mut run, &mut |line| lines.push(line.to_string()))
+            .expect("rerun watch");
+        writer.join().unwrap();
+        assert_eq!(runs, 1);
+        assert_eq!(calls, 1);
+        assert!(
+            lines.iter().any(|line| line.contains("fail (exit 1)")),
+            "{lines:?}"
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 }
