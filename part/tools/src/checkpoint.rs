@@ -126,8 +126,12 @@ impl CheckpointStore {
             let Some(record) = records.pop() else {
                 break;
             };
-            restore_record(&record)?;
+            let restored = restore_record(&record);
             reverted.push(record);
+            if let Err(err) = restored {
+                self.save(session, &records)?;
+                return Err(err);
+            }
         }
         self.save(session, &records)?;
         Ok(reverted)
@@ -299,6 +303,31 @@ mod tests {
         assert_eq!(reverted.len(), 1);
         assert!(!created.exists());
         assert!(store.undo_last("session-2", 5).unwrap().is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failed_undo_still_records_the_checkpoint_it_reverted() {
+        let dir = temp_dir("undo-failure");
+        let store = CheckpointStore::new(&dir);
+        let first = dir.join("first.txt");
+        let second = dir.join("second.txt");
+        fs::write(&first, "one").unwrap();
+        fs::write(&second, "two").unwrap();
+        store
+            .capture_before("sess", "call_1", "write", &first)
+            .unwrap();
+        let latest = store
+            .capture_before("sess", "call_2", "write", &second)
+            .unwrap();
+        fs::remove_file(&second).unwrap();
+        fs::create_dir_all(&second).unwrap();
+        let error = store.undo_last("sess", 1).err();
+        assert!(error.is_some(), "restoring over a directory should fail");
+        let remaining = store.list_checkpoints("sess").unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].id, 1);
+        assert_ne!(remaining[0].id, latest.id);
         let _ = fs::remove_dir_all(&dir);
     }
 }
