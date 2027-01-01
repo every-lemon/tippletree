@@ -230,22 +230,23 @@ impl SessionIndex {
         let store = SessionStore::new(&self.root);
         let mut state_cache: HashMap<String, SessionState> = HashMap::new();
         let mut seen_sessions: HashSet<String> = HashSet::new();
-        let message_best: HashMap<String, (u32, f64)> = scored
-            .iter()
-            .filter(|(doc_id, _)| {
-                index
-                    .docs
-                    .get(*doc_id as usize)
-                    .map(|doc| !doc.title)
-                    .unwrap_or(false)
-            })
-            .filter_map(|(doc_id, score)| {
-                index
-                    .docs
-                    .get(*doc_id as usize)
-                    .map(|doc| (doc.session.clone(), (*doc_id, *score)))
-            })
-            .collect();
+        let mut message_best: HashMap<String, (u32, f64)> = HashMap::new();
+        for (doc_id, score) in &scored {
+            let Some(doc) = index.docs.get(*doc_id as usize) else {
+                continue;
+            };
+            if doc.title {
+                continue;
+            }
+            message_best
+                .entry(doc.session.clone())
+                .and_modify(|current| {
+                    if *score > current.1 {
+                        *current = (*doc_id, *score);
+                    }
+                })
+                .or_insert((*doc_id, *score));
+        }
         let mut results = Vec::new();
         for (raw_doc_id, raw_score) in scored {
             let mut doc_id = raw_doc_id;
@@ -877,5 +878,44 @@ mod tests {
         assert_eq!(limited.len(), 1);
         let stats = SessionIndex::new(&dir.path).refresh().unwrap();
         assert_eq!(stats.sessions, 2);
+    }
+
+    #[test]
+    fn title_hits_report_the_best_message_score() {
+        let dir = TestDir::new("best");
+        let store = SessionStore::new(&dir.path);
+        let session = store.create("/work/a", "model-a").unwrap();
+        session.set_title("cache report").unwrap();
+        session
+            .append_message(&Message::user(
+                "cache mentioned once among plenty of other words here",
+            ))
+            .unwrap();
+        session
+            .append_message(&Message::user("cache cache cache"))
+            .unwrap();
+        let index = SessionIndex::new(&dir.path);
+        index.reindex().unwrap();
+        let results = index
+            .search("cache", &SessionSearchFilter::default(), 0)
+            .unwrap();
+        assert_eq!(results.len(), 1);
+        let file = index.load_file().unwrap();
+        let candidates: BTreeSet<u32> = file
+            .docs
+            .iter()
+            .enumerate()
+            .filter(|(_, doc)| !doc.title && doc.session == *session.id())
+            .map(|(position, _)| position as u32)
+            .collect();
+        let best = score(&file, &["cache".to_string()], candidates)
+            .into_iter()
+            .map(|(_, score)| score)
+            .fold(f64::MIN, f64::max);
+        assert!(
+            (results[0].score - best).abs() < 1e-9,
+            "title hit scored {} instead of the best message score {best}",
+            results[0].score
+        );
     }
 }

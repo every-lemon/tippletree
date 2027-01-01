@@ -229,11 +229,12 @@ pub fn record(path: &Path, entry: &AuditEntry) {
 }
 
 pub fn read_entries(path: &Path) -> Vec<AuditEntry> {
-    let Ok(text) = std::fs::read_to_string(path) else {
+    let Ok(bytes) = std::fs::read(path) else {
         return Vec::new();
     };
-    text.lines()
-        .filter_map(|line| serde_json::from_str::<AuditEntry>(line.trim()).ok())
+    bytes
+        .split(|byte| *byte == b'\n')
+        .filter_map(|line| serde_json::from_slice::<AuditEntry>(line).ok())
         .collect()
 }
 
@@ -314,6 +315,38 @@ mod tests {
         assert_eq!(entries[0].tool, "shell");
         assert_eq!(entries[1].decision, "deny");
         assert_eq!(entries[1].error.as_deref(), Some("denied by policy"));
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::remove_dir_all(parent);
+        }
+    }
+
+    #[test]
+    fn read_entries_keeps_valid_lines_around_binary_garbage() {
+        let path = std::env::temp_dir().join(format!(
+            "tipple-audit-garbage-{}-{}/tool-calls.jsonl",
+            std::process::id(),
+            now_ms()
+        ));
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(br#"{"ts_ms":1,"tool":"shell","decision":"allow","args":"{}"}"#);
+        bytes.push(b'\n');
+        bytes.extend_from_slice(b"\xff\xfe not json\n");
+        bytes.extend_from_slice(b"{truncated\n");
+        bytes.extend_from_slice(
+            br#"{"ts_ms":2,"tool":"write","decision":"deny","args":"{}","error":"blocked"}"#,
+        );
+        bytes.push(b'\n');
+        std::fs::write(&path, bytes).unwrap();
+
+        let entries = read_entries(&path);
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].ts_ms, 1);
+        assert_eq!(entries[0].tool, "shell");
+        assert_eq!(entries[1].ts_ms, 2);
+        assert_eq!(entries[1].error.as_deref(), Some("blocked"));
         if let Some(parent) = path.parent() {
             let _ = std::fs::remove_dir_all(parent);
         }

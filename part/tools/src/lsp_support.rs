@@ -433,8 +433,14 @@ impl LspClient {
         self.next_id += 1;
         self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))
             .await?;
+        let deadline = tokio::time::Instant::now() + timeout;
         loop {
-            match tokio::time::timeout(timeout, self.read_message()).await {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                let _ = self.cancel_request(id).await;
+                return Err(format!("{method} timed out"));
+            }
+            match tokio::time::timeout(remaining, self.read_message()).await {
                 Ok(Ok(message)) => {
                     if message.get("id").and_then(Value::as_i64) == Some(id) {
                         if let Some(error) = message.get("error") {
@@ -1317,6 +1323,7 @@ mod tests {
 
     const MOCK_SERVER: &str = r#"import json
 import sys
+import time
 
 docs = {}
 
@@ -1411,6 +1418,10 @@ while True:
             {"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}, "newText": "// sorted\n"}
         ]}}
         send({"jsonrpc": "2.0", "id": msg["id"], "result": action})
+    elif method == "demo/chatty":
+        for index in range(80):
+            send({"jsonrpc": "2.0", "method": "window/logMessage", "params": {"type": 3, "message": "tick %d" % index}})
+            time.sleep(0.01)
     elif method == "demo/slow":
         pass
     elif method == "shutdown":
@@ -1450,6 +1461,38 @@ while True:
         assert!(server_spec_for_path(Path::new("notes.xyz"), &empty).is_none());
         assert!(missing_server_for_path(Path::new("notes.xyz")).contains("[[lsp.server]]"));
         assert!(missing_server_for_path(Path::new("main.rs")).contains("rust-analyzer"));
+    }
+
+    #[tokio::test]
+    async fn chatty_notifications_do_not_reset_the_request_deadline() {
+        if find_executable("python3").is_none() {
+            return;
+        }
+        let dir = temp_dir("lsp-chatty");
+        let script = dir.join("mock_lsp.py");
+        std::fs::write(&script, MOCK_SERVER).unwrap();
+        let doc = dir.join("demo.ts");
+        std::fs::write(&doc, "const ok = 1;\n").unwrap();
+        let spec = ServerSpec {
+            language: Language::TypeScript,
+            command: "python3".to_string(),
+            args: vec!["-u".to_string(), script.display().to_string()],
+            env: Vec::new(),
+        };
+        let mut client = LspClient::start_with(&dir, spec).await.unwrap();
+        client.set_timeout(Duration::from_millis(200));
+        let _uri = client.open_document(&doc, "const ok = 1;\n").await.unwrap();
+        let started = std::time::Instant::now();
+        let timed_out = client.request("demo/chatty", Value::Null).await;
+        let elapsed = started.elapsed();
+        assert!(timed_out.is_err());
+        assert!(timed_out.unwrap_err().contains("timed out"));
+        assert!(
+            elapsed < Duration::from_secs(3),
+            "chatty notifications stretched the deadline to {elapsed:?}"
+        );
+        client.stop().await;
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
