@@ -16,6 +16,7 @@ pub mod failure_triage;
 pub mod fix_loop;
 pub mod git_ops;
 pub mod health;
+pub mod issue_pr;
 pub mod issues;
 pub mod last_error;
 pub mod lsp_support;
@@ -25,9 +26,11 @@ pub mod output;
 pub mod packages;
 pub mod pr_narrative;
 pub mod pr_review;
+pub mod preview;
 pub mod quality;
 pub mod registry;
 pub mod remote;
+pub mod repo_map;
 pub mod repo_overview;
 pub mod review;
 pub mod runtimes;
@@ -46,7 +49,11 @@ pub use auto_pr::{
     create_auto_pr, default_base, format_report, read_conventions, slugify, AutoPrOptions,
     AutoPrReport, PrConventions,
 };
-pub use builtins::todo::{TodoItem, TodoList, TodoStatus};
+pub use builtins::plan::PlanTool;
+pub use builtins::todo::{
+    blocked_by, dependency_order, format_plan, ordered_items, ready_items, validate_dependencies,
+    TodoItem, TodoList, TodoStatus,
+};
 pub use builtins::web_search::{WebSearchResult, WebSearchTool};
 pub use builtins::{all_builtin_tools, all_builtin_tools_with_todo};
 pub use changelog::{
@@ -76,6 +83,11 @@ pub use git_ops::{
     GitConflictReport, GitRemoteInfo, GitStashEntry, GitStatusEntry, GitStatusReport,
     GitWorktreeInfo,
 };
+pub use issue_pr::{
+    build_implementation_prompt, build_plan_prompt, build_pr_body, build_pr_title, choose_issue,
+    format_test_outcome, issue_reference, parse_plan, run_test_command, IssuePlan, IssuePrOptions,
+    TestOutcome,
+};
 pub use issues::{
     assign_issue, close_issue, comment_issue, create_issue, format_issue_detail, format_issue_list,
     get_issue, label_issue, list_issues, IssueComment, IssueDetail, IssueSummary,
@@ -102,6 +114,7 @@ pub use pr_review::{
     format_review_report, review_pr, PrReviewOptions, PrReviewReport, ReviewGroup, ReviewItem,
 };
 pub use registry::{permission_for_config, Execution, McpConnection, Tool, ToolRegistry};
+pub use repo_map::{build_repo_map, MapFile, MapSymbol, RepoMap};
 pub use review::{
     apply_choices, diff_hunks, preview_change, AutoApproveReviewer, ChangeReviewer, HunkChoice,
     PendingChange, PendingHunk, ReviewResponse, ReviewTool,

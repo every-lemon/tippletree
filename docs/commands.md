@@ -81,7 +81,7 @@ tipple --demo
 
 The TUI has a `/` palette (`/agent`, `/skill`, `/compact`, `/undo`,
 `/checkpoints`, `/diff`, `/copy`, `/tool`, `/export`, `/usage`, `/cwd`, `/memory`, `/permissions`, `/model`, `/sessions`,
-`/new`, `/fork [label]`, `/settings`, `/theme [name|editor]`, `/images`, `/edit`, `/rewind [n]`, `/open <path>[:line]`, `/search <query>`, `/find`, `/explain [text]`, `/mouse`, `/animations`, `/clear`,
+`/new`, `/fork [label]`, `/settings`, `/theme [name|editor]`, `/images`, `/language [code]`, `/screen-reader`, `/edit`, `/rewind [n]`, `/open <path>[:line]`, `/search <query>`, `/find`, `/explain [text]`, `/mouse`, `/animations`, `/clear`,
 `/help`, `/quit`), `@` file mentions (including image attachments such as
 `@shot.png`), `Ctrl+V` clipboard image attachments (Linux `wl-paste`/`xclip`), command
 templates, and an `@`-mention context injector. `Ctrl+Shift+E` (or
@@ -320,6 +320,20 @@ the new theme with `/theme <name>`, the command palette, the settings overlay,
 `--theme <name>`, or `[general] theme`. In the TUI, `/theme editor` opens an
 overlay that edits the same tokens with live preview and saves the file for
 you.
+
+## `/language [code]`
+
+Shows the current interface language, or switches it to one of `en`, `es`,
+`de`, or `fr` (names and locale codes such as `es_ES` are accepted). The
+default comes from `TIPPLE_TREE_LANG`, then `LC_ALL`/`LC_MESSAGES`/`LANG`.
+
+## `/screen-reader`
+
+Toggles screen reader mode: high-contrast theme, reduced motion, a terminal
+title that reports `idle`, `streaming`, `awaiting approval`, or `awaiting
+review`, and a bell plus notification with "Reply ready" when a reply
+finishes. Set `NO_COLOR=1` for a monochrome theme that keeps bold and
+underline but emits no colour codes.
 
 ## `/images`
 
@@ -655,6 +669,35 @@ and conversation context, `/issue list [query]` lists issues, and
 `issue/show`, `issue/create`, `issue/comment`, and `issue/close` with
 `issue/listed`, `issue/loaded`, `issue/created`, `issue/commented`, and
 `issue/closed` notifications for the web UI.
+
+## `tipple ship <issue>`
+
+Issue-to-PR pipeline: pick an issue, plan it, implement it, test it, and open a
+pull request that closes it. Each agent stage runs the configured provider and
+tools in the workspace; the planning stage writes nothing and its numbered plan
+becomes the pull request's Changes list.
+
+| Command | Meaning |
+| --- | --- |
+| `tipple ship 42` | plan, implement, and open a PR for issue 42 |
+| `tipple ship --pick` | pick the lowest-numbered open issue and ship it |
+| `tipple ship --pick --label bug` | restrict the pick to one label |
+| `tipple ship 42 --plan-only` | print the plan and stop |
+| `tipple ship 42 --no-plan` | skip the planning stage |
+| `tipple ship 42 --test-command "<cmd>"` | run a test command before opening the PR |
+| `tipple ship 42 --draft` | open the pull request as a draft |
+| `tipple ship 42 --no-pr` | implement and test without opening a PR |
+| `tipple ship 42 --json` | emit the PR report as JSON |
+
+```sh
+tipple ship --pick --label bug --test-command "cargo test --workspace"
+tipple ship 42 --plan-only
+```
+
+A failing test command stops the pipeline with the tail of its output and
+leaves no pull request behind. The PR title is the issue title with its
+reference, the body carries Summary, Changes, Verification, and
+`Closes #<number>`, and the branch uses `[issue_pr] branch_prefix`.
 
 ## `tipple commit`
 
@@ -1231,6 +1274,39 @@ chunked by Markdown headings and tagged `doc`. Project knowledge lives in
 
 All subcommands accept `--json`. The agent also has a `knowledge` tool with
 `add`, `search`, `list`, `remove`, and `ingest` actions.
+## `tipple sync`
+
+Keep settings and session history in step across machines through a git
+repository you own. The clone lives in `$XDG_STATE_HOME/tippletree/sync` and
+holds a `settings/` folder (redacted `config.toml`, `tui.toml`, `memory.md`,
+and `agents/`, `commands/`, `skills/`) plus a `sessions/` folder of JSONL
+transcripts.
+
+| Command | Meaning |
+| --- | --- |
+| `tipple sync remote <url>` | store the git URL of the sync repository in `[sync] remote` |
+| `tipple sync` | pull, then push (a no-op when nothing changed) |
+| `tipple sync pull` | fetch the repository and apply remote changes locally |
+| `tipple sync push` | commit local changes and push them to the repository |
+| `tipple sync status` | show the remote, branch, clone path, and pending pull or push files |
+
+| Flag | Meaning |
+| --- | --- |
+| `--json` | emit the summary as JSON (`remote`, `branch`, `pulled`, `pushed`, `unchanged`, `conflicts`) |
+
+```sh
+tipple sync remote git@github.com:me/tippletree-sync.git
+tipple sync
+tipple sync status
+```
+
+Files are compared by content against the last synced hash recorded in
+`sync-state.json`: a file only one side has is transferred, and a file one
+side changed while the other stayed put follows the changed side. When both
+sides changed the same file, the local copy wins and the remote version is
+kept beside it as `<name>.sync-conflict`. Credentials are never written into
+the sync repository; pulling `config.toml` merges remote settings over the
+local file and leaves the local keys intact.
 
 ## `tipple usage`
 
@@ -1445,6 +1521,32 @@ a snapshot automatically before destructive shell commands. See
 tipple snapshot create "before migration" --cwd .
 tipple snapshot list
 tipple snapshot restore 19a1b2c3-1234-00 --cwd .
+```
+
+## `tipple preview`
+
+Start a dev server as a background job and hand back its URL. The `preview`
+builtin tool does the same from inside an agent turn (`start`, `list`, `stop`,
+`output`); either path records the preview under `<state dir>/previews` so
+both surfaces see the same previews.
+
+| Command | Meaning |
+| --- | --- |
+| `tipple preview list` | list previews with id, status, name, URL, port, and command |
+| `tipple preview start <command> [--port <port>] [--name <name>] [--cwd <dir>] [--timeout <secs>]` | start the dev server, wait until its port accepts connections, and print the URL |
+| `tipple preview stop <id>` | stop a preview and its background job |
+| `tipple preview output <id> [--lines <n>]` | show recent output from the preview server |
+
+The port is taken from `--port` or detected from common dev-server output
+(`http://localhost:5173`, `http://127.0.0.1:3000`, `0.0.0.0:8080`, `[::]:9000`).
+Start waits up to `--timeout` seconds (default `[tools.preview]
+ready_timeout_secs` = 20) for the port to open, fails early with the server's
+output if the process exits, and kills the job if it never listens.
+
+```sh
+tipple preview start "npm run dev" --name web
+tipple preview output preview-19a1b2c3-1234
+tipple preview stop preview-19a1b2c3-1234
 ```
 
 ## `tipple bisect`
@@ -1768,6 +1870,24 @@ notification title (default `TippleTree`), `--no-bell` skips the bell, and
 tipple notify "build finished"
 tipple notify --title Deploy --no-bell "staging is green"
 ```
+
+## `tipple map`
+
+Rank the workspace's source files by dependency centrality and print each
+file's symbols and dependencies; see [repo-map.md](repo-map.md) for the
+extraction rules and ranking.
+
+```sh
+tipple map
+tipple map --limit 15 --symbols 4
+tipple map part/tools --json
+```
+
+The optional positional argument limits the map to a subdirectory; `--limit`
+(default 30) caps how many files are printed, `--symbols` (default 8) caps the
+symbols listed per file, and `--json` emits `{ root, files, edges }` for
+scripts. In the TUI, key `8` (or the command palette's **Panel: Map**) opens
+the Map side-panel tab.
 
 ## Related docs
 

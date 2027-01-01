@@ -17,6 +17,7 @@ pub mod install;
 pub mod plugins;
 pub mod profiles;
 pub mod reload;
+pub mod secret_manager;
 pub mod secrets;
 pub mod skills;
 pub mod telemetry;
@@ -47,6 +48,11 @@ pub use profiles::{
     SAFE_MODE_MARKER,
 };
 pub use reload::{ConfigWatcher, ReloadOutcome};
+pub use secret_manager::{
+    describe_reference, lookup_secret_manager, lookup_secret_manager_with, manager_allowed,
+    parse_reference, run_program, secret_manager_installed, SecretManager, SecretQuery,
+    SecretsConfig,
+};
 pub use secrets::{
     default_store, default_store_for, delete_api_key, lookup_api_key, lookup_api_key_in,
     secret_account, store_api_key, FileStore, KeychainStore, SecretBackendKind, SecretError,
@@ -372,6 +378,22 @@ impl Default for DebugConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct PreviewConfig {
+    pub ready_timeout_secs: u64,
+    pub host: String,
+}
+
+impl Default for PreviewConfig {
+    fn default() -> Self {
+        Self {
+            ready_timeout_secs: 20,
+            host: "127.0.0.1".to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ToolOutputConfig {
     pub compress: bool,
     pub max_chars: usize,
@@ -405,6 +427,7 @@ pub struct ToolsConfig {
     pub audit: AuditConfig,
     pub shell: ShellConfig,
     pub debug: DebugConfig,
+    pub preview: PreviewConfig,
     pub tool_output: ToolOutputConfig,
 }
 
@@ -423,6 +446,7 @@ impl Default for ToolsConfig {
             audit: AuditConfig::default(),
             shell: ShellConfig::default(),
             debug: DebugConfig::default(),
+            preview: PreviewConfig::default(),
             tool_output: ToolOutputConfig::default(),
         }
     }
@@ -712,6 +736,26 @@ impl Default for AuditLogConfig {
 #[serde(default)]
 pub struct SessionsConfig {
     pub auto_prune_days: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SyncConfig {
+    pub remote: Option<String>,
+    pub branch: String,
+    pub settings: bool,
+    pub sessions: bool,
+}
+
+impl Default for SyncConfig {
+    fn default() -> Self {
+        Self {
+            remote: None,
+            branch: "main".to_string(),
+            settings: true,
+            sessions: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1084,6 +1128,28 @@ impl Default for ChangelogConfig {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IssuePrConfig {
+    pub plan: bool,
+    pub test_command: Option<String>,
+    pub draft: bool,
+    pub labels: Vec<String>,
+    pub branch_prefix: String,
+}
+
+impl Default for IssuePrConfig {
+    fn default() -> Self {
+        Self {
+            plan: true,
+            test_command: None,
+            draft: false,
+            labels: Vec::new(),
+            branch_prefix: "tipple/".to_string(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct IssuesConfig {
@@ -1318,12 +1384,14 @@ pub struct Config {
     pub second_opinion: SecondOpinionConfig,
     pub long_session: LongSessionConfig,
     pub sessions: SessionsConfig,
+    pub sync: SyncConfig,
     pub auto_pr: AutoPrConfig,
     pub pr_review: PrReviewConfig,
     pub ci_watch: CiWatchConfig,
     pub commit: CommitConfig,
     pub approval_push: ApprovalPushConfig,
     pub changelog: ChangelogConfig,
+    pub issue_pr: IssuePrConfig,
     pub issues: IssuesConfig,
     pub budget: BudgetConfig,
     pub roles: ModelRolesConfig,
@@ -1331,6 +1399,7 @@ pub struct Config {
     pub audit: AuditLogConfig,
     pub remote: RemoteConfig,
     pub semantic_search: SemanticSearchConfig,
+    pub secrets: SecretsConfig,
     #[serde(default)]
     pub keys: BTreeMap<String, String>,
 }
@@ -1342,6 +1411,7 @@ impl Default for Config {
             general: GeneralConfig::default(),
             providers: BTreeMap::new(),
             local: LocalConfig::default(),
+            secrets: SecretsConfig::default(),
             tools: ToolsConfig::default(),
             mcp: McpConfig::default(),
             compaction: CompactionConfig::default(),
@@ -1355,12 +1425,14 @@ impl Default for Config {
             second_opinion: SecondOpinionConfig::default(),
             long_session: LongSessionConfig::default(),
             sessions: SessionsConfig::default(),
+            sync: SyncConfig::default(),
             auto_pr: AutoPrConfig::default(),
             pr_review: PrReviewConfig::default(),
             ci_watch: CiWatchConfig::default(),
             commit: CommitConfig::default(),
             approval_push: ApprovalPushConfig::default(),
             changelog: ChangelogConfig::default(),
+            issue_pr: IssuePrConfig::default(),
             issues: IssuesConfig::default(),
             budget: BudgetConfig::default(),
             roles: ModelRolesConfig::default(),
@@ -1656,7 +1728,14 @@ pub fn resolve_api_key_with_store(
     store: &dyn SecretStore,
 ) -> Option<String> {
     resolve_api_key_with(config, provider, lookup, &|provider| {
-        lookup_api_key_in(store, provider).ok().flatten()
+        lookup_api_key_in(store, provider)
+            .ok()
+            .flatten()
+            .or_else(|| {
+                lookup_secret_manager(&config.secrets, provider)
+                    .ok()
+                    .flatten()
+            })
     })
 }
 

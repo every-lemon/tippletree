@@ -1089,7 +1089,7 @@ impl Worker {
             return AgentSpec {
                 instructions: Some(instructions),
                 allowlist: custom.tools.clone(),
-                read_only: false,
+                read_only: custom.is_read_only(),
                 provider: custom.provider.clone(),
                 model: custom.model.clone(),
             };
@@ -1271,6 +1271,7 @@ impl Worker {
                         id: item.id.clone(),
                         content: item.content.clone(),
                         status: item.status.as_str().to_string(),
+                        depends_on: item.depends_on.clone(),
                     })
                     .collect();
                 if let Err(err) = session.set_todos(&records) {
