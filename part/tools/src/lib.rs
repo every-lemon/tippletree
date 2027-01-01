@@ -45,7 +45,9 @@ pub mod shell_session;
 pub mod signing;
 pub mod snapshot;
 pub mod test_impact;
+pub mod test_loop;
 pub mod test_runner;
+pub mod test_selection;
 pub mod triage;
 pub mod types;
 pub mod util;
@@ -141,6 +143,11 @@ pub use signing::{
 pub use snapshot::{is_risky_command, RestoreReport, SnapshotLimits, SnapshotMeta, SnapshotStore};
 pub use test_impact::{
     changed_files_from_git, impacted_tests, ChangedFileImpact, ImpactItem, ImpactReport,
+};
+pub use test_loop::{next_step, LoopMeasurement, LoopOptions, LoopStep, LoopStop, UncoveredGap};
+pub use test_selection::{
+    changed_files, discover_packages, repo_files, select_targets, CargoPackage, TargetKind,
+    TestSelection, TestTarget,
 };
 pub use triage::{
     build_plan, choose_assignee, classify_labels, duplicate_score, format_triage_report, tokenize,
