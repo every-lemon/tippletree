@@ -6377,8 +6377,7 @@ impl TuiState {
                 let mut parts = raw.splitn(2, char::is_whitespace);
                 let name = parts.next().unwrap_or("").trim();
                 let args = parts.next().unwrap_or("").trim();
-                let report =
-                    tipple_config::SnippetLoader::from_env(&self.cwd).load();
+                let report = tipple_config::SnippetLoader::from_env(&self.cwd).load();
                 if name.is_empty() {
                     let names: Vec<String> = report
                         .snippets
