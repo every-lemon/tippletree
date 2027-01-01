@@ -1,0 +1,64 @@
+# Generated tool reference
+
+Generated from the built-in tool registry by `tipple docs generate`. Do not edit this
+file by hand; rerun `tipple docs generate` after adding or changing a tool.
+
+| Tool | Permission | Description |
+| --- | --- | --- |
+| `apply_patch` | allow | Apply a unified diff patch that adds, updates, or deletes workspace files |
+| `ast_edit` | from config | Apply AST-aware edits: replace a query capture with a template, or rename an identifier across matched files |
+| `ast_search` | allow | Run a tree-sitter structural query across Rust, TypeScript/JavaScript, Python, or Go files and return capture matches |
+| `background_jobs` | from config | Start and manage shell commands that keep running after the turn: start a job, list jobs, read its output tail, wait for completion, or kill it |
+| `bisect` | from config | Bisect git history in throwaway worktrees with a failing test command to find the commit that introduced a failure, returning the culprit diff and revert hint |
+| `cargo_task` | ask | Run a Cargo task: build, check, test, clippy, or fmt with structured diagnostics |
+| `coverage` | allow | Run the project coverage tool (cargo llvm-cov, pytest-cov, go cover, jest coverage, or a configured command) and summarise line coverage |
+| `debug_breakpoint` | allow | Set, clear, or list breakpoints in the active debug session |
+| `debug_inspect` | allow | Inspect a debug session: stack frames, local variables, evaluate an expression, or manage watches |
+| `debug_launch` | from config | Launch a debug session (LLDB for Rust/C/C++, debugpy for Python, js-debug for Node) and return the session id |
+| `debug_step` | allow | Resume or step a debug session: continue, next, stepIn, stepOut, or pause |
+| `debug_stop` | allow | Terminate the active debug session cleanly |
+| `edit` | from config | Replace an exact string in a file |
+| `git_blame` | allow | Show per-line git blame for a workspace file, optionally limited to a line range |
+| `git_branch` | ask | List, create, switch, rename, or delete git branches |
+| `git_commit` | ask | Commit staged changes, optionally amending the last commit; generates a house-style message when omitted |
+| `git_diff` | allow | Show a size-capped unified git diff, optionally scoped to a path or staged changes |
+| `git_log` | allow | Show the most recent git commits with hash, author, date, and subject |
+| `git_merge` | ask | Merge a branch, abort a merge, or report merge conflicts |
+| `git_pr` | ask | Create a pull request with the gh CLI when it is available |
+| `git_rebase` | ask | Rebase onto a branch, continue, abort, or report rebase conflicts |
+| `git_remote` | ask | List, add, remove, or rename git remotes |
+| `git_reset` | ask | Reset commits or restore staged/working-tree paths |
+| `git_stage` | ask | Stage or unstage files, or stage/unstage a single unified-diff hunk |
+| `git_stash` | ask | List, push, pop, apply, drop, or clear git stashes |
+| `git_status` | allow | Show structured git status entries for the current workspace |
+| `git_sync` | ask | Fetch, pull, or push changes with a remote |
+| `git_tag` | ask | List, create, or delete git tags |
+| `git_worktree` | ask | List, create, or remove git worktrees |
+| `glob` | allow | Find files matching a glob pattern relative to the working directory |
+| `grep` | allow | Search files for a regular expression and return matching lines |
+| `issue_assign` | from config | Assign a GitHub issue to a user |
+| `issue_close` | from config | Close an issue on GitHub Issues or Linear |
+| `issue_comment` | from config | Add a comment to an issue on GitHub Issues or Linear |
+| `issue_create` | from config | Create a new issue on GitHub Issues or Linear |
+| `issue_label` | from config | Add labels to a GitHub issue |
+| `issue_list` | from config | List or search issues from GitHub Issues or Linear |
+| `issue_show` | from config | Read one issue with its comments from GitHub Issues or Linear |
+| `lint` | allow | Run the project linter (cargo clippy, eslint, ruff, go vet, or a configured command) and return structured issues |
+| `lsp` | allow | Query language server diagnostics, hover, definition, or document symbols for TypeScript, Python, Go, or Rust files |
+| `package_add` | ask | Add a dependency with the project's package manager (cargo add, npm install, pnpm/yarn add, uv add, pip install plus requirements.txt), snapshotting the manifest and lockfile and rolling back on failure; needs confirm: true and an allowed permission prompt |
+| `package_projects` | allow | Detect package manifests (Cargo.toml, package.json, pyproject.toml, requirements.txt), their package manager and lockfile, and list declared dependencies |
+| `package_remove` | ask | Remove a dependency with the project's package manager (cargo remove, npm uninstall, pnpm/yarn remove, uv remove, pip uninstall plus requirements.txt), snapshotting the manifest and lockfile and rolling back on failure; needs confirm: true and an allowed permission prompt |
+| `read` | allow | Read a file, optionally limited to a 1-based inclusive line range |
+| `read_image` | from config | Read a local image file (png, jpeg, gif, webp) and attach it as an image content block |
+| `rust_check` | allow | Run cargo check with JSON diagnostics and return structured Rust errors and warnings |
+| `rust_fix` | ask | Run rustfmt and/or iterative cargo clippy --fix, then re-check diagnostics |
+| `rust_lsp` | allow | Query rust-analyzer diagnostics, hover, definition, or document symbols |
+| `rust_project` | allow | Detect Rust workspace root, packages, targets, and edition |
+| `secret_scan` | allow | Scan staged changes, or given files and directories, for potential secrets before committing |
+| `semantic_search` | allow | Search code by meaning with a local chunk index (embeddings when a local model is configured, otherwise a deterministic token and symbol ranking) |
+| `shell` | from config | Run a shell command in the working directory; persistent mode keeps cwd, env, and shell state between calls |
+| `snapshot` | allow | Create, list, restore, or delete workspace filesystem snapshots for rolling back risky changes |
+| `todo` | allow | Replace the agent's structured task list with items that have id, content, and status (pending, in_progress, completed) |
+| `web_fetch` | from config | Fetch an HTTP(S) URL and return readable text with HTML stripped and output size capped |
+| `web_search` | ask | Search the public web and return structured results (title, url, snippet). Use web_fetch to read a result. |
+| `write` | from config | Write content to a file, creating parent directories as needed |
