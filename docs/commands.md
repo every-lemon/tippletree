@@ -84,7 +84,9 @@ tipple --theme forest
 tipple --demo
 ```
 
-The TUI has a `/` palette (`/agent`, `/skill`, `/compact`, `/undo`,
+The TUI has a `/` palette (`/agent`, `/skill`, `/compact preview` shows what compaction will keep, summarize, and drop before it runs.
+
+`/compact`, `/undo`,
 `/checkpoints`, `/diff`, `/copy`, `/tool`, `/export`, `/usage`, `/cwd`, `/memory`, `/permissions`, `/model`, `/sessions`,
 `/new`, `/fork [label]`, `/snippet [name] [args]`, `/settings`, `/theme [name|editor]`, `/images`, `/language [code]`, `/screen-reader`, `/edit`, `/rewind [n]`, `/open <path>[:line]`, `/search <query>`, `/find`, `/explain [text]`, `/mouse`, `/animations`, `/clear`,
 `/help`, `/quit`), `@` file mentions (including image attachments such as
