@@ -4,6 +4,7 @@ pub mod edit;
 pub mod git;
 pub mod glob;
 pub mod grep;
+pub mod lsp;
 pub mod memory;
 pub mod read;
 pub mod read_image;
@@ -58,5 +59,6 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(rust::CargoTaskTool),
         Arc::new(rust::RustFixTool),
         Arc::new(rust::RustLspTool),
+        Arc::new(lsp::LspTool),
     ]
 }

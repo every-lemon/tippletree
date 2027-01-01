@@ -91,6 +91,7 @@ impl Backend {
                         Effect::ResumeSessionAt { id, message_index } => {
                             CoreCommand::ResumeSessionAt { id, message_index }
                         }
+                        Effect::CreatePr { title } => CoreCommand::CreatePr { title },
                         Effect::RefreshSessions => CoreCommand::RefreshSessions,
                         Effect::DeleteSession(id) => CoreCommand::DeleteSession(id),
                         Effect::SaveProvider {

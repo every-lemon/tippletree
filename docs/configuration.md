@@ -478,6 +478,32 @@ compaction routine on demand.
 auto_prune_days = 30
 ```
 
+### `[auto_pr]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `enabled` | bool | `false` | master switch for the auto-PR flow |
+| `branch_prefix` | string | `tipple/` | prefix for branches created off the default branch |
+| `draft` | bool | `false` | open pull requests as drafts by default |
+| `base` | string | unset | base branch; unset resolves `origin/HEAD`, then `main`/`master` |
+| `labels` | array of strings | `[]` | labels added to every auto-created pull request |
+| `run_on_finish` | bool | `false` | with `enabled = true`, open a PR after a successful `tipple run`; otherwise PRs are created only on request (`tipple pr create`, `/pr`, `--pr`) |
+
+```toml
+[auto_pr]
+enabled = true
+branch_prefix = "tipple/"
+draft = false
+labels = ["automated"]
+run_on_finish = false
+```
+
+Auto-PR never commits to or pushes the default branch, never force-pushes, and
+uses `gh` when available and authenticated; otherwise it pushes the branch and
+prints the exact `git push` and `gh pr create` commands. Commit subject and PR
+footer conventions can be set in `TIPPLE.md` with `commit subject:` and
+`pr footer:` lines.
+
 ### `[budget]`
 
 | Key | Type | Default | Meaning |

@@ -1490,6 +1490,66 @@ impl AgentLoop {
                 None => None,
             };
 
+            let lsp_target = {
+                let mut target = None;
+                for (index, (call, execution, _)) in hook_results.iter().enumerate() {
+                    if matches!(call.name.as_str(), "write" | "edit" | "apply_patch") {
+                        if let Execution::Completed(output) = execution {
+                            if !output.is_error {
+                                let files: Vec<String> = checkpoint_paths(
+                                    &call.name,
+                                    &call.arguments(),
+                                    &self.cwd,
+                                )
+                                .iter()
+                                .filter(|path| {
+                                    tipple_tools::Language::from_path(path)
+                                        .map(|language| language != tipple_tools::Language::Rust)
+                                        .unwrap_or(false)
+                                })
+                                .filter_map(|path| {
+                                    path.strip_prefix(&self.cwd)
+                                        .ok()
+                                        .map(|relative| relative.to_string_lossy().into_owned())
+                                })
+                                .collect();
+                                if !files.is_empty() {
+                                    target = Some((index, files));
+                                }
+                            }
+                        }
+                    }
+                }
+                target
+            };
+            let lsp_summary = match lsp_target {
+                Some((index, files)) => {
+                    let execution = self
+                        .tools
+                        .execute(
+                            "lsp",
+                            json!({"action": "diagnostics", "files": files}),
+                            &context,
+                        )
+                        .await;
+                    match execution {
+                        Execution::Completed(output) if !output.is_error => {
+                            let count = serde_json::from_str::<Value>(&output.content)
+                                .ok()
+                                .and_then(|value| value.get("count").and_then(Value::as_u64))
+                                .unwrap_or(0);
+                            if count > 0 {
+                                Some((index, output.content.chars().take(4000).collect::<String>()))
+                            } else {
+                                None
+                            }
+                        }
+                        _ => None,
+                    }
+                }
+                None => None,
+            };
+
             for (index, (call, execution, checkpoint_ids)) in hook_results.into_iter().enumerate() {
                 match execution {
                     Execution::Completed(mut output) => {
@@ -1528,6 +1588,15 @@ impl AgentLoop {
                                     output.content.push_str("\n\n");
                                 }
                                 output.content.push_str("[rust diagnostics]\n");
+                                output.content.push_str(summary);
+                            }
+                        }
+                        if let Some((target, summary)) = &lsp_summary {
+                            if *target == index {
+                                if !output.content.trim().is_empty() {
+                                    output.content.push_str("\n\n");
+                                }
+                                output.content.push_str("[lsp diagnostics]\n");
                                 output.content.push_str(summary);
                             }
                         }
@@ -3349,6 +3418,81 @@ mod tests {
                 .iter()
                 .any(|block| matches!(block, Content::ToolResult { content, .. } if content.contains("src/lib.rs:1: error: fake")))
         }));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    struct LspMockTool;
+
+    #[async_trait::async_trait]
+    impl Tool for LspMockTool {
+        fn name(&self) -> &str {
+            "lsp"
+        }
+
+        fn description(&self) -> &str {
+            "mock lsp tool"
+        }
+
+        fn input_schema(&self) -> Value {
+            json!({"type": "object"})
+        }
+
+        async fn execute(&self, input: Value, _ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+            Ok(ToolOutput::new(
+                json!({
+                    "count": 1,
+                    "errors": 1,
+                    "warnings": 0,
+                    "diagnostics": [{
+                        "level": "error",
+                        "message": "bad token",
+                        "file": "app.ts",
+                        "line": 1
+                    }],
+                    "action": input.get("action")
+                })
+                .to_string(),
+                ToolDisplay::new(ToolKind::Other, "lsp"),
+            ))
+        }
+    }
+
+    #[tokio::test]
+    async fn lsp_diagnostics_append_to_edited_typescript_result() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-loop-lsp-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut config = tipple_config::Config::default();
+        config.tools.default = Permission::Allow;
+        let mut registry = ToolRegistry::from_config_in(&config, &dir);
+        registry.register(Arc::new(LspMockTool));
+        registry.set_permission("lsp", Permission::Allow);
+        let registry = Arc::new(registry);
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![
+                tool_events(
+                    "call_1",
+                    "write",
+                    json!({"path": "app.ts", "content": "const bad = 1;"}),
+                ),
+                text_events("done"),
+            ],
+        ));
+        let agent = AgentLoop::new(provider.clone(), registry, LoopConfig::new("model"), &dir);
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("edit")], cancel);
+        let outcome = handle.await.unwrap();
+        let _ = drain(&mut rx);
+        let tool_content = match &outcome.messages[2].content[0] {
+            Content::ToolResult { content, .. } => content.clone(),
+            other => panic!("unexpected content: {other:?}"),
+        };
+        assert!(tool_content.contains("[lsp diagnostics]"));
+        assert!(tool_content.contains("bad token"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

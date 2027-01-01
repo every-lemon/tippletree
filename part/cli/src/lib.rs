@@ -121,6 +121,8 @@ pub struct RunArgs {
     pub images: Vec<PathBuf>,
     #[arg(long = "override-second-opinion", value_name = "REASON", help = "Override blocking second-opinion findings with a logged reason")]
     pub override_second_opinion: Option<String>,
+    #[arg(long, help = "Open a pull request for the workspace changes after a successful run")]
+    pub pr: bool,
 }
 
 #[derive(Args, Debug)]
@@ -129,6 +131,45 @@ pub struct ReviewArgs {
     pub diff: bool,
     #[arg(long, value_name = "REASON", help = "Override blocking findings with a logged reason")]
     pub override_reason: Option<String>,
+}
+
+#[derive(Args, Debug)]
+#[command(args_conflicts_with_subcommands = true)]
+pub struct PrArgs {
+    #[command(subcommand)]
+    pub action: Option<PrAction>,
+    #[command(flatten)]
+    pub create: PrCreateArgs,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum PrAction {
+    #[command(about = "Commit, push, and open a pull request")]
+    Create(PrCreateArgs),
+}
+
+#[derive(Args, Debug, Default)]
+pub struct PrCreateArgs {
+    #[arg(long, help = "Pull request title")]
+    pub title: Option<String>,
+    #[arg(long, help = "Pull request body in markdown")]
+    pub body: Option<String>,
+    #[arg(long, help = "Branch to create or use")]
+    pub branch: Option<String>,
+    #[arg(long, help = "Base branch (defaults to origin/HEAD, then main/master)")]
+    pub base: Option<String>,
+    #[arg(long, help = "Open the pull request as a draft")]
+    pub draft: bool,
+    #[arg(long = "label", help = "Label to add (repeatable)")]
+    pub labels: Vec<String>,
+    #[arg(long, help = "Issue number to close")]
+    pub issue: Option<String>,
+    #[arg(long, help = "Commit message override")]
+    pub message: Option<String>,
+    #[arg(long = "verify", help = "Verification step for the PR body (repeatable)")]
+    pub verification: Vec<String>,
+    #[arg(long, help = "Emit the result as JSON")]
+    pub json: bool,
 }
 
 #[derive(Args, Debug)]
@@ -526,6 +567,8 @@ pub enum Command {
     Auth(AuthArgs),
     #[command(about = "List, search, export, import, or prune saved sessions")]
     Sessions(SessionsArgs),
+    #[command(about = "Commit, push, and open a pull request for workspace changes")]
+    Pr(PrArgs),
     #[command(about = "Show usage totals by day, model, and provider")]
     Usage(UsageArgs),
     #[command(about = "List, add, or remove persistent memory entries")]
@@ -997,6 +1040,41 @@ async fn chat_command(args: ChatArgs, agent: Option<String>, demo: bool) -> Outp
     }
 }
 
+fn pr_command(args: PrArgs, cwd: Option<PathBuf>) -> Output {
+    let directory =
+        cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let auto = load_config().map(|config| config.auto_pr).unwrap_or_default();
+    let create = match args.action {
+        Some(PrAction::Create(create)) => create,
+        None => args.create,
+    };
+    let options = tipple_tools::AutoPrOptions {
+        branch_prefix: auto.branch_prefix,
+        branch: create.branch,
+        base: create.base.or(auto.base),
+        draft: create.draft || auto.draft,
+        labels: if create.labels.is_empty() {
+            auto.labels
+        } else {
+            create.labels
+        },
+        title: create.title,
+        body: create.body,
+        issue: create.issue,
+        commit_message: create.message,
+        verification: create.verification,
+        create_branch: true,
+    };
+    match tipple_tools::create_auto_pr(&directory, &options) {
+        Ok(report) if create.json => match serde_json::to_string_pretty(&report) {
+            Ok(json) => Output::ok(format!("{json}\n")),
+            Err(err) => Output::error(format!("tipple pr: {err}")),
+        },
+        Ok(report) => Output::ok(tipple_tools::format_report(&report)),
+        Err(err) => Output::error(format!("tipple pr: {err}")),
+    }
+}
+
 fn git_command(args: GitArgs, cwd: Option<PathBuf>) -> Output {
     let directory = cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
     match std::process::Command::new("git")
@@ -1289,6 +1367,7 @@ async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output
         }
         Err(_) => None,
     };
+    let auto_pr_config = config.auto_pr.clone();
     let code = if args.long {
         let mut long_config = config.long_session.clone();
         long_config.enabled = true;
@@ -1329,7 +1408,7 @@ async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output
             provider,
             tools,
             loop_config,
-            cwd,
+            cwd.clone(),
             history,
             options,
             args.json,
@@ -1344,9 +1423,9 @@ async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output
             provider,
             tools,
             loop_config,
-            cwd,
+            cwd.clone(),
             history,
-            prompt,
+            prompt.clone(),
             images,
             args.json,
             args.verbose,
@@ -1357,6 +1436,33 @@ async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output
         )
         .await
     };
+    if code == 0 && (args.pr || (auto_pr_config.enabled && auto_pr_config.run_on_finish)) {
+        let title: String = prompt
+            .lines()
+            .next()
+            .unwrap_or("Update workspace")
+            .trim()
+            .chars()
+            .take(72)
+            .collect();
+        let options = tipple_tools::AutoPrOptions {
+            branch_prefix: auto_pr_config.branch_prefix,
+            base: auto_pr_config.base,
+            draft: auto_pr_config.draft,
+            labels: auto_pr_config.labels,
+            title: Some(title),
+            verification: Vec::new(),
+            ..tipple_tools::AutoPrOptions::default()
+        };
+        match tipple_tools::create_auto_pr(&cwd, &options) {
+            Ok(report) => {
+                let _ = writeln!(stdout, "{}", tipple_tools::format_report(&report));
+            }
+            Err(err) => {
+                let _ = writeln!(stderr, "auto-pr: {err}");
+            }
+        }
+    }
     Output {
         stdout: String::new(),
         stderr: String::new(),
@@ -2532,6 +2638,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Themes(args)) => themes_command(args),
         Some(Command::Git(args)) => git_command(args, cli.cwd.clone()),
         Some(Command::Review(args)) => with_runtime(review_command(args)),
+        Some(Command::Pr(args)) => pr_command(args, cli.cwd.clone()),
         Some(Command::Serve(args)) => with_runtime(serve_command(args, agent, demo)),
         Some(Command::Keys(args)) => keys_command(args),
         Some(Command::Update(args)) => with_runtime(update_command(args)),
@@ -3253,6 +3360,72 @@ mod tests {
         assert!(text.contains("deploy  Ship a release"));
         assert!(text.contains("[user]"));
         assert!(format_skills(&[], project_dir).contains("no skills loaded"));
+    }
+
+    #[test]
+    fn pr_command_and_run_pr_flag_parse() {
+        match Cli::try_parse_from([
+            "tipple",
+            "pr",
+            "create",
+            "--title",
+            "Add cache tests",
+            "--body",
+            "body text",
+            "--branch",
+            "feature/cache",
+            "--base",
+            "main",
+            "--draft",
+            "--label",
+            "enhancement",
+            "--label",
+            "tests",
+            "--issue",
+            "42",
+            "--message",
+            "Added for cache tests",
+            "--verify",
+            "cargo test --workspace",
+            "--json",
+        ])
+        .expect("parse pr create")
+        .command
+        {
+            Some(Command::Pr(args)) => match args.action {
+                Some(PrAction::Create(create)) => {
+                    assert_eq!(create.title.as_deref(), Some("Add cache tests"));
+                    assert_eq!(create.body.as_deref(), Some("body text"));
+                    assert_eq!(create.branch.as_deref(), Some("feature/cache"));
+                    assert_eq!(create.base.as_deref(), Some("main"));
+                    assert!(create.draft);
+                    assert_eq!(create.labels, vec!["enhancement", "tests"]);
+                    assert_eq!(create.issue.as_deref(), Some("42"));
+                    assert_eq!(create.message.as_deref(), Some("Added for cache tests"));
+                    assert_eq!(create.verification, vec!["cargo test --workspace"]);
+                    assert!(create.json);
+                }
+                _ => panic!("expected pr create"),
+            },
+            _ => panic!("expected pr"),
+        }
+        match Cli::try_parse_from(["tipple", "pr", "--draft"])
+            .expect("parse pr flat")
+            .command
+        {
+            Some(Command::Pr(args)) => {
+                assert!(args.action.is_none());
+                assert!(args.create.draft);
+            }
+            _ => panic!("expected pr"),
+        }
+        match Cli::try_parse_from(["tipple", "run", "--pr", "fix", "the", "build"])
+            .expect("parse run --pr")
+            .command
+        {
+            Some(Command::Run(args)) => assert!(args.pr),
+            _ => panic!("expected run"),
+        }
     }
 
     #[test]
