@@ -383,7 +383,7 @@ mod tests {
         let project = root.join("project");
         write_file(
             &config_dir.join("requests.toml"),
-            "[requests.create-issue]\nmethod = \"POST\"\nurl = \"https://api.example.test/repos/{repo}/issues\"\nheaders = { Accept = \"application/vnd.github+json\", X-Repo = \"{repo}\" }\nbody = \"{\\\"title\\\": \\\"{title}\\\", \\\"body\\\": \\\"literal {braces} here\\\"}\"\n[requests.create-issue.params]\nrepo = \"every-lemon/tippletree\"\n",
+            "[requests.create-issue]\nmethod = \"POST\"\nurl = \"https://api.example.test/repos/{repo}/issues\"\nheaders = { Accept = \"application/vnd.github+json\", X-Repo = \"{repo}\" }\nbody = \"{\\\"title\\\": \\\"{title}\\\", \\\"body\\\": \\\"literal {a b} here\\\"}\"\n[requests.create-issue.params]\nrepo = \"every-lemon/tippletree\"\n",
         );
         let records = load_requests(&config_dir, &project).unwrap();
         let record = find_record(&records, "create-issue").unwrap();
@@ -397,7 +397,7 @@ mod tests {
             Some("every-lemon/tippletree")
         );
         let body = spec.body.unwrap();
-        assert!(body.contains("literal {braces} here"), "{body}");
+        assert!(body.contains("literal {a b} here"), "{body}");
         let mut overrides = BTreeMap::new();
         overrides.insert("title".to_string(), "Fix login".to_string());
         let spec = resolve_entry(record, &overrides).unwrap();
