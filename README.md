@@ -80,7 +80,7 @@ writes `config.toml` for you.
 | `tipple commit` | Secret scan plus commit: scans staged changes for keys, tokens, private keys, and high-entropy credentials and blocks on matches (`-m <message>`, `--all`, `--scan-only`, `--allow-secrets`, `--sign`, `--json`); also chat/TUI `/commit`, agent tools `secret_scan` and `git_commit`, and app-server `commit/scan`, `commit/create` |
 | `tipple signing [status]` / `tipple signing setup [--format ssh\|gpg]` | Show or configure commit signing: reports format, key, `commit.gpgsign`, tool availability and allowed signers; `setup` creates an SSH signing key with an allowed-signers file (`--format ssh`) or wires a GPG key id (`--format gpg --key <id>`); also chat `/signing` and app-server `signing/status` |
 | `tipple protect [branch]` | Check GitHub branch protection for a branch: required status checks, required reviews, admin enforcement, force-push and deletion rules (`--repo`, `--json`); `tipple pr create` reports the base branch protection as a note; also chat `/protect` and app-server `protection/check` |
-| `tipple sessions export\|import\|prune` | Export a session (`--format json\|md\|html\|cast\|openai\|anthropic`, `-o file`; `cast` is an asciinema v2 replay), import a JSON export or OpenAI/Anthropic message files (`--format auto\|openai\|anthropic`), or prune sessions older than `--older-than <days>` |
+| `tipple sessions export\|import\|prune` | Export a session (`--format json\|md\|html\|cast\|pdf\|openai\|anthropic`, `-o file`; `cast` is an asciinema v2 replay, PDF needs `-o`), import a JSON export or OpenAI/Anthropic message files (`--format auto\|openai\|anthropic`), or prune sessions older than `--older-than <days>` |
 | `tipple sessions diff <left> <right>` | Compare two sessions step by step (text, tool calls, tool results) with `changed`/`removed`/`added` entries, per-side token/cost headers, `--only-changes`, `--ignore-whitespace`, `--include-thinking`, `--max-chars`, `--json`, `-o file`; also app-server `session/diff` |
 | `tipple sessions list --live` / `tipple attach <id>` | List sessions hosted by running servers and attach to one from another terminal over the web bridge (live transcript/events, prompts into the same session, `/detach` leaves it running) |
 | `tipple usage [--days N] [--json]` | Show spend totals by day, model, and provider from the usage ledger |
@@ -304,6 +304,9 @@ writes `config.toml` for you.
   (missing key, auth, rate limit, context overflow, network, model, quota)
   with class-specific `tipple run` exit codes, `--verbose` raw detail, and a
   dismissible TUI error card with auth-help shortcut.
+- PDF transcript export (`tipple sessions export <id> --format pdf -o file`,
+  TUI `/export pdf`): built-in A4 PDF writer with Helvetica text, per-turn
+  headings, reasoning and tool calls, wrapped lines, and a token/cost footer.
 - Shareable HTML transcript export (`tipple sessions export <id> --format
   html`, TUI `/export html`): one self-contained themed file with collapsible
   reasoning, tool cards, highlighted code, and token/cost footer.
