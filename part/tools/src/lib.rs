@@ -1,14 +1,17 @@
 pub mod auto_pr;
 pub mod builtins;
+pub mod ci_watch;
 pub mod pr_review;
 pub mod checkpoint;
 pub mod custom;
 pub mod git_ops;
 pub mod lsp_support;
 pub mod mcp;
+pub mod quality;
 pub mod registry;
 pub mod rust_support;
 pub mod review;
+pub mod snapshot;
 pub mod types;
 pub mod util;
 
@@ -16,6 +19,10 @@ pub use builtins::{all_builtin_tools, all_builtin_tools_with_todo};
 pub use auto_pr::{
     create_auto_pr, default_base, format_report, read_conventions, slugify, AutoPrOptions,
     AutoPrReport, PrConventions,
+};
+pub use ci_watch::{
+    format_ci_report, watch_loop, watch_once, CiCheck, CiWatchOptions, CiWatchReport,
+    FailureMapping,
 };
 pub use pr_review::{
     format_review_report, review_pr, PrReviewOptions, PrReviewReport, ReviewGroup, ReviewItem,
@@ -42,6 +49,9 @@ pub use rust_support::{
     detect_project, diagnostics_json, lsp_action, parse_cargo_messages, run_cargo,
     RustDiagnostic, RustProjectInfo,
 };
+pub use snapshot::{
+    is_risky_command, RestoreReport, SnapshotLimits, SnapshotMeta, SnapshotStore,
+};
 pub use review::{
     apply_choices, diff_hunks, preview_change, AutoApproveReviewer, ChangeReviewer, HunkChoice,
     PendingChange, PendingHunk, ReviewResponse, ReviewTool,
@@ -49,3 +59,6 @@ pub use review::{
 pub use types::{
     ToolContext, ToolDefinition, ToolDisplay, ToolError, ToolKind, ToolOutput, ToolSource,
 };
+
+#[cfg(test)]
+pub(crate) static TEST_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());

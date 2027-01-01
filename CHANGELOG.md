@@ -13,6 +13,15 @@ First release of TippleTree, a terminal coding agent.
 - `tipple` interactive TUI, `tipple models`, `tipple auth set|status`,
   `tipple config`, `tipple doctor`, `tipple update [--check-only]`, and
   `tipple completions`.
+- CI watch loop: `tipple ci watch <number>` (plus chat/TUI `/ci watch <n>` with a
+  TUI status-bar indicator and app-server `ci/watch` with `ci/status`,
+  `ci/failure`, `ci/fix`, `ci/result` notifications) polls a PR's check runs,
+  reports state changes, fetches failing job logs, maps failures to files and
+  tests, and attempts fixes on the branch with `[ci_watch]` (`enabled`,
+  `poll_interval_secs`, `max_attempts`, `react_to`, `auto_push_fixes`,
+  `fix_command`) — stopping at the attempt cap, when a fix makes no changes, or
+  when no automatic fix applies; `--once`, `--no-fix`; reports plainly when the
+  repository has no workflows instead of polling.
 - PR review assistant: `tipple pr review <number>` (plus chat/TUI `/pr review <n>`
   and app-server `pr/review` with `pr/reviewStarted`, `pr/reviewItem`,
   `pr/reviewApplied`, and `pr/reviewFinished` notifications) groups review and
@@ -131,6 +140,18 @@ First release of TippleTree, a terminal coding agent.
 
 ### Core features
 
+- Lint and coverage loops: `lint` and `coverage` built-in tools auto-detect
+  the project's linter (cargo clippy, eslint, ruff, go vet) and coverage
+  runner (cargo llvm-cov, go cover, jest coverage, pytest-cov), parse their
+  output into structured issues or line coverage percentages, and support
+  command overrides; `[tools.lint] auto_after_edit` appends `[lint]` issues to
+  edit results; documented in docs/quality.md.
+- Snapshot sandbox: the `snapshot` tool and `tipple snapshot
+  list|create|restore|delete` capture the workspace filesystem (skipping VCS
+  and build directories) and restore it, removing files created since the
+  snapshot; the agent loop automatically snapshots before destructive shell
+  commands and notes the snapshot id in the tool result; configurable via
+  `[tools.snapshot]` and documented in docs/snapshots.md.
 - Crash recovery: interrupted turns are detected from session history
   (trailing user prompt, unresolved tool calls, or tool results with no model
   reply); `tipple run --resume <id>` with no prompt resumes that turn from the

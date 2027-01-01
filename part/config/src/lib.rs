@@ -229,6 +229,58 @@ impl Default for DiagnosticsConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct SnapshotConfig {
+    pub auto_before_risky: bool,
+    pub max_files: usize,
+    pub max_bytes: u64,
+}
+
+impl Default for SnapshotConfig {
+    fn default() -> Self {
+        Self {
+            auto_before_risky: true,
+            max_files: 2000,
+            max_bytes: 50 * 1024 * 1024,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LintConfig {
+    pub auto_after_edit: bool,
+    pub command: String,
+    pub timeout: u64,
+}
+
+impl Default for LintConfig {
+    fn default() -> Self {
+        Self {
+            auto_after_edit: false,
+            command: String::new(),
+            timeout: 120_000,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CoverageConfig {
+    pub command: String,
+    pub timeout: u64,
+}
+
+impl Default for CoverageConfig {
+    fn default() -> Self {
+        Self {
+            command: String::new(),
+            timeout: 120_000,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ToolsConfig {
     pub default: Permission,
     pub permissions: BTreeMap<String, Permission>,
@@ -236,6 +288,9 @@ pub struct ToolsConfig {
     pub custom: BTreeMap<String, CustomToolConfig>,
     pub web_search: WebSearchConfig,
     pub diagnostics: DiagnosticsConfig,
+    pub snapshot: SnapshotConfig,
+    pub lint: LintConfig,
+    pub coverage: CoverageConfig,
 }
 
 impl Default for ToolsConfig {
@@ -247,6 +302,9 @@ impl Default for ToolsConfig {
             custom: BTreeMap::new(),
             web_search: WebSearchConfig::default(),
             diagnostics: DiagnosticsConfig::default(),
+            snapshot: SnapshotConfig::default(),
+            lint: LintConfig::default(),
+            coverage: CoverageConfig::default(),
         }
     }
 }
@@ -533,6 +591,34 @@ impl Default for PrReviewConfig {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CiWatchConfig {
+    pub enabled: bool,
+    pub poll_interval_secs: u64,
+    pub max_attempts: usize,
+    pub react_to: Vec<String>,
+    pub auto_push_fixes: bool,
+    pub fix_command: Option<String>,
+}
+
+impl Default for CiWatchConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            poll_interval_secs: 30,
+            max_attempts: 3,
+            react_to: vec![
+                "failure".to_string(),
+                "timed_out".to_string(),
+                "action_required".to_string(),
+            ],
+            auto_push_fixes: true,
+            fix_command: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ModelRouteConfig {
@@ -599,6 +685,7 @@ pub struct Config {
     pub sessions: SessionsConfig,
     pub auto_pr: AutoPrConfig,
     pub pr_review: PrReviewConfig,
+    pub ci_watch: CiWatchConfig,
     pub budget: BudgetConfig,
     pub roles: ModelRolesConfig,
     #[serde(default)]
@@ -622,6 +709,7 @@ impl Default for Config {
             sessions: SessionsConfig::default(),
             auto_pr: AutoPrConfig::default(),
             pr_review: PrReviewConfig::default(),
+            ci_watch: CiWatchConfig::default(),
             budget: BudgetConfig::default(),
             roles: ModelRolesConfig::default(),
             keys: BTreeMap::new(),

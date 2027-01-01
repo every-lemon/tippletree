@@ -167,6 +167,36 @@ pub struct PrReviewArgs {
     pub json: bool,
 }
 
+#[derive(Args, Debug)]
+pub struct CiArgs {
+    #[command(subcommand)]
+    pub action: CiAction,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum CiAction {
+    #[command(about = "Watch a pull request's CI checks and attempt fixes on failure")]
+    Watch(CiWatchArgs),
+}
+
+#[derive(Args, Debug, Default)]
+pub struct CiWatchArgs {
+    #[arg(help = "Pull request number")]
+    pub number: u64,
+    #[arg(long, help = "Check the current status once and exit")]
+    pub once: bool,
+    #[arg(long, help = "Report failures without attempting automatic fixes")]
+    pub no_fix: bool,
+    #[arg(long, help = "Override the poll interval in seconds")]
+    pub interval: Option<u64>,
+    #[arg(long, help = "Override the maximum fix attempts")]
+    pub max_attempts: Option<usize>,
+    #[arg(long, help = "Repository in owner/repo form")]
+    pub repo: Option<String>,
+    #[arg(long, help = "Emit the final report as JSON")]
+    pub json: bool,
+}
+
 #[derive(Args, Debug, Default)]
 pub struct PrCreateArgs {
     #[arg(long, help = "Pull request title")]
@@ -528,6 +558,37 @@ pub struct UndoArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct SnapshotArgs {
+    #[command(subcommand)]
+    pub action: Option<SnapshotAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum SnapshotAction {
+    #[command(about = "List workspace snapshots")]
+    List,
+    #[command(about = "Snapshot a workspace directory")]
+    Create {
+        #[arg(default_value = "manual snapshot", help = "Label for the snapshot")]
+        label: String,
+        #[arg(long, help = "Workspace directory to snapshot (defaults to cwd)")]
+        cwd: Option<String>,
+    },
+    #[command(about = "Restore a workspace directory to a snapshot")]
+    Restore {
+        #[arg(help = "Snapshot id")]
+        id: String,
+        #[arg(long, help = "Workspace directory to restore (defaults to cwd)")]
+        cwd: Option<String>,
+    },
+    #[command(about = "Delete a snapshot")]
+    Delete {
+        #[arg(help = "Snapshot id")]
+        id: String,
+    },
+}
+
+#[derive(Args, Debug)]
 pub struct HooksArgs {
     #[command(subcommand)]
     pub action: Option<HooksAction>,
@@ -595,6 +656,8 @@ pub enum Command {
     Sessions(SessionsArgs),
     #[command(about = "Commit, push, and open a pull request for workspace changes")]
     Pr(PrArgs),
+    #[command(about = "Watch pull request CI checks and attempt fixes on failure")]
+    Ci(CiArgs),
     #[command(about = "Show usage totals by day, model, and provider")]
     Usage(UsageArgs),
     #[command(about = "List, add, or remove persistent memory entries")]
@@ -613,6 +676,8 @@ pub enum Command {
     Hooks(HooksArgs),
     #[command(about = "List or revert file checkpoints")]
     Undo(UndoArgs),
+    #[command(about = "Create, list, restore, or delete workspace snapshots")]
+    Snapshot(SnapshotArgs),
     #[command(about = "List, show, install, remove, or update skills")]
     Skills(SkillsArgs),
     #[command(about = "List, install, remove, enable, or disable plugins")]
@@ -1141,6 +1206,95 @@ fn pr_review_command(args: PrReviewArgs, directory: &Path, config: &Config) -> O
         },
         Ok(report) => Output::ok(tipple_tools::format_review_report(&report)),
         Err(err) => Output::error(format!("tipple pr review: {err}")),
+    }
+}
+
+fn ci_command(args: CiArgs, cwd: Option<PathBuf>) -> Output {
+    let directory =
+        cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let config = match load_config() {
+        Ok(config) => config,
+        Err(output) => return output,
+    };
+    match args.action {
+        CiAction::Watch(watch) => ci_watch_command(watch, &directory, &config),
+    }
+}
+
+fn ci_watch_command(args: CiWatchArgs, directory: &Path, config: &Config) -> Output {
+    let watch = &config.ci_watch;
+    let mut options = tipple_tools::CiWatchOptions::from_config(watch);
+    options.repo = args.repo.clone();
+    options.once = args.once;
+    options.fix = !args.no_fix;
+    if let Some(interval) = args.interval {
+        options.poll_interval_secs = interval;
+    }
+    if let Some(max_attempts) = args.max_attempts {
+        options.max_attempts = max_attempts;
+    }
+    let mut progress = Vec::new();
+    let result = tipple_tools::watch_loop(directory, args.number, &options, &mut |name, value| {
+        match name {
+            "ci/status" => {
+                let state = value
+                    .get("state")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("unknown");
+                progress.push(format!("ci: PR #{} checks {state}", args.number));
+            }
+            "ci/failure" => {
+                let failing = value
+                    .get("failing")
+                    .and_then(serde_json::Value::as_array)
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(serde_json::Value::as_str)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    })
+                    .unwrap_or_default();
+                progress.push(format!("ci: failing checks: {failing}"));
+            }
+            "ci/fix" => {
+                let attempt = value
+                    .get("attempt")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0);
+                let message = value
+                    .get("message")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("");
+                progress.push(format!("ci: fix attempt {attempt}: {message}"));
+            }
+            _ => {}
+        }
+    });
+    let mut stdout = String::new();
+    for line in &progress {
+        stdout.push_str(line);
+        stdout.push('\n');
+    }
+    match result {
+        Ok(report) if args.json => match serde_json::to_string_pretty(&report) {
+            Ok(json) => Output::ok(format!("{stdout}{json}\n")),
+            Err(err) => Output::error(format!("tipple ci watch: {err}")),
+        },
+        Ok(report) => {
+            stdout.push_str(&tipple_tools::format_ci_report(&report));
+            let code = match report.state.as_str() {
+                "success" => 0,
+                "pending" => 0,
+                _ => 1,
+            };
+            Output {
+                stdout,
+                stderr: String::new(),
+                code,
+            }
+        }
+        Err(err) => Output::error(format!("tipple ci watch: {err}")),
     }
 }
 
@@ -2184,6 +2338,65 @@ pub fn format_undo(records: &[tipple_tools::CheckpointRecord]) -> String {
     out
 }
 
+fn snapshot_command(args: SnapshotArgs) -> Output {
+    let store = tipple_tools::SnapshotStore::default_state();
+    let config = load_config().unwrap_or_default();
+    let limits = tipple_tools::SnapshotLimits {
+        max_files: config.tools.snapshot.max_files,
+        max_bytes: config.tools.snapshot.max_bytes,
+    };
+    let workspace = |cwd: Option<String>| -> PathBuf {
+        cwd.map(PathBuf::from)
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_else(|| PathBuf::from("."))
+    };
+    match args.action.unwrap_or(SnapshotAction::List) {
+        SnapshotAction::List => {
+            let snapshots = store.list();
+            if snapshots.is_empty() {
+                return Output::ok("no snapshots\n".to_string());
+            }
+            let lines: Vec<String> = snapshots
+                .iter()
+                .map(|meta| {
+                    format!(
+                        "{}  {}  {} files  {} bytes  {}{}",
+                        meta.id,
+                        meta.label,
+                        meta.file_count,
+                        meta.total_bytes,
+                        meta.workspace,
+                        if meta.truncated { "  [truncated]" } else { "" }
+                    )
+                })
+                .collect();
+            Output::ok(format!("{}\n", lines.join("\n")))
+        }
+        SnapshotAction::Create { label, cwd } => {
+            match store.create(&workspace(cwd), &label, None, &limits) {
+                Ok(meta) => Output::ok(format!(
+                    "snapshot {} created ({} files, {} bytes)\n",
+                    meta.id, meta.file_count, meta.total_bytes
+                )),
+                Err(err) => Output::error(format!("tipple snapshot: {err}")),
+            }
+        }
+        SnapshotAction::Restore { id, cwd } => match store.restore(&id, &workspace(cwd)) {
+            Ok(report) => Output::ok(format!(
+                "restored snapshot {}: {} file(s) restored, {} file(s) removed\n",
+                report.id,
+                report.restored.len(),
+                report.removed.len()
+            )),
+            Err(err) => Output::error(format!("tipple snapshot: {err}")),
+        },
+        SnapshotAction::Delete { id } => match store.delete(&id) {
+            Ok(()) => Output::ok(format!("deleted snapshot {id}\n")),
+            Err(err) => Output::error(format!("tipple snapshot: {err}")),
+        },
+    }
+}
+
 fn undo_command(args: UndoArgs) -> Output {
     let store = tipple_session::SessionStore::default_store();
     let session_id = match &args.session {
@@ -2773,6 +2986,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Memory(args)) => memory_command(args),
         Some(Command::Hooks(args)) => with_runtime(hooks_command(args)),
         Some(Command::Undo(args)) => undo_command(args),
+        Some(Command::Snapshot(args)) => snapshot_command(args),
         Some(Command::Skills(args)) => skills_command(args),
         Some(Command::Plugins(args)) => extension_commands::plugins_command(args),
         Some(Command::Eval(args)) => with_runtime(eval_commands::eval_command(args, demo)),
@@ -2781,6 +2995,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Attach(args)) => attach_commands::attach_command(args),
         Some(Command::Review(args)) => with_runtime(review_command(args)),
         Some(Command::Pr(args)) => pr_command(args, cli.cwd.clone()),
+        Some(Command::Ci(args)) => ci_command(args, cli.cwd.clone()),
         Some(Command::Serve(args)) => with_runtime(serve_command(args, agent, demo)),
         Some(Command::Keys(args)) => keys_command(args),
         Some(Command::Update(args)) => with_runtime(update_command(args)),
@@ -3567,6 +3782,37 @@ mod tests {
         {
             Some(Command::Run(args)) => assert!(args.pr),
             _ => panic!("expected run"),
+        }
+        match Cli::try_parse_from([
+            "tipple",
+            "ci",
+            "watch",
+            "7",
+            "--once",
+            "--no-fix",
+            "--interval",
+            "5",
+            "--max-attempts",
+            "4",
+            "--repo",
+            "acme/demo",
+            "--json",
+        ])
+        .expect("parse ci watch")
+        .command
+        {
+            Some(Command::Ci(args)) => match args.action {
+                CiAction::Watch(watch) => {
+                    assert_eq!(watch.number, 7);
+                    assert!(watch.once);
+                    assert!(watch.no_fix);
+                    assert_eq!(watch.interval, Some(5));
+                    assert_eq!(watch.max_attempts, Some(4));
+                    assert_eq!(watch.repo.as_deref(), Some("acme/demo"));
+                    assert!(watch.json);
+                }
+            },
+            _ => panic!("expected ci"),
         }
         match Cli::try_parse_from([
             "tipple",

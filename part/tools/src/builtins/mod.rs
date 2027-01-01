@@ -6,10 +6,12 @@ pub mod glob;
 pub mod grep;
 pub mod lsp;
 pub mod memory;
+pub mod quality;
 pub mod read;
 pub mod read_image;
 pub mod rust;
 pub mod shell;
+pub mod snapshot;
 pub mod todo;
 pub mod web_fetch;
 pub mod web_search;
@@ -60,5 +62,8 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(rust::RustFixTool),
         Arc::new(rust::RustLspTool),
         Arc::new(lsp::LspTool),
+        Arc::new(snapshot::SnapshotTool::default()),
+        Arc::new(quality::LintTool),
+        Arc::new(quality::CoverageTool),
     ]
 }

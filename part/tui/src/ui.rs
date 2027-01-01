@@ -1642,6 +1642,18 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
             ));
         }
     }
+    if let Some(status) = &state.ci_watch {
+        left_segments.push((
+            91,
+            Span::styled(
+                format!("ci {status}  "),
+                Style::default()
+                    .fg(theme.background)
+                    .bg(theme.accent)
+                    .add_modifier(Modifier::BOLD),
+            ),
+        ));
+    }
     let session_title = state.session_title().unwrap_or_else(|| {
         if state.session_id.is_empty() {
             "new".to_string()
@@ -4316,7 +4328,7 @@ mod tests {
         let mut state = TuiState::new();
         state.had_user_message = true;
         state.apply(pressed(crossterm::event::KeyCode::Char('/')));
-        let text = render(&mut state, 100, 34);
+        let text = render(&mut state, 100, 40);
         assert!(text.contains("/model"));
         assert!(text.contains("/clear"));
         assert!(text.contains("/pr"));

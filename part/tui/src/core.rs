@@ -61,6 +61,7 @@ pub enum CoreCommand {
     ResumeSessionAt { id: String, message_index: usize },
     CreatePr { title: Option<String> },
     ReviewPr { number: u64, apply: bool },
+    WatchCi { number: u64, once: bool, fix: bool },
     RefreshSessions,
     DeleteSession(String),
     SaveProvider {
@@ -1485,6 +1486,48 @@ impl Worker {
         self.refresh_workspace();
     }
 
+    fn watch_ci(&mut self, number: u64, once: bool, fix: bool) {
+        let mut options = tipple_tools::CiWatchOptions::from_config(&self.config.ci_watch);
+        options.once = once;
+        options.fix = fix;
+        let events = self.events.clone();
+        let _ = events.send(AppEvent::CiWatchStatus(Some(format!("PR #{number} checking"))));
+        let result = tipple_tools::watch_loop(&self.cwd, number, &options, &mut |name, value| {
+            if name == "ci/status" {
+                let state = value
+                    .get("state")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("unknown");
+                let _ = events.send(AppEvent::CiWatchStatus(Some(format!(
+                    "PR #{number} {state}"
+                ))));
+            } else if name == "ci/fix" {
+                let message = value
+                    .get("message")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("fix attempted");
+                let _ = events.send(AppEvent::CiWatchStatus(Some(format!(
+                    "PR #{number} fixing"
+                ))));
+                let _ = events.send(AppEvent::Info(format!("ci: {message}")));
+            }
+        });
+        match result {
+            Ok(report) => {
+                let summary = tipple_tools::format_ci_report(&report)
+                    .trim_end()
+                    .to_string();
+                let _ = events.send(AppEvent::CiWatchFinished(summary));
+            }
+            Err(error) => {
+                let _ = events.send(AppEvent::CiWatchFinished(format!(
+                    "ci watch error: {error}"
+                )));
+            }
+        }
+        self.refresh_workspace();
+    }
+
     fn run_git_command(&mut self, command: &str) {
         match crate::git_panel::run_git_command(&self.cwd, command) {
             Ok(text) => self.emit(AppEvent::Info(text.trim_end().to_string())),
@@ -1916,6 +1959,7 @@ async fn run_worker(
                         | Some(CoreCommand::ResumeSessionAt { .. })
                         | Some(CoreCommand::CreatePr { .. })
                         | Some(CoreCommand::ReviewPr { .. })
+                        | Some(CoreCommand::WatchCi { .. })
                         | Some(CoreCommand::RefreshSessions)
                         | Some(CoreCommand::DeleteSession(_))
                         | Some(CoreCommand::SaveProvider { .. })
@@ -1990,6 +2034,9 @@ async fn run_worker(
                 Some(CoreCommand::CreatePr { title }) => worker.create_pr(title),
                 Some(CoreCommand::ReviewPr { number, apply }) => {
                     worker.review_pr(number, apply)
+                }
+                Some(CoreCommand::WatchCi { number, once, fix }) => {
+                    worker.watch_ci(number, once, fix)
                 }
                 Some(CoreCommand::RefreshSessions) => worker.refresh_sessions(),
                 Some(CoreCommand::DeleteSession(id)) => worker.delete_session(&id),

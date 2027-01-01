@@ -638,6 +638,24 @@ impl AgentLoop {
             .clone()
             .map(CheckpointStore::new)
             .unwrap_or_else(CheckpointStore::default_state);
+        let quality_config = tipple_config::load()
+            .map(|config| config.tools)
+            .unwrap_or_default();
+        let snapshot_config = quality_config.snapshot.clone();
+        let lint_auto_after_edit = self
+            .config
+            .lint_auto_after_edit
+            .unwrap_or(quality_config.lint.auto_after_edit);
+        let snapshot_store = self
+            .config
+            .snapshot_dir
+            .clone()
+            .map(tipple_tools::SnapshotStore::new)
+            .unwrap_or_else(tipple_tools::SnapshotStore::default_state);
+        let snapshot_limits = tipple_tools::SnapshotLimits {
+            max_files: snapshot_config.max_files,
+            max_bytes: snapshot_config.max_bytes,
+        };
 
         let mut total_usage = TokenUsage::default();
         let mut total_cost = 0.0;
@@ -1308,6 +1326,7 @@ impl AgentLoop {
 
             let mut futures = Vec::new();
             let mut hook_results: Vec<(PendingToolCall, Execution, Vec<u64>)> = Vec::new();
+            let mut snapshot_notes: Vec<(String, String)> = Vec::new();
             for call in &pending_calls {
                 let registry = self.tools.clone();
                 let context = context.clone();
@@ -1395,6 +1414,19 @@ impl AgentLoop {
                             &path,
                         ) {
                             checkpoint_ids.push(record.id);
+                        }
+                    }
+                }
+                if snapshot_config.auto_before_risky && call.name == "shell" {
+                    let command = args.get("command").and_then(Value::as_str).unwrap_or("");
+                    if tipple_tools::is_risky_command(command) {
+                        if let Ok(meta) = snapshot_store.create(
+                            &self.cwd,
+                            &format!("before shell: {command}"),
+                            session_id_text.as_deref(),
+                            &snapshot_limits,
+                        ) {
+                            snapshot_notes.push((call.id.clone(), meta.id));
                         }
                     }
                 }
@@ -1551,6 +1583,42 @@ impl AgentLoop {
                 None => None,
             };
 
+            let lint_target = if lint_auto_after_edit {
+                let mut target = None;
+                for (index, (call, execution, _)) in hook_results.iter().enumerate() {
+                    if matches!(call.name.as_str(), "write" | "edit" | "apply_patch") {
+                        if let Execution::Completed(output) = execution {
+                            if !output.is_error {
+                                target = Some(index);
+                            }
+                        }
+                    }
+                }
+                target
+            } else {
+                None
+            };
+            let lint_summary = match lint_target {
+                Some(index) => {
+                    let execution = self.tools.execute("lint", json!({}), &context).await;
+                    match execution {
+                        Execution::Completed(output) if !output.is_error => {
+                            let count = serde_json::from_str::<Value>(&output.content)
+                                .ok()
+                                .and_then(|value| value.get("count").and_then(Value::as_u64))
+                                .unwrap_or(0);
+                            if count > 0 {
+                                Some((index, output.content.chars().take(4000).collect::<String>()))
+                            } else {
+                                None
+                            }
+                        }
+                        _ => None,
+                    }
+                }
+                None => None,
+            };
+
             for (index, (call, execution, checkpoint_ids)) in hook_results.into_iter().enumerate() {
                 match execution {
                     Execution::Completed(mut output) => {
@@ -1600,6 +1668,26 @@ impl AgentLoop {
                                 output.content.push_str("[lsp diagnostics]\n");
                                 output.content.push_str(summary);
                             }
+                        }
+                        if let Some((target, summary)) = &lint_summary {
+                            if *target == index {
+                                if !output.content.trim().is_empty() {
+                                    output.content.push_str("\n\n");
+                                }
+                                output.content.push_str("[lint]\n");
+                                output.content.push_str(summary);
+                            }
+                        }
+                        if let Some((_, snapshot)) = snapshot_notes
+                            .iter()
+                            .find(|(call_id, _)| call_id == &call.id)
+                        {
+                            if !output.content.trim().is_empty() {
+                                output.content.push_str("\n\n");
+                            }
+                            output.content.push_str(&format!(
+                                "[snapshot {snapshot}] workspace snapshot created before this command; restore with snapshot action restore id={snapshot}"
+                            ));
                         }
                         if let Some(checkpoint_id) = checkpoint_ids.last() {
                             output.display = output.display.with_checkpoint(*checkpoint_id);
@@ -3572,6 +3660,126 @@ mod tests {
             .messages
             .iter()
             .any(|message| message.role == Role::Tool));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn risky_shell_command_creates_snapshot_note() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-loop-snapshot-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("notes.txt"), "keep me\n").unwrap();
+        let snapshots = dir.join("snapshots");
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![
+                tool_events(
+                    "call_1",
+                    "shell",
+                    json!({"command": "rm -rf notes.txt"}),
+                ),
+                text_events("done"),
+            ],
+        ));
+        let registry = Arc::new(registry_with(&["shell"]));
+        let config = LoopConfig::new("model").with_snapshot_dir(&snapshots);
+        let agent = AgentLoop::new(provider, registry, config, dir.clone());
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("clean up")], cancel);
+        let outcome = handle.await.unwrap();
+        let _ = drain(&mut rx);
+        let tool_content = match &outcome.messages[2].content[0] {
+            Content::ToolResult { content, .. } => content.clone(),
+            other => panic!("unexpected content: {other:?}"),
+        };
+        assert!(tool_content.contains("[snapshot "));
+        assert!(tool_content.contains("snapshot action restore"));
+        let store = tipple_tools::SnapshotStore::new(&snapshots);
+        let snapshots = store.list();
+        assert_eq!(snapshots.len(), 1);
+        assert_eq!(snapshots[0].file_count, 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    struct LintMockTool;
+
+    #[async_trait::async_trait]
+    impl Tool for LintMockTool {
+        fn name(&self) -> &str {
+            "lint"
+        }
+
+        fn description(&self) -> &str {
+            "mock lint tool"
+        }
+
+        fn input_schema(&self) -> Value {
+            json!({"type": "object"})
+        }
+
+        async fn execute(&self, _input: Value, _ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+            Ok(ToolOutput::new(
+                json!({
+                    "ok": false,
+                    "tool": "mock lint",
+                    "count": 1,
+                    "errors": 1,
+                    "warnings": 0,
+                    "issues": [{
+                        "file": "app.ts",
+                        "line": 1,
+                        "column": 1,
+                        "level": "error",
+                        "code": "no-unused-vars",
+                        "message": "unused variable"
+                    }]
+                })
+                .to_string(),
+                ToolDisplay::new(ToolKind::Other, "lint"),
+            ))
+        }
+    }
+
+    #[tokio::test]
+    async fn lint_loop_appends_issues_to_edit_result() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-loop-lint-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut config = tipple_config::Config::default();
+        config.tools.default = Permission::Allow;
+        let mut registry = ToolRegistry::from_config_in(&config, &dir);
+        registry.register(Arc::new(LintMockTool));
+        registry.set_permission("lint", Permission::Allow);
+        let registry = Arc::new(registry);
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![
+                tool_events(
+                    "call_1",
+                    "write",
+                    json!({"path": "app.ts", "content": "const unused = 1;"}),
+                ),
+                text_events("done"),
+            ],
+        ));
+        let loop_config = LoopConfig::new("model").with_lint_auto_after_edit(true);
+        let agent = AgentLoop::new(provider, registry, loop_config, &dir);
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("edit")], cancel);
+        let outcome = handle.await.unwrap();
+        let _ = drain(&mut rx);
+        let tool_content = match &outcome.messages[2].content[0] {
+            Content::ToolResult { content, .. } => content.clone(),
+            other => panic!("unexpected content: {other:?}"),
+        };
+        assert!(tool_content.contains("[lint]"));
+        assert!(tool_content.contains("unused variable"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
