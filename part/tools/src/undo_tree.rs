@@ -539,6 +539,20 @@ mod tests {
         assert!(repeat.removed.is_empty());
         assert_eq!(repeat.unchanged, 1);
         assert_eq!(store.list("session-b").unwrap().len(), 4);
+        let forward = store
+            .restore("session-b", &workspace, 3, None, false)
+            .unwrap();
+        assert!(forward.applied);
+        assert!(forward.conflicts.is_empty());
+        assert_eq!(forward.restored.len(), 2);
+        assert_eq!(
+            fs::read_to_string(workspace.join("notes.md")).unwrap(),
+            "second\n"
+        );
+        assert_eq!(
+            fs::read_to_string(workspace.join("extra.txt")).unwrap(),
+            "extra\n"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
