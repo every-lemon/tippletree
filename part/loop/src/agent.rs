@@ -2573,8 +2573,11 @@ mod tests {
         }
     }
 
+    type FallibleResponses =
+        Mutex<VecDeque<Result<Vec<Result<StreamEvent, ProviderError>>, ProviderError>>>;
+
     struct FallibleProvider {
-        responses: Mutex<VecDeque<Result<Vec<Result<StreamEvent, ProviderError>>, ProviderError>>>,
+        responses: FallibleResponses,
         requests: Mutex<Vec<ChatRequest>>,
     }
 

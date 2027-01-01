@@ -518,9 +518,11 @@ mod tests {
 
     fn config_with(path: &str, project: Option<&str>) -> Config {
         let mut config = Config::default();
-        let mut provider = tipple_config::ProviderConfig::default();
-        provider.project = project.map(str::to_string);
-        provider.credentials = Some(path.to_string());
+        let provider = tipple_config::ProviderConfig {
+            project: project.map(str::to_string),
+            credentials: Some(path.to_string()),
+            ..Default::default()
+        };
         config.providers.insert("vertex".to_string(), provider);
         config
     }
@@ -569,10 +571,12 @@ mod tests {
     async fn builds_vertex_endpoints_and_lists_common_models() {
         let config = {
             let mut config = Config::default();
-            let mut provider = tipple_config::ProviderConfig::default();
-            provider.project = Some("my-project".to_string());
-            provider.location = Some("europe-west4".to_string());
-            provider.api_key = Some("token".to_string());
+            let provider = tipple_config::ProviderConfig {
+                project: Some("my-project".to_string()),
+                location: Some("europe-west4".to_string()),
+                api_key: Some("token".to_string()),
+                ..Default::default()
+            };
             config.providers.insert("vertex".to_string(), provider);
             config
         };
@@ -671,8 +675,10 @@ mod tests {
             _ => None,
         };
         let mut config = Config::default();
-        let mut provider = tipple_config::ProviderConfig::default();
-        provider.project = Some("my-project".to_string());
+        let provider = tipple_config::ProviderConfig {
+            project: Some("my-project".to_string()),
+            ..Default::default()
+        };
         config.providers.insert("vertex".to_string(), provider);
         let vertex = VertexProvider::from_config_with_env(&config, &env).unwrap();
         assert_eq!(vertex.access_token().await.unwrap(), "static-token");

@@ -110,13 +110,8 @@ pub fn parse_reference(raw: &str, cwd: &Path) -> Option<FileRef> {
     if !candidate.is_file() {
         return None;
     }
-    let normalized = if Path::new(path_part).is_absolute() {
-        path_part.to_string()
-    } else {
-        path_part.to_string()
-    };
     Some(FileRef {
-        path: normalized,
+        path: path_part.to_string(),
         line,
     })
 }

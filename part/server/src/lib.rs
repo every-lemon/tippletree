@@ -25,6 +25,8 @@ pub mod web;
 pub type ProviderFactory =
     Arc<dyn Fn(&str, &str) -> Result<Arc<dyn Provider>, ProviderError> + Send + Sync>;
 
+pub type ConfigReloadHandler = Arc<dyn Fn(&Config) + Send + Sync>;
+
 #[derive(Clone, Debug)]
 pub struct LiveOptions {
     pub transport: String,
@@ -50,7 +52,7 @@ pub struct ServeOptions {
     pub default_agent: Option<String>,
     pub jobs: tipple_jobs::JobRegistry,
     pub live: LiveOptions,
-    pub on_config_reload: Option<Arc<dyn Fn(&Config) + Send + Sync>>,
+    pub on_config_reload: Option<ConfigReloadHandler>,
 }
 
 impl ServeOptions {
