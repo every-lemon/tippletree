@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs::{self, File, OpenOptions};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -117,6 +117,7 @@ impl UsageLedger {
         if let Some(parent) = self.path.parent() {
             fs::create_dir_all(parent).map_err(|err| SessionError::Io(err.to_string()))?;
         }
+        ensure_trailing_newline(&self.path)?;
         let mut line =
             serde_json::to_string(record).map_err(|err| SessionError::Parse(err.to_string()))?;
         line.push('\n');
@@ -198,6 +199,37 @@ impl UsageLedger {
             .map(|totals| totals.cost_usd)
             .unwrap_or(0.0))
     }
+}
+
+fn ensure_trailing_newline(path: &Path) -> Result<(), SessionError> {
+    let metadata = match fs::metadata(path) {
+        Ok(metadata) => metadata,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(SessionError::Io(err.to_string())),
+    };
+    if metadata.len() == 0 {
+        return Ok(());
+    }
+    let mut file = File::open(path).map_err(|err| SessionError::Io(err.to_string()))?;
+    file.seek(SeekFrom::End(-1))
+        .map_err(|err| SessionError::Io(err.to_string()))?;
+    let mut last = [0u8; 1];
+    file.read_exact(&mut last)
+        .map_err(|err| SessionError::Io(err.to_string()))?;
+    if last[0] == b'\n' {
+        return Ok(());
+    }
+    let mut append = OpenOptions::new()
+        .append(true)
+        .open(path)
+        .map_err(|err| SessionError::Io(err.to_string()))?;
+    append
+        .write_all(b"\n")
+        .map_err(|err| SessionError::Io(err.to_string()))?;
+    append
+        .sync_data()
+        .map_err(|err| SessionError::Io(err.to_string()))?;
+    Ok(())
 }
 
 fn session_usage(records: &[UsageRecord]) -> Option<SessionUsage> {
@@ -378,6 +410,31 @@ mod tests {
         assert_eq!(
             ledger.summary(1, 1_700_000_000_000).unwrap().total.requests,
             1
+        );
+    }
+
+    #[test]
+    fn record_after_a_partial_line_stays_readable() {
+        let path = temp_path("partial-tail");
+        let ledger = UsageLedger::new(&path);
+        ledger
+            .record(&record(1_700_000_000_000, "anthropic", "model-a", 0.25))
+            .unwrap();
+        let mut file = OpenOptions::new().append(true).open(&path).unwrap();
+        file.write_all(b"{\"timestamp\":1700000001000,\"provider\":\"anth")
+            .unwrap();
+        drop(file);
+        ledger
+            .record(&record(1_700_000_002_000, "anthropic", "model-b", 0.75))
+            .unwrap();
+        let entries = ledger.entries().unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].model, "model-a");
+        assert_eq!(entries[1].model, "model-b");
+        assert_eq!(entries[1].timestamp, 1_700_000_002_000);
+        assert_eq!(
+            ledger.summary(1, 1_700_000_002_000).unwrap().total.requests,
+            2
         );
     }
 
