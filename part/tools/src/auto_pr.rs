@@ -519,7 +519,28 @@ fn finish(
             }
             text
         }
-        None => build_body(title, &files, options, conventions, dirty),
+        None => {
+            let narrative_options = crate::pr_narrative::NarrativeOptions {
+                base: Some(base.clone()),
+                title: Some(title.to_string()),
+                issue: options.issue.clone(),
+                verification: options.verification.clone(),
+                note: if dirty {
+                    Some(
+                        "Includes uncommitted changes that were present in the working tree"
+                            .to_string(),
+                    )
+                } else {
+                    None
+                },
+                footer: conventions.body_footer.clone(),
+                ..crate::pr_narrative::NarrativeOptions::default()
+            };
+            match crate::pr_narrative::build_narrative(repo, &narrative_options) {
+                Ok(narrative) => narrative.body,
+                Err(_) => build_body(title, &files, options, conventions, dirty),
+            }
+        }
     };
     let mut report = AutoPrReport {
         branch: branch.to_string(),

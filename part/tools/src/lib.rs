@@ -10,6 +10,7 @@ pub mod git_ops;
 pub mod issues;
 pub mod lsp_support;
 pub mod mcp;
+pub mod pr_narrative;
 pub mod pr_review;
 pub mod quality;
 pub mod registry;
@@ -55,6 +56,10 @@ pub use mcp::{
     load_mcp_servers, McpCallResult, McpClient, McpError, McpPrompt, McpPromptArgument,
     McpPromptCommand, McpPromptResult, McpReport, McpResource, McpResourceContent, McpResourceTool,
     McpTool, McpToolDefinition,
+};
+pub use pr_narrative::{
+    build_narrative, format_narrative, issue_code_from_branch, ChangeGroup, ChangedFile,
+    NarrativeOptions, PrNarrative,
 };
 pub use pr_review::{
     format_review_report, review_pr, PrReviewOptions, PrReviewReport, ReviewGroup, ReviewItem,

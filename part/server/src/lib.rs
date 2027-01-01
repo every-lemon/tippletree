@@ -648,6 +648,7 @@ impl Server {
             "workspace/diff" => RequestOutcome::Immediate(self.workspace_diff(params)),
             "pr/create" => RequestOutcome::Immediate(self.pr_create(params)),
             "pr/review" => RequestOutcome::Immediate(self.pr_review(params)),
+            "pr/narrative" => RequestOutcome::Immediate(self.pr_narrative(params)),
             "ci/watch" => RequestOutcome::Immediate(self.ci_watch(params)),
             "issue/list" => RequestOutcome::Immediate(self.issue_list(params).await),
             "issue/show" => RequestOutcome::Immediate(self.issue_show(params).await),
@@ -1373,6 +1374,46 @@ impl Server {
         );
         serde_json::to_value(&report)
             .map_err(|err| RpcError::new(-32000, format!("serialize report: {err}")))
+    }
+
+    fn pr_narrative(&mut self, params: Value) -> Result<Value, RpcError> {
+        let cwd = self.issue_cwd(&params);
+        let verification: Vec<String> = params
+            .get("verification")
+            .or_else(|| params.get("verify"))
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let options = tipple_tools::NarrativeOptions {
+            base: params
+                .get("base")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            title: params
+                .get("title")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            issue: params
+                .get("issue")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            verification,
+            ..tipple_tools::NarrativeOptions::default()
+        };
+        let narrative = tipple_tools::build_narrative(&cwd, &options)
+            .map_err(|err| RpcError::new(-32000, err))?;
+        self.send_notification(
+            "pr/narrativeReady",
+            json!({"title": narrative.title, "files": narrative.files.len()}),
+        );
+        serde_json::to_value(&narrative)
+            .map_err(|err| RpcError::new(-32000, format!("serialize narrative: {err}")))
     }
 
     fn pr_review(&mut self, params: Value) -> Result<Value, RpcError> {

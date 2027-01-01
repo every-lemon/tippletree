@@ -24,6 +24,7 @@ Commands:
   /compact        compact conversation history
   /git <cmd>      git status/stage/unstage/discard/commit/branch/stash/fetch/pull/push/pr/log/blame/conflicts
   /pr [title]     commit, push, and open a pull request for workspace changes
+  /pr narrative [--issue ref] [--base ref] generate a PR narrative from the diff
   /pr review <n> [--apply] read review comments, apply suggested fixes, reply, and re-request review
   /ci watch <n> [--once] [--no-fix] watch CI checks for a pull request and attempt fixes
   /issue <n> | /issue list [query] | /issue create <title> load, list, or create tracker issues
@@ -730,6 +731,34 @@ impl ChatRuntime {
             ChatCommand::Pr(title) => {
                 let raw = title.unwrap_or_default();
                 let tokens: Vec<&str> = raw.split_whitespace().collect();
+                if tokens
+                    .first()
+                    .map(|word| word.eq_ignore_ascii_case("narrative"))
+                    .unwrap_or(false)
+                {
+                    let issue = tokens
+                        .windows(2)
+                        .find(|pair| pair[0] == "--issue")
+                        .map(|pair| pair[1].to_string());
+                    let base = tokens
+                        .windows(2)
+                        .find(|pair| pair[0] == "--base")
+                        .map(|pair| pair[1].to_string());
+                    let options = tipple_tools::NarrativeOptions {
+                        base,
+                        issue,
+                        ..tipple_tools::NarrativeOptions::default()
+                    };
+                    match tipple_tools::build_narrative(&self.cwd, &options) {
+                        Ok(narrative) => {
+                            let _ = writeln!(out, "{}", tipple_tools::format_narrative(&narrative));
+                        }
+                        Err(error) => {
+                            let _ = writeln!(err, "pr narrative error: {error}");
+                        }
+                    }
+                    return true;
+                }
                 if tokens
                     .first()
                     .map(|word| word.eq_ignore_ascii_case("review"))
