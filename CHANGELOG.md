@@ -5,7 +5,13 @@
 First release of TippleTree, a terminal coding agent.
 
 ### CLI
+- Consensus edits: `[second_opinion] consensus = true` gates `write`, `edit`, and `apply_patch` (configurable via `consensus_tools`) on approval from a different reviewer model route before the tool runs, returning the rejection reason to the agent; `block_on_unavailable` controls fail-closed behavior when no reviewer route is reachable.
 
+- Environment recipes: `.tippletree/env.md` markdown recipes (level-2 headings
+  with fenced shell steps and descriptions) load from the workspace or nearest
+  ancestor, are listed compactly in the agent system prompt, and are exposed
+  through `tipple env list|show <name>|run <name> [--dry-run]`; `tipple init`
+  creates a template env file; documented in docs/env.md.
 - `tipple commit` with a built-in secret scan: blocks commits when the staged
   diff contains AWS keys, GitHub/Slack/Stripe/OpenAI/Anthropic/Google/npm
   tokens, JWTs, private key blocks, or high-entropy `password`/`token`/`secret`
@@ -164,8 +170,11 @@ First release of TippleTree, a terminal coding agent.
 - Update notice: a daily GitHub release check cached in the state dir and
   a status bar hint when a newer version is available (disable with
   `[general] check_for_updates = false`).
-- Budget notices: an 80% warning notice with a tinted status-bar cost, and
-  a stop notice naming the cap and how to raise it when a budget is hit.
+- Budget guardrails: configurable `[budget] warn_at` alert thresholds
+  (default `[0.8]`, edited with `tipple config set budget.warn_at
+  0.5,0.8,0.95`) each fire a warning notice once per session with a tinted
+  status-bar cost, plus a stop notice naming the cap and how to raise it
+  when a session or daily budget is hit.
 - `/usage` command and Usage side-panel tab wired to the usage ledger, with
   today, last seven days, by-model, and by-provider totals and bar charts.
 - Command palette (`Ctrl+P` or leader `Ctrl+X` then `p`): fuzzy search across
@@ -191,6 +200,12 @@ First release of TippleTree, a terminal coding agent.
 
 ### Core features
 
+- Blame the commit (auto-bisect): `tipple bisect --test "<cmd>"` and the
+  `bisect` agent tool bisect first-parent history in throwaway git worktrees
+  without touching the user's branch, auto-find a good revision when omitted,
+  bound attempts with `--max-steps` and per-commit `--timeout-ms`, and return
+  the culprit commit, patch excerpt, command steps, and `git revert` hint;
+  documented in docs/bisect.md.
 - Debugger-driven agent: DAP client over JSON/stdio with adapter detection
   for LLDB (`lldb-dap`/`lldb-vscode` for Rust/C/C++), debugpy for Python, and
   Node adapters; `debug_launch`, `debug_breakpoint`, `debug_step`,

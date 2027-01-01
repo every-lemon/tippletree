@@ -93,6 +93,13 @@ fn run_init(args: &InitArgs) -> Result<String, String> {
             &mut skipped,
         )?;
         ensure_file(
+            &scope.join("env.md"),
+            "# Environment recipes\n\n## Setup\nDescribe how to prepare this environment.\n\n```sh\n```\n\n## Test\nDescribe how to run the test suite.\n\n```sh\n```\n",
+            args.force,
+            &mut created,
+            &mut skipped,
+        )?;
+        ensure_file(
             &root.join("TIPPLE.md"),
             "# Project instructions\n\nDescribe build commands, conventions, and constraints for this workspace.\n",
             args.force,
