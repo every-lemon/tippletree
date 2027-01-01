@@ -221,7 +221,12 @@ fn http_get(port: u16, path: &str) -> Option<String> {
 #[test]
 fn dashboard_serve_answers_and_rejects_wrong_token() {
     let root = temp_root("dashboard");
-    if !command_available(&root, &["dashboard", "serve"]) {
+    let help = run_tipple(&root, &["dashboard", "--help"]);
+    let help_text = format!("{}{}", stdout(&help), stderr(&help));
+    let has_serve = help_text
+        .lines()
+        .any(|line| line.trim_start().starts_with("serve "));
+    if !has_serve {
         eprintln!("skipping dashboard serve test: `tipple dashboard serve` is not on main yet");
         return;
     }
