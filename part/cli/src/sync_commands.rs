@@ -443,10 +443,6 @@ fn serve_hub(port: u16, token: Option<String>, storage: Option<PathBuf>) -> Outp
         );
     }
     let storage = storage.unwrap_or_else(|| tipple_config::paths().state_dir.join("hub"));
-    eprintln!(
-        "tipple sync hub listening on http://127.0.0.1:{port}, storage {}",
-        storage.display()
-    );
     crate::with_runtime(async move {
         match crate::sync_hub::serve(port, token, storage).await {
             Ok(()) => Output::ok(String::new()),
