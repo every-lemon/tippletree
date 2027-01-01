@@ -23,11 +23,16 @@ fn resolve_path(ctx: &ToolContext, path: &str) -> Result<PathBuf, ToolError> {
     }
     let candidate = Path::new(trimmed);
     if candidate.is_absolute()
-        || candidate
-            .components()
-            .any(|component| matches!(component, Component::ParentDir | Component::RootDir | Component::Prefix(_)))
+        || candidate.components().any(|component| {
+            matches!(
+                component,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        })
     {
-        return Err(ToolError::InvalidArgs("path must stay inside the workspace".to_string()));
+        return Err(ToolError::InvalidArgs(
+            "path must stay inside the workspace".to_string(),
+        ));
     }
     let resolved = workspace_root(ctx).join(candidate);
     if let Some(sandbox) = &ctx.sandbox {
@@ -39,7 +44,13 @@ fn resolve_path(ctx: &ToolContext, path: &str) -> Result<PathBuf, ToolError> {
 }
 
 fn preview_content(content: String) -> String {
-    content.lines().next().unwrap_or("").chars().take(120).collect()
+    content
+        .lines()
+        .next()
+        .unwrap_or("")
+        .chars()
+        .take(120)
+        .collect()
 }
 
 fn json_output(result: Value, title: &str, preview: Option<String>) -> ToolOutput {
@@ -227,9 +238,11 @@ impl Tool for DebugBreakpointTool {
                     .await
                 {
                     Ok(result) => Ok(json_output(result, "debug breakpoint", None)),
-                    Err(message) => {
-                        Ok(ToolOutput::error(ToolKind::Other, "debug_breakpoint", message))
-                    }
+                    Err(message) => Ok(ToolOutput::error(
+                        ToolKind::Other,
+                        "debug_breakpoint",
+                        message,
+                    )),
                 }
             }
             "clear" => {
@@ -239,14 +252,20 @@ impl Tool for DebugBreakpointTool {
                 };
                 match manager.clear_breakpoints(session, path.as_deref()) {
                     Ok(result) => Ok(json_output(result, "debug breakpoint", None)),
-                    Err(message) => {
-                        Ok(ToolOutput::error(ToolKind::Other, "debug_breakpoint", message))
-                    }
+                    Err(message) => Ok(ToolOutput::error(
+                        ToolKind::Other,
+                        "debug_breakpoint",
+                        message,
+                    )),
                 }
             }
             "list" => match manager.list_breakpoints(session) {
                 Ok(result) => Ok(json_output(result, "debug breakpoint", None)),
-                Err(message) => Ok(ToolOutput::error(ToolKind::Other, "debug_breakpoint", message)),
+                Err(message) => Ok(ToolOutput::error(
+                    ToolKind::Other,
+                    "debug_breakpoint",
+                    message,
+                )),
             },
             other => Ok(ToolOutput::error(
                 ToolKind::Other,
@@ -368,7 +387,10 @@ impl Tool for DebugInspectTool {
             },
             "locals" => match manager.locals(session, frame_id, config.timeout).await {
                 Ok(result) => {
-                    let panel = result.get("panel").and_then(Value::as_str).map(str::to_string);
+                    let panel = result
+                        .get("panel")
+                        .and_then(Value::as_str)
+                        .map(str::to_string);
                     Ok(json_output(result, "debug variables", panel))
                 }
                 Err(message) => Ok(ToolOutput::error(ToolKind::Other, "debug_inspect", message)),
@@ -381,7 +403,10 @@ impl Tool for DebugInspectTool {
                         "expression is required for evaluate",
                     ));
                 };
-                match manager.evaluate(session, expression, frame_id, config.timeout).await {
+                match manager
+                    .evaluate(session, expression, frame_id, config.timeout)
+                    .await
+                {
                     Ok(result) => {
                         let preview = result
                             .get("result")
@@ -479,7 +504,6 @@ impl Tool for DebugStopTool {
 
     fn description(&self) -> &str {
         "Terminate the active debug session cleanly"
-
     }
 
     fn input_schema(&self) -> Value {

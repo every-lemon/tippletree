@@ -15,7 +15,13 @@ fn workspace_root(ctx: &ToolContext) -> &Path {
 }
 
 fn preview_content(content: String) -> String {
-    content.lines().next().unwrap_or("").chars().take(120).collect()
+    content
+        .lines()
+        .next()
+        .unwrap_or("")
+        .chars()
+        .take(120)
+        .collect()
 }
 
 pub struct LintTool;
@@ -44,7 +50,9 @@ impl Tool for LintTool {
     }
 
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
-        let config = tipple_config::load().map(|config| config.tools.lint).unwrap_or_default();
+        let config = tipple_config::load()
+            .map(|config| config.tools.lint)
+            .unwrap_or_default();
         let override_command = input
             .get("command")
             .and_then(Value::as_str)
@@ -59,10 +67,12 @@ impl Tool for LintTool {
         let cwd = workspace_root(ctx);
         match quality::run_lint(cwd, override_command.as_deref(), config.timeout).await {
             Ok(result) => {
-                let content = serde_json::to_string_pretty(&result).unwrap_or_else(|_| "{}".to_string());
+                let content =
+                    serde_json::to_string_pretty(&result).unwrap_or_else(|_| "{}".to_string());
                 Ok(ToolOutput::new(
                     content.clone(),
-                    ToolDisplay::new(ToolKind::Other, "lint").with_preview(preview_content(content)),
+                    ToolDisplay::new(ToolKind::Other, "lint")
+                        .with_preview(preview_content(content)),
                 ))
             }
             Err(message) => Ok(ToolOutput::error(ToolKind::Other, "lint", message)),
@@ -113,7 +123,8 @@ impl Tool for CoverageTool {
         let cwd = workspace_root(ctx);
         match quality::run_coverage(cwd, override_command.as_deref(), config.timeout).await {
             Ok(result) => {
-                let content = serde_json::to_string_pretty(&result).unwrap_or_else(|_| "{}".to_string());
+                let content =
+                    serde_json::to_string_pretty(&result).unwrap_or_else(|_| "{}".to_string());
                 Ok(ToolOutput::new(
                     content.clone(),
                     ToolDisplay::new(ToolKind::Other, "coverage")

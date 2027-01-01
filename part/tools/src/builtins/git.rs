@@ -69,16 +69,12 @@ async fn run_git_with_input(
         };
         return finish_output(output);
     }
-    let output = match tokio::time::timeout(
-        Duration::from_millis(GIT_TIMEOUT_MS),
-        command.output(),
-    )
-    .await
-    {
-        Ok(Ok(output)) => output,
-        Ok(Err(err)) => return Err(format!("git failed to start: {err}")),
-        Err(_) => return Err("git command timed out".to_string()),
-    };
+    let output =
+        match tokio::time::timeout(Duration::from_millis(GIT_TIMEOUT_MS), command.output()).await {
+            Ok(Ok(output)) => output,
+            Ok(Err(err)) => return Err(format!("git failed to start: {err}")),
+            Err(_) => return Err("git command timed out".to_string()),
+        };
     finish_output(output)
 }
 
@@ -88,7 +84,10 @@ fn finish_output(output: std::process::Output) -> Result<String, String> {
         let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
         let message = if stderr.is_empty() { stdout } else { stderr };
         return Err(if message.is_empty() {
-            format!("git exited with status {}", output.status.code().unwrap_or(-1))
+            format!(
+                "git exited with status {}",
+                output.status.code().unwrap_or(-1)
+            )
         } else {
             message
         });
@@ -107,7 +106,9 @@ fn validate_path_arg(ctx: &ToolContext, path: &str) -> Result<(String, PathBuf),
         ));
     }
     if trimmed.contains('\0') {
-        return Err(ToolError::InvalidArgs("path contains a NUL byte".to_string()));
+        return Err(ToolError::InvalidArgs(
+            "path contains a NUL byte".to_string(),
+        ));
     }
     let candidate = Path::new(trimmed);
     if candidate.is_absolute() {
@@ -115,10 +116,12 @@ fn validate_path_arg(ctx: &ToolContext, path: &str) -> Result<(String, PathBuf),
             "path must be relative to the workspace".to_string(),
         ));
     }
-    if candidate
-        .components()
-        .any(|component| matches!(component, Component::ParentDir | Component::RootDir | Component::Prefix(_)))
-    {
+    if candidate.components().any(|component| {
+        matches!(
+            component,
+            Component::ParentDir | Component::RootDir | Component::Prefix(_)
+        )
+    }) {
         return Err(ToolError::InvalidArgs(
             "path must stay inside the workspace".to_string(),
         ));
@@ -190,7 +193,8 @@ impl Tool for GitStatusTool {
     }
 
     async fn execute(&self, _input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
-        let output = match run_git(ctx, &["status".to_string(), "--porcelain=v1".to_string()]).await {
+        let output = match run_git(ctx, &["status".to_string(), "--porcelain=v1".to_string()]).await
+        {
             Ok(output) => output,
             Err(message) => {
                 return Ok(ToolOutput::error(ToolKind::Other, "git_status", message));
@@ -274,7 +278,11 @@ impl Tool for GitDiffTool {
         let truncated = truncate_output(&output, MAX_DIFF_CHARS);
         let mut display = ToolDisplay::new(
             ToolKind::Other,
-            if staged { "git diff --staged" } else { "git diff" },
+            if staged {
+                "git diff --staged"
+            } else {
+                "git diff"
+            },
         )
         .with_preview(truncated.lines().next().unwrap_or("").to_string());
         if !truncated.is_empty() {
@@ -349,7 +357,11 @@ impl Tool for GitLogTool {
         }
         let payload = json!({"count": commits.len(), "commits": commits});
         let content = serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".to_string());
-        let preview = format!("{} commit{}", commits.len(), if commits.len() == 1 { "" } else { "s" });
+        let preview = format!(
+            "{} commit{}",
+            commits.len(),
+            if commits.len() == 1 { "" } else { "s" }
+        );
         Ok(ToolOutput::new(
             content,
             ToolDisplay::new(ToolKind::Other, "git log").with_preview(preview),
@@ -484,7 +496,10 @@ impl Tool for GitBranchTool {
     }
 
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
-        let action = input.get("action").and_then(Value::as_str).unwrap_or("list");
+        let action = input
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or("list");
         let args: Vec<String> = match action {
             "list" => strings(&["branch", "--format=%(refname:short)%1f%(HEAD)%1f%(upstream:short)%1f%(upstream:track,nobracket)"]),
             "create" => {
@@ -511,13 +526,15 @@ impl Tool for GitBranchTool {
             Ok(output) => {
                 let content = if action == "list" {
                     let branches = crate::git_ops::parse_branches(&output);
-                    text(json!({"count": branches.len(), "branches": branches.iter().map(|branch| json!({
+                    text(
+                        json!({"count": branches.len(), "branches": branches.iter().map(|branch| json!({
                         "name": branch.name,
                         "current": branch.current,
                         "upstream": branch.upstream,
                         "ahead": branch.ahead,
                         "behind": branch.behind,
-                    })).collect::<Vec<_>>()}))
+                    })).collect::<Vec<_>>()}),
+                    )
                 } else {
                     format!("git branch {action}: {}", output.trim())
                 };
@@ -556,7 +573,10 @@ impl Tool for GitStageTool {
     }
 
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
-        let action = input.get("action").and_then(Value::as_str).unwrap_or("stage");
+        let action = input
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or("stage");
         if let Some(hunk) = input.get("hunk").and_then(Value::as_str) {
             let mut args = strings(&["apply", "--cached", "--whitespace=nowarn"]);
             if action == "unstage" {
@@ -564,7 +584,11 @@ impl Tool for GitStageTool {
             }
             args.push("-".to_string());
             return match run_git_with_input(ctx, &args, Some(hunk)).await {
-                Ok(_) => Ok(git_output("git stage hunk", format!("{action} hunk applied"), None)),
+                Ok(_) => Ok(git_output(
+                    "git stage hunk",
+                    format!("{action} hunk applied"),
+                    None,
+                )),
                 Err(message) => Ok(ToolOutput::error(ToolKind::Other, "git_stage", message)),
             };
         }
@@ -580,7 +604,9 @@ impl Tool for GitStageTool {
             })
             .unwrap_or_default();
         if paths.is_empty() {
-            return Err(ToolError::InvalidArgs("paths or hunk is required".to_string()));
+            return Err(ToolError::InvalidArgs(
+                "paths or hunk is required".to_string(),
+            ));
         }
         let mut validated = Vec::new();
         for path in paths {
@@ -637,10 +663,7 @@ impl Tool for GitCommitTool {
             .get("allow_secrets")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        let scan_secrets = input
-            .get("scan")
-            .and_then(Value::as_bool)
-            .unwrap_or(true);
+        let scan_secrets = input.get("scan").and_then(Value::as_bool).unwrap_or(true);
         if scan_secrets && !allow_secrets {
             let report = match crate::commit::scan_staged_or_all(workspace_root(ctx), all) {
                 Ok(report) => report,
@@ -660,7 +683,12 @@ impl Tool for GitCommitTool {
                 ));
             }
         }
-        let message = match input.get("message").and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty()) {
+        let message = match input
+            .get("message")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
             Some(message) => message.to_string(),
             None => {
                 let entries = crate::git_ops::status(workspace_root(ctx))
@@ -668,7 +696,9 @@ impl Tool for GitCommitTool {
                     .unwrap_or_default();
                 let staged: Vec<crate::git_ops::GitStatusEntry> = entries
                     .into_iter()
-                    .filter(|entry| entry.staged() || input.get("all").and_then(Value::as_bool).unwrap_or(false))
+                    .filter(|entry| {
+                        entry.staged() || input.get("all").and_then(Value::as_bool).unwrap_or(false)
+                    })
                     .collect();
                 crate::git_ops::suggest_commit_message(&staged, amend)
             }
@@ -684,7 +714,11 @@ impl Tool for GitCommitTool {
         if input.get("all").and_then(Value::as_bool).unwrap_or(false) {
             args.push("-a".to_string());
         }
-        if input.get("allow_empty").and_then(Value::as_bool).unwrap_or(false) {
+        if input
+            .get("allow_empty")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
             args.push("--allow-empty".to_string());
         }
         match run_git(ctx, &args).await {
@@ -722,29 +756,54 @@ impl Tool for GitStashTool {
     }
 
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
-        let action = input.get("action").and_then(Value::as_str).unwrap_or("list");
+        let action = input
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or("list");
         let index = input.get("index").and_then(Value::as_u64).unwrap_or(0);
         let args: Vec<String> = match action {
             "list" => strings(&["stash", "list"]),
             "push" => {
                 let mut args = strings(&["stash", "push"]);
-                if let Some(message) = input.get("message").and_then(Value::as_str).filter(|value| !value.trim().is_empty()) {
+                if let Some(message) = input
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .filter(|value| !value.trim().is_empty())
+                {
                     args.push("-m".to_string());
                     args.push(message.to_string());
                 }
                 args
             }
-            "pop" => vec!["stash".to_string(), "pop".to_string(), format!("stash@{{{index}}}")],
-            "apply" => vec!["stash".to_string(), "apply".to_string(), format!("stash@{{{index}}}")],
-            "drop" => vec!["stash".to_string(), "drop".to_string(), format!("stash@{{{index}}}")],
+            "pop" => vec![
+                "stash".to_string(),
+                "pop".to_string(),
+                format!("stash@{{{index}}}"),
+            ],
+            "apply" => vec![
+                "stash".to_string(),
+                "apply".to_string(),
+                format!("stash@{{{index}}}"),
+            ],
+            "drop" => vec![
+                "stash".to_string(),
+                "drop".to_string(),
+                format!("stash@{{{index}}}"),
+            ],
             "clear" => strings(&["stash", "clear"]),
-            other => return Err(ToolError::InvalidArgs(format!("unknown stash action `{other}`"))),
+            other => {
+                return Err(ToolError::InvalidArgs(format!(
+                    "unknown stash action `{other}`"
+                )))
+            }
         };
         match run_git(ctx, &args).await {
             Ok(output) => {
                 let content = if action == "list" {
                     let entries = crate::git_ops::parse_stash_list(&output);
-                    text(json!({"count": entries.len(), "entries": entries.iter().map(|entry| json!({"index": entry.index, "message": entry.message})).collect::<Vec<_>>()}))
+                    text(
+                        json!({"count": entries.len(), "entries": entries.iter().map(|entry| json!({"index": entry.index, "message": entry.message})).collect::<Vec<_>>()}),
+                    )
                 } else {
                     output.trim().to_string()
                 };
@@ -783,12 +842,25 @@ impl Tool for GitResetTool {
     }
 
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
-        let action = input.get("action").and_then(Value::as_str).unwrap_or("mixed");
-        let target = input.get("target").and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty());
+        let action = input
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or("mixed");
+        let target = input
+            .get("target")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
         let paths: Vec<String> = input
             .get("paths")
             .and_then(Value::as_array)
-            .map(|items| items.iter().filter_map(Value::as_str).map(str::to_string).collect())
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
             .unwrap_or_default();
         let args: Vec<String> = match action {
             "soft" | "mixed" | "hard" => {
@@ -796,7 +868,11 @@ impl Tool for GitResetTool {
                 if target.starts_with('-') {
                     return Err(ToolError::InvalidArgs("invalid reset target".to_string()));
                 }
-                vec!["reset".to_string(), format!("--{action}"), target.to_string()]
+                vec![
+                    "reset".to_string(),
+                    format!("--{action}"),
+                    target.to_string(),
+                ]
             }
             "restore-staged" | "restore-worktree" => {
                 if paths.is_empty() {
@@ -815,7 +891,11 @@ impl Tool for GitResetTool {
                 args.extend(validation);
                 args
             }
-            other => return Err(ToolError::InvalidArgs(format!("unknown reset action `{other}`"))),
+            other => {
+                return Err(ToolError::InvalidArgs(format!(
+                    "unknown reset action `{other}`"
+                )))
+            }
         };
         match run_git(ctx, &args).await {
             Ok(output) => Ok(git_output("git reset", output.trim().to_string(), None)),
@@ -852,13 +932,26 @@ impl Tool for GitTagTool {
     }
 
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
-        let action = input.get("action").and_then(Value::as_str).unwrap_or("list");
+        let action = input
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or("list");
         let args: Vec<String> = match action {
             "list" => strings(&["tag", "--list"]),
             "create" => {
                 let name = safe_name("tag name", input.get("name").and_then(Value::as_str))?;
-                if let Some(message) = input.get("message").and_then(Value::as_str).filter(|value| !value.trim().is_empty()) {
-                    vec!["tag".to_string(), "-a".to_string(), name.to_string(), "-m".to_string(), message.to_string()]
+                if let Some(message) = input
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .filter(|value| !value.trim().is_empty())
+                {
+                    vec![
+                        "tag".to_string(),
+                        "-a".to_string(),
+                        name.to_string(),
+                        "-m".to_string(),
+                        message.to_string(),
+                    ]
                 } else {
                     strings(&["tag", name])
                 }
@@ -867,7 +960,11 @@ impl Tool for GitTagTool {
                 let name = safe_name("tag name", input.get("name").and_then(Value::as_str))?;
                 strings(&["tag", "-d", name])
             }
-            other => return Err(ToolError::InvalidArgs(format!("unknown tag action `{other}`"))),
+            other => {
+                return Err(ToolError::InvalidArgs(format!(
+                    "unknown tag action `{other}`"
+                )))
+            }
         };
         match run_git(ctx, &args).await {
             Ok(output) => Ok(git_output("git tag", output.trim().to_string(), None)),
@@ -905,7 +1002,10 @@ impl Tool for GitRemoteTool {
     }
 
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
-        let action = input.get("action").and_then(Value::as_str).unwrap_or("list");
+        let action = input
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or("list");
         let args: Vec<String> = match action {
             "list" => strings(&["remote", "-v"]),
             "add" => {
@@ -919,16 +1019,25 @@ impl Tool for GitRemoteTool {
             }
             "rename" => {
                 let name = safe_name("remote name", input.get("name").and_then(Value::as_str))?;
-                let new_name = safe_name("new remote name", input.get("new_name").and_then(Value::as_str))?;
+                let new_name = safe_name(
+                    "new remote name",
+                    input.get("new_name").and_then(Value::as_str),
+                )?;
                 strings(&["remote", "rename", name, new_name])
             }
-            other => return Err(ToolError::InvalidArgs(format!("unknown remote action `{other}`"))),
+            other => {
+                return Err(ToolError::InvalidArgs(format!(
+                    "unknown remote action `{other}`"
+                )))
+            }
         };
         match run_git(ctx, &args).await {
             Ok(output) => {
                 let content = if action == "list" {
                     let remotes = crate::git_ops::remotes(workspace_root(ctx)).unwrap_or_default();
-                    text(json!({"count": remotes.len(), "remotes": remotes.iter().map(|remote| json!({"name": remote.name, "url": remote.url})).collect::<Vec<_>>()}))
+                    text(
+                        json!({"count": remotes.len(), "remotes": remotes.iter().map(|remote| json!({"name": remote.name, "url": remote.url})).collect::<Vec<_>>()}),
+                    )
                 } else {
                     output.trim().to_string()
                 };
@@ -968,15 +1077,33 @@ impl Tool for GitSyncTool {
     }
 
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
-        let action = input.get("action").and_then(Value::as_str).unwrap_or("fetch");
+        let action = input
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or("fetch");
         let mut args = vec![action.to_string()];
-        if let Some(remote) = input.get("remote").and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty()) {
+        if let Some(remote) = input
+            .get("remote")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
             args.push(safe_name("remote", Some(remote))?.to_string());
         }
-        if let Some(branch) = input.get("branch").and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty()) {
+        if let Some(branch) = input
+            .get("branch")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
             args.push(safe_name("branch", Some(branch))?.to_string());
         }
-        if action == "push" && input.get("set_upstream").and_then(Value::as_bool).unwrap_or(false) {
+        if action == "push"
+            && input
+                .get("set_upstream")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+        {
             args.push("-u".to_string());
         }
         match run_git(ctx, &args).await {
@@ -1013,7 +1140,10 @@ impl Tool for GitMergeTool {
     }
 
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
-        let action = input.get("action").and_then(Value::as_str).unwrap_or("status");
+        let action = input
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or("status");
         let root = workspace_root(ctx);
         let args: Vec<String> = match action {
             "merge" => {
@@ -1022,7 +1152,11 @@ impl Tool for GitMergeTool {
             }
             "abort" => strings(&["merge", "--abort"]),
             "status" => strings(&["status", "--short"]),
-            other => return Err(ToolError::InvalidArgs(format!("unknown merge action `{other}`"))),
+            other => {
+                return Err(ToolError::InvalidArgs(format!(
+                    "unknown merge action `{other}`"
+                )))
+            }
         };
         let conflict = crate::git_ops::conflict_report(root);
         match run_git(ctx, &args).await {
@@ -1043,7 +1177,11 @@ impl Tool for GitMergeTool {
                     "conflicts": conflict.conflicts,
                     "operation": conflict.operation,
                 });
-                Ok(git_output("git merge", text(payload), Some("merge conflict".to_string())))
+                Ok(git_output(
+                    "git merge",
+                    text(payload),
+                    Some("merge conflict".to_string()),
+                ))
             }
         }
     }
@@ -1076,7 +1214,10 @@ impl Tool for GitRebaseTool {
     }
 
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
-        let action = input.get("action").and_then(Value::as_str).unwrap_or("status");
+        let action = input
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or("status");
         let root = workspace_root(ctx);
         let args: Vec<String> = match action {
             "rebase" => {
@@ -1086,7 +1227,11 @@ impl Tool for GitRebaseTool {
             "continue" => strings(&["rebase", "--continue"]),
             "abort" => strings(&["rebase", "--abort"]),
             "status" => strings(&["status", "--short"]),
-            other => return Err(ToolError::InvalidArgs(format!("unknown rebase action `{other}`"))),
+            other => {
+                return Err(ToolError::InvalidArgs(format!(
+                    "unknown rebase action `{other}`"
+                )))
+            }
         };
         let conflict = crate::git_ops::conflict_report(root);
         match run_git(ctx, &args).await {
@@ -1106,7 +1251,11 @@ impl Tool for GitRebaseTool {
                     "conflicts": conflict.conflicts,
                     "operation": conflict.operation,
                 });
-                Ok(git_output("git rebase", text(payload), Some("rebase conflict".to_string())))
+                Ok(git_output(
+                    "git rebase",
+                    text(payload),
+                    Some("rebase conflict".to_string()),
+                ))
             }
         }
     }
@@ -1140,14 +1289,22 @@ impl Tool for GitWorktreeTool {
     }
 
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
-        let action = input.get("action").and_then(Value::as_str).unwrap_or("list");
+        let action = input
+            .get("action")
+            .and_then(Value::as_str)
+            .unwrap_or("list");
         let args: Vec<String> = match action {
             "list" => strings(&["worktree", "list", "--porcelain"]),
             "add" => {
                 let path = safe_name("path", input.get("path").and_then(Value::as_str))?;
                 let mut args = strings(&["worktree", "add"]);
                 args.push(path.to_string());
-                if let Some(branch) = input.get("branch").and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty()) {
+                if let Some(branch) = input
+                    .get("branch")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                {
                     args.push(safe_name("branch", Some(branch))?.to_string());
                 }
                 args
@@ -1156,19 +1313,25 @@ impl Tool for GitWorktreeTool {
                 let path = safe_name("path", input.get("path").and_then(Value::as_str))?;
                 strings(&["worktree", "remove", path])
             }
-            other => return Err(ToolError::InvalidArgs(format!("unknown worktree action `{other}`"))),
+            other => {
+                return Err(ToolError::InvalidArgs(format!(
+                    "unknown worktree action `{other}`"
+                )))
+            }
         };
         match run_git(ctx, &args).await {
             Ok(output) => {
                 let content = if action == "list" {
                     let worktrees = crate::git_ops::parse_worktrees(&output);
-                    text(json!({"count": worktrees.len(), "worktrees": worktrees.iter().map(|worktree| json!({
+                    text(
+                        json!({"count": worktrees.len(), "worktrees": worktrees.iter().map(|worktree| json!({
                         "path": worktree.path,
                         "head": worktree.head,
                         "branch": worktree.branch,
                         "detached": worktree.detached,
                         "bare": worktree.bare,
-                    })).collect::<Vec<_>>()}))
+                    })).collect::<Vec<_>>()}),
+                    )
                 } else {
                     output.trim().to_string()
                 };
@@ -1215,12 +1378,26 @@ impl Tool for GitPrTool {
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .ok_or_else(|| ToolError::InvalidArgs("title is required".to_string()))?;
-        let mut args = vec!["pr".to_string(), "create".to_string(), "--title".to_string(), title.to_string()];
-        if let Some(body) = input.get("body").and_then(Value::as_str).filter(|value| !value.trim().is_empty()) {
+        let mut args = vec![
+            "pr".to_string(),
+            "create".to_string(),
+            "--title".to_string(),
+            title.to_string(),
+        ];
+        if let Some(body) = input
+            .get("body")
+            .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+        {
             args.push("--body".to_string());
             args.push(body.to_string());
         }
-        if let Some(base) = input.get("base").and_then(Value::as_str).map(str::trim).filter(|value| !value.is_empty()) {
+        if let Some(base) = input
+            .get("base")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+        {
             args.push("--base".to_string());
             args.push(base.to_string());
         }
@@ -1235,11 +1412,26 @@ impl Tool for GitPrTool {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        let output = match tokio::time::timeout(Duration::from_millis(GIT_TIMEOUT_MS), command.output()).await {
-            Ok(Ok(output)) => output,
-            Ok(Err(err)) => return Ok(ToolOutput::error(ToolKind::Other, "git_pr", format!("gh failed to start: {err}"))),
-            Err(_) => return Ok(ToolOutput::error(ToolKind::Other, "git_pr", "gh command timed out".to_string())),
-        };
+        let output =
+            match tokio::time::timeout(Duration::from_millis(GIT_TIMEOUT_MS), command.output())
+                .await
+            {
+                Ok(Ok(output)) => output,
+                Ok(Err(err)) => {
+                    return Ok(ToolOutput::error(
+                        ToolKind::Other,
+                        "git_pr",
+                        format!("gh failed to start: {err}"),
+                    ))
+                }
+                Err(_) => {
+                    return Ok(ToolOutput::error(
+                        ToolKind::Other,
+                        "git_pr",
+                        "gh command timed out".to_string(),
+                    ))
+                }
+            };
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
             let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
@@ -1301,10 +1493,7 @@ mod tests {
         fs::write(dir.join("file.txt"), "first\nsecond\n").unwrap();
         fs::write(dir.join("new.txt"), "new\n").unwrap();
         let ctx = ToolContext::new(&dir);
-        let status = GitStatusTool
-            .execute(json!({}), &ctx)
-            .await
-            .unwrap();
+        let status = GitStatusTool.execute(json!({}), &ctx).await.unwrap();
         assert!(!status.is_error);
         assert!(status.content.contains("file.txt"));
         assert!(status.content.contains("new.txt"));
@@ -1316,10 +1505,7 @@ mod tests {
         assert!(!diff.is_error);
         assert!(diff.content.contains("+second"));
         assert!(diff.display.diff.is_some());
-        let log = GitLogTool
-            .execute(json!({"n": 5}), &ctx)
-            .await
-            .unwrap();
+        let log = GitLogTool.execute(json!({"n": 5}), &ctx).await.unwrap();
         assert!(!log.is_error);
         assert!(log.content.contains("Initial commit"));
         assert!(log.content.contains("Test User"));
@@ -1365,10 +1551,7 @@ mod tests {
             .await
             .unwrap();
         assert!(!staged.is_error);
-        let committed = GitCommitTool
-            .execute(json!({}), &ctx)
-            .await
-            .unwrap();
+        let committed = GitCommitTool.execute(json!({}), &ctx).await.unwrap();
         assert!(!committed.is_error);
         assert!(committed.content.contains("Added new.txt"));
         let blame = GitBlameTool

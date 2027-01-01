@@ -127,7 +127,8 @@ mod tests {
 
     #[test]
     fn parse_clamps_width_and_ignores_garbage() {
-        let parsed = parse_prefs("sidebar_width = 500\nmouse = maybe\n# comment\nanimations = off\n");
+        let parsed =
+            parse_prefs("sidebar_width = 500\nmouse = maybe\n# comment\nanimations = off\n");
         assert_eq!(parsed.sidebar_width, SIDEBAR_MAX_PANE);
         assert!(parsed.mouse_enabled);
         assert!(parsed.reduced_motion);

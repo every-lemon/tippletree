@@ -79,7 +79,10 @@ mod tests {
         assert_eq!((version.major, version.minor, version.patch), (1, 2, 3));
         assert_eq!(Version::parse("0.0.1").unwrap().patch, 1);
         assert_eq!(Version::parse("1.2").unwrap().minor, 2);
-        assert_eq!(Version::parse("1.2.3-beta.1").unwrap().pre.as_deref(), Some("beta.1"));
+        assert_eq!(
+            Version::parse("1.2.3-beta.1").unwrap().pre.as_deref(),
+            Some("beta.1")
+        );
         assert!(Version::parse("").is_none());
         assert!(Version::parse("1.2.3.4").is_none());
     }

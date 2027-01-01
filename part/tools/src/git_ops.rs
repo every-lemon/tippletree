@@ -103,7 +103,10 @@ pub fn run_git(cwd: &Path, args: &[&str]) -> Result<String, String> {
         let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
         let message = if stderr.is_empty() { stdout } else { stderr };
         return Err(if message.is_empty() {
-            format!("git exited with status {}", output.status.code().unwrap_or(-1))
+            format!(
+                "git exited with status {}",
+                output.status.code().unwrap_or(-1)
+            )
         } else {
             message
         });
@@ -270,7 +273,10 @@ pub fn remotes(cwd: &Path) -> Result<Vec<GitRemoteInfo>, String> {
         let mut parts = line.split_whitespace();
         let Some(name) = parts.next() else { continue };
         let Some(url) = parts.next() else { continue };
-        if !seen.iter().any(|remote: &GitRemoteInfo| remote.name == name) {
+        if !seen
+            .iter()
+            .any(|remote: &GitRemoteInfo| remote.name == name)
+        {
             seen.push(GitRemoteInfo {
                 name: name.to_string(),
                 url: url.to_string(),
@@ -365,17 +371,16 @@ pub fn blame(
 }
 
 pub fn conflict_report(cwd: &Path) -> GitConflictReport {
-    let operation = if cwd.join(".git/rebase-merge").exists()
-        || cwd.join(".git/rebase-apply").exists()
-    {
-        Some("rebase".to_string())
-    } else if cwd.join(".git/MERGE_HEAD").exists() {
-        Some("merge".to_string())
-    } else if cwd.join(".git/CHERRY_PICK_HEAD").exists() {
-        Some("cherry-pick".to_string())
-    } else {
-        None
-    };
+    let operation =
+        if cwd.join(".git/rebase-merge").exists() || cwd.join(".git/rebase-apply").exists() {
+            Some("rebase".to_string())
+        } else if cwd.join(".git/MERGE_HEAD").exists() {
+            Some("merge".to_string())
+        } else if cwd.join(".git/CHERRY_PICK_HEAD").exists() {
+            Some("cherry-pick".to_string())
+        } else {
+            None
+        };
     let conflicts = run_git(cwd, &["diff", "--name-only", "--diff-filter=U"])
         .map(|output| {
             output
@@ -451,7 +456,10 @@ fn run_git_with_stdin(cwd: &Path, args: &[&str], input: &str) -> Result<String, 
         let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
         let message = if stderr.is_empty() { stdout } else { stderr };
         return Err(if message.is_empty() {
-            format!("git exited with status {}", output.status.code().unwrap_or(-1))
+            format!(
+                "git exited with status {}",
+                output.status.code().unwrap_or(-1)
+            )
         } else {
             message
         });
@@ -548,9 +556,8 @@ fn patch_for_hunk(path: &str, hunk: &GitDiffHunk, line_index: Option<usize>) -> 
                         .next()
                         .unwrap_or("0");
                     let (old_count_new, new_count_new) = old_new;
-                    lines[2] = format!(
-                        "@@ -{old_start},{old_count_new} +{new_start},{new_count_new} @@"
-                    );
+                    lines[2] =
+                        format!("@@ -{old_start},{old_count_new} +{new_start},{new_count_new} @@");
                     for line in &hunk.lines {
                         if line == selected {
                             lines.push(line.clone());
@@ -588,7 +595,12 @@ pub fn unstage_paths(cwd: &Path, paths: &[String]) -> Result<String, String> {
     if paths.is_empty() {
         return Err("no paths given".to_string());
     }
-    let mut args = vec!["reset".to_string(), "-q".to_string(), "HEAD".to_string(), "--".to_string()];
+    let mut args = vec![
+        "reset".to_string(),
+        "-q".to_string(),
+        "HEAD".to_string(),
+        "--".to_string(),
+    ];
     args.extend(paths.iter().cloned());
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
     run_git(cwd, &refs)?;
@@ -629,7 +641,17 @@ pub fn stage_hunk(
         .get(hunk_index)
         .ok_or_else(|| format!("hunk {hunk_index} not found for {path}"))?;
     let patch = patch_for_hunk(path, hunk, line_index);
-    run_git_with_stdin(cwd, &["apply", "--cached", "--unidiff-zero", "--whitespace=nowarn", "-"], &patch)?;
+    run_git_with_stdin(
+        cwd,
+        &[
+            "apply",
+            "--cached",
+            "--unidiff-zero",
+            "--whitespace=nowarn",
+            "-",
+        ],
+        &patch,
+    )?;
     Ok(format!("staged hunk {} in {path}", hunk_index + 1))
 }
 
@@ -640,7 +662,18 @@ pub fn unstage_hunk(cwd: &Path, path: &str, hunk_index: usize) -> Result<String,
         .get(hunk_index)
         .ok_or_else(|| format!("staged hunk {hunk_index} not found for {path}"))?;
     let patch = patch_for_hunk(path, hunk, None);
-    run_git_with_stdin(cwd, &["apply", "--cached", "--reverse", "--unidiff-zero", "--whitespace=nowarn", "-"], &patch)?;
+    run_git_with_stdin(
+        cwd,
+        &[
+            "apply",
+            "--cached",
+            "--reverse",
+            "--unidiff-zero",
+            "--whitespace=nowarn",
+            "-",
+        ],
+        &patch,
+    )?;
     Ok(format!("unstaged hunk {} in {path}", hunk_index + 1))
 }
 
@@ -651,7 +684,17 @@ pub fn revert_hunk(cwd: &Path, path: &str, hunk_index: usize) -> Result<String, 
         .get(hunk_index)
         .ok_or_else(|| format!("hunk {hunk_index} not found for {path}"))?;
     let patch = patch_for_hunk(path, hunk, None);
-    run_git_with_stdin(cwd, &["apply", "--reverse", "--unidiff-zero", "--whitespace=nowarn", "-"], &patch)?;
+    run_git_with_stdin(
+        cwd,
+        &[
+            "apply",
+            "--reverse",
+            "--unidiff-zero",
+            "--whitespace=nowarn",
+            "-",
+        ],
+        &patch,
+    )?;
     Ok(format!("reverted hunk {} in {path}", hunk_index + 1))
 }
 
@@ -674,12 +717,7 @@ pub fn delete_branch(cwd: &Path, name: &str, force: bool) -> Result<String, Stri
     Ok(format!("deleted branch {name}"))
 }
 
-pub fn commit(
-    cwd: &Path,
-    message: &str,
-    amend: bool,
-    staged_only: bool,
-) -> Result<String, String> {
+pub fn commit(cwd: &Path, message: &str, amend: bool, staged_only: bool) -> Result<String, String> {
     if message.trim().is_empty() {
         return Err("commit message must not be empty".to_string());
     }
@@ -739,12 +777,19 @@ fn network_command(cwd: &Path, args: &[&str]) -> Result<String, String> {
     let text = lines.join("\n");
     if !output.status.success() {
         return Err(if text.is_empty() {
-            format!("git exited with status {}", output.status.code().unwrap_or(-1))
+            format!(
+                "git exited with status {}",
+                output.status.code().unwrap_or(-1)
+            )
         } else {
             text
         });
     }
-    Ok(if text.is_empty() { "done".to_string() } else { text })
+    Ok(if text.is_empty() {
+        "done".to_string()
+    } else {
+        text
+    })
 }
 
 pub fn fetch(cwd: &Path) -> Result<String, String> {
@@ -804,7 +849,9 @@ mod tests {
 
     #[test]
     fn parses_porcelain_categories_and_renames() {
-        let entries = parse_porcelain("M  staged.txt\n M unstaged.txt\n?? new.txt\nR  old.txt -> newname.txt\n");
+        let entries = parse_porcelain(
+            "M  staged.txt\n M unstaged.txt\n?? new.txt\nR  old.txt -> newname.txt\n",
+        );
         assert_eq!(entries.len(), 4);
         assert!(entries[0].staged());
         assert!(!entries[0].unstaged());
@@ -815,7 +862,9 @@ mod tests {
 
     #[test]
     fn parses_branches_stash_remotes_worktrees_and_blame() {
-        let branches = parse_branches("main\u{1f}*\u{1f}origin/main\u{1f}ahead 2, behind 1\nfeature\u{1f} \u{1f}\u{1f}\n");
+        let branches = parse_branches(
+            "main\u{1f}*\u{1f}origin/main\u{1f}ahead 2, behind 1\nfeature\u{1f} \u{1f}\u{1f}\n",
+        );
         assert_eq!(branches.len(), 2);
         assert!(branches[0].current);
         assert_eq!(branches[0].ahead, 2);
@@ -891,7 +940,9 @@ mod tests {
         assert!(status(&dir).unwrap().clean());
         create_branch(&dir, "feature").unwrap();
         assert_eq!(current_branch(&dir).as_deref(), Some("feature"));
-        checkout_branch(&dir, "master").or_else(|_| checkout_branch(&dir, "main")).unwrap();
+        checkout_branch(&dir, "master")
+            .or_else(|_| checkout_branch(&dir, "main"))
+            .unwrap();
         delete_branch(&dir, "feature", false).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -908,12 +959,17 @@ mod tests {
         assert_eq!(stashes.len(), 1);
         assert!(stashes[0].message.contains("wip"));
         stash_pop(&dir).unwrap();
-        assert_eq!(std::fs::read_to_string(dir.join("f.txt")).unwrap(), "changed\n");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("f.txt")).unwrap(),
+            "changed\n"
+        );
         commit(&dir, "Updated f", false, false).unwrap();
         create_branch(&dir, "other").unwrap();
         std::fs::write(dir.join("f.txt"), "other\n").unwrap();
         commit(&dir, "Updated other", false, false).unwrap();
-        checkout_branch(&dir, "main").or_else(|_| checkout_branch(&dir, "master")).unwrap();
+        checkout_branch(&dir, "main")
+            .or_else(|_| checkout_branch(&dir, "master"))
+            .unwrap();
         std::fs::write(dir.join("f.txt"), "main\n").unwrap();
         commit(&dir, "Updated main", false, false).unwrap();
         let output = Command::new("git")
@@ -926,16 +982,24 @@ mod tests {
         let report = conflict_report(&dir);
         assert!(report.conflicts.contains(&"f.txt".to_string()));
         resolve_conflict(&dir, "f.txt", "ours").unwrap();
-        assert!(!conflict_report(&dir).conflicts.contains(&"f.txt".to_string()));
+        assert!(!conflict_report(&dir)
+            .conflicts
+            .contains(&"f.txt".to_string()));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
     fn proposes_house_style_commit_messages() {
         let entries = parse_porcelain("?? a.txt\n?? b.txt\n");
-        assert_eq!(suggest_commit_message(&entries, false), "Added a.txt, b.txt");
+        assert_eq!(
+            suggest_commit_message(&entries, false),
+            "Added a.txt, b.txt"
+        );
         let entries = parse_porcelain("M  a.txt\n");
         assert_eq!(suggest_commit_message(&entries, false), "Updated a.txt");
-        assert_eq!(suggest_commit_message(&entries, true), "Updated last commit");
+        assert_eq!(
+            suggest_commit_message(&entries, true),
+            "Updated last commit"
+        );
     }
 }

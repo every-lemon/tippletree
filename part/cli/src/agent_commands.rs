@@ -152,7 +152,10 @@ pub fn agent_command(args: AgentArgs) -> Output {
                 output.stderr = warning_text;
                 return output;
             }
-            let mut available: Vec<String> = BUILTINS.iter().map(|(name, _, _)| name.to_string()).collect();
+            let mut available: Vec<String> = BUILTINS
+                .iter()
+                .map(|(name, _, _)| name.to_string())
+                .collect();
             available.extend(report.names());
             let message = format!(
                 "tipple agent: no agent named `{name}` (available: {})",

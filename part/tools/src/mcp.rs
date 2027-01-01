@@ -179,8 +179,10 @@ impl McpClient {
                                         .to_string();
                                     let _ = sender.send(Err(McpError::Rpc { code, message }));
                                 } else {
-                                    let _ = sender
-                                        .send(Ok(value.get("result").cloned().unwrap_or(Value::Null)));
+                                    let _ = sender.send(Ok(value
+                                        .get("result")
+                                        .cloned()
+                                        .unwrap_or(Value::Null)));
                                 }
                             }
                         } else if value.get("method").is_some() {
@@ -193,9 +195,7 @@ impl McpClient {
             reader_alive.store(false, Ordering::SeqCst);
             let drained: Vec<_> = {
                 let mut pending_map = reader_pending.lock().unwrap();
-                std::mem::take(&mut *pending_map)
-                    .into_values()
-                    .collect()
+                std::mem::take(&mut *pending_map).into_values().collect()
             };
             for sender in drained {
                 let _ = sender.send(Err(McpError::Closed));
@@ -269,8 +269,8 @@ impl McpClient {
         if !self.is_alive() {
             return Err(McpError::Closed);
         }
-        let mut line = serde_json::to_string(message)
-            .map_err(|err| McpError::Protocol(err.to_string()))?;
+        let mut line =
+            serde_json::to_string(message).map_err(|err| McpError::Protocol(err.to_string()))?;
         line.push('\n');
         let Some(stdin) = &self.stdin else {
             return Err(McpError::Io("http transport requires post".to_string()));
@@ -288,7 +288,8 @@ impl McpClient {
     }
 
     pub async fn request(&self, method: &str, params: Value) -> Result<Value, McpError> {
-        self.request_with_timeout(method, params, self.timeout).await
+        self.request_with_timeout(method, params, self.timeout)
+            .await
     }
 
     pub async fn request_with_timeout(
@@ -335,8 +336,8 @@ impl McpClient {
     }
 
     async fn http_post(&self, http: &HttpTransport, message: &Value) -> Result<Value, McpError> {
-        let body = serde_json::to_string(message)
-            .map_err(|err| McpError::Protocol(err.to_string()))?;
+        let body =
+            serde_json::to_string(message).map_err(|err| McpError::Protocol(err.to_string()))?;
         let mut request = http
             .client
             .post(&http.url)
@@ -526,9 +527,7 @@ impl McpClient {
     }
 
     pub async fn read_resource(&self, uri: &str) -> Result<McpResourceContent, McpError> {
-        let result = self
-            .request("resources/read", json!({"uri": uri}))
-            .await?;
+        let result = self.request("resources/read", json!({"uri": uri})).await?;
         let mut texts = Vec::new();
         let mut mime_type = None;
         if let Some(contents) = result.get("contents").and_then(Value::as_array) {
@@ -618,10 +617,7 @@ impl McpClient {
         arguments: Value,
     ) -> Result<McpPromptResult, McpError> {
         let result = self
-            .request(
-                "prompts/get",
-                json!({"name": name, "arguments": arguments}),
-            )
+            .request("prompts/get", json!({"name": name, "arguments": arguments}))
             .await?;
         let description = result
             .get("description")
@@ -843,12 +839,9 @@ impl Tool for McpResourceTool {
             .ok_or_else(|| ToolError::InvalidArgs("missing uri".to_string()))?;
         match tokio::time::timeout(self.timeout, self.client.read_resource(uri)).await {
             Ok(Ok(resource)) => {
-                let display = ToolDisplay::new(
-                    ToolKind::Read,
-                    format!("{}/resource", self.server),
-                )
-                .with_preview(first_lines(&resource.text, 12))
-                .with_source(ToolSource::Mcp);
+                let display = ToolDisplay::new(ToolKind::Read, format!("{}/resource", self.server))
+                    .with_preview(first_lines(&resource.text, 12))
+                    .with_source(ToolSource::Mcp);
                 Ok(ToolOutput::new(resource.text, display))
             }
             Ok(Err(err)) => Ok(ToolOutput::error(

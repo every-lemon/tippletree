@@ -7,9 +7,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 use tipple_config::{Config, McpServerConfig, Permission};
-use tipple_tools::{
-    load_mcp_servers, Execution, McpClient, McpError, ToolContext, ToolRegistry,
-};
+use tipple_tools::{load_mcp_servers, Execution, McpClient, McpError, ToolContext, ToolRegistry};
 
 fn read_request(stream: &mut std::net::TcpStream) -> Option<Value> {
     let mut buffer = Vec::new();
@@ -80,7 +78,12 @@ fn start_server() -> (String, thread::JoinHandle<()>) {
                             "serverInfo": {"name": "http-mock", "version": "0.1.0"}
                         }
                     });
-                    send_response(&mut stream, "200 OK", "application/json", &response.to_string());
+                    send_response(
+                        &mut stream,
+                        "200 OK",
+                        "application/json",
+                        &response.to_string(),
+                    );
                 }
                 "notifications/initialized" => {
                     send_response(&mut stream, "202 Accepted", "application/json", "");
@@ -95,35 +98,74 @@ fn start_server() -> (String, thread::JoinHandle<()>) {
                             {"name": "slow", "description": "Slow", "inputSchema": {"type": "object"}}
                         ]}
                     });
-                    send_response(&mut stream, "200 OK", "application/json", &response.to_string());
+                    send_response(
+                        &mut stream,
+                        "200 OK",
+                        "application/json",
+                        &response.to_string(),
+                    );
                 }
                 "tools/call" => {
-                    let name = message.pointer("/params/name").and_then(Value::as_str).unwrap_or("");
-                    let arguments = message.pointer("/params/arguments").cloned().unwrap_or_else(|| json!({}));
+                    let name = message
+                        .pointer("/params/name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
+                    let arguments = message
+                        .pointer("/params/arguments")
+                        .cloned()
+                        .unwrap_or_else(|| json!({}));
                     match name {
                         "echo" => {
-                            let text = arguments.get("text").and_then(Value::as_str).unwrap_or_default();
+                            let text = arguments
+                                .get("text")
+                                .and_then(Value::as_str)
+                                .unwrap_or_default();
                             let response = json!({"jsonrpc":"2.0","id":id,"result":{"content":[{"type":"text","text":format!("echo:{text}")}],"isError":false}});
-                            send_response(&mut stream, "200 OK", "application/json", &response.to_string());
+                            send_response(
+                                &mut stream,
+                                "200 OK",
+                                "application/json",
+                                &response.to_string(),
+                            );
                         }
                         "fail" => {
                             let response = json!({"jsonrpc":"2.0","id":id,"result":{"content":[{"type":"text","text":"boom"}],"isError":true}});
-                            send_response(&mut stream, "200 OK", "application/json", &response.to_string());
+                            send_response(
+                                &mut stream,
+                                "200 OK",
+                                "application/json",
+                                &response.to_string(),
+                            );
                         }
                         "slow" => {
                             thread::sleep(Duration::from_millis(400));
                             let response = json!({"jsonrpc":"2.0","id":id,"result":{"content":[{"type":"text","text":"slow"}],"isError":false}});
-                            send_response(&mut stream, "200 OK", "application/json", &response.to_string());
+                            send_response(
+                                &mut stream,
+                                "200 OK",
+                                "application/json",
+                                &response.to_string(),
+                            );
                         }
                         other => {
                             let response = json!({"jsonrpc":"2.0","id":id,"error":{"code":-32602,"message":format!("unknown tool: {other}")}});
-                            send_response(&mut stream, "200 OK", "application/json", &response.to_string());
+                            send_response(
+                                &mut stream,
+                                "200 OK",
+                                "application/json",
+                                &response.to_string(),
+                            );
                         }
                     }
                 }
                 "resources/list" => {
                     let response = json!({"jsonrpc":"2.0","id":id,"result":{"resources":[{"uri":"file:///note","name":"note","description":"a note","mimeType":"text/plain"}]}});
-                    send_response(&mut stream, "200 OK", "application/json", &response.to_string());
+                    send_response(
+                        &mut stream,
+                        "200 OK",
+                        "application/json",
+                        &response.to_string(),
+                    );
                 }
                 "resources/read" => {
                     let response = json!({"jsonrpc":"2.0","id":id,"result":{"contents":[{"uri":"file:///note","mimeType":"text/plain","text":"resource body"}]}});
@@ -132,16 +174,34 @@ fn start_server() -> (String, thread::JoinHandle<()>) {
                 }
                 "prompts/list" => {
                     let response = json!({"jsonrpc":"2.0","id":id,"result":{"prompts":[{"name":"greet","description":"Greeting prompt","arguments":[{"name":"who","required":true}]}]}});
-                    send_response(&mut stream, "200 OK", "application/json", &response.to_string());
+                    send_response(
+                        &mut stream,
+                        "200 OK",
+                        "application/json",
+                        &response.to_string(),
+                    );
                 }
                 "prompts/get" => {
-                    let who = message.pointer("/params/arguments/who").and_then(Value::as_str).unwrap_or("world");
+                    let who = message
+                        .pointer("/params/arguments/who")
+                        .and_then(Value::as_str)
+                        .unwrap_or("world");
                     let response = json!({"jsonrpc":"2.0","id":id,"result":{"description":"Greeting","messages":[{"role":"user","content":{"type":"text","text":format!("hello {who}")}}]}});
-                    send_response(&mut stream, "200 OK", "application/json", &response.to_string());
+                    send_response(
+                        &mut stream,
+                        "200 OK",
+                        "application/json",
+                        &response.to_string(),
+                    );
                 }
                 _ => {
                     let response = json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":format!("method not found: {method}")}});
-                    send_response(&mut stream, "200 OK", "application/json", &response.to_string());
+                    send_response(
+                        &mut stream,
+                        "200 OK",
+                        "application/json",
+                        &response.to_string(),
+                    );
                 }
             }
         }
@@ -194,7 +254,10 @@ async fn http_mcp_covers_initialize_tools_errors_timeout_resources_prompts() {
     assert_eq!(content.text, "resource body");
     let prompts = client.list_prompts().await.unwrap();
     assert_eq!(prompts[0].name, "greet");
-    let prompt = client.get_prompt("greet", json!({"who": "world"})).await.unwrap();
+    let prompt = client
+        .get_prompt("greet", json!({"who": "world"}))
+        .await
+        .unwrap();
     assert!(prompt.messages.contains("hello world"));
 }
 
@@ -202,7 +265,10 @@ async fn http_mcp_covers_initialize_tools_errors_timeout_resources_prompts() {
 async fn http_loader_registers_resource_tool_and_prompt_command() {
     let (url, _server) = start_server();
     let mut config = Config::default();
-    config.mcp.servers.insert("http".to_string(), http_config(&url));
+    config
+        .mcp
+        .servers
+        .insert("http".to_string(), http_config(&url));
     let registry = Arc::new(ToolRegistry::new());
     let report = load_mcp_servers(&registry, &config, Duration::from_secs(3)).await;
     assert!(report.errors.is_empty());
@@ -214,7 +280,11 @@ async fn http_loader_registers_resource_tool_and_prompt_command() {
     assert_eq!(report.resources.len(), 1);
     let ctx = ToolContext::new(".");
     let execution = registry
-        .execute("mcp__http__read_resource", json!({"uri": "file:///note"}), &ctx)
+        .execute(
+            "mcp__http__read_resource",
+            json!({"uri": "file:///note"}),
+            &ctx,
+        )
         .await;
     assert!(matches!(execution, Execution::PermissionRequired { .. }));
     let mut registry = ToolRegistry::new();
@@ -223,7 +293,11 @@ async fn http_loader_registers_resource_tool_and_prompt_command() {
     let report = load_mcp_servers(&registry, &config, Duration::from_secs(3)).await;
     assert!(report.errors.is_empty());
     let execution = registry
-        .execute("mcp__http__read_resource", json!({"uri": "file:///note"}), &ctx)
+        .execute(
+            "mcp__http__read_resource",
+            json!({"uri": "file:///note"}),
+            &ctx,
+        )
         .await;
     match execution {
         Execution::Completed(output) => {

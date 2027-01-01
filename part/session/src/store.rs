@@ -33,9 +33,9 @@ fn next_id() -> String {
 
 fn validate_id(id: &str) -> Result<(), SessionError> {
     if id.is_empty()
-        || !id
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || character == '-' || character == '_')
+        || !id.chars().all(|character| {
+            character.is_ascii_alphanumeric() || character == '-' || character == '_'
+        })
     {
         return Err(SessionError::InvalidId(id.to_string()));
     }
@@ -332,8 +332,8 @@ impl SessionStore {
             parent_id: meta.parent_id.clone(),
             title: None,
         };
-        let mut line = serde_json::to_string(&header)
-            .map_err(|err| SessionError::Parse(err.to_string()))?;
+        let mut line =
+            serde_json::to_string(&header).map_err(|err| SessionError::Parse(err.to_string()))?;
         line.push('\n');
         let mut file = OpenOptions::new()
             .create_new(true)
@@ -492,8 +492,7 @@ impl SessionStore {
             usage: state.usage,
             cost_usd: state.cost_usd,
         };
-        serde_json::to_string_pretty(&export)
-            .map_err(|err| SessionError::Parse(err.to_string()))
+        serde_json::to_string_pretty(&export).map_err(|err| SessionError::Parse(err.to_string()))
     }
 
     pub fn export_json_to(&self, id: &str, path: &Path) -> Result<(), SessionError> {
@@ -512,10 +511,12 @@ impl SessionStore {
     }
 
     pub fn import_json(&self, contents: &str) -> Result<Session, SessionError> {
-        let export: SessionExport = serde_json::from_str(contents)
-            .map_err(|err| SessionError::Parse(err.to_string()))?;
+        let export: SessionExport =
+            serde_json::from_str(contents).map_err(|err| SessionError::Parse(err.to_string()))?;
         if export.messages.is_empty() && export.cwd.trim().is_empty() {
-            return Err(SessionError::Parse("import is missing session data".to_string()));
+            return Err(SessionError::Parse(
+                "import is missing session data".to_string(),
+            ));
         }
         let session = self.create(&export.cwd, &export.model)?;
         for message in &export.messages {
@@ -558,7 +559,10 @@ impl SessionStore {
         self.prune_older_than(cutoff)
     }
 
-    pub fn auto_prune(&self, sessions: &tipple_config::SessionsConfig) -> Result<Vec<String>, SessionError> {
+    pub fn auto_prune(
+        &self,
+        sessions: &tipple_config::SessionsConfig,
+    ) -> Result<Vec<String>, SessionError> {
         match sessions.auto_prune_days {
             Some(days) => self.prune_days(days),
             None => Ok(Vec::new()),
@@ -676,11 +680,7 @@ fn render_markdown(state: &SessionState) -> String {
                 tipple_provider::Content::ToolResult {
                     content, is_error, ..
                 } => {
-                    let preview: String = content
-                        .lines()
-                        .take(4)
-                        .collect::<Vec<_>>()
-                        .join(" ");
+                    let preview: String = content.lines().take(4).collect::<Vec<_>>().join(" ");
                     let preview: String = preview.chars().take(200).collect();
                     let marker = if *is_error { "error" } else { "result" };
                     output.push_str(&format!("- Tool {marker}: {preview}\n"));
@@ -797,9 +797,8 @@ fn parse_state(id: &str, contents: &str) -> Result<SessionState, SessionError> {
             Err(_) => continue,
         }
     }
-    let meta = meta.ok_or_else(|| {
-        SessionError::Parse(format!("session {id} is missing metadata"))
-    })?;
+    let meta =
+        meta.ok_or_else(|| SessionError::Parse(format!("session {id} is missing metadata")))?;
     Ok(SessionState {
         id: meta.id,
         created_at: meta.created_at,
@@ -901,7 +900,8 @@ impl Session {
 
     pub fn truncate_messages(&self, keep: usize) -> Result<usize, SessionError> {
         let path = self.path();
-        let contents = fs::read_to_string(&path).map_err(|err| SessionError::Io(err.to_string()))?;
+        let contents =
+            fs::read_to_string(&path).map_err(|err| SessionError::Io(err.to_string()))?;
         let mut kept_lines: Vec<String> = Vec::new();
         let mut seen_messages = 0usize;
         let mut removed = 0usize;
@@ -933,7 +933,8 @@ impl Session {
 
     pub fn truncate_user_messages(&self, keep_user_messages: usize) -> Result<usize, SessionError> {
         let path = self.path();
-        let contents = fs::read_to_string(&path).map_err(|err| SessionError::Io(err.to_string()))?;
+        let contents =
+            fs::read_to_string(&path).map_err(|err| SessionError::Io(err.to_string()))?;
         let mut kept_lines: Vec<String> = Vec::new();
         let mut seen_users = 0usize;
         let mut removed = 0usize;
@@ -1117,7 +1118,9 @@ mod tests {
         let resumed = store.resume(session.id()).unwrap();
         assert_eq!(resumed.messages.len(), 1);
         assert_eq!(resumed.messages[0].text(), "first");
-        session.append_message(&Message::assistant("second")).unwrap();
+        session
+            .append_message(&Message::assistant("second"))
+            .unwrap();
         let reloaded = store.load(session.id()).unwrap();
         assert_eq!(reloaded.messages.len(), 2);
     }
@@ -1149,8 +1152,14 @@ mod tests {
         fs::write(&path, contents).unwrap();
         session.append_message(&Message::user("second")).unwrap();
         let state = store.load(session.id()).unwrap();
-        assert!(state.messages.iter().any(|message| message.text() == "first"));
-        assert!(state.messages.iter().any(|message| message.text() == "second"));
+        assert!(state
+            .messages
+            .iter()
+            .any(|message| message.text() == "first"));
+        assert!(state
+            .messages
+            .iter()
+            .any(|message| message.text() == "second"));
     }
 
     #[test]
@@ -1160,8 +1169,14 @@ mod tests {
         let session = store.create("proj", "model").unwrap();
         assert_eq!(store.list().unwrap().len(), 1);
         store.delete(session.id()).unwrap();
-        assert!(matches!(store.load(session.id()), Err(SessionError::NotFound(_))));
-        assert!(matches!(store.delete(session.id()), Err(SessionError::NotFound(_))));
+        assert!(matches!(
+            store.load(session.id()),
+            Err(SessionError::NotFound(_))
+        ));
+        assert!(matches!(
+            store.delete(session.id()),
+            Err(SessionError::NotFound(_))
+        ));
         assert!(store.list().unwrap().is_empty());
     }
 
@@ -1169,8 +1184,14 @@ mod tests {
     fn invalid_ids_are_rejected() {
         let dir = TestDir::new("ids");
         let store = SessionStore::new(&dir.path);
-        assert!(matches!(store.load("../escape"), Err(SessionError::InvalidId(_))));
-        assert!(matches!(store.delete("a/b"), Err(SessionError::InvalidId(_))));
+        assert!(matches!(
+            store.load("../escape"),
+            Err(SessionError::InvalidId(_))
+        ));
+        assert!(matches!(
+            store.delete("a/b"),
+            Err(SessionError::InvalidId(_))
+        ));
         assert!(matches!(
             store.create_with_id("bad id", "cwd", "model"),
             Err(SessionError::InvalidId(_))
@@ -1183,7 +1204,9 @@ mod tests {
         let store = SessionStore::new(&dir.path);
         let session = store.create("proj", "model").unwrap();
         session.append_message(&Message::user("old one")).unwrap();
-        session.append_message(&Message::assistant("old reply")).unwrap();
+        session
+            .append_message(&Message::assistant("old reply"))
+            .unwrap();
         session.append_message(&Message::user("recent")).unwrap();
         let compacted = vec![
             Message::user("summary of earlier turns"),
@@ -1195,7 +1218,9 @@ mod tests {
                 serde_json::json!({"saved_tokens": 42, "messages": compacted}),
             ))
             .unwrap();
-        session.append_message(&Message::assistant("after")).unwrap();
+        session
+            .append_message(&Message::assistant("after"))
+            .unwrap();
         let state = store.resume(session.id()).unwrap();
         assert_eq!(state.messages.len(), 3);
         assert_eq!(state.messages[0].text(), "summary of earlier turns");
@@ -1223,11 +1248,16 @@ mod tests {
         let dir = TestDir::new("search");
         let store = SessionStore::new(&dir.path);
         let alpha = store.create("/work/alpha", "model-a").unwrap();
-        alpha.append_message(&Message::user("Please fix the Login Bug now")).unwrap();
-        alpha.append_message(&Message::assistant("I will inspect login flow")).unwrap();
+        alpha
+            .append_message(&Message::user("Please fix the Login Bug now"))
+            .unwrap();
+        alpha
+            .append_message(&Message::assistant("I will inspect login flow"))
+            .unwrap();
         alpha.set_title("Login bug fix").unwrap();
         let beta = store.create("/work/beta", "model-b").unwrap();
-        beta.append_message(&Message::user("unrelated content")).unwrap();
+        beta.append_message(&Message::user("unrelated content"))
+            .unwrap();
         let results = store.search("login bug").unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].session_id, alpha.id());
@@ -1297,9 +1327,7 @@ mod tests {
         let json = store.export_json(session.id()).unwrap();
         assert!(json.contains("inspect main"));
         let exported_path = dir.path.join("export.json");
-        store
-            .export_json_to(session.id(), &exported_path)
-            .unwrap();
+        store.export_json_to(session.id(), &exported_path).unwrap();
         let imported = store.import_json_from(&exported_path).unwrap();
         assert_ne!(imported.id(), session.id());
         let state = store.load(imported.id()).unwrap();
@@ -1318,7 +1346,9 @@ mod tests {
         assert!(markdown.contains("inspect main"));
         let md_path = dir.path.join("session.md");
         store.export_markdown_to(session.id(), &md_path).unwrap();
-        assert!(std::fs::read_to_string(md_path).unwrap().contains("## User"));
+        assert!(std::fs::read_to_string(md_path)
+            .unwrap()
+            .contains("## User"));
     }
 
     #[test]
@@ -1372,12 +1402,15 @@ mod tests {
             .unwrap();
         session.set_agent_mode("plan").unwrap();
         session
-            .append_usage(&TokenUsage {
-                input_tokens: 100,
-                output_tokens: 50,
-                cache_creation_input_tokens: 0,
-                cache_read_input_tokens: 0,
-            }, Some(0.25))
+            .append_usage(
+                &TokenUsage {
+                    input_tokens: 100,
+                    output_tokens: 50,
+                    cache_creation_input_tokens: 0,
+                    cache_read_input_tokens: 0,
+                },
+                Some(0.25),
+            )
             .unwrap();
         let state = store.resume(session.id()).unwrap();
         assert_eq!(state.todos.len(), 2);
@@ -1443,11 +1476,17 @@ mod tests {
         let id = session.id().to_string();
         session.append_message(&Message::user("one")).unwrap();
         session
-            .append_message(&Message::new(Role::Assistant, vec![Content::text("reply one")]))
+            .append_message(&Message::new(
+                Role::Assistant,
+                vec![Content::text("reply one")],
+            ))
             .unwrap();
         session.append_message(&Message::user("two")).unwrap();
         session
-            .append_message(&Message::new(Role::Assistant, vec![Content::text("reply two")]))
+            .append_message(&Message::new(
+                Role::Assistant,
+                vec![Content::text("reply two")],
+            ))
             .unwrap();
         session.append_message(&Message::user("three")).unwrap();
         assert_eq!(session.truncate_user_messages(1).unwrap(), 3);
@@ -1458,5 +1497,4 @@ mod tests {
         assert_eq!(session.truncate_user_messages(0).unwrap(), 2);
         assert!(store.load(&id).unwrap().messages.is_empty());
     }
-
 }

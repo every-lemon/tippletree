@@ -93,7 +93,10 @@ impl Tool for IssueListTool {
         match list_issues(&cwd, query.as_deref(), &options).await {
             Ok(issues) => Ok(ToolOutput::new(
                 format_issue_list(&issues),
-                ToolDisplay::new(ToolKind::Other, format!("issue_list · {} issue(s)", issues.len())),
+                ToolDisplay::new(
+                    ToolKind::Other,
+                    format!("issue_list · {} issue(s)", issues.len()),
+                ),
             )),
             Err(error) => Ok(ToolOutput::error(ToolKind::Other, "issue_list", error)),
         }

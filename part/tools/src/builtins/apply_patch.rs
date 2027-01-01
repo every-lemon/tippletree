@@ -156,7 +156,11 @@ fn parse_patch(text: &str) -> Result<Vec<PatchFile>, String> {
     Ok(files)
 }
 
-fn apply_hunks(content: &str, hunks: &[Hunk], force_trailing_newline: bool) -> Result<String, String> {
+fn apply_hunks(
+    content: &str,
+    hunks: &[Hunk],
+    force_trailing_newline: bool,
+) -> Result<String, String> {
     let had_trailing = content.ends_with('\n') || content.is_empty() || force_trailing_newline;
     let mut lines: Vec<String> = if content.is_empty() {
         Vec::new()
@@ -222,8 +226,8 @@ fn apply_file(file: &PatchFile, ctx: &ToolContext) -> Result<(String, String), T
             if let Some(parent) = resolved.parent() {
                 fs::create_dir_all(parent).map_err(|err| ToolError::Io(err.to_string()))?;
             }
-            let content = apply_hunks("", &file.hunks, true)
-                .map_err(|err| ToolError::InvalidArgs(err))?;
+            let content =
+                apply_hunks("", &file.hunks, true).map_err(|err| ToolError::InvalidArgs(err))?;
             fs::write(&resolved, &content).map_err(|err| ToolError::Io(err.to_string()))?;
             ctx.record_content(&resolved, &content);
             Ok(("added".to_string(), new_path.clone()))
@@ -244,8 +248,8 @@ fn apply_file(file: &PatchFile, ctx: &ToolContext) -> Result<(String, String), T
         (Some(old_path), Some(new_path)) => {
             let old_resolved = ctx.check_path(old_path, PathMode::Write)?;
             let new_resolved = ctx.check_path(new_path, PathMode::Write)?;
-            let original = fs::read_to_string(&old_resolved)
-                .map_err(|err| ToolError::Io(err.to_string()))?;
+            let original =
+                fs::read_to_string(&old_resolved).map_err(|err| ToolError::Io(err.to_string()))?;
             let updated = apply_hunks(&original, &file.hunks, false)
                 .map_err(|err| ToolError::InvalidArgs(err))?;
             if let Some(parent) = new_resolved.parent() {
@@ -302,10 +306,7 @@ impl Tool for ApplyPatchTool {
             .get("patch")
             .and_then(Value::as_str)
             .ok_or_else(|| ToolError::InvalidArgs("missing patch".to_string()))?;
-        let force = input
-            .get("force")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
+        let force = input.get("force").and_then(Value::as_bool).unwrap_or(false);
         let files = parse_patch(patch).map_err(ToolError::InvalidArgs)?;
         if !force {
             for file in &files {
@@ -356,26 +357,23 @@ mod tests {
         let tool = ApplyPatchTool;
         let ctx = ToolContext::new(&dir);
         let add = "--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1,2 @@\n+hello\n+world\n";
-        let output = tool
-            .execute(json!({"patch": add}), &ctx)
-            .await
-            .unwrap();
+        let output = tool.execute(json!({"patch": add}), &ctx).await.unwrap();
         assert!(!output.is_error);
-        assert_eq!(fs::read_to_string(dir.join("new.txt")).unwrap(), "hello\nworld\n");
+        assert_eq!(
+            fs::read_to_string(dir.join("new.txt")).unwrap(),
+            "hello\nworld\n"
+        );
 
         let update = "--- a/new.txt\n+++ b/new.txt\n@@ -1,2 +1,2 @@\n hello\n-world\n+tipple\n";
-        let output = tool
-            .execute(json!({"patch": update}), &ctx)
-            .await
-            .unwrap();
+        let output = tool.execute(json!({"patch": update}), &ctx).await.unwrap();
         assert!(output.content.contains("updated new.txt"));
-        assert_eq!(fs::read_to_string(dir.join("new.txt")).unwrap(), "hello\ntipple\n");
+        assert_eq!(
+            fs::read_to_string(dir.join("new.txt")).unwrap(),
+            "hello\ntipple\n"
+        );
 
         let delete = "--- a/new.txt\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-hello\n-tipple\n";
-        let output = tool
-            .execute(json!({"patch": delete}), &ctx)
-            .await
-            .unwrap();
+        let output = tool.execute(json!({"patch": delete}), &ctx).await.unwrap();
         assert!(output.content.contains("deleted new.txt"));
         assert!(!dir.join("new.txt").exists());
         let _ = fs::remove_dir_all(&dir);
@@ -390,20 +388,19 @@ mod tests {
         let sandbox = std::sync::Arc::new(tipple_sandbox::Sandbox::new(&workspace));
         let ctx = ToolContext::new(&workspace).with_sandbox(sandbox);
         let malformed = tool
-            .execute(json!({"patch": "--- a/x\n+++ b/x\n@@ -1,1 +1,1 @@\n+only add\n"}), &ctx)
+            .execute(
+                json!({"patch": "--- a/x\n+++ b/x\n@@ -1,1 +1,1 @@\n+only add\n"}),
+                &ctx,
+            )
             .await;
         assert!(malformed.is_err());
 
         let escaping = "--- /dev/null\n+++ b/../escape.txt\n@@ -0,0 +1,1 @@\n+pwn\n";
-        let output = tool
-            .execute(json!({"patch": escaping}), &ctx)
-            .await;
+        let output = tool.execute(json!({"patch": escaping}), &ctx).await;
         assert!(matches!(output, Err(ToolError::Denied(_))));
         assert!(!dir.join("escape.txt").exists());
 
-        let escaping_via_patch = tool
-            .execute(json!({"patch": "not a patch"}), &ctx)
-            .await;
+        let escaping_via_patch = tool.execute(json!({"patch": "not a patch"}), &ctx).await;
         assert!(escaping_via_patch.is_err());
         let _ = fs::remove_dir_all(&dir);
     }
@@ -421,11 +418,9 @@ mod tests {
             .unwrap();
         fs::write(&file, "external\nworld\n").unwrap();
         let tool = ApplyPatchTool;
-        let patch = "--- a/sample.txt\n+++ b/sample.txt\n@@ -1,2 +1,2 @@\n-external\n+changed\n world\n";
-        let refused = tool
-            .execute(json!({"patch": patch}), &ctx)
-            .await
-            .unwrap();
+        let patch =
+            "--- a/sample.txt\n+++ b/sample.txt\n@@ -1,2 +1,2 @@\n-external\n+changed\n world\n";
+        let refused = tool.execute(json!({"patch": patch}), &ctx).await.unwrap();
         assert!(refused.is_error);
         assert!(refused
             .content

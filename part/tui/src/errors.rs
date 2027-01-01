@@ -113,11 +113,21 @@ pub fn classify_error(message: &str, provider: Option<&str>) -> FriendlyError {
             action_label: None,
         };
     }
-    if has_any(&lower, &["rate limit", "rate-limit", "rate_limit", "429", "too many requests"]) {
+    if has_any(
+        &lower,
+        &[
+            "rate limit",
+            "rate-limit",
+            "rate_limit",
+            "429",
+            "too many requests",
+        ],
+    ) {
         return FriendlyError {
             class: ErrorClass::RateLimit,
             headline: format!("{provider_name} is rate limiting requests"),
-            action: "wait a moment and retry; lower concurrency or check your plan limits".to_string(),
+            action: "wait a moment and retry; lower concurrency or check your plan limits"
+                .to_string(),
             raw,
             action_key: None,
             action_label: None,
@@ -183,11 +193,14 @@ pub fn classify_error(message: &str, provider: Option<&str>) -> FriendlyError {
             "invalid model",
             "model is not available",
         ],
-    ) || lower.contains("404") {
+    ) || lower.contains("404")
+    {
         return FriendlyError {
             class: ErrorClass::ModelNotFound,
             headline: "the requested model was not found".to_string(),
-            action: "run `tipple models` to list available models, then switch with /model or --model".to_string(),
+            action:
+                "run `tipple models` to list available models, then switch with /model or --model"
+                    .to_string(),
             raw,
             action_key: None,
             action_label: None,
@@ -207,8 +220,10 @@ pub fn classify_error(message: &str, provider: Option<&str>) -> FriendlyError {
             "permission denied: invalid",
             "auth rejected",
         ],
-    ) && !has_any(&lower, &["missing api key", "api key not set", "no api key"])
-    {
+    ) && !has_any(
+        &lower,
+        &["missing api key", "api key not set", "no api key"],
+    ) {
         return FriendlyError {
             class: ErrorClass::Auth,
             headline: format!("{provider_name} rejected the API key"),
@@ -264,14 +279,20 @@ mod tests {
 
     #[test]
     fn classifies_missing_key_and_auth_errors() {
-        let error = classify_error("provider configuration error: OPENAI_API_KEY is not set", Some("openai"));
+        let error = classify_error(
+            "provider configuration error: OPENAI_API_KEY is not set",
+            Some("openai"),
+        );
         assert_eq!(error.class, ErrorClass::MissingKey);
         assert_eq!(error.class.exit_code(), 2);
         assert!(error.action.contains("tipple auth set openai"));
         assert!(error.action.contains("OPENAI_API_KEY"));
         assert_eq!(error.action_key, Some('a'));
 
-        let error = classify_error("provider authentication error: 401 Unauthorized", Some("anthropic"));
+        let error = classify_error(
+            "provider authentication error: 401 Unauthorized",
+            Some("anthropic"),
+        );
         assert_eq!(error.class, ErrorClass::Auth);
         assert_eq!(error.class.exit_code(), 3);
         assert!(error.action.contains("tipple auth set anthropic"));
@@ -286,7 +307,10 @@ mod tests {
         assert_eq!(rate.class.exit_code(), 4);
         assert!(rate.action.to_lowercase().contains("retry"));
 
-        let context = classify_error("provider context overflow: maximum context length exceeded", Some("openai"));
+        let context = classify_error(
+            "provider context overflow: maximum context length exceeded",
+            Some("openai"),
+        );
         assert_eq!(context.class, ErrorClass::ContextOverflow);
         assert_eq!(context.class.exit_code(), 5);
         assert!(context.action.contains("compact"));
@@ -296,7 +320,10 @@ mod tests {
         assert_eq!(network.class.exit_code(), 6);
         assert!(network.action.to_lowercase().contains("network"));
 
-        let model = classify_error("provider returned status 404: model_not_found", Some("openai"));
+        let model = classify_error(
+            "provider returned status 404: model_not_found",
+            Some("openai"),
+        );
         assert_eq!(model.class, ErrorClass::ModelNotFound);
         assert_eq!(model.class.exit_code(), 7);
         assert!(model.action.contains("tipple models"));
@@ -314,7 +341,9 @@ mod tests {
         assert_eq!(error.class.exit_code(), 1);
         assert!(error.one_line().contains("something odd happened"));
         let lines = error.detail_lines(true);
-        assert!(lines.iter().any(|line| line.contains("detail: something odd happened")));
+        assert!(lines
+            .iter()
+            .any(|line| line.contains("detail: something odd happened")));
         let lines = error.detail_lines(false);
         assert!(!lines.iter().any(|line| line.starts_with("detail:")));
     }

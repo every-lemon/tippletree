@@ -99,7 +99,8 @@ impl Sandbox {
     }
 
     pub fn allow_path(mut self, path: impl Into<PathBuf>) -> Self {
-        self.allowed_paths.push(canonicalize_best(&normalize_lexical(&path.into())));
+        self.allowed_paths
+            .push(canonicalize_best(&normalize_lexical(&path.into())));
         self
     }
 
@@ -214,7 +215,11 @@ impl Sandbox {
             if rule.tool != tool || !pattern_matches(&rule.pattern, candidates) {
                 continue;
             }
-            let specificity = rule.pattern.chars().filter(|character| !matches!(character, '*' | '?' | '[' | ']')).count();
+            let specificity = rule
+                .pattern
+                .chars()
+                .filter(|character| !matches!(character, '*' | '?' | '[' | ']'))
+                .count();
             let priority = rule.decision.priority();
             let replace = match &best {
                 Some((best_specificity, best_priority, _)) => {
@@ -397,16 +402,7 @@ fn canonicalize_best(path: &Path) -> PathBuf {
 
 fn forbidden_shell_reason(command: &str) -> Option<String> {
     const BLOCKED: [&str; 10] = [
-        "kill",
-        "pkill",
-        "killall",
-        "shutdown",
-        "reboot",
-        "halt",
-        "poweroff",
-        "mkfs",
-        "dd",
-        "init",
+        "kill", "pkill", "killall", "shutdown", "reboot", "halt", "poweroff", "mkfs", "dd", "init",
     ];
     for token in command.split(|character: char| {
         character.is_whitespace()
@@ -428,7 +424,9 @@ fn pattern_matches(pattern: &str, candidates: &[String]) -> bool {
         return true;
     }
     match glob::Pattern::new(pattern) {
-        Ok(compiled) => candidates.iter().any(|candidate| compiled.matches(candidate)),
+        Ok(compiled) => candidates
+            .iter()
+            .any(|candidate| compiled.matches(candidate)),
         Err(_) => candidates.iter().any(|candidate| candidate == pattern),
     }
 }
@@ -480,9 +478,9 @@ fn argument_candidates(tool: &str, args: &Value, workspace_root: &Path) -> Vec<S
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use std::fs;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use serde_json::json;
 
     static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
@@ -670,11 +668,17 @@ mod tests {
             .with_config_file(&config_file)
             .allow_path(&home);
         assert!(matches!(
-            sandbox.check_path(home.join(".ssh/authorized_keys").to_str().unwrap(), PathMode::Write),
+            sandbox.check_path(
+                home.join(".ssh/authorized_keys").to_str().unwrap(),
+                PathMode::Write
+            ),
             Err(SandboxError::Sensitive(_))
         ));
         assert!(matches!(
-            sandbox.check_path(home.join(".git-credentials").to_str().unwrap(), PathMode::Write),
+            sandbox.check_path(
+                home.join(".git-credentials").to_str().unwrap(),
+                PathMode::Write
+            ),
             Err(SandboxError::Sensitive(_))
         ));
         assert!(matches!(
@@ -784,10 +788,19 @@ mod tests {
     fn config_permissions_fallback_to_default() {
         let mut config = Config::default();
         config.tools.default = Permission::Deny;
-        config.tools.permissions.insert("read".to_string(), Permission::Allow);
+        config
+            .tools
+            .permissions
+            .insert("read".to_string(), Permission::Allow);
         let dir = TempDir::new("fallback");
         let sandbox = Sandbox::from_config(&config, &dir.path);
-        assert_eq!(sandbox.resolve("read", &json!({"path": "a"})), Decision::Allow);
-        assert_eq!(sandbox.resolve("write", &json!({"path": "a"})), Decision::Deny);
+        assert_eq!(
+            sandbox.resolve("read", &json!({"path": "a"})),
+            Decision::Allow
+        );
+        assert_eq!(
+            sandbox.resolve("write", &json!({"path": "a"})),
+            Decision::Deny
+        );
     }
 }

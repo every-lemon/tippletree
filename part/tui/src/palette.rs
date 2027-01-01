@@ -13,13 +13,7 @@ pub struct PaletteItem {
 }
 
 impl PaletteItem {
-    pub fn new(
-        id: &str,
-        title: &str,
-        description: &str,
-        hint: &str,
-        keywords: &[&str],
-    ) -> Self {
+    pub fn new(id: &str, title: &str, description: &str, hint: &str, keywords: &[&str]) -> Self {
         Self {
             id: id.to_string(),
             title: title.to_string(),
@@ -91,12 +85,7 @@ pub fn rank_items(query: &str, items: &[PaletteItem], recent: &[String]) -> Vec<
         .enumerate()
         .filter_map(|(index, item)| score_item(query, item).map(|score| (score, index, item)))
         .collect();
-    scored.sort_by(|left, right| {
-        right
-            .0
-            .cmp(&left.0)
-            .then_with(|| left.1.cmp(&right.1))
-    });
+    scored.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
     scored
         .into_iter()
         .take(MAX_PALETTE_ITEMS)
@@ -194,7 +183,9 @@ mod tests {
         let session_matches = rank_items("session", &items, &[]);
         assert_eq!(session_matches.len(), 2);
         assert!(session_matches.iter().any(|item| item.id == "session.new"));
-        assert!(session_matches.iter().any(|item| item.id == "session.switch"));
+        assert!(session_matches
+            .iter()
+            .any(|item| item.id == "session.switch"));
         assert!(ranked.len() <= MAX_PALETTE_ITEMS);
     }
 

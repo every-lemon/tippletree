@@ -33,7 +33,10 @@ impl ContextBundle {
     }
 
     pub fn sources(&self) -> Vec<PathBuf> {
-        self.documents.iter().map(|document| document.path.clone()).collect()
+        self.documents
+            .iter()
+            .map(|document| document.path.clone())
+            .collect()
     }
 
     pub fn prompt(&self) -> String {
@@ -43,7 +46,10 @@ impl ContextBundle {
             if content.is_empty() {
                 continue;
             }
-            sections.push(format!("Context from {}:\n{content}", document.path.display()));
+            sections.push(format!(
+                "Context from {}:\n{content}",
+                document.path.display()
+            ));
         }
         if let Some(system) = &self.system_prompt {
             let system = system.trim();
@@ -241,12 +247,7 @@ mod tests {
             .collect();
         assert_eq!(
             contents,
-            vec![
-                "global rules",
-                "root rules",
-                "mid rules",
-                "leaf rules"
-            ]
+            vec!["global rules", "root rules", "mid rules", "leaf rules"]
         );
         assert_eq!(bundle.documents[0].scope, ContextScope::Global);
         assert_eq!(bundle.documents[1].scope, ContextScope::Project);

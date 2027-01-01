@@ -162,12 +162,7 @@ impl WorkspacePicker {
                 Some((score, index, entry))
             })
             .collect();
-        scored.sort_by(|left, right| {
-            right
-                .0
-                .cmp(&left.0)
-                .then_with(|| left.1.cmp(&right.1))
-        });
+        scored.sort_by(|left, right| right.0.cmp(&left.0).then_with(|| left.1.cmp(&right.1)));
         scored.into_iter().map(|(_, _, entry)| entry).collect()
     }
 
@@ -302,7 +297,11 @@ mod tests {
         let root = temp_dir("list");
         let dir = project(&root);
         let picker = open_picker(&dir.display().to_string(), Vec::new());
-        let names: Vec<String> = picker.entries.iter().map(|entry| entry.name.clone()).collect();
+        let names: Vec<String> = picker
+            .entries
+            .iter()
+            .map(|entry| entry.name.clone())
+            .collect();
         assert_eq!(names[0], ".");
         assert_eq!(names[1], "..");
         assert!(names.contains(&"docs".to_string()));
@@ -345,19 +344,41 @@ mod tests {
         let root = temp_dir("browse");
         let dir = project(&root);
         let mut picker = open_picker(&dir.display().to_string(), Vec::new());
-        assert!(browse_into(&mut picker, &dir.join("src").display().to_string()));
-        assert_eq!(picker.current, dir.join("src").canonicalize().unwrap().display().to_string());
+        assert!(browse_into(
+            &mut picker,
+            &dir.join("src").display().to_string()
+        ));
+        assert_eq!(
+            picker.current,
+            dir.join("src")
+                .canonicalize()
+                .unwrap()
+                .display()
+                .to_string()
+        );
         assert!(go_parent(&mut picker));
-        assert_eq!(picker.current, dir.canonicalize().unwrap().display().to_string());
+        assert_eq!(
+            picker.current,
+            dir.canonicalize().unwrap().display().to_string()
+        );
         picker.query = dir.join("docs").display().to_string();
         assert!(is_path_query(&picker.query));
         assert_eq!(
             picker.selected_path(),
-            Some(dir.join("docs").canonicalize().unwrap().display().to_string())
+            Some(
+                dir.join("docs")
+                    .canonicalize()
+                    .unwrap()
+                    .display()
+                    .to_string()
+            )
         );
         assert!(picker.visible_entries().is_empty());
         picker.query = "s".to_string();
-        assert_eq!(picker.selected_path(), Some(dir.join("src").display().to_string()));
+        assert_eq!(
+            picker.selected_path(),
+            Some(dir.join("src").display().to_string())
+        );
         let _ = fs::remove_dir_all(&root);
     }
 
