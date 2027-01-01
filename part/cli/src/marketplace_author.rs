@@ -300,7 +300,7 @@ mod tests {
         let dir = plugin_dir(
             &root,
             "rust-review",
-            "name = \"rust-review\"\nversion = \"1.0.0\"\ndescription = \"Review Rust diffs\"\nskills = \"skills\"\n\n[[hooks]]\nevent = \"before_tool\"\ncommand = \"hooks/check.sh\"\n",
+            "name = \"rust-review\"\nversion = \"1.0.0\"\ndescription = \"Review Rust diffs\"\nskills = \"skills\"\n\n[[hooks]]\nevent = \"pre_tool_use\"\ncommand = \"hooks/check.sh\"\n",
         );
         fs::create_dir_all(dir.join("skills")).unwrap();
         fs::write(dir.join("skills").join("SKILL.md"), "# skill\n").unwrap();
@@ -327,12 +327,12 @@ mod tests {
         let dir = plugin_dir(
             &root,
             "broken",
-            "name = \"broken\"\nversion = \"1.0.0\"\ndescription = \"\"\n\n[[hooks]]\nevent = \"before_tool\"\ncommand = \"hooks/missing.sh\"\n",
+            "name = \"broken\"\nversion = \"1.0.0\"\ndescription = \"\"\n\n[[hooks]]\nevent = \"pre_tool_use\"\ncommand = \"hooks/missing.sh\"\n",
         );
         let errors = validate_plugin_dir(&dir).unwrap_err();
         assert_eq!(errors.len(), 1, "{errors:?}");
         assert!(
-            errors[0].contains("hook `before_tool` command `hooks/missing.sh` does not exist"),
+            errors[0].contains("hook `pre_tool_use` command `hooks/missing.sh` does not exist"),
             "{errors:?}"
         );
         let missing = validate_plugin_dir(&root.join("nope")).unwrap_err();
