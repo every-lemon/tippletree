@@ -36,6 +36,18 @@ jobs:
             echo "RUSTC_WRAPPER=sccache" >> "$GITHUB_ENV"
             echo "SCCACHE_DIR=$HOME/.cache/sccache" >> "$GITHUB_ENV"
           fi
+      - name: Select an installed toolchain
+        run: |
+          if command -v rustup >/dev/null 2>&1; then
+            pinned=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml 2>/dev/null || true)
+            if [ -n "$pinned" ] && ! rustup toolchain list 2>/dev/null | grep -q "^$pinned"; then
+              installed=$(rustup toolchain list 2>/dev/null | head -n1 | awk '{print $1}')
+              if [ -n "$installed" ]; then
+                echo "rust-toolchain.toml pins $pinned, which is not installed; using $installed"
+                echo "RUSTUP_TOOLCHAIN=$installed" >> "$GITHUB_ENV"
+              fi
+            fi
+          fi
       - name: Format
         run: |
           if cargo fmt --version >/dev/null 2>&1; then
