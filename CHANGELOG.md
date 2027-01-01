@@ -7,12 +7,23 @@ First release of TippleTree, a terminal coding agent.
 ### CLI
 - Consensus edits: `[second_opinion] consensus = true` gates `write`, `edit`, and `apply_patch` (configurable via `consensus_tools`) on approval from a different reviewer model route before the tool runs, returning the rejection reason to the agent; `block_on_unavailable` controls fail-closed behavior when no reviewer route is reachable.
 - Offline mode: `--offline`, `TIPPLETREE_OFFLINE=1`, or `[general] offline = true` refuses network tools (`web_search`, `web_fetch`, issue tracker), disables update checks, and allows only local model providers (`ollama` or a localhost `base_url`); `tipple config set general.offline true` edits the setting.
+- Update channels: `[general] update_channel = "stable" | "beta" | "nightly"` (edited with `tipple config set general.update_channel`) and `tipple update --channel <name>` select which GitHub releases the updater and TUI update notice consider; `stable` accepts published releases only, `beta` adds `-beta`/`-rc` pre-releases, and `nightly` accepts nightly pre-releases too.
 
 - `tipple stats [--days N] [--json]` cost analytics over the usage ledger:
   spend, input/output and cache tokens, requests, distinct sessions, cost and
   token averages, the peak day, a daily spend series with bars, and model and
   provider shares for the rolling window (default 30 days).
 
+- Commit signing and branch protection awareness: `tipple signing status` and
+  `tipple signing setup [--format ssh|gpg] [--key <path-or-id>] [--email <addr>]`
+  create an ed25519 SSH signing key with an `allowed_signers` file or wire a
+  GPG key, and report format, signing key, `commit.gpgsign`, tool availability
+  and readiness notes; `tipple protect [branch] [--repo] [--json]` reads GitHub
+  branch protection (required checks, required reviews, admin enforcement,
+  force-push/deletion rules), and `tipple pr create` prints a `note:` about the
+  base branch's required checks or reviews; chat has `/signing` and `/protect`;
+  the app-server exposes `signing/status` and `protection/check` (with a
+  `protection/checked` notification).
 - Safe mode for untrusted repositories: `--safe`, `[safe_mode] enabled = true`
   (`tipple config set safe_mode.enabled true`), `TIPPLE_SAFE_MODE=1`, or a
   `.tippletree/safe-mode` marker file denies network tools and shell network
@@ -62,6 +73,10 @@ First release of TippleTree, a terminal coding agent.
 - OS keychain for API keys and config profiles: `tipple auth set` stores keys in libsecret (`secret-tool`) or the macOS Keychain with a `0600` `secrets.toml` fallback, `auth status|remove|migrate` report and manage sources, and plaintext keys move out of `config.toml`; named profiles (`profiles/<name>.toml` overlays) switch per project via `.tippletree/profile`, `--profile`, or `general.profile` with `tipple config profile list|show|create|use|off|set|delete`; TUI, chat, and `tipple serve` hot-reload config edits with validation, keeping the last good config and reporting invalid edits (`config/reloaded` / `config/error`).
 - Semantic code search: `semantic_search` tool, `tipple search --semantic <query>` (`--rebuild`, `--json`), and a semantic mode toggle in the TUI search overlay; symbol-aware code chunking, a lazy incremental index under the state directory keyed by canonical repo (gitignored, binary, symlink, and oversized files skipped), optional local embeddings via Ollama/llama.cpp with a deterministic offline token/symbol ranking fallback, and `[semantic_search]` config.
 - Role-based model routing (`[roles]`): planner, coder, summariser, and subagent defaults plus per-tool overrides, provider/model/reasoning route selection, ordered fallback chains with short backoff for rate limits/5xx/timeouts/context overflow, non-fallback auth reporting, cost-aware summariser defaults, `tipple models roles`, and role details in `tipple config show`.
+- Worklog and time tracking: `tipple worklog start|stop|add|list|summary|status`
+  records time per task and session in `<state dir>/worklog/` (one active timer,
+  manual minute entries with notes, filters by session, task, and days, and
+  totals grouped by task and session, with `--json` output).
 - `tipple run` one-shot agent runs with `--model`, `--provider`, `--cwd`,
   `--max-turns`, `--resume`, `--agent`, `--demo`, and `--json` event output,
   streaming text, tool activity, and per-run token usage.
@@ -181,6 +196,10 @@ First release of TippleTree, a terminal coding agent.
   files; deny-listed hosts are blocked; decisions are written to the audit
   log; `tipple safeguard egress check <command>` / `--url` and richer TUI and
   app-server confirmation payloads.
+- Test runner integration: the `test_run` tool detects cargo test, go test,
+  vitest, jest, npm test, and pytest, forwards name filters and command
+  overrides, and returns structured results with pass/fail/ignored counts
+  and failing test names, files, lines, and messages.
 - Package manager tools: `package_projects` detects manifests, package
   managers, lockfiles, and declared dependencies across cargo, npm, pnpm,
   yarn, uv, and pip; `package_add` and `package_remove` run the project's
