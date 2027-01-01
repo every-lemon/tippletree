@@ -44,6 +44,7 @@ writes `config.toml` for you.
 | `tipple sessions [--search <q>]` | List saved sessions, or search them with `--cwd`, `--model`, `--since <days>` filters |
 | `tipple sessions export\|import\|prune` | Export a session (`--format json\|md`, `-o file`), import a JSON export, or prune sessions older than `--older-than <days>` |
 | `tipple usage [--days N] [--json]` | Show spend totals by day, model, and provider from the usage ledger |
+| `tipple memory [add "<text>" [--project]] [remove <index-or-text>]` | List, add, or remove persistent global/project memory entries |
 | `tipple config` | Print the resolved config path and effective defaults |
 | `tipple doctor` | Diagnose config, providers, state dir, sandbox, update reachability, terminal |
 | `tipple hooks list` | Show configured lifecycle hooks (event, matcher, timeout, command) |
@@ -63,6 +64,10 @@ writes `config.toml` for you.
   `/settings`, `/theme`, `/find`, `/mouse`, `/animations`, `/clear`, `/help`,
   `/undo`, `/checkpoints`, `/copy`, `/tool`, `/export`, `/skill`, `/quit`) plus command templates from `.tippletree/commands` and
   `~/.config/tippletree/commands`, and an `@` file mention picker.
+- Memory: `/memory` opens an overlay listing global and project memory
+  entries with scope tags; press `a` to add from a prompt (`Tab` toggles
+  global/project) and `d` to remove the selected entry. The settings overlay
+  shows a Memory row with the entry count.
 - Workspaces: `/cwd [path]` switches the session root (new session rooted
   there), with a picker overlay that browses from the current folder upward or
   accepts a typed path, fuzzy-filters recent projects from

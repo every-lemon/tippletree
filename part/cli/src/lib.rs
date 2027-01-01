@@ -181,6 +181,28 @@ pub struct UsageArgs {
 }
 
 #[derive(Subcommand, Debug)]
+pub enum MemoryAction {
+    #[command(about = "Add a memory entry")]
+    Add {
+        #[arg(help = "Memory text")]
+        text: Vec<String>,
+        #[arg(long, help = "Store in project memory instead of global")]
+        project: bool,
+    },
+    #[command(about = "Remove a memory entry by index or text")]
+    Remove {
+        #[arg(help = "Entry index from `tipple memory` or its text")]
+        target: Vec<String>,
+    },
+}
+
+#[derive(Args, Debug)]
+pub struct MemoryArgs {
+    #[command(subcommand)]
+    pub action: Option<MemoryAction>,
+}
+
+#[derive(Subcommand, Debug)]
 pub enum Command {
     #[command(about = "Run a prompt in one shot")]
     Run(RunArgs),
@@ -192,6 +214,8 @@ pub enum Command {
     Sessions(SessionsArgs),
     #[command(about = "Show usage totals by day, model, and provider")]
     Usage(UsageArgs),
+    #[command(about = "List, add, or remove persistent memory entries")]
+    Memory(MemoryArgs),
     #[command(about = "Check for and apply updates")]
     Update(UpdateArgs),
     #[command(about = "Print the resolved config path and defaults")]
@@ -896,6 +920,118 @@ fn skills_command(args: SkillsArgs) -> Output {
     }
 }
 
+pub fn format_memory_list(
+    entries: &[tipple_config::MemoryEntry],
+    paths: &tipple_config::MemoryPaths,
+) -> String {
+    let mut out = String::new();
+    out.push_str(&format!("global  {}\n", paths.global.display()));
+    let global: Vec<(usize, &tipple_config::MemoryEntry)> = entries
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| entry.scope == tipple_config::MemoryScope::Global)
+        .collect();
+    if global.is_empty() {
+        out.push_str("  (none)\n");
+    }
+    for (index, entry) in &global {
+        out.push_str(&format!("  {}. {}\n", index + 1, entry.text));
+    }
+    out.push_str(&format!("project {}\n", paths.project.display()));
+    let project: Vec<(usize, &tipple_config::MemoryEntry)> = entries
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| entry.scope == tipple_config::MemoryScope::Project)
+        .collect();
+    if project.is_empty() {
+        out.push_str("  (none)\n");
+    }
+    for (index, entry) in &project {
+        out.push_str(&format!("  {}. {}\n", index + 1, entry.text));
+    }
+    out.push_str("add: tipple memory add \"text\" [--project]");
+    out
+}
+
+fn memory_command(args: MemoryArgs) -> Output {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let store = tipple_config::MemoryStore::from_project_root(&cwd);
+    match args.action {
+        None => match store.list() {
+            Ok(entries) => Output::ok(format_memory_list(&entries, store.paths())),
+            Err(err) => Output::error(format!("tipple memory: {err}")),
+        },
+        Some(MemoryAction::Add { text, project }) => {
+            let text = text.join(" ");
+            let scope = if project {
+                tipple_config::MemoryScope::Project
+            } else {
+                tipple_config::MemoryScope::Global
+            };
+            match store.add(scope, &text) {
+                Ok(entry) => Output::ok(format!(
+                    "added to {} memory: {}",
+                    scope.as_str(),
+                    entry.text
+                )),
+                Err(err) => Output::error(format!("tipple memory: {err}")),
+            }
+        }
+        Some(MemoryAction::Remove { target }) => {
+            let target = target.join(" ");
+            match remove_memory_entry(&store, &target) {
+                Ok(message) => Output::ok(message),
+                Err(err) => Output::error(format!("tipple memory: {err}")),
+            }
+        }
+    }
+}
+
+fn remove_memory_entry(
+    store: &tipple_config::MemoryStore,
+    target: &str,
+) -> Result<String, tipple_config::MemoryError> {
+    let entries = store.list()?;
+    if let Ok(index) = target.trim().parse::<usize>() {
+        if index >= 1 && index <= entries.len() {
+            let entry = &entries[index - 1];
+            store.remove(Some(entry.scope), &entry.text)?;
+            return Ok(format!(
+                "removed {} memory entry {}: {}",
+                entry.scope.as_str(),
+                index,
+                entry.text
+            ));
+        }
+    }
+    let removed = store.remove(None, target)?;
+    if removed > 0 {
+        return Ok(format!("removed memory entry: {}", target.trim()));
+    }
+    let needle = target.trim().to_ascii_lowercase();
+    let matches: Vec<&tipple_config::MemoryEntry> = entries
+        .iter()
+        .filter(|entry| entry.text.to_ascii_lowercase().contains(&needle))
+        .collect();
+    if matches.len() == 1 {
+        let entry = matches[0];
+        store.remove(Some(entry.scope), &entry.text)?;
+        return Ok(format!(
+            "removed {} memory entry: {}",
+            entry.scope.as_str(),
+            entry.text
+        ));
+    }
+    if matches.len() > 1 {
+        return Err(tipple_config::MemoryError::Invalid(format!(
+            "multiple entries match: {target}"
+        )));
+    }
+    Err(tipple_config::MemoryError::Invalid(format!(
+        "no memory entry matches: {target}"
+    )))
+}
+
 fn usage_totals_json(totals: &tipple_tui::usage::UsageTotalsView) -> serde_json::Value {
     serde_json::json!({
         "cost_usd": totals.cost_micros as f64 / 1_000_000.0,
@@ -996,6 +1132,7 @@ pub fn execute(cli: Cli) -> Output {
         },
         Some(Command::Sessions(args)) => sessions_command(args),
         Some(Command::Usage(args)) => usage_command(args),
+        Some(Command::Memory(args)) => memory_command(args),
         Some(Command::Hooks(args)) => match args.action {
             None | Some(HooksAction::List) => hooks_command(),
         },
@@ -1711,6 +1848,80 @@ mod tests {
             }
             _ => panic!("expected run args"),
         }
+    }
+
+    #[test]
+    fn memory_subcommands_parse_arguments() {
+        let list = Cli::try_parse_from(["tipple", "memory"]).expect("memory");
+        match list.command {
+            Some(Command::Memory(args)) => assert!(args.action.is_none()),
+            _ => panic!("expected memory"),
+        }
+        let add = Cli::try_parse_from(["tipple", "memory", "add", "prefer", "small", "diffs"])
+            .expect("memory add");
+        match add.command {
+            Some(Command::Memory(args)) => match args.action {
+                Some(MemoryAction::Add { text, project }) => {
+                    assert_eq!(text.join(" "), "prefer small diffs");
+                    assert!(!project);
+                }
+                _ => panic!("expected memory add"),
+            },
+            _ => panic!("expected memory"),
+        }
+        let project = Cli::try_parse_from(["tipple", "memory", "add", "--project", "use tabs"])
+            .expect("memory add project");
+        match project.command {
+            Some(Command::Memory(args)) => match args.action {
+                Some(MemoryAction::Add { text, project }) => {
+                    assert_eq!(text.join(" "), "use tabs");
+                    assert!(project);
+                }
+                _ => panic!("expected memory add"),
+            },
+            _ => panic!("expected memory"),
+        }
+        let remove = Cli::try_parse_from(["tipple", "memory", "remove", "2"]).expect("remove");
+        match remove.command {
+            Some(Command::Memory(args)) => match args.action {
+                Some(MemoryAction::Remove { target }) => assert_eq!(target.join(" "), "2"),
+                _ => panic!("expected memory remove"),
+            },
+            _ => panic!("expected memory"),
+        }
+    }
+
+    #[test]
+    fn memory_list_formats_scopes_paths_and_numbered_entries() {
+        use tipple_config::{MemoryEntry, MemoryPaths, MemoryScope};
+        let paths = MemoryPaths {
+            global: PathBuf::from("/home/u/.config/tippletree/memory.md"),
+            project: PathBuf::from("/repo/.tippletree/memory.md"),
+        };
+        let entries = vec![
+            MemoryEntry {
+                scope: MemoryScope::Global,
+                text: "Answer in plain prose".to_string(),
+            },
+            MemoryEntry {
+                scope: MemoryScope::Project,
+                text: "Prefer small diffs".to_string(),
+            },
+            MemoryEntry {
+                scope: MemoryScope::Project,
+                text: "Run cargo test before pushing".to_string(),
+            },
+        ];
+        let text = format_memory_list(&entries, &paths);
+        assert!(text.contains("global  /home/u/.config/tippletree/memory.md"));
+        assert!(text.contains("project /repo/.tippletree/memory.md"));
+        assert!(text.contains("  1. Answer in plain prose"));
+        assert!(text.contains("  2. Prefer small diffs"));
+        assert!(text.contains("  3. Run cargo test before pushing"));
+        assert!(text.contains("tipple memory add"));
+        let empty = format_memory_list(&[], &paths);
+        assert!(empty.contains("global"));
+        assert!(empty.contains("(none)"));
     }
 
 }

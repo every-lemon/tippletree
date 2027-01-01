@@ -2004,7 +2004,7 @@ fn draw_settings_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
     }
     let theme = state.theme;
     let progress = state.overlay_progress();
-    let overlay = animated_rect(area, 72, 16, progress);
+    let overlay = animated_rect(area, 72, 17, progress);
     frame.render_widget(Clear, overlay);
     let block = Block::bordered()
         .border_style(Style::default().fg(fade_color(theme.accent, progress)))
@@ -2048,6 +2048,14 @@ fn draw_settings_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
                 0 => "none".to_string(),
                 1 => "1 loaded".to_string(),
                 count => format!("{count} loaded"),
+            },
+        ),
+        (
+            "Memory",
+            match state.memory_entries.len() {
+                0 => "none".to_string(),
+                1 => "1 entry".to_string(),
+                count => format!("{count} entries"),
             },
         ),
         ("Close", "Esc".to_string()),
@@ -2465,6 +2473,118 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
             Style::default().fg(theme.muted),
         )));
         frame.render_widget(Paragraph::new(lines).block(block), help_area);
+    }
+
+    if let Some(overlay) = &state.memory_overlay {
+        let adding = overlay.adding.is_some();
+        let rows = if adding {
+            4
+        } else {
+            state.memory_entries.len().clamp(1, 10) as u16 + 4
+        };
+        let height = (rows + 2).min(area.height);
+        let width = area.width.saturating_sub(8).min(76);
+        let overlay_area = animated_rect(area, width, height, progress);
+        frame.render_widget(Clear, overlay_area);
+        let block = Block::bordered()
+            .border_style(Style::default().fg(fade_color(theme.accent, progress)))
+            .title(Span::styled(
+                " Memory ",
+                overlay_title_style(progress, theme.accent),
+            ));
+        let mut lines: Vec<Line<'static>> = Vec::new();
+        if let Some(buffer) = &overlay.adding {
+            lines.push(Line::from(vec![
+                Span::styled("  scope: ", Style::default().fg(theme.muted)),
+                Span::styled(
+                    overlay.add_scope.as_str().to_string(),
+                    Style::default().fg(theme.accent).add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(
+                    "  (Tab toggles global / project)",
+                    Style::default().fg(theme.muted),
+                ),
+            ]));
+            lines.push(Line::from(vec![
+                Span::styled(
+                    "  > ",
+                    Style::default()
+                        .fg(theme.accent)
+                        .add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(format!("{buffer}▊"), Style::default().fg(theme.foreground)),
+            ]));
+            if let Some(message) = &overlay.message {
+                lines.push(Line::from(Span::styled(
+                    format!("  {message}"),
+                    Style::default().fg(theme.warning),
+                )));
+            }
+            lines.push(Line::from(Span::styled(
+                "  Enter save · Tab scope · Esc cancel",
+                Style::default().fg(theme.muted),
+            )));
+        } else {
+            if state.memory_entries.is_empty() {
+                lines.push(Line::from(Span::styled(
+                    "  no memory entries — press a to add one",
+                    Style::default().fg(theme.muted),
+                )));
+            }
+            let max_rows = height.saturating_sub(5).max(1) as usize;
+            let selected = overlay
+                .selected
+                .min(state.memory_entries.len().saturating_sub(1));
+            let offset = if selected >= max_rows {
+                selected + 1 - max_rows
+            } else {
+                0
+            };
+            for (index, entry) in state
+                .memory_entries
+                .iter()
+                .enumerate()
+                .skip(offset)
+                .take(max_rows)
+            {
+                let is_selected = index == selected;
+                let base_style = if is_selected {
+                    Style::default()
+                        .fg(theme.selected_fg)
+                        .bg(theme.accent)
+                        .add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().fg(theme.foreground)
+                };
+                let scope_style = if is_selected {
+                    base_style
+                } else {
+                    Style::default()
+                        .fg(if entry.scope == tipple_config::MemoryScope::Global {
+                            theme.accent
+                        } else {
+                            theme.tool
+                        })
+                };
+                let marker = if is_selected { "▸ " } else { "  " };
+                lines.push(Line::from(vec![
+                    Span::styled(format!("  {marker}"), base_style),
+                    Span::styled(format!("[{:<7}] ", entry.scope.as_str()), scope_style),
+                    Span::styled(entry.text.clone(), base_style),
+                ]));
+            }
+            if let Some(message) = &overlay.message {
+                lines.push(Line::from(Span::styled(
+                    format!("  {message}"),
+                    Style::default().fg(theme.warning),
+                )));
+            }
+            lines.push(Line::from(Span::styled(
+                "  a add · d remove · ↑↓ move · Esc close",
+                Style::default().fg(theme.muted),
+            )));
+        }
+        frame.render_widget(Paragraph::new(lines).block(block), overlay_area);
     }
 
     if let Some(picker) = &state.workspace_picker {
@@ -3592,6 +3712,62 @@ mod tests {
         let text = render(&mut state, 140, 30);
         assert!(text.contains("app"));
         assert!(text.contains("main"));
+    }
+
+    #[test]
+    fn memory_overlay_renders_entries_scope_and_add_prompt() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.memory_overlay = Some(crate::state::MemoryOverlay {
+            selected: 0,
+            adding: None,
+            add_scope: tipple_config::MemoryScope::Project,
+            message: None,
+        });
+        state.memory_entries = vec![
+            tipple_config::MemoryEntry {
+                scope: tipple_config::MemoryScope::Global,
+                text: "Answer in plain prose".to_string(),
+            },
+            tipple_config::MemoryEntry {
+                scope: tipple_config::MemoryScope::Project,
+                text: "Prefer small diffs".to_string(),
+            },
+        ];
+        let text = render(&mut state, 140, 34);
+        assert!(text.contains("Memory"));
+        assert!(text.contains("[global ] Answer in plain prose"));
+        assert!(text.contains("[project] Prefer small diffs"));
+        assert!(text.contains("a add"));
+        state.memory_overlay = Some(crate::state::MemoryOverlay {
+            selected: 0,
+            adding: Some("Use tabs".to_string()),
+            add_scope: tipple_config::MemoryScope::Global,
+            message: None,
+        });
+        let text = render(&mut state, 140, 34);
+        assert!(text.contains("Use tabs"));
+        assert!(text.contains("scope: global"));
+        assert!(text.contains("Tab toggles"));
+    }
+
+    #[test]
+    fn settings_shows_memory_count() {
+        let mut state = TuiState::new();
+        state.settings_open = true;
+        state.memory_entries = vec![tipple_config::MemoryEntry {
+            scope: tipple_config::MemoryScope::Project,
+            text: "one".to_string(),
+        }];
+        let text = render(&mut state, 120, 34);
+        assert!(text.contains("Memory"));
+        assert!(text.contains("1 entry"));
+        state.memory_entries.push(tipple_config::MemoryEntry {
+            scope: tipple_config::MemoryScope::Global,
+            text: "two".to_string(),
+        });
+        let text = render(&mut state, 120, 34);
+        assert!(text.contains("2 entries"));
     }
 
 }

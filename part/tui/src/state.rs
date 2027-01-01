@@ -31,10 +31,11 @@ pub const BUILTIN_AGENTS: [(&str, &str); 3] = [
 
 pub const LONG_TURN_MS: u64 = 1500;
 
-pub const COMMANDS: [(&str, &str); 22] = [
+pub const COMMANDS: [(&str, &str); 23] = [
     ("/agent", "Switch agent mode (general, plan, explore)"),
     ("/usage", "Show usage totals from the ledger"),
     ("/cwd", "Switch workspace directory"),
+    ("/memory", "Show, add, or remove saved memory entries"),
     ("/skill", "Run a skill by name (prompts when omitted)"),
     ("/checkpoints", "Browse and revert file checkpoints"),
     ("/copy", "Copy the last assistant reply"),
@@ -172,6 +173,14 @@ pub struct ModelPicker {
 pub struct CommandPalette {
     pub query: String,
     pub selected: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemoryOverlay {
+    pub selected: usize,
+    pub adding: Option<String>,
+    pub add_scope: tipple_config::MemoryScope,
+    pub message: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -612,6 +621,8 @@ pub struct TuiState {
     pub workspace_picker: Option<crate::workspaces::WorkspacePicker>,
     pub workspace_recents: Vec<String>,
     pub last_diagnostics: Option<crate::diagnostics::DiagnosticsSummary>,
+    pub memory_overlay: Option<MemoryOverlay>,
+    pub memory_entries: Vec<tipple_config::MemoryEntry>,
 }
 
 impl Default for TuiState {
@@ -714,6 +725,8 @@ impl TuiState {
             workspace_picker: None,
             workspace_recents: Vec::new(),
             last_diagnostics: None,
+            memory_overlay: None,
+            memory_entries: Vec::new(),
         }
     }
 
@@ -890,6 +903,7 @@ impl TuiState {
             PaletteItem::new("cmd:/export", "Export transcript", "Write the transcript as markdown", "/export", &["export", "save", "markdown", "session"]),
             PaletteItem::new("cmd:/cwd", "Switch workspace", "Open the workspace picker", "/cwd", &["workspace", "cwd", "directory", "project"]),
             PaletteItem::new("model.pick", "Switch model", "Pick a provider and model", "/model", &["model", "provider", "switch"]),
+            PaletteItem::new("cmd:/memory", "Memory", "Show, add, or remove saved memory entries", "/memory", &["memory", "remember", "notes", "preferences"]),
             PaletteItem::new("cmd:/usage", "Show usage", "Usage panel wired to the ledger", "/usage", &["usage", "cost", "spend", "tokens"]),
             PaletteItem::new("cmd:/compact", "Compact conversation", "Compact the conversation now", "/compact", &["compact", "summarize", "context"]),
             PaletteItem::new("cmd:/undo", "Undo last checkpoint", "Revert the most recent file checkpoint", "/undo", &["undo", "revert", "checkpoint"]),
@@ -1379,6 +1393,7 @@ impl TuiState {
         self.git_branch = None;
         self.git_dirty = 0;
         self.last_diagnostics = None;
+        self.memory_entries = crate::memory::load_entries(&self.cwd);
         vec![Effect::ChangeWorkspace(path)]
     }
 
@@ -1559,6 +1574,7 @@ impl TuiState {
         let open = self.approval.is_some()
             || self.command_palette.is_some()
             || self.workspace_picker.is_some()
+            || self.memory_overlay.is_some()
             || self.model_picker.is_some()
             || self.help_open
             || self.session_picker.is_some()
@@ -2109,6 +2125,9 @@ impl TuiState {
         if self.workspace_picker.is_some() {
             return self.handle_workspace_picker_key(key);
         }
+        if self.memory_overlay.is_some() {
+            return self.handle_memory_key(key);
+        }
         if self.onboarding.is_some() {
             return self.handle_onboarding_key(key);
         }
@@ -2372,6 +2391,95 @@ impl TuiState {
         Vec::new()
     }
 
+    fn handle_memory_key(&mut self, key: KeyEvent) -> Vec<Effect> {
+        let Some(mut overlay) = self.memory_overlay.clone() else {
+            return Vec::new();
+        };
+        if let Some(mut buffer) = overlay.adding.clone() {
+            match key.code {
+                KeyCode::Esc => {
+                    overlay.adding = None;
+                }
+                KeyCode::Backspace => {
+                    buffer.pop();
+                    overlay.adding = Some(buffer);
+                }
+                KeyCode::Tab => {
+                    overlay.add_scope = match overlay.add_scope {
+                        tipple_config::MemoryScope::Project => tipple_config::MemoryScope::Global,
+                        tipple_config::MemoryScope::Global => tipple_config::MemoryScope::Project,
+                    };
+                }
+                KeyCode::Enter => {
+                    match crate::memory::add_entry(&self.cwd, overlay.add_scope, &buffer) {
+                        Ok(_) => {
+                            self.memory_entries = crate::memory::load_entries(&self.cwd);
+                            overlay.selected =
+                                self.memory_entries.len().saturating_sub(1);
+                            overlay.message = Some(format!(
+                                "added to {} memory",
+                                overlay.add_scope.as_str()
+                            ));
+                            overlay.adding = None;
+                        }
+                        Err(err) => {
+                            overlay.message = Some(err);
+                        }
+                    }
+                }
+                KeyCode::Char(ch)
+                    if !key.modifiers.contains(KeyModifiers::CONTROL)
+                        && !key.modifiers.contains(KeyModifiers::ALT) =>
+                {
+                    buffer.push(ch);
+                    overlay.adding = Some(buffer);
+                }
+                _ => {}
+            }
+            self.memory_overlay = Some(overlay);
+            return Vec::new();
+        }
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => {
+                self.memory_overlay = None;
+                return Vec::new();
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                overlay.selected = overlay.selected.saturating_sub(1);
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                if overlay.selected + 1 < self.memory_entries.len() {
+                    overlay.selected += 1;
+                }
+            }
+            KeyCode::Char('a') => {
+                overlay.adding = Some(String::new());
+                overlay.message = None;
+            }
+            KeyCode::Char('d') | KeyCode::Delete => {
+                if let Some(entry) = self.memory_entries.get(overlay.selected).cloned() {
+                    match crate::memory::remove_entry(&self.cwd, &entry) {
+                        Ok(_) => {
+                            self.memory_entries = crate::memory::load_entries(&self.cwd);
+                            overlay.selected = overlay
+                                .selected
+                                .min(self.memory_entries.len().saturating_sub(1));
+                            overlay.message = Some("removed memory entry".to_string());
+                        }
+                        Err(err) => {
+                            overlay.message = Some(err);
+                        }
+                    }
+                } else {
+                    overlay.message = Some("no memory entry selected".to_string());
+                }
+            }
+            _ => {}
+        }
+        self.memory_overlay = Some(overlay);
+        Vec::new()
+    }
+
     fn handle_settings_key(&mut self, key: KeyEvent) -> Vec<Effect> {
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char(',') => {
@@ -2381,7 +2489,7 @@ impl TuiState {
                 self.settings_selected = self.settings_selected.saturating_sub(1);
             }
             KeyCode::Down => {
-                self.settings_selected = (self.settings_selected + 1).min(8);
+                self.settings_selected = (self.settings_selected + 1).min(9);
             }
             KeyCode::Left | KeyCode::Right => {
                 if self.settings_selected == 0 {
@@ -2420,6 +2528,10 @@ impl TuiState {
                     self.prefs_dirty = true;
                 }
                 5 | 6 | 7 => {}
+                8 => {
+                    self.settings_open = false;
+                    return self.execute_command("/memory");
+                }
                 _ => self.settings_open = false,
             },
             _ => {}
@@ -2994,6 +3106,16 @@ impl TuiState {
                     return Vec::new();
                 }
                 return self.change_workspace(argument);
+            }
+            "/memory" => {
+                self.memory_entries = crate::memory::load_entries(&self.cwd);
+                self.memory_overlay = Some(MemoryOverlay {
+                    selected: 0,
+                    adding: None,
+                    add_scope: tipple_config::MemoryScope::Project,
+                    message: None,
+                });
+                return Vec::new();
             }
             "/compact" => {
                 return vec![Effect::Compact];
@@ -3764,7 +3886,7 @@ mod tests {
         let mut state = TuiState::new();
         typed(&mut state, "/");
         assert!(state.palette_active());
-        assert_eq!(state.palette_matches().len(), 22);
+        assert_eq!(state.palette_matches().len(), 23);
         typed(&mut state, "he");
         assert_eq!(state.palette_matches().len(), 1);
         assert_eq!(state.palette_matches()[0].0, "/help");
@@ -5329,6 +5451,123 @@ mod tests {
         assert_eq!(call.name, "diagnostics");
         state.last_diagnostics = Some(crate::diagnostics::summarize("ok"));
         assert!(state.last_diagnostics.unwrap().clean());
+    }
+
+    #[test]
+    fn memory_overlay_lists_adds_and_removes_project_entries() {
+        let root = std::env::temp_dir().join(format!(
+            "tipple-state-memory-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join(".tippletree")).unwrap();
+        std::fs::write(root.join(".tippletree/memory.md"), "- Prefer small diffs\n").unwrap();
+        let mut state = TuiState::new();
+        state.cwd = root.display().to_string();
+        typed(&mut state, "/memory");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(effects.is_empty());
+        let overlay = state.memory_overlay.as_ref().expect("memory overlay");
+        assert_eq!(overlay.selected, 0);
+        assert!(overlay.adding.is_none());
+        assert_eq!(state.memory_entries.len(), 1);
+        assert_eq!(state.memory_entries[0].text, "Prefer small diffs");
+
+        state.apply(key(KeyCode::Char('d')));
+        assert!(state.memory_overlay.as_ref().unwrap().message.is_some());
+        assert!(state
+            .memory_entries
+            .iter()
+            .all(|entry| entry.text != "Prefer small diffs"));
+
+        state.apply(key(KeyCode::Char('a')));
+        assert_eq!(
+            state.memory_overlay.as_ref().unwrap().adding.as_deref(),
+            Some("")
+        );
+        for ch in "Use tabs".chars() {
+            state.apply(key(KeyCode::Char(ch)));
+        }
+        state.apply(key(KeyCode::Enter));
+        let overlay = state.memory_overlay.as_ref().expect("overlay");
+        assert!(overlay.adding.is_none());
+        assert!(overlay
+            .message
+            .as_deref()
+            .unwrap_or("")
+            .contains("added to project memory"));
+        assert!(state
+            .memory_entries
+            .iter()
+            .any(|entry| entry.text == "Use tabs"
+                && entry.scope == tipple_config::MemoryScope::Project));
+        state.apply(key(KeyCode::Esc));
+        assert!(state.memory_overlay.is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn memory_overlay_scope_toggle_and_selection_navigation() {
+        let root = std::env::temp_dir().join(format!(
+            "tipple-state-memory-nav-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let mut state = TuiState::new();
+        state.cwd = root.display().to_string();
+        state.memory_entries = vec![
+            tipple_config::MemoryEntry {
+                scope: tipple_config::MemoryScope::Global,
+                text: "first".to_string(),
+            },
+            tipple_config::MemoryEntry {
+                scope: tipple_config::MemoryScope::Project,
+                text: "second".to_string(),
+            },
+        ];
+        state.memory_overlay = Some(MemoryOverlay {
+            selected: 0,
+            adding: None,
+            add_scope: tipple_config::MemoryScope::Project,
+            message: None,
+        });
+        state.apply(key(KeyCode::Down));
+        assert_eq!(state.memory_overlay.as_ref().unwrap().selected, 1);
+        state.apply(key(KeyCode::Down));
+        assert_eq!(state.memory_overlay.as_ref().unwrap().selected, 1);
+        state.apply(key(KeyCode::Up));
+        assert_eq!(state.memory_overlay.as_ref().unwrap().selected, 0);
+        state.apply(key(KeyCode::Char('a')));
+        state.apply(key(KeyCode::Tab));
+        assert_eq!(
+            state.memory_overlay.as_ref().unwrap().add_scope,
+            tipple_config::MemoryScope::Global
+        );
+        state.apply(key(KeyCode::Tab));
+        assert_eq!(
+            state.memory_overlay.as_ref().unwrap().add_scope,
+            tipple_config::MemoryScope::Project
+        );
+        state.apply(key(KeyCode::Esc));
+        assert!(state.memory_overlay.as_ref().unwrap().adding.is_none());
+        state.apply(key(KeyCode::Esc));
+        assert!(state.memory_overlay.is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn settings_memory_row_opens_the_memory_overlay() {
+        let mut state = TuiState::new();
+        state.memory_entries = vec![tipple_config::MemoryEntry {
+            scope: tipple_config::MemoryScope::Global,
+            text: "remember this".to_string(),
+        }];
+        state.settings_open = true;
+        state.settings_selected = 8;
+        state.apply(key(KeyCode::Enter));
+        assert!(!state.settings_open);
+        assert!(state.memory_overlay.is_some());
     }
 
 }
