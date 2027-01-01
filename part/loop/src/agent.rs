@@ -978,9 +978,62 @@ impl AgentLoop {
             };
             hook_results.extend(results);
 
-            for (call, execution, checkpoint_ids) in hook_results {
+            let diagnostics_target = if self.tools.auto_diagnostics() {
+                let mut target = None;
+                for (index, (call, execution, _)) in hook_results.iter().enumerate() {
+                    if matches!(call.name.as_str(), "write" | "edit" | "apply_patch") {
+                        if let Execution::Completed(output) = execution {
+                            if !output.is_error {
+                                let files: Vec<String> = checkpoint_paths(
+                                    &call.name,
+                                    &call.arguments(),
+                                    &self.cwd,
+                                )
+                                .iter()
+                                .map(|path| path.to_string_lossy().into_owned())
+                                .collect();
+                                if !files.is_empty() {
+                                    target = Some((index, files));
+                                }
+                            }
+                        }
+                    }
+                }
+                target
+            } else {
+                None
+            };
+            let diagnostics_summary = match diagnostics_target {
+                Some((index, files)) => {
+                    let execution = self
+                        .tools
+                        .execute("diagnostics", json!({"files": files}), &context)
+                        .await;
+                    match execution {
+                        Execution::Completed(output)
+                            if !output.content.trim().is_empty()
+                                && !output.content.contains("no diagnostics configured") =>
+                        {
+                            Some((index, output.content))
+                        }
+                        _ => None,
+                    }
+                }
+                None => None,
+            };
+
+            for (index, (call, execution, checkpoint_ids)) in hook_results.into_iter().enumerate() {
                 match execution {
                     Execution::Completed(mut output) => {
+                        if let Some((target, summary)) = &diagnostics_summary {
+                            if *target == index {
+                                if !output.content.trim().is_empty() {
+                                    output.content.push_str("\n\n");
+                                }
+                                output.content.push_str("[diagnostics]\n");
+                                output.content.push_str(summary);
+                            }
+                        }
                         if let Some(checkpoint_id) = checkpoint_ids.last() {
                             output.display = output.display.with_checkpoint(*checkpoint_id);
                         }
@@ -2486,6 +2539,63 @@ mod tests {
             event,
             AgentEvent::Error { message } if message.contains("budget exceeded")
         )));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn auto_diagnostics_appends_to_last_edit_result() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-loop-diagnostics-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("diag.sh"),
+            "printf 'src/lib.rs:1: error: fake\\n'\nexit 1\n",
+        )
+        .unwrap();
+        let mut config = tipple_config::Config::default();
+        config.tools.default = Permission::Allow;
+        config.tools.diagnostics.auto_after_edit = true;
+        config.tools.diagnostics.max_output_bytes = 1024;
+        config.tools.diagnostics.entries.push(tipple_config::DiagnosticsEntryConfig {
+            glob: "**/*.rs".to_string(),
+            command: "sh diag.sh".to_string(),
+            timeout: 2_000,
+            cwd: None,
+        });
+        let registry = Arc::new(ToolRegistry::from_config_in(&config, &dir));
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![
+                tool_events(
+                    "call_1",
+                    "write",
+                    json!({"path": "src/lib.rs", "content": "fn main() {}"}),
+                ),
+                text_events("done"),
+            ],
+        ));
+        let agent = AgentLoop::new(provider.clone(), registry, LoopConfig::new("model"), &dir);
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("edit")], cancel);
+        let outcome = handle.await.unwrap();
+        let _ = drain(&mut rx);
+        let tool_content = match &outcome.messages[2].content[0] {
+            Content::ToolResult { content, .. } => content.clone(),
+            other => panic!("unexpected content: {other:?}"),
+        };
+        assert!(tool_content.contains("[diagnostics]"));
+        assert!(tool_content.contains("src/lib.rs:1: error: fake"));
+        let requests = provider.requests();
+        assert_eq!(requests.len(), 2);
+        assert!(requests[1].messages.iter().any(|message| {
+            message
+                .content
+                .iter()
+                .any(|block| matches!(block, Content::ToolResult { content, .. } if content.contains("src/lib.rs:1: error: fake")))
+        }));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

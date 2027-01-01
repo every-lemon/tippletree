@@ -147,12 +147,51 @@ impl Default for WebSearchConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct DiagnosticsEntryConfig {
+    pub glob: String,
+    pub command: String,
+    pub timeout: u64,
+    pub cwd: Option<String>,
+}
+
+impl Default for DiagnosticsEntryConfig {
+    fn default() -> Self {
+        Self {
+            glob: String::new(),
+            command: String::new(),
+            timeout: 60_000,
+            cwd: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DiagnosticsConfig {
+    pub entries: Vec<DiagnosticsEntryConfig>,
+    pub auto_after_edit: bool,
+    pub max_output_bytes: usize,
+}
+
+impl Default for DiagnosticsConfig {
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+            auto_after_edit: false,
+            max_output_bytes: 8192,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ToolsConfig {
     pub default: Permission,
     pub permissions: BTreeMap<String, Permission>,
     pub rules: BTreeMap<String, BTreeMap<String, Permission>>,
     pub custom: BTreeMap<String, CustomToolConfig>,
     pub web_search: WebSearchConfig,
+    pub diagnostics: DiagnosticsConfig,
 }
 
 impl Default for ToolsConfig {
@@ -163,6 +202,7 @@ impl Default for ToolsConfig {
             rules: BTreeMap::new(),
             custom: BTreeMap::new(),
             web_search: WebSearchConfig::default(),
+            diagnostics: DiagnosticsConfig::default(),
         }
     }
 }
@@ -548,6 +588,26 @@ mod tests {
         .unwrap();
         let disabled = load_from(&disabled_path).unwrap();
         assert!(!disabled.providers.get("anthropic").unwrap().prompt_cache);
+    }
+
+    #[test]
+    fn diagnostics_config_parses() {
+        let dir = TempDir::new("diagnostics-config");
+        let path = dir.path.join("config.toml");
+        fs::write(
+            &path,
+            "[tools.diagnostics]\nauto_after_edit = true\nmax_output_bytes = 1024\n[[tools.diagnostics.entries]]\nglob = \"**/*.rs\"\ncommand = \"cargo check\"\ntimeout = 5000\ncwd = \"crates/app\"\n",
+        )
+        .unwrap();
+        let loaded = load_from(&path).unwrap();
+        let diagnostics = &loaded.tools.diagnostics;
+        assert!(diagnostics.auto_after_edit);
+        assert_eq!(diagnostics.max_output_bytes, 1024);
+        assert_eq!(diagnostics.entries.len(), 1);
+        assert_eq!(diagnostics.entries[0].glob, "**/*.rs");
+        assert_eq!(diagnostics.entries[0].command, "cargo check");
+        assert_eq!(diagnostics.entries[0].timeout, 5000);
+        assert_eq!(diagnostics.entries[0].cwd.as_deref(), Some("crates/app"));
     }
 
     #[test]
