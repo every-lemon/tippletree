@@ -235,10 +235,35 @@ impl CommandResolver {
 
 pub fn expand_template(template: &str, arguments: &str) -> String {
     let args = split_arguments(arguments);
-    let mut expanded = template.replace("$ARGUMENTS", arguments.trim());
-    for index in (1..=9).rev() {
-        let value = args.get(index - 1).map(String::as_str).unwrap_or("");
-        expanded = expanded.replace(&format!("${index}"), value);
+    let joined = arguments.trim();
+    let mut expanded = String::with_capacity(template.len());
+    let mut rest = template;
+    while !rest.is_empty() {
+        if let Some(after) = rest.strip_prefix("$ARGUMENTS") {
+            expanded.push_str(joined);
+            rest = after;
+            continue;
+        }
+        let mut chars = rest.chars();
+        let Some(character) = chars.next() else {
+            break;
+        };
+        if character == '$' {
+            let mut peek = chars.clone();
+            if let Some(digit) = peek.next() {
+                if let Some(index) = digit.to_digit(10).filter(|index| (1..=9).contains(index)) {
+                    let value = args
+                        .get(index as usize - 1)
+                        .map(String::as_str)
+                        .unwrap_or("");
+                    expanded.push_str(value);
+                    rest = peek.as_str();
+                    continue;
+                }
+            }
+        }
+        expanded.push(character);
+        rest = chars.as_str();
     }
     expanded
 }
@@ -456,5 +481,26 @@ mod tests {
             vec!["spaced".to_string(), "out".to_string()]
         );
         assert!(split_arguments("").is_empty());
+    }
+
+    #[test]
+    fn expands_placeholders_in_a_single_pass() {
+        assert_eq!(expand_template("Args: $ARGUMENTS", "$2 $1"), "Args: $2 $1");
+        assert_eq!(
+            expand_template("Cost: $ARGUMENTS", "$100 and $1"),
+            "Cost: $100 and $1"
+        );
+        assert_eq!(
+            expand_template("Fix $1 then run $2", "first second"),
+            "Fix first then run second"
+        );
+        assert_eq!(
+            expand_template("All: $ARGUMENTS ($1)", "$ARGUMENTS"),
+            "All: $ARGUMENTS ($ARGUMENTS)"
+        );
+        assert_eq!(
+            expand_template("Literal $0 and $", "arg"),
+            "Literal $0 and $"
+        );
     }
 }
