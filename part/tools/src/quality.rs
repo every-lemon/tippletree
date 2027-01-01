@@ -372,8 +372,6 @@ pub fn parse_file_line_issues(text: &str) -> Vec<LintIssue> {
         let lower = message.to_ascii_lowercase();
         let level = if lower.starts_with("error") || lower.contains(" error") {
             "error"
-        } else if lower.starts_with("warning") || lower.contains(" warning") {
-            "warning"
         } else {
             "warning"
         };
