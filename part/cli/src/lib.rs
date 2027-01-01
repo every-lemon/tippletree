@@ -10176,6 +10176,21 @@ mod tests {
             }],
             by_model: vec![("demo-model".to_string(), totals.clone())],
             by_provider: vec![("demo".to_string(), totals)],
+            session: Some(tipple_tui::usage::UsageSessionView {
+                session: "s-1".to_string(),
+                totals: UsageTotalsView {
+                    cost_micros: 1_000_000,
+                    input_tokens: 80,
+                    output_tokens: 40,
+                    requests: 2,
+                },
+                turns: vec![tipple_tui::usage::UsageTurnView {
+                    turn: 1,
+                    requests: 2,
+                    tokens: 120,
+                    cost_micros: 1_000_000,
+                }],
+            }),
         };
         let report = format_usage_report(&view, 7);
         assert!(report.contains("Usage (last 7 days)"));
@@ -10183,6 +10198,8 @@ mod tests {
         assert!(report.contains("2027-01-01"));
         assert!(report.contains("demo-model"));
         assert!(report.contains("$1.2500"));
+        assert!(report.contains("Session    $1.0000  2 requests  1 turns"));
+        assert!(report.contains("turn 1   $1.0000  2 req  120 tokens"));
         let json: serde_json::Value =
             serde_json::from_str(&format_usage_json(&view, 7)).expect("usage json");
         assert_eq!(json["days"], 7);
@@ -10192,6 +10209,10 @@ mod tests {
         assert_eq!(json["last_days"][0]["day"], "2027-01-01");
         assert_eq!(json["by_model"]["demo-model"]["input_tokens"], 100);
         assert_eq!(json["by_provider"]["demo"]["requests"], 3);
+        assert_eq!(json["session"]["session"], "s-1");
+        assert_eq!(json["session"]["cost_usd"], 1.0);
+        assert_eq!(json["session"]["turns"][0]["turn"], 1);
+        assert_eq!(json["session"]["turns"][0]["tokens"], 120);
     }
 
     #[test]
