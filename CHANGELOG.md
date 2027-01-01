@@ -517,6 +517,11 @@ First release of TippleTree, a terminal coding agent.
 
 ### Core features
 
+- Subagent worker pool: `tipple_loop::WorkerPool` runs subagent workers with
+  bounded parallelism, per-worker and total token budget caps, a structured
+  `WorkerResult`/`PoolReport` schema, and a parent-side handle to cancel one
+  worker, cancel all, or steer a worker with follow-up rounds; documented in
+  docs/subagents.md.
 - Hotspot analysis: the `hotspots` tool and `tipple hotspots [path] [--days N] [--limit N] [--json]`
   CLI rank source files by git churn times cyclomatic complexity computed from
   tree-sitter branch nodes for Rust, TypeScript/JavaScript, Python, and Go;
