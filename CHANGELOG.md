@@ -382,6 +382,12 @@ First release of TippleTree, a terminal coding agent.
 
 ### Core features
 
+- Documentation lookup: the `docs_lookup` tool resolves Rust standard library
+  items on doc.rust-lang.org (with prelude-name shortcuts and struct/enum/
+  trait/fn/macro candidate probing), crate items on docs.rs (version and crate
+  selection), and searches the project's own markdown docs; every answer cites
+  its source URL or `path:line` heading, with HTML rendered to readable text
+  and size/timeout caps; documented in docs/docs-lookup.md.
 - Data tools: the `sql` tool runs queries against SQLite files (through
   `python3`'s `sqlite3`), PostgreSQL (`psql`), and MySQL (`mysql`), with
   `query`, `tables`, and `schema` actions, table/json/csv output, row caps, and

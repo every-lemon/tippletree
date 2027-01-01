@@ -229,6 +229,9 @@ writes `config.toml` for you.
   automatic server detection, initialize/didOpen/didChange handling,
   diagnostics for edited files appended to edit results, hover, definition,
   and document symbols; see [docs/lsp.md](docs/lsp.md).
+- Documentation lookup: `docs_lookup` fetches and cites Rust std pages, crate
+  docs on docs.rs, and the project's own markdown docs; see
+  [docs/docs-lookup.md](docs/docs-lookup.md).
 - Data tools: `sql` for SQLite files, PostgreSQL, and MySQL queries and schema
   inspection, and `csv` for column summaries, previews, and filtered or sorted
   row queries; see [docs/data.md](docs/data.md).
@@ -362,6 +365,7 @@ markdown answer.
 - [docs/fix-build.md](docs/fix-build.md) — the `fix_build` loop over build checks and auto-fixers
 - [docs/runtimes.md](docs/runtimes.md) — runtime detection and toolchain PATH wiring for commands
 - [docs/safeguard.md](docs/safeguard.md) — the built-in Safeguard safety layer for offensive security requests
+- [docs/docs-lookup.md](docs/docs-lookup.md) — the `docs_lookup` tool for std, crate, and project documentation with citations
 - [docs/data.md](docs/data.md) — the `sql` and `csv` tools for database queries and CSV analysis
 - [docs/notebook.md](docs/notebook.md) — the `notebook` tool for reading and executing Jupyter cells
 - [docs/safe-mode.md](docs/safe-mode.md) — safe mode for untrusted repositories: no network, no installs, confined writes
