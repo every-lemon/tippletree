@@ -4,6 +4,10 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- Policy presets no longer overwrite an explicit `[tools] default`: a
+  `strict` preset leaves a user-set `allow` or `deny` default intact, and a
+  `yolo` preset only raises the untouched default to `allow`, matching the
+  documented "explicit settings win" precedence.
 - The `http_request` tool refuses cross-host redirects when `auth` is set: a
   redirect from the requested host to another host now fails with the target
   host named instead of forwarding the bearer token, basic credential, or auth
