@@ -122,7 +122,10 @@ fn detect_manifests(root: &Path) -> Vec<ManifestInfo> {
                 ("build".to_string(), "cargo build".to_string()),
                 ("test".to_string(), "cargo test --workspace".to_string()),
                 ("lint".to_string(), "cargo clippy".to_string()),
-                ("coverage".to_string(), "cargo llvm-cov --workspace".to_string()),
+                (
+                    "coverage".to_string(),
+                    "cargo llvm-cov --workspace".to_string(),
+                ),
             ],
         });
     }
@@ -149,10 +152,7 @@ fn detect_manifests(root: &Path) -> Vec<ManifestInfo> {
                 ("build".to_string(), "npm run build".to_string()),
                 ("test".to_string(), "npm test".to_string()),
                 ("lint".to_string(), "npx eslint .".to_string()),
-                (
-                    "coverage".to_string(),
-                    "npm test -- --coverage".to_string(),
-                ),
+                ("coverage".to_string(), "npm test -- --coverage".to_string()),
             ],
         });
     }
@@ -162,7 +162,10 @@ fn detect_manifests(root: &Path) -> Vec<ManifestInfo> {
                 ecosystem: "Python".to_string(),
                 path: marker.to_string(),
                 commands: vec![
-                    ("install".to_string(), "pip install -r requirements.txt".to_string()),
+                    (
+                        "install".to_string(),
+                        "pip install -r requirements.txt".to_string(),
+                    ),
                     ("test".to_string(), "pytest".to_string()),
                     ("lint".to_string(), "ruff check .".to_string()),
                     ("coverage".to_string(), "pytest --cov".to_string()),
@@ -188,7 +191,10 @@ fn collect_files(root: &Path, dir: &Path, depth: usize, files: &mut Vec<String>)
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
-    let mut paths: Vec<PathBuf> = entries.filter_map(|entry| entry.ok()).map(|entry| entry.path()).collect();
+    let mut paths: Vec<PathBuf> = entries
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .collect();
     paths.sort();
     for path in paths {
         if files.len() >= MAX_FILES {
@@ -218,7 +224,10 @@ fn collect_files(root: &Path, dir: &Path, depth: usize, files: &mut Vec<String>)
 
 fn line_count(root: &Path, relative: &str) -> usize {
     fs::read(root.join(relative))
-        .map(|bytes| bytes.iter().filter(|byte| **byte == b'\n').count() + usize::from(!bytes.is_empty() && !bytes.ends_with(b"\n")))
+        .map(|bytes| {
+            bytes.iter().filter(|byte| **byte == b'\n').count()
+                + usize::from(!bytes.is_empty() && !bytes.ends_with(b"\n"))
+        })
         .unwrap_or(0)
 }
 
@@ -226,7 +235,10 @@ pub fn scan_repo(root: &Path) -> RepoOverview {
     let name = root
         .canonicalize()
         .ok()
-        .and_then(|path| path.file_name().map(|value| value.to_string_lossy().into_owned()))
+        .and_then(|path| {
+            path.file_name()
+                .map(|value| value.to_string_lossy().into_owned())
+        })
         .or_else(|| {
             root.file_name()
                 .map(|value| value.to_string_lossy().into_owned())
@@ -284,12 +296,22 @@ pub fn scan_repo(root: &Path) -> RepoOverview {
             lines,
         })
         .collect();
-    language_list.sort_by(|left, right| right.lines.cmp(&left.lines).then_with(|| left.language.cmp(&right.language)));
+    language_list.sort_by(|left, right| {
+        right
+            .lines
+            .cmp(&left.lines)
+            .then_with(|| left.language.cmp(&right.language))
+    });
     let mut directory_list: Vec<DirectoryStat> = directories
         .into_iter()
         .map(|(path, (files, lines))| DirectoryStat { path, files, lines })
         .collect();
-    directory_list.sort_by(|left, right| right.lines.cmp(&left.lines).then_with(|| left.path.cmp(&right.path)));
+    directory_list.sort_by(|left, right| {
+        right
+            .lines
+            .cmp(&left.lines)
+            .then_with(|| left.path.cmp(&right.path))
+    });
     directory_list.truncate(12);
     entry_points.sort();
     entry_points.truncate(20);
@@ -315,7 +337,11 @@ pub fn scan_repo(root: &Path) -> RepoOverview {
         }
     }
     RepoOverview {
-        root: root.canonicalize().unwrap_or_else(|_| root.to_path_buf()).display().to_string(),
+        root: root
+            .canonicalize()
+            .unwrap_or_else(|_| root.to_path_buf())
+            .display()
+            .to_string(),
         name,
         total_files: files.len(),
         total_lines,
@@ -397,7 +423,10 @@ pub fn format_overview(overview: &RepoOverview) -> String {
     for entry in &overview.entry_points {
         text.push_str(&format!("  {entry}\n"));
     }
-    text.push_str(&format!("\nTests: {} test files\n", overview.test_files.len()));
+    text.push_str(&format!(
+        "\nTests: {} test files\n",
+        overview.test_files.len()
+    ));
     for test in overview.test_files.iter().take(8) {
         text.push_str(&format!("  {test}\n"));
     }
@@ -483,8 +512,16 @@ mod tests {
         fs::write(dir.join("Cargo.toml"), "[package]\nname = \"demo\"\n").unwrap();
         fs::write(dir.join("README.md"), "# Demo\n").unwrap();
         fs::write(dir.join("src").join("main.rs"), "fn main() {}\n").unwrap();
-        fs::write(dir.join("src").join("lib.rs"), "pub fn add(a: i32, b: i32) -> i32 { a + b }\n").unwrap();
-        fs::write(dir.join("tests").join("add_test.rs"), "#[test]\nfn adds() {}\n").unwrap();
+        fs::write(
+            dir.join("src").join("lib.rs"),
+            "pub fn add(a: i32, b: i32) -> i32 { a + b }\n",
+        )
+        .unwrap();
+        fs::write(
+            dir.join("tests").join("add_test.rs"),
+            "#[test]\nfn adds() {}\n",
+        )
+        .unwrap();
         fs::write(
             dir.join(".github").join("workflows").join("ci.yml"),
             "name: ci\n",
@@ -505,10 +542,19 @@ mod tests {
             .find(|language| language.language == "Rust")
             .unwrap();
         assert_eq!(rust.files, 3);
-        assert!(overview.entry_points.iter().any(|entry| entry == "src/main.rs"));
+        assert!(overview
+            .entry_points
+            .iter()
+            .any(|entry| entry == "src/main.rs"));
         assert_eq!(overview.test_files.len(), 1);
-        assert!(overview.manifests.iter().any(|manifest| manifest.ecosystem == "Rust"));
-        assert_eq!(overview.ci_workflows, vec![".github/workflows/ci.yml".to_string()]);
+        assert!(overview
+            .manifests
+            .iter()
+            .any(|manifest| manifest.ecosystem == "Rust"));
+        assert_eq!(
+            overview.ci_workflows,
+            vec![".github/workflows/ci.yml".to_string()]
+        );
         assert!(overview.guidance.contains(&"TIPPLE.md".to_string()));
         let text = format_overview(&overview);
         assert!(text.contains("Repository:"));

@@ -20,7 +20,11 @@ fn temp_root(label: &str) -> PathBuf {
     fs::create_dir_all(work.join(".github").join("workflows")).unwrap();
     fs::write(work.join("Cargo.toml"), "[package]\nname = \"demo\"\n").unwrap();
     fs::write(work.join("README.md"), "# Demo\n\nA demo crate.\n").unwrap();
-    fs::write(work.join("docs").join("architecture.md"), "# Architecture\n").unwrap();
+    fs::write(
+        work.join("docs").join("architecture.md"),
+        "# Architecture\n",
+    )
+    .unwrap();
     fs::write(
         work.join("src").join("main.rs"),
         "fn main() {\n    println!(\"hi\");\n}\n",
@@ -86,7 +90,11 @@ fn explain_json_emits_structured_overview() {
     assert!(output.status.success(), "{stdout}");
     let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
     assert_eq!(value["name"], "work");
-    assert!(value["languages"].as_array().unwrap().iter().any(|language| language["language"] == "Rust"));
+    assert!(value["languages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|language| language["language"] == "Rust"));
     assert!(value["entry_points"]
         .as_array()
         .unwrap()
