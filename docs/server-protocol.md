@@ -75,8 +75,12 @@ Starts a turn for a session. The request response is sent after the turn finishe
 Params:
 
 ```json
-{ "sessionId": "abc123", "input": "Fix the failing test" }
+{ "sessionId": "abc123", "input": "Fix the failing test", "images": ["shot.png"] }
 ```
+
+`images` is optional and accepts paths (relative to the session cwd), objects
+with `path`, or objects with base64 `data` plus `mediaType`. Images are
+persisted by path plus content hash; text-only models drop them with a note.
 
 Result:
 

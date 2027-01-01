@@ -20,7 +20,17 @@ pub const CURSOR_BLOCK: &str = "▊";
 
 pub fn composer_height(state: &TuiState) -> u16 {
     let lines = state.input.split('\n').count().max(1) as u16;
-    (lines + 2).clamp(3, 8)
+    let chip = if crate::mentions::image_attachment_paths(
+        &state.input,
+        std::path::Path::new(&state.cwd),
+    )
+    .is_empty()
+    {
+        0
+    } else {
+        1
+    };
+    (lines + chip + 2).clamp(3, 8)
 }
 
 pub fn layout(area: Rect, composer_height: u16, sidebar_open: bool, sidebar_width: u16) -> PaneRects {
@@ -1282,13 +1292,46 @@ fn draw_composer(frame: &mut Frame, state: &TuiState, area: Rect) {
             col += 1;
         }
     }
-    let visible_rows = inner.height as usize;
+    let image_paths = crate::mentions::image_attachment_paths(
+        &state.input,
+        std::path::Path::new(&state.cwd),
+    );
+    let chip_rows = if image_paths.is_empty() { 0 } else { 1 };
+    let mut lines: Vec<Line> = Vec::new();
+    if !image_paths.is_empty() {
+        let mut spans: Vec<Span> = Vec::new();
+        spans.push(Span::styled(
+            " images: ",
+            Style::default().fg(theme.muted),
+        ));
+        for path in image_paths.iter().take(3) {
+            let label = image_chip_label(path);
+            spans.push(Span::styled(
+                format!("[{label}] "),
+                Style::default()
+                    .fg(theme.background)
+                    .bg(theme.accent)
+                    .add_modifier(Modifier::BOLD),
+            ));
+        }
+        if image_paths.len() > 3 {
+            spans.push(Span::styled(
+                format!("+{} ", image_paths.len() - 3),
+                Style::default().fg(theme.muted),
+            ));
+        }
+        spans.push(Span::styled(
+            "(Alt+Backspace removes last) ",
+            Style::default().fg(theme.muted),
+        ));
+        lines.push(Line::from(spans));
+    }
+    let visible_rows = (inner.height as usize).saturating_sub(chip_rows).max(1);
     let offset = if line_index >= visible_rows {
         line_index + 1 - visible_rows
     } else {
         0
     };
-    let mut lines: Vec<Line> = Vec::new();
     for (index, text_line) in text_lines.iter().enumerate().skip(offset).take(visible_rows) {
         let mut spans: Vec<Span> = Vec::new();
         if index == 0 {
@@ -1296,7 +1339,7 @@ fn draw_composer(frame: &mut Frame, state: &TuiState, area: Rect) {
         }
         if text_line.is_empty() && state.input.is_empty() {
             spans.push(Span::styled(
-                "ask TippleTree…  / commands  @ files",
+                "ask TippleTree…  / commands  @ files  Ctrl+V image",
                 Style::default().fg(theme.muted),
             ));
         } else {
@@ -1312,10 +1355,26 @@ fn draw_composer(frame: &mut Frame, state: &TuiState, area: Rect) {
             0
         };
         let x = inner.x + (prefix_width + col) as u16;
-        let y = inner.y + (line_index - offset) as u16;
+        let y = inner.y + (chip_rows + line_index - offset) as u16;
         let x = x.min(inner.x + inner.width.saturating_sub(1));
         frame.set_cursor_position((x, y));
     }
+}
+
+fn image_chip_label(path: &std::path::Path) -> String {
+    let name = path
+        .file_name()
+        .map(|value| value.to_string_lossy().to_string())
+        .unwrap_or_else(|| path.display().to_string());
+    let size = std::fs::metadata(path)
+        .map(|meta| format!("{} KB", (meta.len() + 1023) / 1024))
+        .unwrap_or_else(|_| "?".to_string());
+    let dims = tipple_provider::ImageContent::from_path(path, tipple_provider::MAX_IMAGE_BYTES)
+        .ok()
+        .and_then(|image| image.dimensions())
+        .map(|(width, height)| format!("{width}×{height} "))
+        .unwrap_or_default();
+    format!("{name} {dims}{size}")
 }
 
 fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {

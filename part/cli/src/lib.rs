@@ -17,7 +17,7 @@ use tipple_provider::{known_providers, static_catalog, ProviderCatalog};
 
 use crate::run::{
     apply_agent_instructions, apply_agent_tools, loop_config, resolve_agent, select_model,
-    select_provider, stream_agent_with_history, tool_registry_in,
+    select_provider, stream_agent_with_history_images, tool_registry_in,
 };
 
 #[derive(Parser, Debug)]
@@ -115,6 +115,8 @@ pub struct RunArgs {
     pub total_budget: Option<f64>,
     #[arg(long, value_name = "GOAL", help = "Long session goal")]
     pub goal: Option<String>,
+    #[arg(long = "image", value_name = "PATH", help = "Attach an image to the prompt (repeatable)")]
+    pub images: Vec<PathBuf>,
 }
 
 #[derive(Args, Debug)]
@@ -857,7 +859,7 @@ async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output
             Err(err) => return Output::error(format!("tipple: {err}")),
         }
     }
-    if prompt.trim().is_empty() {
+    if prompt.trim().is_empty() && args.images.is_empty() {
         return Output::error("tipple: run requires a prompt".to_string());
     }
     let restored_agent = args
@@ -911,6 +913,27 @@ async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output
     );
     let mut stdout = io::stdout().lock();
     let mut stderr = io::stderr().lock();
+    let mut images = Vec::new();
+    for path in &args.images {
+        match tipple_provider::ImageContent::from_path(path, tipple_provider::MAX_IMAGE_BYTES) {
+            Ok(image) => images.push(image),
+            Err(err) => {
+                return Output::error(format!("tipple: image {}: {err}", path.display()));
+            }
+        }
+    }
+    if !images.is_empty() && !tipple_provider::supports_images(&provider_name, &model) {
+        let _ = writeln!(
+            stderr,
+            "warning: {model} does not accept images; dropping {} attachment(s)",
+            images.len()
+        );
+        prompt.push_str(&format!(
+            "\n[{} image attachment(s) omitted: model is text-only]",
+            images.len()
+        ));
+        images.clear();
+    }
     let session = match tipple_session::SessionStore::default_store()
         .create(cwd.display().to_string(), model.clone())
     {
@@ -976,13 +999,14 @@ async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output
         )
         .await
     } else {
-        stream_agent_with_history(
+        stream_agent_with_history_images(
             provider,
             tools,
             loop_config,
             cwd,
             history,
             prompt,
+            images,
             args.json,
             args.verbose,
             session,
@@ -2177,6 +2201,28 @@ where
 mod tests {
     use super::*;
     use tipple_provider::ModelInfo;
+
+    #[test]
+    fn image_flag_parses_repeatable_paths() {
+        let cli = Cli::try_parse_from([
+            "tipple",
+            "run",
+            "--image",
+            "a.png",
+            "--image",
+            "b.jpg",
+            "describe",
+        ])
+        .unwrap();
+        match cli.command {
+            Some(Command::Run(args)) => {
+                assert_eq!(args.images.len(), 2);
+                assert_eq!(args.images[0], PathBuf::from("a.png"));
+                assert_eq!(args.images[1], PathBuf::from("b.jpg"));
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
 
     #[test]
     fn long_session_flags_parse() {

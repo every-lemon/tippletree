@@ -29,6 +29,9 @@ Commands:
   /help           show this help
   /quit           exit chat
 
+Attach images by including an image path like @shot.png in your message
+(max 5 MiB; png, jpeg, gif, webp).
+
 Type a message to send it. End a line with \\ to continue on the next line,
 or leave a code fence open. Ctrl+C cancels the current turn; Ctrl+D exits.
 ";
@@ -241,11 +244,37 @@ impl ChatRuntime {
 
     async fn run_turn<W: Write, E: Write>(
         &mut self,
-        prompt: String,
+        mut prompt: String,
         out: &mut W,
         err: &mut E,
         watch_signals: bool,
     ) {
+        let image_paths = tipple_tui::mentions::image_attachment_paths(&prompt, &self.cwd);
+        let mut images = Vec::new();
+        for path in &image_paths {
+            match tipple_provider::ImageContent::from_path(path, tipple_provider::MAX_IMAGE_BYTES)
+            {
+                Ok(image) => images.push(image),
+                Err(error) => {
+                    let _ = writeln!(err, "warning: image {} skipped: {error}", path.display());
+                }
+            }
+        }
+        if !images.is_empty()
+            && !tipple_provider::supports_images(&self.provider_name, &self.model)
+        {
+            let _ = writeln!(
+                err,
+                "warning: {} does not accept images; dropping {} attachment(s)",
+                self.model,
+                images.len()
+            );
+            prompt.push_str(&format!(
+                "\n[{} image attachment(s) omitted: model is text-only]",
+                images.len()
+            ));
+            images.clear();
+        }
         let (loop_config, tools) = self.build_loop();
         let cancel = Cancellation::new();
         let watcher = if watch_signals {
@@ -265,6 +294,7 @@ impl ChatRuntime {
             self.cwd.clone(),
             self.history.clone(),
             prompt,
+            images,
             false,
             false,
             self.session.clone(),
