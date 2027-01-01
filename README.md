@@ -61,6 +61,7 @@ writes `config.toml` for you.
 | `tipple hooks list` | Show configured lifecycle hooks (event, matcher, timeout, command) |
 | `tipple undo [--list|--all] [--session <id>]` | List or revert file checkpoints from write/edit tools |
 | `tipple skills [show <name>]` | List loaded skills (name, description, path, project/user) or print one's instructions |
+| `tipple agent list\|show <name>` | List built-in and user-defined agents (config/project `agents/*.md`) or show one agent's metadata and prompt |
 | `tipple update [--check]` | Check GitHub Releases, download with SHA256SUMS verification, stage, atomically apply, and verify health (restores backup on failure) |
 | `tipple completions <shell>` | Generate bash/zsh/fish completions |
 | `tipple --version` | Print `tippletree 0.0.1` |

@@ -2,7 +2,7 @@ use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use tipple_config::Config;
+use tipple_config::{CommandInvocation, CommandResolver, Config};
 use tipple_loop::{AgentLoop, Cancellation, DEFAULT_MAX_TURNS};
 use tipple_provider::{Message, Provider};
 use tipple_session::{Session, SessionStore};
@@ -140,6 +140,7 @@ pub struct ChatRuntime {
     pub model: String,
     pub max_turns: usize,
     pub agent: AgentSelection,
+    pub commands: CommandResolver,
     pub store: SessionStore,
     pub session: Option<Arc<Session>>,
     pub history: Vec<Message>,
@@ -206,11 +207,45 @@ impl ChatRuntime {
 
     fn switch_agent(&mut self, requested: &str) -> Result<(), String> {
         let selection = resolve_agent(&self.cwd, Some(requested))?;
+        if let Some(provider) = &selection.provider {
+            if provider != &self.provider_name {
+                let registry = tipple_provider::ProviderRegistry::from_config(&self.config);
+                match registry.resolve(provider) {
+                    Ok(resolved) => {
+                        self.provider = resolved;
+                        self.provider_name = provider.clone();
+                    }
+                    Err(error) => return Err(format!("cannot switch provider: {error}")),
+                }
+            }
+        }
+        if let Some(model) = &selection.model {
+            self.model = model.clone();
+        }
         self.agent = selection;
         if let (Some(session), Some(mode)) = (&self.session, Some(self.agent.name.clone())) {
             let _ = session.set_agent_mode(&mode);
         }
         Ok(())
+    }
+
+    async fn run_invocation<W: Write, E: Write>(
+        &mut self,
+        invocation: CommandInvocation,
+        out: &mut W,
+        err: &mut E,
+        watch_signals: bool,
+    ) {
+        if let Some(agent) = invocation.agent.as_deref() {
+            if let Err(error) = self.switch_agent(agent) {
+                let _ = writeln!(err, "error: {error}");
+                return;
+            }
+        }
+        if let Some(model) = invocation.model.as_deref() {
+            self.model = model.to_string();
+        }
+        self.run_turn(invocation.prompt, out, err, watch_signals).await;
     }
 
     async fn compact(&mut self, out: &mut dyn Write, err: &mut dyn Write) {
@@ -392,6 +427,22 @@ pub async fn run_chat_loop<R: BufRead, W: Write, E: Write>(
                 .await;
             continue;
         }
+        if let ChatCommand::Unknown(_) = &command {
+            match runtime.commands.resolve(&line) {
+                Ok(Some(invocation)) => {
+                    runtime
+                        .run_invocation(invocation, out, err, watch_signals)
+                        .await;
+                }
+                Ok(None) => {
+                    let _ = writeln!(err, "unknown command (try /help)");
+                }
+                Err(error) => {
+                    let _ = writeln!(err, "tipple chat: {error} (try /help)");
+                }
+            }
+            continue;
+        }
         let keep_going = runtime.handle_command(command, out, err).await;
         if !keep_going {
             break;
@@ -492,6 +543,7 @@ mod tests {
             model: "mock-1".to_string(),
             max_turns: DEFAULT_MAX_TURNS,
             agent,
+            commands: CommandResolver::default(),
             store,
             session: Some(session),
             history: Vec::new(),
@@ -569,6 +621,34 @@ mod tests {
     }
 
     #[test]
+    fn chat_resolves_custom_slash_command_prompt_and_overrides() {
+        let (mut runtime, dir) = test_runtime("from command");
+        runtime.commands = CommandResolver::from_templates(vec![tipple_config::CommandTemplate {
+            name: "review".to_string(),
+            description: "review code".to_string(),
+            agent: Some("plan".to_string()),
+            model: Some("mock-2".to_string()),
+            template: "Review $1 carefully: $ARGUMENTS".to_string(),
+            source: std::path::PathBuf::from("/tmp/review.md"),
+        }]);
+        let mut input = Cursor::new(b"/review src/main.rs
+/quit
+".to_vec());
+        let mut out: Vec<u8> = Vec::new();
+        let mut err: Vec<u8> = Vec::new();
+        let code = block_on(run_chat_loop(&mut runtime, &mut input, &mut out, &mut err, false));
+        assert_eq!(code, 0);
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("from command"));
+        assert_eq!(runtime.model, "mock-2");
+        assert_eq!(runtime.agent.name, "plan");
+        let session = runtime.session.as_ref().unwrap();
+        let state = session.state().unwrap();
+        assert_eq!(state.messages[0].text(), "Review src/main.rs carefully: src/main.rs");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn chat_exits_cleanly_on_eof_and_supports_resume_command() {
         let (mut runtime, dir) = test_runtime("first reply");
         let old_id = runtime.session.as_ref().unwrap().id().to_string();
@@ -592,6 +672,7 @@ mod tests {
             model: "mock-1".to_string(),
             max_turns: DEFAULT_MAX_TURNS,
             agent: resolve_agent(std::path::Path::new("."), None).unwrap(),
+            commands: CommandResolver::default(),
             store: second_store,
             session: Some(new_session),
             history: Vec::new(),

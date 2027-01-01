@@ -645,7 +645,15 @@ impl Worker {
 
     fn submit_template(&mut self, input: String) -> Option<(ActiveTurn, Cancellation)> {
         match self.commands.resolve(&input) {
-            Ok(Some(invocation)) => self.start_turn(invocation.prompt),
+            Ok(Some(invocation)) => {
+                if let Some(agent) = invocation.agent.clone() {
+                    self.set_agent(agent);
+                }
+                if let Some(model) = invocation.model.clone() {
+                    self.model = model;
+                }
+                self.start_turn(invocation.prompt)
+            }
             Ok(None) => self.start_turn(input),
             Err(err) => {
                 self.emit(AppEvent::TurnError(err.to_string()));
@@ -737,6 +745,8 @@ impl Worker {
                 instructions: Some(instructions),
                 allowlist: custom.tools.clone(),
                 read_only: false,
+                provider: custom.provider.clone(),
+                model: custom.model.clone(),
             };
         }
         match SubagentType::parse(name) {
@@ -746,6 +756,8 @@ impl Worker {
                 ),
                 allowlist: None,
                 read_only: true,
+                provider: None,
+                model: None,
             },
             Some(SubagentType::Explore) => AgentSpec {
                 instructions: Some(
@@ -753,11 +765,15 @@ impl Worker {
                 ),
                 allowlist: None,
                 read_only: true,
+                provider: None,
+                model: None,
             },
             _ => AgentSpec {
                 instructions: None,
                 allowlist: None,
                 read_only: false,
+                provider: None,
+                model: None,
             },
         }
     }
@@ -841,6 +857,19 @@ impl Worker {
             return;
         }
         self.agent = name.clone();
+        let spec = self.resolve_agent_spec(&name);
+        if let Some(provider) = spec.provider {
+            if self.registry.resolve(&provider).is_ok() {
+                self.provider = provider;
+            } else {
+                self.emit(AppEvent::TurnError(format!(
+                    "agent {name} uses unknown provider {provider}"
+                )));
+            }
+        }
+        if let Some(model) = spec.model {
+            self.model = model;
+        }
         if let Some(session) = &self.session {
             if let Err(err) = session.set_agent_mode(&name) {
                 self.emit(AppEvent::TurnError(format!("session write failed: {err}")));
@@ -1375,6 +1404,8 @@ struct AgentSpec {
     instructions: Option<String>,
     allowlist: Option<Vec<String>>,
     read_only: bool,
+    provider: Option<String>,
+    model: Option<String>,
 }
 
 fn select_provider(config: &Config, available: &[String]) -> String {

@@ -71,6 +71,8 @@ pub struct AgentSelection {
     pub instructions: Option<String>,
     pub allowlist: Option<Vec<String>>,
     pub read_only: bool,
+    pub model: Option<String>,
+    pub provider: Option<String>,
 }
 
 pub const BUILTIN_AGENTS: [&str; 3] = ["general", "plan", "explore"];
@@ -96,6 +98,8 @@ pub fn resolve_agent(cwd: &std::path::Path, requested: Option<&str>) -> Result<A
             instructions: builtin_agent_instructions(kind).map(str::to_string),
             allowlist: None,
             read_only: kind.read_only(),
+            model: None,
+            provider: None,
         });
     }
     let report = AgentLoader::from_env(cwd).load();
@@ -116,6 +120,8 @@ pub fn resolve_agent(cwd: &std::path::Path, requested: Option<&str>) -> Result<A
             instructions,
             allowlist: agent.tools.clone(),
             read_only: false,
+            model: agent.model.clone(),
+            provider: agent.provider.clone(),
         });
     }
     let mut available: Vec<String> = BUILTIN_AGENTS.iter().map(|name| (*name).to_string()).collect();

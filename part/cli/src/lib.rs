@@ -1,3 +1,4 @@
+pub mod agent_commands;
 pub mod chat;
 pub mod config_commands;
 pub mod doctor;
@@ -207,6 +208,23 @@ pub struct ServeArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct AgentArgs {
+    #[command(subcommand)]
+    pub action: Option<AgentAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum AgentAction {
+    #[command(about = "List built-in and user-defined agents")]
+    List,
+    #[command(about = "Show one agent's metadata and prompt")]
+    Show {
+        #[arg(help = "Agent name")]
+        name: String,
+    },
+}
+
+#[derive(Args, Debug)]
 pub struct McpArgs {
     #[command(subcommand)]
     pub action: Option<McpAction>,
@@ -350,6 +368,8 @@ pub enum Command {
     Config(ConfigArgs),
     #[command(about = "List, add, remove, or test MCP servers")]
     Mcp(McpArgs),
+    #[command(about = "List or show built-in and user-defined agents")]
+    Agent(AgentArgs),
     #[command(about = "Diagnose the installation and environment")]
     Doctor,
     #[command(about = "Inspect lifecycle hooks")]
@@ -605,7 +625,11 @@ async fn chat_command(args: ChatArgs, agent: Option<String>, demo: bool) -> Outp
     } else {
         let registry = tipple_provider::ProviderRegistry::from_config(&config);
         let available = registry.names();
-        let provider_name = select_provider(&config, &available, args.provider.as_deref());
+        let provider_name = select_provider(
+            &config,
+            &available,
+            args.provider.as_deref().or(selection.provider.as_deref()),
+        );
         let provider = match registry.resolve(&provider_name) {
             Ok(provider) => provider,
             Err(err) => return friendly_error_output(&err.to_string(), Some(&provider_name), false),
@@ -613,6 +637,7 @@ async fn chat_command(args: ChatArgs, agent: Option<String>, demo: bool) -> Outp
         let model = args
             .model
             .clone()
+            .or_else(|| selection.model.clone())
             .or_else(|| {
                 resumed_state
                     .as_ref()
@@ -653,6 +678,7 @@ async fn chat_command(args: ChatArgs, agent: Option<String>, demo: bool) -> Outp
             (Some(std::sync::Arc::new(session)), Vec::new())
         }
     };
+    let commands = tipple_config::CommandLoader::from_env(&cwd).resolver();
     let mut runtime = chat::ChatRuntime {
         config,
         cwd,
@@ -661,6 +687,7 @@ async fn chat_command(args: ChatArgs, agent: Option<String>, demo: bool) -> Outp
         model,
         max_turns,
         agent: selection,
+        commands,
         store,
         session,
         history,
@@ -741,8 +768,31 @@ async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output
             Err(err) => return Output::error(format!("tipple: cannot reload {id}: {err}")),
         }
     }
+    let mut prompt = args.prompt.join(" ");
+    let mut command_agent = None;
+    let mut command_model = None;
+    if prompt.trim_start().starts_with('/') {
+        let report = tipple_config::CommandLoader::from_env(&cwd).load();
+        for warning in &report.warnings {
+            let _ = writeln!(io::stderr(), "warning: {warning}");
+        }
+        let resolver = tipple_config::CommandResolver::from_templates(report.commands);
+        match resolver.resolve(&prompt) {
+            Ok(Some(invocation)) => {
+                prompt = invocation.prompt;
+                command_agent = invocation.agent;
+                command_model = invocation.model;
+            }
+            Ok(None) => {}
+            Err(err) => return Output::error(format!("tipple: {err}")),
+        }
+    }
+    if prompt.trim().is_empty() {
+        return Output::error("tipple: run requires a prompt".to_string());
+    }
     let restored_agent = agent
         .clone()
+        .or(command_agent)
         .or_else(|| resumed_state.as_ref().and_then(|state| state.agent_mode.clone()));
     let selection = match resolve_agent(&cwd, restored_agent.as_deref()) {
         Ok(selection) => selection,
@@ -758,21 +808,25 @@ async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output
     } else {
         let registry = tipple_provider::ProviderRegistry::from_config(&config);
         let available = registry.names();
-        let provider_name = select_provider(&config, &available, args.provider.as_deref());
+        let provider_name = select_provider(
+            &config,
+            &available,
+            args.provider.as_deref().or(selection.provider.as_deref()),
+        );
         let provider = match registry.resolve(&provider_name) {
             Ok(provider) => provider,
             Err(err) => {
                 return friendly_error_output(&err.to_string(), Some(&provider_name), args.verbose)
             }
         };
-        let model = select_model(&config, &provider_name, args.model.as_deref());
+        let model = select_model(
+            &config,
+            &provider_name,
+            args.model.as_deref().or(command_model.as_deref()).or(selection.model.as_deref()),
+        );
         (provider_name, provider, model)
     };
     let max_turns = args.max_turns.unwrap_or(tipple_loop::DEFAULT_MAX_TURNS);
-    let prompt = args.prompt.join(" ");
-    if prompt.trim().is_empty() {
-        return Output::error("tipple: run requires a prompt".to_string());
-    }
     let history = resumed_state
         .as_ref()
         .map(|state| state.messages.clone())
@@ -1753,6 +1807,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Update(args)) => with_runtime(update_command(args)),
         Some(Command::Config(args)) => config_command(args),
         Some(Command::Mcp(args)) => with_runtime(mcp_commands::mcp_command(args)),
+        Some(Command::Agent(args)) => agent_commands::agent_command(args),
         Some(Command::Doctor) => {
             let (report, code) = doctor::run();
             Output {

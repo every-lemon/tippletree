@@ -50,27 +50,27 @@ impl std::error::Error for CommandError {}
 
 #[derive(Debug, Clone)]
 pub struct CommandLoader {
-    home: PathBuf,
+    config_dir: PathBuf,
     cwd: PathBuf,
 }
 
 impl CommandLoader {
     pub fn new(home: impl Into<PathBuf>, cwd: impl Into<PathBuf>) -> Self {
         Self {
-            home: home.into(),
+            config_dir: home.into().join(".config").join("tippletree"),
             cwd: cwd.into(),
         }
     }
 
     pub fn from_env(cwd: impl Into<PathBuf>) -> Self {
-        let home = std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("."));
-        Self::new(home, cwd)
+        Self {
+            config_dir: crate::paths().config_dir,
+            cwd: cwd.into(),
+        }
     }
 
     pub fn global_dir(&self) -> PathBuf {
-        self.home.join(".config").join("tippletree").join("commands")
+        self.config_dir.join("commands")
     }
 
     pub fn project_dir(&self) -> PathBuf {
@@ -108,13 +108,25 @@ impl CommandLoader {
             .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("md"))
             .collect();
         paths.sort();
+        let mut local: BTreeMap<String, CommandTemplate> = BTreeMap::new();
         for path in paths {
             match load_command_file(&path) {
                 Ok(command) => {
-                    commands.insert(command.name.clone(), command);
+                    if local.contains_key(&command.name) {
+                        warnings.push(format!(
+                            "{}: duplicate command name `{}` ignored",
+                            path.display(),
+                            command.name
+                        ));
+                    } else {
+                        local.insert(command.name.clone(), command);
+                    }
                 }
                 Err(message) => warnings.push(format!("{}: {message}", path.display())),
             }
+        }
+        for (name, command) in local {
+            commands.insert(name, command);
         }
     }
 
@@ -388,6 +400,23 @@ mod tests {
             CommandError::Unknown("missing".to_string())
         );
         assert_eq!(resolver.resolve("/").unwrap_err(), CommandError::MissingName);
+    }
+
+    #[test]
+    fn duplicate_command_names_warn_and_keep_first() {
+        let root = TempDir::new("duplicates");
+        let home = root.path.join("home");
+        let cwd = root.path.join("project");
+        let project = cwd.join(".tippletree").join("commands");
+        write_command(&project, "a.md", "---\nname: same\ndescription: first\n---\none\n");
+        write_command(&project, "b.md", "---\nname: same\ndescription: second\n---\ntwo\n");
+        let report = CommandLoader::new(&home, &cwd).load();
+        assert_eq!(report.commands.len(), 1);
+        assert_eq!(report.commands[0].description, "first");
+        assert!(report
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("duplicate command name `same`")));
     }
 
     #[test]
