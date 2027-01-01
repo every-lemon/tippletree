@@ -36,6 +36,7 @@ pub mod sync_commands;
 pub mod sync_hub;
 pub mod team_commands;
 pub mod telemetry_commands;
+pub mod test_commands;
 pub mod testgen_commands;
 pub mod tools_commands;
 pub mod watch_commands;
@@ -274,6 +275,73 @@ pub struct TestgenArgs {
     pub provider: Option<String>,
     #[arg(long, help = "Maximum agent turns")]
     pub max_turns: Option<usize>,
+}
+
+#[derive(Args, Debug)]
+pub struct TestArgs {
+    #[command(subcommand)]
+    pub action: TestAction,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum TestAction {
+    #[command(about = "Run only the tests that cover the changed files")]
+    Affected(TestAffectedArgs),
+    #[command(about = "Report uncovered branches in the edited files and loop until covered")]
+    Loop(TestLoopArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct TestAffectedArgs {
+    #[arg(
+        long,
+        value_name = "REF",
+        help = "Compare against this git ref instead of the working tree"
+    )]
+    pub base: Option<String>,
+    #[arg(long, help = "Print the selected test targets without running them")]
+    pub dry_run: bool,
+    #[arg(long, help = "Print the selection and results as JSON")]
+    pub json: bool,
+    #[arg(long, value_name = "COMMAND", help = "Override the test command")]
+    pub test_command: Option<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct TestLoopArgs {
+    #[arg(
+        long,
+        value_name = "REF",
+        help = "Compare against this git ref instead of the working tree"
+    )]
+    pub base: Option<String>,
+    #[arg(
+        long,
+        value_name = "PCT",
+        help = "Stop once overall line coverage reaches this percentage"
+    )]
+    pub target: Option<f64>,
+    #[arg(long, value_name = "N", help = "Maximum loop iterations (default 3)")]
+    pub max_iterations: Option<usize>,
+    #[arg(
+        long,
+        value_name = "PATH",
+        help = "Files to report gaps for (repeatable, default: changed files)"
+    )]
+    pub file: Vec<String>,
+    #[arg(long, value_name = "COMMAND", help = "Override the coverage command")]
+    pub coverage_command: Option<String>,
+    #[arg(
+        long,
+        help = "Report uncovered branches without running the test agent"
+    )]
+    pub no_agent: bool,
+    #[arg(long, help = "Print the loop report as JSON")]
+    pub json: bool,
+    #[arg(short, long, help = "Model to use for the test agent")]
+    pub model: Option<String>,
+    #[arg(long, help = "Provider to use for the test agent")]
+    pub provider: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -2201,6 +2269,8 @@ pub enum Command {
         about = "Explain the repository layout, languages, entry points, and build/test commands"
     )]
     Explain(ExplainArgs),
+    #[command(about = "Run the tests that cover changed files, or loop on coverage gaps")]
+    Test(TestArgs),
     #[command(about = "Write tests for the least-covered code using coverage gaps")]
     Testgen(TestgenArgs),
     #[command(about = "Start the JSON-RPC app-server on stdin/stdout")]
@@ -8830,6 +8900,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::ShellHook { shell }) => fix_last_commands::shell_hook_command(&shell),
         Some(Command::Explain(args)) => with_runtime(explain_commands::explain_command(args, demo)),
         Some(Command::Testgen(args)) => with_runtime(testgen_commands::testgen_command(args, demo)),
+        Some(Command::Test(args)) => with_runtime(test_commands::test_command(args)),
         Some(Command::Pr(args)) => pr_command(args, cli.cwd.clone()),
         Some(Command::Ci(args)) => ci_command(args, cli.cwd.clone()),
         Some(Command::Issue(args)) => with_runtime(issue_command(args, cli.cwd.clone())),
