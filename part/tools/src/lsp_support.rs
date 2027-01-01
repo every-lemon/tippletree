@@ -837,6 +837,7 @@ fn normalize_locations(cwd: &Path, raw: &Value) -> Vec<Value> {
     locations
 }
 
+#[derive(Debug)]
 pub struct PlannedEdit {
     pub path: PathBuf,
     pub edits: Vec<Value>,
