@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 
 use crate::registry::Tool;
 use crate::types::{ToolContext, ToolDisplay, ToolError, ToolKind, ToolOutput};
-use crate::util::{first_lines, path_to_display, walk_files};
+use crate::util::{first_lines, path_to_display, walk_search_files};
 use tipple_config::Permission;
 use tipple_sandbox::PathMode;
 
@@ -63,7 +63,7 @@ impl Tool for GrepTool {
         let mut files = if target.is_file() {
             vec![target.clone()]
         } else {
-            walk_files(&target).into_iter().collect()
+            walk_search_files(&target).into_iter().collect()
         };
 
         let mut matches = Vec::new();

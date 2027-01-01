@@ -4,7 +4,6 @@ set -eu
 REPO="every-lemon/tippletree"
 PREFIX="${HOME}/.local/bin"
 VERSION=""
-COMPLETIONS_DIR=""
 
 detect_archive() {
   os="$(uname -s)"
@@ -34,13 +33,12 @@ usage() {
   cat <<'EOF'
 Install TippleTree from GitHub releases.
 
-Usage: install.sh [--prefix DIR] [--version TAG] [--completions DIR]
+Usage: install.sh [--prefix DIR] [--version TAG]
 
 Options:
-  --prefix DIR        Install directory (default: ~/.local/bin)
-  --version TAG       Release tag to install, e.g. v0.0.1 (default: latest)
-  --completions DIR   Copy the shell completions from the archive into DIR
-  -h, --help          Show this help
+  --prefix DIR     Install directory (default: ~/.local/bin)
+  --version TAG    Release tag to install, e.g. v0.0.1 (default: latest)
+  -h, --help       Show this help
 
 The archive is picked from uname: tipple-linux-x86_64, tipple-linux-aarch64,
 tipple-macos-x86_64, or tipple-macos-aarch64. Set TIPPLETREE_ARCHIVE to override.
@@ -65,15 +63,6 @@ while [ $# -gt 0 ]; do
       ;;
     --version=*)
       VERSION="${1#*=}"
-      shift
-      ;;
-    --completions)
-      [ $# -ge 2 ] || { echo "install.sh: --completions needs a directory" >&2; exit 2; }
-      COMPLETIONS_DIR="$2"
-      shift 2
-      ;;
-    --completions=*)
-      COMPLETIONS_DIR="${1#*=}"
       shift
       ;;
     -h|--help)
@@ -172,16 +161,6 @@ if [ -d "${WORK}/man" ] && ls "${WORK}"/man/*.1 >/dev/null 2>&1; then
   echo "Installed man pages into ${MANDIR}"
 elif "${PREFIX}/tipple" man --dir "$MANDIR" >/dev/null 2>&1; then
   echo "Installed man pages into ${MANDIR}"
-fi
-
-if [ -n "$COMPLETIONS_DIR" ]; then
-  if [ -d "${WORK}/completions" ]; then
-    install -d "$COMPLETIONS_DIR"
-    install -m 0644 "${WORK}"/completions/* "$COMPLETIONS_DIR"
-    echo "Installed shell completions into ${COMPLETIONS_DIR}"
-  else
-    echo "install.sh: ${ARCHIVE} has no completions to install" >&2
-  fi
 fi
 
 case ":${PATH}:" in

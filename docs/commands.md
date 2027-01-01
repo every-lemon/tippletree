@@ -1511,7 +1511,9 @@ Import a session previously exported as JSON (`--format json`) or a message
 file in OpenAI or Anthropic format. `auto` (the default) detects the format
 from the JSON shape: a top-level `system`, `max_tokens`, or
 `tool_use`/`tool_result` blocks mean Anthropic; `tool`/`function` roles or
-`tool_calls` mean OpenAI. The imported session is rooted at the current
+`tool_calls` mean OpenAI. Thinking blocks round-trip in the Anthropic format
+with their `signature`; `error: `-prefixed tool results round-trip in the
+OpenAI format with `is_error`. The imported session is rooted at the current
 directory; prints the new session id.
 
 ```sh
