@@ -591,6 +591,33 @@ tipple plugins enable deploy-kit
 tipple plugins remove deploy-kit
 ```
 
+## `tipple eval`
+
+`tipple eval` lists built-in and project eval suites. `tipple eval run
+<suite>` executes every case in an isolated temporary workspace, grades the
+file, output, and command checks, and prints per-case pass/fail with
+duration, turns, tokens, and cost. Built-in suites are `core` and `prompts`;
+project suites live in `.tippletree/evals/<name>.toml` and may also be passed
+as a file path.
+
+| Flag | Meaning |
+| --- | --- |
+| `--provider <name>` | provider for the whole run (overrides suite and config) |
+| `--model <name>` | model for the whole run (overrides suite and config) |
+| `--filter <text>` | run only cases whose name contains the text |
+| `--json` | emit `{ suite, provider, model, cases: [...] }` as JSON |
+
+Exit code is 0 when all cases pass and 1 when any case fails or the suite is
+invalid. Add `--demo` to exercise the harness offline. See
+[evals.md](evals.md) for the suite format and check reference.
+
+```sh
+tipple eval suites
+tipple eval run core
+tipple eval run core --model claude-sonnet-4-5 --json
+tipple eval run .tippletree/evals/team.toml --filter write-file
+```
+
 ## `tipple hooks list`
 
 Print the lifecycle hooks loaded from `[[hooks.entries]]`, one per line:
@@ -694,5 +721,6 @@ tipple completions zsh > ~/.zfunc/_tipple
 
 - [Configuration reference](configuration.md)
 - [Plugins and skill installs](plugins.md)
+- [Eval suites](evals.md)
 - [Install guide](install.md)
 - [README](../README.md)

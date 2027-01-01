@@ -2,6 +2,7 @@ pub mod agent_commands;
 pub mod chat;
 pub mod config_commands;
 pub mod doctor;
+pub mod eval_commands;
 pub mod extension_commands;
 pub mod init_commands;
 pub mod logging;
@@ -254,6 +255,31 @@ pub enum SkillsAction {
 pub struct SkillsArgs {
     #[command(subcommand)]
     pub action: Option<SkillsAction>,
+}
+
+#[derive(Args, Debug)]
+pub struct EvalArgs {
+    #[command(subcommand)]
+    pub action: Option<EvalAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum EvalAction {
+    #[command(about = "List built-in and project eval suites")]
+    Suites,
+    #[command(about = "Run an eval suite and grade its cases")]
+    Run {
+        #[arg(help = "Suite name or path to a suite TOML file")]
+        suite: String,
+        #[arg(long, help = "Model to evaluate")]
+        model: Option<String>,
+        #[arg(long, help = "Provider to evaluate")]
+        provider: Option<String>,
+        #[arg(long, help = "Only run cases whose name contains this text")]
+        filter: Option<String>,
+        #[arg(long, help = "Emit results as JSON")]
+        json: bool,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -512,6 +538,8 @@ pub enum Command {
     Skills(SkillsArgs),
     #[command(about = "List, install, remove, enable, or disable plugins")]
     Plugins(PluginsArgs),
+    #[command(about = "List and run eval suites for regression testing")]
+    Eval(EvalArgs),
     #[command(about = "List built-in and custom themes")]
     Themes(ThemesArgs),
     #[command(about = "Run git commands in the workspace")]
@@ -2371,6 +2399,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Undo(args)) => undo_command(args),
         Some(Command::Skills(args)) => skills_command(args),
         Some(Command::Plugins(args)) => extension_commands::plugins_command(args),
+        Some(Command::Eval(args)) => with_runtime(eval_commands::eval_command(args, demo)),
         Some(Command::Themes(args)) => themes_command(args),
         Some(Command::Git(args)) => git_command(args, cli.cwd.clone()),
         Some(Command::Serve(args)) => with_runtime(serve_command(args, agent, demo)),
