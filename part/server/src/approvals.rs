@@ -580,13 +580,9 @@ mod tests {
             "method": "permission/request",
             "params": {"tool": "shell", "input": {}}
         }));
-        loop {
-            let sent: Value = serde_json::from_str(&in_rx.recv().await.unwrap()).unwrap();
-            assert_eq!(sent["result"], "deny");
-            break;
-        }
-        let pending = relay.list_pending();
-        assert!(pending.is_empty());
+        let sent: Value = serde_json::from_str(&in_rx.recv().await.unwrap()).unwrap();
+        assert_eq!(sent["result"], "deny");
+        assert!(relay.list_pending().is_empty());
         assert_eq!(relay.get("apr-1").unwrap()["status"], "expired");
     }
 }
