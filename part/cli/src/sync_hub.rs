@@ -186,6 +186,14 @@ pub async fn serve(port: u16, token: String, storage: PathBuf) -> Result<(), Str
     let listener = TcpListener::bind(("127.0.0.1", port))
         .await
         .map_err(|err| format!("cannot bind port {port}: {err}"))?;
+    let address = listener
+        .local_addr()
+        .map(|addr| addr.to_string())
+        .unwrap_or_else(|_| format!("127.0.0.1:{port}"));
+    eprintln!(
+        "tipple sync hub listening on http://{address}, storage {}",
+        storage.display()
+    );
     let store = Arc::new(HubStore::new(storage));
     let token = Arc::new(token);
     loop {
@@ -743,6 +751,18 @@ mod tests {
         let from_a = client_a.records().await.unwrap();
         assert_eq!(from_a[0].content, "- from b");
         assert_eq!(from_a[0].version, 2);
+    }
+
+    #[tokio::test]
+    async fn serve_reports_bind_failure_instead_of_claiming_to_listen() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let root = temp_root("bind-failure");
+        let error = serve(port, "tok".to_string(), root.join("hub"))
+            .await
+            .unwrap_err();
+        assert!(error.contains("cannot bind port"), "{error}");
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[tokio::test]

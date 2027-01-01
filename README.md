@@ -139,7 +139,7 @@ writes `config.toml` for you.
 | `tipple audit-log [--tail N] [--tool <name>] [--json]` | Read the tool-call audit log (decisions `allow`/`ask`/`deny`, session, arguments, denial reason) written by `[audit]` |
 | `tipple team list\|show <name>` | List configured `[teams.<name>]` rosters and members, or show one team's members, agent types, models, and turn budgets |
 | `tipple swarm board\|add\|claim\|done\|release\|next\|queue\|push\|merge\|cancel` | Shared task board and FIFO merge queue for parallel agents; `merge` lands queued branches in order and records conflicts |
-| `tipple watch [--max-attempts N] [--timeout-secs S] [--fix <cmd>] [--no-agent] <command>` | Re-run a failing command, hand the failure tail to the agent or `--fix`, and repeat until it passes |
+| `tipple watch [--max-attempts N] [--timeout-secs S] [--fix <cmd>] [--no-agent] [--rerun] <command>` | Re-run a failing command, hand the failure tail to the agent or `--fix`, and repeat until it passes; `--rerun` reruns the command when workspace files change |
 | `tipple agent list\|show <name>` | List built-in premade agents (`general`, `build`, `plan`, `explore`, `debug`, `review`, `test`, `docs`, `refactor`, `git`, `security`, `explain`, `perf`, `migrate`) and user-defined agents (config/project `agents/*.md`), or show one agent's metadata, tools, permissions, and prompt |
 | `tipple impact [files...] [--json]` | Map changed files to the tests likely to be affected via test naming conventions and the dependency graph (also the `test_impact` tool) |
 | `tipple hotspots [path] [--days N] [--limit N] [--json]` | Rank source files by churn times cyclomatic complexity from git history (also the `hotspots` tool) |
@@ -523,7 +523,7 @@ command reference, and the generated reference pages in sync.
 - [docs/long-session.md](docs/long-session.md) — bounded autonomous long sessions
 - [docs/watch.md](docs/watch.md) — `tipple watch` runs a failing command and keeps fixing until it passes
 - [docs/bisect.md](docs/bisect.md) — auto-bisect to blame the commit that broke a test
-- [docs/review.md](docs/review.md) — review mode: approve, reject, or edit each diff hunk
+- [docs/review.md](docs/review.md) — review mode: approve, reject, or edit each diff hunk, the second-opinion gate, the repo review checklist, and multi-bot review
 - [docs/hooks.md](docs/hooks.md) — lifecycle hooks under `[[hooks.entries]]`
 
 ### Tools and models
@@ -532,7 +532,7 @@ command reference, and the generated reference pages in sync.
 - [docs/lsp.md](docs/lsp.md) — language servers for TypeScript, Python, Go, and Rust
 - [docs/debugging.md](docs/debugging.md) — debug adapter (DAP) client
 - [docs/quality.md](docs/quality.md) — lint and coverage tools
-- [docs/testing.md](docs/testing.md) — test runner detection and the structured `test_run` tool
+- [docs/testing.md](docs/testing.md) — test runner detection, the structured `test_run` tool, `tipple test affected`, and the coverage loop
 - [docs/fix-build.md](docs/fix-build.md) — the `fix_build` loop over build checks and auto-fixers
 - [docs/packages.md](docs/packages.md) — package manager tools for cargo, npm/pnpm/yarn, and pip/uv
 - [docs/runtimes.md](docs/runtimes.md) — runtime detection and toolchain PATH wiring for commands

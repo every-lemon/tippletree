@@ -230,7 +230,10 @@ pub fn generated_docs() -> Vec<GeneratedDoc> {
     ]
 }
 
-pub fn generate_docs(dir: &Path) -> Output {
+pub fn generate_docs(dir: &Path, check: bool) -> Output {
+    if check {
+        return check_generated_docs(dir);
+    }
     let mut out = String::new();
     let mut errors = String::new();
     for doc in generated_docs() {
@@ -260,6 +263,47 @@ pub fn generate_docs(dir: &Path) -> Output {
         stdout: out,
         stderr: errors,
         code,
+    }
+}
+
+pub fn stale_generated_docs(dir: &Path) -> Vec<String> {
+    let mut stale = Vec::new();
+    for doc in generated_docs() {
+        let target = dir.join(doc.path);
+        match std::fs::read_to_string(&target) {
+            Ok(existing) if existing == doc.content => {}
+            Ok(_) => stale.push(format!("docs/{} is out of date", doc.path)),
+            Err(_) => stale.push(format!("docs/{} is missing", doc.path)),
+        }
+    }
+    stale
+}
+
+pub fn check_generated_docs(dir: &Path) -> Output {
+    let stale = stale_generated_docs(dir);
+    if stale.is_empty() {
+        return Output {
+            stdout: format!(
+                "reference docs are up to date ({} files)\n",
+                generated_docs().len()
+            ),
+            stderr: String::new(),
+            code: 0,
+        };
+    }
+    let mut out = String::new();
+    for line in &stale {
+        let _ = writeln!(out, "{line}");
+    }
+    let _ = writeln!(
+        out,
+        "run `tipple docs generate --dir {}` and commit the result",
+        dir.display()
+    );
+    Output {
+        stdout: out,
+        stderr: String::new(),
+        code: 1,
     }
 }
 
@@ -527,7 +571,7 @@ pub fn list_docs() -> Output {
 pub fn docs_command(args: DocsArgs) -> Output {
     match args.action {
         None | Some(DocsAction::List) => list_docs(),
-        Some(DocsAction::Generate { dir }) => generate_docs(&dir),
+        Some(DocsAction::Generate { dir, check }) => generate_docs(&dir, check),
         Some(DocsAction::Check { dir, json }) => check_command(&dir, json),
         Some(DocsAction::Site { dir, out }) => crate::docs_site::site_command(&dir, &out),
     }
@@ -581,7 +625,7 @@ mod tests {
     #[test]
     fn generate_writes_reference_docs() {
         let dir = temp_dir("generate");
-        let output = generate_docs(&dir);
+        let output = generate_docs(&dir, false);
         assert_eq!(output.code, 0, "{}", output.stderr);
         assert!(output.stdout.contains("reference/cli.md"));
         assert!(output.stdout.contains("reference/tools.md"));
@@ -593,9 +637,29 @@ mod tests {
     }
 
     #[test]
+    fn generate_check_reports_stale_and_missing_docs() {
+        let dir = temp_dir("gen-check");
+        let missing = generate_docs(&dir, true);
+        assert_eq!(missing.code, 1);
+        assert!(missing.stdout.contains("is missing"));
+        generate_docs(&dir, false);
+        let clean = generate_docs(&dir, true);
+        assert_eq!(clean.code, 0);
+        assert!(clean.stdout.contains("up to date"));
+        let tools = dir.join(REFERENCE_TOOLS);
+        let mut content = std::fs::read_to_string(&tools).unwrap();
+        content.push_str("stale row\n");
+        std::fs::write(&tools, content).unwrap();
+        let stale = generate_docs(&dir, true);
+        assert_eq!(stale.code, 1);
+        assert!(stale.stdout.contains("reference/tools.md is out of date"));
+        assert!(stale.stdout.contains("tipple docs generate"));
+    }
+
+    #[test]
     fn check_reports_clean_tree() {
         let dir = temp_dir("clean");
-        generate_docs(&dir);
+        generate_docs(&dir, false);
         let mut content = String::from("# Commands\n\n## `tipple` (interactive TUI)\n\n");
         for name in top_level_commands() {
             content.push_str(&format!("## `tipple {name}`\n\n"));
@@ -610,7 +674,7 @@ mod tests {
     #[test]
     fn check_reports_stale_reference_doc() {
         let dir = temp_dir("stale");
-        generate_docs(&dir);
+        generate_docs(&dir, false);
         let mut content = String::from("# Commands\n\n## `tipple` (interactive TUI)\n\n");
         for name in top_level_commands() {
             content.push_str(&format!("## `tipple {name}`\n\n"));
@@ -630,7 +694,7 @@ mod tests {
     #[test]
     fn check_reports_unknown_and_undocumented_commands() {
         let dir = temp_dir("commands");
-        generate_docs(&dir);
+        generate_docs(&dir, false);
         std::fs::write(
             dir.join("commands.md"),
             "## `tipple` (interactive TUI)\n\n## `tipple frobnicate`\n",
@@ -651,7 +715,7 @@ mod tests {
     #[test]
     fn check_reports_broken_relative_link() {
         let dir = temp_dir("links");
-        generate_docs(&dir);
+        generate_docs(&dir, false);
         let mut content = String::from("## `tipple` (interactive TUI)\n\n");
         for name in top_level_commands() {
             content.push_str(&format!("## `tipple {name}`\n\n"));
@@ -699,7 +763,10 @@ mod tests {
         let cli = Cli::try_parse_from(["tipple", "docs", "generate", "--dir", "site"]).unwrap();
         match cli.command {
             Some(crate::Command::Docs(args)) => match args.action {
-                Some(DocsAction::Generate { dir }) => assert_eq!(dir, PathBuf::from("site")),
+                Some(DocsAction::Generate { dir, check }) => {
+                    assert_eq!(dir, PathBuf::from("site"));
+                    assert!(!check);
+                }
                 other => panic!("unexpected action: {other:?}"),
             },
             other => panic!("unexpected command: {other:?}"),
