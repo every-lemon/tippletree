@@ -1082,6 +1082,25 @@ tipple eval run core --model claude-sonnet-4-5 --json
 tipple eval run .tippletree/evals/team.toml --filter write-file
 ```
 
+## `tipple bench`
+
+`tipple bench run <suite> --models <routes>` scores several `provider/model`
+routes on one eval suite and ranks them by pass rate, then cost, then speed.
+
+| Command | Meaning |
+| --- | --- |
+| `tipple bench run [suite] --models <routes>` | score each route on the suite (flags `--role`, `--filter`, `--json`, `--no-save`, `--apply`) |
+| `tipple bench report [id] [--json]` | show a saved run, newest by default |
+| `tipple bench pick [--role <role>] [--run <id>] [--apply] [--json]` | choose the best route per role, writing `roles.<role>` with `--apply` |
+
+```sh
+tipple bench run core --models anthropic/claude-sonnet-4-5,ollama/qwen2.5-coder:7b
+tipple bench run .tippletree/evals/team.toml --models openai/gpt-5,anthropic/claude-sonnet-4-5 --role coder --apply
+tipple bench pick --role coder --apply
+```
+
+See [bench.md](bench.md) for scoring, saved runs, and role picking.
+
 ## `tipple hooks list`
 
 Print the lifecycle hooks loaded from `[[hooks.entries]]`, one per line:

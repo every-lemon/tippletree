@@ -1,5 +1,6 @@
 pub mod agent_commands;
 pub mod attach_commands;
+pub mod bench_commands;
 pub mod chat;
 pub mod config_commands;
 pub mod docs_commands;
@@ -639,6 +640,58 @@ pub struct SkillsArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct BenchArgs {
+    #[command(subcommand)]
+    pub action: Option<BenchAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum BenchAction {
+    #[command(about = "Score candidate model routes on an eval suite")]
+    Run {
+        #[arg(default_value = "core", help = "Eval suite name or path")]
+        suite: String,
+        #[arg(
+            long,
+            value_name = "ROUTES",
+            help = "Comma-separated provider/model routes to score"
+        )]
+        models: String,
+        #[arg(long, help = "Role the winning route is meant for")]
+        role: Option<String>,
+        #[arg(long, help = "Run only cases whose name contains this text")]
+        filter: Option<String>,
+        #[arg(long, help = "Print the run as JSON")]
+        json: bool,
+        #[arg(long, help = "Do not save the run under the state directory")]
+        no_save: bool,
+        #[arg(long, help = "Write the winning route into [roles] for --role")]
+        apply: bool,
+    },
+    #[command(about = "Show a saved benchmark run")]
+    Report {
+        #[arg(help = "Run id (defaults to the newest)")]
+        id: Option<String>,
+        #[arg(long, help = "Print the run as JSON")]
+        json: bool,
+    },
+    #[command(about = "Pick the best route per role from a benchmark run")]
+    Pick {
+        #[arg(
+            long,
+            help = "Role to route (defaults to the role recorded on the run)"
+        )]
+        role: Option<String>,
+        #[arg(long, help = "Run id (defaults to the newest)")]
+        run: Option<String>,
+        #[arg(long, help = "Write the winning route into [roles]")]
+        apply: bool,
+        #[arg(long, help = "Print the pick as JSON")]
+        json: bool,
+    },
+}
+
+#[derive(Args, Debug)]
 pub struct EvalArgs {
     #[command(subcommand)]
     pub action: Option<EvalAction>,
@@ -1230,6 +1283,8 @@ pub enum Command {
     Eval(EvalArgs),
     #[command(about = "Run commands in Docker, devcontainer, or SSH targets")]
     Remote(RemoteArgs),
+    #[command(about = "Benchmark models on your repo's eval tasks and pick a route per role")]
+    Bench(BenchArgs),
     #[command(about = "Search code semantically with a local index")]
     Search(SearchArgs),
     #[command(about = "List built-in and custom themes")]
@@ -5303,6 +5358,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Search(args)) => search_command(args),
         Some(Command::Eval(args)) => with_runtime(eval_commands::eval_command(args, demo)),
         Some(Command::Remote(args)) => with_runtime(remote_command(args)),
+        Some(Command::Bench(args)) => with_runtime(bench_commands::bench_command(args, demo)),
         Some(Command::Themes(args)) => themes_command(args),
         Some(Command::Git(args)) => git_command(args, cli.cwd.clone()),
         Some(Command::Jobs(args)) => jobs_command(args),
