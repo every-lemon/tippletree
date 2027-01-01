@@ -5250,6 +5250,9 @@ mod tests {
             model: "claude-sonnet-4-5".to_string(),
             parent_id: None,
             title: None,
+            tags: Vec::new(),
+            pinned: false,
+            folder: None,
             message_count: 4,
         }];
         assert!(format_sessions(&untitled).starts_with("abc123"));
