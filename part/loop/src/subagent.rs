@@ -1504,6 +1504,70 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn parallel_tasks_reports_a_missing_prompt_without_running_it() {
+        let provider = Arc::new(PromptProvider::new());
+        let (sink, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let tool = ParallelTasksTool::new(
+            provider.clone(),
+            registry_with(&[]),
+            LoopConfig::new("parent-model"),
+            PathBuf::from("."),
+            sink,
+            Cancellation::new(),
+            None,
+        );
+        let context = ToolContext::new(".");
+        let output = tool
+            .execute(
+                json!({"tasks": [{"prompt": "first"}, {"type": "general"}]}),
+                &context,
+            )
+            .await
+            .unwrap();
+        assert!(output.is_error);
+        let entries: Value = serde_json::from_str(&output.content).unwrap();
+        let entries = entries.as_array().unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0]["index"], 0);
+        assert_eq!(entries[0]["status"], "ok");
+        assert_eq!(entries[1]["index"], 1);
+        assert_eq!(entries[1]["status"], "error");
+        assert_eq!(entries[1]["final_answer"], "");
+        assert_eq!(entries[1]["input_tokens"], 0);
+        assert_eq!(entries[1]["output_tokens"], 0);
+        assert!(entries[1]["error"]
+            .as_str()
+            .unwrap()
+            .contains("missing prompt"));
+        assert_eq!(provider.requests().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn task_tool_rejects_a_missing_prompt() {
+        let provider = Arc::new(PromptProvider::new());
+        let (sink, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let tool = SubagentTool::new(
+            provider,
+            registry_with(&[]),
+            LoopConfig::new("parent-model"),
+            PathBuf::from("."),
+            sink,
+            Cancellation::new(),
+            None,
+        );
+        let context = ToolContext::new(".");
+        let error = match tool
+            .execute(json!({"type": "general"}), &context)
+            .await
+            .err()
+        {
+            Some(error) => error.to_string(),
+            None => panic!("missing prompt should be rejected"),
+        };
+        assert!(error.contains("missing prompt"), "error: {error}");
+    }
+
+    #[tokio::test]
     async fn parallel_tasks_enforces_configurable_cap() {
         let provider = Arc::new(PromptProvider::new());
         let (sink, _rx) = tokio::sync::mpsc::unbounded_channel();
