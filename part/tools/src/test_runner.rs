@@ -621,6 +621,7 @@ pub async fn run_command(
     timeout_ms: u64,
 ) -> Result<(bool, String), String> {
     let mut process = tokio::process::Command::new(&command.program);
+    crate::runtimes::apply_toolchain_env(&mut process, cwd);
     process
         .args(&command.args)
         .current_dir(cwd)

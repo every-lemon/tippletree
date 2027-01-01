@@ -61,6 +61,7 @@ writes `config.toml` for you.
 | `tipple serve --web [--host <addr>] [--port <port>] [--token <token>]` | Serve the embedded, token-authenticated browser UI from the same app-server over HTTP/SSE (`/ui`); defaults to `127.0.0.1:8787` |
 | Approval forwarding to a phone | `[approval_push]` pushes each `permission/request` to an ntfy topic or JSON webhook with a mobile `/approve` link; Approve once / Always allow / Deny on the phone answers the same approval gate, with `--timeout_secs` auto-deny and `approval/pending`, `approval/pushed`, `approval/resolved` events |
 | `tipple models [provider \| roles]` | List the provider catalog and configured default, or show the model role table and fallbacks |
+| `tipple bench run\|report\|pick` | Score several `provider/model` routes on an eval suite from your repo, rank them by pass rate, cost, and speed, and write the winner into `[roles]` for a role |
 | `tipple mcp list\|add\|remove\|test` | Manage MCP servers and test stdio/HTTP connections; tools register as `mcp__<server>__<tool>` under normal permissions |
 | `tipple local status\|launch\|use` | Local model support for Ollama and llama.cpp servers: probe the endpoint, list models, start `llama-server` with `[local]` GPU offload flags (`gpu_layers`, `ctx_size`, `threads`, `flash_attn`), and point the default provider at the local model |
 | `tipple auth set <provider> [key]` | Store a provider API key in the OS keychain or secure fallback file (prompts on a TTY) |
@@ -140,6 +141,9 @@ writes `config.toml` for you.
   jumps to the Diff tab for the current workspace changes and the Files
   tab refreshes after write/edit tools.
 - Role-based model routing (`[roles]` planner/coder/summariser/subagent plus per-tool overrides): per-role provider, model, reasoning effort, ordered fallback routes with backoff, auth-failure reporting, cost-aware summariser defaults, and `tipple models roles`.
+- Watch mode: `tipple watch <command>` (for example `tipple watch cargo test -p foo`)
+  re-runs a failing command, hands the failure tail to the agent or a `--fix`
+  shell command, and repeats until it passes; see [docs/watch.md](docs/watch.md).
 - Swarm mode: shared task board (`T-N` tasks with owner, branch, notes) and a
   FIFO merge queue (`Q-N` items) in the state directory, driven by the
   `swarm_board` / `swarm_queue` tools and `tipple swarm board|add|claim|done|queue|push|merge`;
@@ -169,6 +173,12 @@ writes `config.toml` for you.
   Rust, TypeScript/JavaScript, Python, and Go) and `ast_edit` (capture-based
   replacements and identifier renames with preview), see
   [docs/ast.md](docs/ast.md).
+- Runtime detection: the `runtime_detect` tool lists installed node, python,
+  go, and rust runtimes from nvm, pyenv, uv, rustup, and mise, matches them
+  against `.nvmrc`, `package.json` engines, `.python-version`,
+  `pyproject.toml`, `rust-toolchain.toml`, and `go.mod`, and prepends the
+  resolved toolchains to `PATH` for test, build, and package commands; see
+  [docs/runtimes.md](docs/runtimes.md).
 - Fix-the-build loop: the `fix_build` tool runs the project build check,
   applies the project's auto-fixer (cargo fix, eslint --fix, ruff --fix,
   gofmt), and repeats until the build is clean, the error signature stops
@@ -198,6 +208,10 @@ writes `config.toml` for you.
   ...) and roll back restored and removed files on demand; limits and
   auto-snapshot are configurable under `[tools.snapshot]`; see
   [docs/snapshots.md](docs/snapshots.md).
+- Handoff notes: when a run hits `max_turns` or a provider error switches the
+  loop to a fallback model, a short system note with the reason, original
+  goal, last step, and open todos is written into the session and the running
+  history so the next turn or model continues cleanly.
 - Tool output compression: tool results over `[tools.tool_output] max_chars`
   (default 20,000) are saved to the state directory and replaced with a
   head/tail summary that names the stored id; the `tool_output` tool pages,
@@ -215,6 +229,9 @@ writes `config.toml` for you.
 - Documentation lookup: `docs_lookup` fetches and cites Rust std pages, crate
   docs on docs.rs, and the project's own markdown docs; see
   [docs/docs-lookup.md](docs/docs-lookup.md).
+- Data tools: `sql` for SQLite files, PostgreSQL, and MySQL queries and schema
+  inspection, and `csv` for column summaries, previews, and filtered or sorted
+  row queries; see [docs/data.md](docs/data.md).
 - Notebooks (`notebook` tool): read Jupyter `.ipynb` cells and stored outputs,
   execute code cells in order with the local `python3`, capture stdout, stderr,
   trailing expression values, and tracebacks, and write outputs and execution
@@ -291,6 +308,10 @@ writes `config.toml` for you.
   turn; `/rewind [n]` picks an earlier user turn (offering to revert file
   checkpoints made after it), with `tipple run --resume <id> --rewind <n>`
   parity on the CLI.
+- Session forking: `/fork [label]` in the TUI and chat branches the current
+  session at its transcript, and `tipple sessions fork|forks|compare` (with
+  app-server `session/fork`, `session/forks`, `session/compare`) creates,
+  lists, and compares independent forks.
 - Optional diagnostics: `--log-level` or `[general] log_level` writes a
   size-rotated, secret-scrubbed log to the state directory, panics leave a
   `crash-*.log` report with a printed path, and `tipple doctor` lists the log
@@ -335,8 +356,10 @@ markdown answer.
 - [docs/packages.md](docs/packages.md) — package manager tools for cargo, npm/pnpm/yarn, and pip/uv
 - [docs/testing.md](docs/testing.md) — test runner detection and the structured `test_run` tool
 - [docs/fix-build.md](docs/fix-build.md) — the `fix_build` loop over build checks and auto-fixers
+- [docs/runtimes.md](docs/runtimes.md) — runtime detection and toolchain PATH wiring for commands
 - [docs/safeguard.md](docs/safeguard.md) — the built-in Safeguard safety layer for offensive security requests
 - [docs/docs-lookup.md](docs/docs-lookup.md) — the `docs_lookup` tool for std, crate, and project documentation with citations
+- [docs/data.md](docs/data.md) — the `sql` and `csv` tools for database queries and CSV analysis
 - [docs/notebook.md](docs/notebook.md) — the `notebook` tool for reading and executing Jupyter cells
 - [docs/safe-mode.md](docs/safe-mode.md) — safe mode for untrusted repositories: no network, no installs, confined writes
 - [docs/env.md](docs/env.md) — environment recipes in `.tippletree/env.md` and `tipple env`

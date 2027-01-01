@@ -3,6 +3,7 @@ pub mod ast;
 pub mod bisect;
 pub mod build_fix;
 pub mod commit;
+pub mod csv;
 pub mod debug;
 pub mod diagnostics;
 pub mod docs_lookup;
@@ -19,10 +20,12 @@ pub mod packages;
 pub mod quality;
 pub mod read;
 pub mod read_image;
+pub mod runtimes;
 pub mod rust;
 pub mod semantic_search;
 pub mod shell;
 pub mod snapshot;
+pub mod sql;
 pub mod swarm;
 pub mod testing;
 pub mod todo;
@@ -88,6 +91,7 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(quality::CoverageTool),
         Arc::new(quality::DependencyAuditTool),
         Arc::new(testing::TestRunTool),
+        Arc::new(runtimes::RuntimeDetectTool),
         Arc::new(build_fix::FixBuildTool),
         Arc::new(packages::PackageProjectsTool),
         Arc::new(packages::PackageAddTool),
@@ -95,6 +99,8 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(ast::AstSearchTool),
         Arc::new(ast::AstEditTool),
         Arc::new(docs_lookup::DocsLookupTool),
+        Arc::new(csv::CsvTool),
+        Arc::new(sql::SqlTool),
         Arc::new(notebook::NotebookTool),
         Arc::new(issues::IssueListTool),
         Arc::new(issues::IssueShowTool),
