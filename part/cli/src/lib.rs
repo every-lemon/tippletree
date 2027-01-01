@@ -2556,6 +2556,8 @@ pub fn auth_status_rows(
             tipple_config::describe_reference(reference)
         } else if config_set {
             "config (plaintext; run `tipple auth migrate`)".to_string()
+        } else if matches!(*provider, "ollama" | "llamacpp") {
+            "not required (local server)".to_string()
         } else {
             "not set".to_string()
         };
@@ -8064,6 +8066,8 @@ mod tests {
         assert!(find("anthropic").starts_with("config"));
         assert!(find("openai").starts_with("env (OPENAI_API_KEY)"));
         assert_eq!(find("groq"), "not set");
+        assert_eq!(find("ollama"), "not required (local server)");
+        assert_eq!(find("llamacpp"), "not required (local server)");
         let text = format_auth_status(&rows);
         assert!(text.contains("anthropic"));
     }
