@@ -294,20 +294,15 @@ impl KnowledgeStore {
                 continue;
             }
             seen_sources.insert(rel.clone());
-            let existing: Vec<String> = entries
-                .iter()
-                .filter(|entry| entry.source.as_deref() == Some(rel.as_str()))
-                .map(|entry| entry.text.clone())
-                .collect();
+            let mut kept_texts: BTreeSet<String> = BTreeSet::new();
             let mut changed = false;
             for chunk in chunks {
                 let normalized = normalize_text(&chunk);
                 if normalized.is_empty() || normalized.chars().count() > MAX_KNOWLEDGE_TEXT_CHARS {
                     continue;
                 }
-                if existing.iter().any(|text| text == &normalized)
-                    || entries.iter().any(|entry| entry.text == normalized)
-                {
+                kept_texts.insert(normalized.clone());
+                if entries.iter().any(|entry| entry.text == normalized) {
                     report.chunks_unchanged += 1;
                     continue;
                 }
@@ -327,6 +322,15 @@ impl KnowledgeStore {
                 report.chunks_added += 1;
                 changed = true;
             }
+            let before_file = entries.len();
+            entries.retain(|entry| {
+                let is_doc = entry.tags.iter().any(|tag| tag == DOC_TAG);
+                if !is_doc || entry.source.as_deref() != Some(rel.as_str()) {
+                    return true;
+                }
+                kept_texts.contains(&entry.text)
+            });
+            report.entries_removed += before_file - entries.len();
             if changed {
                 report.files_ingested += 1;
             }
@@ -342,7 +346,7 @@ impl KnowledgeStore {
                 None => false,
             }
         });
-        report.entries_removed = before - entries.len();
+        report.entries_removed += before - entries.len();
         self.write_scope(scope, &entries)?;
         Ok(report)
     }
