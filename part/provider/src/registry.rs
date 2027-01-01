@@ -379,6 +379,7 @@ mod tests {
             issues: Default::default(),
             long_session: Default::default(),
             sessions: Default::default(),
+            sync: Default::default(),
             budget: Default::default(),
             roles: Default::default(),
             policy: Default::default(),
