@@ -85,11 +85,20 @@ decision = "deny"
 
 | Field | Meaning |
 | --- | --- |
-| `action` | `read` (read, grep, glob, ls, notebook reads, ast_edit previews), `write` (write, edit, apply_patch, patch, notebook writes and execute, ast_edit writes), or `exec` (shell, background_jobs) |
+| `action` | `read` (read, grep, glob, ls, notebook reads, ast_edit previews, read-only git tools), `write` (write, edit, apply_patch, patch, notebook writes and execute, ast_edit writes, and the path arguments of git tools), or `exec` (shell, background_jobs, and the git tools matched by their equivalent `git …` command) |
 | `pattern` | glob over the target: a workspace-relative path for `read`/`write`, or the command string for `exec` |
 | `decision` | `allow`, `ask`, or `deny` |
 | `name` | optional rule label used in messages and the dry run |
 | `reason` | optional explanation printed with the decision |
+
+Git tools are covered too: the mutating ones (`git_stage`, `git_commit`,
+`git_reset`, `git_stash`, `git_tag`, `git_branch`, `git_remote`, `git_sync`,
+`git_merge`, `git_rebase`, `git_worktree`, `git_pr`, `git_cherry_pick`,
+`git_stack`) are matched against `exec` rules by the equivalent command, such
+as `git push`, `git add -- <paths>`, or `git reset --hard <ref>`, and their
+path arguments are checked against `write` rules; `git_status`, `git_diff`,
+`git_log`, and `git_blame` use `read` rules. A `deny` on either the command or
+a path blocks the call.
 
 Rules are evaluated for every read, write, and exec tool call. Precedence is
 `deny` over `ask` over `allow`; when no rule matches, the normal permission
