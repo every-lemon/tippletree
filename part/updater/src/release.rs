@@ -1,3 +1,6 @@
+use std::fs;
+use std::path::PathBuf;
+
 use serde::Deserialize;
 
 use crate::version::Version;
@@ -221,6 +224,36 @@ impl ReleaseClient for GitHubClient {
             .await
             .map_err(|err| UpdateError::Network(err.to_string()))?;
         Ok(bytes.to_vec())
+    }
+}
+
+pub struct LocalReleaseClient {
+    dir: PathBuf,
+}
+
+impl LocalReleaseClient {
+    pub fn new(dir: impl Into<PathBuf>) -> Self {
+        Self { dir: dir.into() }
+    }
+}
+
+#[async_trait::async_trait]
+impl ReleaseClient for LocalReleaseClient {
+    async fn latest_release(&self) -> Result<Release, UpdateError> {
+        let path = self.dir.join("release.json");
+        let text = fs::read_to_string(&path)
+            .map_err(|err| UpdateError::Io(format!("{}: {err}", path.display())))?;
+        serde_json::from_str(&text).map_err(|err| UpdateError::Parse(err.to_string()))
+    }
+
+    async fn download(&self, url: &str) -> Result<Vec<u8>, UpdateError> {
+        let path = if let Some(rest) = url.strip_prefix("file://") {
+            PathBuf::from(rest)
+        } else {
+            self.dir.join(url.rsplit('/').next().unwrap_or(url))
+        };
+        fs::read(&path)
+            .map_err(|err| UpdateError::Network(format!("{}: {err}", path.display())))
     }
 }
 

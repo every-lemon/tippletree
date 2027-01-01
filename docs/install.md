@@ -39,13 +39,13 @@ and refreshes the `tt` symlink.
 ## Updating
 
 ```sh
-tipple update --check-only     # report the latest version without installing
+tipple update --check          # report the latest version without installing
 tipple update                  # download, verify, stage, replace, and verify
 ```
 
 The updater fetches the latest GitHub release, compares semver against the
 running binary, checks the archive checksum before touching anything, stages
-the extracted binary under the state directory (`updates/`), and swaps it in
+the extracted binary under the state directory (`update/`), and swaps it in
 atomically with a backup that is restored if the new binary fails its
 verification pass.
 
@@ -69,7 +69,7 @@ cp tipple /opt/tipple/tipple
 | --- | --- |
 | Config file | `~/.config/tippletree/config.toml` (or `$XDG_CONFIG_HOME/tippletree/config.toml`) |
 | Session store | `~/.local/state/tippletree/sessions/` (or `$XDG_STATE_HOME/...`) |
-| Update staging | `~/.local/state/tippletree/updates/` |
+| Update staging | `~/.local/state/tippletree/update/` |
 | TUI preferences | `~/.config/tippletree/tui.toml` |
 | Portable root | `tippletree-data/` beside the binary |
 

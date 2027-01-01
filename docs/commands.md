@@ -443,10 +443,26 @@ tipple config migrate
 See [configuration.md](configuration.md) for the full list of settable keys
 and validation rules.
 
-## `tipple update [--check-only]`
+## `tipple update [--check]`
 
-Check for a newer release, verify its checksum, stage it, and apply it.
-`--check-only` reports without applying.
+Check GitHub Releases for a newer Linux x86_64 build, download the asset and
+its `SHA256SUMS` file into the state update directory
+(`$XDG_STATE_HOME/tippletree/update/`, or `tippletree-data/state/update/` in
+portable mode), verify the checksum, stage it, and then re-exec into
+`tipple --apply-update <staged-binary>`. The updater verifies the staged
+binary checksum again, atomically replaces the installed binary with a backup,
+and runs the new binary with `--verify-update`, which checks its version and
+health, reports success, and removes the staged files and backup. If the new
+binary fails verification the previous binary is restored.
+
+`--check` (and the legacy `--check-only` alias) reports the current and latest
+versions plus the release asset without downloading anything. Already-latest,
+no-release, and offline outcomes are reported cleanly without crashing.
+
+```sh
+tipple update --check
+tipple update
+```
 
 ## `tipple completions <shell>`
 
