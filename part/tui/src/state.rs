@@ -5,6 +5,7 @@ use ratatui::layout::Rect;
 use ratatui::text::Line;
 
 use crate::fileopen::FileRef;
+use crate::keymap::{Action, Keymap};
 use crate::search::{group_matches, SearchGroup, SearchMatch, SearchOutput};
 use crate::mentions::{active_mention_token, fuzzy_filter, replace_mention_token};
 use crate::theme::{theme_by_name, theme_count, theme_index, theme_name_at, Theme};
@@ -950,6 +951,7 @@ pub struct TuiState {
     pub rewind_picker: Option<RewindPicker>,
     pub rewind_confirm: Option<RewindConfirm>,
     pub edit_rewind: Option<usize>,
+    pub keymap: Keymap,
     pub session_tabs: Vec<SessionTab>,
     pub active_tab: usize,
     pub next_tab_id: u64,
@@ -1079,6 +1081,7 @@ impl TuiState {
             rewind_picker: None,
             rewind_confirm: None,
             edit_rewind: None,
+            keymap: Keymap::default(),
             session_tabs: vec![SessionTab::empty(1)],
             active_tab: 0,
             next_tab_id: 2,
@@ -2911,9 +2914,7 @@ impl TuiState {
     }
 
     fn handle_key(&mut self, key: KeyEvent) -> Vec<Effect> {
-        if key.modifiers.contains(KeyModifiers::CONTROL)
-            && matches!(key.code, KeyCode::Char('c'))
-        {
+        if self.keymap.matches(Action::Quit, &key) {
             if self.is_streaming() && !self.ctrl_c_pending {
                 self.ctrl_c_pending = true;
                 self.status = Status::Idle;
@@ -2925,9 +2926,7 @@ impl TuiState {
             self.quit = true;
             return vec![Effect::Quit];
         }
-        if key.modifiers.contains(KeyModifiers::CONTROL)
-            && matches!(key.code, KeyCode::Char('t') | KeyCode::Char('T'))
-        {
+        if self.keymap.matches(Action::NewTab, &key) {
             return self.open_new_tab();
         }
         if self.tab_close_confirm {
@@ -2941,9 +2940,7 @@ impl TuiState {
                 _ => Vec::new(),
             };
         }
-        if key.modifiers.contains(KeyModifiers::CONTROL)
-            && matches!(key.code, KeyCode::Char('w') | KeyCode::Char('W'))
-        {
+        if self.keymap.matches(Action::CloseTab, &key) {
             return self.request_close_tab();
         }
         if key.modifiers.contains(KeyModifiers::ALT) {
@@ -2953,15 +2950,13 @@ impl TuiState {
                 }
             }
         }
-        if key.modifiers.contains(KeyModifiers::CONTROL)
-            && matches!(key.code, KeyCode::Tab | KeyCode::BackTab)
-        {
-            let delta: isize = if matches!(key.code, KeyCode::BackTab) { -1 } else { 1 };
-            return self.cycle_tab(delta);
+        if self.keymap.matches(Action::NextTab, &key) {
+            return self.cycle_tab(1);
         }
-        if key.modifiers.contains(KeyModifiers::CONTROL)
-            && matches!(key.code, KeyCode::Char('p') | KeyCode::Char('P'))
-        {
+        if self.keymap.matches(Action::PrevTab, &key) {
+            return self.cycle_tab(-1);
+        }
+        if self.keymap.matches(Action::CommandPalette, &key) {
             self.open_command_palette();
             return Vec::new();
         }
@@ -2992,9 +2987,7 @@ impl TuiState {
         if self.settings_open {
             return self.handle_settings_key(key);
         }
-        if key.modifiers.contains(KeyModifiers::CONTROL)
-            && matches!(key.code, KeyCode::Char(','))
-        {
+        if self.keymap.matches(Action::Settings, &key) {
             self.settings_open = true;
             self.settings_selected = 0;
             return Vec::new();
@@ -3013,38 +3006,24 @@ impl TuiState {
         if self.session_picker.is_some() {
             return self.handle_session_picker_key(key);
         }
-        if key.modifiers.contains(KeyModifiers::CONTROL)
-            && matches!(key.code, KeyCode::Char('b'))
-            && self.model_picker.is_none()
-        {
+        if self.keymap.matches(Action::ToggleSidebar, &key) && self.model_picker.is_none() {
             self.sidebar_open = !self.sidebar_open;
             if self.sidebar_open && self.tab == SideTab::Usage {
                 return vec![Effect::RefreshUsage];
             }
             return Vec::new();
         }
-        if key.modifiers.contains(KeyModifiers::CONTROL)
-            && matches!(key.code, KeyCode::Char('g'))
-            && self.model_picker.is_none()
-        {
+        if self.keymap.matches(Action::CycleAgent, &key) && self.model_picker.is_none() {
             return self.cycle_agent();
         }
-        if key.modifiers.contains(KeyModifiers::CONTROL)
-            && key.modifiers.contains(KeyModifiers::SHIFT)
-            && matches!(key.code, KeyCode::Char('y') | KeyCode::Char('Y'))
-        {
+        if self.keymap.matches(Action::CopyLastReply, &key) {
             self.copy_last_reply();
             return Vec::new();
         }
-        if key.modifiers.contains(KeyModifiers::CONTROL)
-            && key.modifiers.contains(KeyModifiers::SHIFT)
-            && matches!(key.code, KeyCode::Char('f') | KeyCode::Char('F'))
-        {
+        if self.keymap.matches(Action::WorkspaceSearch, &key) {
             return self.open_workspace_search(String::new());
         }
-        if key.modifiers.contains(KeyModifiers::CONTROL)
-            && matches!(key.code, KeyCode::Char('f'))
-        {
+        if self.keymap.matches(Action::Find, &key) {
             self.find = Some(FindState {
                 active: true,
                 ..FindState::default()
@@ -3088,11 +3067,16 @@ impl TuiState {
             return self.handle_palette_key(key);
         }
         self.ctrl_c_pending = false;
-        if key.modifiers.contains(KeyModifiers::CONTROL)
-            && matches!(key.code, KeyCode::Char('l'))
-        {
+        if self.keymap.matches(Action::ClearTranscript, &key) {
             self.messages.clear();
             self.info = Some("cleared".to_string());
+            return Vec::new();
+        }
+        if self.keymap.matches(Action::FocusToggle, &key) {
+            self.focus = match self.focus {
+                Focus::Composer => Focus::Transcript,
+                Focus::Transcript => Focus::Composer,
+            };
             return Vec::new();
         }
 
@@ -3119,12 +3103,6 @@ impl TuiState {
             {
                 self.quit = true;
                 return vec![Effect::Quit];
-            }
-            KeyCode::Tab => {
-                self.focus = match self.focus {
-                    Focus::Composer => Focus::Transcript,
-                    Focus::Transcript => Focus::Composer,
-                };
             }
             _ if self.focus == Focus::Composer => {
                 return self.handle_composer_key(key);
@@ -3381,6 +3359,57 @@ impl TuiState {
     }
 
     fn handle_transcript_key(&mut self, key: KeyEvent) -> Vec<Effect> {
+        if self.keymap.matches(Action::OpenFile, &key) || key.code == KeyCode::Enter {
+            return self.open_selected_file();
+        }
+        if self.keymap.matches(Action::ExpandReasoning, &key) {
+            self.reasoning_expanded = !self.reasoning_expanded;
+            return Vec::new();
+        }
+        if self.keymap.matches(Action::ExpandTools, &key) {
+            self.tools_expanded = !self.tools_expanded;
+            return Vec::new();
+        }
+        if self.keymap.matches(Action::ExpandSubagents, &key) {
+            self.subagents_expanded = !self.subagents_expanded;
+            return Vec::new();
+        }
+        if self.keymap.matches(Action::FilesTab, &key) {
+            self.tab = SideTab::Files;
+            return Vec::new();
+        }
+        if self.keymap.matches(Action::DiffTab, &key) {
+            self.tab = SideTab::Diff;
+            return Vec::new();
+        }
+        if self.keymap.matches(Action::TodoTab, &key) {
+            self.tab = SideTab::Todo;
+            return Vec::new();
+        }
+        if self.keymap.matches(Action::UsageTab, &key) {
+            self.tab = SideTab::Usage;
+            return vec![Effect::RefreshUsage];
+        }
+        if self.keymap.matches(Action::VisualMode, &key) {
+            let total = self.copy_blocks().len();
+            if total > 0 {
+                self.visual = Some(VisualState {
+                    anchor: total - 1,
+                    cursor: total - 1,
+                });
+            }
+            return Vec::new();
+        }
+        if self.keymap.matches(Action::CopyCode, &key) {
+            if let Some(code) = self.last_code_block() {
+                self.copy_selection(code);
+            }
+            return Vec::new();
+        }
+        if self.keymap.matches(Action::Help, &key) {
+            self.help_open = true;
+            return Vec::new();
+        }
         match key.code {
             KeyCode::Up => self.scroll_up(1),
             KeyCode::Down => self.scroll_down(1),
@@ -3390,38 +3419,12 @@ impl TuiState {
             KeyCode::Char('G') => self.follow_tail(),
             KeyCode::Char('j') => self.scroll_down(1),
             KeyCode::Char('k') => self.scroll_up(1),
-            KeyCode::Enter | KeyCode::Char('o') => return self.open_selected_file(),
             KeyCode::Char('[') => {
                 self.cycle_selection(false);
             }
             KeyCode::Char(']') => {
                 self.cycle_selection(true);
             }
-            KeyCode::Char('r') => self.reasoning_expanded = !self.reasoning_expanded,
-            KeyCode::Char('t') => self.tools_expanded = !self.tools_expanded,
-            KeyCode::Char('s') => self.subagents_expanded = !self.subagents_expanded,
-            KeyCode::Char('1') => self.tab = SideTab::Files,
-            KeyCode::Char('2') => self.tab = SideTab::Diff,
-            KeyCode::Char('3') => self.tab = SideTab::Todo,
-            KeyCode::Char('4') => {
-                self.tab = SideTab::Usage;
-                return vec![Effect::RefreshUsage];
-            }
-            KeyCode::Char('v') => {
-                let total = self.copy_blocks().len();
-                if total > 0 {
-                    self.visual = Some(VisualState {
-                        anchor: total - 1,
-                        cursor: total - 1,
-                    });
-                }
-            }
-            KeyCode::Char('c') => {
-                if let Some(code) = self.last_code_block() {
-                    self.copy_selection(code);
-                }
-            }
-            KeyCode::Char('?') => self.help_open = true,
             KeyCode::Char('q') => {
                 if self.input.is_empty() && !self.is_streaming() {
                     self.quit = true;
@@ -7433,4 +7436,45 @@ mod tests {
         assert!(!state.session_tabs[0].streaming);
     }
 
+    #[test]
+    fn remapped_keybindings_drive_the_reducer() {
+        let mut state = TuiState::new();
+        let mut overrides = std::collections::BTreeMap::new();
+        overrides.insert("quit".to_string(), "ctrl+q".to_string());
+        overrides.insert("command_palette".to_string(), "ctrl+shift+p".to_string());
+        state.keymap = Keymap::from_config(&overrides);
+        let old_quit = Event::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+        let effects = state.apply(old_quit);
+        assert!(!effects.iter().any(|effect| matches!(effect, Effect::Quit)));
+        assert!(!state.quit);
+        let new_quit = Event::Key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL));
+        let effects = state.apply(new_quit);
+        assert!(effects.iter().any(|effect| matches!(effect, Effect::Quit)));
+        assert!(state.quit);
+        let mut state = TuiState::new();
+        state.keymap = Keymap::from_config(&overrides);
+        let old_palette = Event::Key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+        state.apply(old_palette);
+        assert!(state.command_palette.is_none());
+        let new_palette = Event::Key(KeyEvent::new(
+            KeyCode::Char('P'),
+            KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+        ));
+        state.apply(new_palette);
+        assert!(state.command_palette.is_some());
+    }
+
+    #[test]
+    fn conflicting_remaps_keep_first_binding_in_state() {
+        let mut overrides = std::collections::BTreeMap::new();
+        overrides.insert("new_tab".to_string(), "ctrl+p".to_string());
+        let mut state = TuiState::new();
+        state.keymap = Keymap::from_config(&overrides);
+        let event = Event::Key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+        state.apply(event);
+        assert!(state.command_palette.is_some());
+        assert_eq!(state.session_tabs.len(), 1);
+    }
+
 }
+

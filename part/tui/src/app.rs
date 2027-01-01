@@ -376,6 +376,13 @@ fn event_loop(
     }
     let mut update_rx: Option<std::sync::mpsc::Receiver<AppEvent>> = None;
     let update_config = tipple_config::load().unwrap_or_default();
+    state.keymap = crate::keymap::Keymap::from_config(&update_config.keys);
+    for warning in state.keymap.warnings.clone() {
+        state.messages.push(crate::state::Message::new(
+            crate::state::Role::System,
+            format!("keybinding warning: {warning}"),
+        ));
+    }
     if update_config.general.check_for_updates {
         let state_dir = tipple_config::paths().state_dir;
         let current = tipple_core::VERSION;

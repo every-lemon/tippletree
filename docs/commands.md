@@ -145,6 +145,20 @@ for `allow_once`, `always`, or `deny`; nothing is auto-allowed. See
 [server-protocol.md](server-protocol.md) for the full method and notification
 reference.
 
+## `tipple keys [list]` / `tipple keys set <action> <chord>`
+
+`tipple keys list` (or `tipple keys`) prints every TUI keybinding action with
+its effective chord and description; invalid or conflicting entries in
+`[keys]` are reported on stderr. `tipple keys set <action> <chord>` validates
+the action and chord, rejects conflicts, and writes the mapping to `[keys]`
+in config.toml.
+
+```sh
+tipple keys list
+tipple keys set quit ctrl+q
+tipple keys set command_palette ctrl+shift+p
+```
+
 ## Logging and crash reports
 
 `--log-level <level>` or `[general] log_level` turns on structured file

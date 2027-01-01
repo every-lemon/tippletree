@@ -109,6 +109,9 @@ writes `config.toml` for you.
   `[tools] rules`, `d`/`Enter`/`Esc` deny — never defaults to allow).
   `/permissions` lists config rules and session grants, toggles decisions, and
   removes session grants; `Esc` cancels a running turn, `Ctrl+C` twice exits.
+- Customizable keybindings via `[keys]` in config.toml, with `tipple keys`
+  listing actions/chords and `tipple keys set <action> <chord>` to remap;
+  invalid entries and conflicts warn and keep the first binding.
 - Multi-session tabs with per-tab workers: `Ctrl+T` new tab, `Ctrl+W` close
   (confirming when a turn is streaming), `Alt+1..9`/`Ctrl+Tab` switch;
   background tabs keep streaming while each tab keeps its own transcript,

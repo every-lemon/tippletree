@@ -161,6 +161,25 @@ pub struct SkillsArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct KeysArgs {
+    #[command(subcommand)]
+    pub action: Option<KeysAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum KeysAction {
+    #[command(about = "List every keybinding action with its chord")]
+    List,
+    #[command(about = "Set a keybinding action chord in config")]
+    Set {
+        #[arg(help = "Action name")]
+        action: String,
+        #[arg(help = "Key chord, e.g. ctrl+p or ctrl+shift+f")]
+        chord: String,
+    },
+}
+
+#[derive(Args, Debug)]
 pub struct ServeArgs {
     #[arg(long, help = "Default model for new sessions")]
     pub model: Option<String>,
@@ -262,6 +281,8 @@ pub enum Command {
     Themes(ThemesArgs),
     #[command(about = "Start the JSON-RPC app-server on stdin/stdout")]
     Serve(ServeArgs),
+    #[command(about = "List or set TUI keybindings")]
+    Keys(KeysArgs),
     #[command(about = "Generate shell completions")]
     Completions {
         #[arg(help = "Target shell")]
@@ -1058,6 +1079,89 @@ async fn serve_command(args: ServeArgs, agent: Option<String>, demo: bool) -> Ou
     }
 }
 
+pub fn format_keys(keymap: &tipple_tui::keymap::Keymap) -> String {
+    let rows = keymap.rows();
+    let name_width = rows.iter().map(|row| row.0.len()).max().unwrap_or(4).max(8);
+    let chord_width = rows.iter().map(|row| row.1.len()).max().unwrap_or(5).max(8);
+    let mut out = String::new();
+    for (name, chord, description) in rows {
+        out.push_str(&format!(
+            "{name:<name_width$}  {chord:<chord_width$}  {description}\n"
+        ));
+    }
+    out
+}
+
+fn keys_command(args: KeysArgs) -> Output {
+    match args.action {
+        None | Some(KeysAction::List) => {
+            let config = match load_config() {
+                Ok(config) => config,
+                Err(output) => return output,
+            };
+            let keymap = tipple_tui::keymap::Keymap::from_config(&config.keys);
+            let mut output = Output::ok(format_keys(&keymap));
+            if !keymap.warnings.is_empty() {
+                output.stderr = format!("{}\n", keymap.warnings.join("\n"));
+            }
+            output
+        }
+        Some(KeysAction::Set { action, chord }) => {
+            let Some(spec) = tipple_tui::keymap::ACTIONS
+                .iter()
+                .find(|spec| spec.name == action.trim())
+            else {
+                let names: Vec<&str> = tipple_tui::keymap::ACTIONS
+                    .iter()
+                    .map(|spec| spec.name)
+                    .collect();
+                return Output::error(format!(
+                    "tipple keys: unknown action: {action} (available: {})",
+                    names.join(", ")
+                ));
+            };
+            let parsed = match tipple_tui::keymap::Chord::parse(&chord) {
+                Ok(parsed) => parsed,
+                Err(err) => return Output::error(format!("tipple keys: {err}")),
+            };
+            let mut config = match load_config() {
+                Ok(config) => config,
+                Err(output) => return output,
+            };
+            let mut check = config.keys.clone();
+            check.insert(action.trim().to_string(), chord.trim().to_string());
+            let candidate = tipple_tui::keymap::Keymap::from_config(&check);
+            if !candidate.warnings.is_empty() {
+                let relevant: Vec<&String> = candidate
+                    .warnings
+                    .iter()
+                    .filter(|warning| warning.contains(&action) || warning.contains("conflicts"))
+                    .collect();
+                if !relevant.is_empty() {
+                    return Output::error(format!(
+                        "tipple keys: {}",
+                        relevant
+                            .iter()
+                            .map(|warning| warning.as_str())
+                            .collect::<Vec<_>>()
+                            .join("; ")
+                    ));
+                }
+            }
+            config.keys.insert(action.trim().to_string(), parsed.display());
+            match tipple_config::save(&config) {
+                Ok(()) => Output::ok(format!(
+                    "{} = {} ({})",
+                    spec.name,
+                    parsed.display(),
+                    spec.description
+                )),
+                Err(err) => Output::error(format!("tipple keys: {err}")),
+            }
+        }
+    }
+}
+
 fn themes_command(args: ThemesArgs) -> Output {
     match args.action {
         None | Some(ThemesAction::List) => {
@@ -1338,6 +1442,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Skills(args)) => skills_command(args),
         Some(Command::Themes(args)) => themes_command(args),
         Some(Command::Serve(args)) => with_runtime(serve_command(args, agent, demo)),
+        Some(Command::Keys(args)) => keys_command(args),
         Some(Command::Update(args)) => with_runtime(update_command(args)),
         Some(Command::Config) => config_command(),
         Some(Command::Doctor) => {
@@ -1727,6 +1832,21 @@ mod tests {
         assert!(output.stdout.contains("tippletree doctor"));
         assert!(output.stdout.contains("state dir"));
         assert!(output.code == 0 || output.code == 1);
+    }
+
+    #[test]
+    fn keys_listing_formats_actions_and_remaps() {
+        let keymap = tipple_tui::keymap::Keymap::default();
+        let text = format_keys(&keymap);
+        assert!(text.contains("quit"));
+        assert!(text.contains("ctrl+c"));
+        assert!(text.contains("new_tab"));
+        assert!(text.contains("ctrl+t"));
+        let mut overrides = std::collections::BTreeMap::new();
+        overrides.insert("quit".to_string(), "ctrl+q".to_string());
+        let remapped = tipple_tui::keymap::Keymap::from_config(&overrides);
+        let text = format_keys(&remapped);
+        assert!(text.contains("ctrl+q"));
     }
 
     #[test]

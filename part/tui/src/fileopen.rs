@@ -122,10 +122,8 @@ pub fn detect_in_text(text: &str, cwd: &Path) -> Vec<FileRef> {
             refs.push(reference);
         }
     };
-    let mut in_code = false;
     for (index, segment) in text.split('`').enumerate() {
-        in_code = index % 2 == 1;
-        if in_code {
+        if index % 2 == 1 {
             if let Some(reference) = parse_reference(segment, cwd) {
                 push(reference);
             }
