@@ -599,6 +599,39 @@ mod tests {
         assert!(parse_consensus_output("{\"approved\":\"maybe\"}", "mock", "reviewer").is_err());
     }
 
+    #[tokio::test]
+    async fn consensus_review_fails_open_when_no_routes_and_rejects_with_provider() {
+        let empty: BTreeMap<String, Arc<dyn Provider>> = BTreeMap::new();
+        assert!(review_consensus(
+            &config(),
+            "write",
+            &serde_json::json!({"path": "a.txt", "content": "x"}),
+            &[],
+            &empty,
+        )
+        .await
+        .is_err());
+
+        let provider = Arc::new(ScriptedProvider::new(vec![Ok(reply(
+            "{\"approved\":false,\"reason\":\"drops the guard\"}",
+        ))]));
+        let mut providers: BTreeMap<String, Arc<dyn Provider>> = BTreeMap::new();
+        providers.insert("mock".to_string(), provider);
+        let decision = review_consensus(
+            &config(),
+            "edit",
+            &serde_json::json!({"path": "src/lib.rs"}),
+            &routes(),
+            &providers,
+        )
+        .await
+        .unwrap();
+        assert!(!decision.approved);
+        assert_eq!(decision.reason, "drops the guard");
+        assert_eq!(decision.provider, "mock");
+        assert_eq!(decision.model, "reviewer-1");
+    }
+
     struct ScriptedProvider {
         replies: Mutex<Vec<Result<Vec<StreamEvent>, ProviderError>>>,
         last_prompt: Mutex<String>,
