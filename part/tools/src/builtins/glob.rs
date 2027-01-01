@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 
 use crate::registry::Tool;
 use crate::types::{ToolContext, ToolDisplay, ToolError, ToolKind, ToolOutput};
-use crate::util::{first_lines, path_to_display, walk_files};
+use crate::util::{first_lines, path_to_display, walk_search_files};
 use tipple_config::Permission;
 use tipple_sandbox::PathMode;
 
@@ -52,7 +52,7 @@ impl Tool for GlobTool {
             .unwrap_or_else(|| ctx.cwd.to_string_lossy().to_string());
         let root = ctx.check_path(&root_text, PathMode::Read)?;
         let mut matches = Vec::new();
-        for relative in walk_files(&root) {
+        for relative in walk_search_files(&root) {
             if pattern.matches_path(&relative) {
                 matches.push(path_to_display(&relative));
                 let full_path = root.join(&relative);
