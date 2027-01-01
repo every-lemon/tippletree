@@ -1,8 +1,21 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 176" width="760" height="176" role="img" aria-label="TippleTree">
   <title>TippleTree</title>
-  <g id="mark">
-    <path d="M 64 12 A 38 34 0 1 0 64 80 A 38 34 0 1 0 64 12 Z M 64 24 C 64 24 75.5 38 75.5 46 A 11.5 11.5 0 0 1 52.5 46 C 52.5 38 64 24 64 24 Z" fill="#EAF4EE" fill-rule="evenodd"/>
-    <rect x="54" y="70" width="20" height="46" rx="10" fill="#EAF4EE"/>
+  <g id="mark" transform="translate(8 12) scale(0.86)">
+  <circle cx="64" cy="50" r="14" fill="#EAF4EE"/>
+  <g fill="none" stroke="#EAF4EE" stroke-width="10" stroke-linecap="round">
+    <path d="M 64.0 41.0 L 64.0 13.0"/>
+    <path d="M 68.5 42.2 L 82.5 18.0"/>
+    <path d="M 71.8 45.5 L 96.0 31.5"/>
+    <path d="M 73.0 50.0 L 101.0 50.0"/>
+    <path d="M 71.8 54.5 L 96.0 68.5"/>
+    <path d="M 68.5 57.8 L 82.5 82.0"/>
+    <path d="M 64.0 59.0 L 64.0 112.0"/>
+    <path d="M 59.5 57.8 L 45.5 82.0"/>
+    <path d="M 56.2 54.5 L 32.0 68.5"/>
+    <path d="M 55.0 50.0 L 27.0 50.0"/>
+    <path d="M 56.2 45.5 L 32.0 31.5"/>
+    <path d="M 59.5 42.2 L 45.5 18.0"/>
   </g>
-  <text x="152" y="121" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="104" font-weight="700" letter-spacing="-2.5" fill="#EAF4EE">TippleTree</text>
+  </g>
+  <text x="140" y="121" font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="104" font-weight="700" letter-spacing="-2.5" fill="#EAF4EE">TippleTree</text>
 </svg>
