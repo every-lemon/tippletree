@@ -31,6 +31,7 @@ update details.
 tipple auth set anthropic <key>   # persist a provider key in config.toml
 tipple models                     # browse the model catalog
 tipple run "explain this repo"    # one-shot agent run, streams to stdout
+tipple chat                       # line-based interactive chat (also tipple -i)
 tipple                            # interactive TUI
 tipple run --demo "show me"       # offline demo, no API key needed (TIPPLETREE_DEMO=1)
 ```
@@ -45,6 +46,7 @@ writes `config.toml` for you.
 | --- | --- |
 | `tipple [--theme <name>] [--cwd <path>]` | Launch the interactive TUI (alternate screen, mouse, themes); `--theme` or `TIPPLE_TREE_THEME` picks `dark`, `light`, `high-contrast`, `forest`, `sunset`, or a custom theme, and `--cwd` starts in a workspace |
 | `tipple run [prompt]` | One-shot agent run; flags `--model`, `--provider`, `--cwd`, `--max-turns`, `--resume <session>`, `--agent <name>`, `--demo`, `--json` |
+| `tipple chat` (`tipple -i`) | Line-based interactive chat: streaming output, multiline input, slash commands (`/model`, `/agent`, `/compact`, `/sessions`, `/resume`, `/new`, `/help`, `/quit`), persisted sessions, `--resume <id>` |
 | `tipple serve [--model <name>] [--provider <p>] [--agent <name>]` | Headless JSON-RPC 2.0 app-server on stdin/stdout for editor integrations; honours `--cwd` and `--demo`, streams turn notifications, relays permission requests, and exits cleanly when stdin closes |
 | `tipple models [provider]` | List the provider catalog and mark the configured default |
 | `tipple auth set <provider> [key]` | Save a provider API key to config (prompts on a TTY) |

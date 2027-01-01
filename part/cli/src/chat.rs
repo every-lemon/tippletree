@@ -1,0 +1,611 @@
+use std::io::{BufRead, Write};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use tipple_config::Config;
+use tipple_loop::{AgentLoop, Cancellation, DEFAULT_MAX_TURNS};
+use tipple_provider::{Message, Provider};
+use tipple_session::{Session, SessionStore};
+
+use crate::run::{
+    apply_agent_instructions, apply_agent_tools, loop_config, resolve_agent, stream_agent_with_history_cancel,
+    tool_registry_in, AgentSelection,
+};
+
+pub const PROMPT: &str = "› ";
+pub const CONTINUATION_PROMPT: &str = "… ";
+
+pub const CHAT_HELP: &str = "\
+Commands:
+  /model <name>   switch model
+  /agent <name>   switch agent (general, plan, explore, or custom)
+  /compact        compact conversation history
+  /sessions       list saved sessions
+  /resume <id>    continue a saved session
+  /new            start a new session
+  /help           show this help
+  /quit           exit chat
+
+Type a message to send it. End a line with \\ to continue on the next line,
+or leave a code fence open. Ctrl+C cancels the current turn; Ctrl+D exits.
+";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ChatCommand {
+    Empty,
+    Prompt(String),
+    Model(Option<String>),
+    Agent(Option<String>),
+    Compact,
+    Sessions,
+    Resume(Option<String>),
+    New,
+    Help,
+    Quit,
+    Unknown(String),
+}
+
+pub fn parse_chat_input(input: &str) -> ChatCommand {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return ChatCommand::Empty;
+    }
+    let Some(rest) = trimmed.strip_prefix('/') else {
+        return ChatCommand::Prompt(trimmed.to_string());
+    };
+    let mut parts = rest.splitn(2, char::is_whitespace);
+    let name = parts.next().unwrap_or("").trim().to_ascii_lowercase();
+    let arg = parts.next().unwrap_or("").trim();
+    let arg = if arg.is_empty() {
+        None
+    } else {
+        Some(arg.to_string())
+    };
+    match name.as_str() {
+        "model" => ChatCommand::Model(arg),
+        "agent" => ChatCommand::Agent(arg),
+        "compact" => ChatCommand::Compact,
+        "sessions" => ChatCommand::Sessions,
+        "resume" => ChatCommand::Resume(arg),
+        "new" => ChatCommand::New,
+        "help" => ChatCommand::Help,
+        "quit" | "exit" => ChatCommand::Quit,
+        other => ChatCommand::Unknown(other.to_string()),
+    }
+}
+
+pub fn has_open_code_fence(input: &str) -> bool {
+    let mut open = false;
+    for line in input.lines() {
+        if line.matches("```").count() % 2 == 1 {
+            open = !open;
+        }
+    }
+    open
+}
+
+pub fn needs_continuation(input: &str) -> bool {
+    input.trim_end().ends_with('\\') || has_open_code_fence(input)
+}
+
+pub fn read_prompt<R: BufRead, W: Write>(
+    input: &mut R,
+    out: &mut W,
+) -> std::io::Result<Option<String>> {
+    let mut accumulated = String::new();
+    let mut first = true;
+    loop {
+        if first {
+            write!(out, "{PROMPT}")?;
+        } else {
+            write!(out, "{CONTINUATION_PROMPT}")?;
+        }
+        out.flush()?;
+        first = false;
+        let mut line = String::new();
+        let read = input.read_line(&mut line)?;
+        if read == 0 {
+            if accumulated.trim().is_empty() {
+                return Ok(None);
+            }
+            return Ok(Some(accumulated));
+        }
+        let line = line.trim_end_matches(['\n', '\r']);
+        let always_trailing = line.trim_end().ends_with('\\');
+        let segment = if always_trailing {
+            let trimmed = line.trim_end();
+            &trimmed[..trimmed.len() - 1]
+        } else {
+            line
+        };
+        if !accumulated.is_empty() {
+            accumulated.push('\n');
+        }
+        accumulated.push_str(segment);
+        if always_trailing {
+            continue;
+        }
+        if has_open_code_fence(&accumulated) {
+            continue;
+        }
+        return Ok(Some(accumulated));
+    }
+}
+
+pub struct ChatRuntime {
+    pub config: Config,
+    pub cwd: PathBuf,
+    pub provider_name: String,
+    pub provider: Arc<dyn Provider>,
+    pub model: String,
+    pub max_turns: usize,
+    pub agent: AgentSelection,
+    pub store: SessionStore,
+    pub session: Option<Arc<Session>>,
+    pub history: Vec<Message>,
+}
+
+impl ChatRuntime {
+    fn build_loop(&self) -> (tipple_loop::LoopConfig, Arc<tipple_tools::ToolRegistry>) {
+        let tools = apply_agent_tools(tool_registry_in(&self.config, &self.cwd), &self.agent);
+        let config = apply_agent_instructions(
+            loop_config(&self.provider_name, &self.model, self.max_turns),
+            &tools,
+            &self.agent,
+        );
+        (config, tools)
+    }
+
+    async fn run_turn<W: Write, E: Write>(
+        &mut self,
+        prompt: String,
+        out: &mut W,
+        err: &mut E,
+        watch_signals: bool,
+    ) {
+        let (loop_config, tools) = self.build_loop();
+        let cancel = Cancellation::new();
+        let watcher = if watch_signals {
+            let cancel = cancel.clone();
+            Some(tokio::spawn(async move {
+                if tokio::signal::ctrl_c().await.is_ok() {
+                    cancel.cancel();
+                }
+            }))
+        } else {
+            None
+        };
+        stream_agent_with_history_cancel(
+            self.provider.clone(),
+            tools,
+            loop_config,
+            self.cwd.clone(),
+            self.history.clone(),
+            prompt,
+            false,
+            false,
+            self.session.clone(),
+            cancel.clone(),
+            out,
+            err,
+        )
+        .await;
+        if let Some(watcher) = watcher {
+            watcher.abort();
+        }
+        if let Some(session) = &self.session {
+            if let Ok(state) = session.state() {
+                self.history = state.messages;
+            }
+        }
+        if cancel.is_cancelled() {
+            let _ = writeln!(err, "^C cancelled");
+        }
+    }
+
+    fn switch_agent(&mut self, requested: &str) -> Result<(), String> {
+        let selection = resolve_agent(&self.cwd, Some(requested))?;
+        self.agent = selection;
+        if let (Some(session), Some(mode)) = (&self.session, Some(self.agent.name.clone())) {
+            let _ = session.set_agent_mode(&mode);
+        }
+        Ok(())
+    }
+
+    async fn compact(&mut self, out: &mut dyn Write, err: &mut dyn Write) {
+        let (loop_config, tools) = self.build_loop();
+        let mut agent = AgentLoop::new(self.provider.clone(), tools, loop_config, self.cwd.clone());
+        if let Some(session) = &self.session {
+            agent = agent.with_session(session.clone());
+        }
+        let (sink, _rx) = tokio::sync::mpsc::unbounded_channel();
+        match agent.compact_now(&mut self.history, &sink).await {
+            Ok(outcome) if outcome.compacted => {
+                let _ = writeln!(
+                    out,
+                    "(context compacted, saved {} tokens)",
+                    outcome.saved_tokens
+                );
+            }
+            Ok(_) => {
+                let _ = writeln!(out, "(nothing to compact)");
+            }
+            Err(error) => {
+                let friendly = tipple_tui::errors::classify_error(
+                    &error.to_string(),
+                    Some(&self.provider_name),
+                );
+                let _ = writeln!(err, "error: {}", friendly.one_line());
+            }
+        }
+    }
+
+    fn start_new_session(&mut self, out: &mut dyn Write, err: &mut dyn Write) {
+        match self
+            .store
+            .create(self.cwd.display().to_string(), self.model.clone())
+        {
+            Ok(session) => {
+                let _ = session.set_agent_mode(&self.agent.name);
+                let _ = writeln!(out, "new session {}", session.id());
+                self.session = Some(Arc::new(session));
+                self.history.clear();
+            }
+            Err(error) => {
+                let _ = writeln!(err, "error: cannot create session: {error}");
+            }
+        }
+    }
+
+    fn resume_session(&mut self, id: &str, out: &mut dyn Write, err: &mut dyn Write) {
+        match self.store.resume(id) {
+            Ok(state) => match self.store.open(id) {
+                Ok(session) => {
+                    self.session = Some(Arc::new(session));
+                    self.history = state.messages;
+                    if !state.model.trim().is_empty() {
+                        self.model = state.model.clone();
+                    }
+                    if let Some(mode) = state.agent_mode.as_deref() {
+                        if let Err(error) = self.switch_agent(mode) {
+                            let _ = writeln!(err, "warning: {error}");
+                        }
+                    }
+                    if let Some(session) = &self.session {
+                        let _ = session.set_agent_mode(&self.agent.name);
+                    }
+                    let _ = writeln!(
+                        out,
+                        "resumed session {} ({} messages)",
+                        id,
+                        self.history.len()
+                    );
+                }
+                Err(error) => {
+                    let _ = writeln!(err, "error: cannot open session {id}: {error}");
+                }
+            },
+            Err(error) => {
+                let _ = writeln!(err, "error: cannot resume session {id}: {error}");
+            }
+        }
+    }
+
+    async fn handle_command<W: Write, E: Write>(
+        &mut self,
+        command: ChatCommand,
+        out: &mut W,
+        err: &mut E,
+    ) -> bool {
+        match command {
+            ChatCommand::Empty => true,
+            ChatCommand::Quit => false,
+            ChatCommand::Prompt(text) => {
+                self.run_turn(text, out, err, false).await;
+                true
+            }
+            ChatCommand::Model(Some(name)) => {
+                self.model = name.trim().to_string();
+                let _ = writeln!(out, "model set to {}", self.model);
+                true
+            }
+            ChatCommand::Model(None) => {
+                let _ = writeln!(out, "model: {}", self.model);
+                true
+            }
+            ChatCommand::Agent(Some(name)) => {
+                match self.switch_agent(name.trim()) {
+                    Ok(()) => {
+                        let _ = writeln!(out, "agent set to {}", self.agent.name);
+                    }
+                    Err(error) => {
+                        let _ = writeln!(err, "error: {error}");
+                    }
+                }
+                true
+            }
+            ChatCommand::Agent(None) => {
+                let _ = writeln!(out, "agent: {}", self.agent.name);
+                true
+            }
+            ChatCommand::Compact => {
+                self.compact(out, err).await;
+                true
+            }
+            ChatCommand::Sessions => {
+                match self.store.list() {
+                    Ok(summaries) => {
+                        let _ = write!(out, "{}", crate::format_sessions(&summaries));
+                    }
+                    Err(error) => {
+                        let _ = writeln!(err, "error: cannot list sessions: {error}");
+                    }
+                }
+                true
+            }
+            ChatCommand::Resume(None) => {
+                let _ = writeln!(err, "usage: /resume <id> (list sessions with /sessions)");
+                true
+            }
+            ChatCommand::Resume(Some(id)) => {
+                self.resume_session(id.trim(), out, err);
+                true
+            }
+            ChatCommand::New => {
+                self.start_new_session(out, err);
+                true
+            }
+            ChatCommand::Help => {
+                let _ = write!(out, "{CHAT_HELP}");
+                true
+            }
+            ChatCommand::Unknown(name) => {
+                let _ = writeln!(err, "unknown command: /{name} (try /help)");
+                true
+            }
+        }
+    }
+}
+
+pub async fn run_chat_loop<R: BufRead, W: Write, E: Write>(
+    runtime: &mut ChatRuntime,
+    input: &mut R,
+    out: &mut W,
+    err: &mut E,
+    watch_signals: bool,
+) -> i32 {
+    loop {
+        let line = match read_prompt(input, out) {
+            Ok(Some(line)) => line,
+            Ok(None) => break,
+            Err(error) => {
+                let _ = writeln!(err, "error: cannot read input: {error}");
+                return 1;
+            }
+        };
+        let command = parse_chat_input(&line);
+        if let ChatCommand::Prompt(prompt) = &command {
+            runtime
+                .run_turn(prompt.clone(), out, err, watch_signals)
+                .await;
+            continue;
+        }
+        let keep_going = runtime.handle_command(command, out, err).await;
+        if !keep_going {
+            break;
+        }
+    }
+    0
+}
+
+pub fn initial_agent(cwd: &std::path::Path, requested: Option<&str>) -> Result<AgentSelection, String> {
+    resolve_agent(cwd, requested)
+}
+
+pub fn default_max_turns(max_turns: Option<usize>) -> usize {
+    max_turns.unwrap_or(DEFAULT_MAX_TURNS)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use futures_util::stream;
+    use std::collections::VecDeque;
+    use std::io::Cursor;
+    use std::sync::Mutex;
+    use tipple_provider::{
+        ChatRequest, ChatStream, ModelInfo, ProviderError, StopReason, StreamEvent, TokenUsage,
+    };
+
+    struct MockProvider {
+        events: Mutex<VecDeque<Result<StreamEvent, ProviderError>>>,
+    }
+
+    impl MockProvider {
+        fn new(reply: &str) -> Self {
+            Self {
+                events: Mutex::new(
+                    vec![
+                        Ok(StreamEvent::TextDelta {
+                            text: reply.to_string(),
+                        }),
+                        Ok(StreamEvent::Usage(TokenUsage {
+                            input_tokens: 10,
+                            output_tokens: 5,
+                            cache_creation_input_tokens: 0,
+                            cache_read_input_tokens: 0,
+                        })),
+                        Ok(StreamEvent::Done {
+                            stop_reason: StopReason::EndTurn,
+                        }),
+                    ]
+                    .into(),
+                ),
+            }
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl Provider for MockProvider {
+        fn name(&self) -> &str {
+            "mock"
+        }
+
+        async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {
+            Ok(vec![ModelInfo::new("mock-1", "mock", 8192)])
+        }
+
+        async fn stream_chat(&self, _request: ChatRequest) -> Result<ChatStream, ProviderError> {
+            let events: Vec<Result<StreamEvent, ProviderError>> =
+                self.events.lock().unwrap().drain(..).collect();
+            Ok(Box::pin(stream::iter(events)))
+        }
+    }
+
+    fn block_on<F: std::future::Future>(future: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap()
+            .block_on(future)
+    }
+
+    fn test_runtime(reply: &str) -> (ChatRuntime, PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-chat-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_nanos())
+                .unwrap_or(0)
+        ));
+        let store = SessionStore::new(&dir);
+        let session = Arc::new(store.create("/tmp", "mock-1").unwrap());
+        let agent = resolve_agent(std::path::Path::new("."), None).unwrap();
+        let runtime = ChatRuntime {
+            config: Config::default(),
+            cwd: std::path::PathBuf::from("."),
+            provider_name: "mock".to_string(),
+            provider: Arc::new(MockProvider::new(reply)),
+            model: "mock-1".to_string(),
+            max_turns: DEFAULT_MAX_TURNS,
+            agent,
+            store,
+            session: Some(session),
+            history: Vec::new(),
+        };
+        (runtime, dir)
+    }
+
+    #[test]
+    fn parses_slash_commands_and_prompts() {
+        assert_eq!(parse_chat_input("   "), ChatCommand::Empty);
+        assert_eq!(parse_chat_input("hello"), ChatCommand::Prompt("hello".to_string()));
+        assert_eq!(
+            parse_chat_input("/model gpt-5"),
+            ChatCommand::Model(Some("gpt-5".to_string()))
+        );
+        assert_eq!(parse_chat_input("/model"), ChatCommand::Model(None));
+        assert_eq!(
+            parse_chat_input("/agent plan"),
+            ChatCommand::Agent(Some("plan".to_string()))
+        );
+        assert_eq!(parse_chat_input("/compact"), ChatCommand::Compact);
+        assert_eq!(parse_chat_input("/sessions"), ChatCommand::Sessions);
+        assert_eq!(
+            parse_chat_input("/resume abc123"),
+            ChatCommand::Resume(Some("abc123".to_string()))
+        );
+        assert_eq!(parse_chat_input("/new"), ChatCommand::New);
+        assert_eq!(parse_chat_input("/help"), ChatCommand::Help);
+        assert_eq!(parse_chat_input("/quit"), ChatCommand::Quit);
+        assert_eq!(
+            parse_chat_input("/bogus"),
+            ChatCommand::Unknown("bogus".to_string())
+        );
+    }
+
+    #[test]
+    fn reads_multiline_input_with_backslash_and_code_fence() {
+        assert!(needs_continuation("first line \\"));
+        assert!(!needs_continuation("plain text"));
+        assert!(needs_continuation("```rust\nfn main() {}"));
+        let mut input = Cursor::new(b"line one \\\nline two\n".to_vec());
+        let mut out: Vec<u8> = Vec::new();
+        let text = read_prompt(&mut input, &mut out).unwrap().unwrap();
+        assert_eq!(text, "line one \nline two");
+        assert!(String::from_utf8(out).unwrap().contains(PROMPT.trim()));
+
+        let mut input = Cursor::new(b"```rust\nfn main() {}\n```\n".to_vec());
+        let mut out: Vec<u8> = Vec::new();
+        let text = read_prompt(&mut input, &mut out).unwrap().unwrap();
+        assert_eq!(text, "```rust\nfn main() {}\n```");
+    }
+
+    #[test]
+    fn scripted_chat_through_mock_provider_streams_and_exits_cleanly() {
+        let (mut runtime, dir) = test_runtime("hello from piped mock");
+        let mut input = Cursor::new(b"hi there\n/model mock-2\n/quit\n".to_vec());
+        let mut out: Vec<u8> = Vec::new();
+        let mut err: Vec<u8> = Vec::new();
+        let code = block_on(run_chat_loop(&mut runtime, &mut input, &mut out, &mut err, false));
+        assert_eq!(code, 0);
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("› "));
+        assert!(text.contains("hello from piped mock"));
+        assert!(text.contains("1 turns"));
+        assert!(text.contains("10 in / 5 out tokens"));
+        assert!(text.contains("model set to mock-2"));
+        assert!(String::from_utf8(err).unwrap().is_empty());
+        let session = runtime.session.as_ref().unwrap();
+        assert!(runtime.store.session_path(session.id()).is_file());
+        let state = session.state().unwrap();
+        assert_eq!(state.messages.len(), 2);
+        assert_eq!(state.messages[0].text(), "hi there");
+        assert!(state.messages[1].text().contains("hello from piped mock"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn chat_exits_cleanly_on_eof_and_supports_resume_command() {
+        let (mut runtime, dir) = test_runtime("first reply");
+        let old_id = runtime.session.as_ref().unwrap().id().to_string();
+        let mut input = Cursor::new(b"first\n".to_vec());
+        let mut out: Vec<u8> = Vec::new();
+        let mut err: Vec<u8> = Vec::new();
+        assert_eq!(
+            block_on(run_chat_loop(&mut runtime, &mut input, &mut out, &mut err, false)),
+            0
+        );
+        let out_text = String::from_utf8(out).unwrap();
+        assert!(out_text.contains("first reply"));
+
+        let second_store = SessionStore::new(&dir);
+        let new_session = Arc::new(second_store.create("/tmp", "mock-1").unwrap());
+        let mut runtime2 = ChatRuntime {
+            config: Config::default(),
+            cwd: std::path::PathBuf::from("."),
+            provider_name: "mock".to_string(),
+            provider: Arc::new(MockProvider::new("unused")),
+            model: "mock-1".to_string(),
+            max_turns: DEFAULT_MAX_TURNS,
+            agent: resolve_agent(std::path::Path::new("."), None).unwrap(),
+            store: second_store,
+            session: Some(new_session),
+            history: Vec::new(),
+        };
+        let mut input = Cursor::new(format!("/resume {old_id}\n/help\n").into_bytes());
+        let mut out: Vec<u8> = Vec::new();
+        let mut err: Vec<u8> = Vec::new();
+        assert_eq!(
+            block_on(run_chat_loop(&mut runtime2, &mut input, &mut out, &mut err, false)),
+            0
+        );
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains(&format!("resumed session {old_id}")));
+        assert!(text.contains("/model <name>"));
+        assert_eq!(runtime2.session.as_ref().unwrap().id(), old_id);
+        assert_eq!(runtime2.history.len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

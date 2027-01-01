@@ -1,3 +1,4 @@
+pub mod chat;
 pub mod config_commands;
 pub mod doctor;
 pub mod logging;
@@ -46,6 +47,8 @@ pub struct Cli {
     pub theme: Option<String>,
     #[arg(long, help = "Working directory for the TUI workspace")]
     pub cwd: Option<PathBuf>,
+    #[arg(short = 'i', long = "interactive", help = "Start the line-based interactive chat")]
+    pub interactive: bool,
     #[arg(
         long,
         global = true,
@@ -55,6 +58,18 @@ pub struct Cli {
     pub log_level: Option<String>,
     #[command(subcommand)]
     pub command: Option<Command>,
+}
+
+#[derive(Args, Debug, Default)]
+pub struct ChatArgs {
+    #[arg(long, help = "Resume a saved session id")]
+    pub resume: Option<String>,
+    #[arg(short, long, help = "Model to use")]
+    pub model: Option<String>,
+    #[arg(long, help = "Provider to use")]
+    pub provider: Option<String>,
+    #[arg(long, help = "Maximum agent turns per message")]
+    pub max_turns: Option<usize>,
 }
 
 #[derive(Args, Debug)]
@@ -281,6 +296,8 @@ pub struct MemoryArgs {
 pub enum Command {
     #[command(about = "Run a prompt in one shot")]
     Run(RunArgs),
+    #[command(about = "Start a line-based interactive chat without the full TUI")]
+    Chat(ChatArgs),
     #[command(about = "List available models")]
     Models(ModelsArgs),
     #[command(about = "Manage provider authentication")]
@@ -510,6 +527,127 @@ pub fn friendly_error_output(message: &str, provider: Option<&str>, verbose: boo
 
 fn load_config() -> Result<Config, Output> {
     tipple_config::load().map_err(|err| Output::error(format!("tipple: {err}")))
+}
+
+async fn chat_command(args: ChatArgs, agent: Option<String>, demo: bool) -> Output {
+    let config = match load_config() {
+        Ok(config) => config,
+        Err(output) => return output,
+    };
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let store = tipple_session::SessionStore::default_store();
+    let (resumed_state, resumed_session) = match &args.resume {
+        Some(id) => {
+            let state = match store.resume(id) {
+                Ok(state) => state,
+                Err(err) => return Output::error(format!("tipple: cannot resume {id}: {err}")),
+            };
+            let session = match store.open(id) {
+                Ok(session) => session,
+                Err(err) => return Output::error(format!("tipple: cannot resume {id}: {err}")),
+            };
+            (Some(state), Some(std::sync::Arc::new(session)))
+        }
+        None => (None, None),
+    };
+    let restored_agent = agent
+        .clone()
+        .or_else(|| resumed_state.as_ref().and_then(|state| state.agent_mode.clone()));
+    let selection = match resolve_agent(&cwd, restored_agent.as_deref()) {
+        Ok(selection) => selection,
+        Err(err) => return Output::error(format!("tipple: {err}")),
+    };
+    let (provider_name, provider, model) = if demo {
+        (
+            tipple_tui::demo::DEMO_PROVIDER.to_string(),
+            std::sync::Arc::new(tipple_tui::demo::DemoProvider)
+                as std::sync::Arc<dyn tipple_provider::Provider>,
+            tipple_tui::demo::DEMO_MODEL.to_string(),
+        )
+    } else {
+        let registry = tipple_provider::ProviderRegistry::from_config(&config);
+        let available = registry.names();
+        let provider_name = select_provider(&config, &available, args.provider.as_deref());
+        let provider = match registry.resolve(&provider_name) {
+            Ok(provider) => provider,
+            Err(err) => return friendly_error_output(&err.to_string(), Some(&provider_name), false),
+        };
+        let model = args
+            .model
+            .clone()
+            .or_else(|| {
+                resumed_state
+                    .as_ref()
+                    .map(|state| state.model.clone())
+                    .filter(|model| !model.trim().is_empty())
+            })
+            .unwrap_or_else(|| select_model(&config, &provider_name, None));
+        (provider_name, provider, model)
+    };
+    let max_turns = chat::default_max_turns(args.max_turns);
+    let (session, history) = match resumed_session {
+        Some(session) => {
+            let state = resumed_state.unwrap_or_else(|| store.resume(session.id()).unwrap_or_else(|_| {
+                tipple_session::SessionState {
+                    id: session.id().to_string(),
+                    created_at: 0,
+                    updated_at: 0,
+                    cwd: cwd.display().to_string(),
+                    model: model.clone(),
+                    parent_id: None,
+                    title: None,
+                    agent_mode: None,
+                    messages: Vec::new(),
+                    todos: Vec::new(),
+                    usage: Default::default(),
+                    cost_usd: None,
+                }
+            }));
+            let _ = session.set_agent_mode(&selection.name);
+            (Some(session), state.messages)
+        }
+        None => {
+            let session = match store.create(cwd.display().to_string(), model.clone()) {
+                Ok(session) => session,
+                Err(err) => return Output::error(format!("tipple: cannot create session: {err}")),
+            };
+            let _ = session.set_agent_mode(&selection.name);
+            (Some(std::sync::Arc::new(session)), Vec::new())
+        }
+    };
+    let mut runtime = chat::ChatRuntime {
+        config,
+        cwd,
+        provider_name,
+        provider,
+        model,
+        max_turns,
+        agent: selection,
+        store,
+        session,
+        history,
+    };
+    let session_label = runtime
+        .session
+        .as_ref()
+        .map(|session| session.id().to_string())
+        .unwrap_or_else(|| "(none)".to_string());
+    let mut stdout = io::stdout().lock();
+    let mut stderr = io::stderr().lock();
+    let _ = writeln!(
+        stdout,
+        "TippleTree chat · session {session_label} · model {} · agent {}",
+        runtime.model, runtime.agent.name
+    );
+    let _ = writeln!(stdout, "Type /help for commands, Ctrl+D to exit.\n");
+    let _ = stdout.flush();
+    let mut stdin = io::stdin().lock();
+    let code = chat::run_chat_loop(&mut runtime, &mut stdin, &mut stdout, &mut stderr, true).await;
+    Output {
+        stdout: String::new(),
+        stderr: String::new(),
+        code,
+    }
 }
 
 async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output {
@@ -1551,9 +1689,13 @@ pub fn execute(cli: Cli) -> Output {
     if let Err(output) = enter_workspace(&cli.cwd) {
         return output;
     }
+    if cli.interactive && cli.command.is_none() {
+        return with_runtime(chat_command(ChatArgs::default(), agent, demo));
+    }
     match cli.command {
         None => Output::ok(splash()),
         Some(Command::Run(args)) => with_runtime(run_command(args, agent, demo)),
+        Some(Command::Chat(args)) => with_runtime(chat_command(args, agent, demo)),
         Some(Command::Models(args)) => models_command(args),
         Some(Command::Auth(args)) => match args.action {
             None | Some(AuthAction::Status) => auth_status_command(),
@@ -1638,6 +1780,7 @@ where
             }
             if !cli.version
                 && cli.command.is_none()
+                && !cli.interactive
                 && io::stdout().is_terminal()
                 && io::stdin().is_terminal()
             {

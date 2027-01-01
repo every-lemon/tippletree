@@ -219,11 +219,42 @@ pub async fn stream_agent_with_history(
     tools: Arc<ToolRegistry>,
     config: LoopConfig,
     cwd: PathBuf,
+    history: Vec<Message>,
+    prompt: String,
+    json: bool,
+    verbose: bool,
+    session: Option<Arc<tipple_session::Session>>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    stream_agent_with_history_cancel(
+        provider,
+        tools,
+        config,
+        cwd,
+        history,
+        prompt,
+        json,
+        verbose,
+        session,
+        Cancellation::new(),
+        out,
+        err,
+    )
+    .await
+}
+
+pub async fn stream_agent_with_history_cancel(
+    provider: Arc<dyn Provider>,
+    tools: Arc<ToolRegistry>,
+    config: LoopConfig,
+    cwd: PathBuf,
     mut history: Vec<Message>,
     prompt: String,
     json: bool,
     verbose: bool,
     session: Option<Arc<tipple_session::Session>>,
+    cancel: Cancellation,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> i32 {
@@ -232,7 +263,6 @@ pub async fn stream_agent_with_history(
     if let Some(session) = session {
         agent = agent.with_session(session);
     }
-    let cancel = Cancellation::new();
     history.push(Message::user(prompt));
     let (mut rx, handle) = agent.run_in_background(history, cancel);
     let mut exit_code = 0;
@@ -593,6 +623,32 @@ mod tests {
         assert!(!verbose);
         assert_eq!(resume, None);
         assert_eq!(rewind, None);
+    }
+
+    #[test]
+    fn chat_flags_parse_via_subcommand_and_short_flag() {
+        use clap::Parser;
+        let cli = crate::Cli::try_parse_from([
+            "tipple", "chat", "--resume", "abc123", "--model", "m", "--provider", "p",
+            "--max-turns", "4",
+        ])
+        .unwrap();
+        let Some(crate::Command::Chat(crate::ChatArgs {
+            resume,
+            model,
+            provider,
+            max_turns,
+        })) = cli.command
+        else {
+            panic!("expected chat command");
+        };
+        assert_eq!(resume.as_deref(), Some("abc123"));
+        assert_eq!(model.as_deref(), Some("m"));
+        assert_eq!(provider.as_deref(), Some("p"));
+        assert_eq!(max_turns, Some(4));
+        let cli = crate::Cli::try_parse_from(["tipple", "-i"]).unwrap();
+        assert!(cli.interactive);
+        assert!(cli.command.is_none());
     }
 
     #[test]
