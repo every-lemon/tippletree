@@ -226,6 +226,9 @@ writes `config.toml` for you.
   automatic server detection, initialize/didOpen/didChange handling,
   diagnostics for edited files appended to edit results, hover, definition,
   and document symbols; see [docs/lsp.md](docs/lsp.md).
+- Data tools: `sql` for SQLite files, PostgreSQL, and MySQL queries and schema
+  inspection, and `csv` for column summaries, previews, and filtered or sorted
+  row queries; see [docs/data.md](docs/data.md).
 - Notebooks (`notebook` tool): read Jupyter `.ipynb` cells and stored outputs,
   execute code cells in order with the local `python3`, capture stdout, stderr,
   trailing expression values, and tracebacks, and write outputs and execution
@@ -352,6 +355,7 @@ markdown answer.
 - [docs/fix-build.md](docs/fix-build.md) — the `fix_build` loop over build checks and auto-fixers
 - [docs/runtimes.md](docs/runtimes.md) — runtime detection and toolchain PATH wiring for commands
 - [docs/safeguard.md](docs/safeguard.md) — the built-in Safeguard safety layer for offensive security requests
+- [docs/data.md](docs/data.md) — the `sql` and `csv` tools for database queries and CSV analysis
 - [docs/notebook.md](docs/notebook.md) — the `notebook` tool for reading and executing Jupyter cells
 - [docs/safe-mode.md](docs/safe-mode.md) — safe mode for untrusted repositories: no network, no installs, confined writes
 - [docs/env.md](docs/env.md) — environment recipes in `.tippletree/env.md` and `tipple env`

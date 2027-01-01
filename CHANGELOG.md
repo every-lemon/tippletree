@@ -349,6 +349,13 @@ First release of TippleTree, a terminal coding agent.
 
 ### Core features
 
+- Data tools: the `sql` tool runs queries against SQLite files (through
+  `python3`'s `sqlite3`), PostgreSQL (`psql`), and MySQL (`mysql`), with
+  `query`, `tables`, and `schema` actions, table/json/csv output, row caps, and
+  timeouts; the `csv` tool summarizes CSV columns (type inference, nulls,
+  distinct counts, top values, numeric stats), previews rows, and filters,
+  sorts, and projects rows with numeric-aware comparisons and regex matching;
+  documented in docs/data.md.
 - Notebook tool: the `notebook` tool reads Jupyter `.ipynb` cells and stored
   outputs and executes code cells in order with the local `python3`, capturing
   stdout, stderr, the trailing expression value, and tracebacks; outputs and
