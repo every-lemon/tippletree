@@ -9,8 +9,10 @@ pub mod git_context;
 pub mod handoff;
 pub mod hooks;
 pub mod ladder;
+pub mod ledger;
 pub mod long_session;
 pub mod pool;
+pub mod replay;
 pub mod review_bots;
 pub mod routing;
 pub mod second_opinion;
@@ -34,6 +36,7 @@ pub use ladder::{
     classify_provider_failure, classify_tool_failure, FailureClass, FailureLadder, LadderRecord,
     LadderStep,
 };
+pub use ledger::{RequestUsage, TurnLedger, TurnLedgerSummary, TurnUsage};
 pub use long_session::{
     load_state as load_long_session_state, now_ms, run_long_session, state_path as long_state_path,
     LongSessionOptions, LongSessionOutcome, LongSessionState, GOAL_MARKER,

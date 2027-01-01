@@ -239,6 +239,9 @@ pub trait ReleaseClient {
     async fn download(&self, url: &str) -> Result<Vec<u8>, UpdateError>;
 }
 
+const MAX_DOWNLOAD_BYTES: usize = 128 * 1024 * 1024;
+const DOWNLOAD_TIMEOUT_SECS: u64 = 120;
+
 pub struct GitHubClient {
     client: reqwest::Client,
     token: Option<String>,
@@ -255,10 +258,11 @@ impl GitHubClient {
         let token = std::env::var("GITHUB_TOKEN")
             .ok()
             .filter(|value| !value.trim().is_empty());
-        Self {
-            client: reqwest::Client::new(),
-            token,
-        }
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(DOWNLOAD_TIMEOUT_SECS))
+            .build()
+            .unwrap_or_default();
+        Self { client, token }
     }
 
     fn request(&self, url: &str) -> reqwest::RequestBuilder {
@@ -340,7 +344,7 @@ impl ReleaseClient for GitHubClient {
     }
 
     async fn download(&self, url: &str) -> Result<Vec<u8>, UpdateError> {
-        let response = self
+        let mut response = self
             .request(url)
             .header("Accept", "application/octet-stream")
             .send()
@@ -353,12 +357,28 @@ impl ReleaseClient for GitHubClient {
                 message: "download failed".to_string(),
             });
         }
-        let bytes = response
-            .bytes()
-            .await
-            .map_err(|err| UpdateError::Network(err.to_string()))?;
-        Ok(bytes.to_vec())
+        read_capped(&mut response, MAX_DOWNLOAD_BYTES).await
     }
+}
+
+async fn read_capped(
+    response: &mut reqwest::Response,
+    max_bytes: usize,
+) -> Result<Vec<u8>, UpdateError> {
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|err| UpdateError::Network(err.to_string()))?
+    {
+        if bytes.len() + chunk.len() > max_bytes {
+            return Err(UpdateError::Network(format!(
+                "download exceeds the {max_bytes} byte limit"
+            )));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
 }
 
 pub struct LocalReleaseClient {
@@ -568,5 +588,29 @@ mod tests {
         );
         assert!(parse_checksum_file("garbage", "tipple-linux-x86_64.tar.gz").is_none());
         assert!(parse_checksum_file(&text, "missing.tar.gz").is_none());
+    }
+    #[tokio::test]
+    async fn download_stops_at_the_size_cap() {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            use tokio::io::AsyncWriteExt;
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let _ = socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4096\r\n\r\n")
+                .await;
+            let _ = socket.write_all(&vec![b'a'; 4096]).await;
+        });
+        let client = reqwest::Client::new();
+        let mut response = client
+            .get(format!("http://{addr}/asset"))
+            .send()
+            .await
+            .unwrap();
+        let err = read_capped(&mut response, 1024).await.unwrap_err();
+        assert!(err.to_string().contains("exceeds"), "{err}");
+        server.abort();
     }
 }
