@@ -998,6 +998,22 @@ In the TUI, key `7` (or the command palette's **Panel: Jobs**) opens the Jobs
 side-panel tab and a `● N jobs` chip appears in the status bar while jobs are
 running.
 
+## `tipple watch`
+
+Re-run a failing command and auto-fix until it passes (see
+[watch.md](watch.md)).
+
+```sh
+tipple watch cargo test -p tipple-loop
+tipple watch --max-attempts 4 --timeout-secs 300 cargo test --workspace
+tipple watch --fix "cargo fmt" -- cargo fmt -- --check
+tipple watch --no-agent cargo test
+```
+
+Each failure hands the tail of the output to the agent (`tipple run`) or to
+`--fix`, then re-runs the command. It exits non-zero if the command is still
+failing after `--max-attempts` attempts.
+
 ## `tipple safeguard`
 
 Inspect and exercise the built-in Safeguard policy for offensive security

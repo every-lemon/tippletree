@@ -10,6 +10,7 @@ pub mod logging;
 pub mod mcp_commands;
 pub mod run;
 pub mod safeguard_commands;
+pub mod watch_commands;
 
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -933,6 +934,8 @@ pub enum Command {
     Git(GitArgs),
     #[command(about = "List, show, attach to, or kill background jobs")]
     Jobs(JobsArgs),
+    #[command(about = "Re-run a failing command and auto-fix until it passes")]
+    Watch(WatchArgs),
     #[command(about = "Inspect the safeguard policy, check text, and read its audit log")]
     Safeguard(SafeguardArgs),
     #[command(about = "Attach to a running session from another terminal")]
@@ -977,6 +980,29 @@ pub struct GitArgs {
         help = "Arguments passed to git"
     )]
     pub args: Vec<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct WatchArgs {
+    #[arg(
+        trailing_var_arg = true,
+        allow_hyphen_values = true,
+        required = true,
+        help = "Command to run and re-run until it passes"
+    )]
+    pub command: Vec<String>,
+    #[arg(long, default_value_t = 3, help = "Maximum attempts")]
+    pub max_attempts: usize,
+    #[arg(long, default_value_t = 600, help = "Per-attempt timeout in seconds")]
+    pub timeout_secs: u64,
+    #[arg(
+        long,
+        value_name = "CMD",
+        help = "Shell command that fixes the failure instead of the agent"
+    )]
+    pub fix: Option<String>,
+    #[arg(long, help = "Do not run the agent to fix failures")]
+    pub no_agent: bool,
 }
 
 #[derive(Args, Debug)]
@@ -3834,6 +3860,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Git(args)) => git_command(args, cli.cwd.clone()),
         Some(Command::Jobs(args)) => jobs_command(args),
         Some(Command::Safeguard(args)) => safeguard_commands::safeguard_command(args),
+        Some(Command::Watch(args)) => watch_commands::watch_command(args),
         Some(Command::Attach(args)) => attach_commands::attach_command(args),
         Some(Command::Review(args)) => with_runtime(review_command(args)),
         Some(Command::Pr(args)) => pr_command(args, cli.cwd.clone()),
