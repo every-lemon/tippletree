@@ -1068,7 +1068,8 @@ mod tests {
             Duration::from_millis(100),
         )
         .await
-        .unwrap_err();
+        .err()
+        .unwrap();
         assert_eq!(error, "browser handshake timed out");
         handle.abort();
     }
@@ -1085,7 +1086,8 @@ mod tests {
             Duration::from_millis(500),
         )
         .await
-        .unwrap_err();
+        .err()
+        .unwrap();
         assert!(
             error.starts_with("browser connection failed:"),
             "unexpected error: {error}"
