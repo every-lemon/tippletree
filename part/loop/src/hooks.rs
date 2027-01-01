@@ -696,7 +696,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn failing_and_empty_hooks_fail_closed_only_for_tool_events() {
+    async fn failing_hooks_warn_while_empty_commands_fail_closed() {
         let dir = TempDir::new("failing");
         let sandbox = sandbox(&dir);
         let failing = HookEngine::new(vec![entry(
@@ -714,10 +714,11 @@ mod tests {
                 &sandbox,
             )
             .await;
-        let denied = outcome.denied.unwrap_or_default();
-        assert!(denied.contains("hook for pre_tool_use"));
-        assert!(denied.contains("exited with status 1: boom"));
-        assert_eq!(outcome.reports[0].status, HookStatus::Error);
+        assert!(outcome.denied.is_none());
+        assert_eq!(outcome.warnings.len(), 1);
+        assert!(outcome.warnings[0].contains("hook for pre_tool_use"));
+        assert!(outcome.warnings[0].contains("exited with status 1: boom"));
+        assert_eq!(outcome.reports[0].status, HookStatus::Warning);
 
         let warned = HookEngine::new(vec![entry(
             HookEvent::PostToolUse,
@@ -748,7 +749,9 @@ mod tests {
                 &sandbox,
             )
             .await;
-        assert!(outcome.denied.unwrap_or_default().contains("empty command"));
+        let denied = outcome.denied.unwrap_or_default();
+        assert!(denied.contains("empty command"), "{denied}");
+        assert_eq!(outcome.reports[0].status, HookStatus::Error);
     }
 
     #[tokio::test]
