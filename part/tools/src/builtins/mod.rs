@@ -1,5 +1,6 @@
 pub mod apply_patch;
 pub mod ast;
+pub mod bisect;
 pub mod commit;
 pub mod debug;
 pub mod diagnostics;
@@ -12,10 +13,12 @@ pub mod jobs;
 pub mod knowledge;
 pub mod lsp;
 pub mod memory;
+pub mod packages;
 pub mod quality;
 pub mod read;
 pub mod read_image;
 pub mod rust;
+pub mod semantic_search;
 pub mod shell;
 pub mod snapshot;
 pub mod todo;
@@ -43,6 +46,7 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(edit::EditTool),
         Arc::new(glob::GlobTool),
         Arc::new(grep::GrepTool),
+        Arc::new(semantic_search::SemanticSearchTool),
         Arc::new(apply_patch::ApplyPatchTool),
         Arc::new(todo::TodoTool::new(todo_list.clone())),
         Arc::new(web_fetch::WebFetchTool),
@@ -74,6 +78,9 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(snapshot::SnapshotTool::default()),
         Arc::new(quality::LintTool),
         Arc::new(quality::CoverageTool),
+        Arc::new(packages::PackageProjectsTool),
+        Arc::new(packages::PackageAddTool),
+        Arc::new(packages::PackageRemoveTool),
         Arc::new(ast::AstSearchTool),
         Arc::new(ast::AstEditTool),
         Arc::new(issues::IssueListTool),
@@ -88,5 +95,6 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(debug::DebugStepTool::new(debug_manager.clone())),
         Arc::new(debug::DebugInspectTool::new(debug_manager.clone())),
         Arc::new(debug::DebugStopTool::new(debug_manager)),
+        Arc::new(bisect::BisectTool),
     ]
 }
