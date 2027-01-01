@@ -157,7 +157,7 @@ impl SessionEvent {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-enum RawLine {
+pub(crate) enum RawLine {
     Meta {
         id: String,
         created_at: u64,
