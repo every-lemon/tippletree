@@ -1444,6 +1444,7 @@ async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output
             args.verbose,
             session,
             Some(config),
+            args.override_second_opinion.clone(),
             tipple_loop::Cancellation::new(),
             &mut stdout,
             &mut stderr,
