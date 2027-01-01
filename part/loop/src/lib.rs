@@ -36,6 +36,10 @@ pub use review_bots::{
     format_report as format_review_bots_report, merge_findings, report_value as review_bots_value,
     run_review_bots, MergedFinding, ReviewBotRun, ReviewBotsReport,
 };
+pub use routing::{
+    explain_role_routes, reasoning_budget, resolve_role_routes, resolve_role_routes_with_policy,
+    ModelRole, Route, RouteDecision,
+};
 pub use routing::{reasoning_budget, resolve_role_routes, ModelRole, Route};
 pub use second_opinion::{
     append_override, collect_workspace_diff, log_override, override_log_path, reviewer_routes,

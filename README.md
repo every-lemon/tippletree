@@ -70,7 +70,7 @@ writes `config.toml` for you.
 | Approval forwarding to a phone | `[approval_push]` pushes each `permission/request` to an ntfy topic or JSON webhook with a mobile `/approve` link; Approve once / Always allow / Deny on the phone answers the same approval gate, with `--timeout_secs` auto-deny and `approval/pending`, `approval/pushed`, `approval/resolved` events |
 | `tipple git <args>` | Run git commands in the workspace with the `git` args passed through |
 | `tipple sync [run\|status\|pull\|push\|remote <url>]` | Sync settings and sessions across machines through a git remote (`--json` for the summary) |
-| `tipple models [provider \| roles]` | List the provider catalog and configured default, or show the model role table and fallbacks |
+| `tipple models [provider \| roles \| routes]` | List the provider catalog and configured default, show the model role table and fallbacks, or explain resolved routing policy tiers with reasons |
 | `tipple bench run\|report\|pick` | Score several `provider/model` routes on an eval suite from your repo, rank them by pass rate, cost, and speed, and write the winner into `[roles]` for a role |
 | `tipple local status\|launch\|use` | Local model support for Ollama and llama.cpp servers: probe the endpoint, list models, start `llama-server` with `[local]` GPU offload flags (`gpu_layers`, `ctx_size`, `threads`, `flash_attn`), and point the default provider at the local model |
 | `tipple mcp list\|add\|remove\|test\|catalog\|install` | Manage MCP servers and test stdio/HTTP connections; `catalog` browses well-known servers and `install` adds one (with `--env KEY=VALUE` for its tokens); tools register as `mcp__<server>__<tool>` under normal permissions |
@@ -448,6 +448,7 @@ command reference, and the generated reference pages in sync.
 ### Reference
 
 - [docs/commands.md](docs/commands.md) — every CLI command and flag with examples
+- [docs/examples.md](docs/examples.md) — ready-made TIPPLE.md, agents, commands, skills, env recipes, hooks, and a fully commented config.toml under [examples/](examples/README.md)
 - [docs/reference/cli.md](docs/reference/cli.md) — generated CLI reference (`tipple docs generate`)
 - [docs/reference/tools.md](docs/reference/tools.md) — generated built-in tool reference
 - [docs/reference/slash-commands.md](docs/reference/slash-commands.md) — generated TUI slash-command reference
@@ -523,6 +524,7 @@ command reference, and the generated reference pages in sync.
 - [docs/health.md](docs/health.md) — `tipple health` repository health dashboard
 - [docs/worklog.md](docs/worklog.md) — `tipple worklog` time tracking
 - [docs/telemetry.md](docs/telemetry.md) — local-only telemetry events and `tipple bug bundle`
+- [docs/smoke.md](docs/smoke.md) — the one-command smoke test for a clean checkout
 - [CHANGELOG.md](CHANGELOG.md) — what shipped in 0.0.1
 - [docs/install.md](docs/install.md), [docs/architecture.md](docs/architecture.md),
 - [docs/repo-map.md](docs/repo-map.md) — repository map: symbols, dependency graph, ranking, tool, CLI, and TUI panel
