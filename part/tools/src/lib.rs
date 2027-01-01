@@ -29,6 +29,7 @@ pub mod last_error;
 pub mod lsp_support;
 pub mod mcp;
 pub mod mcp_registry;
+pub mod net;
 pub mod output;
 pub mod packages;
 pub mod pr_narrative;
@@ -118,6 +119,7 @@ pub use mcp_registry::{
     find_mcp_registry_entry, format_mcp_registry, mcp_registry, placeholders, search_mcp_registry,
     McpRegistryEntry, MCP_REGISTRY,
 };
+pub use net::{fetch_bytes, fetch_text};
 pub use output::{compress_output, CompressConfig, OutputStore, StoredOutput};
 pub use pr_narrative::{
     build_narrative, format_narrative, issue_code_from_branch, ChangeGroup, ChangedFile,
