@@ -18,8 +18,10 @@ pub mod quality;
 pub mod registry;
 pub mod review;
 pub mod rust_support;
+pub mod semantic;
 pub mod shell_session;
 pub mod snapshot;
+pub mod triage;
 pub mod types;
 pub mod util;
 
@@ -75,6 +77,10 @@ pub use rust_support::{
     RustProjectInfo,
 };
 pub use snapshot::{is_risky_command, RestoreReport, SnapshotLimits, SnapshotMeta, SnapshotStore};
+pub use triage::{
+    build_plan, choose_assignee, classify_labels, duplicate_score, format_triage_report, tokenize,
+    triage_issues, DuplicateMatch, TriageDecision, TriageReport,
+};
 pub use types::{
     ToolContext, ToolDefinition, ToolDisplay, ToolError, ToolKind, ToolOutput, ToolSource,
 };

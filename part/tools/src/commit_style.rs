@@ -442,7 +442,17 @@ mod tests {
         let style = analyze_subjects(&subjects);
         assert_eq!(
             suggest_subject(&["part/tools/src/commit_style.rs".to_string()], &style),
-            "Added for tools commit style"
+            "Added for commit style"
+        );
+        assert_eq!(
+            suggest_subject(
+                &[
+                    "part/tools/src/a.rs".to_string(),
+                    "part/tools/src/b.rs".to_string()
+                ],
+                &style
+            ),
+            "Added for tools a"
         );
         assert_eq!(
             suggest_subject(&["README.md".to_string()], &style),

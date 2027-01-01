@@ -640,6 +640,7 @@ impl Server {
             "session/prompt" => self.session_prompt(params),
             "session/cancel" => RequestOutcome::Immediate(self.session_cancel(params)),
             "session/list" => RequestOutcome::Immediate(self.session_list()),
+            "session/diff" => RequestOutcome::Immediate(self.session_diff(params)),
             "session/resume" => RequestOutcome::Immediate(self.session_resume(params)),
             "session/live" => RequestOutcome::Immediate(self.session_live()),
             "session/attach" => RequestOutcome::Immediate(self.session_attach(params)),
@@ -680,6 +681,7 @@ impl Server {
                 "tools": true,
                 "permissions": true,
                 "sessions": true,
+                "sessionDiff": true,
                 "modelList": true,
                 "review": true,
                 "diff": true,
@@ -1164,6 +1166,7 @@ impl Server {
             .with_model_roles(&self.options.config.roles)
             .with_safeguard(&self.options.config.safeguard, confirmer)
             .with_second_opinion_config(&self.options.config.second_opinion)
+            .with_teams(&self.options.config.teams)
             .with_fallback_models(self.options.config.general.fallback_models.clone());
         if let Some(instructions) = instructions {
             let base = tipple_loop::default_system_prompt(&tool_names);
@@ -1222,6 +1225,79 @@ impl Server {
             }));
         }
         Ok(json!({"sessions": sessions}))
+    }
+
+    fn session_diff(&self, params: Value) -> Result<Value, RpcError> {
+        let left_id = params
+            .get("left")
+            .or_else(|| params.get("leftId"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| RpcError::new(-32602, "missing left session id"))?;
+        let right_id = params
+            .get("right")
+            .or_else(|| params.get("rightId"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| RpcError::new(-32602, "missing right session id"))?;
+        let left = self
+            .options
+            .session_store
+            .load(&left_id)
+            .map_err(|err| RpcError::new(-32004, format!("failed to load session: {err}")))?;
+        let right = self
+            .options
+            .session_store
+            .load(&right_id)
+            .map_err(|err| RpcError::new(-32004, format!("failed to load session: {err}")))?;
+        let options = tipple_session::DiffOptions {
+            include_thinking: params
+                .get("includeThinking")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            ignore_whitespace: params
+                .get("ignoreWhitespace")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        };
+        let diff = tipple_session::diff_transcripts(&left, &right, &options);
+        let only_changes = params
+            .get("onlyChanges")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let entries: Vec<Value> = diff
+            .entries
+            .iter()
+            .filter(|entry| !only_changes || entry.op != tipple_session::DiffOp::Same)
+            .map(|entry| {
+                json!({
+                    "op": match entry.op {
+                        tipple_session::DiffOp::Same => "same",
+                        tipple_session::DiffOp::Changed => "changed",
+                        tipple_session::DiffOp::Removed => "removed",
+                        tipple_session::DiffOp::Added => "added",
+                    },
+                    "leftIndex": entry.left_index,
+                    "rightIndex": entry.right_index,
+                    "role": entry.role,
+                    "kind": entry.kind,
+                    "left": entry.left,
+                    "right": entry.right,
+                })
+            })
+            .collect();
+        Ok(json!({
+            "left": transcript_side_json(&diff.left),
+            "right": transcript_side_json(&diff.right),
+            "summary": {
+                "same": diff.same,
+                "changed": diff.changed,
+                "removed": diff.removed,
+                "added": diff.added,
+                "identical": diff.identical(),
+            },
+            "entries": entries,
+        }))
     }
 
     fn session_resume(&mut self, params: Value) -> Result<Value, RpcError> {
@@ -2310,6 +2386,20 @@ fn agent_instructions(cwd: &Path, agent: &str) -> (Option<String>, Option<Vec<St
     (None, None)
 }
 
+fn transcript_side_json(side: &tipple_session::TranscriptSide) -> Value {
+    json!({
+        "id": side.id,
+        "title": side.title,
+        "model": side.model,
+        "cwd": side.cwd,
+        "messages": side.messages,
+        "steps": side.steps,
+        "turns": side.turns,
+        "usage": side.usage,
+        "costUsd": side.cost_usd,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2738,6 +2828,60 @@ mod tests {
             .await;
         assert_eq!(detached["result"]["detached"], true);
         assert_eq!(detached["result"]["attachedClients"], 0);
+        drop(client);
+        let _ = server.await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn session_diff_compares_transcripts() {
+        let dir = temp_dir("session-diff");
+        let store = SessionStore::new(&dir);
+        let left = store.create("/work", "mock-model").unwrap();
+        left.append_message(&tipple_provider::Message::user("fix the test"))
+            .unwrap();
+        left.append_message(&tipple_provider::Message::assistant("running cargo test"))
+            .unwrap();
+        let right = store.create("/work", "mock-model").unwrap();
+        right
+            .append_message(&tipple_provider::Message::user("fix the test"))
+            .unwrap();
+        right
+            .append_message(&tipple_provider::Message::assistant(
+                "running cargo test --lib",
+            ))
+            .unwrap();
+        let provider: Arc<dyn Provider> = Arc::new(ScriptedProvider::new(vec![]));
+        let (mut client, server) = start_server(&dir, provider, Config::default()).await;
+        let response = client
+            .request(
+                1,
+                "session/diff",
+                json!({"left": left.id(), "right": right.id()}),
+            )
+            .await;
+        assert_eq!(response["result"]["summary"]["same"], 1);
+        assert_eq!(response["result"]["summary"]["changed"], 1);
+        assert_eq!(response["result"]["summary"]["identical"], false);
+        assert_eq!(response["result"]["entries"][1]["op"], "changed");
+        assert_eq!(
+            response["result"]["entries"][1]["left"],
+            "running cargo test"
+        );
+        assert_eq!(
+            response["result"]["entries"][1]["right"],
+            "running cargo test --lib"
+        );
+        assert_eq!(response["result"]["left"]["turns"], 1);
+        assert_eq!(response["result"]["left"]["id"], left.id());
+        let only = client
+            .request(
+                2,
+                "session/diff",
+                json!({"left": left.id(), "right": right.id(), "onlyChanges": true}),
+            )
+            .await;
+        assert_eq!(only["result"]["entries"].as_array().unwrap().len(), 1);
         drop(client);
         let _ = server.await;
         let _ = std::fs::remove_dir_all(&dir);
