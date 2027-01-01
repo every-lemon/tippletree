@@ -1128,6 +1128,11 @@ pub fn apply_config_set(
             config.ci_watch.enabled = parsed;
             Ok(format!("ci_watch.enabled = {parsed}"))
         }
+        "telemetry.enabled" => {
+            let parsed = parse_bool(key, value)?;
+            config.telemetry.enabled = parsed;
+            Ok(format!("telemetry.enabled = {parsed}"))
+        }
         "safe_mode.enabled" => {
             let parsed = parse_bool(key, value)?;
             config.safe_mode.enabled = parsed;

@@ -368,6 +368,7 @@ mod tests {
             review: Default::default(),
             safeguard: Default::default(),
             safe_mode: Default::default(),
+            telemetry: Default::default(),
             second_opinion: Default::default(),
             auto_pr: Default::default(),
             pr_review: Default::default(),
