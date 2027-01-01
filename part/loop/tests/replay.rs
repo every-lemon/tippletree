@@ -28,7 +28,7 @@ async fn run_and_collect(agent: &AgentLoop, prompt: &str) -> Vec<AgentEvent> {
         .await;
     drop(sink);
     let mut events = Vec::new();
-    while let Some(event) = receiver.recv().await {
+    while let Ok(event) = receiver.try_recv() {
         events.push(event);
     }
     events

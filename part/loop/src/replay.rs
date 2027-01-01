@@ -526,6 +526,7 @@ pub fn replay_loop(
 ) -> AgentLoop {
     let mut registry =
         ToolRegistry::with_sandbox(Arc::new(tipple_sandbox::Sandbox::new(cwd.to_path_buf())));
+    registry.set_default_permission(Permission::Allow);
     for tool in tools {
         registry.register(tool);
     }
@@ -549,7 +550,7 @@ pub async fn replay_fixture(
         .await;
     drop(sink);
     let mut events = Vec::new();
-    while let Some(event) = receiver.recv().await {
+    while let Ok(event) = receiver.try_recv() {
         events.push(event);
     }
     let transcript = render_transcript(&events);
