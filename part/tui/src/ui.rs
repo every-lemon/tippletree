@@ -1211,18 +1211,7 @@ fn splash_lines(state: &TuiState, width: u16) -> Vec<Line> {
 
 fn draw_transcript(frame: &mut Frame, state: &mut TuiState, area: Rect) {
     let theme = state.theme;
-    let block = Block::bordered()
-        .border_style(Style::default().fg(if state.focus == Focus::Transcript {
-            theme.accent
-        } else {
-            theme.muted
-        }))
-        .title(Span::styled(
-            " Transcript ",
-            Style::default().fg(theme.foreground),
-        ));
-    let inner = block.inner(area);
-    frame.render_widget(block, area);
+    let inner = area;
     if inner.height == 0 || inner.width == 0 {
         return;
     }
