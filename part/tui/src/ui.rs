@@ -55,10 +55,12 @@ pub fn layout(
         let [left, right] = horizontal.areas(body);
         (left, Some(right))
     } else {
-        let width = sidebar_width.clamp(
-            crate::state::SIDEBAR_MIN_PANE,
-            area.width.saturating_sub(4).max(1),
-        );
+        let max_width = area.width.saturating_sub(4).max(1);
+        let width = if max_width >= crate::state::SIDEBAR_MIN_PANE {
+            sidebar_width.clamp(crate::state::SIDEBAR_MIN_PANE, max_width)
+        } else {
+            max_width
+        };
         let overlay = Rect::new(
             area.x + area.width.saturating_sub(width),
             body.y,
@@ -522,11 +524,7 @@ fn message_lines(
     for (part_index, part) in message.parts.iter().enumerate() {
         match part {
             Part::Text(text) => {
-                let render_width = if used_prefix {
-                    width
-                } else {
-                    width.saturating_sub(prefix_width)
-                };
+                let render_width = width.saturating_sub(prefix_width);
                 let rendered = markdown_lines_opt(text, render_width.max(8), &theme, state.wrap);
                 for rendered_line in rendered {
                     if !used_prefix && streaming_prefix {
@@ -547,12 +545,11 @@ fn message_lines(
             }
             Part::Reasoning(text) => {
                 let expanded = state.reasoning_expanded;
-                let marker = if expanded { "▾ " } else { "▸ " };
                 let chars = text.chars().count();
                 let label = if expanded {
-                    format!("{marker}thinking")
+                    "thinking:".to_string()
                 } else {
-                    format!("{marker}thinking · {chars} chars · r to expand")
+                    format!("thinking · {chars} chars · r to expand")
                 };
                 let style = Style::default()
                     .fg(theme.muted)
@@ -1864,6 +1861,7 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line> {
                         .fg(theme.accent)
                         .add_modifier(Modifier::BOLD),
                 )));
+                let avail = width.saturating_sub(5).max(4);
                 for (index, path) in state.touched_files.iter().enumerate() {
                     let selected = index == state.touched_selected;
                     let marker = if selected { " ▸ " } else { "   " };
@@ -1875,7 +1873,16 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line> {
                     } else {
                         Style::default().fg(theme.foreground)
                     };
-                    lines.push(Line::from(Span::styled(format!("{marker}{path}"), style)));
+                    for (line_index, chunk) in wrap_text(path, avail).into_iter().enumerate() {
+                        if line_index == 0 {
+                            lines.push(Line::from(Span::styled(format!("{marker}{chunk}"), style)));
+                        } else {
+                            lines.push(Line::from(Span::styled(
+                                format!("   ↳ {chunk}"),
+                                Style::default().fg(theme.foreground),
+                            )));
+                        }
+                    }
                 }
                 lines.push(Line::from(""));
             }
@@ -1900,14 +1907,18 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line> {
                     'D' => Style::default().fg(theme.error),
                     _ => Style::default().fg(theme.muted),
                 };
-                for (index, chunk) in wrap_text(&entry.path, width.max(4)).into_iter().enumerate() {
+                let avail = width.saturating_sub(5).max(4);
+                for (index, chunk) in wrap_text(&entry.path, avail).into_iter().enumerate() {
                     if index == 0 {
                         lines.push(Line::from(vec![
                             Span::styled(format!(" {mark} "), mark_style),
                             Span::styled(chunk, Style::default().fg(theme.foreground)),
                         ]));
                     } else {
-                        lines.push(Line::from(format!("   {chunk}")));
+                        lines.push(Line::from(Span::styled(
+                            format!("   ↳ {chunk}"),
+                            Style::default().fg(theme.foreground),
+                        )));
                     }
                 }
             }
@@ -2675,14 +2686,7 @@ fn draw_approval_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
     ]));
     lines.push(Line::from(vec![
         Span::styled(
-            "  Enter ",
-            Style::default()
-                .fg(theme.accent)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("deny   ", Style::default().fg(theme.foreground)),
-        Span::styled(
-            "Esc ",
+            "  Enter / Esc ",
             Style::default()
                 .fg(theme.accent)
                 .add_modifier(Modifier::BOLD),
@@ -4371,7 +4375,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
             }
         }
         lines.push(Line::from(Span::styled(
-            "  ↑↓ token · ←→ lighten/darken · Enter hex · n name · s save · r reset · Esc cancel",
+            "  ↑↓ token · ←→ shade · Enter hex · n name · s save · r reset · Esc",
             Style::default().fg(theme.muted),
         )));
         frame.render_widget(Paragraph::new(lines).block(block), overlay_area);
@@ -4675,6 +4679,31 @@ mod tests {
     }
 
     #[test]
+    fn narrow_sidebar_overlay_fits_minimum_terminal_widths() {
+        for width in 20..24 {
+            let area = Rect::new(0, 0, width, 30);
+            let rects = layout(area, 3, true, 38);
+            let sidebar = rects.sidebar.expect("narrow sidebar overlay");
+            assert!(sidebar.width >= 1);
+            assert!(sidebar.x + sidebar.width <= width);
+        }
+        for width in 20..100 {
+            let area = Rect::new(0, 0, width, 24);
+            let rects = layout(area, 3, true, 38);
+            let sidebar = rects.sidebar.expect("sidebar overlay");
+            assert!(
+                sidebar.x + sidebar.width <= width,
+                "sidebar overflows at width {width}"
+            );
+        }
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.sidebar_open = true;
+        let text = render(&mut state, 22, 30);
+        assert!(text.contains("Side panel"));
+    }
+
+    #[test]
     fn narrow_sidebar_renders_as_overlay() {
         let mut state = TuiState::new();
         state.had_user_message = true;
@@ -4853,6 +4882,55 @@ mod tests {
         state.reasoning_expanded = true;
         let text = render(&mut state, 100, 30);
         assert!(text.contains("secret chain of thought"));
+    }
+
+    #[test]
+    fn reasoning_label_has_no_duplicate_marker() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(AppEvent::ReasoningDelta(
+            "chain of thought".to_string(),
+        )));
+        let text = render(&mut state, 100, 30);
+        assert!(!text.contains("▸ ▸"));
+        assert!(text.contains("tipple ▸ thinking · 16 chars · r to expand"));
+    }
+
+    #[test]
+    fn text_after_reasoning_wraps_inside_the_pane() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(AppEvent::ReasoningDelta(
+            "chain of thought".to_string(),
+        )));
+        let long = "word ".repeat(40) + "TAILMARKER";
+        state.apply(Event::App(AppEvent::Delta(long)));
+        let text = render(&mut state, 70, 30);
+        assert!(text.contains("TAILMARKER"));
+    }
+
+    #[test]
+    fn approval_prompt_states_deny_once() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::PermissionRequested {
+            request_id: 1,
+            tool: "shell".to_string(),
+            input: r#"{"command":"cargo test"}"#.to_string(),
+        }));
+        let text = render(&mut state, 140, 36);
+        assert!(text.contains("Enter / Esc deny"));
+        assert!(!text.contains("Esc deny   Esc"));
+    }
+
+    #[test]
+    fn theme_editor_help_line_fits_eighty_columns() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.open_theme_editor();
+        let text = render(&mut state, 80, 30);
+        assert!(text.contains("s save · r reset · Esc"));
     }
 
     #[test]
@@ -5363,6 +5441,25 @@ mod tests {
         assert!(text.contains("src/lib.rs"));
         assert!(text.contains("staged diff"));
         assert!(text.contains("added staged line"));
+    }
+
+    #[test]
+    fn files_panel_indents_wrapped_paths() {
+        let mut state = TuiState::new();
+        state.sidebar_open = true;
+        state.tab = SideTab::Files;
+        state.apply(Event::App(AppEvent::FilesUpdated(vec![FileEntry {
+            path: "assets/demo/100-sessions-spawn-demo-with-a-very-long-name.gif".to_string(),
+            status: Some('M'),
+        }])));
+        let text = render(&mut state, 80, 30);
+        assert!(text.contains("↳"), "text: {text}");
+        assert!(text.contains("assets/demo/"));
+        for line in text.lines() {
+            if let Some(rest) = line.split("↳ ").nth(1) {
+                assert!(!rest.trim().is_empty());
+            }
+        }
     }
 
     #[test]

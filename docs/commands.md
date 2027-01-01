@@ -1037,9 +1037,9 @@ tool automatically when `remote.target` is not `local`.
 
 | Command | What it does |
 | --- | --- |
-| `tipple remote status` | print the configured target, workspace, docker/ssh/rsync availability, and detected devcontainer |
-| `tipple remote run [--target <t>] [--cwd <dir>] [--timeout-ms <n>] <command...>` | run one command on the target (`local`, `docker`, `devcontainer`, or `ssh`); exits with the command's exit code |
-| `tipple remote sync` | rsync the workspace to `remote.ssh.remote_root` over SSH |
+| `tipple remote status [--cwd <dir>] [--json]` | print the configured target, workspace, docker/ssh/rsync availability, and detected devcontainer |
+| `tipple remote run [--target <t>] [--cwd <dir>] [--timeout-ms <n>] [--json] <command...>` | run one command on the target (`local`, `docker`, `devcontainer`, or `ssh`); exits with the command's exit code |
+| `tipple remote sync [--cwd <dir>] [--json]` | rsync the workspace to `remote.ssh.remote_root` over SSH |
 
 ```sh
 tipple remote status
@@ -1055,7 +1055,9 @@ Docker and devcontainer targets mount the host workspace at
 container instead. SSH targets run `cd <remote_root>/<relative cwd> && bash -s`
 with the command on stdin; set `remote.ssh.sync = true` to rsync first.
 Commands are one-shot, so the persistent shell session is not used for remote
-targets.
+targets. Each subcommand accepts `--json`: status emits the fields above, run
+emits `target`, `output`, `exit_code`, and `timed_out`, and sync emits
+`synced` with the sync report.
 
 ## `tipple search --semantic <query>`
 
@@ -1390,6 +1392,40 @@ chunked by Markdown headings and tagged `doc`. Project knowledge lives in
 
 All subcommands accept `--json`. The agent also has a `knowledge` tool with
 `add`, `search`, `list`, `remove`, and `ingest` actions.
+## `tipple workspace`
+
+A team workspace is a shared folder that a team keeps sessions, memory, and
+tool permissions in. Each member points TippleTree at the same folder (a
+shared drive, a synced directory, or a checkout of a git repository) and can
+share work into it or apply what others shared.
+
+| Command | Meaning |
+| --- | --- |
+| `tipple workspace init <name> [--dir <path>]` | create the workspace layout and store `[workspace] path` in `config.toml` |
+| `tipple workspace status` | show the workspace, its shared sessions, memory entries, and permissions |
+| `tipple workspace share <session-id>` | copy a local session transcript into the workspace |
+| `tipple workspace sessions [--import]` | list shared sessions, or import them into the local session store |
+| `tipple workspace memory [--add "<text>"]` | list shared memory entries, or add one |
+| `tipple workspace permissions [<tool> <allow\|ask\|deny>]` | show the shared tool permissions, or set one |
+| `tipple workspace apply` | import new shared sessions, merge shared memory into global memory, and apply shared permissions |
+
+The folder holds `workspace.toml` (name and description), `memory.md` (one
+`- entry` per line), `permissions.toml` (`default` and a `[permissions]` table
+of tool to `allow`, `ask`, or `deny`), and `sessions/` with JSONL transcripts.
+
+```sh
+tipple workspace init acme
+tipple workspace share 1a2cd91e9c3f34405
+tipple workspace memory --add "run cargo fmt before pushing"
+tipple workspace permissions write allow
+tipple workspace apply
+```
+
+`apply` copies shared sessions that are not present locally and rebuilds the
+session search index, adds shared memory entries to
+`$XDG_CONFIG_HOME/tippletree/memory.md` without duplicating existing ones, and
+merges the shared permission table into `[tools]` in `config.toml`.
+
 ## `tipple sync`
 
 Keep settings and session history in step across machines through a git
@@ -1496,8 +1532,8 @@ recorded in `installed.json`.
 | --- | --- |
 | `tipple plugins list` | List installed plugins with state, version, source commit, skills directory, and hook count |
 | `tipple plugins add <git-url> [--ref <ref>] [--force]` | Clone and validate a plugin manifest, then install it enabled |
-| `tipple plugins enable <name>` | Enable a plugin's skills and hooks |
-| `tipple plugins disable <name>` | Keep the files but stop contributing skills and hooks |
+| `tipple plugins enable <name>` | Enable a plugin's skills, hooks, and WASM tools |
+| `tipple plugins disable <name>` | Keep the files but stop contributing skills, hooks, and WASM tools |
 | `tipple plugins remove <name>` | Delete the plugin folder and its record |
 
 Enabled plugin skills load between global skills and project skills, and
@@ -1613,12 +1649,19 @@ is appended to the session.
 | `--no-files` | rewind the conversation only and leave workspace files untouched |
 | `--session <id>` | target a specific session (defaults to the most recent) |
 
+Without `--turn` the command only lists the turns, the same as `--list`;
+`--list` takes precedence when both flags are given.
+
 ```sh
 tipple rewind --list
 tipple rewind --turn 2
 tipple rewind --turn 0 --session 1a2cd91e9c3f34405
-tipple rewind --turn 1 --list
+tipple rewind --turn 2 --no-files
 ```
+
+`tipple run --resume <id> --rewind <n>` is the run-time equivalent: it drops
+the last `n` user turns from the transcript before the new prompt, without
+touching workspace files.
 
 ## `tipple snapshot`
 

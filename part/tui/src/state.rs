@@ -749,16 +749,23 @@ impl SessionTab {
                 }
             }
             AppEvent::ToolCallCompleted { ok } => {
+                let mut remaining = true;
                 for message in self.messages.iter_mut().rev() {
                     for part in message.parts.iter_mut().rev() {
                         if let Part::Tool(call) = part {
-                            call.status = if ok {
-                                ToolStatus::Done
-                            } else {
-                                ToolStatus::Failed
-                            };
-                            return;
+                            if matches!(call.status, ToolStatus::Running | ToolStatus::Pending) {
+                                call.status = if ok {
+                                    ToolStatus::Done
+                                } else {
+                                    ToolStatus::Failed
+                                };
+                                remaining = false;
+                                break;
+                            }
                         }
+                    }
+                    if !remaining {
+                        break;
                     }
                 }
             }
@@ -3296,16 +3303,18 @@ impl TuiState {
                 let message = self.current_message();
                 for part in message.parts.iter_mut().rev() {
                     if let Part::Tool(call) = part {
-                        call.status = if ok {
-                            ToolStatus::Done
-                        } else {
-                            ToolStatus::Failed
-                        };
-                        if call.name == "diagnostics" {
-                            self.last_diagnostics =
-                                Some(crate::diagnostics::summarize(&call.output));
+                        if matches!(call.status, ToolStatus::Running | ToolStatus::Pending) {
+                            call.status = if ok {
+                                ToolStatus::Done
+                            } else {
+                                ToolStatus::Failed
+                            };
+                            if call.name == "diagnostics" {
+                                self.last_diagnostics =
+                                    Some(crate::diagnostics::summarize(&call.output));
+                            }
+                            break;
                         }
-                        break;
                     }
                 }
             }
@@ -7537,6 +7546,25 @@ mod tests {
         }));
         state.apply(Event::App(AppEvent::ToolCallCompleted { ok: false }));
         assert_eq!(state.messages[0].tools()[1].status, ToolStatus::Failed);
+    }
+
+    #[test]
+    fn tool_call_completed_advances_each_running_call_once() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(AppEvent::ToolCallStarted {
+            name: "read_file".to_string(),
+            summary: "a.rs".to_string(),
+        }));
+        state.apply(Event::App(AppEvent::ToolCallStarted {
+            name: "read_file".to_string(),
+            summary: "b.rs".to_string(),
+        }));
+        state.apply(Event::App(AppEvent::ToolCallCompleted { ok: true }));
+        state.apply(Event::App(AppEvent::ToolCallCompleted { ok: false }));
+        let tools = state.messages[0].tools();
+        assert_eq!(tools[0].status, ToolStatus::Failed);
+        assert_eq!(tools[1].status, ToolStatus::Done);
     }
 
     #[test]

@@ -2,6 +2,7 @@ pub mod apply_patch;
 pub mod ast;
 pub mod bisect;
 pub mod bootstrap;
+pub mod browser;
 pub mod build_fix;
 pub mod capability;
 pub mod commit;
@@ -112,6 +113,7 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(ast::AstSearchTool),
         Arc::new(repo_map::RepoMapTool),
         Arc::new(ast::AstEditTool),
+        Arc::new(browser::BrowserTool::new()),
         Arc::new(docs_lookup::DocsLookupTool),
         Arc::new(csv::CsvTool),
         Arc::new(sql::SqlTool),

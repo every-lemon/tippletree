@@ -1216,6 +1216,22 @@ turn stops with a notice naming the cap. Raise `[budget] session_usd` or
 The TUI `/usage` panel and `tipple usage` read the ledger to report totals
 for today, the last days, and by model and provider.
 
+### `[workspace]`
+
+Points this machine at a shared team workspace folder (`tipple workspace`).
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `path` | string | unset | folder holding `workspace.toml`, `memory.md`, `permissions.toml`, and `sessions/` |
+
+```toml
+[workspace]
+path = "/shared/team-workspace"
+```
+
+`tipple workspace init <name>` writes this key for you; the default location
+is `$XDG_STATE_HOME/tippletree/workspaces/<name>`.
+
 ### `[sync]`
 
 Settings and session sync through a git remote you own (`tipple sync`).

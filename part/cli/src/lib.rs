@@ -28,6 +28,7 @@ pub mod team_commands;
 pub mod telemetry_commands;
 pub mod testgen_commands;
 pub mod watch_commands;
+pub mod workspace_commands;
 
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -1845,6 +1846,10 @@ pub enum Command {
     Notify(NotifyArgs),
     #[command(about = "Sync settings and sessions across machines through a git remote")]
     Sync(SyncArgs),
+    #[command(
+        about = "Create and use a shared team workspace for sessions, memory, and permissions"
+    )]
+    Workspace(WorkspaceArgs),
     #[command(about = "Generate shell completions")]
     Completions {
         #[arg(help = "Target shell")]
@@ -1933,6 +1938,49 @@ pub struct SearchArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct WorkspaceArgs {
+    #[command(subcommand)]
+    pub action: Option<WorkspaceAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum WorkspaceAction {
+    #[command(about = "Create a team workspace and point the config at it")]
+    Init {
+        #[arg(help = "Workspace name")]
+        name: String,
+        #[arg(long, help = "Directory to use instead of the default state folder")]
+        dir: Option<PathBuf>,
+    },
+    #[command(about = "Show the team workspace and what it shares")]
+    Status,
+    #[command(about = "Copy a local session into the team workspace")]
+    Share {
+        #[arg(help = "Session id")]
+        session: String,
+    },
+    #[command(about = "List sessions shared in the team workspace")]
+    Sessions {
+        #[arg(long, help = "Import the shared sessions into the local session store")]
+        import: bool,
+    },
+    #[command(about = "List or add shared memory entries")]
+    Memory {
+        #[arg(long, help = "Add a shared memory entry")]
+        add: Option<String>,
+    },
+    #[command(about = "Show or set the shared tool permissions")]
+    Permissions {
+        #[arg(help = "Tool name, or `default` for the fallback permission")]
+        tool: Option<String>,
+        #[arg(help = "Permission level: allow, ask, or deny")]
+        level: Option<String>,
+    },
+    #[command(about = "Import shared sessions, memory, and permissions into this machine")]
+    Apply,
+}
+
+#[derive(Args, Debug)]
 pub struct SyncArgs {
     #[command(subcommand)]
     pub action: Option<SyncAction>,
@@ -1988,6 +2036,8 @@ pub enum RemoteAction {
     Status {
         #[arg(long, help = "Workspace directory (defaults to the working directory)")]
         cwd: Option<PathBuf>,
+        #[arg(long, help = "Emit the status as JSON")]
+        json: bool,
     },
     #[command(about = "Run a shell command on the configured remote target")]
     Run {
@@ -1997,6 +2047,8 @@ pub enum RemoteAction {
         cwd: Option<PathBuf>,
         #[arg(long, help = "Timeout in milliseconds")]
         timeout_ms: Option<u64>,
+        #[arg(long, help = "Emit the run result as JSON")]
+        json: bool,
         #[arg(
             trailing_var_arg = true,
             allow_hyphen_values = true,
@@ -2008,6 +2060,8 @@ pub enum RemoteAction {
     Sync {
         #[arg(long, help = "Workspace directory (defaults to the working directory)")]
         cwd: Option<PathBuf>,
+        #[arg(long, help = "Emit the sync result as JSON")]
+        json: bool,
     },
 }
 
@@ -2550,6 +2604,8 @@ pub fn auth_status_rows(
             tipple_config::describe_reference(reference)
         } else if config_set {
             "config (plaintext; run `tipple auth migrate`)".to_string()
+        } else if matches!(*provider, "ollama" | "llamacpp") {
+            "not required (local server)".to_string()
         } else {
             "not set".to_string()
         };
@@ -7084,19 +7140,35 @@ async fn remote_command(args: RemoteArgs) -> Output {
     };
     let current = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     match args.action {
-        None | Some(RemoteAction::Status { cwd: None }) => {
+        None => {
             let status = tipple_tools::remote::status(&config.remote, &current);
             Output::ok(tipple_tools::remote::format_status(&status))
         }
-        Some(RemoteAction::Status { cwd: Some(dir) }) => {
+        Some(RemoteAction::Status { cwd: None, json }) => {
+            let status = tipple_tools::remote::status(&config.remote, &current);
+            if json {
+                Output::ok(remote_status_json(&status))
+            } else {
+                Output::ok(tipple_tools::remote::format_status(&status))
+            }
+        }
+        Some(RemoteAction::Status {
+            cwd: Some(dir),
+            json,
+        }) => {
             let root = resolve_cli_cwd(&dir);
             let status = tipple_tools::remote::status(&config.remote, &root);
-            Output::ok(tipple_tools::remote::format_status(&status))
+            if json {
+                Output::ok(remote_status_json(&status))
+            } else {
+                Output::ok(tipple_tools::remote::format_status(&status))
+            }
         }
         Some(RemoteAction::Run {
             target,
             cwd,
             timeout_ms,
+            json,
             command,
         }) => {
             let text = command.join(" ");
@@ -7119,31 +7191,77 @@ async fn remote_command(args: RemoteArgs) -> Output {
             .await
             {
                 Ok(run) => {
-                    let mut stdout = run.output;
-                    if !stdout.is_empty() && !stdout.ends_with('\n') {
-                        stdout.push('\n');
-                    }
-                    Output {
-                        stdout,
-                        stderr: String::new(),
-                        code: run.exit_code,
+                    if json {
+                        let value = serde_json::json!({
+                            "target": run.target,
+                            "output": run.output,
+                            "exit_code": run.exit_code,
+                            "timed_out": run.timed_out,
+                        });
+                        Output {
+                            stdout: format!(
+                                "{}\n",
+                                serde_json::to_string_pretty(&value).unwrap_or_default()
+                            ),
+                            stderr: String::new(),
+                            code: run.exit_code,
+                        }
+                    } else {
+                        let mut stdout = run.output;
+                        if !stdout.is_empty() && !stdout.ends_with('\n') {
+                            stdout.push('\n');
+                        }
+                        Output {
+                            stdout,
+                            stderr: String::new(),
+                            code: run.exit_code,
+                        }
                     }
                 }
                 Err(err) => Output::error(format!("tipple remote run: {err}")),
             }
         }
-        Some(RemoteAction::Sync { cwd }) => {
+        Some(RemoteAction::Sync { cwd, json }) => {
             let root = cwd
                 .as_deref()
                 .map(resolve_cli_cwd)
                 .unwrap_or_else(|| current.clone());
             let workspace = remote_workspace(&config, &root);
             match tipple_tools::remote::sync_workspace(&config.remote, &workspace, None).await {
-                Ok(report) => Output::ok(format!("{report}\n")),
+                Ok(report) => {
+                    if json {
+                        let value = serde_json::json!({
+                            "synced": true,
+                            "message": report,
+                        });
+                        Output::ok(serde_json::to_string_pretty(&value).unwrap_or_default())
+                    } else {
+                        Output::ok(format!("{report}\n"))
+                    }
+                }
                 Err(err) => Output::error(format!("tipple remote sync: {err}")),
             }
         }
     }
+}
+
+fn remote_status_json(status: &tipple_tools::remote::RemoteStatus) -> String {
+    let value = serde_json::json!({
+        "target": status.target,
+        "docker": status.docker_program,
+        "ssh": status.ssh_program,
+        "rsync": status.rsync_program,
+        "devcontainer_config": status
+            .devcontainer_config
+            .as_ref()
+            .map(|path| path.display().to_string()),
+        "devcontainer_image": status.devcontainer_image,
+        "docker_image": status.docker_image,
+        "docker_container": status.docker_container,
+        "ssh_destination": status.ssh_destination,
+        "workspace": status.workspace.display().to_string(),
+    });
+    serde_json::to_string_pretty(&value).unwrap_or_default()
 }
 
 fn resolve_cli_cwd(dir: &Path) -> PathBuf {
@@ -7446,6 +7564,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Keys(args)) => keys_command(args),
         Some(Command::Docs(args)) => docs_commands::docs_command(args),
         Some(Command::Sync(args)) => sync_commands::sync_command(args),
+        Some(Command::Workspace(args)) => workspace_commands::workspace_command(args),
         Some(Command::Update(args)) => with_runtime(update_command(args)),
         Some(Command::Config(args)) => config_command(args),
         Some(Command::Mcp(args)) => with_runtime(mcp_commands::mcp_command(args)),
@@ -7996,6 +8115,8 @@ mod tests {
         assert!(find("anthropic").starts_with("config"));
         assert!(find("openai").starts_with("env (OPENAI_API_KEY)"));
         assert_eq!(find("groq"), "not set");
+        assert_eq!(find("ollama"), "not required (local server)");
+        assert_eq!(find("llamacpp"), "not required (local server)");
         let text = format_auth_status(&rows);
         assert!(text.contains("anthropic"));
     }
