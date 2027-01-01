@@ -60,6 +60,7 @@ writes `config.toml` for you.
 | `tipple sessions [--search <q>]` | List saved sessions, or ranked full-text search over a local session index (`tipple sessions search <query>`, `--cwd`, `--model`, `--since <days>`, `--limit`, `--json`); `tipple sessions reindex` rebuilds it |
 | `tipple pr create` | Commit, push, and open a PR with a generated body on a fresh branch (`--title`, `--body`, `--branch`, `--base`, `--draft`, `--label`, `--issue`, `--verify`, `--json`); prints exact push/PR commands when `gh` is missing or unauthenticated; also `tipple run --pr`, TUI/chat `/pr`, app-server `pr/create` |
 | `tipple pr review <number>` | PR review assistant: groups review/issue comments by file and line, skips bots and resolved threads, lists them as a dry run, and with `--apply` applies GitHub suggestion blocks, commits, pushes, replies in-thread, resolves threads, and re-requests review; also `/pr review <n>` in chat/TUI and app-server `pr/review` with progress notifications |
+| `tipple ci watch <number>` | Watch a PR's CI checks, report state changes, map failures to files/tests, and attempt fixes on the branch with a hard attempt cap (`--once`, `--no-fix`, `--interval`, `--max-attempts`, `--json`); says so plainly when the repo has no workflows; also chat/TUI `/ci watch <n>` (TUI status bar indicator) and app-server `ci/watch` with `ci/status`, `ci/failure`, `ci/fix`, `ci/result` notifications |
 | `tipple sessions export\|import\|prune` | Export a session (`--format json\|md`, `-o file`), import a JSON export, or prune sessions older than `--older-than <days>` |
 | `tipple usage [--days N] [--json]` | Show spend totals by day, model, and provider from the usage ledger |
 | `tipple memory [add "<text>" [--project]] [remove <index-or-text>]` | List, add, or remove persistent global/project memory entries |
@@ -110,6 +111,10 @@ writes `config.toml` for you.
 - Default TippleTree brand theme (Canopy Green, Deep Canopy, Ink, Snow) with
   splash bulb light-up, streaming pulse, tool spinner, completion flourish,
   and reduced-motion controls.
+- Lint and coverage loops: `lint` (cargo clippy, eslint, ruff, go vet) and
+  `coverage` (cargo llvm-cov, go cover, jest, pytest-cov) tools with structured
+  results and auto-detection, optional `[tools.lint] auto_after_edit` appending
+  lint issues to edit results; see [docs/quality.md](docs/quality.md).
 - Snapshot sandbox: `tipple snapshot` and the `snapshot` tool fork the workspace
   tree before risky shell commands (`rm`, `git reset`, `git clean`, installs,
   ...) and roll back restored and removed files on demand; limits and

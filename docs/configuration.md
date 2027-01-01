@@ -82,6 +82,10 @@ validates the value before saving:
 | `pr_review.enabled`, `pr_review.auto_apply`, `pr_review.ignore_resolved`, `pr_review.request_review` | `true` or `false` |
 | `pr_review.max_comments` | integer at least 0 (`0` means no limit) |
 | `pr_review.ignore_users` | comma-separated author wildcard patterns (`none` clears) |
+| `ci_watch.enabled`, `ci_watch.auto_push_fixes` | `true` or `false` |
+| `ci_watch.poll_interval_secs`, `ci_watch.max_attempts` | integer at least 0 |
+| `ci_watch.react_to` | comma-separated check conclusions (`none` clears) |
+| `ci_watch.fix_command` | shell command (`none`/`unset` clears) |
 | `tools.default` | `allow`, `ask`, or `deny` |
 | `keys.<action>` | key chord for a TUI action, e.g. `keys.quit ctrl+q` |
 
@@ -427,6 +431,18 @@ permission = "allow"
 
 See [snapshots.md](snapshots.md).
 
+#### Lint and coverage: `[tools.lint]` and `[tools.coverage]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `lint.auto_after_edit` | bool | `false` | append lint issues to `write`/`edit`/`apply_patch` results |
+| `lint.command` | string | `""` | override the auto-detected linter command |
+| `lint.timeout` | milliseconds | `120000` | linter timeout |
+| `coverage.command` | string | `""` | override the auto-detected coverage command |
+| `coverage.timeout` | milliseconds | `120000` | coverage run timeout |
+
+See [quality.md](quality.md).
+
 ### `[mcp.<name>]`
 
 MCP servers are keyed by name directly under `[mcp]` (the older
@@ -623,6 +639,34 @@ auto_apply = false
 ignore_users = ["*[bot]", "dependabot*"]
 ignore_resolved = true
 request_review = true
+```
+
+### `[ci_watch]`
+
+The CI watch loop (`tipple ci watch <pr>`, chat and TUI `/ci watch <n>`,
+app-server `ci/watch`) polls a pull request's check runs, reports state
+changes, fetches failing job logs, maps the failure to files and tests, and
+attempts a fix on the branch up to `max_attempts` times. It stops as soon as
+a fix makes no changes or no automatic fix is available. Repositories without
+workflows report that there are no CI checks instead of polling.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `enabled` | bool | `true` | allow the CI watch loop |
+| `poll_interval_secs` | integer | `30` | delay between status polls while checks are pending |
+| `max_attempts` | integer | `3` | hard cap on fix attempts per watch |
+| `react_to` | array of strings | `["failure", "timed_out", "action_required"]` | check conclusions that trigger a fix attempt |
+| `auto_push_fixes` | bool | `true` | push a committed fix to the PR branch (still refuses mismatched branches and forks) |
+| `fix_command` | string | unset | shell command to run for a fix; otherwise a built-in heuristic (`cargo fmt` for formatting, `cargo clippy --fix` for clippy) |
+
+```toml
+[ci_watch]
+enabled = true
+poll_interval_secs = 30
+max_attempts = 3
+react_to = ["failure", "timed_out"]
+auto_push_fixes = true
+fix_command = "cargo fmt"
 ```
 
 ### `[budget]`

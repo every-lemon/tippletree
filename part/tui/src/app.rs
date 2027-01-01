@@ -101,6 +101,9 @@ impl Backend {
                         Effect::ReviewPr { number, apply } => {
                             CoreCommand::ReviewPr { number, apply }
                         }
+                        Effect::WatchCi { number, once, fix } => {
+                            CoreCommand::WatchCi { number, once, fix }
+                        }
                         Effect::RefreshSessions => CoreCommand::RefreshSessions,
                         Effect::DeleteSession(id) => CoreCommand::DeleteSession(id),
                         Effect::SaveProvider {

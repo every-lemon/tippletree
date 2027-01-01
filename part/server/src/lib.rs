@@ -566,6 +566,7 @@ impl Server {
             "workspace/diff" => RequestOutcome::Immediate(self.workspace_diff(params)),
             "pr/create" => RequestOutcome::Immediate(self.pr_create(params)),
             "pr/review" => RequestOutcome::Immediate(self.pr_review(params)),
+            "ci/watch" => RequestOutcome::Immediate(self.ci_watch(params)),
             "jobs/list" => RequestOutcome::Immediate(self.jobs_list()),
             other => RequestOutcome::Immediate(Err(RpcError::new(
                 -32601,
@@ -593,7 +594,8 @@ impl Server {
                 "diff": true,
                 "jobs": true,
                 "pullRequests": true,
-                "prReview": true
+                "prReview": true,
+                "ciWatch": true
             }
         }))
     }
@@ -1117,6 +1119,61 @@ impl Server {
                 "requestedReviewers": report.requested_reviewers
             }),
         );
+        serde_json::to_value(&report)
+            .map_err(|err| RpcError::new(-32000, format!("serialize report: {err}")))
+    }
+
+    fn ci_watch(&mut self, params: Value) -> Result<Value, RpcError> {
+        let number = params
+            .get("number")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| RpcError::new(-32602, "number is required"))?;
+        let session_id = params
+            .get("sessionId")
+            .or_else(|| params.get("session_id"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let cwd = session_id
+            .as_ref()
+            .and_then(|id| self.sessions.get(id))
+            .map(|session| PathBuf::from(&session.cwd))
+            .or_else(|| {
+                params
+                    .get("cwd")
+                    .and_then(Value::as_str)
+                    .filter(|value| !value.trim().is_empty())
+                    .map(PathBuf::from)
+            })
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_else(|| PathBuf::from("."));
+        let config = &self.options.config.ci_watch;
+        let mut options = tipple_tools::CiWatchOptions::from_config(config);
+        options.repo = params
+            .get("repo")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        options.once = params
+            .get("once")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        options.fix = params
+            .get("fix")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        if let Some(interval) = params.get("intervalSecs").and_then(Value::as_u64) {
+            options.poll_interval_secs = interval;
+        }
+        if let Some(max_attempts) = params.get("maxAttempts").and_then(Value::as_u64) {
+            options.max_attempts = max_attempts as usize;
+        }
+        let report = tipple_tools::watch_loop(&cwd, number, &options, &mut |name, value| {
+            let mut payload = value.clone();
+            if let Some(object) = payload.as_object_mut() {
+                object.insert("sessionId".to_string(), json!(session_id));
+            }
+            self.send_notification(name, payload);
+        })
+        .map_err(|err| RpcError::new(-32000, err))?;
         serde_json::to_value(&report)
             .map_err(|err| RpcError::new(-32000, format!("serialize report: {err}")))
     }
