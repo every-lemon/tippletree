@@ -39,6 +39,7 @@ Options:
 ```sh
 sh scripts/install.sh --prefix /usr/local/bin
 sh scripts/install.sh --version v0.0.1
+sh scripts/install.sh --completions ~/.local/share/tipple-completions
 TIPPLETREE_ARCHIVE=tipple-linux-aarch64.tar.gz sh scripts/install.sh
 ```
 
@@ -46,9 +47,10 @@ The script is idempotent: running it again replaces the installed binary
 and refreshes the `tt` symlink. It installs the man pages shipped in the
 archive into `~/.local/share/man/man1` (override with `MANDIR=/some/path`),
 falling back to `tipple man --dir` for archives that do not carry them, so
-`man tipple` and `man tipple-run` work after install. Shell completions sit
-in the archive's `completions/` folder; copy the file for your shell into
-its completion directory. The script needs `curl`, `tar`, `mktemp`,
+`man tipple` and `man tipple-run` work after install. The archive's
+`completions/` folder is only copied when `--completions DIR` is passed (all
+five files land in `DIR`; move the one for your shell into its completion
+directory as shown below). The script needs `curl`, `tar`, `mktemp`,
 `sha256sum` (or `shasum`), and `install`.
 
 ## Manual install
@@ -89,8 +91,9 @@ its completion directory. The script needs `curl`, `tar`, `mktemp`,
 ## Windows
 
 Download `tipple-windows-x86_64.zip` and its `.sha256` file from the GitHub
-Releases page, verify it, and extract `tipple.exe`, `LICENSE`, and
-`README.md` to a folder on your `PATH`:
+Releases page, verify it, and extract the archive to a folder on your `PATH`
+(`tipple.exe` sits at the top, with `LICENSE`, `README.md`, `CHANGELOG.md`,
+`docs/`, `man/`, and `completions/` beside it):
 
 ```powershell
 Get-FileHash tipple-windows-x86_64.zip -Algorithm SHA256
