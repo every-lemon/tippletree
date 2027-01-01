@@ -821,12 +821,16 @@ pub async fn marketplace_update(name: Option<&str>, index: Option<&str>, json: b
     let names: Vec<String> = match name {
         Some(name) => {
             let name = name.trim();
-            if !registry.plugins.contains_key(name) {
+            let Some(installed) = registry
+                .plugins
+                .keys()
+                .find(|key| key.eq_ignore_ascii_case(name))
+            else {
                 return Output::error(format!(
                     "tipple plugins: no plugin named `{name}` is installed"
                 ));
-            }
-            vec![name.to_string()]
+            };
+            vec![installed.clone()]
         }
         None => registry.plugins.keys().cloned().collect(),
     };
