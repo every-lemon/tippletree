@@ -576,6 +576,15 @@ fn auth_set_command(provider: &str, key: Option<String>) -> Output {
     ))
 }
 
+fn update_error_notice(err: &tipple_updater::UpdateError) -> Option<String> {
+    match err {
+        tipple_updater::UpdateError::Http { status: 404, .. } => Some(
+            "no published releases found (the update check will retry later)".to_string(),
+        ),
+        _ => None,
+    }
+}
+
 async fn update_command(args: UpdateArgs) -> Output {
     let client = tipple_updater::GitHubClient::new();
     let installed = match std::env::current_exe() {
@@ -595,7 +604,18 @@ async fn update_command(args: UpdateArgs) -> Output {
     .await
     {
         Ok(outcome) => outcome,
-        Err(err) => return Output::error(format!("tipple update: {err}")),
+        Err(err) => {
+            if let Some(notice) = update_error_notice(&err) {
+                let _ = writeln!(stdout, "{notice}");
+                let _ = stdout.flush();
+                return Output {
+                    stdout: String::new(),
+                    stderr: String::new(),
+                    code: 0,
+                };
+            }
+            return Output::error(format!("tipple update: {err}"));
+        }
     };
     match outcome {
         tipple_updater::PrepareOutcome::UpToDate { .. }
@@ -981,9 +1001,20 @@ fn memory_command(args: MemoryArgs) -> Output {
             let target = target.join(" ");
             match remove_memory_entry(&store, &target) {
                 Ok(message) => Output::ok(message),
-                Err(err) => Output::error(format!("tipple memory: {err}")),
+                Err(err) => Output::error(format!("tipple memory: {}", memory_error_text(&err))),
             }
         }
+    }
+}
+
+fn memory_error_text(err: &tipple_config::MemoryError) -> String {
+    match err {
+        tipple_config::MemoryError::Invalid(message)
+            if message.starts_with("no memory entry") || message.starts_with("multiple entries") =>
+        {
+            message.clone()
+        }
+        _ => err.to_string(),
     }
 }
 
@@ -1922,6 +1953,44 @@ mod tests {
         let empty = format_memory_list(&[], &paths);
         assert!(empty.contains("global"));
         assert!(empty.contains("(none)"));
+    }
+
+    #[test]
+    fn update_404_maps_to_a_friendly_notice() {
+        let missing = tipple_updater::UpdateError::Http {
+            status: 404,
+            message: "{}".to_string(),
+        };
+        assert!(update_error_notice(&missing)
+            .unwrap_or_default()
+            .contains("no published releases"));
+        let server = tipple_updater::UpdateError::Http {
+            status: 500,
+            message: "oops".to_string(),
+        };
+        assert!(update_error_notice(&server).is_none());
+        let network = tipple_updater::UpdateError::Network("offline".to_string());
+        assert!(update_error_notice(&network).is_none());
+    }
+
+    #[test]
+    fn memory_remove_errors_drop_the_invalid_entry_prefix() {
+        let missing = tipple_config::MemoryError::Invalid(
+            "no memory entry matches: nope".to_string(),
+        );
+        assert_eq!(memory_error_text(&missing), "no memory entry matches: nope");
+        let ambiguous = tipple_config::MemoryError::Invalid(
+            "multiple entries match: small".to_string(),
+        );
+        assert_eq!(
+            memory_error_text(&ambiguous),
+            "multiple entries match: small"
+        );
+        let empty = tipple_config::MemoryError::Invalid("entry is empty".to_string());
+        assert_eq!(
+            memory_error_text(&empty),
+            "invalid memory entry: entry is empty"
+        );
     }
 
 }
