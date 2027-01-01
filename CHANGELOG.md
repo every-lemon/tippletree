@@ -39,6 +39,7 @@ First release of TippleTree, a terminal coding agent.
   returning status, headers, and a size-capped body with resolved secrets and
   sensitive headers redacted to `***`; documented in docs/http-client.md.
 
+- Interrupted-turn repair covers the whole history: `repair_interrupted` fills in an error tool result for every unanswered tool call in the transcript, not only the calls of the last assistant message, so a session crashed twice (or resumed after an earlier interrupted tool call with no result) no longer hands the provider a transcript with unpaired tool calls; partially answered tool turns keep their existing results and gain placeholders for the missing ones.
 - Session rewrites are atomic: `truncate_messages`, `truncate_user_messages`, and `rewind_to_turn` write the new transcript to `<session>.jsonl.tmp`, sync it, and rename it over the session file, so a crash or a failed write mid-rewrite leaves the previous session intact and resumable instead of a half-written file; the partial tail of a crashed append is still skipped on load.
 - Shell allowlist mode for policy rules: `[policy] shell_allowlist_mode = true` with `shell_allowlist` command prefixes or glob patterns lets listed shell commands run without asking while everything else asks, with explicit denies still winning, conservative handling of env assignments, pipelines, subshells, and sudo, and dry-run explanations naming the matched entry.
 - SQL tool `indexes` action: lists each index with its table, name,
