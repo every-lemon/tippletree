@@ -260,8 +260,8 @@ pub fn plan_release(dir: &Path, options: &ReleaseOptions) -> Result<ReleasePlan,
     let tag = format!("{}{}", options.tag_prefix, next);
     let current_version = parse_version(&current)
         .ok_or_else(|| format!("cannot parse current version `{current}`"))?;
-    let next_version = parse_version(&next)
-        .ok_or_else(|| format!("cannot parse next version `{next}`"))?;
+    let next_version =
+        parse_version(&next).ok_or_else(|| format!("cannot parse next version `{next}`"))?;
     if next_version <= current_version {
         return Err(format!(
             "next version {next} must be greater than current version {current}"
