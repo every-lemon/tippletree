@@ -2687,6 +2687,12 @@ tipple docs site
 tipple docs site --out public
 ```
 
+`bash scripts/build-docs-site.sh [out]` builds the site into `site/` (or the
+given directory), building the `tipple` binary first when `TIPPLE` is not set
+to an existing binary. The CI `check` job runs the script and uploads `site/`
+as the `docs-site` artifact. Serve a build locally with
+`python3 -m http.server --directory site 8000`.
+
 ## `tipple notify`
 
 Send a terminal notification from a script, hook, or shell prompt: writes the
