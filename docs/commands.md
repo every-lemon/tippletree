@@ -355,6 +355,20 @@ tipple mcp remove docs
 
 See [mcp.md](mcp.md) for configuration fields and runtime behaviour.
 
+## `tipple git <args>`
+
+Pass-through to the system `git` command in the workspace (or `--cwd`). The
+agent tools cover staging, per-hunk staging, commit/amend, branch, stash,
+reset/restore, tag, merge/rebase conflict handling, remotes, sync, worktrees,
+blame, and optional `gh` pull-request creation; the TUI Git panel shows
+branch/status, staged/unstaged/untracked entries, and staged diff previews.
+
+```sh
+tipple git status
+tipple git diff --staged
+tipple git log --oneline -5
+```
+
 ## `tipple models [provider]`
 
 List the static model catalog, marking the configured default. Pass a

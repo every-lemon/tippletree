@@ -214,15 +214,17 @@ pub enum SideTab {
     Diff,
     Todo,
     Usage,
+    Git,
 }
 
 impl SideTab {
     pub fn from_index(index: usize) -> Self {
-        match index % 4 {
+        match index % 5 {
             0 => SideTab::Files,
             1 => SideTab::Diff,
             2 => SideTab::Todo,
-            _ => SideTab::Usage,
+            3 => SideTab::Usage,
+            _ => SideTab::Git,
         }
     }
 
@@ -232,6 +234,7 @@ impl SideTab {
             SideTab::Diff => 1,
             SideTab::Todo => 2,
             SideTab::Usage => 3,
+            SideTab::Git => 4,
         }
     }
 
@@ -241,6 +244,7 @@ impl SideTab {
             SideTab::Diff => "Diff",
             SideTab::Todo => "Todo",
             SideTab::Usage => "Usage",
+            SideTab::Git => "Git",
         }
     }
 }
@@ -843,6 +847,7 @@ pub enum AppEvent {
     AgentChanged(String),
     PermissionMode(String),
     GitContext { cwd: String, branch: Option<String>, dirty: usize },
+    GitDetails { entries: Vec<tipple_tools::GitStatusEntry>, staged_diff: Vec<DiffLine> },
     ToolCheckpoint(u64),
     CheckpointsUpdated(usize),
     CheckpointsList(Vec<CheckpointEntry>),
@@ -1000,6 +1005,8 @@ pub struct TuiState {
     pub cwd: String,
     pub git_branch: Option<String>,
     pub git_dirty: usize,
+    pub git_entries: Vec<tipple_tools::GitStatusEntry>,
+    pub staged_diff: Vec<DiffLine>,
     pub message_cache_key: Option<MessageCacheKey>,
     pub message_cache: Vec<CachedMessage>,
     pub checkpoints: usize,
@@ -1134,6 +1141,8 @@ impl TuiState {
             cwd: String::new(),
             git_branch: None,
             git_dirty: 0,
+            git_entries: Vec::new(),
+            staged_diff: Vec::new(),
             message_cache_key: None,
             message_cache: Vec::new(),
             checkpoints: 0,
@@ -1496,6 +1505,7 @@ impl TuiState {
                 "files" => SideTab::Files,
                 "diff" => SideTab::Diff,
                 "todo" => SideTab::Todo,
+                "git" => SideTab::Git,
                 _ => SideTab::Usage,
             };
             self.sidebar_open = true;
@@ -1846,6 +1856,8 @@ impl TuiState {
         crate::workspaces::push_recent(&mut self.workspace_recents, &path);
         self.git_branch = None;
         self.git_dirty = 0;
+        self.git_entries.clear();
+        self.staged_diff.clear();
         self.last_diagnostics = None;
         self.memory_entries = crate::memory::load_entries(&self.cwd);
         vec![Effect::ChangeWorkspace(path)]
@@ -2453,6 +2465,13 @@ impl TuiState {
             }
             AppEvent::PermissionMode(mode) => {
                 self.permission_mode = mode;
+            }
+            AppEvent::GitDetails {
+                entries,
+                staged_diff,
+            } => {
+                self.git_entries = entries;
+                self.staged_diff = staged_diff;
             }
             AppEvent::GitContext { cwd, branch, dirty } => {
                 self.cwd = cwd;
@@ -3516,6 +3535,10 @@ impl TuiState {
         if self.keymap.matches(Action::UsageTab, &key) {
             self.tab = SideTab::Usage;
             return vec![Effect::RefreshUsage];
+        }
+        if self.keymap.matches(Action::GitTab, &key) {
+            self.tab = SideTab::Git;
+            return Vec::new();
         }
         if self.keymap.matches(Action::VisualMode, &key) {
             let total = self.copy_blocks().len();
@@ -4823,7 +4846,7 @@ impl TuiState {
                         if row == tab_row && sidebar.width > 2 {
                             let inner_x = col.saturating_sub(sidebar.x + 1);
                             let inner_w = sidebar.width.saturating_sub(2).max(1);
-                            let index = (inner_x as usize * 4 / inner_w as usize).min(3);
+                            let index = (inner_x as usize * 5 / inner_w as usize).min(4);
                             self.tab = SideTab::from_index(index);
                             if self.tab == SideTab::Usage {
                                 return vec![Effect::RefreshUsage];

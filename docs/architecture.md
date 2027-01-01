@@ -100,7 +100,7 @@ Built-in tools registered in `ToolRegistry`:
 - Search: `glob`, `grep`
 - Execution: `shell`
 - Web: `web_fetch`
-- Git: `git_status`, `git_diff`, `git_log`
+- Git: `git_status`, `git_diff`, `git_log`, `git_blame`, `git_branch`, `git_stage`, `git_commit`, `git_stash`, `git_reset`, `git_tag`, `git_remote`, `git_sync`, `git_merge`, `git_rebase`, `git_worktree`, and `git_pr`
 - Planning: `todo`
 - Delegation: `task` (subagents, registered by the loop)
 - MCP tools loaded dynamically from configured servers

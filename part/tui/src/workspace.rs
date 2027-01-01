@@ -203,6 +203,20 @@ pub fn scan_diff(cwd: &Path) -> Vec<DiffLine> {
     Vec::new()
 }
 
+pub fn scan_staged_diff(cwd: &Path) -> Vec<DiffLine> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(cwd)
+        .args(["diff", "--cached", "--no-color"])
+        .output();
+    if let Ok(output) = output {
+        if output.status.success() {
+            return parse_diff(&String::from_utf8_lossy(&output.stdout));
+        }
+    }
+    Vec::new()
+}
+
 pub fn parse_diff(text: &str) -> Vec<DiffLine> {
     let mut lines = Vec::new();
     for line in text.lines() {

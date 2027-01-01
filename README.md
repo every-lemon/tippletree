@@ -97,7 +97,8 @@ writes `config.toml` for you.
 - Side panel (`Ctrl+B`) with Files, Diff, Todo, and Usage tabs; `/diff`
   jumps to the Diff tab for the current workspace changes and the Files
   tab refreshes after write/edit tools.
-- Status bar shows the short workspace path, git branch with dirty count,
+- Git panel tab with branch, staged/unstaged/untracked entries, and staged
+  diff previews; status bar shows the short workspace path, git branch with dirty count,
   agent mode, permission mode, and an undo hint when checkpoints exist.
 - Update notice: the TUI checks GitHub releases at most once a day (cached
   in the state dir, never blocking startup) and shows an `update available`

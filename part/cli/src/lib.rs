@@ -402,6 +402,8 @@ pub enum Command {
     Skills(SkillsArgs),
     #[command(about = "List built-in and custom themes")]
     Themes(ThemesArgs),
+    #[command(about = "Run git commands in the workspace")]
+    Git(GitArgs),
     #[command(about = "Start the JSON-RPC app-server on stdin/stdout")]
     Serve(ServeArgs),
     #[command(about = "List or set TUI keybindings")]
@@ -411,6 +413,12 @@ pub enum Command {
         #[arg(help = "Target shell")]
         shell: Shell,
     },
+}
+
+#[derive(Args, Debug)]
+pub struct GitArgs {
+    #[arg(trailing_var_arg = true, allow_hyphen_values = true, help = "Arguments passed to git")]
+    pub args: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -734,6 +742,23 @@ async fn chat_command(args: ChatArgs, agent: Option<String>, demo: bool) -> Outp
         stdout: String::new(),
         stderr: String::new(),
         code,
+    }
+}
+
+fn git_command(args: GitArgs, cwd: Option<PathBuf>) -> Output {
+    let directory = cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    match std::process::Command::new("git")
+        .args(&args.args)
+        .current_dir(&directory)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .output()
+    {
+        Ok(output) => Output {
+            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&output.stderr).into_owned(),
+            code: output.status.code().unwrap_or(1),
+        },
+        Err(err) => Output::error(format!("git failed to start: {err}")),
     }
 }
 
@@ -1906,6 +1931,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Undo(args)) => undo_command(args),
         Some(Command::Skills(args)) => skills_command(args),
         Some(Command::Themes(args)) => themes_command(args),
+        Some(Command::Git(args)) => git_command(args, cli.cwd.clone()),
         Some(Command::Serve(args)) => with_runtime(serve_command(args, agent, demo)),
         Some(Command::Keys(args)) => keys_command(args),
         Some(Command::Update(args)) => with_runtime(update_command(args)),
@@ -2814,6 +2840,17 @@ mod tests {
         assert_eq!(output.code, 0);
         assert!(output.stdout.contains("dark"));
         assert!(output.stdout.contains("high-contrast"));
+    }
+
+    #[test]
+    fn git_passthrough_collects_trailing_arguments() {
+        let cli = Cli::try_parse_from(["tipple", "git", "status", "--short"]).unwrap();
+        match cli.command {
+            Some(Command::Git(args)) => {
+                assert_eq!(args.args, vec!["status".to_string(), "--short".to_string()])
+            }
+            _ => panic!("expected git command"),
+        }
     }
 
 }
