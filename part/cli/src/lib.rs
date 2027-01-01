@@ -2020,7 +2020,7 @@ pub struct SearchArgs {
     pub query: Vec<String>,
     #[arg(
         long,
-        help = "Use the local semantic index (embedding or offline token ranking)"
+        help = "Run semantic search over the local index (default; kept for compatibility)"
     )]
     pub semantic: bool,
     #[arg(long, help = "Rebuild the semantic index from scratch")]
@@ -7869,12 +7869,6 @@ pub fn format_semantic_json(
 }
 
 fn search_command(args: SearchArgs) -> Output {
-    if !args.semantic {
-        return Output::error(
-            "tipple: pass --semantic to run semantic code search (`tipple search --semantic <query>`)"
-                .to_string(),
-        );
-    }
     let query = args.query.join(" ");
     if query.trim().is_empty() {
         return Output::error("tipple: search query must not be empty".to_string());

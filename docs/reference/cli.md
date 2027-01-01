@@ -1147,7 +1147,7 @@ Search code semantically with a local index
 | Flag | Description | Default |
 | --- | --- | --- |
 | `<QUERY>` | Query text |  |
-| `--semantic` | Use the local semantic index (embedding or offline token ranking) |  |
+| `--semantic` | Run semantic search over the local index (default; kept for compatibility) |  |
 | `--rebuild` | Rebuild the semantic index from scratch |  |
 | `--cwd <CWD>` | Directory to search (defaults to the working directory) |  |
 | `--limit <LIMIT>` | Maximum number of results |  |
