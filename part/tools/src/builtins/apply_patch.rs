@@ -17,6 +17,7 @@ pub(crate) struct PatchFile {
 pub(crate) struct Hunk {
     pub(crate) old_start: usize,
     pub(crate) lines: Vec<HunkLine>,
+    pub(crate) no_trailing_newline: bool,
 }
 
 pub(crate) enum HunkLine {
@@ -102,28 +103,42 @@ pub(crate) fn parse_patch(text: &str) -> Result<Vec<PatchFile>, String> {
                 let mut lines = Vec::new();
                 let mut old_seen = 0usize;
                 let mut new_seen = 0usize;
+                let mut no_trailing_newline = false;
+                let mut last_new_side = false;
                 while index < raw_lines.len() {
                     let hunk_line = raw_lines[index];
-                    if (old_seen >= old_count && new_seen >= new_count)
-                        || hunk_line.starts_with("@@ ")
-                        || hunk_line.starts_with("diff --git ")
-                    {
+                    let counts_done = old_seen >= old_count && new_seen >= new_count;
+                    if hunk_line.starts_with("@@ ") || hunk_line.starts_with("diff --git ") {
                         break;
+                    }
+                    if counts_done && !hunk_line.starts_with('\\') {
+                        break;
+                    }
+                    if hunk_line.starts_with('\\') {
+                        if last_new_side {
+                            no_trailing_newline = true;
+                        }
+                        index += 1;
+                        continue;
                     }
                     if let Some(rest) = hunk_line.strip_prefix('+') {
                         lines.push(HunkLine::Add(rest.to_string()));
                         new_seen += 1;
+                        last_new_side = true;
                     } else if let Some(rest) = hunk_line.strip_prefix('-') {
                         lines.push(HunkLine::Remove(rest.to_string()));
                         old_seen += 1;
+                        last_new_side = false;
                     } else if let Some(rest) = hunk_line.strip_prefix(' ') {
                         lines.push(HunkLine::Context(rest.to_string()));
                         old_seen += 1;
                         new_seen += 1;
+                        last_new_side = true;
                     } else if hunk_line.is_empty() {
                         lines.push(HunkLine::Context(String::new()));
                         old_seen += 1;
                         new_seen += 1;
+                        last_new_side = true;
                     } else {
                         return Err(format!("invalid hunk line: {hunk_line}"));
                     }
@@ -134,7 +149,11 @@ pub(crate) fn parse_patch(text: &str) -> Result<Vec<PatchFile>, String> {
                         "hunk line counts do not match header (-{old_count} +{new_count})"
                     ));
                 }
-                hunks.push(Hunk { old_start, lines });
+                hunks.push(Hunk {
+                    old_start,
+                    lines,
+                    no_trailing_newline,
+                });
             }
             if hunks.is_empty() && old_path.is_some() && new_path.is_some() {
                 return Err("file section has no hunks".to_string());
@@ -161,7 +180,7 @@ pub(crate) fn apply_hunks(
     hunks: &[Hunk],
     force_trailing_newline: bool,
 ) -> Result<String, String> {
-    let had_trailing = content.ends_with('\n') || content.is_empty() || force_trailing_newline;
+    let mut had_trailing = content.ends_with('\n') || content.is_empty() || force_trailing_newline;
     let mut lines: Vec<String> = if content.is_empty() {
         Vec::new()
     } else {
@@ -210,7 +229,13 @@ pub(crate) fn apply_hunks(
                 .find(|start| lines[*start..*start + expected.len()] == expected[..])
         };
         let start = position.ok_or_else(|| "hunk context not found".to_string())?;
+        let ends_at_eof = start + expected.len() == lines.len();
         lines.splice(start..start + expected.len(), replacement);
+        if hunk.no_trailing_newline {
+            had_trailing = false;
+        } else if ends_at_eof && matches!(hunk.lines.last(), Some(HunkLine::Add(_))) {
+            had_trailing = true;
+        }
     }
     let mut result = lines.join("\n");
     if had_trailing && !result.is_empty() {
@@ -417,6 +442,31 @@ mod tests {
 
         let escaping_via_patch = tool.execute(json!({"patch": "not a patch"}), &ctx).await;
         assert!(escaping_via_patch.is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn applies_patches_without_trailing_newlines() {
+        let dir = temp_dir("no-newline");
+        fs::write(dir.join("existing.txt"), "alpha\nbeta").unwrap();
+        let tool = ApplyPatchTool;
+        let ctx = ToolContext::new(&dir);
+        let add = "--- /dev/null\n+++ b/fresh.txt\n@@ -0,0 +1,1 @@\n+one line\n\\ No newline at end of file\n";
+        let output = tool.execute(json!({"patch": add}), &ctx).await.unwrap();
+        assert!(!output.is_error);
+        assert_eq!(
+            fs::read_to_string(dir.join("fresh.txt")).unwrap(),
+            "one line"
+        );
+
+        let update =
+            "--- a/existing.txt\n+++ b/existing.txt\n@@ -1,2 +1,2 @@\n-alpha\n+ALPHA\n beta\n\\ No newline at end of file\n";
+        let output = tool.execute(json!({"patch": update}), &ctx).await.unwrap();
+        assert!(!output.is_error);
+        assert_eq!(
+            fs::read_to_string(dir.join("existing.txt")).unwrap(),
+            "ALPHA\nbeta"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
