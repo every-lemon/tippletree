@@ -191,12 +191,7 @@ pub async fn run_long_session(
     let mut stop_reason = "max_duration".to_string();
 
     if now < state.started_at_ms {
-        emit_update(
-            &sink,
-            "waiting",
-            &state,
-            None,
-        );
+        emit_update(&sink, "waiting", &state, None);
         append_log_line(
             &log_file,
             json!({
@@ -313,13 +308,20 @@ pub async fn run_long_session(
                 stop_reason = "max_duration".to_string();
                 break;
             }
-            if state.config.total_budget_usd.map_or(false, |cap| state.total_cost_usd >= cap)
-                || state.config.turn_budget_usd.map_or(false, |cap| tick_cost >= cap)
+            if state
+                .config
+                .total_budget_usd
+                .map_or(false, |cap| state.total_cost_usd >= cap)
+                || state
+                    .config
+                    .turn_budget_usd
+                    .map_or(false, |cap| tick_cost >= cap)
             {
                 stop_reason = "budget".to_string();
                 break;
             }
-            if state.config.max_error_ticks > 0 && state.error_ticks >= state.config.max_error_ticks {
+            if state.config.max_error_ticks > 0 && state.error_ticks >= state.config.max_error_ticks
+            {
                 stop_reason = "error_loop".to_string();
                 break;
             }
@@ -410,12 +412,7 @@ fn continuation_prompt(state: &LongSessionState, tick: usize) -> String {
     }
 }
 
-fn emit_update(
-    sink: &EventSink,
-    status: &str,
-    state: &LongSessionState,
-    report: Option<&Path>,
-) {
+fn emit_update(sink: &EventSink, status: &str, state: &LongSessionState, report: Option<&Path>) {
     let _ = sink.send(AgentEvent::LongSessionUpdate {
         status: status.to_string(),
         tick: state.ticks,
@@ -464,9 +461,19 @@ fn render_report(state: &LongSessionState) -> String {
     let mut out = String::new();
     out.push_str("# Long Session Report\n\n");
     out.push_str(&format!("- Session: {}\n", state.session_id));
-    out.push_str(&format!("- Goal: {}\n", if state.goal.trim().is_empty() { "(not set)" } else { state.goal.trim() }));
+    out.push_str(&format!(
+        "- Goal: {}\n",
+        if state.goal.trim().is_empty() {
+            "(not set)"
+        } else {
+            state.goal.trim()
+        }
+    ));
     out.push_str(&format!("- Status: {}\n", state.status));
-    out.push_str(&format!("- Stop reason: {}\n", state.stop_reason.as_deref().unwrap_or("unknown")));
+    out.push_str(&format!(
+        "- Stop reason: {}\n",
+        state.stop_reason.as_deref().unwrap_or("unknown")
+    ));
     out.push_str(&format!("- Duration: {duration_secs}s\n"));
     out.push_str(&format!("- Ticks: {}\n", state.ticks));
     out.push_str(&format!("- Check-ins: {}\n", state.check_ins));

@@ -43,7 +43,13 @@ pub fn detect_project(cwd: &Path) -> Option<RustProjectInfo> {
                 info.workspace_members = metadata
                     .get("workspace_members")
                     .and_then(Value::as_array)
-                    .map(|items| items.iter().filter_map(Value::as_str).map(str::to_string).collect())
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_string)
+                            .collect()
+                    })
                     .unwrap_or_default();
                 if let Some(packages) = metadata.get("packages").and_then(Value::as_array) {
                     for package in packages {
@@ -117,7 +123,9 @@ pub fn parse_cargo_messages(output: &str) -> Vec<RustDiagnostic> {
         if value.get("reason").and_then(Value::as_str) != Some("compiler-message") {
             continue;
         }
-        let Some(message) = value.get("message") else { continue };
+        let Some(message) = value.get("message") else {
+            continue;
+        };
         let level = message
             .get("level")
             .and_then(Value::as_str)
@@ -231,7 +239,11 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("tipple-rust-detect-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("Cargo.toml"), "[package]\nname = \"demo\"\nedition = \"2021\"\n").unwrap();
+        std::fs::write(
+            dir.join("Cargo.toml"),
+            "[package]\nname = \"demo\"\nedition = \"2021\"\n",
+        )
+        .unwrap();
         let info = detect_project(&dir).unwrap();
         assert_eq!(info.edition.as_deref(), Some("2021"));
         assert!(info.root.is_some());

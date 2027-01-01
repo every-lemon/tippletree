@@ -93,10 +93,7 @@ pub struct CiWatchReport {
 
 pub fn format_ci_report(report: &CiWatchReport) -> String {
     let mut out = String::new();
-    out.push_str(&format!(
-        "PR #{} CI: {}\n",
-        report.number, report.state
-    ));
+    out.push_str(&format!("PR #{} CI: {}\n", report.number, report.state));
     if !report.checks.is_empty() {
         let passed = report
             .checks
@@ -209,14 +206,13 @@ fn string_field(value: &Value, key: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-pub fn fetch_checks(
-    cwd: &Path,
-    repo: &str,
-    head_sha: &str,
-) -> Result<Vec<CiCheck>, String> {
+pub fn fetch_checks(cwd: &Path, repo: &str, head_sha: &str) -> Result<Vec<CiCheck>, String> {
     let value = gh_json(
         cwd,
-        &["api", &format!("repos/{repo}/commits/{head_sha}/check-runs")],
+        &[
+            "api",
+            &format!("repos/{repo}/commits/{head_sha}/check-runs"),
+        ],
     )?;
     let runs = value
         .get("check_runs")
@@ -255,7 +251,15 @@ fn fetch_failure_log(cwd: &Path, repo: &str, check: &CiCheck) -> String {
         if let Some(job_id) = job_id_from_url(url) {
             if let Ok((true, stdout, stderr)) = gh(
                 cwd,
-                &["run", "view", "--repo", repo, "--job", &job_id, "--log-failed"],
+                &[
+                    "run",
+                    "view",
+                    "--repo",
+                    repo,
+                    "--job",
+                    &job_id,
+                    "--log-failed",
+                ],
             ) {
                 let text = if stdout.is_empty() { stderr } else { stdout };
                 if !text.trim().is_empty() {
@@ -313,18 +317,22 @@ pub fn map_failure(log: &str) -> FailureMapping {
         }) {
             let token = token.trim_start_matches(|ch: char| ch == '-' || ch == '>');
             let token = token.trim_end_matches([':', '.', ')', ',']);
-            let candidate = token
-                .split_once(':')
-                .map(|(path, _)| path)
-                .unwrap_or(token);
+            let candidate = token.split_once(':').map(|(path, _)| path).unwrap_or(token);
             if candidate.contains('/') || candidate.contains('.') {
-                let extension = candidate
-                    .rsplit_once('.')
-                    .map(|(_, ext)| ext)
-                    .unwrap_or("");
+                let extension = candidate.rsplit_once('.').map(|(_, ext)| ext).unwrap_or("");
                 if matches!(
                     extension,
-                    "rs" | "ts" | "tsx" | "js" | "jsx" | "py" | "go" | "toml" | "json" | "md" | "yml" | "yaml"
+                    "rs" | "ts"
+                        | "tsx"
+                        | "js"
+                        | "jsx"
+                        | "py"
+                        | "go"
+                        | "toml"
+                        | "json"
+                        | "md"
+                        | "yml"
+                        | "yaml"
                 ) && !candidate.starts_with("http")
                 {
                     files.insert(candidate.to_string());
@@ -552,7 +560,11 @@ pub fn watch_once(
                 && check
                     .conclusion
                     .as_deref()
-                    .map(|conclusion| react.iter().any(|item| item == &conclusion.to_ascii_lowercase()))
+                    .map(|conclusion| {
+                        react
+                            .iter()
+                            .any(|item| item == &conclusion.to_ascii_lowercase())
+                    })
                     .unwrap_or(false)
         })
         .cloned()
@@ -564,9 +576,7 @@ pub fn watch_once(
     if failing_checks.is_empty() {
         if report.pending {
             report.state = "pending".to_string();
-            report
-                .messages
-                .push("checks are still running".to_string());
+            report.messages.push("checks are still running".to_string());
         } else {
             report.state = "success".to_string();
             report.messages.push("all checks passed".to_string());
@@ -670,7 +680,9 @@ pub fn watch_loop(
                 "reached the maximum of {} fix attempt(s) without green checks",
                 options.max_attempts
             ));
-            report.messages.push("no more fix attempts will be made".to_string());
+            report
+                .messages
+                .push("no more fix attempts will be made".to_string());
             on_event("ci/result", &serde_json::json!({"report": &report}));
             return Ok(report);
         }
@@ -697,7 +709,10 @@ pub fn watch_loop(
             options,
             &command,
         );
-        attempted_fixes.push(format!("attempt {attempts}: `{}` — {}", attempt.command, attempt.message));
+        attempted_fixes.push(format!(
+            "attempt {attempts}: `{}` — {}",
+            attempt.command, attempt.message
+        ));
         if let Some(commit) = &attempt.commit {
             fix_commits.push(commit.clone());
         }
@@ -775,10 +790,8 @@ mod tests {
     impl Fixture {
         fn new(checks: &str) -> Self {
             let id = DIRS.fetch_add(1, Ordering::SeqCst);
-            let root = std::env::temp_dir().join(format!(
-                "tipple-ci-watch-{}-{id}",
-                std::process::id()
-            ));
+            let root =
+                std::env::temp_dir().join(format!("tipple-ci-watch-{}-{id}", std::process::id()));
             let _ = fs::remove_dir_all(&root);
             let repo = root.join("repo");
             let remote = root.join("remote.git");
@@ -792,7 +805,10 @@ mod tests {
             git(&repo, &["add", "-A"]);
             git(&repo, &["commit", "-q", "-m", "Initial"]);
             git(&root, &["init", "-q", "--bare", "remote.git"]);
-            git(&repo, &["remote", "add", "origin", remote.to_str().unwrap()]);
+            git(
+                &repo,
+                &["remote", "add", "origin", remote.to_str().unwrap()],
+            );
             git(&repo, &["push", "-q", "-u", "origin", "main"]);
             git(&repo, &["checkout", "-q", "-b", "feature"]);
             git(&repo, &["push", "-q", "-u", "origin", "feature"]);
@@ -864,7 +880,9 @@ mod tests {
 
     #[test]
     fn reports_success_when_all_checks_pass() {
-        let _guard = crate::TEST_ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        let _guard = crate::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
         let fixture = Fixture::new(OK_CHECKS);
         let mut events: Vec<String> = Vec::new();
         let report = watch_loop(&fixture.repo, 5, &options(None, 3), &mut |name, _| {
@@ -882,7 +900,9 @@ mod tests {
 
     #[test]
     fn failure_then_fix_commits_pushes_and_turns_green() {
-        let _guard = crate::TEST_ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        let _guard = crate::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
         let fixture = Fixture::new(FAIL_CHECKS);
         fs::write(
             fixture.repo.join("fix.sh"),
@@ -895,7 +915,10 @@ mod tests {
         .unwrap();
         fs::write(fixture.fixtures.join("ok.json"), OK_CHECKS).unwrap();
         git(&fixture.repo, &["add", "-A"]);
-        git(&fixture.repo, &["commit", "-q", "-m", "Added for fix script"]);
+        git(
+            &fixture.repo,
+            &["commit", "-q", "-m", "Added for fix script"],
+        );
         git(&fixture.repo, &["push", "-q", "origin", "feature"]);
         let mut events: Vec<(String, Value)> = Vec::new();
         let report = watch_loop(
@@ -926,7 +949,9 @@ mod tests {
 
     #[test]
     fn stops_after_max_attempts_when_checks_keep_failing() {
-        let _guard = crate::TEST_ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        let _guard = crate::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
         let fixture = Fixture::new(FAIL_CHECKS);
         fs::write(
             fixture.repo.join("fix.sh"),
@@ -934,7 +959,10 @@ mod tests {
         )
         .unwrap();
         git(&fixture.repo, &["add", "-A"]);
-        git(&fixture.repo, &["commit", "-q", "-m", "Added for fix script"]);
+        git(
+            &fixture.repo,
+            &["commit", "-q", "-m", "Added for fix script"],
+        );
         git(&fixture.repo, &["push", "-q", "origin", "feature"]);
         let report = watch_loop(
             &fixture.repo,
@@ -954,7 +982,9 @@ mod tests {
 
     #[test]
     fn reports_plainly_when_the_repo_has_no_checks() {
-        let _guard = crate::TEST_ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        let _guard = crate::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
         let fixture = Fixture::new(NO_CHECKS);
         let mut statuses = 0;
         let report = watch_loop(&fixture.repo, 5, &options(None, 3), &mut |name, _| {
@@ -974,7 +1004,9 @@ mod tests {
 
     #[test]
     fn no_fix_mode_reports_failure_without_attempting() {
-        let _guard = crate::TEST_ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        let _guard = crate::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
         let fixture = Fixture::new(FAIL_CHECKS);
         let mut opts = options(Some("sh fix.sh".to_string()), 3);
         opts.fix = false;
@@ -982,6 +1014,10 @@ mod tests {
         assert_eq!(report.state, "failure");
         assert!(report.needs_attention);
         assert!(report.attempted_fixes.is_empty());
-        assert!(report.stops_reason.as_deref().unwrap_or_default().contains("--no-fix"));
+        assert!(report
+            .stops_reason
+            .as_deref()
+            .unwrap_or_default()
+            .contains("--no-fix"));
     }
 }

@@ -202,11 +202,19 @@ impl SessionIndex {
                 Some(current) => current.intersection(&ids).copied().collect(),
                 None => ids,
             });
-            if candidates.as_ref().map(|set| set.is_empty()).unwrap_or(false) {
+            if candidates
+                .as_ref()
+                .map(|set| set.is_empty())
+                .unwrap_or(false)
+            {
                 return Ok(Vec::new());
             }
         }
-        let mut scored = score(&index, parsed.terms.as_slice(), candidates.unwrap_or_default());
+        let mut scored = score(
+            &index,
+            parsed.terms.as_slice(),
+            candidates.unwrap_or_default(),
+        );
         scored.sort_by(|left, right| {
             right
                 .1
@@ -298,7 +306,10 @@ impl SessionIndex {
                 format!("title: {}", text.trim())
             } else {
                 extract_snippet(&text, &needle).unwrap_or_else(|| {
-                    text.split_whitespace().take(12).collect::<Vec<_>>().join(" ")
+                    text.split_whitespace()
+                        .take(12)
+                        .collect::<Vec<_>>()
+                        .join(" ")
                 })
             };
             seen_sessions.insert(doc.session.clone());
@@ -324,7 +335,12 @@ impl SessionIndex {
         let state = store.load(id)?;
         remove_session(index, id);
         let mut doc_ids = Vec::new();
-        if let Some(title) = state.title.as_deref().map(str::trim).filter(|t| !t.is_empty()) {
+        if let Some(title) = state
+            .title
+            .as_deref()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+        {
             let tokens = tokenize(title);
             if !tokens.is_empty() {
                 doc_ids.push(add_doc(
@@ -404,10 +420,12 @@ impl SessionIndex {
 
     fn save_file(&self, index: &IndexFile) -> Result<(), SessionError> {
         fs::create_dir_all(&self.root).map_err(|err| SessionError::Io(err.to_string()))?;
-        let serialized = serde_json::to_string(index)
-            .map_err(|err| SessionError::Parse(err.to_string()))?;
+        let serialized =
+            serde_json::to_string(index).map_err(|err| SessionError::Parse(err.to_string()))?;
         let target = self.path();
-        let temp = self.root.join(format!("{INDEX_FILE}.{}.tmp", std::process::id()));
+        let temp = self
+            .root
+            .join(format!("{INDEX_FILE}.{}.tmp", std::process::id()));
         fs::write(&temp, serialized).map_err(|err| SessionError::Io(err.to_string()))?;
         fs::rename(&temp, &target).map_err(|err| SessionError::Io(err.to_string()))
     }
@@ -587,10 +605,7 @@ fn parse_query(query: &str) -> ParsedQuery {
             }
         }
     }
-    let needle = phrases
-        .first()
-        .cloned()
-        .or_else(|| terms.first().cloned());
+    let needle = phrases.first().cloned().or_else(|| terms.first().cloned());
     ParsedQuery {
         terms,
         phrases,
@@ -613,10 +628,8 @@ mod tests {
     impl TestDir {
         fn new(label: &str) -> Self {
             let id = DIRS.fetch_add(1, Ordering::SeqCst);
-            let path = std::env::temp_dir().join(format!(
-                "tipple-index-{label}-{}-{id}",
-                std::process::id()
-            ));
+            let path = std::env::temp_dir()
+                .join(format!("tipple-index-{label}-{}-{id}", std::process::id()));
             let _ = fs::remove_dir_all(&path);
             fs::create_dir_all(&path).unwrap();
             Self { path }
@@ -634,9 +647,12 @@ mod tests {
         let dir = TestDir::new("rank");
         let store = SessionStore::new(&dir.path);
         let weak = store.create("/work/a", "model-a").unwrap();
-        weak.append_message(&Message::user("cache is mentioned once")).unwrap();
+        weak.append_message(&Message::user("cache is mentioned once"))
+            .unwrap();
         let strong = store.create("/work/b", "model-b").unwrap();
-        strong.append_message(&Message::user("unrelated opening")).unwrap();
+        strong
+            .append_message(&Message::user("unrelated opening"))
+            .unwrap();
         strong
             .append_message(&Message::user("render cache cache cache hit"))
             .unwrap();
@@ -674,12 +690,17 @@ mod tests {
         let dir = TestDir::new("title");
         let store = SessionStore::new(&dir.path);
         let session = store.create("/work/a", "model-a").unwrap();
-        session.append_message(&Message::user("nothing related")).unwrap();
+        session
+            .append_message(&Message::user("nothing related"))
+            .unwrap();
         session.set_title("Graphql schema migration").unwrap();
         let results = store.search("graphql").unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].session_id, session.id());
-        assert_eq!(results[0].title.as_deref(), Some("Graphql schema migration"));
+        assert_eq!(
+            results[0].title.as_deref(),
+            Some("Graphql schema migration")
+        );
         assert!(results[0].snippet.contains("Graphql schema migration"));
     }
 
@@ -688,7 +709,9 @@ mod tests {
         let dir = TestDir::new("incremental");
         let store = SessionStore::new(&dir.path);
         let session = store.create("/work/a", "model-a").unwrap();
-        session.append_message(&Message::user("first note")).unwrap();
+        session
+            .append_message(&Message::user("first note"))
+            .unwrap();
         assert!(store.search("second").unwrap().is_empty());
         let index_path = SessionIndex::new(&dir.path).path();
         assert!(index_path.is_file());
@@ -713,9 +736,12 @@ mod tests {
         let dir = TestDir::new("corrupt");
         let store = SessionStore::new(&dir.path);
         let alpha = store.create("/work/alpha", "model-a").unwrap();
-        alpha.append_message(&Message::user("indexed token")).unwrap();
+        alpha
+            .append_message(&Message::user("indexed token"))
+            .unwrap();
         let beta = store.create("/work/beta", "model-b").unwrap();
-        beta.append_message(&Message::user("indexed token")).unwrap();
+        beta.append_message(&Message::user("indexed token"))
+            .unwrap();
         let index_path = SessionIndex::new(&dir.path).path();
         fs::write(&index_path, "not json").unwrap();
         let results = store.search("indexed").unwrap();

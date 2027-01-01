@@ -249,7 +249,12 @@ fn eval_run_passes_grades_and_reports_failures() {
         "write-result",
         "--json",
     ]);
-    assert_eq!(passing.status.code(), Some(0), "stderr: {}", stderr(&passing));
+    assert_eq!(
+        passing.status.code(),
+        Some(0),
+        "stderr: {}",
+        stderr(&passing)
+    );
     let report: serde_json::Value = serde_json::from_str(&stdout(&passing)).unwrap();
     assert_eq!(report["cases"].as_array().unwrap().len(), 1);
     assert_eq!(report["cases"][0]["passed"], true);
@@ -266,7 +271,12 @@ fn eval_run_passes_grades_and_reports_failures() {
         "--model",
         "mock-sonnet",
     ]);
-    assert_eq!(failing.status.code(), Some(1), "stdout: {}", stdout(&failing));
+    assert_eq!(
+        failing.status.code(),
+        Some(1),
+        "stdout: {}",
+        stdout(&failing)
+    );
     let text = stdout(&failing);
     assert!(text.contains("PASS write-result"), "{text}");
     assert!(text.contains("FAIL missing-file"), "{text}");
@@ -292,7 +302,11 @@ fn eval_rejects_bad_suites_and_unknown_names() {
     );
     let output = workspace.command(&["eval", "run", no_checks.to_str().unwrap()]);
     assert_eq!(output.status.code(), Some(1));
-    assert!(stderr(&output).contains("at least one check"), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("at least one check"),
+        "{}",
+        stderr(&output)
+    );
 
     let duplicate = workspace.write_suite(
         "dupe.toml",
@@ -300,11 +314,19 @@ fn eval_rejects_bad_suites_and_unknown_names() {
     );
     let output = workspace.command(&["eval", "run", duplicate.to_str().unwrap()]);
     assert_eq!(output.status.code(), Some(1));
-    assert!(stderr(&output).contains("duplicate eval case"), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("duplicate eval case"),
+        "{}",
+        stderr(&output)
+    );
 
     let output = workspace.command(&["eval", "run", "nope"]);
     assert_eq!(output.status.code(), Some(1));
-    assert!(stderr(&output).contains("unknown eval suite"), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("unknown eval suite"),
+        "{}",
+        stderr(&output)
+    );
 }
 
 #[test]

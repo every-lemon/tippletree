@@ -275,8 +275,10 @@ impl ThemeCatalog {
                 .map(|stem| stem.trim().to_ascii_lowercase())
                 .filter(|name| !name.is_empty())
             else {
-                self.warnings
-                    .push(format!("themes: skipped {}: file name has no usable theme name", path.display()));
+                self.warnings.push(format!(
+                    "themes: skipped {}: file name has no usable theme name",
+                    path.display()
+                ));
                 continue;
             };
             let raw = match fs::read_to_string(&path) {
@@ -297,7 +299,11 @@ impl ThemeCatalog {
     }
 
     fn upsert(&mut self, theme: Theme, source: ThemeSource, path: PathBuf) {
-        if let Some(index) = self.themes.iter().position(|existing| existing.name == theme.name) {
+        if let Some(index) = self
+            .themes
+            .iter()
+            .position(|existing| existing.name == theme.name)
+        {
             self.themes[index] = theme;
             self.sources[index] = source;
             self.paths[index] = Some(path);
@@ -339,7 +345,12 @@ impl ThemeCatalog {
             .iter()
             .find(|theme| theme.name.eq_ignore_ascii_case(lookup))
             .copied()
-            .or_else(|| self.themes.iter().find(|theme| theme.name == DEFAULT_THEME).copied())
+            .or_else(|| {
+                self.themes
+                    .iter()
+                    .find(|theme| theme.name == DEFAULT_THEME)
+                    .copied()
+            })
             .unwrap_or(THEMES[0])
     }
 
@@ -387,7 +398,10 @@ fn parse_theme(name: &str, raw: &str) -> Result<Theme, String> {
     let mut seen: HashMap<&str, Color> = HashMap::new();
     for (key, value) in table {
         if !TOKEN_NAMES.contains(&key.as_str()) {
-            return Err(format!("unknown colour token `{key}` (expected one of {})", TOKEN_NAMES.join(", ")));
+            return Err(format!(
+                "unknown colour token `{key}` (expected one of {})",
+                TOKEN_NAMES.join(", ")
+            ));
         }
         let text = value
             .as_str()
@@ -521,7 +535,8 @@ mod tests {
 
     fn temp_dirs() -> (PathBuf, PathBuf) {
         let id = COUNTER.fetch_add(1, Ordering::SeqCst);
-        let root = std::env::temp_dir().join(format!("tipple-theme-test-{}-{id}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("tipple-theme-test-{}-{id}", std::process::id()));
         let user = root.join("user");
         let project = root.join("project");
         fs::create_dir_all(&user).unwrap();
@@ -571,7 +586,10 @@ mod tests {
         assert_eq!(aurora.background, Color::Rgb(0x01, 0x02, 0x03));
         assert_eq!(aurora.error, THEMES[0].error);
         assert!(catalog.warnings().is_empty());
-        let entry = catalog.entries().find(|(theme, _, _)| theme.name == "aurora").unwrap();
+        let entry = catalog
+            .entries()
+            .find(|(theme, _, _)| theme.name == "aurora")
+            .unwrap();
         assert_eq!(entry.1, ThemeSource::User);
         assert!(entry.2.unwrap().ends_with("aurora.toml"));
     }
@@ -605,10 +623,20 @@ mod tests {
         let catalog = ThemeCatalog::load_with_dirs(&user, &project);
         let aurora = catalog.by_name("aurora");
         assert_eq!(aurora.accent, Color::Rgb(0x22, 0x22, 0x22));
-        let entry = catalog.entries().find(|(theme, _, _)| theme.name == "aurora").unwrap();
+        let entry = catalog
+            .entries()
+            .find(|(theme, _, _)| theme.name == "aurora")
+            .unwrap();
         assert_eq!(entry.1, ThemeSource::Project);
         assert_eq!(catalog.by_name("dark").accent, Color::Rgb(0x33, 0x33, 0x33));
-        assert_eq!(catalog.names().iter().filter(|name| **name == "dark").count(), 1);
+        assert_eq!(
+            catalog
+                .names()
+                .iter()
+                .filter(|name| **name == "dark")
+                .count(),
+            1
+        );
         assert_eq!(catalog.len(), 7);
     }
 

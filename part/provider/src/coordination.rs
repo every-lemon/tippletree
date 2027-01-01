@@ -27,7 +27,10 @@ impl ProviderCoordinator {
     }
 
     pub fn remaining_cooldown(&self) -> Option<Duration> {
-        let mut guard = self.cooldown_until.lock().unwrap_or_else(|error| error.into_inner());
+        let mut guard = self
+            .cooldown_until
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         match *guard {
             Some(deadline) => {
                 let now = Instant::now();
@@ -49,7 +52,10 @@ impl ProviderCoordinator {
         let Some(deadline) = Instant::now().checked_add(Duration::from_millis(delay_ms)) else {
             return;
         };
-        let mut guard = self.cooldown_until.lock().unwrap_or_else(|error| error.into_inner());
+        let mut guard = self
+            .cooldown_until
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         if guard.map_or(true, |current| deadline > current) {
             *guard = Some(deadline);
         }
@@ -61,7 +67,9 @@ static COORDINATORS: OnceLock<Mutex<HashMap<String, Arc<ProviderCoordinator>>>> 
 pub fn shared_coordinator(provider: &str, max_concurrent: usize) -> Arc<ProviderCoordinator> {
     let coordinators = COORDINATORS.get_or_init(|| Mutex::new(HashMap::new()));
     let key = provider.to_ascii_lowercase();
-    let mut guard = coordinators.lock().unwrap_or_else(|error| error.into_inner());
+    let mut guard = coordinators
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
     guard
         .entry(key)
         .or_insert_with(|| Arc::new(ProviderCoordinator::new(max_concurrent)))

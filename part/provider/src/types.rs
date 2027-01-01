@@ -278,7 +278,10 @@ pub enum ProviderError {
         message: String,
     },
     Http(String),
-    Status { status: u16, body: String },
+    Status {
+        status: u16,
+        body: String,
+    },
     Parse(String),
     Config(String),
     Unsupported(String),
@@ -311,9 +314,7 @@ impl ProviderError {
                 Some(status) => *status == 408 || *status == 429 || *status >= 500,
                 None => false,
             },
-            Self::Status { status, .. } => {
-                *status == 408 || *status == 429 || *status >= 500
-            }
+            Self::Status { status, .. } => *status == 408 || *status == 429 || *status >= 500,
             Self::Http(_) => true,
             Self::Parse(_) | Self::Config(_) | Self::Unsupported(_) => false,
         }

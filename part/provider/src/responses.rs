@@ -2,12 +2,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{json, Map, Value};
 
+use crate::catalog::model_with_fallback;
 use crate::provider::{parse_error_payload, StreamDecoder};
 use crate::sse::SseEvent;
 use crate::types::{
     ChatRequest, Content, ModelInfo, ProviderError, Role, StopReason, StreamEvent, TokenUsage,
 };
-use crate::catalog::model_with_fallback;
 
 pub const RESPONSES_API_PATH: &str = "/responses";
 
@@ -72,13 +72,17 @@ fn input_items(request: &ChatRequest) -> (Option<String>, Vec<Value>) {
                             ..
                         } => {
                             if !parts.is_empty() {
-                                items.push(json!({"role": "user", "content": std::mem::take(&mut parts)}));
+                                items.push(
+                                    json!({"role": "user", "content": std::mem::take(&mut parts)}),
+                                );
                             }
                             items.push(function_call_output(tool_use_id, content));
                         }
                         Content::ToolUse { id, name, input } => {
                             if !parts.is_empty() {
-                                items.push(json!({"role": "user", "content": std::mem::take(&mut parts)}));
+                                items.push(
+                                    json!({"role": "user", "content": std::mem::take(&mut parts)}),
+                                );
                             }
                             items.push(function_call(id, name, input));
                         }
@@ -213,7 +217,12 @@ impl ResponsesDecoder {
         Self::default()
     }
 
-    fn update_tool(&mut self, key: &str, item: &Value, out: &mut Vec<Result<StreamEvent, ProviderError>>) {
+    fn update_tool(
+        &mut self,
+        key: &str,
+        item: &Value,
+        out: &mut Vec<Result<StreamEvent, ProviderError>>,
+    ) {
         let call_id = item
             .get("call_id")
             .and_then(Value::as_str)
@@ -226,10 +235,7 @@ impl ResponsesDecoder {
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_string();
-        let arguments = item
-            .get("arguments")
-            .and_then(Value::as_str)
-            .unwrap_or("");
+        let arguments = item.get("arguments").and_then(Value::as_str).unwrap_or("");
         let entry = self.tools.entry(key.to_string()).or_default();
         if entry.id.is_empty() {
             entry.id = call_id;
@@ -332,7 +338,9 @@ impl ResponsesDecoder {
             } else {
                 StopReason::EndTurn
             });
-            out.push(Ok(StreamEvent::Done { stop_reason: reason }));
+            out.push(Ok(StreamEvent::Done {
+                stop_reason: reason,
+            }));
         }
         out
     }
@@ -407,10 +415,7 @@ impl StreamDecoder for ResponsesDecoder {
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_string();
-                let delta = payload
-                    .get("delta")
-                    .and_then(Value::as_str)
-                    .unwrap_or("");
+                let delta = payload.get("delta").and_then(Value::as_str).unwrap_or("");
                 if !delta.is_empty() {
                     let entry = self.tools.entry(key.clone()).or_default();
                     if entry.id.is_empty() {
@@ -462,8 +467,10 @@ impl StreamDecoder for ResponsesDecoder {
                 out.extend(self.finalize());
             }
             "response.failed" => {
-                let (message, retryable) =
-                    parse_error_payload(payload.get("response").unwrap_or(&payload), "responses failed");
+                let (message, retryable) = parse_error_payload(
+                    payload.get("response").unwrap_or(&payload),
+                    "responses failed",
+                );
                 self.error_sent = true;
                 out.push(Ok(StreamEvent::Error { message, retryable }));
             }
@@ -512,7 +519,10 @@ mod tests {
     use super::*;
     use crate::types::{Message, ToolDef};
 
-    fn collect(decoder: &mut ResponsesDecoder, events: &[&str]) -> Vec<Result<StreamEvent, ProviderError>> {
+    fn collect(
+        decoder: &mut ResponsesDecoder,
+        events: &[&str],
+    ) -> Vec<Result<StreamEvent, ProviderError>> {
         let mut out = Vec::new();
         for data in events {
             out.extend(decoder.decode(&SseEvent {
@@ -581,11 +591,24 @@ mod tests {
         );
         let events: Vec<StreamEvent> = events.into_iter().map(Result::unwrap).collect();
         assert!(matches!(&events[0], StreamEvent::TextDelta { text } if text == "Hi"));
-        assert!(matches!(&events[1], StreamEvent::ToolCallStart { id, name } if id == "call_1" && name == "shell"));
-        assert!(matches!(&events[2], StreamEvent::ToolCallDelta { arguments_delta, .. } if arguments_delta == "{\"cmd\":"));
-        assert!(matches!(&events[4], StreamEvent::ToolCallDone { id, name, arguments } if id == "call_1" && name == "shell" && arguments == &json!({"cmd": "ls"})));
-        assert!(matches!(&events[5], StreamEvent::Usage(usage) if usage.input_tokens == 10 && usage.output_tokens == 4 && usage.cache_read_input_tokens == 2));
-        assert!(matches!(&events[6], StreamEvent::Done { stop_reason: StopReason::ToolUse }));
+        assert!(
+            matches!(&events[1], StreamEvent::ToolCallStart { id, name } if id == "call_1" && name == "shell")
+        );
+        assert!(
+            matches!(&events[2], StreamEvent::ToolCallDelta { arguments_delta, .. } if arguments_delta == "{\"cmd\":")
+        );
+        assert!(
+            matches!(&events[4], StreamEvent::ToolCallDone { id, name, arguments } if id == "call_1" && name == "shell" && arguments == &json!({"cmd": "ls"}))
+        );
+        assert!(
+            matches!(&events[5], StreamEvent::Usage(usage) if usage.input_tokens == 10 && usage.output_tokens == 4 && usage.cache_read_input_tokens == 2)
+        );
+        assert!(matches!(
+            &events[6],
+            StreamEvent::Done {
+                stop_reason: StopReason::ToolUse
+            }
+        ));
     }
 
     #[test]
@@ -600,7 +623,14 @@ mod tests {
         );
         let events: Vec<StreamEvent> = events.into_iter().map(Result::unwrap).collect();
         assert!(matches!(&events[0], StreamEvent::TextDelta { text } if text == "Hello"));
-        assert!(matches!(&events[1], StreamEvent::Usage(usage) if usage.input_tokens == 5 && usage.output_tokens == 2));
-        assert!(matches!(&events[2], StreamEvent::Done { stop_reason: StopReason::EndTurn }));
+        assert!(
+            matches!(&events[1], StreamEvent::Usage(usage) if usage.input_tokens == 5 && usage.output_tokens == 2)
+        );
+        assert!(matches!(
+            &events[2],
+            StreamEvent::Done {
+                stop_reason: StopReason::EndTurn
+            }
+        ));
     }
 }

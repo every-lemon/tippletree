@@ -4,8 +4,8 @@ use serde_json::{json, Value};
 
 use crate::registry::Tool;
 use crate::types::{ToolContext, ToolDisplay, ToolError, ToolKind, ToolOutput};
-use tipple_sandbox::PathMode;
 use crate::util::{line_diff, path_to_display};
+use tipple_sandbox::PathMode;
 
 pub struct EditTool;
 
@@ -57,10 +57,7 @@ impl Tool for EditTool {
             .get("replace_all")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        let force = input
-            .get("force")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
+        let force = input.get("force").and_then(Value::as_bool).unwrap_or(false);
         let full_path = ctx.check_path(path, PathMode::Write)?;
         if !force {
             if let Err(message) = ctx.ensure_fresh(&full_path) {
@@ -212,13 +209,22 @@ mod tests {
         assert!(refused
             .content
             .contains("file changed since last read — re-read first"));
-        assert_eq!(fs::read_to_string(dir.join("unread.txt")).unwrap(), "external\n");
+        assert_eq!(
+            fs::read_to_string(dir.join("unread.txt")).unwrap(),
+            "external\n"
+        );
         let forced = write
-            .execute(json!({"path": "unread.txt", "content": "forced\n", "force": true}), &ctx)
+            .execute(
+                json!({"path": "unread.txt", "content": "forced\n", "force": true}),
+                &ctx,
+            )
             .await
             .unwrap();
         assert!(!forced.is_error);
-        assert_eq!(fs::read_to_string(dir.join("unread.txt")).unwrap(), "forced\n");
+        assert_eq!(
+            fs::read_to_string(dir.join("unread.txt")).unwrap(),
+            "forced\n"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }

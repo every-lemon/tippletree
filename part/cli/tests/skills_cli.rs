@@ -105,10 +105,20 @@ fn skills_add_list_update_remove_round_trip() {
     let repo_url = repo.display().to_string();
     let added = run_tipple(&root, &["skills", "add", &repo_url]);
     assert!(added.status.success(), "{}", stderr(&added));
-    assert!(stdout(&added).contains("installed skill deploy"), "{}", stdout(&added));
+    assert!(
+        stdout(&added).contains("installed skill deploy"),
+        "{}",
+        stdout(&added)
+    );
     assert!(stdout(&added).contains("installed skill review"));
-    assert!(config_skills(&root).join("deploy").join("SKILL.md").is_file());
-    assert!(config_skills(&root).join("review").join("SKILL.md").is_file());
+    assert!(config_skills(&root)
+        .join("deploy")
+        .join("SKILL.md")
+        .is_file());
+    assert!(config_skills(&root)
+        .join("review")
+        .join("SKILL.md")
+        .is_file());
     let head = git(&repo, &["rev-parse", "HEAD"]);
     let registry = fs::read_to_string(root.join("config/tippletree/installed.json")).unwrap();
     assert!(registry.contains(&head), "{registry}");
@@ -133,7 +143,11 @@ fn skills_add_list_update_remove_round_trip() {
     );
     let updated = run_tipple(&root, &["skills", "update"]);
     assert!(updated.status.success(), "{}", stderr(&updated));
-    assert!(stdout(&updated).contains("updated skill deploy"), "{}", stdout(&updated));
+    assert!(
+        stdout(&updated).contains("updated skill deploy"),
+        "{}",
+        stdout(&updated)
+    );
     let body = fs::read_to_string(config_skills(&root).join("deploy").join("SKILL.md")).unwrap();
     assert!(body.contains("v2 deploy steps"));
     let registry = fs::read_to_string(root.join("config/tippletree/installed.json")).unwrap();
@@ -165,7 +179,11 @@ fn skills_add_validates_frontmatter_and_paths() {
     );
     let output = run_tipple(&root, &["skills", "add", &no_desc.display().to_string()]);
     assert!(!output.status.success());
-    assert!(stderr(&output).contains("description"), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("description"),
+        "{}",
+        stderr(&output)
+    );
     assert!(!config_skills(&root).join("broken").exists());
 
     let escape = make_repo(
@@ -178,13 +196,21 @@ fn skills_add_validates_frontmatter_and_paths() {
     );
     let output = run_tipple(&root, &["skills", "add", &escape.display().to_string()]);
     assert!(!output.status.success());
-    assert!(stderr(&output).contains("invalid skill name"), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("invalid skill name"),
+        "{}",
+        stderr(&output)
+    );
     assert!(!root.join("config/tippletree/escape").exists());
 
     let empty = make_repo(&root, "empty", &[("README.md", "nothing here\n")]);
     let output = run_tipple(&root, &["skills", "add", &empty.display().to_string()]);
     assert!(!output.status.success());
-    assert!(stderr(&output).contains("no SKILL.md found"), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("no SKILL.md found"),
+        "{}",
+        stderr(&output)
+    );
 
     let traversal = run_tipple(&root, &["skills", "remove", "../escape"]);
     assert!(!traversal.status.success());
@@ -192,7 +218,11 @@ fn skills_add_validates_frontmatter_and_paths() {
 
     let missing = run_tipple(&root, &["skills", "add", "/nonexistent/tipple-skill-repo"]);
     assert!(!missing.status.success());
-    assert!(stderr(&missing).contains("tipple skills:"), "{}", stderr(&missing));
+    assert!(
+        stderr(&missing).contains("tipple skills:"),
+        "{}",
+        stderr(&missing)
+    );
     let _ = fs::remove_dir_all(&root);
 }
 
@@ -244,7 +274,11 @@ fn skills_add_handles_ref_pins_and_force() {
         &["skills", "add", &untracked_repo.display().to_string()],
     );
     assert!(!conflict.status.success());
-    assert!(stderr(&conflict).contains("already exists"), "{}", stderr(&conflict));
+    assert!(
+        stderr(&conflict).contains("already exists"),
+        "{}",
+        stderr(&conflict)
+    );
     let forced = run_tipple(
         &root,
         &[
@@ -281,18 +315,30 @@ fn plugin_install_enable_disable_remove() {
     let url = repo.display().to_string();
     let added = run_tipple(&root, &["plugins", "add", &url]);
     assert!(added.status.success(), "{}", stderr(&added));
-    assert!(stdout(&added).contains("installed plugin kit v0.3.0"), "{}", stdout(&added));
+    assert!(
+        stdout(&added).contains("installed plugin kit v0.3.0"),
+        "{}",
+        stdout(&added)
+    );
     let plugins_dir = root.join("config/tippletree/plugins/kit");
     assert!(plugins_dir.join(".tipple-plugin.toml").is_file());
     assert!(!plugins_dir.join(".git").exists());
 
     let listed = run_tipple(&root, &["plugins", "list"]);
     assert!(listed.status.success());
-    assert!(stdout(&listed).contains("kit  enabled  v0.3.0"), "{}", stdout(&listed));
+    assert!(
+        stdout(&listed).contains("kit  enabled  v0.3.0"),
+        "{}",
+        stdout(&listed)
+    );
     assert!(stdout(&listed).contains("hooks=1"));
 
     let skills = run_tipple(&root, &["skills"]);
-    assert!(stdout(&skills).contains("Plugin deploy"), "{}", stdout(&skills));
+    assert!(
+        stdout(&skills).contains("Plugin deploy"),
+        "{}",
+        stdout(&skills)
+    );
     let hooks = run_tipple(&root, &["hooks", "list"]);
     assert!(hooks.status.success(), "{}", stderr(&hooks));
     assert!(stdout(&hooks).contains("agent_stop"), "{}", stdout(&hooks));
@@ -329,7 +375,11 @@ fn plugin_install_rejects_bad_manifests() {
     let missing = make_repo(&root, "missing", &[("README.md", "no manifest\n")]);
     let output = run_tipple(&root, &["plugins", "add", &missing.display().to_string()]);
     assert!(!output.status.success());
-    assert!(stderr(&output).contains(".tipple-plugin.toml"), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains(".tipple-plugin.toml"),
+        "{}",
+        stderr(&output)
+    );
 
     let unsafe_path = make_repo(
         &root,
@@ -339,7 +389,10 @@ fn plugin_install_rejects_bad_manifests() {
             "name = \"bad\"\nversion = \"1.0.0\"\nskills = \"../outside\"\n",
         )],
     );
-    let output = run_tipple(&root, &["plugins", "add", &unsafe_path.display().to_string()]);
+    let output = run_tipple(
+        &root,
+        &["plugins", "add", &unsafe_path.display().to_string()],
+    );
     assert!(!output.status.success());
     assert!(stderr(&output).contains(".."), "{}", stderr(&output));
     assert!(!root.join("config/tippletree/plugins/bad").exists());
@@ -354,6 +407,10 @@ fn plugin_install_rejects_bad_manifests() {
     );
     let output = run_tipple(&root, &["plugins", "add", &bad_event.display().to_string()]);
     assert!(!output.status.success());
-    assert!(stderr(&output).contains("unknown hook event"), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("unknown hook event"),
+        "{}",
+        stderr(&output)
+    );
     let _ = fs::remove_dir_all(&root);
 }

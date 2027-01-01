@@ -112,10 +112,7 @@ mod tests {
         let tool = SkillTool::new(vec![skill("deploy", "deploy app", "run deploy steps")]);
         assert!(tool.description().contains("deploy"));
         let ctx = ToolContext::new(".");
-        let output = tool
-            .execute(json!({"name": "deploy"}), &ctx)
-            .await
-            .unwrap();
+        let output = tool.execute(json!({"name": "deploy"}), &ctx).await.unwrap();
         assert!(!output.is_error);
         assert!(output.content.contains("# Skill: deploy"));
         assert!(output.content.contains("run deploy steps"));

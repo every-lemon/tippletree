@@ -180,9 +180,7 @@ pub fn format_amz_date(epoch_seconds: u64) -> String {
     let minutes = (seconds_of_day % 3_600) / 60;
     let seconds = seconds_of_day % 60;
     let (year, month, day) = civil_from_days(days as i64);
-    format!(
-        "{year:04}{month:02}{day:02}T{hours:02}{minutes:02}{seconds:02}Z"
-    )
+    format!("{year:04}{month:02}{day:02}T{hours:02}{minutes:02}{seconds:02}Z")
 }
 
 fn civil_from_days(days_since_epoch: i64) -> (i64, u32, u32) {
@@ -238,8 +236,14 @@ mod tests {
 
     #[test]
     fn encodes_paths_and_dates() {
-        assert_eq!(canonical_uri("/model/anthropic.claude-v2/invoke"), "/model/anthropic.claude-v2/invoke");
-        assert_eq!(canonical_uri("/model/foo:0/stream"), "/model/foo%3A0/stream");
+        assert_eq!(
+            canonical_uri("/model/anthropic.claude-v2/invoke"),
+            "/model/anthropic.claude-v2/invoke"
+        );
+        assert_eq!(
+            canonical_uri("/model/foo:0/stream"),
+            "/model/foo%3A0/stream"
+        );
         assert_eq!(canonical_query("b=2&a=1"), "a=1&b=2");
         assert_eq!(format_amz_date(1_440_938_160), "20150830T123600Z");
     }
@@ -264,6 +268,8 @@ mod tests {
             .map(|(_, value)| value.clone())
             .unwrap();
         assert!(authorization.contains("x-amz-security-token"));
-        assert!(headers.iter().any(|(name, value)| name == "x-amz-security-token" && value == "TOKEN"));
+        assert!(headers
+            .iter()
+            .any(|(name, value)| name == "x-amz-security-token" && value == "TOKEN"));
     }
 }
