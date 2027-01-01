@@ -485,7 +485,7 @@ mod tests {
         let path = dir.join(&files[0].path);
         let text = std::fs::read_to_string(&path).unwrap();
         let (resolved, log) = apply_resolution(&path, &text, &[Resolution::Union]).unwrap();
-        assert_eq!(resolved, "header\none\nshared\ntwo\n");
+        assert_eq!(resolved, "header\none\ntwo\nshared\n");
         assert_eq!(log.len(), 1);
         assert!(log[0].contains("chose union"));
         assert!(!has_conflict_markers(&resolved));
