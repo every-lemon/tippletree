@@ -16,7 +16,7 @@ pub struct RepoOutcome {
 pub fn multi_command(args: MultiArgs) -> Output {
     let prompt = args.prompt.join(" ").trim().to_string();
     if prompt.is_empty() {
-        return Output::error("tipple multi: a prompt is required".to_string());
+        return Output::usage("tipple multi: a prompt is required".to_string());
     }
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let repos = match resolve_repos(&args.repos, &cwd) {
