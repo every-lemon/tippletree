@@ -60,6 +60,7 @@ pub mod types;
 pub mod undo_tree;
 pub mod upgrades;
 pub mod util;
+pub mod validation;
 pub mod wasm_plugin;
 
 pub use auto_pr::{
