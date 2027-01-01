@@ -1831,6 +1831,7 @@ dependencies = [
  "tipple-loop",
  "tipple-provider",
  "tipple-safeguard",
+ "tipple-sandbox",
  "tipple-server",
  "tipple-session",
  "tipple-swarm",
@@ -1877,6 +1878,7 @@ dependencies = [
  "tipple-safeguard",
  "tipple-sandbox",
  "tipple-session",
+ "tipple-swarm",
  "tipple-tools",
  "tokio",
 ]
