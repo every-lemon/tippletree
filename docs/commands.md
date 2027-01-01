@@ -35,6 +35,27 @@ tipple init --global
 tipple init --force
 ```
 
+## `tipple migrate`
+
+Import instruction files and settings from Claude Code (`CLAUDE.md`,
+`.claude/CLAUDE.md`), Cursor (`.cursorrules`, `.cursor/rules/*.mdc`),
+`AGENTS.md`, GitHub Copilot (`.github/copilot-instructions.md`), and Codex
+(`.codex/config.toml`) into `TIPPLE.md` and `config.toml`. Dry run by default;
+see [docs/migrate.md](migrate.md).
+
+| Flag | Meaning |
+| --- | --- |
+| `--apply` | write `TIPPLE.md` and `config.toml` |
+| `--global` | import from the home directory into the global config directory |
+| `--force` | overwrite existing sections and config values |
+| `--json` | emit the report as JSON |
+
+```sh
+tipple migrate
+tipple migrate --apply
+tipple migrate --global --apply
+```
+
 ## `tipple` (interactive TUI)
 
 ```sh
@@ -753,6 +774,28 @@ eval "$(tipple shell-hook bash)"      # record failures from your own terminal
 The agent is asked to end with a `COMMAND: <corrected command>` line; the
 command prints the explanation, the suggested command, and with `--json` both
 fields.
+## `tipple explain`
+
+Print a fast repository onboarding overview without calling a model: language
+mix by files and lines, top directories, detected manifests with build/test
+commands, entry points, test files, docs, CI workflows, and project guidance
+(`TIPPLE.md`, `.tippletree/` contents). With `--ask` the same overview
+grounds a read-only `explore` agent turn that answers a question about the
+codebase.
+
+```sh
+tipple explain
+tipple explain --json
+tipple explain ./path/to/repo
+tipple explain --ask "how do I run the tests and where is the CLI wired?"
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `<path>` | repository directory (defaults to the current directory) |
+| `--json` | print the overview as structured JSON |
+| `--ask <question>` | answer the question with the `explore` agent using the overview as context |
+| `--model`, `--provider` | override the model or provider for `--ask` |
 
 ## `tipple models [provider]`
 
@@ -905,7 +948,7 @@ files; `tipple doctor` reports the current index size and points here.
 
 | Flag | Meaning |
 | --- | --- |
-| `--format <json\|md\|html\|cast>` | output format, default `md`; `cast` (alias `asciinema`) writes an asciinema v2 `.cast` replay |
+| `--format <json\|md\|html\|cast\|openai\|anthropic>` | output format, default `md`; `cast` (alias `asciinema`) writes an asciinema v2 `.cast` replay |
 | `-o`, `--output <file>` | write to a file instead of stdout |
 
 The `cast` format replays the session like a terminal recording: the header
@@ -918,6 +961,11 @@ with timestamps derived from the session's stored event times. Play it with
 ```sh
 tipple sessions export 1a2cd91e9c3f34405 --format cast -o session.cast
 ```
+
+`openai` writes OpenAI Chat Completions messages (`system`/`user`/`assistant`
+with `tool_calls`, and `tool` messages for results); `anthropic` writes an
+Anthropic Messages request with a top-level `system` prompt, `content` blocks
+(`text`, `tool_use`, `tool_result`, `thinking`), and `max_tokens`.
 
 ### `tipple sessions diff <left> <right>`
 
@@ -946,9 +994,22 @@ tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1 --json -o diff.json
 ```
 ```
 
-### `tipple sessions import <file>`
 
-Import a session previously exported as JSON; prints the new session id.
+### `tipple sessions import <file> [--format auto\|json\|openai\|anthropic]`
+
+Import a session previously exported as JSON (`--format json`) or a message
+file in OpenAI or Anthropic format. `auto` (the default) detects the format
+from the JSON shape: a top-level `system`, `max_tokens`, or
+`tool_use`/`tool_result` blocks mean Anthropic; `tool`/`function` roles or
+`tool_calls` mean OpenAI. The imported session is rooted at the current
+directory; prints the new session id.
+
+```sh
+tipple sessions export 1a2cd91e9c3f34405 --format openai -o openai.json
+tipple sessions export 1a2cd91e9c3f34405 --format anthropic -o anthropic.json
+tipple sessions import openai.json
+tipple sessions import anthropic.json --format anthropic
+```
 
 ### `tipple sessions fork <id>`
 

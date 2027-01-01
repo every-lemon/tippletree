@@ -91,6 +91,11 @@ First release of TippleTree, a terminal coding agent.
   `scripts/install.sh` picks the archive from `uname` (with
   `TIPPLETREE_ARCHIVE` override), verifies it with `sha256sum` or `shasum`,
   and links `tt`; docs/install.md documents manual install and Windows.
+- `tipple explain [path] [--json] [--ask <question>]` repository onboarding
+  command: scans languages, top directories, manifests with build/test
+  commands, entry points, tests, docs, CI workflows, and project guidance;
+  `--json` prints structured output and `--ask` runs a read-only `explore`
+  agent turn grounded in the overview.
 - `tipple commit` with a built-in secret scan: blocks commits when the staged
   diff contains AWS keys, GitHub/Slack/Stripe/OpenAI/Anthropic/Google/npm
   tokens, JWTs, private key blocks, or high-entropy `password`/`token`/`secret`
@@ -122,6 +127,12 @@ First release of TippleTree, a terminal coding agent.
   records time per task and session in `<state dir>/worklog/` (one active timer,
   manual minute entries with notes, filters by session, task, and days, and
   totals grouped by task and session, with `--json` output).
+- Config migration: `tipple migrate [--global] [--apply] [--force] [--json]`
+  imports `CLAUDE.md`, `.claude/CLAUDE.md`, `.cursorrules`,
+  `.cursor/rules/*.mdc`, `AGENTS.md`, `.github/copilot-instructions.md`, and
+  Codex `.codex/config.toml` (`model`, `model_provider`, `mcp_servers`) into
+  `TIPPLE.md` and `config.toml`, skipping content that is already present and
+  reporting unmapped keys.
 - `tipple run` one-shot agent runs with `--model`, `--provider`, `--cwd`,
   `--max-turns`, `--resume`, `--agent`, `--demo`, and `--json` event output,
   streaming text, tool activity, and per-run token usage.
@@ -208,6 +219,12 @@ First release of TippleTree, a terminal coding agent.
 - Config schema versioning (`config_version = 1`) with in-memory upgrade for unversioned files and `tipple config migrate` writing the upgraded file with a `config.toml.bak` backup.
 - `tipple config validate` (provider names, budgets, key chords, rule globs, theme, editor with key-path errors and non-zero exit), `tipple config show` (redacted secrets), and `tipple config set <key> <value>` for common scalar settings.
 - Friendly provider/loop error mapping with actionable messages, TUI error cards, class-specific `tipple run` exit codes, and `--verbose` raw detail.
+- OpenAI and Anthropic message-format session exchange:
+  `tipple sessions export <id> --format openai|anthropic` writes Chat
+  Completions messages (with `tool_calls`/`tool` messages) or an Anthropic
+  Messages document (top-level `system`, `text`/`tool_use`/`tool_result`
+  blocks), and `tipple sessions import <file> [--format auto|json|openai|anthropic]`
+  imports message files back into a new session with auto-detection.
 - Self-contained HTML transcript export via `tipple sessions export --format html` and TUI `/export html`/`.html` paths.
 - Customizable `[keys]` TUI keybindings with validation, conflict warnings, `tipple keys` listing and `tipple keys set`.
 - Multi-session tabs with per-tab workers streaming concurrently, Ctrl+T/Ctrl+W/Alt+1..9/Ctrl+Tab switching, and per-tab transcript, draft, and scroll state.
@@ -243,6 +260,12 @@ First release of TippleTree, a terminal coding agent.
   files; deny-listed hosts are blocked; decisions are written to the audit
   log; `tipple safeguard egress check <command>` / `--url` and richer TUI and
   app-server confirmation payloads.
+- Runtime detection: the `runtime_detect` tool scans nvm, pyenv, uv, rustup,
+  and mise installs, reads project requirements from `.nvmrc`,
+  `.node-version`, `package.json` engines, `.python-version`,
+  `pyproject.toml`, `rust-toolchain.toml`, and `go.mod`, resolves the
+  newest matching runtime, and wires the resolved toolchain onto `PATH`
+  for test, build, and package tool commands.
 - Fix-the-build loop: the `fix_build` tool runs the detected build check
   (cargo check, go build, tsc, ruff, npm run build), runs the project's
   auto-fixer between attempts (cargo fix, gofmt, eslint --fix, ruff
@@ -343,6 +366,13 @@ First release of TippleTree, a terminal coding agent.
 
 ### Core features
 
+- Data tools: the `sql` tool runs queries against SQLite files (through
+  `python3`'s `sqlite3`), PostgreSQL (`psql`), and MySQL (`mysql`), with
+  `query`, `tables`, and `schema` actions, table/json/csv output, row caps, and
+  timeouts; the `csv` tool summarizes CSV columns (type inference, nulls,
+  distinct counts, top values, numeric stats), previews rows, and filters,
+  sorts, and projects rows with numeric-aware comparisons and regex matching;
+  documented in docs/data.md.
 - Notebook tool: the `notebook` tool reads Jupyter `.ipynb` cells and stored
   outputs and executes code cells in order with the local `python3`, capturing
   stdout, stderr, the trailing expression value, and tracebacks; outputs and
