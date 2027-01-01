@@ -268,3 +268,101 @@ fn escape_block(text: &str) -> String {
     }
     lines.join("\n")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture_command() -> Command {
+        Command::new("tipple")
+            .about("TippleTree coding agent")
+            .subcommand(
+                Command::new("demo")
+                    .about("Run demo tasks")
+                    .long_about("Run demo tasks.\n\nSecond paragraph with \\ and - dashes.")
+                    .arg(Arg::new("target").help("File to explain").required(false))
+                    .arg(
+                        Arg::new("verbose")
+                            .long("verbose")
+                            .short('v')
+                            .action(ArgAction::SetTrue)
+                            .help("Print more detail"),
+                    )
+                    .subcommand(Command::new("hidden").hide(true)),
+            )
+    }
+
+    #[test]
+    fn page_name_joins_path_segments() {
+        assert_eq!(page_name(&[]), "tipple");
+        assert_eq!(
+            page_name(&["keys".to_string(), "set".to_string()]),
+            "tipple-keys-set"
+        );
+    }
+
+    #[test]
+    fn paths_change_walk_visible_commands_only() {
+        let root = fixture_command();
+        let paths = paths(&root);
+        assert!(paths.contains(&vec![]));
+        assert!(paths.contains(&vec!["demo".to_string()]));
+        assert!(!paths.contains(&vec!["demo".to_string(), "hidden".to_string()]));
+        assert!(find_command(&root, &["demo".to_string()]).is_some());
+        assert!(find_command(&root, &["missing".to_string()]).is_none());
+    }
+
+    #[test]
+    fn render_page_writes_man_sections() {
+        let root = fixture_command();
+        let page = render_page(&root, &["demo".to_string()]).expect("demo page");
+        assert!(page.contains(".TH \"TIPPLE-DEMO\""), "header: {page}");
+        assert!(page.contains(".SH NAME"), "name section: {page}");
+        assert!(page.contains("\\- Run demo tasks"), "{page}");
+        assert!(page.contains("tipple\\-demo"), "{page}");
+        assert!(page.contains(".SH SYNOPSIS"), "synopsis: {page}");
+        assert!(page.contains(".SH ARGUMENTS"), "arguments: {page}");
+        assert!(page.contains(".SH OPTIONS"), "options: {page}");
+        assert!(page.contains(".SH SEE ALSO"), "see also: {page}");
+        assert!(page.contains(".B tipple"), "root name: {page}");
+    }
+
+    #[test]
+    fn render_page_returns_none_for_unknown_path() {
+        let root = fixture_command();
+        assert!(render_page(&root, &["nope".to_string()]).is_none());
+        assert!(render_page(&root, &[]).is_some());
+    }
+
+    #[test]
+    fn write_pages_creates_one_file_per_command() {
+        let root = fixture_command();
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-man-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let written = write_pages(&root, &dir).expect("write man pages");
+        assert!(written.iter().any(|path| path.ends_with("tipple.1")));
+        assert!(written.iter().any(|path| path.ends_with("tipple-demo.1")));
+        let content = fs::read_to_string(dir.join("tipple-demo.1")).unwrap();
+        assert!(content.contains("Run demo tasks"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn escaping_keeps_text_and_hyphens_safe() {
+        assert_eq!(escape_inline("a-b"), "a\\-b");
+        assert!(escape_block("one\ntwo").contains("one\ntwo"));
+        assert_eq!(value_placeholder(&Arg::new("target")), "[TARGET]");
+        assert_eq!(
+            value_placeholder(&Arg::new("target").required(true)),
+            "<TARGET>"
+        );
+        let optional = Arg::new("target").value_name("FILE");
+        assert_eq!(value_placeholder(&optional), "[FILE]");
+    }
+}
