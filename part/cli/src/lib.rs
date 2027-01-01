@@ -8206,21 +8206,24 @@ fn worklog_command(args: WorklogArgs) -> Output {
     }
 }
 
+const MAX_ANALYTICS_DAYS: u64 = 3650;
+
 fn usage_command(args: UsageArgs) -> Output {
-    let days = args.days.max(1) as usize;
+    let window = args.days.clamp(1, MAX_ANALYTICS_DAYS);
+    let days = window as usize;
     let view = match tipple_tui::usage::load_default(days) {
         Ok(view) => view,
         Err(err) => return Output::error(format!("tipple: usage: {err}")),
     };
     if args.json {
-        Output::ok(format_usage_json(&view, args.days.max(1)))
+        Output::ok(format_usage_json(&view, window))
     } else {
         Output::ok(format_usage_report(&view, days))
     }
 }
 
 fn stats_command(args: StatsArgs) -> Output {
-    let days = args.days.max(1) as usize;
+    let days = args.days.clamp(1, MAX_ANALYTICS_DAYS) as usize;
     let view = match tipple_tui::stats::load_default(days) {
         Ok(view) => view,
         Err(err) => return Output::error(format!("tipple: stats: {err}")),
