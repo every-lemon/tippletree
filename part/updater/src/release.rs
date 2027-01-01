@@ -103,7 +103,9 @@ pub fn parse_checksum_file(text: &str, asset_name: &str) -> Option<String> {
         };
         let file = file.trim_start_matches('*');
         let file_name = file.rsplit('/').next().unwrap_or(file);
-        if hex.len() == 64 && hex.chars().all(|ch| ch.is_ascii_hexdigit()) && file_name == asset_name
+        if hex.len() == 64
+            && hex.chars().all(|ch| ch.is_ascii_hexdigit())
+            && file_name == asset_name
         {
             return Some(hex.to_ascii_lowercase());
         }
@@ -129,10 +131,7 @@ pub fn evaluate_release(
         ))
     })?;
     let checksum_asset = select_checksum_asset(&release.assets).ok_or_else(|| {
-        UpdateError::MissingAsset(format!(
-            "no checksum asset in release {}",
-            release.tag_name
-        ))
+        UpdateError::MissingAsset(format!("no checksum asset in release {}", release.tag_name))
     })?;
     Ok(Some(UpdateCandidate {
         version: latest,
@@ -252,8 +251,7 @@ impl ReleaseClient for LocalReleaseClient {
         } else {
             self.dir.join(url.rsplit('/').next().unwrap_or(url))
         };
-        fs::read(&path)
-            .map_err(|err| UpdateError::Network(format!("{}: {err}", path.display())))
+        fs::read(&path).map_err(|err| UpdateError::Network(format!("{}: {err}", path.display())))
     }
 }
 

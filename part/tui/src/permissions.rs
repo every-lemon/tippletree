@@ -227,9 +227,15 @@ mod tests {
         let read = argument_details("read", r#"{"path":"src/main.rs"}"#);
         assert_eq!(read, vec![("path".to_string(), "src/main.rs".to_string())]);
         let search = argument_details("web_search", r#"{"query":"rust ascii"}"#);
-        assert_eq!(search, vec![("query".to_string(), "rust ascii".to_string())]);
+        assert_eq!(
+            search,
+            vec![("query".to_string(), "rust ascii".to_string())]
+        );
         let raw = argument_details("read", "truncated raw input");
-        assert_eq!(raw, vec![("args".to_string(), "truncated raw input".to_string())]);
+        assert_eq!(
+            raw,
+            vec![("args".to_string(), "truncated raw input".to_string())]
+        );
         let patch = argument_details(
             "apply_patch",
             r#"{"patch":"*** Begin Patch\n*** Update File: src/lib.rs\n*** End Patch"}"#,

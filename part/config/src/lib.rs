@@ -25,6 +25,10 @@ pub use commands::{
 };
 pub use context::{ConfigLoader, ContextBundle, ContextDocument, ContextLoader, ContextScope};
 pub use hooks::{HookEntry, HookEvent, HooksConfig, HOOK_EVENTS};
+pub use install::{
+    install_plugin_repo, install_skill_repo, list_plugins, remove_plugin, remove_skill,
+    set_plugin_enabled, update_skill, InstalledPluginOutcome, InstalledSkillOutcome, PluginSummary,
+};
 pub use plugins::{
     effective_hooks, plugin_hooks, InstallRegistry, InstalledPlugin, InstalledSkill, PluginHook,
     PluginManifest, MANIFEST_FILE, PLUGINS_DIR, REGISTRY_FILE, SKILLS_DIR,
@@ -32,7 +36,7 @@ pub use plugins::{
 pub use profiles::{
     apply_profile, clear_project_profile, find_project_profile, list_profiles, load_detailed_from,
     profile_path, profiles_dir, save_profile, valid_profile_name, write_project_profile,
-    LoadedConfig, PROJECT_DIR, PROFILES_DIR,
+    LoadedConfig, PROFILES_DIR, PROJECT_DIR,
 };
 pub use reload::{ConfigWatcher, ReloadOutcome};
 pub use secrets::{
@@ -40,15 +44,10 @@ pub use secrets::{
     secret_account, store_api_key, FileStore, KeychainStore, SecretBackendKind, SecretError,
     SecretStore, SECRETS_FILE,
 };
-pub use install::{
-    install_plugin_repo, install_skill_repo, list_plugins, remove_plugin, remove_skill,
-    set_plugin_enabled, update_skill, InstalledPluginOutcome, InstalledSkillOutcome, PluginSummary,
-};
 pub use skills::{
     parse_skill, SkillDefinition, SkillError, SkillInvocation, SkillLoadReport, SkillLoader,
     SkillResolver,
 };
-
 
 pub const APP_NAME: &str = "tippletree";
 pub const PORTABLE_DIR: &str = "tippletree-data";
@@ -60,9 +59,7 @@ fn unversioned_config() -> u32 {
 
 pub mod memory;
 
-pub use memory::{
-    MemoryEntry, MemoryError, MemoryPaths, MemoryResolver, MemoryScope, MemoryStore,
-};
+pub use memory::{MemoryEntry, MemoryError, MemoryPaths, MemoryResolver, MemoryScope, MemoryStore};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -687,7 +684,6 @@ impl Default for SecondOpinionConfig {
     }
 }
 
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PrReviewConfig {
@@ -883,11 +879,24 @@ impl Config {
 
 #[derive(Debug)]
 pub enum ConfigError {
-    Io { path: PathBuf, source: std::io::Error },
-    Parse { path: PathBuf, message: String },
+    Io {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    Parse {
+        path: PathBuf,
+        message: String,
+    },
     Serialize(String),
-    UnsupportedVersion { path: PathBuf, version: u32 },
-    Profile { name: String, path: PathBuf, message: String },
+    UnsupportedVersion {
+        path: PathBuf,
+        version: u32,
+    },
+    Profile {
+        name: String,
+        path: PathBuf,
+        message: String,
+    },
 }
 
 impl fmt::Display for ConfigError {
@@ -1092,8 +1101,8 @@ pub fn save_to(config: &Config, path: &Path) -> Result<(), ConfigError> {
             source,
         })?;
     }
-    let contents = toml::to_string_pretty(config)
-        .map_err(|err| ConfigError::Serialize(err.to_string()))?;
+    let contents =
+        toml::to_string_pretty(config).map_err(|err| ConfigError::Serialize(err.to_string()))?;
     fs::write(path, contents).map_err(|source| ConfigError::Io {
         path: path.to_path_buf(),
         source,
@@ -1117,7 +1126,12 @@ pub fn env_var_for_provider(provider: &str) -> String {
 pub fn resolve_api_key(provider: &str) -> Option<String> {
     let config = load().unwrap_or_default();
     let store = default_store();
-    resolve_api_key_with_store(&config, provider, &|key| std::env::var(key).ok(), store.as_ref())
+    resolve_api_key_with_store(
+        &config,
+        provider,
+        &|key| std::env::var(key).ok(),
+        store.as_ref(),
+    )
 }
 
 pub fn resolve_api_key_in(
@@ -1183,10 +1197,8 @@ mod tests {
     impl TempDir {
         fn new(label: &str) -> Self {
             let id = COUNTER.fetch_add(1, Ordering::SeqCst);
-            let path = std::env::temp_dir().join(format!(
-                "tipple-config-{label}-{}-{id}",
-                std::process::id()
-            ));
+            let path = std::env::temp_dir()
+                .join(format!("tipple-config-{label}-{}-{id}", std::process::id()));
             let _ = fs::remove_dir_all(&path);
             fs::create_dir_all(&path).unwrap();
             Self { path }
@@ -1203,7 +1215,6 @@ mod tests {
         None
     }
 
-
     #[test]
     fn config_version_defaults_and_unversioned_files_upgrade_in_memory() {
         assert_eq!(Config::default().config_version, CONFIG_VERSION);
@@ -1219,7 +1230,8 @@ mod tests {
     fn migrate_backs_up_and_writes_current_version() {
         let dir = TempDir::new("migrate");
         let path = dir.path.join("config.toml");
-        let original = "[general]\ntheme = \"dark\"\n[providers.anthropic]\napi_key = \"sk-secret\"\n";
+        let original =
+            "[general]\ntheme = \"dark\"\n[providers.anthropic]\napi_key = \"sk-secret\"\n";
         fs::write(&path, original).unwrap();
         let outcome = migrate_from(&path).unwrap();
         assert_eq!(outcome.from, 0);
@@ -1233,7 +1245,10 @@ mod tests {
         let loaded = load_from(&path).unwrap();
         assert_eq!(loaded.general.theme, "dark");
         assert_eq!(
-            loaded.providers.get("anthropic").and_then(|p| p.api_key.as_deref()),
+            loaded
+                .providers
+                .get("anthropic")
+                .and_then(|p| p.api_key.as_deref()),
             Some("sk-secret")
         );
         let again = migrate_from(&path).unwrap();
@@ -1289,7 +1304,10 @@ mod tests {
         assert_eq!(loaded.general.theme, "dark");
         assert_eq!(loaded.general.default_provider, None);
         assert_eq!(
-            loaded.providers.get("anthropic").and_then(|p| p.api_key.as_deref()),
+            loaded
+                .providers
+                .get("anthropic")
+                .and_then(|p| p.api_key.as_deref()),
             Some("sk-file")
         );
         assert_eq!(loaded.tools.default, Permission::Ask);
@@ -1354,7 +1372,10 @@ mod tests {
         let azure = loaded.providers.get("azure").unwrap();
         assert_eq!(azure.deployment.as_deref(), Some("prod"));
         assert_eq!(azure.api_version.as_deref(), Some("2024-10-21"));
-        assert_eq!(azure.base_url.as_deref(), Some("https://example.openai.azure.com"));
+        assert_eq!(
+            azure.base_url.as_deref(),
+            Some("https://example.openai.azure.com")
+        );
     }
 
     #[test]
@@ -1424,13 +1445,12 @@ mod tests {
         assert_eq!(loaded.mcp.servers.get("docs").unwrap().command, "docs-mcp");
         let remote = loaded.mcp.servers.get("remote").unwrap();
         assert!(remote.is_http());
-        assert_eq!(remote.headers.get("Authorization").map(String::as_str), Some("Bearer x"));
+        assert_eq!(
+            remote.headers.get("Authorization").map(String::as_str),
+            Some("Bearer x")
+        );
         let legacy = dir.path.join("legacy.toml");
-        fs::write(
-            &legacy,
-            "[mcp.servers.old]\ncommand = \"old-mcp\"\n",
-        )
-        .unwrap();
+        fs::write(&legacy, "[mcp.servers.old]\ncommand = \"old-mcp\"\n").unwrap();
         let loaded = load_from(&legacy).unwrap();
         assert_eq!(loaded.mcp.servers.get("old").unwrap().command, "old-mcp");
         let saved = dir.path.join("saved.toml");
@@ -1470,7 +1490,11 @@ mod tests {
         assert_eq!(defaults.compaction.keep_recent_turns, 2);
         let dir = TempDir::new("compaction");
         let path = dir.path.join("config.toml");
-        fs::write(&path, "[compaction]\nthreshold = 0.6\nkeep_recent_turns = 4\n").unwrap();
+        fs::write(
+            &path,
+            "[compaction]\nthreshold = 0.6\nkeep_recent_turns = 4\n",
+        )
+        .unwrap();
         let loaded = load_from(&path).unwrap();
         assert!(loaded.compaction.enabled);
         assert!((loaded.compaction.threshold - 0.6).abs() < f64::EPSILON);
@@ -1528,7 +1552,10 @@ mod tests {
                 base_url: Some("https://api.example.test".to_string()),
             },
         );
-        config.tools.permissions.insert("shell".to_string(), Permission::Allow);
+        config
+            .tools
+            .permissions
+            .insert("shell".to_string(), Permission::Allow);
 
         save_to(&config, &path).unwrap();
         assert!(path.is_file());
@@ -1717,10 +1744,16 @@ model = "task-model"
         assert!(config.roles.enabled);
         assert!(!config.roles.cost_aware_summariser);
         assert_eq!(config.roles.planner.model.as_deref(), Some("planner-model"));
-        assert_eq!(config.roles.planner.reasoning_effort.as_deref(), Some("high"));
+        assert_eq!(
+            config.roles.planner.reasoning_effort.as_deref(),
+            Some("high")
+        );
         assert_eq!(config.roles.summariser.fallback.len(), 1);
         assert_eq!(config.roles.summariser.fallback[0].model, "backup-model");
-        assert_eq!(config.roles.tools["task"].model.as_deref(), Some("task-model"));
+        assert_eq!(
+            config.roles.tools["task"].model.as_deref(),
+            Some("task-model")
+        );
     }
 
     #[test]

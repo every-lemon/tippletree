@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use std::time::Duration;
 
-use futures_util::stream::StreamExt;
 use futures_util::future::join_all;
+use futures_util::stream::StreamExt;
 use serde_json::{json, Value};
 use tipple_config::Config as TippleConfig;
 use tipple_provider::{
@@ -66,7 +66,6 @@ impl PendingToolCall {
     }
 }
 
-
 fn route_fallback_eligible(error: &ProviderError) -> bool {
     !error.is_auth() && (error.is_context_overflow() || error.retryable())
 }
@@ -109,16 +108,13 @@ impl AgentLoop {
         self
     }
 
-
     pub fn with_provider(mut self, name: impl Into<String>, provider: Arc<dyn Provider>) -> Self {
-        self.providers.insert(name.into().to_ascii_lowercase(), provider);
+        self.providers
+            .insert(name.into().to_ascii_lowercase(), provider);
         self
     }
 
-    pub fn with_providers(
-        mut self,
-        providers: BTreeMap<String, Arc<dyn Provider>>,
-    ) -> Self {
+    pub fn with_providers(mut self, providers: BTreeMap<String, Arc<dyn Provider>>) -> Self {
         self.providers = providers
             .into_iter()
             .map(|(name, provider)| (name.to_ascii_lowercase(), provider))
@@ -144,7 +140,9 @@ impl AgentLoop {
             let registry = ProviderRegistry::from_config(&config);
             for name in registry.names() {
                 if let Some(provider) = registry.get(&name) {
-                    providers.entry(name.to_ascii_lowercase()).or_insert(provider);
+                    providers
+                        .entry(name.to_ascii_lowercase())
+                        .or_insert(provider);
                 }
             }
         }
@@ -169,7 +167,11 @@ impl AgentLoop {
         }
     }
 
-    fn role_routes(&self, role: ModelRole, providers: &BTreeMap<String, Arc<dyn Provider>>) -> Vec<Route> {
+    fn role_routes(
+        &self,
+        role: ModelRole,
+        providers: &BTreeMap<String, Arc<dyn Provider>>,
+    ) -> Vec<Route> {
         let roles = self.effective_roles();
         let fallbacks = self.effective_general_fallbacks();
         let names: BTreeSet<String> = providers
@@ -188,9 +190,9 @@ impl AgentLoop {
     }
 
     fn context_window_for_route(&self, route: &Route) -> u32 {
-        self.config.context_window.unwrap_or_else(|| {
-            compaction::context_window_for(&route.provider, &route.model)
-        })
+        self.config
+            .context_window
+            .unwrap_or_else(|| compaction::context_window_for(&route.provider, &route.model))
     }
 
     fn provider_for_route<'a>(
@@ -239,10 +241,7 @@ impl AgentLoop {
         }
     }
 
-    pub fn with_compaction_config(
-        mut self,
-        compaction: &tipple_config::CompactionConfig,
-    ) -> Self {
+    pub fn with_compaction_config(mut self, compaction: &tipple_config::CompactionConfig) -> Self {
         self.config = self.config.with_compaction_config(compaction);
         self
     }
@@ -417,19 +416,17 @@ impl AgentLoop {
         sink: &EventSink,
         model: &str,
     ) -> Result<CompactionOutcome, tipple_provider::ProviderError> {
-        let keep_start = match compaction::plan_compaction(
-            messages,
-            self.config.compaction_keep_recent_turns,
-        ) {
-            Some(index) => index,
-            None => {
-                return Ok(CompactionOutcome {
-                    compacted: false,
-                    saved_tokens: 0,
-                    removed_messages: 0,
-                });
-            }
-        };
+        let keep_start =
+            match compaction::plan_compaction(messages, self.config.compaction_keep_recent_turns) {
+                Some(index) => index,
+                None => {
+                    return Ok(CompactionOutcome {
+                        compacted: false,
+                        saved_tokens: 0,
+                        removed_messages: 0,
+                    });
+                }
+            };
         let old_messages = messages[..keep_start].to_vec();
         let window = self.effective_context_window_for(model);
         let summary = self
@@ -622,15 +619,14 @@ impl AgentLoop {
             .clone()
             .map(UsageLedger::new)
             .unwrap_or_else(UsageLedger::default_state);
-        let budget = if self.config.budget.session_usd.is_none()
-            && self.config.budget.daily_usd.is_none()
-        {
-            tipple_config::load()
-                .map(|config| config.budget)
-                .unwrap_or_default()
-        } else {
-            self.config.budget.clone()
-        };
+        let budget =
+            if self.config.budget.session_usd.is_none() && self.config.budget.daily_usd.is_none() {
+                tipple_config::load()
+                    .map(|config| config.budget)
+                    .unwrap_or_default()
+            } else {
+                self.config.budget.clone()
+            };
         let mut budget_warned = false;
         let checkpoint_store = self
             .config
@@ -734,7 +730,10 @@ impl AgentLoop {
             let mut lines = Vec::new();
             for (server, resources) in &report.resources {
                 for resource in resources {
-                    lines.push(format!("- {} ({}): {}", resource.uri, server, resource.name));
+                    lines.push(format!(
+                        "- {} ({}): {}",
+                        resource.uri, server, resource.name
+                    ));
                 }
             }
             let candidate = if lines.is_empty() {
@@ -849,7 +848,8 @@ impl AgentLoop {
                 .collect();
         }
 
-        let safeguard_config = if self.config.safeguard == tipple_config::SafeguardConfig::default() {
+        let safeguard_config = if self.config.safeguard == tipple_config::SafeguardConfig::default()
+        {
             tipple_config::load()
                 .map(|config| config.safeguard)
                 .unwrap_or_default()
@@ -992,12 +992,11 @@ impl AgentLoop {
                     used_tokens: estimated,
                     window_tokens: window,
                 });
-                if compaction::should_compact(
-                    estimated,
-                    window,
-                    self.config.compaction_threshold,
-                ) {
-                    match self.compact_now_for_model(&mut messages, sink, &active_route.model).await {
+                if compaction::should_compact(estimated, window, self.config.compaction_threshold) {
+                    match self
+                        .compact_now_for_model(&mut messages, sink, &active_route.model)
+                        .await
+                    {
                         Ok(outcome) => {
                             if !outcome.compacted {
                                 compaction_blocked = true;
@@ -1113,13 +1112,19 @@ impl AgentLoop {
                         .or(self.config.thinking_budget_tokens)
                         .filter(|budget| *budget > 0),
                 };
-                let mut stream = match self.stream_chat_with_notices(&route_provider, request, sink).await {
+                let mut stream = match self
+                    .stream_chat_with_notices(&route_provider, request, sink)
+                    .await
+                {
                     Ok(stream) => stream,
                     Err(err) => {
                         let error = tipple_provider::normalize_error(err);
                         if error.is_context_overflow() && context_overflow_retries == 0 {
                             context_overflow_retries += 1;
-                            match self.compact_now_for_model(&mut messages, sink, &active_route.model).await {
+                            match self
+                                .compact_now_for_model(&mut messages, sink, &active_route.model)
+                                .await
+                            {
                                 Ok(outcome) if outcome.compacted => {
                                     continue 'turns;
                                 }
@@ -1129,7 +1134,9 @@ impl AgentLoop {
                                 Err(compact_err) => {
                                     compaction_blocked = true;
                                     let _ = sink.send(AgentEvent::Error {
-                                        message: format!("context overflow compaction failed: {compact_err}"),
+                                        message: format!(
+                                            "context overflow compaction failed: {compact_err}"
+                                        ),
                                     });
                                 }
                             }
@@ -1144,7 +1151,8 @@ impl AgentLoop {
                                 to: active_route.label(),
                                 reason: error.to_string(),
                             });
-                            tokio::time::sleep(Duration::from_millis(50 * (route_index as u64))).await;
+                            tokio::time::sleep(Duration::from_millis(50 * (route_index as u64)))
+                                .await;
                             continue 'turns;
                         }
                         let _ = sink.send(AgentEvent::Error {
@@ -1195,7 +1203,8 @@ impl AgentLoop {
                             id,
                             arguments_delta,
                         })) => {
-                            if let Some(call) = pending_calls.iter_mut().find(|call| call.id == id) {
+                            if let Some(call) = pending_calls.iter_mut().find(|call| call.id == id)
+                            {
                                 call.raw.push_str(&arguments_delta);
                             }
                         }
@@ -1204,7 +1213,8 @@ impl AgentLoop {
                             name,
                             arguments,
                         })) => {
-                            if let Some(call) = pending_calls.iter_mut().find(|call| call.id == id) {
+                            if let Some(call) = pending_calls.iter_mut().find(|call| call.id == id)
+                            {
                                 call.name = name;
                                 call.parsed = Some(arguments);
                             } else {
@@ -1228,7 +1238,10 @@ impl AgentLoop {
                             let error = if retryable {
                                 ProviderError::Http(message.clone())
                             } else {
-                                ProviderError::Protocol { status: None, message: message.clone() }
+                                ProviderError::Protocol {
+                                    status: None,
+                                    message: message.clone(),
+                                }
                             };
                             stream_error = Some(error);
                             stream_error_message = Some(message);
@@ -1611,14 +1624,11 @@ impl AgentLoop {
                     if matches!(call.name.as_str(), "write" | "edit" | "apply_patch") {
                         if let Execution::Completed(output) = execution {
                             if !output.is_error {
-                                let files: Vec<String> = checkpoint_paths(
-                                    &call.name,
-                                    &call.arguments(),
-                                    &self.cwd,
-                                )
-                                .iter()
-                                .map(|path| path.to_string_lossy().into_owned())
-                                .collect();
+                                let files: Vec<String> =
+                                    checkpoint_paths(&call.name, &call.arguments(), &self.cwd)
+                                        .iter()
+                                        .map(|path| path.to_string_lossy().into_owned())
+                                        .collect();
                                 if !files.is_empty() {
                                     target = Some((index, files));
                                 }
@@ -1656,7 +1666,10 @@ impl AgentLoop {
                             if !output.is_error
                                 && checkpoint_paths(&call.name, &call.arguments(), &self.cwd)
                                     .iter()
-                                    .any(|path| path.extension().and_then(|value| value.to_str()) == Some("rs"))
+                                    .any(|path| {
+                                        path.extension().and_then(|value| value.to_str())
+                                            == Some("rs")
+                                    })
                             {
                                 target = Some(index);
                             }
@@ -1689,23 +1702,22 @@ impl AgentLoop {
                     if matches!(call.name.as_str(), "write" | "edit" | "apply_patch") {
                         if let Execution::Completed(output) = execution {
                             if !output.is_error {
-                                let files: Vec<String> = checkpoint_paths(
-                                    &call.name,
-                                    &call.arguments(),
-                                    &self.cwd,
-                                )
-                                .iter()
-                                .filter(|path| {
-                                    tipple_tools::Language::from_path(path)
-                                        .map(|language| language != tipple_tools::Language::Rust)
-                                        .unwrap_or(false)
-                                })
-                                .filter_map(|path| {
-                                    path.strip_prefix(&self.cwd)
-                                        .ok()
-                                        .map(|relative| relative.to_string_lossy().into_owned())
-                                })
-                                .collect();
+                                let files: Vec<String> =
+                                    checkpoint_paths(&call.name, &call.arguments(), &self.cwd)
+                                        .iter()
+                                        .filter(|path| {
+                                            tipple_tools::Language::from_path(path)
+                                                .map(|language| {
+                                                    language != tipple_tools::Language::Rust
+                                                })
+                                                .unwrap_or(false)
+                                        })
+                                        .filter_map(|path| {
+                                            path.strip_prefix(&self.cwd).ok().map(|relative| {
+                                                relative.to_string_lossy().into_owned()
+                                            })
+                                        })
+                                        .collect();
                                 if !files.is_empty() {
                                     target = Some((index, files));
                                 }
@@ -2046,9 +2058,8 @@ impl AgentLoop {
                     }
                     crate::second_opinion::SecondOpinionOutcome::Unavailable { warnings } => {
                         for warning in warnings {
-                            let _ = sink.send(AgentEvent::SecondOpinionWarning {
-                                message: warning,
-                            });
+                            let _ =
+                                sink.send(AgentEvent::SecondOpinionWarning { message: warning });
                         }
                     }
                 }
@@ -2162,10 +2173,8 @@ fn compute_cost(
     }
     let input_rate = input_cost_per_million.unwrap_or(0.0);
     let input = input_rate * usage.input_tokens as f64 / 1_000_000.0;
-    let output =
-        output_cost_per_million.unwrap_or(0.0) * usage.output_tokens as f64 / 1_000_000.0;
-    let cache_creation =
-        input_rate * 1.25 * usage.cache_creation_input_tokens as f64 / 1_000_000.0;
+    let output = output_cost_per_million.unwrap_or(0.0) * usage.output_tokens as f64 / 1_000_000.0;
+    let cache_creation = input_rate * 1.25 * usage.cache_creation_input_tokens as f64 / 1_000_000.0;
     let cache_read = input_rate * 0.1 * usage.cache_read_input_tokens as f64 / 1_000_000.0;
     Some(input + output + cache_creation + cache_read)
 }
@@ -2225,9 +2234,7 @@ mod tests {
     }
 
     struct FallibleProvider {
-        responses: Mutex<
-            VecDeque<Result<Vec<Result<StreamEvent, ProviderError>>, ProviderError>>,
-        >,
+        responses: Mutex<VecDeque<Result<Vec<Result<StreamEvent, ProviderError>>, ProviderError>>>,
         requests: Mutex<Vec<ChatRequest>>,
     }
 
@@ -2382,9 +2389,15 @@ mod tests {
         assert_eq!(outcome.usage.input_tokens, 1_000_000);
         assert_eq!(outcome.usage.output_tokens, 1_000_000);
         assert_eq!(outcome.cost_usd, Some(18.0));
-        assert!(events.iter().any(|event| matches!(event, AgentEvent::TurnStarted { turn: 1, .. })));
-        assert!(events.iter().any(|event| matches!(event, AgentEvent::TextDelta { text } if text == "hello")));
-        assert!(events.iter().any(|event| matches!(event, AgentEvent::Done { .. })));
+        assert!(events
+            .iter()
+            .any(|event| matches!(event, AgentEvent::TurnStarted { turn: 1, .. })));
+        assert!(events
+            .iter()
+            .any(|event| matches!(event, AgentEvent::TextDelta { text } if text == "hello")));
+        assert!(events
+            .iter()
+            .any(|event| matches!(event, AgentEvent::Done { .. })));
         let requests = provider.requests();
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].model, "claude-sonnet-4-5");
@@ -2426,7 +2439,9 @@ mod tests {
         assert_eq!(outcome.messages[3].text(), "final");
         assert!(events.iter().any(|event| matches!(event, AgentEvent::ToolStart { id, name, .. } if id == "call_1" && name == "echo")));
         assert!(events.iter().any(|event| matches!(event, AgentEvent::ToolOutput { id, is_error, .. } if id == "call_1" && !is_error)));
-        assert!(events.iter().any(|event| matches!(event, AgentEvent::ToolEnd { id, .. } if id == "call_1")));
+        assert!(events
+            .iter()
+            .any(|event| matches!(event, AgentEvent::ToolEnd { id, .. } if id == "call_1")));
         let requests = provider.requests();
         assert_eq!(requests.len(), 2);
         assert!(requests[1]
@@ -2514,12 +2529,7 @@ mod tests {
             barrier: None,
             active: None,
         }));
-        let agent = AgentLoop::new(
-            provider,
-            Arc::new(registry),
-            LoopConfig::new("model"),
-            ".",
-        );
+        let agent = AgentLoop::new(provider, Arc::new(registry), LoopConfig::new("model"), ".");
         let cancel = Cancellation::new();
         let (mut rx, handle) = agent.run_in_background(vec![Message::user("ask")], cancel);
         let outcome = handle.await.unwrap();
@@ -2529,7 +2539,9 @@ mod tests {
         let request = outcome.permission_required.expect("permission request");
         assert_eq!(request.tool, "echo");
         assert_eq!(request.id, "call_1");
-        assert!(events.iter().any(|event| matches!(event, AgentEvent::PermissionRequired { tool, .. } if tool == "echo")));
+        assert!(events.iter().any(
+            |event| matches!(event, AgentEvent::PermissionRequired { tool, .. } if tool == "echo")
+        ));
     }
 
     #[tokio::test]
@@ -2579,7 +2591,9 @@ mod tests {
         let events = drain(&mut rx);
 
         assert_eq!(outcome.stop_reason, StopReason::Unknown);
-        assert!(events.iter().any(|event| matches!(event, AgentEvent::Error { message } if message == "boom")));
+        assert!(events
+            .iter()
+            .any(|event| matches!(event, AgentEvent::Error { message } if message == "boom")));
     }
 
     #[tokio::test]
@@ -2684,12 +2698,7 @@ mod tests {
             .with_context_window(200)
             .with_compaction_threshold(0.5)
             .with_keep_recent_turns(1);
-        let agent = AgentLoop::new(
-            provider.clone(),
-            Arc::new(ToolRegistry::new()),
-            config,
-            ".",
-        );
+        let agent = AgentLoop::new(provider.clone(), Arc::new(ToolRegistry::new()), config, ".");
         let cancel = Cancellation::new();
         let (mut rx, handle) = agent.run_in_background(
             vec![
@@ -2705,16 +2714,12 @@ mod tests {
         assert!(outcome.messages[0].text().contains("SUMMARY TEXT"));
         assert_eq!(outcome.messages[1].text(), "recent question");
         assert_eq!(outcome.messages[2].text(), "final answer");
-        assert!(events
-            .iter()
-            .any(|event| matches!(event, AgentEvent::Compacted { saved_tokens } if *saved_tokens > 0)));
+        assert!(events.iter().any(
+            |event| matches!(event, AgentEvent::Compacted { saved_tokens } if *saved_tokens > 0)
+        ));
         let requests = provider.requests();
         assert_eq!(requests.len(), 2);
-        assert!(requests[0]
-            .system
-            .as_deref()
-            .unwrap()
-            .contains("summarize"));
+        assert!(requests[0].system.as_deref().unwrap().contains("summarize"));
         assert!(requests[0].tools.is_empty());
         assert_eq!(requests[1].messages.len(), 2);
     }
@@ -2740,9 +2745,9 @@ mod tests {
         assert!(messages[0].text().contains("manual summary"));
         assert_eq!(messages[1].text(), "last question");
         let events = drain(&mut rx);
-        assert!(events
-            .iter()
-            .any(|event| matches!(event, AgentEvent::Compacted { saved_tokens } if *saved_tokens > 0)));
+        assert!(events.iter().any(
+            |event| matches!(event, AgentEvent::Compacted { saved_tokens } if *saved_tokens > 0)
+        ));
         assert!(events.iter().any(|event| matches!(
             event,
             AgentEvent::ContextUsage {
@@ -2794,10 +2799,8 @@ mod tests {
 
     #[tokio::test]
     async fn compaction_is_persisted_to_session() {
-        let dir = std::env::temp_dir().join(format!(
-            "tipple-loop-compaction-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("tipple-loop-compaction-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let store = tipple_session::SessionStore::new(&dir);
@@ -2811,13 +2814,8 @@ mod tests {
             .with_context_window(200)
             .with_compaction_threshold(0.5)
             .with_keep_recent_turns(1);
-        let agent = AgentLoop::new(
-            provider,
-            Arc::new(ToolRegistry::new()),
-            config,
-            ".",
-        )
-        .with_session(session.clone());
+        let agent = AgentLoop::new(provider, Arc::new(ToolRegistry::new()), config, ".")
+            .with_session(session.clone());
         let cancel = Cancellation::new();
         let (mut rx, handle) = agent.run_in_background(
             vec![
@@ -2839,20 +2837,19 @@ mod tests {
 
     #[tokio::test]
     async fn project_agents_file_is_added_to_system_prompt() {
-        let dir = std::env::temp_dir().join(format!(
-            "tipple-loop-context-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("tipple-loop-context-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("AGENTS.md"), "Project marker instructions").unwrap();
         let config = tipple_config::Config::default();
         let registry = Arc::new(ToolRegistry::from_config_in(&config, &dir));
-        let provider = Arc::new(MockProvider::new(
-            "anthropic",
-            vec![text_events("done")],
-        ));
-        let agent = AgentLoop::new(provider.clone(), registry, LoopConfig::new("model"), dir.clone());
+        let provider = Arc::new(MockProvider::new("anthropic", vec![text_events("done")]));
+        let agent = AgentLoop::new(
+            provider.clone(),
+            registry,
+            LoopConfig::new("model"),
+            dir.clone(),
+        );
         let cancel = Cancellation::new();
         let (mut rx, handle) = agent.run_in_background(vec![Message::user("hello")], cancel);
         let _ = drain(&mut rx);
@@ -2866,10 +2863,8 @@ mod tests {
 
     #[tokio::test]
     async fn todo_and_apply_patch_tools_work_with_mock_provider() {
-        let dir = std::env::temp_dir().join(format!(
-            "tipple-loop-native-tools-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("tipple-loop-native-tools-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let config = tipple_config::Config::default();
@@ -2893,14 +2888,23 @@ mod tests {
                 text_events("all done"),
             ],
         ));
-        let agent = AgentLoop::new(provider, registry.clone(), LoopConfig::new("model"), dir.clone());
+        let agent = AgentLoop::new(
+            provider,
+            registry.clone(),
+            LoopConfig::new("model"),
+            dir.clone(),
+        );
         let cancel = Cancellation::new();
         let (mut rx, handle) = agent.run_in_background(vec![Message::user("go")], cancel);
         let outcome = handle.await.unwrap();
         let events = drain(&mut rx);
         assert_eq!(outcome.stop_reason, StopReason::EndTurn);
         assert_eq!(
-            outcome.messages.last().map(Message::text).unwrap_or_default(),
+            outcome
+                .messages
+                .last()
+                .map(Message::text)
+                .unwrap_or_default(),
             "all done"
         );
         assert_eq!(
@@ -2918,10 +2922,7 @@ mod tests {
 
     #[tokio::test]
     async fn web_fetch_is_ask_by_default_and_blocks_localhost_when_allowed() {
-        let dir = std::env::temp_dir().join(format!(
-            "tipple-loop-webfetch-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("tipple-loop-webfetch-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let config = tipple_config::Config::default();
@@ -2952,8 +2953,8 @@ mod tests {
             Ok(text_events("fallback answer")),
         ]));
         let registry = Arc::new(registry_with(&["echo"]));
-        let config = LoopConfig::new("primary-model")
-            .with_fallback_models(vec!["backup-model".to_string()]);
+        let config =
+            LoopConfig::new("primary-model").with_fallback_models(vec!["backup-model".to_string()]);
         let agent = AgentLoop::new(provider.clone(), registry, config, ".");
         let cancel = Cancellation::new();
         let (mut rx, handle) = agent.run_in_background(vec![Message::user("hello")], cancel);
@@ -2961,7 +2962,11 @@ mod tests {
         let events = drain(&mut rx);
         assert_eq!(outcome.stop_reason, StopReason::EndTurn);
         assert_eq!(
-            outcome.messages.last().map(Message::text).unwrap_or_default(),
+            outcome
+                .messages
+                .last()
+                .map(Message::text)
+                .unwrap_or_default(),
             "fallback answer"
         );
         let requests = provider.requests();
@@ -3126,7 +3131,9 @@ mod tests {
     #[tokio::test]
     async fn context_overflow_compacts_and_retries_turn_once() {
         let provider = Arc::new(FallibleProvider::new(vec![
-            Err(ProviderError::ContextOverflow("prompt is too long".to_string())),
+            Err(ProviderError::ContextOverflow(
+                "prompt is too long".to_string(),
+            )),
             Ok(text_events("summary of earlier work")),
             Ok(text_events("after compaction")),
         ]));
@@ -3144,7 +3151,11 @@ mod tests {
         let events = drain(&mut rx);
         assert_eq!(outcome.stop_reason, StopReason::EndTurn);
         assert_eq!(
-            outcome.messages.last().map(Message::text).unwrap_or_default(),
+            outcome
+                .messages
+                .last()
+                .map(Message::text)
+                .unwrap_or_default(),
             "after compaction"
         );
         let requests = provider.requests();
@@ -3152,18 +3163,14 @@ mod tests {
         assert_eq!(requests[0].model, "primary-model");
         assert_eq!(requests[1].model, "primary-model");
         assert_eq!(requests[2].model, "primary-model");
-        assert!(!events.iter().any(|event| matches!(
-            event,
-            AgentEvent::ModelFallback { .. }
-        )));
+        assert!(!events
+            .iter()
+            .any(|event| matches!(event, AgentEvent::ModelFallback { .. })));
     }
 
     #[tokio::test]
     async fn read_image_tool_attaches_image_block_and_session_keeps_reference() {
-        let dir = std::env::temp_dir().join(format!(
-            "tipple-loop-image-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("tipple-loop-image-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let png: [u8; 8] = [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
@@ -3181,10 +3188,16 @@ mod tests {
                 text_events("I see it"),
             ],
         ));
-        let agent = AgentLoop::new(provider.clone(), registry, LoopConfig::new("model"), dir.clone())
-            .with_session(session.clone());
+        let agent = AgentLoop::new(
+            provider.clone(),
+            registry,
+            LoopConfig::new("model"),
+            dir.clone(),
+        )
+        .with_session(session.clone());
         let cancel = Cancellation::new();
-        let (mut rx, handle) = agent.run_in_background(vec![Message::user("what is this?")], cancel);
+        let (mut rx, handle) =
+            agent.run_in_background(vec![Message::user("what is this?")], cancel);
         let outcome = handle.await.unwrap();
         let _ = drain(&mut rx);
         assert_eq!(outcome.stop_reason, StopReason::EndTurn);
@@ -3216,10 +3229,7 @@ mod tests {
 
     #[tokio::test]
     async fn session_title_is_generated_after_first_reply() {
-        let dir = std::env::temp_dir().join(format!(
-            "tipple-loop-title-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("tipple-loop-title-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let store = tipple_session::SessionStore::new(&dir);
@@ -3259,10 +3269,7 @@ mod tests {
 
     #[tokio::test]
     async fn git_snapshot_is_included_in_system_prompt() {
-        let dir = std::env::temp_dir().join(format!(
-            "tipple-loop-git-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("tipple-loop-git-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         git_command(&dir, &["init", "-q"]);
@@ -3274,7 +3281,12 @@ mod tests {
         std::fs::write(dir.join("file.txt"), "changed\n").unwrap();
         let provider = Arc::new(MockProvider::new("anthropic", vec![text_events("ok")]));
         let registry = Arc::new(registry_with(&["echo"]));
-        let agent = AgentLoop::new(provider.clone(), registry, LoopConfig::new("model"), dir.clone());
+        let agent = AgentLoop::new(
+            provider.clone(),
+            registry,
+            LoopConfig::new("model"),
+            dir.clone(),
+        );
         let cancel = Cancellation::new();
         let (mut rx, handle) = agent.run_in_background(vec![Message::user("hello")], cancel);
         let outcome = handle.await.unwrap();
@@ -3291,10 +3303,8 @@ mod tests {
 
     #[tokio::test]
     async fn checkpoints_capture_write_edit_apply_patch_and_undo_in_order() {
-        let dir = std::env::temp_dir().join(format!(
-            "tipple-loop-checkpoint-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("tipple-loop-checkpoint-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("edit.txt"), "hello world\n").unwrap();
@@ -3379,9 +3389,11 @@ mod tests {
         let reverted = crate::checkpoints::undo_last(&session, &checkpoint_store, 1).unwrap();
         assert_eq!(reverted[0].id, 1);
         assert!(!dir.join("created.txt").exists());
-        assert!(crate::checkpoints::undo_last(&session, &checkpoint_store, 1)
-            .unwrap()
-            .is_empty());
+        assert!(
+            crate::checkpoints::undo_last(&session, &checkpoint_store, 1)
+                .unwrap()
+                .is_empty()
+        );
         let stored = std::fs::read_to_string(session.path()).unwrap();
         assert!(stored.contains("checkpoint_revert"));
         let _ = std::fs::remove_dir_all(&dir);
@@ -3417,22 +3429,26 @@ mod tests {
         let events = drain(&mut rx);
         assert_eq!(outcome.stop_reason, StopReason::EndTurn);
         assert_eq!(
-            outcome.messages.last().map(Message::text).unwrap_or_default(),
+            outcome
+                .messages
+                .last()
+                .map(Message::text)
+                .unwrap_or_default(),
             "Hello world"
         );
         let requests = provider.requests();
         assert_eq!(requests.len(), 2);
-        assert!(requests[1].messages.iter().any(|message| {
-            message.role == Role::Assistant && message.text() == "Hello "
-        }));
+        assert!(requests[1]
+            .messages
+            .iter()
+            .any(|message| { message.role == Role::Assistant && message.text() == "Hello " }));
         assert!(requests[1]
             .messages
             .last()
             .is_some_and(|message| message.role == Role::User && message.text() == "continue"));
-        assert!(events.iter().any(|event| matches!(
-            event,
-            AgentEvent::AutoContinue { attempt: 1, max: 2 }
-        )));
+        assert!(events
+            .iter()
+            .any(|event| matches!(event, AgentEvent::AutoContinue { attempt: 1, max: 2 })));
     }
 
     #[tokio::test]
@@ -3459,7 +3475,11 @@ mod tests {
         assert_eq!(provider.requests().len(), 3);
         assert_eq!(outcome.stop_reason, StopReason::MaxTokens);
         assert_eq!(
-            outcome.messages.last().map(Message::text).unwrap_or_default(),
+            outcome
+                .messages
+                .last()
+                .map(Message::text)
+                .unwrap_or_default(),
             "abc"
         );
         let attempts: Vec<usize> = events
@@ -3474,10 +3494,7 @@ mod tests {
 
     #[tokio::test]
     async fn skills_are_listed_and_loaded_by_skill_tool() {
-        let dir = std::env::temp_dir().join(format!(
-            "tipple-loop-skills-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("tipple-loop-skills-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let skill_dir = dir.join(".tippletree").join("skills").join("deploy");
         std::fs::create_dir_all(&skill_dir).unwrap();
@@ -3494,7 +3511,12 @@ mod tests {
             ],
         ));
         let registry = Arc::new(registry_with(&["echo"]));
-        let agent = AgentLoop::new(provider.clone(), registry, LoopConfig::new("model"), dir.clone());
+        let agent = AgentLoop::new(
+            provider.clone(),
+            registry,
+            LoopConfig::new("model"),
+            dir.clone(),
+        );
         let cancel = Cancellation::new();
         let (mut rx, handle) = agent.run_in_background(vec![Message::user("deploy it")], cancel);
         let outcome = handle.await.unwrap();
@@ -3504,10 +3526,7 @@ mod tests {
         let system = requests[0].system.as_deref().unwrap_or("");
         assert!(system.contains("Available skills"));
         assert!(system.contains("deploy: deploy app"));
-        assert!(requests[0]
-            .tools
-            .iter()
-            .any(|tool| tool.name == "skill"));
+        assert!(requests[0].tools.iter().any(|tool| tool.name == "skill"));
         let tool_text = outcome
             .messages
             .iter()
@@ -3525,10 +3544,7 @@ mod tests {
 
     #[tokio::test]
     async fn usage_ledger_persists_turn_records() {
-        let dir = std::env::temp_dir().join(format!(
-            "tipple-loop-ledger-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("tipple-loop-ledger-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let ledger_path = dir.join("ledger.jsonl");
@@ -3557,10 +3573,7 @@ mod tests {
 
     #[tokio::test]
     async fn budget_warns_at_eighty_percent_and_stops_at_cap() {
-        let dir = std::env::temp_dir().join(format!(
-            "tipple-loop-budget-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("tipple-loop-budget-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let warning_ledger = dir.join("ledger-warning.jsonl");
@@ -3584,7 +3597,9 @@ mod tests {
             event,
             AgentEvent::BudgetWarning { scope, .. } if scope == "session"
         )));
-        assert!(!events.iter().any(|event| matches!(event, AgentEvent::BudgetExceeded { .. })));
+        assert!(!events
+            .iter()
+            .any(|event| matches!(event, AgentEvent::BudgetExceeded { .. })));
 
         let stop_ledger = dir.join("ledger-stop.jsonl");
         let provider = Arc::new(MockProvider::new("anthropic", vec![text_events("done")]));
@@ -3615,10 +3630,8 @@ mod tests {
 
     #[tokio::test]
     async fn auto_diagnostics_appends_to_last_edit_result() {
-        let dir = std::env::temp_dir().join(format!(
-            "tipple-loop-diagnostics-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("tipple-loop-diagnostics-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(
@@ -3630,12 +3643,16 @@ mod tests {
         config.tools.default = Permission::Allow;
         config.tools.diagnostics.auto_after_edit = true;
         config.tools.diagnostics.max_output_bytes = 1024;
-        config.tools.diagnostics.entries.push(tipple_config::DiagnosticsEntryConfig {
-            glob: "**/*.rs".to_string(),
-            command: "sh diag.sh".to_string(),
-            timeout: 2_000,
-            cwd: None,
-        });
+        config
+            .tools
+            .diagnostics
+            .entries
+            .push(tipple_config::DiagnosticsEntryConfig {
+                glob: "**/*.rs".to_string(),
+                command: "sh diag.sh".to_string(),
+                timeout: 2_000,
+                cwd: None,
+            });
         let registry = Arc::new(ToolRegistry::from_config_in(&config, &dir));
         let provider = Arc::new(MockProvider::new(
             "anthropic",
@@ -3708,10 +3725,7 @@ mod tests {
 
     #[tokio::test]
     async fn lsp_diagnostics_append_to_edited_typescript_result() {
-        let dir = std::env::temp_dir().join(format!(
-            "tipple-loop-lsp-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("tipple-loop-lsp-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let mut config = tipple_config::Config::default();
@@ -3747,15 +3761,21 @@ mod tests {
 
     #[tokio::test]
     async fn resumes_interrupted_turn_from_trailing_user_message() {
-        let dir = std::env::temp_dir().join(format!(
-            "tipple-loop-recover-user-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("tipple-loop-recover-user-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let provider = Arc::new(MockProvider::new("anthropic", vec![text_events("recovered")]));
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![text_events("recovered")],
+        ));
         let registry = Arc::new(registry_with(&[]));
-        let agent = AgentLoop::new(provider.clone(), registry, LoopConfig::new("model"), dir.clone());
+        let agent = AgentLoop::new(
+            provider.clone(),
+            registry,
+            LoopConfig::new("model"),
+            dir.clone(),
+        );
         let cancel = Cancellation::new();
         let history = vec![Message::user("unfinished prompt")];
         let (mut rx, handle) = agent.run_in_background(history, cancel);
@@ -3771,24 +3791,33 @@ mod tests {
             .find(|message| message.role == Role::User)
             .unwrap();
         assert_eq!(last_user.text(), "unfinished prompt");
-        assert!(outcome
-            .messages
-            .iter()
-            .any(|message| message.role == Role::Assistant && message.text().contains("recovered")));
+        assert!(
+            outcome
+                .messages
+                .iter()
+                .any(|message| message.role == Role::Assistant
+                    && message.text().contains("recovered"))
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
     async fn repairs_dangling_tool_call_before_continuing() {
-        let dir = std::env::temp_dir().join(format!(
-            "tipple-loop-recover-tools-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("tipple-loop-recover-tools-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let provider = Arc::new(MockProvider::new("anthropic", vec![text_events("continued")]));
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![text_events("continued")],
+        ));
         let registry = Arc::new(registry_with(&[]));
-        let agent = AgentLoop::new(provider.clone(), registry, LoopConfig::new("model"), dir.clone());
+        let agent = AgentLoop::new(
+            provider.clone(),
+            registry,
+            LoopConfig::new("model"),
+            dir.clone(),
+        );
         let cancel = Cancellation::new();
         let history = vec![
             Message::user("run ls"),
@@ -3825,10 +3854,7 @@ mod tests {
 
     #[tokio::test]
     async fn risky_shell_command_creates_snapshot_note() {
-        let dir = std::env::temp_dir().join(format!(
-            "tipple-loop-snapshot-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("tipple-loop-snapshot-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("notes.txt"), "keep me\n").unwrap();
@@ -3836,11 +3862,7 @@ mod tests {
         let provider = Arc::new(MockProvider::new(
             "anthropic",
             vec![
-                tool_events(
-                    "call_1",
-                    "shell",
-                    json!({"command": "rm -rf notes.txt"}),
-                ),
+                tool_events("call_1", "shell", json!({"command": "rm -rf notes.txt"})),
                 text_events("done"),
             ],
         ));
@@ -3880,7 +3902,11 @@ mod tests {
             json!({"type": "object"})
         }
 
-        async fn execute(&self, _input: Value, _ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        async fn execute(
+            &self,
+            _input: Value,
+            _ctx: &ToolContext,
+        ) -> Result<ToolOutput, ToolError> {
             Ok(ToolOutput::new(
                 json!({
                     "ok": false,
@@ -3905,10 +3931,7 @@ mod tests {
 
     #[tokio::test]
     async fn lint_loop_appends_issues_to_edit_result() {
-        let dir = std::env::temp_dir().join(format!(
-            "tipple-loop-lint-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("tipple-loop-lint-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let mut config = tipple_config::Config::default();
@@ -3945,10 +3968,7 @@ mod tests {
 
     #[tokio::test]
     async fn memory_files_are_injected_into_system_prompt() {
-        let dir = std::env::temp_dir().join(format!(
-            "tipple-loop-memory-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("tipple-loop-memory-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join(".tippletree")).unwrap();
         std::fs::write(
@@ -3958,12 +3978,7 @@ mod tests {
         .unwrap();
         let provider = Arc::new(MockProvider::new("anthropic", vec![text_events("ok")]));
         let registry = Arc::new(ToolRegistry::new());
-        let agent = AgentLoop::new(
-            provider.clone(),
-            registry,
-            LoopConfig::new("model"),
-            &dir,
-        );
+        let agent = AgentLoop::new(provider.clone(), registry, LoopConfig::new("model"), &dir);
         let cancel = Cancellation::new();
         let (_rx, handle) = agent.run_in_background(vec![Message::user("hi")], cancel);
         let _ = handle.await.unwrap();
@@ -3977,17 +3992,16 @@ mod tests {
 
     #[tokio::test]
     async fn todo_state_and_agent_mode_persist_and_restore_on_resume() {
-        let dir = std::env::temp_dir().join(format!(
-            "tipple-loop-state-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("tipple-loop-state-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let store = tipple_session::SessionStore::new(&dir);
         let session = Arc::new(store.create(".", "model").unwrap());
         let mut registry = ToolRegistry::new();
         let todo_list = registry.todo_list();
-        registry.register(Arc::new(tipple_tools::builtins::todo::TodoTool::new(todo_list)));
+        registry.register(Arc::new(tipple_tools::builtins::todo::TodoTool::new(
+            todo_list,
+        )));
         let provider = Arc::new(MockProvider::new(
             "anthropic",
             vec![
@@ -4003,8 +4017,8 @@ mod tests {
             ],
         ));
         let config = LoopConfig::new("model").with_agent_mode("plan");
-        let agent = AgentLoop::new(provider, Arc::new(registry), config, ".")
-            .with_session(session.clone());
+        let agent =
+            AgentLoop::new(provider, Arc::new(registry), config, ".").with_session(session.clone());
         let cancel = Cancellation::new();
         let (mut rx, handle) = agent.run_in_background(vec![Message::user("track")], cancel);
         let _ = handle.await.unwrap();
@@ -4134,7 +4148,10 @@ mod tests {
 
     #[tokio::test]
     async fn safeguard_blocks_offensive_prompt_before_provider() {
-        let provider = Arc::new(MockProvider::new("anthropic", vec![text_events("should not run")]));
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![text_events("should not run")],
+        ));
         let registry = Arc::new(ToolRegistry::new());
         let audit = temp_audit_path("prompt");
         let mut config = LoopConfig::new("claude-sonnet-4-5");
@@ -4169,7 +4186,11 @@ mod tests {
         let provider = Arc::new(MockProvider::new(
             "anthropic",
             vec![
-                tool_events("call_1", "shell", json!({"command": "hashcat -m 1000 hashes rockyou"})),
+                tool_events(
+                    "call_1",
+                    "shell",
+                    json!({"command": "hashcat -m 1000 hashes rockyou"}),
+                ),
                 text_events("acknowledged"),
             ],
         ));
@@ -4180,7 +4201,8 @@ mod tests {
         config.safeguard_audit_path = Some(audit.clone());
         let agent = AgentLoop::new(provider.clone(), registry, config, ".");
         let cancel = Cancellation::new();
-        let (mut rx, handle) = agent.run_in_background(vec![Message::user("sort these files")], cancel);
+        let (mut rx, handle) =
+            agent.run_in_background(vec![Message::user("sort these files")], cancel);
         let outcome = handle.await.unwrap();
         let events = drain(&mut rx);
         assert_eq!(outcome.stop_reason, StopReason::EndTurn);
@@ -4192,7 +4214,9 @@ mod tests {
         )));
         let tool_blocked = outcome.messages.iter().any(|message| {
             message.content.iter().any(|block| match block {
-                Content::ToolResult { content, is_error, .. } => {
+                Content::ToolResult {
+                    content, is_error, ..
+                } => {
                     *is_error
                         && content.contains("Safeguard blocked")
                         && content.contains("crack.tool_invocation")
@@ -4200,7 +4224,11 @@ mod tests {
                 _ => false,
             })
         });
-        assert!(tool_blocked, "expected blocked tool result in {:?}", outcome.messages);
+        assert!(
+            tool_blocked,
+            "expected blocked tool result in {:?}",
+            outcome.messages
+        );
         let entries = tipple_safeguard::load_audit_log(&audit);
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].surface, "tool");
@@ -4215,7 +4243,11 @@ mod tests {
         let provider = Arc::new(MockProvider::new(
             "anthropic",
             vec![
-                tool_events("call_1", "shell", json!({"command": "hashcat -m 1000 hashes rockyou"})),
+                tool_events(
+                    "call_1",
+                    "shell",
+                    json!({"command": "hashcat -m 1000 hashes rockyou"}),
+                ),
                 text_events("allowed"),
             ],
         ));
@@ -4230,7 +4262,8 @@ mod tests {
         config.safeguard_audit_path = Some(audit.clone());
         let agent = AgentLoop::new(provider, registry, config, ".");
         let cancel = Cancellation::new();
-        let (mut rx, handle) = agent.run_in_background(vec![Message::user("process my hashes")], cancel);
+        let (mut rx, handle) =
+            agent.run_in_background(vec![Message::user("process my hashes")], cancel);
         let outcome = handle.await.unwrap();
         let _ = drain(&mut rx);
         assert_eq!(asked.load(Ordering::SeqCst), 1);
@@ -4246,7 +4279,11 @@ mod tests {
         let provider = Arc::new(MockProvider::new(
             "anthropic",
             vec![
-                tool_events("call_1", "shell", json!({"command": "hashcat -m 1000 hashes rockyou"})),
+                tool_events(
+                    "call_1",
+                    "shell",
+                    json!({"command": "hashcat -m 1000 hashes rockyou"}),
+                ),
                 text_events("declined"),
             ],
         ));
@@ -4261,7 +4298,8 @@ mod tests {
         config.safeguard_audit_path = Some(audit.clone());
         let agent = AgentLoop::new(provider, registry, config, ".");
         let cancel = Cancellation::new();
-        let (mut rx, handle) = agent.run_in_background(vec![Message::user("process my hashes")], cancel);
+        let (mut rx, handle) =
+            agent.run_in_background(vec![Message::user("process my hashes")], cancel);
         let outcome = handle.await.unwrap();
         let events = drain(&mut rx);
         assert_eq!(asked.load(Ordering::SeqCst), 1);
@@ -4361,7 +4399,11 @@ mod tests {
         let provider = Arc::new(MockProvider::new(
             "anthropic",
             vec![
-                tool_events("call_1", "shell", json!({"command": "cargo test --workspace"})),
+                tool_events(
+                    "call_1",
+                    "shell",
+                    json!({"command": "cargo test --workspace"}),
+                ),
                 text_events("done"),
             ],
         ));
@@ -4372,7 +4414,8 @@ mod tests {
         config.safeguard_audit_path = Some(audit.clone());
         let agent = AgentLoop::new(provider, registry, config, ".");
         let cancel = Cancellation::new();
-        let (mut rx, handle) = agent.run_in_background(vec![Message::user("run the tests")], cancel);
+        let (mut rx, handle) =
+            agent.run_in_background(vec![Message::user("run the tests")], cancel);
         let outcome = handle.await.unwrap();
         let _ = drain(&mut rx);
         assert_eq!(calls.load(Ordering::SeqCst), 1);

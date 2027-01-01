@@ -134,9 +134,7 @@ impl HookEngine {
                         current_args = Some(args.clone());
                         outcome.args = Some(args);
                     }
-                    let context = reply
-                        .context
-                        .filter(|context| !context.trim().is_empty());
+                    let context = reply.context.filter(|context| !context.trim().is_empty());
                     if let Some(context) = context.clone() {
                         outcome.context.push(context);
                     }
@@ -156,7 +154,9 @@ impl HookEngine {
                             break;
                         }
                         let message = format!("hook for {} blocked: {reason}", event.as_str());
-                        outcome.context.push(format!("Hook blocked {}: {reason}", event.as_str()));
+                        outcome
+                            .context
+                            .push(format!("Hook blocked {}: {reason}", event.as_str()));
                         outcome.warnings.push(message);
                         continue;
                     }
@@ -274,9 +274,7 @@ async fn run_hook(
     };
     let read_stdout = read_capped(stdout, MAX_HOOK_OUTPUT_BYTES);
     let read_stderr = read_capped(stderr, MAX_HOOK_OUTPUT_BYTES);
-    let wait = async {
-        child.wait().await
-    };
+    let wait = async { child.wait().await };
     let timeout_ms = entry.timeout.max(1);
     let joined = tokio::time::timeout(Duration::from_millis(timeout_ms), async {
         let (_, out, err, status) = tokio::join!(writer, read_stdout, read_stderr, wait);
@@ -395,10 +393,7 @@ fn parse_success(event: HookEvent, stdout: &str, _stderr: &str) -> Result<HookRe
     Ok(reply)
 }
 
-async fn read_capped<R: AsyncRead + Unpin>(
-    reader: Option<R>,
-    max_bytes: usize,
-) -> (Vec<u8>, bool) {
+async fn read_capped<R: AsyncRead + Unpin>(reader: Option<R>, max_bytes: usize) -> (Vec<u8>, bool) {
     let Some(mut reader) = reader else {
         return (Vec::new(), false);
     };

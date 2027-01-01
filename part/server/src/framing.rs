@@ -93,8 +93,14 @@ mod tests {
     async fn reads_ndjson_and_content_length_frames() {
         let input = b"{\"a\":1}\nContent-Length: 7\r\nX-Test: 1\r\n\r\n{\"b\":2}";
         let mut reader = BufReader::new(&input[..]);
-        assert_eq!(read_message(&mut reader).await.unwrap().unwrap(), "{\"a\":1}");
-        assert_eq!(read_message(&mut reader).await.unwrap().unwrap(), "{\"b\":2}");
+        assert_eq!(
+            read_message(&mut reader).await.unwrap().unwrap(),
+            "{\"a\":1}"
+        );
+        assert_eq!(
+            read_message(&mut reader).await.unwrap().unwrap(),
+            "{\"b\":2}"
+        );
         assert!(read_message(&mut reader).await.unwrap().is_none());
     }
 

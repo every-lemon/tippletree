@@ -91,8 +91,9 @@ impl ImageContent {
                 bytes.len()
             ));
         }
-        let media = ImageMediaType::sniff(bytes)
-            .ok_or_else(|| "unsupported image type (expected png, jpeg, gif, or webp)".to_string())?;
+        let media = ImageMediaType::sniff(bytes).ok_or_else(|| {
+            "unsupported image type (expected png, jpeg, gif, or webp)".to_string()
+        })?;
         Ok(Self {
             media_type: media.mime().to_string(),
             source: ImageSource::Path { path: path.into() },
@@ -115,8 +116,9 @@ impl ImageContent {
         let media = match media_type {
             Some(mime) => ImageMediaType::from_mime(mime)
                 .ok_or_else(|| format!("unsupported image media type: {mime}"))?,
-            None => ImageMediaType::sniff(bytes)
-                .ok_or_else(|| "unsupported image type (expected png, jpeg, gif, or webp)".to_string())?,
+            None => ImageMediaType::sniff(bytes).ok_or_else(|| {
+                "unsupported image type (expected png, jpeg, gif, or webp)".to_string()
+            })?,
         };
         Ok(Self {
             media_type: media.mime().to_string(),
@@ -205,19 +207,32 @@ pub fn image_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
             }
             let marker = bytes[index + 1];
             index += 2;
-            if marker == 0xd8 || marker == 0xd9 || marker == 0x01 || (0xd0..=0xd7).contains(&marker) {
+            if marker == 0xd8 || marker == 0xd9 || marker == 0x01 || (0xd0..=0xd7).contains(&marker)
+            {
                 continue;
             }
             if index + 2 > bytes.len() {
                 break;
             }
             let length = u16::from_be_bytes([bytes[index], bytes[index + 1]]) as usize;
-            if matches!(marker, 0xc0 | 0xc1 | 0xc2 | 0xc3 | 0xc5 | 0xc6 | 0xc7 | 0xc9 | 0xca | 0xcb | 0xcd | 0xce | 0xcf) {
+            if matches!(
+                marker,
+                0xc0 | 0xc1
+                    | 0xc2
+                    | 0xc3
+                    | 0xc5
+                    | 0xc6
+                    | 0xc7
+                    | 0xc9
+                    | 0xca
+                    | 0xcb
+                    | 0xcd
+                    | 0xce
+                    | 0xcf
+            ) {
                 if index + 7 <= bytes.len() {
-                    let height =
-                        u16::from_be_bytes([bytes[index + 3], bytes[index + 4]]) as u32;
-                    let width =
-                        u16::from_be_bytes([bytes[index + 5], bytes[index + 6]]) as u32;
+                    let height = u16::from_be_bytes([bytes[index + 3], bytes[index + 4]]) as u32;
+                    let width = u16::from_be_bytes([bytes[index + 5], bytes[index + 6]]) as u32;
                     return Some((width, height));
                 }
                 break;
@@ -231,8 +246,10 @@ pub fn image_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     if bytes.len() >= 30 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
         match &bytes[12..16] {
             b"VP8X" => {
-                let width = 1 + (bytes[24] as u32 | (bytes[25] as u32) << 8 | (bytes[26] as u32) << 16);
-                let height = 1 + (bytes[27] as u32 | (bytes[28] as u32) << 8 | (bytes[29] as u32) << 16);
+                let width =
+                    1 + (bytes[24] as u32 | (bytes[25] as u32) << 8 | (bytes[26] as u32) << 16);
+                let height =
+                    1 + (bytes[27] as u32 | (bytes[28] as u32) << 8 | (bytes[29] as u32) << 16);
                 return Some((width, height));
             }
             b"VP8 " if bytes.len() >= 30 => {
@@ -250,10 +267,7 @@ pub fn save_attachment(bytes: &[u8], media_type: Option<&str>) -> Result<ImageCo
     let image = ImageContent::from_bytes(bytes, media_type, MAX_IMAGE_BYTES)?;
     let media = ImageMediaType::from_mime(&image.media_type)
         .ok_or_else(|| "unsupported image type".to_string())?;
-    let hash = image
-        .hash
-        .clone()
-        .unwrap_or_else(|| content_hash(bytes));
+    let hash = image.hash.clone().unwrap_or_else(|| content_hash(bytes));
     let dir = tipple_config::paths().state_dir.join("attachments");
     fs::create_dir_all(&dir).map_err(|err| format!("cannot create attachment dir: {err}"))?;
     let path = dir.join(format!("{hash}.{}", media.extension()));
@@ -281,8 +295,14 @@ pub fn clipboard_image() -> Result<(Vec<u8>, String), String> {
     let attempts: [(&str, &[&str]); 4] = [
         ("wl-paste", &["--no-newline", "--type", "image/png"]),
         ("wl-paste", &["--no-newline", "--type", "image/jpeg"]),
-        ("xclip", &["-selection", "clipboard", "-t", "image/png", "-o"]),
-        ("xclip", &["-selection", "clipboard", "-t", "image/jpeg", "-o"]),
+        (
+            "xclip",
+            &["-selection", "clipboard", "-t", "image/png", "-o"],
+        ),
+        (
+            "xclip",
+            &["-selection", "clipboard", "-t", "image/jpeg", "-o"],
+        ),
     ];
     for (program, args) in attempts {
         if let Ok(output) = std::process::Command::new(program).args(args).output() {

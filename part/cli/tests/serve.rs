@@ -101,7 +101,10 @@ fn serve_streams_demo_turn_and_exits_on_eof() {
     );
     let new_session = recv(&rx);
     assert_eq!(new_session["id"], 2);
-    let session_id = new_session["result"]["sessionId"].as_str().unwrap().to_string();
+    let session_id = new_session["result"]["sessionId"]
+        .as_str()
+        .unwrap()
+        .to_string();
     assert_eq!(new_session["result"]["provider"], "demo");
     assert_eq!(new_session["result"]["agent"], "general");
 

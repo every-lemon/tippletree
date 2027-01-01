@@ -4,8 +4,8 @@ use serde_json::{json, Value};
 
 use crate::registry::Tool;
 use crate::types::{ToolContext, ToolDisplay, ToolError, ToolKind, ToolOutput};
-use tipple_sandbox::PathMode;
 use crate::util::{first_lines, path_to_display};
+use tipple_sandbox::PathMode;
 
 pub struct WriteTool;
 
@@ -40,14 +40,15 @@ impl Tool for WriteTool {
             .get("content")
             .and_then(Value::as_str)
             .ok_or_else(|| ToolError::InvalidArgs("missing content".to_string()))?;
-        let force = input
-            .get("force")
-            .and_then(Value::as_bool)
-            .unwrap_or(false);
+        let force = input.get("force").and_then(Value::as_bool).unwrap_or(false);
         let full_path = ctx.check_path(path, PathMode::Write)?;
         if !force {
             if let Err(message) = ctx.ensure_fresh(&full_path) {
-                return Ok(ToolOutput::error(ToolKind::Write, path.to_string(), message));
+                return Ok(ToolOutput::error(
+                    ToolKind::Write,
+                    path.to_string(),
+                    message,
+                ));
             }
         }
         if let Some(parent) = full_path.parent() {
@@ -77,11 +78,17 @@ mod tests {
         let ctx = ToolContext::new(&dir);
         let write = WriteTool;
         let written = write
-            .execute(json!({"path": "nested/a.txt", "content": "hello world\n"}), &ctx)
+            .execute(
+                json!({"path": "nested/a.txt", "content": "hello world\n"}),
+                &ctx,
+            )
             .await
             .unwrap();
         assert!(!written.is_error);
-        assert_eq!(fs::read_to_string(dir.join("nested/a.txt")).unwrap(), "hello world\n");
+        assert_eq!(
+            fs::read_to_string(dir.join("nested/a.txt")).unwrap(),
+            "hello world\n"
+        );
 
         let edit = EditTool;
         let edited = edit
@@ -93,7 +100,10 @@ mod tests {
             .unwrap();
         assert!(!edited.is_error);
         assert!(edited.display.diff.unwrap().contains("+hello tipple"));
-        assert_eq!(fs::read_to_string(dir.join("nested/a.txt")).unwrap(), "hello tipple\n");
+        assert_eq!(
+            fs::read_to_string(dir.join("nested/a.txt")).unwrap(),
+            "hello tipple\n"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -221,8 +221,8 @@ impl JobRegistry {
         fs::create_dir_all(&self.root)?;
         let path = self.record_path(&record.id);
         let temp = path.with_extension("json.tmp");
-        let body = serde_json::to_string_pretty(record)
-            .map_err(|err| JobError::Io(err.to_string()))?;
+        let body =
+            serde_json::to_string_pretty(record).map_err(|err| JobError::Io(err.to_string()))?;
         fs::write(&temp, body)?;
         fs::rename(&temp, &path)?;
         Ok(())
@@ -334,7 +334,12 @@ impl JobRegistry {
         Ok(String::from_utf8_lossy(&buffer).into_owned())
     }
 
-    pub fn tail_after(&self, id: &str, offset: u64, max_bytes: usize) -> Result<(String, u64), JobError> {
+    pub fn tail_after(
+        &self,
+        id: &str,
+        offset: u64,
+        max_bytes: usize,
+    ) -> Result<(String, u64), JobError> {
         let path = self.log_path(id);
         let mut file = match fs::File::open(&path) {
             Ok(file) => file,
@@ -351,10 +356,7 @@ impl JobRegistry {
         if buffer.len() > max_bytes {
             let skip = buffer.len() - max_bytes;
             buffer.drain(0..skip);
-            return Ok((
-                String::from_utf8_lossy(&buffer).into_owned(),
-                len,
-            ));
+            return Ok((String::from_utf8_lossy(&buffer).into_owned(), len));
         }
         Ok((String::from_utf8_lossy(&buffer).into_owned(), len))
     }

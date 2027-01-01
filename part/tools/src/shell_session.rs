@@ -134,7 +134,8 @@ impl ShellSession {
                 });
             }
             let mut line = String::new();
-            let read = match tokio::time::timeout(remaining, self.reader.read_line(&mut line)).await {
+            let read = match tokio::time::timeout(remaining, self.reader.read_line(&mut line)).await
+            {
                 Ok(Ok(read)) => read,
                 Ok(Err(err)) => return Err(format!("persistent shell read failed: {err}")),
                 Err(_) => {
@@ -210,7 +211,10 @@ mod tests {
             .run("echo $DEMO_VALUE; pwd", None, 5_000)
             .await
             .unwrap();
-        assert_eq!(second.output.trim(), format!("hello\n{}", dir.join("sub").display()));
+        assert_eq!(
+            second.output.trim(),
+            format!("hello\n{}", dir.join("sub").display())
+        );
         assert_eq!(second.exit_code, 0);
         let failing = session.run("false", None, 5_000).await.unwrap();
         assert_eq!(failing.exit_code, 1);

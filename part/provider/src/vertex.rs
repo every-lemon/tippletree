@@ -87,7 +87,12 @@ fn read_credentials_file(path: &Path) -> Result<CredentialKind, String> {
             path.display()
         )
     })?;
-    if let Some(client_email) = nonempty(value.get("client_email").and_then(Value::as_str).map(str::to_string)) {
+    if let Some(client_email) = nonempty(
+        value
+            .get("client_email")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+    ) {
         let private_key = nonempty(
             value
                 .get("private_key")
@@ -95,8 +100,13 @@ fn read_credentials_file(path: &Path) -> Result<CredentialKind, String> {
                 .map(str::to_string),
         )
         .ok_or_else(|| "Vertex service account credentials are missing private_key".to_string())?;
-        let token_uri = nonempty(value.get("token_uri").and_then(Value::as_str).map(str::to_string))
-            .unwrap_or_else(|| DEFAULT_TOKEN_URI.to_string());
+        let token_uri = nonempty(
+            value
+                .get("token_uri")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+        )
+        .unwrap_or_else(|| DEFAULT_TOKEN_URI.to_string());
         return Ok(CredentialKind::ServiceAccount {
             client_email,
             private_key,
@@ -109,8 +119,13 @@ fn read_credentials_file(path: &Path) -> Result<CredentialKind, String> {
             .and_then(Value::as_str)
             .map(str::to_string),
     ) {
-        let client_id = nonempty(value.get("client_id").and_then(Value::as_str).map(str::to_string))
-            .ok_or_else(|| "Vertex user credentials are missing client_id".to_string())?;
+        let client_id = nonempty(
+            value
+                .get("client_id")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+        )
+        .ok_or_else(|| "Vertex user credentials are missing client_id".to_string())?;
         let client_secret = nonempty(
             value
                 .get("client_secret")
@@ -118,8 +133,13 @@ fn read_credentials_file(path: &Path) -> Result<CredentialKind, String> {
                 .map(str::to_string),
         )
         .ok_or_else(|| "Vertex user credentials are missing client_secret".to_string())?;
-        let token_uri = nonempty(value.get("token_uri").and_then(Value::as_str).map(str::to_string))
-            .unwrap_or_else(|| DEFAULT_TOKEN_URI.to_string());
+        let token_uri = nonempty(
+            value
+                .get("token_uri")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+        )
+        .unwrap_or_else(|| DEFAULT_TOKEN_URI.to_string());
         return Ok(CredentialKind::AuthorizedUser {
             client_id,
             client_secret,
@@ -261,10 +281,7 @@ pub fn service_account_jwt(
     ))
 }
 
-fn parse_token_response(
-    status: u16,
-    body: &str,
-) -> Result<(String, Option<u64>), ProviderError> {
+fn parse_token_response(status: u16, body: &str) -> Result<(String, Option<u64>), ProviderError> {
     if !(200..300).contains(&status) {
         return Err(ProviderError::Config(format!(
             "Vertex token exchange failed (status {status}): {}",
@@ -279,16 +296,15 @@ fn parse_token_response(
             .and_then(Value::as_str)
             .map(str::to_string),
     )
-    .ok_or_else(|| ProviderError::Parse("Vertex token response is missing access_token".to_string()))?;
-    let expires_in = value
-        .get("expires_in")
-        .and_then(Value::as_u64)
-        .or_else(|| {
-            value
-                .get("expires_in")
-                .and_then(Value::as_str)
-                .and_then(|raw| raw.parse::<u64>().ok())
-        });
+    .ok_or_else(|| {
+        ProviderError::Parse("Vertex token response is missing access_token".to_string())
+    })?;
+    let expires_in = value.get("expires_in").and_then(Value::as_u64).or_else(|| {
+        value
+            .get("expires_in")
+            .and_then(Value::as_str)
+            .and_then(|raw| raw.parse::<u64>().ok())
+    });
     Ok((token, expires_in))
 }
 
@@ -505,9 +521,7 @@ mod tests {
         let mut provider = tipple_config::ProviderConfig::default();
         provider.project = project.map(str::to_string);
         provider.credentials = Some(path.to_string());
-        config
-            .providers
-            .insert("vertex".to_string(), provider);
+        config.providers.insert("vertex".to_string(), provider);
         config
     }
 
@@ -522,9 +536,7 @@ mod tests {
         })
     }
 
-    async fn mock_token_server(
-        response_body: String,
-    ) -> (String, Arc<Mutex<Vec<String>>>) {
+    async fn mock_token_server(response_body: String) -> (String, Arc<Mutex<Vec<String>>>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let requests = Arc::new(Mutex::new(Vec::new()));
@@ -579,7 +591,8 @@ mod tests {
     #[tokio::test]
     async fn mints_and_caches_service_account_token() {
         let (token_uri, requests) = mock_token_server(
-            r#"{"access_token":"vertex-token","expires_in":3600,"token_type":"Bearer"}"#.to_string(),
+            r#"{"access_token":"vertex-token","expires_in":3600,"token_type":"Bearer"}"#
+                .to_string(),
         )
         .await;
         let dir = temp_dir("sa");
@@ -639,9 +652,15 @@ mod tests {
         assert_eq!(provider.access_token().await.unwrap(), "adc-token");
         let requests = requests.lock().unwrap();
         let body = &requests[0];
-        assert_eq!(form_value(body, "grant_type").as_deref(), Some("refresh_token"));
+        assert_eq!(
+            form_value(body, "grant_type").as_deref(),
+            Some("refresh_token")
+        );
         assert_eq!(form_value(body, "client_id").as_deref(), Some("client-id"));
-        assert_eq!(form_value(body, "refresh_token").as_deref(), Some("refresh-token"));
+        assert_eq!(
+            form_value(body, "refresh_token").as_deref(),
+            Some("refresh-token")
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -673,8 +692,7 @@ mod tests {
                 ..Default::default()
             },
         );
-        let missing_credentials =
-            VertexProvider::from_config_with_env(&project_only, &|_| None);
+        let missing_credentials = VertexProvider::from_config_with_env(&project_only, &|_| None);
         assert!(missing_credentials
             .err()
             .unwrap()
