@@ -3,6 +3,7 @@ pub mod attach_commands;
 pub mod chat;
 pub mod config_commands;
 pub mod doctor;
+pub mod env_commands;
 pub mod eval_commands;
 pub mod extension_commands;
 pub mod init_commands;
@@ -935,6 +936,8 @@ pub enum Command {
     Jobs(JobsArgs),
     #[command(about = "Inspect the safeguard policy, check text, and read its audit log")]
     Safeguard(SafeguardArgs),
+    #[command(about = "List, show, or run environment recipes from .tippletree/env.md")]
+    Env(EnvArgs),
     #[command(about = "Attach to a running session from another terminal")]
     Attach(AttachArgs),
     #[command(about = "Run the second-opinion review gate on the working-tree diff")]
@@ -1008,6 +1011,30 @@ pub enum SafeguardAction {
         tail: usize,
         #[arg(long, help = "Emit raw JSON lines")]
         json: bool,
+    },
+}
+
+#[derive(Args, Debug)]
+pub struct EnvArgs {
+    #[command(subcommand)]
+    pub action: Option<EnvAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum EnvAction {
+    #[command(about = "List environment recipes from .tippletree/env.md")]
+    List,
+    #[command(about = "Show one environment recipe")]
+    Show {
+        #[arg(help = "Recipe name")]
+        name: String,
+    },
+    #[command(about = "Run one environment recipe in the workspace")]
+    Run {
+        #[arg(help = "Recipe name")]
+        name: String,
+        #[arg(long, help = "Print the commands without running them")]
+        dry_run: bool,
     },
 }
 
@@ -3834,6 +3861,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Git(args)) => git_command(args, cli.cwd.clone()),
         Some(Command::Jobs(args)) => jobs_command(args),
         Some(Command::Safeguard(args)) => safeguard_commands::safeguard_command(args),
+        Some(Command::Env(args)) => env_commands::env_command(args),
         Some(Command::Attach(args)) => attach_commands::attach_command(args),
         Some(Command::Review(args)) => with_runtime(review_command(args)),
         Some(Command::Pr(args)) => pr_command(args, cli.cwd.clone()),
@@ -5123,6 +5151,39 @@ mod tests {
                 assert_eq!(args.args, vec!["status".to_string(), "--short".to_string()])
             }
             _ => panic!("expected git command"),
+        }
+    }
+
+    #[test]
+    fn env_command_parses_list_show_and_run() {
+        let cli = Cli::try_parse_from(["tipple", "env"]).unwrap();
+        match cli.command {
+            Some(Command::Env(args)) => assert!(args.action.is_none()),
+            _ => panic!("expected env command"),
+        }
+        let cli = Cli::try_parse_from(["tipple", "env", "list"]).unwrap();
+        match cli.command {
+            Some(Command::Env(args)) => assert!(matches!(args.action, Some(EnvAction::List))),
+            _ => panic!("expected env command"),
+        }
+        let cli = Cli::try_parse_from(["tipple", "env", "show", "test"]).unwrap();
+        match cli.command {
+            Some(Command::Env(args)) => match args.action {
+                Some(EnvAction::Show { name }) => assert_eq!(name, "test"),
+                _ => panic!("expected env show"),
+            },
+            _ => panic!("expected env command"),
+        }
+        let cli = Cli::try_parse_from(["tipple", "env", "run", "test", "--dry-run"]).unwrap();
+        match cli.command {
+            Some(Command::Env(args)) => match args.action {
+                Some(EnvAction::Run { name, dry_run }) => {
+                    assert_eq!(name, "test");
+                    assert!(dry_run);
+                }
+                _ => panic!("expected env run"),
+            },
+            _ => panic!("expected env command"),
         }
     }
 }

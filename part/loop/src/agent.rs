@@ -585,6 +585,13 @@ impl AgentLoop {
             });
         }
         let context_prompt = context_bundle.prompt();
+        let env_recipes = tipple_config::EnvRecipes::from_cwd(&self.cwd);
+        for warning in &env_recipes.warnings {
+            let _ = sink.send(AgentEvent::Error {
+                message: format!("environment recipes: {warning}"),
+            });
+        }
+        let env_prompt = env_recipes.prompt();
         let providers = self.available_providers();
         let main_role = self.main_role();
         let routes = self.role_routes(main_role, &providers);
@@ -1048,6 +1055,12 @@ impl AgentLoop {
                 if let Some(system) = effective_system.as_mut() {
                     system.push_str("\n\n");
                     system.push_str(&memory_prompt);
+                }
+            }
+            if !env_prompt.is_empty() {
+                if let Some(system) = effective_system.as_mut() {
+                    system.push_str("\n\n");
+                    system.push_str(&env_prompt);
                 }
             }
             for context_text in &hook_context {
@@ -3987,6 +4000,30 @@ mod tests {
         let system = requests[0].system.clone().unwrap_or_default();
         assert!(system.contains("Project memory:"));
         assert!(system.contains("this repo uses uv"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn env_recipes_are_injected_into_system_prompt() {
+        let dir = std::env::temp_dir().join(format!("tipple-loop-env-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".tippletree")).unwrap();
+        std::fs::write(
+            dir.join(".tippletree").join("env.md"),
+            "## Test\nRun the suite\n```sh\ncargo test\n```\n",
+        )
+        .unwrap();
+        let provider = Arc::new(MockProvider::new("anthropic", vec![text_events("ok")]));
+        let registry = Arc::new(ToolRegistry::new());
+        let agent = AgentLoop::new(provider.clone(), registry, LoopConfig::new("model"), &dir);
+        let cancel = Cancellation::new();
+        let (_rx, handle) = agent.run_in_background(vec![Message::user("hi")], cancel);
+        let _ = handle.await.unwrap();
+        let requests = provider.requests();
+        assert_eq!(requests.len(), 1);
+        let system = requests[0].system.clone().unwrap_or_default();
+        assert!(system.contains("Environment recipes from"));
+        assert!(system.contains("- Test: Run the suite `cargo test`"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

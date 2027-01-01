@@ -9,6 +9,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 pub mod agents;
 pub mod commands;
 pub mod context;
+pub mod env_recipe;
 pub mod frontmatter;
 pub mod hooks;
 pub mod install;
@@ -24,6 +25,9 @@ pub use commands::{
     CommandLoader, CommandResolver, CommandTemplate,
 };
 pub use context::{ConfigLoader, ContextBundle, ContextDocument, ContextLoader, ContextScope};
+pub use env_recipe::{
+    parse_env_recipes, EnvRecipe, EnvRecipes, ENV_RECIPE_DIR, ENV_RECIPE_FILE, MAX_RECIPES,
+};
 pub use hooks::{HookEntry, HookEvent, HooksConfig, HOOK_EVENTS};
 pub use install::{
     install_plugin_repo, install_skill_repo, list_plugins, remove_plugin, remove_skill,
