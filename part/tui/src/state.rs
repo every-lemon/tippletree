@@ -34,7 +34,7 @@ pub const BUILTIN_AGENTS: [(&str, &str); 3] = [
 
 pub const LONG_TURN_MS: u64 = 1500;
 
-pub const COMMANDS: [(&str, &str); 33] = [
+pub const COMMANDS: [(&str, &str); 34] = [
     ("/agent", "Switch agent mode (general, plan, explore)"),
     ("/usage", "Show usage totals from the ledger"),
     ("/cwd", "Switch workspace directory"),
@@ -55,6 +55,7 @@ pub const COMMANDS: [(&str, &str); 33] = [
     ("/ci", "Watch pull request CI checks and attempt fixes"),
     ("/issue", "Load a tracker issue into context"),
     ("/commit", "Scan staged changes for secrets and commit"),
+    ("/audit", "Audit dependencies for known vulnerabilities"),
     ("/compact", "Compact the conversation now"),
     ("/model", "Switch the active model"),
     ("/sessions", "New fetch, resume, or delete sessions"),
@@ -1137,6 +1138,7 @@ pub enum Effect {
     },
     IssueCommand(String),
     CommitCommand(String),
+    AuditCommand(String),
     RefreshSessions,
     DeleteSession(String),
     SaveProvider {
@@ -1799,6 +1801,19 @@ impl TuiState {
                 "Scan staged changes for secrets and commit",
                 "/commit",
                 &["commit", "secret", "scan", "save"],
+            ),
+            PaletteItem::new(
+                "cmd:/audit",
+                "Dependency audit",
+                "Audit dependencies for known vulnerabilities",
+                "/audit",
+                &[
+                    "audit",
+                    "security",
+                    "vulnerabilities",
+                    "cargo audit",
+                    "npm audit",
+                ],
             ),
             PaletteItem::new(
                 "cmd:/pr",
@@ -5476,6 +5491,9 @@ impl TuiState {
             "/commit" => {
                 return vec![Effect::CommitCommand(argument.trim().to_string())];
             }
+            "/audit" => {
+                return vec![Effect::AuditCommand(argument.trim().to_string())];
+            }
             "/undo" => {
                 return vec![Effect::UndoLast];
             }
@@ -7500,6 +7518,17 @@ mod tests {
             effects,
             vec![Effect::CommitCommand("--all fix parser".to_string())]
         );
+    }
+
+    #[test]
+    fn audit_command_emits_audit_command_effect() {
+        let mut state = TuiState::new();
+        typed(&mut state, "/audit");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(effects, vec![Effect::AuditCommand(String::new())]);
+        typed(&mut state, "/audit --fix");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(effects, vec![Effect::AuditCommand("--fix".to_string())]);
     }
 
     #[test]

@@ -847,6 +847,19 @@ pub struct UsageArgs {
     pub json: bool,
 }
 
+#[derive(Args, Debug)]
+pub struct AuditArgs {
+    #[arg(long, help = "Emit the audit result as JSON")]
+    pub json: bool,
+    #[arg(
+        long,
+        help = "Attempt to fix vulnerabilities automatically (npm audit fix, cargo audit fix)"
+    )]
+    pub fix: bool,
+    #[arg(long, help = "Override the dependency audit command")]
+    pub command: Option<String>,
+}
+
 #[derive(Subcommand, Debug)]
 pub enum MemoryAction {
     #[command(about = "Add a memory entry")]
@@ -903,6 +916,10 @@ pub enum Command {
     Commit(CommitArgs),
     #[command(about = "Show usage totals by day, model, and provider")]
     Usage(UsageArgs),
+    #[command(
+        about = "Audit dependencies for known vulnerabilities (cargo audit, npm audit, pip-audit)"
+    )]
+    Audit(AuditArgs),
     #[command(about = "List, add, or remove persistent memory entries")]
     Memory(MemoryArgs),
     #[command(about = "Check for and apply updates")]
@@ -3657,6 +3674,81 @@ fn usage_command(args: UsageArgs) -> Output {
     }
 }
 
+async fn audit_command(args: AuditArgs, cwd: Option<PathBuf>) -> Output {
+    let directory =
+        cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let config = match load_config() {
+        Ok(config) => config,
+        Err(output) => return output,
+    };
+    if args.fix {
+        return match tipple_tools::audit::run_audit_fix(&directory, config.tools.audit.timeout)
+            .await
+        {
+            Ok(result) if args.json => match serde_json::to_string_pretty(&result) {
+                Ok(json) => Output::ok(format!("{json}\n")),
+                Err(err) => Output::error(format!("tipple audit: {err}")),
+            },
+            Ok(result) => {
+                let text = tipple_tools::audit::format_audit_fix(&result);
+                let ok = result
+                    .get("ok")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false);
+                if ok {
+                    Output::ok(format!("{text}\n"))
+                } else {
+                    Output::error(text)
+                }
+            }
+            Err(err) => Output::error(format!("tipple audit: {err}")),
+        };
+    }
+    let override_command = args
+        .command
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .or(if config.tools.audit.command.trim().is_empty() {
+            None
+        } else {
+            Some(config.tools.audit.command.clone())
+        });
+    match tipple_tools::audit::run_audit(
+        &directory,
+        override_command.as_deref(),
+        config.tools.audit.timeout,
+    )
+    .await
+    {
+        Ok(result) => {
+            let ok = result
+                .get("ok")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            let text = if args.json {
+                match serde_json::to_string_pretty(&result) {
+                    Ok(json) => format!("{json}\n"),
+                    Err(err) => return Output::error(format!("tipple audit: {err}")),
+                }
+            } else {
+                format!("{}\n", tipple_tools::audit::format_audit_report(&result))
+            };
+            if ok {
+                Output::ok(text)
+            } else {
+                Output {
+                    stdout: text,
+                    stderr: String::new(),
+                    code: 1,
+                }
+            }
+        }
+        Err(err) => Output::error(format!("tipple audit: {err}")),
+    }
+}
+
 fn config_command(args: ConfigArgs) -> Output {
     let paths = tipple_config::paths();
     let exists = paths.config_file.is_file();
@@ -3823,6 +3915,7 @@ pub fn execute(cli: Cli) -> Output {
         },
 
         Some(Command::Usage(args)) => usage_command(args),
+        Some(Command::Audit(args)) => with_runtime(audit_command(args, cli.cwd.clone())),
         Some(Command::Memory(args)) => memory_command(args),
         Some(Command::Hooks(args)) => with_runtime(hooks_command(args)),
         Some(Command::Undo(args)) => undo_command(args),
@@ -4912,6 +5005,36 @@ mod tests {
                 assert!(!args.json);
             }
             _ => panic!("expected usage args"),
+        }
+    }
+
+    #[test]
+    fn audit_args_parse_fix_json_and_command_flag() {
+        let parsed = Cli::try_parse_from([
+            "tipple",
+            "audit",
+            "--fix",
+            "--json",
+            "--command",
+            "my-audit --json",
+        ])
+        .expect("audit");
+        match parsed.command {
+            Some(Command::Audit(args)) => {
+                assert!(args.fix);
+                assert!(args.json);
+                assert_eq!(args.command.as_deref(), Some("my-audit --json"));
+            }
+            _ => panic!("expected audit args"),
+        }
+        let defaults = Cli::try_parse_from(["tipple", "audit"]).expect("audit default");
+        match defaults.command {
+            Some(Command::Audit(args)) => {
+                assert!(!args.fix);
+                assert!(!args.json);
+                assert!(args.command.is_none());
+            }
+            _ => panic!("expected audit args"),
         }
     }
 

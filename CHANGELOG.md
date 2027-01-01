@@ -201,6 +201,13 @@ First release of TippleTree, a terminal coding agent.
   output into structured issues or line coverage percentages, and support
   command overrides; `[tools.lint] auto_after_edit` appends `[lint]` issues to
   edit results; documented in docs/quality.md.
+- Dependency audit: `dependency_audit` built-in tool and `tipple audit`
+  (plus chat/TUI `/audit`) run `cargo audit`, `npm audit`, or `pip-audit`, or a
+  configured command, and return vulnerabilities sorted by severity with
+  advisory id, package, version, fixed versions, and links (`--fix`,
+  `--command`, `--json`); `[tools.audit] auto_after_edit` appends `[audit]`
+  findings when an edit touches a dependency manifest; documented in
+  docs/quality.md.
 - Snapshot sandbox: the `snapshot` tool and `tipple snapshot
   list|create|restore|delete` capture the workspace filesystem (skipping VCS
   and build directories) and restore it, removing files created since the

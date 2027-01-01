@@ -642,6 +642,7 @@ impl AgentLoop {
             .config
             .lint_auto_after_edit
             .unwrap_or(quality_config.lint.auto_after_edit);
+        let audit_auto_after_edit = quality_config.audit.auto_after_edit;
         let snapshot_store = self
             .config
             .snapshot_dir
@@ -1791,6 +1792,59 @@ impl AgentLoop {
                 None => None,
             };
 
+            let audit_target = if audit_auto_after_edit {
+                let mut target = None;
+                for (index, (call, execution, _)) in hook_results.iter().enumerate() {
+                    if matches!(call.name.as_str(), "write" | "edit" | "apply_patch") {
+                        if let Execution::Completed(output) = execution {
+                            if !output.is_error
+                                && checkpoint_paths(&call.name, &call.arguments(), &self.cwd)
+                                    .iter()
+                                    .any(|path| tipple_tools::audit::is_dependency_manifest(path))
+                            {
+                                target = Some(index);
+                            }
+                        }
+                    }
+                }
+                target
+            } else {
+                None
+            };
+            let audit_summary = match audit_target {
+                Some(index) => {
+                    let execution = self
+                        .tools
+                        .execute("dependency_audit", json!({}), &context)
+                        .await;
+                    match execution {
+                        Execution::Completed(output) if !output.is_error => {
+                            let parsed = serde_json::from_str::<Value>(&output.content).ok();
+                            match parsed {
+                                Some(value)
+                                    if value
+                                        .get("count")
+                                        .and_then(Value::as_u64)
+                                        .map(|count| count > 0)
+                                        .unwrap_or(false) =>
+                                {
+                                    Some((
+                                        index,
+                                        tipple_tools::audit::format_audit_report(&value)
+                                            .chars()
+                                            .take(4000)
+                                            .collect::<String>(),
+                                    ))
+                                }
+                                _ => None,
+                            }
+                        }
+                        _ => None,
+                    }
+                }
+                None => None,
+            };
+
             for (index, (call, execution, checkpoint_ids)) in hook_results.into_iter().enumerate() {
                 match execution {
                     Execution::Completed(mut output) => {
@@ -1847,6 +1901,15 @@ impl AgentLoop {
                                     output.content.push_str("\n\n");
                                 }
                                 output.content.push_str("[lint]\n");
+                                output.content.push_str(summary);
+                            }
+                        }
+                        if let Some((target, summary)) = &audit_summary {
+                            if *target == index {
+                                if !output.content.trim().is_empty() {
+                                    output.content.push_str("\n\n");
+                                }
+                                output.content.push_str("[audit]\n");
                                 output.content.push_str(summary);
                             }
                         }

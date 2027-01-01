@@ -294,6 +294,24 @@ impl Default for CoverageConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct AuditConfig {
+    pub auto_after_edit: bool,
+    pub command: String,
+    pub timeout: u64,
+}
+
+impl Default for AuditConfig {
+    fn default() -> Self {
+        Self {
+            auto_after_edit: false,
+            command: String::new(),
+            timeout: 180_000,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ShellConfig {
     pub persistent: bool,
 }
@@ -332,6 +350,7 @@ pub struct ToolsConfig {
     pub snapshot: SnapshotConfig,
     pub lint: LintConfig,
     pub coverage: CoverageConfig,
+    pub audit: AuditConfig,
     pub shell: ShellConfig,
     pub debug: DebugConfig,
 }
@@ -348,6 +367,7 @@ impl Default for ToolsConfig {
             snapshot: SnapshotConfig::default(),
             lint: LintConfig::default(),
             coverage: CoverageConfig::default(),
+            audit: AuditConfig::default(),
             shell: ShellConfig::default(),
             debug: DebugConfig::default(),
         }

@@ -73,6 +73,7 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(snapshot::SnapshotTool::default()),
         Arc::new(quality::LintTool),
         Arc::new(quality::CoverageTool),
+        Arc::new(quality::DependencyAuditTool),
         Arc::new(ast::AstSearchTool),
         Arc::new(ast::AstEditTool),
         Arc::new(issues::IssueListTool),
