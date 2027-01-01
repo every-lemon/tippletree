@@ -79,6 +79,9 @@ validates the value before saving:
 | `compaction.enabled`, `compaction.threshold`, `compaction.keep_recent_turns` | bool, 0–1 number, integer |
 | `subagents.enabled`, `subagents.max_turns`, `subagents.max_parallel`, `subagents.timeout_secs` | bool and positive integers |
 | `sessions.auto_prune_days` | positive integer (`none`/`unset` clears) |
+| `pr_review.enabled`, `pr_review.auto_apply`, `pr_review.ignore_resolved`, `pr_review.request_review` | `true` or `false` |
+| `pr_review.max_comments` | integer at least 0 (`0` means no limit) |
+| `pr_review.ignore_users` | comma-separated author wildcard patterns (`none` clears) |
 | `tools.default` | `allow`, `ask`, or `deny` |
 | `keys.<action>` | key chord for a TUI action, e.g. `keys.quit ctrl+q` |
 
@@ -414,6 +417,16 @@ timeout = 5000
 permission = "allow"
 ```
 
+#### Snapshots: `[tools.snapshot]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `auto_before_risky` | bool | `true` | snapshot the workspace before destructive `shell` commands (`rm`, `git reset`, `git clean`, installs, ...) |
+| `max_files` | integer | `2000` | maximum files captured per snapshot |
+| `max_bytes` | integer | `52428800` | maximum bytes captured per snapshot |
+
+See [snapshots.md](snapshots.md).
+
 ### `[mcp.<name>]`
 
 MCP servers are keyed by name directly under `[mcp]` (the older
@@ -501,6 +514,22 @@ See [long-session.md](long-session.md) for logs, reports, and resuming.
 
 See [review.md](review.md) for controls.
 
+### `[second_opinion]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `enabled` | bool | `false` | review completed diffs with a different model route |
+| `provider` | string | unset | reviewer provider (defaults to the role/session route) |
+| `model` | string | unset | reviewer model (must differ from the writer model to run) |
+| `trigger` | string | `"always"` | `always`, `diff_threshold`, or `commit_or_pr` |
+| `min_diff_lines` | integer | `40` | threshold for `diff_threshold` |
+| `blocking_severities` | array | `["critical", "high"]` | severities that require resolution or a logged override |
+| `timeout_secs` | integer | `45` | per-route reviewer timeout before falling back |
+| `fallback` | array | `[]` | optional `[[second_opinion.fallback]]` routes with `model`/`provider` |
+
+Reviewer routes reuse `[roles.reviewer]` and `[general].fallback_models`.
+See [review.md](review.md#second-opinion-review-gate) for controls.
+
 ### `[subagents]`
 
 | Key | Type | Default | Meaning |
@@ -537,6 +566,63 @@ compaction routine on demand.
 ```toml
 [sessions]
 auto_prune_days = 30
+```
+
+### `[auto_pr]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `enabled` | bool | `false` | master switch for the auto-PR flow |
+| `branch_prefix` | string | `tipple/` | prefix for branches created off the default branch |
+| `draft` | bool | `false` | open pull requests as drafts by default |
+| `base` | string | unset | base branch; unset resolves `origin/HEAD`, then `main`/`master` |
+| `labels` | array of strings | `[]` | labels added to every auto-created pull request |
+| `run_on_finish` | bool | `false` | with `enabled = true`, open a PR after a successful `tipple run`; otherwise PRs are created only on request (`tipple pr create`, `/pr`, `--pr`) |
+
+```toml
+[auto_pr]
+enabled = true
+branch_prefix = "tipple/"
+draft = false
+labels = ["automated"]
+run_on_finish = false
+```
+
+Auto-PR never commits to or pushes the default branch, never force-pushes, and
+uses `gh` when available and authenticated; otherwise it pushes the branch and
+prints the exact `git push` and `gh pr create` commands. Commit subject and PR
+footer conventions can be set in `TIPPLE.md` with `commit subject:` and
+`pr footer:` lines.
+
+### `[pr_review]`
+
+The PR review assistant (`tipple pr review <number>`, chat and TUI
+`/pr review <n>`, app-server `pr/review`) reads a pull request's review and
+issue comments, ignores configured authors and resolved threads, groups the
+remaining comments by file and line, and lists them first as a dry run. With
+`--apply` (or `auto_apply = true`) it applies GitHub suggestion blocks for
+the selected comments on the current branch, commits, pushes, replies in each
+thread with what changed, resolves the thread, and re-requests review from
+reviewers who requested changes. It never switches branches or pushes to a
+branch other than the one checked out (or to a fork's branch).
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `enabled` | bool | `true` | allow the PR review assistant |
+| `max_comments` | integer | `10` | maximum comments to address in one pass (`0` means no limit) |
+| `auto_apply` | bool | `false` | apply fixes without requiring `--apply`; `false` keeps the default dry-run |
+| `ignore_users` | array of strings | `["*[bot]"]` | wildcard patterns for authors to skip (e.g. `dependabot*`, `*[bot]`) |
+| `ignore_resolved` | bool | `true` | skip threads that are already resolved |
+| `request_review` | bool | `true` | re-request review from authors who requested changes after fixes are pushed |
+
+```toml
+[pr_review]
+enabled = true
+max_comments = 10
+auto_apply = false
+ignore_users = ["*[bot]", "dependabot*"]
+ignore_resolved = true
+request_review = true
 ```
 
 ### `[budget]`

@@ -110,11 +110,13 @@ where
         cwd,
         options.config.clone(),
     );
+    let second_opinion_gate = Arc::new(SecondOpinionGate::new(out_tx.clone()));
     let mut server = Server {
         options,
         watcher,
         gate,
         review_gate,
+        second_opinion_gate,
         out_tx,
         sessions: BTreeMap::new(),
         active: None,
@@ -380,11 +382,67 @@ impl ChangeReviewer for ReviewGate {
     }
 }
 
+struct SecondOpinionGate {
+    next_id: AtomicU64,
+    out_tx: mpsc::UnboundedSender<Value>,
+    pending: Mutex<HashMap<String, oneshot::Sender<Option<String>>>>,
+}
+
+impl SecondOpinionGate {
+    fn new(out_tx: mpsc::UnboundedSender<Value>) -> Self {
+        Self {
+            next_id: AtomicU64::new(1),
+            out_tx,
+            pending: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn request(&self, report: &tipple_loop::SecondOpinionReport) -> (String, oneshot::Receiver<Option<String>>) {
+        let request_id = format!(
+            "second-opinion-{}",
+            self.next_id.fetch_add(1, Ordering::SeqCst)
+        );
+        let (tx, rx) = oneshot::channel();
+        self.pending.lock().unwrap().insert(request_id.clone(), tx);
+        let _ = self.out_tx.send(json!({
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "method": "second_opinion/request",
+            "params": {
+                "requestId": request_id,
+                "report": report
+            }
+        }));
+        (request_id, rx)
+    }
+
+    fn resolve(&self, response: &Value) {
+        let Some(id) = response.get("id").and_then(Value::as_str) else {
+            return;
+        };
+        let Some(tx) = self.pending.lock().unwrap().remove(id) else {
+            return;
+        };
+        let reason = response
+            .get("result")
+            .and_then(|result| {
+                result
+                    .get("reason")
+                    .and_then(Value::as_str)
+                    .or_else(|| result.as_str())
+                    .map(str::to_string)
+            })
+            .filter(|value| !value.trim().is_empty());
+        let _ = tx.send(reason);
+    }
+}
+
 struct Server {
     options: ServeOptions,
     watcher: tipple_config::ConfigWatcher,
     gate: Arc<ApprovalGate>,
     review_gate: Arc<ReviewGate>,
+    second_opinion_gate: Arc<SecondOpinionGate>,
     out_tx: mpsc::UnboundedSender<Value>,
     sessions: BTreeMap<String, ActiveSession>,
     active: Option<ActiveTurn>,
@@ -492,6 +550,7 @@ impl Server {
         if message.get("result").is_some() || message.get("error").is_some() {
             self.gate.resolve(&message);
             self.review_gate.resolve(&message);
+            self.second_opinion_gate.resolve(&message);
         }
     }
 
@@ -505,6 +564,8 @@ impl Server {
             "session/resume" => RequestOutcome::Immediate(self.session_resume(params)),
             "models/list" => RequestOutcome::Immediate(self.models_list(params)),
             "workspace/diff" => RequestOutcome::Immediate(self.workspace_diff(params)),
+            "pr/create" => RequestOutcome::Immediate(self.pr_create(params)),
+            "pr/review" => RequestOutcome::Immediate(self.pr_review(params)),
             "jobs/list" => RequestOutcome::Immediate(self.jobs_list()),
             other => RequestOutcome::Immediate(Err(RpcError::new(
                 -32601,
@@ -530,7 +591,9 @@ impl Server {
                 "modelList": true,
                 "review": true,
                 "diff": true,
-                "jobs": true
+                "jobs": true,
+                "pullRequests": true,
+                "prReview": true
             }
         }))
     }
@@ -742,6 +805,8 @@ impl Server {
             .with_compaction_config(&self.options.config.compaction)
             .with_subagent_config(&self.options.config.subagents)
             .with_budget(&self.options.config.budget)
+            .with_second_opinion_config(&self.options.config.second_opinion)
+            .with_fallback_models(self.options.config.general.fallback_models.clone())
             .with_model_roles(&self.options.config.roles);
         if let Some(instructions) = instructions {
             let base = tipple_loop::default_system_prompt(&tool_names);
@@ -859,6 +924,201 @@ impl Server {
             "usage": state.usage,
             "costUsd": state.cost_usd
         }))
+    }
+
+    fn pr_create(&mut self, params: Value) -> Result<Value, RpcError> {
+        let session_id = params
+            .get("sessionId")
+            .or_else(|| params.get("session_id"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let cwd = session_id
+            .as_ref()
+            .and_then(|id| self.sessions.get(id))
+            .map(|session| PathBuf::from(&session.cwd))
+            .or_else(|| {
+                params
+                    .get("cwd")
+                    .and_then(Value::as_str)
+                    .filter(|value| !value.trim().is_empty())
+                    .map(PathBuf::from)
+            })
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_else(|| PathBuf::from("."));
+        let auto = self.options.config.auto_pr.clone();
+        let labels = match params.get("labels").and_then(Value::as_array) {
+            Some(items) if !items.is_empty() => items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect(),
+            _ => auto.labels,
+        };
+        let verification = params
+            .get("verification")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let options = tipple_tools::AutoPrOptions {
+            branch_prefix: auto.branch_prefix,
+            branch: params
+                .get("branch")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            base: params
+                .get("base")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .or(auto.base),
+            draft: params
+                .get("draft")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+                || auto.draft,
+            labels,
+            title: params
+                .get("title")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            body: params
+                .get("body")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            issue: params
+                .get("issue")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            commit_message: params
+                .get("message")
+                .or_else(|| params.get("commitMessage"))
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            verification,
+            create_branch: true,
+        };
+        let report = tipple_tools::create_auto_pr(&cwd, &options)
+            .map_err(|err| RpcError::new(-32000, err))?;
+        self.send_notification(
+            "pr/created",
+            json!({
+                "sessionId": session_id,
+                "url": report.url,
+                "branch": report.branch,
+                "base": report.base,
+                "title": report.title,
+                "existing": report.existing,
+                "pushed": report.pushed,
+                "instructions": report.instructions
+            }),
+        );
+        serde_json::to_value(&report)
+            .map_err(|err| RpcError::new(-32000, format!("serialize report: {err}")))
+    }
+
+    fn pr_review(&mut self, params: Value) -> Result<Value, RpcError> {
+        let number = params
+            .get("number")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| RpcError::new(-32602, "number is required"))?;
+        let session_id = params
+            .get("sessionId")
+            .or_else(|| params.get("session_id"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let cwd = session_id
+            .as_ref()
+            .and_then(|id| self.sessions.get(id))
+            .map(|session| PathBuf::from(&session.cwd))
+            .or_else(|| {
+                params
+                    .get("cwd")
+                    .and_then(Value::as_str)
+                    .filter(|value| !value.trim().is_empty())
+                    .map(PathBuf::from)
+            })
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_else(|| PathBuf::from("."));
+        let review = self.options.config.pr_review.clone();
+        let dry_run = params
+            .get("dryRun")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let apply = params.get("apply").and_then(Value::as_bool).unwrap_or(false);
+        let options = tipple_tools::PrReviewOptions {
+            repo: params
+                .get("repo")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            max_comments: params
+                .get("maxComments")
+                .and_then(Value::as_u64)
+                .map(|value| value as usize)
+                .unwrap_or(review.max_comments),
+            auto_apply: apply || (review.auto_apply && !dry_run),
+            ignore_users: review.ignore_users,
+            ignore_resolved: review.ignore_resolved,
+            request_review: review.request_review,
+        };
+        self.send_notification(
+            "pr/reviewStarted",
+            json!({"sessionId": session_id, "number": number}),
+        );
+        let report = tipple_tools::pr_review::review_pr(&cwd, number, &options)
+            .map_err(|err| RpcError::new(-32000, err))?;
+        for group in &report.groups {
+            for item in &group.items {
+                self.send_notification(
+                    "pr/reviewItem",
+                    json!({
+                        "sessionId": session_id,
+                        "number": number,
+                        "id": item.id,
+                        "author": item.author,
+                        "path": item.path,
+                        "line": item.line,
+                        "actionable": item.actionable,
+                        "hasSuggestion": item.suggestion.is_some(),
+                        "body": item.body
+                    }),
+                );
+            }
+        }
+        for fix in &report.applied {
+            self.send_notification(
+                "pr/reviewApplied",
+                json!({
+                    "sessionId": session_id,
+                    "number": number,
+                    "commentId": fix.comment_id,
+                    "path": fix.path,
+                    "line": fix.line,
+                    "replied": fix.replied,
+                    "resolved": fix.resolved
+                }),
+            );
+        }
+        self.send_notification(
+            "pr/reviewFinished",
+            json!({
+                "sessionId": session_id,
+                "number": number,
+                "dryRun": report.dry_run,
+                "totalComments": report.total_comments,
+                "ignored": report.ignored,
+                "applied": report.applied.len(),
+                "needsAttention": report.needs_attention.len(),
+                "pushed": report.pushed,
+                "requestedReviewers": report.requested_reviewers
+            }),
+        );
+        serde_json::to_value(&report)
+            .map_err(|err| RpcError::new(-32000, format!("serialize report: {err}")))
     }
 
     fn workspace_diff(&self, params: Value) -> Result<Value, RpcError> {
@@ -1118,6 +1378,25 @@ impl Server {
                     "windowTokens": window_tokens
                 }));
             }
+            AgentEvent::SecondOpinionStarted { provider, model } => {
+                self.send_notification("second_opinion/started", json!({
+                    "sessionId": session_id,
+                    "provider": provider,
+                    "model": model
+                }));
+            }
+            AgentEvent::SecondOpinionReport { report } => {
+                self.send_notification("second_opinion/report", json!({
+                    "sessionId": session_id,
+                    "report": report
+                }));
+            }
+            AgentEvent::SecondOpinionWarning { message } => {
+                self.send_notification("second_opinion/warning", json!({
+                    "sessionId": session_id,
+                    "message": message
+                }));
+            }
             _ => {}
         }
     }
@@ -1132,20 +1411,60 @@ impl Server {
                 let stop_reason = serde_json::to_value(&outcome.stop_reason)
                     .unwrap_or_else(|_| json!("unknown"));
                 let usage = serde_json::to_value(&outcome.usage).unwrap_or_else(|_| json!({}));
-                self.send_notification("turn/complete", json!({
+                let completion = json!({
                     "sessionId": session_id,
                     "stopReason": stop_reason,
                     "turns": outcome.turns,
                     "usage": usage,
                     "costUsd": outcome.cost_usd
-                }));
-                self.send_response(turn.request_id, Ok(json!({
-                    "sessionId": session_id,
-                    "stopReason": stop_reason,
-                    "turns": outcome.turns,
-                    "usage": usage,
-                    "costUsd": outcome.cost_usd
-                })));
+                });
+                if let Some(report) = outcome.second_opinion.filter(|report| report.blocking) {
+                    let (_request_id, rx) = self.second_opinion_gate.request(&report);
+                    let out_tx = self.out_tx.clone();
+                    let request_id = turn.request_id;
+                    let session_id = session_id.clone();
+                    tokio::spawn(async move {
+                        let decision = rx.await.ok().flatten();
+                        let logged = match &decision {
+                            Some(reason) => Some(tipple_loop::log_override(&report, reason)),
+                            None => None,
+                        };
+                        let resolution = match &decision {
+                            Some(reason) => match &logged {
+                                Some(Ok(path)) => json!({
+                                    "decision": "override",
+                                    "reason": reason,
+                                    "logPath": path.display().to_string()
+                                }),
+                                Some(Err(error)) => json!({
+                                    "decision": "override",
+                                    "reason": reason,
+                                    "error": error
+                                }),
+                                None => json!({"decision": "override", "reason": reason}),
+                            },
+                            None => json!({"decision": "resolved"}),
+                        };
+                        let _ = out_tx.send(json!({
+                            "jsonrpc": "2.0",
+                            "method": "second_opinion/resolved",
+                            "params": {"sessionId": session_id, "resolution": resolution}
+                        }));
+                        let _ = out_tx.send(json!({
+                            "jsonrpc": "2.0",
+                            "method": "turn/complete",
+                            "params": completion.clone()
+                        }));
+                        let _ = out_tx.send(json!({
+                            "jsonrpc": "2.0",
+                            "id": request_id,
+                            "result": completion
+                        }));
+                    });
+                } else {
+                    self.send_notification("turn/complete", completion.clone());
+                    self.send_response(turn.request_id, Ok(completion));
+                }
             }
             Err(err) => {
                 self.send_notification("turn/error", json!({

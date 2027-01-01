@@ -245,6 +245,24 @@ impl Default for DiagnosticsConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct SnapshotConfig {
+    pub auto_before_risky: bool,
+    pub max_files: usize,
+    pub max_bytes: u64,
+}
+
+impl Default for SnapshotConfig {
+    fn default() -> Self {
+        Self {
+            auto_before_risky: true,
+            max_files: 2000,
+            max_bytes: 50 * 1024 * 1024,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ToolsConfig {
     pub default: Permission,
     pub permissions: BTreeMap<String, Permission>,
@@ -252,6 +270,7 @@ pub struct ToolsConfig {
     pub custom: BTreeMap<String, CustomToolConfig>,
     pub web_search: WebSearchConfig,
     pub diagnostics: DiagnosticsConfig,
+    pub snapshot: SnapshotConfig,
 }
 
 impl Default for ToolsConfig {
@@ -263,6 +282,7 @@ impl Default for ToolsConfig {
             custom: BTreeMap::new(),
             web_search: WebSearchConfig::default(),
             diagnostics: DiagnosticsConfig::default(),
+            snapshot: SnapshotConfig::default(),
         }
     }
 }
@@ -413,6 +433,30 @@ pub struct SessionsConfig {
     pub auto_prune_days: Option<u64>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AutoPrConfig {
+    pub enabled: bool,
+    pub branch_prefix: String,
+    pub draft: bool,
+    pub base: Option<String>,
+    pub labels: Vec<String>,
+    pub run_on_finish: bool,
+}
+
+impl Default for AutoPrConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            branch_prefix: "tipple/".to_string(),
+            draft: false,
+            base: None,
+            labels: Vec::new(),
+            run_on_finish: false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BudgetConfig {
@@ -472,6 +516,58 @@ impl Default for ReviewConfig {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SecondOpinionConfig {
+    pub enabled: bool,
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    pub trigger: String,
+    pub min_diff_lines: usize,
+    pub blocking_severities: Vec<String>,
+    pub timeout_secs: u64,
+    pub fallback: Vec<ModelRouteConfig>,
+}
+
+impl Default for SecondOpinionConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            provider: None,
+            model: None,
+            trigger: "always".to_string(),
+            min_diff_lines: 40,
+            blocking_severities: vec!["critical".to_string(), "high".to_string()],
+            timeout_secs: 45,
+            fallback: Vec::new(),
+        }
+    }
+}
+
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PrReviewConfig {
+    pub enabled: bool,
+    pub max_comments: usize,
+    pub auto_apply: bool,
+    pub ignore_users: Vec<String>,
+    pub ignore_resolved: bool,
+    pub request_review: bool,
+}
+
+impl Default for PrReviewConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_comments: 10,
+            auto_apply: false,
+            ignore_users: vec!["*[bot]".to_string()],
+            ignore_resolved: true,
+            request_review: true,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -501,6 +597,7 @@ pub struct ModelRolesConfig {
     #[serde(alias = "summarizer")]
     pub summariser: ModelRoleConfig,
     pub subagent: ModelRoleConfig,
+    pub reviewer: ModelRoleConfig,
     pub tools: BTreeMap<String, ModelRoleConfig>,
 }
 
@@ -514,6 +611,7 @@ impl Default for ModelRolesConfig {
             coder: ModelRoleConfig::default(),
             summariser: ModelRoleConfig::default(),
             subagent: ModelRoleConfig::default(),
+            reviewer: ModelRoleConfig::default(),
             tools: BTreeMap::new(),
         }
     }
@@ -532,8 +630,11 @@ pub struct Config {
     pub subagents: SubagentsConfig,
     pub hooks: HooksConfig,
     pub review: ReviewConfig,
+    pub second_opinion: SecondOpinionConfig,
     pub long_session: LongSessionConfig,
     pub sessions: SessionsConfig,
+    pub auto_pr: AutoPrConfig,
+    pub pr_review: PrReviewConfig,
     pub budget: BudgetConfig,
     pub roles: ModelRolesConfig,
     #[serde(default)]
@@ -552,8 +653,11 @@ impl Default for Config {
             subagents: SubagentsConfig::default(),
             hooks: HooksConfig::default(),
             review: ReviewConfig::default(),
+            second_opinion: SecondOpinionConfig::default(),
             long_session: LongSessionConfig::default(),
             sessions: SessionsConfig::default(),
+            auto_pr: AutoPrConfig::default(),
+            pr_review: PrReviewConfig::default(),
             budget: BudgetConfig::default(),
             roles: ModelRolesConfig::default(),
             keys: BTreeMap::new(),

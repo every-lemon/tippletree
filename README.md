@@ -46,7 +46,9 @@ writes `config.toml` for you.
 | --- | --- |
 | `tipple init [path] [--global] [--force]` | Scaffold `.tippletree/` (agents, commands, skills, memory) and `TIPPLE.md`, or global config files |
 | `tipple [--theme <name>] [--cwd <path>]` | Launch the interactive TUI (alternate screen, mouse, themes); `--theme` or `TIPPLE_TREE_THEME` picks `dark`, `light`, `high-contrast`, `forest`, `sunset`, or a custom theme, and `--cwd` starts in a workspace |
-| `tipple run [prompt]` | One-shot agent run; flags `--model`, `--provider`, `--cwd`, `--max-turns`, `--subagent <agent>`, `--image <path>` (repeatable), `--resume <session>`, `--agent <name>`, `--demo`, `--json` |
+| `tipple run [prompt]` | One-shot agent run; flags `--model`, `--provider`, `--cwd`, `--max-turns`, `--subagent <agent>`, `--image <path>` (repeatable), `--resume <session>`, `--agent <name>`, `--demo`, `--json`, `--override-second-opinion <reason>` |
+| `tipple run --resume <id>` (no prompt) | Crash recovery: resume an interrupted turn from its last persisted message, repairing orphaned tool calls |
+| `tipple review --diff [--override-reason <reason>]` | Run the second-opinion review gate manually on the working-tree diff |
 | `tipple run --long` / `tipple sessions long <id>` | Bounded autonomous long sessions with start/min/max timing, budgets, tick cadence, stop reasons, persistent log/report, and resumable state |
 | `tipple chat` (`tipple -i`) | Line-based interactive chat: streaming output, multiline input, slash commands (`/model`, `/agent`, `/compact`, `/sessions`, `/resume`, `/new`, `/help`, `/quit`), persisted sessions, `--resume <id>` |
 | `tipple serve [--model <name>] [--provider <p>] [--agent <name>]` | Headless JSON-RPC 2.0 app-server on stdin/stdout for editor integrations; honours `--cwd` and `--demo`, streams turn notifications, relays permission requests, and exits cleanly when stdin closes |
@@ -56,6 +58,8 @@ writes `config.toml` for you.
 | `tipple auth set <provider> [key]` | Store a provider API key in the OS keychain or secure fallback file (prompts on a TTY) |
 | `tipple auth status` / `remove <provider>` / `migrate` | Show key sources, delete a stored key, or move plaintext config keys into the secret store |
 | `tipple sessions [--search <q>]` | List saved sessions, or ranked full-text search over a local session index (`tipple sessions search <query>`, `--cwd`, `--model`, `--since <days>`, `--limit`, `--json`); `tipple sessions reindex` rebuilds it |
+| `tipple pr create` | Commit, push, and open a PR with a generated body on a fresh branch (`--title`, `--body`, `--branch`, `--base`, `--draft`, `--label`, `--issue`, `--verify`, `--json`); prints exact push/PR commands when `gh` is missing or unauthenticated; also `tipple run --pr`, TUI/chat `/pr`, app-server `pr/create` |
+| `tipple pr review <number>` | PR review assistant: groups review/issue comments by file and line, skips bots and resolved threads, lists them as a dry run, and with `--apply` applies GitHub suggestion blocks, commits, pushes, replies in-thread, resolves threads, and re-requests review; also `/pr review <n>` in chat/TUI and app-server `pr/review` with progress notifications |
 | `tipple sessions export\|import\|prune` | Export a session (`--format json\|md`, `-o file`), import a JSON export, or prune sessions older than `--older-than <days>` |
 | `tipple usage [--days N] [--json]` | Show spend totals by day, model, and provider from the usage ledger |
 | `tipple memory [add "<text>" [--project]] [remove <index-or-text>]` | List, add, or remove persistent global/project memory entries |
@@ -65,6 +69,7 @@ writes `config.toml` for you.
 | `tipple hooks list` | Show configured lifecycle hooks (event, matcher, timeout, command) |
 | `tipple hooks test <event> [--tool <name>]` | Run matching hooks against a sample payload and print results |
 | `tipple undo [--list|--all] [--session <id>]` | List or revert file checkpoints from write/edit tools |
+| `tipple snapshot list\|create\|restore\|delete` | Snapshot the workspace tree and roll back risky shell commands; the loop snapshots automatically before destructive shell commands |
 | `tipple skills [list\|show <name>\|add <git-url>\|remove <name>\|update [name]]` | List, show, install, update, or remove skills; installs pin the fetched commit in the config skills directory |
 | `tipple plugins list\|add\|remove\|enable\|disable` | Manage `.tipple-plugin.toml` plugins that contribute skills dirs and hook entry points |
 | `tipple eval suites` / `tipple eval run <suite>` | Run prompt/eval regression suites (built-in `core`, `prompts`, or project `.tippletree/evals/*.toml`) in isolated workspaces with file, output, and command checks |
@@ -105,9 +110,20 @@ writes `config.toml` for you.
 - Default TippleTree brand theme (Canopy Green, Deep Canopy, Ink, Snow) with
   splash bulb light-up, streaming pulse, tool spinner, completion flourish,
   and reduced-motion controls.
+- Snapshot sandbox: `tipple snapshot` and the `snapshot` tool fork the workspace
+  tree before risky shell commands (`rm`, `git reset`, `git clean`, installs,
+  ...) and roll back restored and removed files on demand; limits and
+  auto-snapshot are configurable under `[tools.snapshot]`; see
+  [docs/snapshots.md](docs/snapshots.md).
 - Rust support: Cargo project/edition/target detection, JSON diagnostics
   after edits, Cargo build/check/test/clippy/fmt tasks, rustfmt/clippy
   auto-fix, and rust-analyzer diagnostics, hover, definition, and symbols.
+- Language servers (`lsp` tool): a generic LSP client for TypeScript and
+  JavaScript (`typescript-language-server`), Python (`pyright-langserver`,
+  `pyright`, `pylsp`), Go (`gopls`), and Rust (`rust-analyzer`) with
+  automatic server detection, initialize/didOpen/didChange handling,
+  diagnostics for edited files appended to edit results, hover, definition,
+  and document symbols; see [docs/lsp.md](docs/lsp.md).
 - Interactive Git panel tab with branch ahead/behind counts, staged/unstaged/untracked
   entries, branches, stashes, in-progress operations/conflicts, and staged diff
   previews; `/git` in the TUI and chat runs status, stage/unstage/hunk/line staging,

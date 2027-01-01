@@ -195,6 +195,38 @@ pub fn validate_config(
         }
     }
 
+    if let Some(provider) = config
+        .second_opinion
+        .provider
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        if !provider_known(providers, provider) {
+            issues.push(ConfigIssue::error(
+                "second_opinion.provider",
+                format!(
+                    "unknown provider `{provider}` (known: {})",
+                    providers.join(", ")
+                ),
+            ));
+        }
+    }
+
+    for severity in &config.second_opinion.blocking_severities {
+        if !matches!(
+            severity.trim().to_ascii_lowercase().as_str(),
+            "critical" | "high" | "medium" | "low" | "info"
+        ) {
+            issues.push(ConfigIssue::error(
+                "second_opinion.blocking_severities",
+                format!(
+                    "unknown severity `{severity}` (expected critical, high, medium, low, or info)"
+                ),
+            ));
+        }
+    }
+
     if !theme_known(themes, &config.general.theme) {
         issues.push(ConfigIssue::error(
             "general.theme",
@@ -541,6 +573,41 @@ pub fn apply_config_set(
             let parsed = parse_usize(key, value, 0)?;
             config.long_session.max_error_ticks = parsed;
             Ok(format!("long_session.max_error_ticks = {parsed}"))
+        }
+        "pr_review.enabled" => {
+            let parsed = parse_bool(key, value)?;
+            config.pr_review.enabled = parsed;
+            Ok(format!("pr_review.enabled = {parsed}"))
+        }
+        "pr_review.auto_apply" => {
+            let parsed = parse_bool(key, value)?;
+            config.pr_review.auto_apply = parsed;
+            Ok(format!("pr_review.auto_apply = {parsed}"))
+        }
+        "pr_review.max_comments" => {
+            let parsed = parse_usize(key, value, 0)?;
+            config.pr_review.max_comments = parsed;
+            Ok(format!("pr_review.max_comments = {parsed}"))
+        }
+        "pr_review.ignore_resolved" => {
+            let parsed = parse_bool(key, value)?;
+            config.pr_review.ignore_resolved = parsed;
+            Ok(format!("pr_review.ignore_resolved = {parsed}"))
+        }
+        "pr_review.request_review" => {
+            let parsed = parse_bool(key, value)?;
+            config.pr_review.request_review = parsed;
+            Ok(format!("pr_review.request_review = {parsed}"))
+        }
+        "pr_review.ignore_users" => {
+            let patterns: Vec<String> = value
+                .split(',')
+                .map(str::trim)
+                .filter(|pattern| !pattern.is_empty() && *pattern != "none")
+                .map(str::to_string)
+                .collect();
+            config.pr_review.ignore_users = patterns.clone();
+            Ok(format!("pr_review.ignore_users = {}", patterns.join(", ")))
         }
         "sessions.auto_prune_days" => {
             if is_unset(value) {

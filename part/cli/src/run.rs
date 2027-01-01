@@ -285,6 +285,7 @@ pub async fn stream_agent_with_history(
         json,
         verbose,
         session,
+        None,
         out,
         err,
     )
@@ -302,6 +303,7 @@ pub async fn stream_agent_with_history_images(
     json: bool,
     verbose: bool,
     session: Option<Arc<tipple_session::Session>>,
+    second_opinion_override: Option<String>,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> i32 {
@@ -317,6 +319,7 @@ pub async fn stream_agent_with_history_images(
         verbose,
         session,
         None,
+        second_opinion_override,
         Cancellation::new(),
         out,
         err,
@@ -329,13 +332,83 @@ pub async fn stream_agent_with_history_cancel(
     tools: Arc<ToolRegistry>,
     config: LoopConfig,
     cwd: PathBuf,
-    mut history: Vec<Message>,
+    history: Vec<Message>,
     prompt: String,
     images: Vec<tipple_provider::ImageContent>,
     json: bool,
     verbose: bool,
     session: Option<Arc<tipple_session::Session>>,
     mcp_config: Option<Config>,
+    second_opinion_override: Option<String>,
+    cancel: Cancellation,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    stream_history_cancel(
+        provider,
+        tools,
+        config,
+        cwd,
+        history,
+        Some((prompt, images)),
+        json,
+        verbose,
+        session,
+        mcp_config,
+        second_opinion_override,
+        cancel,
+        out,
+        err,
+    )
+    .await
+}
+
+pub async fn stream_agent_resume_cancel(
+    provider: Arc<dyn Provider>,
+    tools: Arc<ToolRegistry>,
+    config: LoopConfig,
+    cwd: PathBuf,
+    history: Vec<Message>,
+    json: bool,
+    verbose: bool,
+    session: Option<Arc<tipple_session::Session>>,
+    mcp_config: Option<Config>,
+    second_opinion_override: Option<String>,
+    cancel: Cancellation,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    stream_history_cancel(
+        provider,
+        tools,
+        config,
+        cwd,
+        history,
+        None,
+        json,
+        verbose,
+        session,
+        mcp_config,
+        second_opinion_override,
+        cancel,
+        out,
+        err,
+    )
+    .await
+}
+
+async fn stream_history_cancel(
+    provider: Arc<dyn Provider>,
+    tools: Arc<ToolRegistry>,
+    config: LoopConfig,
+    cwd: PathBuf,
+    mut history: Vec<Message>,
+    prompt: Option<(String, Vec<tipple_provider::ImageContent>)>,
+    json: bool,
+    verbose: bool,
+    session: Option<Arc<tipple_session::Session>>,
+    mcp_config: Option<Config>,
+    second_opinion_override: Option<String>,
     cancel: Cancellation,
     out: &mut dyn Write,
     err: &mut dyn Write,
@@ -348,7 +421,9 @@ pub async fn stream_agent_with_history_cancel(
     if let Some(mcp_config) = mcp_config {
         agent = agent.with_mcp_config(mcp_config);
     }
-    history.push(Message::user_with_images(prompt, images));
+    if let Some((prompt, images)) = prompt {
+        history.push(Message::user_with_images(prompt, images));
+    }
     let (mut rx, handle) = agent.run_in_background(history, cancel);
     let mut exit_code = 0;
     let mut need_newline = false;
@@ -448,6 +523,23 @@ pub async fn stream_agent_with_history_cancel(
                         }
                     }
                 }
+                AgentEvent::SecondOpinionStarted { provider, model } => {
+                    if need_newline {
+                        let _ = writeln!(out);
+                        need_newline = false;
+                    }
+                    let _ = writeln!(out, "second opinion: reviewing with {provider}/{model}");
+                }
+                AgentEvent::SecondOpinionReport { report } => {
+                    if need_newline {
+                        let _ = writeln!(out);
+                        need_newline = false;
+                    }
+                    let _ = write!(out, "{}", crate::format_second_opinion_output(report));
+                }
+                AgentEvent::SecondOpinionWarning { message } => {
+                    let _ = writeln!(err, "warning: {message}");
+                }
                 AgentEvent::Error { .. } => {
                     saw_error = true;
                 }
@@ -474,6 +566,32 @@ pub async fn stream_agent_with_history_cancel(
         Ok(outcome) => {
             if outcome.permission_required.is_some() {
                 exit_code = 1;
+            }
+            if let Some(report) = &outcome.second_opinion {
+                if report.blocking {
+                    match second_opinion_override.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+                        Some(reason) => match tipple_loop::log_override(report, reason) {
+                            Ok(path) => {
+                                let _ = writeln!(
+                                    err,
+                                    "second opinion override logged to {}: {reason}",
+                                    path.display()
+                                );
+                            }
+                            Err(error) => {
+                                let _ = writeln!(err, "cannot log second opinion override: {error}");
+                                exit_code = 1;
+                            }
+                        },
+                        None => {
+                            let _ = writeln!(
+                                err,
+                                "error: blocking second-opinion findings; resolve them or pass --override-second-opinion <reason>"
+                            );
+                            exit_code = 1;
+                        }
+                    }
+                }
             }
             if matches!(outcome.stop_reason, StopReason::Unknown | StopReason::Cancelled)
                 && exit_code == 0

@@ -3159,12 +3159,72 @@ fn draw_review_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
     frame.render_widget(Paragraph::new(lines).block(block), overlay);
 }
 
+fn draw_second_opinion_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
+    let theme = state.theme;
+    let Some(prompt) = &state.second_opinion else {
+        return;
+    };
+    let progress = state.overlay_progress();
+    let width = area.width.saturating_sub(6).min(92);
+    let height = area.height.saturating_sub(4).min(26).max(10);
+    let overlay = animated_rect(area, width, height, progress);
+    frame.render_widget(Clear, overlay);
+    let block = Block::bordered()
+        .border_style(Style::default().fg(fade_color(theme.warning, progress)))
+        .title(Span::styled(
+            " Second opinion ",
+            overlay_title_style(progress, theme.warning),
+        ));
+    let mut lines: Vec<Line> = Vec::new();
+    lines.push(Line::from(Span::styled(
+        format!(
+            "  {}/{} · {}",
+            prompt.report.provider, prompt.report.model, prompt.report.summary
+        ),
+        Style::default().fg(theme.foreground).add_modifier(Modifier::BOLD),
+    )));
+    for finding in prompt.report.findings.iter().take(8) {
+        let location = match (&finding.file, finding.line) {
+            (Some(file), Some(line)) => format!("{file}:{line}"),
+            (Some(file), None) => file.clone(),
+            _ => "change".to_string(),
+        };
+        lines.push(Line::from(Span::styled(
+            format!("  [{}] {} — {}", finding.severity, location, finding.reason),
+            Style::default().fg(if finding.severity.eq_ignore_ascii_case("critical")
+                || finding.severity.eq_ignore_ascii_case("high")
+            {
+                theme.error
+            } else {
+                theme.muted
+            }),
+        )));
+    }
+    if prompt.editing {
+        lines.push(Line::from(Span::styled(
+            "  Override reason (Enter log · Esc cancel):",
+            Style::default().fg(theme.accent),
+        )));
+        lines.push(Line::from(Span::styled(
+            format!("  {}", prompt.reason),
+            Style::default().fg(theme.foreground),
+        )));
+    } else {
+        lines.push(Line::from(Span::styled(
+            "  a/Enter acknowledge resolved · o override with logged reason",
+            Style::default().fg(theme.muted),
+        )));
+    }
+    frame.render_widget(Paragraph::new(lines).block(block), overlay);
+}
+
 fn modal_active(state: &TuiState) -> bool {
     state.onboarding.is_some()
         || state.settings_open
         || state.visual.is_some()
         || state.approval.is_some()
         || state.review.is_some()
+        || state.second_opinion.is_some()
         || state.session_picker.is_some()
         || state.rewind_picker.is_some()
         || state.rewind_confirm.is_some()
@@ -3191,6 +3251,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
     draw_visual_overlay(frame, state, area);
     draw_approval_overlay(frame, state, area);
     draw_review_overlay(frame, state, area);
+    draw_second_opinion_overlay(frame, state, area);
     draw_session_picker(frame, state, area);
     draw_rewind_overlay(frame, state, area);
     draw_search_overlay(frame, state, area);
@@ -4255,9 +4316,10 @@ mod tests {
         let mut state = TuiState::new();
         state.had_user_message = true;
         state.apply(pressed(crossterm::event::KeyCode::Char('/')));
-        let text = render(&mut state, 100, 30);
+        let text = render(&mut state, 100, 34);
         assert!(text.contains("/model"));
         assert!(text.contains("/clear"));
+        assert!(text.contains("/pr"));
         assert!(text.contains("/help"));
         assert!(text.contains("/quit"));
         for ch in "mo".chars() {

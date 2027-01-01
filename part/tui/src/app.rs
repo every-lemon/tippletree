@@ -61,6 +61,13 @@ impl Backend {
                             request_id,
                             response,
                         },
+                        Effect::ResolveSecondOpinion {
+                            request_id,
+                            override_reason,
+                        } => CoreCommand::ResolveSecondOpinion {
+                            request_id,
+                            override_reason,
+                        },
                         Effect::RenameSession { id, title } => {
                             CoreCommand::RenameSession { id, title }
                         }
@@ -89,6 +96,10 @@ impl Backend {
                         Effect::ResumeSession(id) => CoreCommand::ResumeSession(id),
                         Effect::ResumeSessionAt { id, message_index } => {
                             CoreCommand::ResumeSessionAt { id, message_index }
+                        }
+                        Effect::CreatePr { title } => CoreCommand::CreatePr { title },
+                        Effect::ReviewPr { number, apply } => {
+                            CoreCommand::ReviewPr { number, apply }
                         }
                         Effect::RefreshSessions => CoreCommand::RefreshSessions,
                         Effect::DeleteSession(id) => CoreCommand::DeleteSession(id),

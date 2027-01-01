@@ -1,15 +1,26 @@
+pub mod auto_pr;
 pub mod builtins;
+pub mod pr_review;
 pub mod checkpoint;
 pub mod custom;
 pub mod git_ops;
+pub mod lsp_support;
 pub mod mcp;
 pub mod registry;
 pub mod rust_support;
 pub mod review;
+pub mod snapshot;
 pub mod types;
 pub mod util;
 
 pub use builtins::{all_builtin_tools, all_builtin_tools_with_todo};
+pub use auto_pr::{
+    create_auto_pr, default_base, format_report, read_conventions, slugify, AutoPrOptions,
+    AutoPrReport, PrConventions,
+};
+pub use pr_review::{
+    format_review_report, review_pr, PrReviewOptions, PrReviewReport, ReviewGroup, ReviewItem,
+};
 pub use builtins::todo::{TodoItem, TodoList, TodoStatus};
 pub use builtins::web_search::{WebSearchResult, WebSearchTool};
 pub use checkpoint::{CheckpointError, CheckpointRecord, CheckpointStore};
@@ -25,9 +36,15 @@ pub use git_ops::{
     GitConflictReport, GitRemoteInfo, GitStatusEntry, GitStatusReport, GitStashEntry,
     GitWorktreeInfo,
 };
+pub use lsp_support::{
+    detect_server, diagnostics_for_files, language_for_path, Language, LspClient, ServerSpec,
+};
 pub use rust_support::{
     detect_project, diagnostics_json, lsp_action, parse_cargo_messages, run_cargo,
     RustDiagnostic, RustProjectInfo,
+};
+pub use snapshot::{
+    is_risky_command, RestoreReport, SnapshotLimits, SnapshotMeta, SnapshotStore,
 };
 pub use review::{
     apply_choices, diff_hunks, preview_change, AutoApproveReviewer, ChangeReviewer, HunkChoice,

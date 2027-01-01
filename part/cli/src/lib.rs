@@ -126,6 +126,75 @@ pub struct RunArgs {
     pub goal: Option<String>,
     #[arg(long = "image", value_name = "PATH", help = "Attach an image to the prompt (repeatable)")]
     pub images: Vec<PathBuf>,
+    #[arg(long = "override-second-opinion", value_name = "REASON", help = "Override blocking second-opinion findings with a logged reason")]
+    pub override_second_opinion: Option<String>,
+    #[arg(long, help = "Open a pull request for the workspace changes after a successful run")]
+    pub pr: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct ReviewArgs {
+    #[arg(long, help = "Run the second-opinion review gate on the working-tree diff")]
+    pub diff: bool,
+    #[arg(long, value_name = "REASON", help = "Override blocking findings with a logged reason")]
+    pub override_reason: Option<String>,
+}
+
+#[derive(Args, Debug)]
+#[command(args_conflicts_with_subcommands = true)]
+pub struct PrArgs {
+    #[command(subcommand)]
+    pub action: Option<PrAction>,
+    #[command(flatten)]
+    pub create: PrCreateArgs,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum PrAction {
+    #[command(about = "Commit, push, and open a pull request")]
+    Create(PrCreateArgs),
+    #[command(about = "Read review comments, apply suggested fixes, reply, and re-request review")]
+    Review(PrReviewArgs),
+}
+
+#[derive(Args, Debug, Default)]
+pub struct PrReviewArgs {
+    #[arg(help = "Pull request number")]
+    pub number: u64,
+    #[arg(long, help = "List the comments that would be addressed without changing anything")]
+    pub dry_run: bool,
+    #[arg(long, help = "Apply suggested fixes, reply in-thread, resolve threads, and push")]
+    pub apply: bool,
+    #[arg(long, help = "Maximum comments to address in one pass")]
+    pub max_comments: Option<usize>,
+    #[arg(long, help = "Repository in owner/repo form")]
+    pub repo: Option<String>,
+    #[arg(long, help = "Emit the report as JSON")]
+    pub json: bool,
+}
+
+#[derive(Args, Debug, Default)]
+pub struct PrCreateArgs {
+    #[arg(long, help = "Pull request title")]
+    pub title: Option<String>,
+    #[arg(long, help = "Pull request body in markdown")]
+    pub body: Option<String>,
+    #[arg(long, help = "Branch to create or use")]
+    pub branch: Option<String>,
+    #[arg(long, help = "Base branch (defaults to origin/HEAD, then main/master)")]
+    pub base: Option<String>,
+    #[arg(long, help = "Open the pull request as a draft")]
+    pub draft: bool,
+    #[arg(long = "label", help = "Label to add (repeatable)")]
+    pub labels: Vec<String>,
+    #[arg(long, help = "Issue number to close")]
+    pub issue: Option<String>,
+    #[arg(long, help = "Commit message override")]
+    pub message: Option<String>,
+    #[arg(long = "verify", help = "Verification step for the PR body (repeatable)")]
+    pub verification: Vec<String>,
+    #[arg(long, help = "Emit the result as JSON")]
+    pub json: bool,
 }
 
 #[derive(Args, Debug)]
@@ -517,6 +586,37 @@ pub struct UndoArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct SnapshotArgs {
+    #[command(subcommand)]
+    pub action: Option<SnapshotAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum SnapshotAction {
+    #[command(about = "List workspace snapshots")]
+    List,
+    #[command(about = "Snapshot a workspace directory")]
+    Create {
+        #[arg(default_value = "manual snapshot", help = "Label for the snapshot")]
+        label: String,
+        #[arg(long, help = "Workspace directory to snapshot (defaults to cwd)")]
+        cwd: Option<String>,
+    },
+    #[command(about = "Restore a workspace directory to a snapshot")]
+    Restore {
+        #[arg(help = "Snapshot id")]
+        id: String,
+        #[arg(long, help = "Workspace directory to restore (defaults to cwd)")]
+        cwd: Option<String>,
+    },
+    #[command(about = "Delete a snapshot")]
+    Delete {
+        #[arg(help = "Snapshot id")]
+        id: String,
+    },
+}
+
+#[derive(Args, Debug)]
 pub struct HooksArgs {
     #[command(subcommand)]
     pub action: Option<HooksAction>,
@@ -582,6 +682,8 @@ pub enum Command {
     Auth(AuthArgs),
     #[command(about = "List, search, export, import, or prune saved sessions")]
     Sessions(SessionsArgs),
+    #[command(about = "Commit, push, and open a pull request for workspace changes")]
+    Pr(PrArgs),
     #[command(about = "Show usage totals by day, model, and provider")]
     Usage(UsageArgs),
     #[command(about = "List, add, or remove persistent memory entries")]
@@ -600,6 +702,8 @@ pub enum Command {
     Hooks(HooksArgs),
     #[command(about = "List or revert file checkpoints")]
     Undo(UndoArgs),
+    #[command(about = "Create, list, restore, or delete workspace snapshots")]
+    Snapshot(SnapshotArgs),
     #[command(about = "List, show, install, remove, or update skills")]
     Skills(SkillsArgs),
     #[command(about = "List, install, remove, enable, or disable plugins")]
@@ -610,6 +714,8 @@ pub enum Command {
     Themes(ThemesArgs),
     #[command(about = "Run git commands in the workspace")]
     Git(GitArgs),
+    #[command(about = "Run the second-opinion review gate on the working-tree diff")]
+    Review(ReviewArgs),
     #[command(about = "Start the JSON-RPC app-server on stdin/stdout")]
     Serve(ServeArgs),
     #[command(about = "List or set TUI keybindings")]
@@ -725,6 +831,7 @@ pub fn format_model_roles(
         ("coder", tipple_loop::ModelRole::Coder),
         ("summariser", tipple_loop::ModelRole::Summariser),
         ("subagent", tipple_loop::ModelRole::Subagent),
+        ("reviewer", tipple_loop::ModelRole::Reviewer),
     ];
     for (name, role) in roles {
         let routes = tipple_loop::resolve_role_routes(
@@ -744,6 +851,7 @@ pub fn format_model_roles(
             tipple_loop::ModelRole::Coder => config.roles.coder.model.is_some(),
             tipple_loop::ModelRole::Summariser => config.roles.summariser.model.is_some(),
             tipple_loop::ModelRole::Subagent => config.roles.subagent.model.is_some(),
+            tipple_loop::ModelRole::Reviewer => config.roles.reviewer.model.is_some(),
         };
         let origin = if configured {
             ""
@@ -1056,6 +1164,70 @@ async fn chat_command(args: ChatArgs, agent: Option<String>, demo: bool) -> Outp
     }
 }
 
+fn pr_command(args: PrArgs, cwd: Option<PathBuf>) -> Output {
+    let directory =
+        cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let config = match load_config() {
+        Ok(config) => config,
+        Err(output) => return output,
+    };
+    match args.action {
+        Some(PrAction::Review(review)) => pr_review_command(review, &directory, &config),
+        Some(PrAction::Create(create)) => pr_create_command(create, &directory, &config),
+        None => pr_create_command(args.create, &directory, &config),
+    }
+}
+
+fn pr_create_command(create: PrCreateArgs, directory: &Path, config: &Config) -> Output {
+    let auto = config.auto_pr.clone();
+    let options = tipple_tools::AutoPrOptions {
+        branch_prefix: auto.branch_prefix,
+        branch: create.branch,
+        base: create.base.or(auto.base),
+        draft: create.draft || auto.draft,
+        labels: if create.labels.is_empty() {
+            auto.labels
+        } else {
+            create.labels
+        },
+        title: create.title,
+        body: create.body,
+        issue: create.issue,
+        commit_message: create.message,
+        verification: create.verification,
+        create_branch: true,
+    };
+    match tipple_tools::create_auto_pr(directory, &options) {
+        Ok(report) if create.json => match serde_json::to_string_pretty(&report) {
+            Ok(json) => Output::ok(format!("{json}\n")),
+            Err(err) => Output::error(format!("tipple pr: {err}")),
+        },
+        Ok(report) => Output::ok(tipple_tools::format_report(&report)),
+        Err(err) => Output::error(format!("tipple pr: {err}")),
+    }
+}
+
+fn pr_review_command(args: PrReviewArgs, directory: &Path, config: &Config) -> Output {
+    let review = &config.pr_review;
+    let auto_apply = args.apply || (review.auto_apply && !args.dry_run);
+    let options = tipple_tools::PrReviewOptions {
+        repo: args.repo.clone(),
+        max_comments: args.max_comments.unwrap_or(review.max_comments),
+        auto_apply,
+        ignore_users: review.ignore_users.clone(),
+        ignore_resolved: review.ignore_resolved,
+        request_review: review.request_review,
+    };
+    match tipple_tools::review_pr(directory, args.number, &options) {
+        Ok(report) if args.json => match serde_json::to_string_pretty(&report) {
+            Ok(json) => Output::ok(format!("{json}\n")),
+            Err(err) => Output::error(format!("tipple pr review: {err}")),
+        },
+        Ok(report) => Output::ok(tipple_tools::format_review_report(&report)),
+        Err(err) => Output::error(format!("tipple pr review: {err}")),
+    }
+}
+
 fn git_command(args: GitArgs, cwd: Option<PathBuf>) -> Output {
     let directory = cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
     match std::process::Command::new("git")
@@ -1070,6 +1242,117 @@ fn git_command(args: GitArgs, cwd: Option<PathBuf>) -> Output {
             code: output.status.code().unwrap_or(1),
         },
         Err(err) => Output::error(format!("git failed to start: {err}")),
+    }
+}
+
+fn format_second_opinion_output(report: &tipple_loop::SecondOpinionReport) -> String {
+    let mut text = format!(
+        "second opinion ({}/{}): {}\n",
+        report.provider, report.model, report.summary
+    );
+    for finding in &report.findings {
+        let location = match (&finding.file, finding.line) {
+            (Some(file), Some(line)) => format!("{file}:{line}"),
+            (Some(file), None) => file.clone(),
+            _ => "change".to_string(),
+        };
+        text.push_str(&format!(
+            "  [{}] {} — {}\n",
+            finding.severity, location, finding.reason
+        ));
+    }
+    for warning in &report.warnings {
+        text.push_str(&format!("  warning: {warning}\n"));
+    }
+    if report.blocking {
+        text.push_str("blocking findings require resolution or an explicit override\n");
+    }
+    text
+}
+
+async fn review_command(args: ReviewArgs) -> Output {
+    if !args.diff {
+        return Output::error("tipple: review currently supports --diff".to_string());
+    }
+    let config = match load_config() {
+        Ok(config) => config,
+        Err(output) => return output,
+    };
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let diff = tipple_loop::collect_workspace_diff(&cwd);
+    if diff.trim().is_empty() {
+        return Output::ok("review: no working-tree changes\n".to_string());
+    }
+    let registry = tipple_provider::ProviderRegistry::from_config(&config);
+    let names = registry.names();
+    let writer_provider = select_provider(&config, &names, None);
+    let writer_model = select_model(&config, &writer_provider, None);
+    let mut providers = std::collections::BTreeMap::new();
+    for name in &names {
+        if let Ok(provider) = registry.resolve(name) {
+            providers.insert(name.to_ascii_lowercase(), provider);
+        }
+    }
+    let mut second = config.second_opinion.clone();
+    second.enabled = true;
+    second.trigger = "always".to_string();
+    let provider_names: std::collections::BTreeSet<String> =
+        providers.keys().cloned().collect();
+    let routes = tipple_loop::reviewer_routes(
+        &second,
+        &config.roles,
+        &config.general.fallback_models,
+        &writer_provider,
+        &writer_model,
+        &provider_names,
+    );
+    let outcome = tipple_loop::run_second_opinion(
+        &second,
+        "manual review --diff",
+        "working-tree changes",
+        &diff,
+        &routes,
+        &providers,
+    )
+    .await;
+    match outcome {
+        tipple_loop::SecondOpinionOutcome::Skipped => {
+            Output::ok("review: skipped (no reviewable diff)\n".to_string())
+        }
+        tipple_loop::SecondOpinionOutcome::Unavailable { warnings } => {
+            let mut text = String::new();
+            for warning in warnings {
+                text.push_str(&format!("warning: {warning}\n"));
+            }
+            Output {
+                stdout: text,
+                stderr: String::new(),
+                code: 0,
+            }
+        }
+        tipple_loop::SecondOpinionOutcome::Completed(report) => {
+            let mut text = format_second_opinion_output(&report);
+            if report.blocking {
+                if let Some(reason) = args.override_reason.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+                    match tipple_loop::log_override(&report, reason) {
+                        Ok(path) => text.push_str(&format!(
+                            "override logged to {}: {reason}\n",
+                            path.display()
+                        )),
+                        Err(err) => return Output::error(format!("tipple: cannot log override: {err}")),
+                    }
+                    Output::ok(text)
+                } else {
+                    Output {
+                        stdout: text,
+                        stderr: "tipple: blocking second-opinion findings; resolve them or pass --override-reason <reason>\n".to_string(),
+                        code: 1,
+                    }
+                }
+            } else {
+                Output::ok(text)
+            }
+        }
     }
 }
 
@@ -1145,7 +1428,11 @@ async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output
             Err(err) => return Output::error(format!("tipple: {err}")),
         }
     }
-    if prompt.trim().is_empty() && args.images.is_empty() {
+    let interrupted = resumed_state
+        .as_ref()
+        .and_then(|state| tipple_session::detect_interrupted(&state.messages));
+    let recovering = prompt.trim().is_empty() && args.images.is_empty() && interrupted.is_some();
+    if prompt.trim().is_empty() && args.images.is_empty() && !recovering {
         return Output::error("tipple: run requires a prompt".to_string());
     }
     let restored_agent = args
@@ -1187,13 +1474,17 @@ async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output
         (provider_name, provider, model)
     };
     let max_turns = args.max_turns.unwrap_or(tipple_loop::DEFAULT_MAX_TURNS);
-    let history = resumed_state
+    let mut history = resumed_state
         .as_ref()
         .map(|state| state.messages.clone())
         .unwrap_or_default();
+    tipple_session::repair_interrupted(&mut history);
     let tools = apply_agent_tools(tool_registry_in(&config, &cwd), &selection);
     let loop_config = apply_agent_instructions(
-        loop_config(&provider_name, &model, max_turns),
+        loop_config(&provider_name, &model, max_turns)
+            .with_model_roles(&config.roles)
+            .with_second_opinion_config(&config.second_opinion)
+            .with_fallback_models(config.general.fallback_models.clone()),
         &tools,
         &selection,
     );
@@ -1234,6 +1525,7 @@ async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output
         }
         Err(_) => None,
     };
+    let auto_pr_config = config.auto_pr.clone();
     let code = if args.long {
         let mut long_config = config.long_session.clone();
         long_config.enabled = true;
@@ -1274,11 +1566,38 @@ async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output
             provider,
             tools,
             loop_config,
-            cwd,
+            cwd.clone(),
             history,
             options,
             args.json,
             Some(config),
+            tipple_loop::Cancellation::new(),
+            &mut stdout,
+            &mut stderr,
+        )
+        .await
+    } else if recovering {
+        if let Some(id) = args.resume.as_deref() {
+            let detail = interrupted
+                .as_ref()
+                .map(|item| item.description())
+                .unwrap_or_default();
+            let _ = writeln!(
+                stderr,
+                "resuming interrupted turn in session {id}: {detail}"
+            );
+        }
+        run::stream_agent_resume_cancel(
+            provider,
+            tools,
+            loop_config,
+            cwd.clone(),
+            history,
+            args.json,
+            args.verbose,
+            session,
+            Some(config),
+            args.override_second_opinion.clone(),
             tipple_loop::Cancellation::new(),
             &mut stdout,
             &mut stderr,
@@ -1289,18 +1608,46 @@ async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output
             provider,
             tools,
             loop_config,
-            cwd,
+            cwd.clone(),
             history,
-            prompt,
+            prompt.clone(),
             images,
             args.json,
             args.verbose,
             session,
+            args.override_second_opinion.clone(),
             &mut stdout,
             &mut stderr,
         )
         .await
     };
+    if code == 0 && (args.pr || (auto_pr_config.enabled && auto_pr_config.run_on_finish)) {
+        let title: String = prompt
+            .lines()
+            .next()
+            .unwrap_or("Update workspace")
+            .trim()
+            .chars()
+            .take(72)
+            .collect();
+        let options = tipple_tools::AutoPrOptions {
+            branch_prefix: auto_pr_config.branch_prefix,
+            base: auto_pr_config.base,
+            draft: auto_pr_config.draft,
+            labels: auto_pr_config.labels,
+            title: Some(title),
+            verification: Vec::new(),
+            ..tipple_tools::AutoPrOptions::default()
+        };
+        match tipple_tools::create_auto_pr(&cwd, &options) {
+            Ok(report) => {
+                let _ = writeln!(stdout, "{}", tipple_tools::format_report(&report));
+            }
+            Err(err) => {
+                let _ = writeln!(stderr, "auto-pr: {err}");
+            }
+        }
+    }
     Output {
         stdout: String::new(),
         stderr: String::new(),
@@ -1985,6 +2332,65 @@ pub fn format_undo(records: &[tipple_tools::CheckpointRecord]) -> String {
     out
 }
 
+fn snapshot_command(args: SnapshotArgs) -> Output {
+    let store = tipple_tools::SnapshotStore::default_state();
+    let config = load_config().unwrap_or_default();
+    let limits = tipple_tools::SnapshotLimits {
+        max_files: config.tools.snapshot.max_files,
+        max_bytes: config.tools.snapshot.max_bytes,
+    };
+    let workspace = |cwd: Option<String>| -> PathBuf {
+        cwd.map(PathBuf::from)
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_else(|| PathBuf::from("."))
+    };
+    match args.action.unwrap_or(SnapshotAction::List) {
+        SnapshotAction::List => {
+            let snapshots = store.list();
+            if snapshots.is_empty() {
+                return Output::ok("no snapshots\n".to_string());
+            }
+            let lines: Vec<String> = snapshots
+                .iter()
+                .map(|meta| {
+                    format!(
+                        "{}  {}  {} files  {} bytes  {}{}",
+                        meta.id,
+                        meta.label,
+                        meta.file_count,
+                        meta.total_bytes,
+                        meta.workspace,
+                        if meta.truncated { "  [truncated]" } else { "" }
+                    )
+                })
+                .collect();
+            Output::ok(format!("{}\n", lines.join("\n")))
+        }
+        SnapshotAction::Create { label, cwd } => {
+            match store.create(&workspace(cwd), &label, None, &limits) {
+                Ok(meta) => Output::ok(format!(
+                    "snapshot {} created ({} files, {} bytes)\n",
+                    meta.id, meta.file_count, meta.total_bytes
+                )),
+                Err(err) => Output::error(format!("tipple snapshot: {err}")),
+            }
+        }
+        SnapshotAction::Restore { id, cwd } => match store.restore(&id, &workspace(cwd)) {
+            Ok(report) => Output::ok(format!(
+                "restored snapshot {}: {} file(s) restored, {} file(s) removed\n",
+                report.id,
+                report.restored.len(),
+                report.removed.len()
+            )),
+            Err(err) => Output::error(format!("tipple snapshot: {err}")),
+        },
+        SnapshotAction::Delete { id } => match store.delete(&id) {
+            Ok(()) => Output::ok(format!("deleted snapshot {id}\n")),
+            Err(err) => Output::error(format!("tipple snapshot: {err}")),
+        },
+    }
+}
+
 fn undo_command(args: UndoArgs) -> Output {
     let store = tipple_session::SessionStore::default_store();
     let session_id = match &args.session {
@@ -2613,11 +3019,14 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Memory(args)) => memory_command(args),
         Some(Command::Hooks(args)) => with_runtime(hooks_command(args)),
         Some(Command::Undo(args)) => undo_command(args),
+        Some(Command::Snapshot(args)) => snapshot_command(args),
         Some(Command::Skills(args)) => skills_command(args),
         Some(Command::Plugins(args)) => extension_commands::plugins_command(args),
         Some(Command::Eval(args)) => with_runtime(eval_commands::eval_command(args, demo)),
         Some(Command::Themes(args)) => themes_command(args),
         Some(Command::Git(args)) => git_command(args, cli.cwd.clone()),
+        Some(Command::Review(args)) => with_runtime(review_command(args)),
+        Some(Command::Pr(args)) => pr_command(args, cli.cwd.clone()),
         Some(Command::Serve(args)) => with_runtime(serve_command(args, agent, demo)),
         Some(Command::Keys(args)) => keys_command(args),
         Some(Command::Update(args)) => with_runtime(update_command(args)),
@@ -3347,6 +3756,100 @@ mod tests {
         assert!(text.contains("deploy  Ship a release"));
         assert!(text.contains("[user]"));
         assert!(format_skills(&[], project_dir).contains("no skills loaded"));
+    }
+
+    #[test]
+    fn pr_command_and_run_pr_flag_parse() {
+        match Cli::try_parse_from([
+            "tipple",
+            "pr",
+            "create",
+            "--title",
+            "Add cache tests",
+            "--body",
+            "body text",
+            "--branch",
+            "feature/cache",
+            "--base",
+            "main",
+            "--draft",
+            "--label",
+            "enhancement",
+            "--label",
+            "tests",
+            "--issue",
+            "42",
+            "--message",
+            "Added for cache tests",
+            "--verify",
+            "cargo test --workspace",
+            "--json",
+        ])
+        .expect("parse pr create")
+        .command
+        {
+            Some(Command::Pr(args)) => match args.action {
+                Some(PrAction::Create(create)) => {
+                    assert_eq!(create.title.as_deref(), Some("Add cache tests"));
+                    assert_eq!(create.body.as_deref(), Some("body text"));
+                    assert_eq!(create.branch.as_deref(), Some("feature/cache"));
+                    assert_eq!(create.base.as_deref(), Some("main"));
+                    assert!(create.draft);
+                    assert_eq!(create.labels, vec!["enhancement", "tests"]);
+                    assert_eq!(create.issue.as_deref(), Some("42"));
+                    assert_eq!(create.message.as_deref(), Some("Added for cache tests"));
+                    assert_eq!(create.verification, vec!["cargo test --workspace"]);
+                    assert!(create.json);
+                }
+                _ => panic!("expected pr create"),
+            },
+            _ => panic!("expected pr"),
+        }
+        match Cli::try_parse_from(["tipple", "pr", "--draft"])
+            .expect("parse pr flat")
+            .command
+        {
+            Some(Command::Pr(args)) => {
+                assert!(args.action.is_none());
+                assert!(args.create.draft);
+            }
+            _ => panic!("expected pr"),
+        }
+        match Cli::try_parse_from(["tipple", "run", "--pr", "fix", "the", "build"])
+            .expect("parse run --pr")
+            .command
+        {
+            Some(Command::Run(args)) => assert!(args.pr),
+            _ => panic!("expected run"),
+        }
+        match Cli::try_parse_from([
+            "tipple",
+            "pr",
+            "review",
+            "42",
+            "--dry-run",
+            "--max-comments",
+            "5",
+            "--repo",
+            "acme/demo",
+            "--json",
+        ])
+        .expect("parse pr review")
+        .command
+        {
+            Some(Command::Pr(args)) => match args.action {
+                Some(PrAction::Review(review)) => {
+                    assert_eq!(review.number, 42);
+                    assert!(review.dry_run);
+                    assert!(!review.apply);
+                    assert_eq!(review.max_comments, Some(5));
+                    assert_eq!(review.repo.as_deref(), Some("acme/demo"));
+                    assert!(review.json);
+                }
+                _ => panic!("expected pr review"),
+            },
+            _ => panic!("expected pr"),
+        }
     }
 
     #[test]

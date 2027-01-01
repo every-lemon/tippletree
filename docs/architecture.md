@@ -102,6 +102,7 @@ Built-in tools registered in `ToolRegistry`:
 - Web: `web_fetch`
 - Git: `git_status`, `git_diff`, `git_log`, `git_blame`, `git_branch`, `git_stage`, `git_commit`, `git_stash`, `git_reset`, `git_tag`, `git_remote`, `git_sync`, `git_merge`, `git_rebase`, `git_worktree`, and `git_pr`
 - Rust: `rust_project`, `rust_check`, `cargo_task`, `rust_fix`, and `rust_lsp` (rust-analyzer diagnostics, hover, definition, and document symbols)
+- Language servers: `lsp` (generic LSP client for TypeScript, Python, Go, and Rust servers with diagnostics, hover, definition, and document symbols; edited non-Rust files get LSP diagnostics appended to the tool result)
 - Planning: `todo`
 - Delegation: `task` (subagents, registered by the loop)
 - MCP tools loaded dynamically from configured servers
@@ -118,7 +119,10 @@ message, usage, custom, and compaction events. The store supports create,
 load/resume, delete, list summaries, child sessions for subagents, image
 reference persistence with bounded inline data, and title updates. File
 checkpoints are stored per session under the checkpoints state directory and
-undo operations append a `checkpoint_revert` session event.
+undo operations append a `checkpoint_revert` session event. Interrupted turns
+are detected from the trailing messages (unanswered user prompt, unresolved
+tool calls, or unanswered tool results) and repaired before a resumed turn
+continues from the exact persisted message.
 
 ## Sandbox
 

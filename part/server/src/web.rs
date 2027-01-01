@@ -495,6 +495,32 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
         }
         return write_json(&mut writer, 200, json!({"ok": true})).await;
     }
+    if path == "/api/second_opinion" && req.method == "POST" {
+        if !authorized(&req, &bridge.token) {
+            return write_json(&mut writer, 401, json!({"error": "unauthorized"})).await;
+        }
+        let Some(body) = req.body_json() else {
+            return write_json(&mut writer, 400, json!({"error": "invalid json"})).await;
+        };
+        let id = body
+            .get("id")
+            .or_else(|| body.get("requestId"))
+            .cloned()
+            .unwrap_or(Value::Null);
+        let decision = body
+            .get("decision")
+            .and_then(Value::as_str)
+            .unwrap_or("resolved");
+        let mut result = json!({"decision": decision});
+        if decision == "override" {
+            result["reason"] = body.get("reason").cloned().unwrap_or_else(|| json!(""));
+        }
+        let message = json!({"jsonrpc": "2.0", "id": id, "result": result});
+        if let Err(err) = bridge.send_line(&message) {
+            return write_json(&mut writer, 502, json!({"error": err.to_string()})).await;
+        }
+        return write_json(&mut writer, 200, json!({"ok": true})).await;
+    }
     if path == "/api/review" && req.method == "POST" {
         if !authorized(&req, &bridge.token) {
             return write_json(&mut writer, 401, json!({"error": "unauthorized"})).await;

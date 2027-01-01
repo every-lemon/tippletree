@@ -742,6 +742,71 @@ button { cursor: pointer; }
     }
   }
 
+  function formatSecondOpinion(report) {
+    const lines = [];
+    lines.push("second opinion (" + (report.provider || "reviewer") + "/" + (report.model || "model") + "): " + (report.summary || ""));
+    for (const finding of report.findings || []) {
+      const location = finding.file ? finding.file + (finding.line ? ":" + finding.line : "") : "change";
+      lines.push("[" + (finding.severity || "medium") + "] " + location + " — " + (finding.reason || ""));
+    }
+    if (report.blocking) lines.push("blocking findings need resolution or an explicit override");
+    return lines.join("\n");
+  }
+
+  function showSecondOpinion(request) {
+    const params = request.params || {};
+    const report = params.report || {};
+    const id = params.requestId || request.id;
+    const card = $("modalCard");
+    clear(card);
+    card.appendChild(el("h2", "", "Second opinion findings"));
+    const pre = el("pre", "");
+    pre.textContent = formatSecondOpinion(report);
+    card.appendChild(pre);
+    const reasonInput = el("input", "");
+    reasonInput.type = "text";
+    reasonInput.placeholder = "Override reason (required to override)";
+    reasonInput.style.width = "100%";
+    reasonInput.style.marginTop = "10px";
+    reasonInput.style.padding = "8px";
+    reasonInput.style.background = "var(--ink)";
+    reasonInput.style.border = "1px solid var(--line)";
+    reasonInput.style.borderRadius = "8px";
+    card.appendChild(reasonInput);
+    const actions = el("div", "modal-actions");
+    const resolved = el("button", "ghost", "Mark resolved");
+    resolved.type = "button";
+    resolved.addEventListener("click", () => respondSecondOpinion(id, "resolved", ""));
+    const override = el("button", "primary", "Override");
+    override.type = "button";
+    override.style.width = "auto";
+    override.addEventListener("click", () => {
+      const reason = reasonInput.value.trim();
+      if (!reason) {
+        reasonInput.focus();
+        reasonInput.style.borderColor = "var(--red)";
+        return;
+      }
+      respondSecondOpinion(id, "override", reason);
+    });
+    actions.appendChild(resolved);
+    actions.appendChild(override);
+    card.appendChild(actions);
+    $("modalBackdrop").classList.remove("hidden");
+  }
+
+  async function respondSecondOpinion(id, decision, reason) {
+    try {
+      await api("/api/second_opinion", {
+        method: "POST",
+        body: JSON.stringify({ id, decision, reason })
+      });
+      closeModal();
+    } catch (error) {
+      addMessage("error", "Second opinion response failed: " + error.message);
+    }
+  }
+
   function showPermission(request) {
     const params = request.params || {};
     const id = params.requestId || request.id;
@@ -1044,6 +1109,26 @@ button { cursor: pointer; }
       case "review/request":
         renderReviewRequest(message);
         break;
+      case "second_opinion/started":
+        addMessage("system", "second opinion: reviewing with " + (params.provider || "") + "/" + (params.model || ""));
+        break;
+      case "second_opinion/report":
+        addMessage("system", formatSecondOpinion(params.report || {}));
+        break;
+      case "second_opinion/warning":
+        addMessage("system", "second opinion warning: " + (params.message || ""));
+        break;
+      case "second_opinion/request":
+        showSecondOpinion(message);
+        break;
+      case "second_opinion/resolved": {
+        const resolution = params.resolution || {};
+        const text = resolution.decision === "override"
+          ? "second opinion override logged: " + (resolution.reason || "")
+          : "second opinion findings acknowledged as resolved";
+        addMessage("system", text);
+        break;
+      }
       case "subagent/delta": {
         const id = "subagent-" + params.subagentId;
         const existing = state.jobs.get(id) || { id, kind: "subagent", name: params.subagentId, status: "running" };

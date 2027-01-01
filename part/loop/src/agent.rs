@@ -42,6 +42,7 @@ pub struct LoopOutcome {
     pub turns: usize,
     pub stop_reason: StopReason,
     pub permission_required: Option<PermissionRequest>,
+    pub second_opinion: Option<crate::second_opinion::SecondOpinionReport>,
     pub session_id: Option<String>,
 }
 
@@ -566,6 +567,7 @@ impl AgentLoop {
         sink: &EventSink,
         cancel: &Cancellation,
     ) -> LoopOutcome {
+        tipple_session::repair_interrupted(&mut messages);
         let input_cost = self.config.input_cost_per_million;
         let output_cost = self.config.output_cost_per_million;
         let mut tool_definitions: Vec<ToolDef> = self
@@ -636,6 +638,19 @@ impl AgentLoop {
             .clone()
             .map(CheckpointStore::new)
             .unwrap_or_else(CheckpointStore::default_state);
+        let snapshot_config = tipple_config::load()
+            .map(|config| config.tools.snapshot)
+            .unwrap_or_default();
+        let snapshot_store = self
+            .config
+            .snapshot_dir
+            .clone()
+            .map(tipple_tools::SnapshotStore::new)
+            .unwrap_or_else(tipple_tools::SnapshotStore::default_state);
+        let snapshot_limits = tipple_tools::SnapshotLimits {
+            max_files: snapshot_config.max_files,
+            max_bytes: snapshot_config.max_bytes,
+        };
 
         let mut total_usage = TokenUsage::default();
         let mut total_cost = 0.0;
@@ -1306,6 +1321,7 @@ impl AgentLoop {
 
             let mut futures = Vec::new();
             let mut hook_results: Vec<(PendingToolCall, Execution, Vec<u64>)> = Vec::new();
+            let mut snapshot_notes: Vec<(String, String)> = Vec::new();
             for call in &pending_calls {
                 let registry = self.tools.clone();
                 let context = context.clone();
@@ -1393,6 +1409,19 @@ impl AgentLoop {
                             &path,
                         ) {
                             checkpoint_ids.push(record.id);
+                        }
+                    }
+                }
+                if snapshot_config.auto_before_risky && call.name == "shell" {
+                    let command = args.get("command").and_then(Value::as_str).unwrap_or("");
+                    if tipple_tools::is_risky_command(command) {
+                        if let Ok(meta) = snapshot_store.create(
+                            &self.cwd,
+                            &format!("before shell: {command}"),
+                            session_id_text.as_deref(),
+                            &snapshot_limits,
+                        ) {
+                            snapshot_notes.push((call.id.clone(), meta.id));
                         }
                     }
                 }
@@ -1489,6 +1518,66 @@ impl AgentLoop {
                 None => None,
             };
 
+            let lsp_target = {
+                let mut target = None;
+                for (index, (call, execution, _)) in hook_results.iter().enumerate() {
+                    if matches!(call.name.as_str(), "write" | "edit" | "apply_patch") {
+                        if let Execution::Completed(output) = execution {
+                            if !output.is_error {
+                                let files: Vec<String> = checkpoint_paths(
+                                    &call.name,
+                                    &call.arguments(),
+                                    &self.cwd,
+                                )
+                                .iter()
+                                .filter(|path| {
+                                    tipple_tools::Language::from_path(path)
+                                        .map(|language| language != tipple_tools::Language::Rust)
+                                        .unwrap_or(false)
+                                })
+                                .filter_map(|path| {
+                                    path.strip_prefix(&self.cwd)
+                                        .ok()
+                                        .map(|relative| relative.to_string_lossy().into_owned())
+                                })
+                                .collect();
+                                if !files.is_empty() {
+                                    target = Some((index, files));
+                                }
+                            }
+                        }
+                    }
+                }
+                target
+            };
+            let lsp_summary = match lsp_target {
+                Some((index, files)) => {
+                    let execution = self
+                        .tools
+                        .execute(
+                            "lsp",
+                            json!({"action": "diagnostics", "files": files}),
+                            &context,
+                        )
+                        .await;
+                    match execution {
+                        Execution::Completed(output) if !output.is_error => {
+                            let count = serde_json::from_str::<Value>(&output.content)
+                                .ok()
+                                .and_then(|value| value.get("count").and_then(Value::as_u64))
+                                .unwrap_or(0);
+                            if count > 0 {
+                                Some((index, output.content.chars().take(4000).collect::<String>()))
+                            } else {
+                                None
+                            }
+                        }
+                        _ => None,
+                    }
+                }
+                None => None,
+            };
+
             for (index, (call, execution, checkpoint_ids)) in hook_results.into_iter().enumerate() {
                 match execution {
                     Execution::Completed(mut output) => {
@@ -1529,6 +1618,26 @@ impl AgentLoop {
                                 output.content.push_str("[rust diagnostics]\n");
                                 output.content.push_str(summary);
                             }
+                        }
+                        if let Some((target, summary)) = &lsp_summary {
+                            if *target == index {
+                                if !output.content.trim().is_empty() {
+                                    output.content.push_str("\n\n");
+                                }
+                                output.content.push_str("[lsp diagnostics]\n");
+                                output.content.push_str(summary);
+                            }
+                        }
+                        if let Some((_, snapshot)) = snapshot_notes
+                            .iter()
+                            .find(|(call_id, _)| call_id == &call.id)
+                        {
+                            if !output.content.trim().is_empty() {
+                                output.content.push_str("\n\n");
+                            }
+                            output.content.push_str(&format!(
+                                "[snapshot {snapshot}] workspace snapshot created before this command; restore with snapshot action restore id={snapshot}"
+                            ));
                         }
                         if let Some(checkpoint_id) = checkpoint_ids.last() {
                             output.display = output.display.with_checkpoint(*checkpoint_id);
@@ -1669,6 +1778,73 @@ impl AgentLoop {
             self.tools.shutdown_mcp().await;
         }
 
+        let mut second_opinion = None;
+        let second_config = self.config.second_opinion.clone();
+        if stop_reason == StopReason::EndTurn && second_config.enabled {
+            let diff = crate::second_opinion::collect_workspace_diff(&self.cwd);
+            let task_prompt = messages
+                .iter()
+                .rev()
+                .find(|message| message.role == Role::User)
+                .map(|message| message.text())
+                .unwrap_or_default();
+            let summary = messages
+                .iter()
+                .rev()
+                .find(|message| message.role == Role::Assistant)
+                .map(|message| message.text())
+                .unwrap_or_default();
+            if crate::second_opinion::should_run(&second_config, &task_prompt, &summary, &diff) {
+                let roles = self.effective_roles();
+                let fallbacks = self.effective_general_fallbacks();
+                let names: BTreeSet<String> = providers.keys().cloned().collect();
+                let reviewer_routes = crate::second_opinion::reviewer_routes(
+                    &second_config,
+                    &roles,
+                    &fallbacks,
+                    &active_route.provider,
+                    &active_route.model,
+                    &names,
+                );
+                if let Some(first) = reviewer_routes.first() {
+                    let _ = sink.send(AgentEvent::SecondOpinionStarted {
+                        provider: first.provider.clone(),
+                        model: first.model.clone(),
+                    });
+                }
+                match crate::second_opinion::run_second_opinion(
+                    &second_config,
+                    &task_prompt,
+                    &summary,
+                    &diff,
+                    &reviewer_routes,
+                    &providers,
+                )
+                .await
+                {
+                    crate::second_opinion::SecondOpinionOutcome::Skipped => {}
+                    crate::second_opinion::SecondOpinionOutcome::Completed(report) => {
+                        for warning in &report.warnings {
+                            let _ = sink.send(AgentEvent::SecondOpinionWarning {
+                                message: warning.clone(),
+                            });
+                        }
+                        let _ = sink.send(AgentEvent::SecondOpinionReport {
+                            report: report.clone(),
+                        });
+                        second_opinion = Some(report);
+                    }
+                    crate::second_opinion::SecondOpinionOutcome::Unavailable { warnings } => {
+                        for warning in warnings {
+                            let _ = sink.send(AgentEvent::SecondOpinionWarning {
+                                message: warning,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
         let _ = sink.send(AgentEvent::Done {
             stop_reason: stop_reason.clone(),
             turns,
@@ -1683,6 +1859,7 @@ impl AgentLoop {
             turns,
             stop_reason,
             permission_required,
+            second_opinion,
             session_id: self.session_id().map(str::to_string),
         }
     }
@@ -3280,6 +3457,200 @@ mod tests {
                 .iter()
                 .any(|block| matches!(block, Content::ToolResult { content, .. } if content.contains("src/lib.rs:1: error: fake")))
         }));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    struct LspMockTool;
+
+    #[async_trait::async_trait]
+    impl Tool for LspMockTool {
+        fn name(&self) -> &str {
+            "lsp"
+        }
+
+        fn description(&self) -> &str {
+            "mock lsp tool"
+        }
+
+        fn input_schema(&self) -> Value {
+            json!({"type": "object"})
+        }
+
+        async fn execute(&self, input: Value, _ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+            Ok(ToolOutput::new(
+                json!({
+                    "count": 1,
+                    "errors": 1,
+                    "warnings": 0,
+                    "diagnostics": [{
+                        "level": "error",
+                        "message": "bad token",
+                        "file": "app.ts",
+                        "line": 1
+                    }],
+                    "action": input.get("action")
+                })
+                .to_string(),
+                ToolDisplay::new(ToolKind::Other, "lsp"),
+            ))
+        }
+    }
+
+    #[tokio::test]
+    async fn lsp_diagnostics_append_to_edited_typescript_result() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-loop-lsp-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut config = tipple_config::Config::default();
+        config.tools.default = Permission::Allow;
+        let mut registry = ToolRegistry::from_config_in(&config, &dir);
+        registry.register(Arc::new(LspMockTool));
+        registry.set_permission("lsp", Permission::Allow);
+        let registry = Arc::new(registry);
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![
+                tool_events(
+                    "call_1",
+                    "write",
+                    json!({"path": "app.ts", "content": "const bad = 1;"}),
+                ),
+                text_events("done"),
+            ],
+        ));
+        let agent = AgentLoop::new(provider.clone(), registry, LoopConfig::new("model"), &dir);
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("edit")], cancel);
+        let outcome = handle.await.unwrap();
+        let _ = drain(&mut rx);
+        let tool_content = match &outcome.messages[2].content[0] {
+            Content::ToolResult { content, .. } => content.clone(),
+            other => panic!("unexpected content: {other:?}"),
+        };
+        assert!(tool_content.contains("[lsp diagnostics]"));
+        assert!(tool_content.contains("bad token"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn resumes_interrupted_turn_from_trailing_user_message() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-loop-recover-user-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let provider = Arc::new(MockProvider::new("anthropic", vec![text_events("recovered")]));
+        let registry = Arc::new(registry_with(&[]));
+        let agent = AgentLoop::new(provider.clone(), registry, LoopConfig::new("model"), dir.clone());
+        let cancel = Cancellation::new();
+        let history = vec![Message::user("unfinished prompt")];
+        let (mut rx, handle) = agent.run_in_background(history, cancel);
+        let outcome = handle.await.unwrap();
+        let _ = drain(&mut rx);
+        assert_eq!(outcome.stop_reason, StopReason::EndTurn);
+        let requests = provider.requests();
+        assert_eq!(requests.len(), 1);
+        let last_user = requests[0]
+            .messages
+            .iter()
+            .rev()
+            .find(|message| message.role == Role::User)
+            .unwrap();
+        assert_eq!(last_user.text(), "unfinished prompt");
+        assert!(outcome
+            .messages
+            .iter()
+            .any(|message| message.role == Role::Assistant && message.text().contains("recovered")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn repairs_dangling_tool_call_before_continuing() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-loop-recover-tools-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let provider = Arc::new(MockProvider::new("anthropic", vec![text_events("continued")]));
+        let registry = Arc::new(registry_with(&[]));
+        let agent = AgentLoop::new(provider.clone(), registry, LoopConfig::new("model"), dir.clone());
+        let cancel = Cancellation::new();
+        let history = vec![
+            Message::user("run ls"),
+            Message::new(
+                Role::Assistant,
+                vec![Content::ToolUse {
+                    id: "call_1".to_string(),
+                    name: "shell".to_string(),
+                    input: json!({"command": "ls"}),
+                }],
+            ),
+        ];
+        let (mut rx, handle) = agent.run_in_background(history, cancel);
+        let outcome = handle.await.unwrap();
+        let _ = drain(&mut rx);
+        let requests = provider.requests();
+        assert_eq!(requests.len(), 1);
+        let repaired = requests[0].messages.iter().any(|message| {
+            message.role == Role::Tool
+                && message.content.iter().any(|block| {
+                    matches!(
+                        block,
+                        Content::ToolResult { is_error: true, content, .. } if content.contains("interrupted")
+                    )
+                })
+        });
+        assert!(repaired);
+        assert!(outcome
+            .messages
+            .iter()
+            .any(|message| message.role == Role::Tool));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn risky_shell_command_creates_snapshot_note() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-loop-snapshot-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("notes.txt"), "keep me\n").unwrap();
+        let snapshots = dir.join("snapshots");
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![
+                tool_events(
+                    "call_1",
+                    "shell",
+                    json!({"command": "rm -rf notes.txt"}),
+                ),
+                text_events("done"),
+            ],
+        ));
+        let registry = Arc::new(registry_with(&["shell"]));
+        let config = LoopConfig::new("model").with_snapshot_dir(&snapshots);
+        let agent = AgentLoop::new(provider, registry, config, dir.clone());
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("clean up")], cancel);
+        let outcome = handle.await.unwrap();
+        let _ = drain(&mut rx);
+        let tool_content = match &outcome.messages[2].content[0] {
+            Content::ToolResult { content, .. } => content.clone(),
+            other => panic!("unexpected content: {other:?}"),
+        };
+        assert!(tool_content.contains("[snapshot "));
+        assert!(tool_content.contains("snapshot action restore"));
+        let store = tipple_tools::SnapshotStore::new(&snapshots);
+        let snapshots = store.list();
+        assert_eq!(snapshots.len(), 1);
+        assert_eq!(snapshots[0].file_count, 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

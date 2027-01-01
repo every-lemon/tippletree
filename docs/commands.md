@@ -73,6 +73,16 @@ revert them too (`y` reverts, `n` keeps files). `tipple run --resume <id>
 --rewind <n>` gives the same truncation one-shot by dropping the last `n` user
 turns before running the new prompt.
 
+Crash recovery: when a session stopped mid-turn (a trailing user prompt with
+no reply, an assistant message whose tool calls never returned, or tool
+results with no model response), `tipple run --resume <id>` with no prompt
+resumes that turn from the exact message that was last persisted and prints
+`resuming interrupted turn in session <id>`. Orphaned tool calls are answered
+with an error tool result saying the run stopped before the tool returned so
+the model can retry if needed. Resuming with a new prompt repairs any
+orphaned tool calls first, and the same repair runs automatically in the TUI,
+chat, and app-server before the next turn.
+
 File references in the transcript (paths in `read`/`write`/`edit` tool
 cards, inline code that names an existing workspace file, and `@` mentions)
 are selectable: `[`/`]` cycle references and `Enter` or `o` opens the chosen
@@ -299,10 +309,11 @@ Custom agents and commands are listed with `tipple agent list` and
 | `--cwd <dir>` | working directory for tools and relative paths |
 | `--max-turns <n>` | maximum agent turns |
 | `--subagent <agent>` | run the prompt directly as a subagent agent type (built-in or custom) |
-| `--resume <session-id>` | prepend the history of a saved session |
+| `--resume <session-id>` | prepend the history of a saved session; with no prompt, resume an interrupted turn from its last persisted message |
 | `--json` | emit one JSON line per agent event instead of formatted text |
 | `--agent <name>` | run as a built-in or custom agent |
 | `--demo` | offline scripted provider |
+| `--pr` | after a successful run, commit, push, and open a pull request for the workspace changes |
 
 ```sh
 tipple run "explain this repo"
@@ -394,6 +405,76 @@ tipple mcp remove docs
 
 See [mcp.md](mcp.md) for configuration fields and runtime behaviour.
 
+## `tipple pr [create]`
+
+Commit pending workspace changes on a feature branch, push it, and open a
+GitHub pull request with a generated title and body. The default branch is
+resolved from `origin/HEAD` (then `main`/`master`); commits and pushes are
+refused on that branch and a new `<branch_prefix><slug>` branch is created
+instead. Force-pushes are never issued. The PR body carries Summary bullets
+from the changed files, a Verification section (from `--verify`, or `Not run`),
+`Closes #N` when `--issue` is given, and a note when uncommitted changes were
+included. `TIPPLE.md` can override the commit subject and PR footer with
+`- commit subject: Added for <3-5 word thing>` and `- pr footer: <text>` lines.
+
+When `gh` is missing or unauthenticated the branch is still pushed and the
+command prints the exact `git push` and `gh pr create` commands to run; when a
+PR already exists for the branch its URL is reported instead of failing.
+
+| Flag | Meaning |
+| --- | --- |
+| `--title <text>` | pull request title (default: generated from the changed files) |
+| `--body <markdown>` | pull request body (default: generated summary + verification) |
+| `--branch <name>` | branch to create or use |
+| `--base <branch>` | base branch (default: `origin/HEAD`, then `main`/`master`) |
+| `--draft` | open the PR as a draft |
+| `--label <name>` | label to add (repeatable) |
+| `--issue <number>` | issue to close from the PR body |
+| `--message <text>` | commit message override |
+| `--verify <step>` | verification line for the body (repeatable) |
+| `--json` | emit the result (branch, base, title, body, url, instructions) as JSON |
+
+```sh
+tipple pr create --title "Add cache tests" --verify "cargo test --workspace" --issue 42
+tipple pr --draft --label enhancement
+```
+
+The same flow is available as `tipple run --pr` (run the task then open the
+PR on success), TUI `/pr [title]` (or `/git pr`), chat `/pr [title]`, and the
+app-server `pr/create` request, which emits a `pr/created` notification with
+the URL, branch, title, `existing` flag and fallback instructions. With
+`[auto_pr] enabled = true` and `run_on_finish = true`, `tipple run` opens the
+PR automatically after a successful run.
+
+## `tipple pr review <number>`
+
+Read a pull request's review comments and issue comments, ignore configured
+authors and resolved threads, group the rest by file and line, and list them
+as a dry run by default. With `--apply` (or `[pr_review] auto_apply = true`)
+it applies GitHub `suggestion` blocks for the selected comments on the
+current branch, commits, pushes, replies in each thread with what changed,
+resolves the thread, and re-requests review from reviewers who requested
+changes. It never switches branches, never force-pushes, and never pushes to
+a branch other than the one checked out or to a fork's branch.
+
+| Flag | Meaning |
+| --- | --- |
+| `--dry-run` | list the comments that would be addressed without changing anything |
+| `--apply` | apply suggested fixes, commit, push, reply, resolve, and re-request review |
+| `--max-comments <n>` | maximum comments to address in one pass |
+| `--repo <owner/repo>` | repository (defaults to `origin`) |
+| `--json` | emit the full report as JSON |
+
+```sh
+tipple pr review 42
+tipple pr review 42 --apply
+```
+
+The same flow is available as `/pr review <n> [--apply]` in `tipple chat` and
+the TUI, and as the app-server `pr/review` request, which emits
+`pr/reviewStarted`, `pr/reviewItem`, `pr/reviewApplied`, and `pr/reviewFinished`
+notifications for progress in the web UI.
+
 ## `tipple git <args>`
 
 Pass-through to the system `git` command in the workspace (or `--cwd`). The
@@ -422,8 +503,22 @@ tipple git log --oneline -5
 | `/git branch [checkout <name>\|create <name>\|delete <name>]` | list, switch, create, or delete branches |
 | `/git stash [list\|push [message]\|pop\|apply <n>\|drop <n>]` | manage stashes (untracked files included) |
 | `/git fetch`, `/git pull`, `/git push`, `/git pr` | sync remotes and create a pull request with optional `gh` |
+| `/pr [title]` | commit, push, and open a pull request through the auto-PR flow |
+| `/pr review <n> [--apply]` | read review comments, apply suggested fixes, reply, and re-request review |
 | `/git log [n]`, `/git blame <path>` | inspect history or line authorship |
 | `/git conflicts`, `/git resolve <ours\|theirs> <path>` | inspect merge/rebase/cherry-pick conflicts and resolve a side |
+
+## `tipple review --diff`
+
+Run the second-opinion review gate manually against the working-tree diff.
+Findings print with severity, file/line, and reason; blocking severities exit
+non-zero unless `--override-reason <reason>` logs an explicit override. See
+[review.md](review.md#second-opinion-review-gate).
+
+```sh
+tipple review --diff
+tipple review --diff --override-reason "verified manually"
+```
 
 ## `tipple models [provider]`
 
@@ -665,6 +760,25 @@ File checkpoints from `write`, `edit`, and `apply_patch` can be reverted.
 tipple undo --list
 tipple undo
 tipple undo --all --session 1a2cd91e9c3f34405
+```
+
+## `tipple snapshot`
+
+Capture the workspace tree and roll it back later; the agent loop also takes
+a snapshot automatically before destructive shell commands. See
+[snapshots.md](snapshots.md).
+
+| Command | Meaning |
+| --- | --- |
+| `tipple snapshot list` | list snapshots with id, label, file count, bytes, and workspace |
+| `tipple snapshot create [label] [--cwd <dir>]` | snapshot a workspace directory |
+| `tipple snapshot restore <id> [--cwd <dir>]` | restore files and remove files added after the snapshot |
+| `tipple snapshot delete <id>` | delete a snapshot |
+
+```sh
+tipple snapshot create "before migration" --cwd .
+tipple snapshot list
+tipple snapshot restore 19a1b2c3-1234-00 --cwd .
 ```
 
 ## `tipple doctor`

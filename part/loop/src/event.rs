@@ -78,6 +78,16 @@ pub enum AgentEvent {
         attempt: usize,
         max: usize,
     },
+    SecondOpinionStarted {
+        provider: String,
+        model: String,
+    },
+    SecondOpinionReport {
+        report: crate::second_opinion::SecondOpinionReport,
+    },
+    SecondOpinionWarning {
+        message: String,
+    },
     BudgetWarning {
         scope: String,
         spent_usd: f64,
