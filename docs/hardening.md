@@ -31,6 +31,7 @@ Long-session resource growth is checked by a scheduled workflow:
 - The SSE parser caps a partial unterminated line buffer at 16 MiB and accumulated event data at 8 MiB, dropping oversized malformed events and recovering on the next frame.
 - The MCP stdio client reads server output through a bounded line reader capped at 16 MiB per line; an oversized line closes the connection instead of growing an unbounded buffer.
 - The browser DevTools websocket client caps a single frame and the reassembled message across continuation frames at 64 MiB, and each DevTools call runs against the tool timeout (`timeout_ms`, default 15 s, max 120 s) so an unresponsive page cannot hang a tool call.
+- Update downloads stream in chunks, stop with an error past 128 MiB, and carry a 120 second request timeout instead of buffering the whole asset with no limit.
 - Tool output, file reads, image reads, update downloads, and provider response decoding keep their existing explicit input and output caps.
 
 ## Reviewed panic-capable sites

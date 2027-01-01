@@ -752,3 +752,4 @@ First release of TippleTree, a terminal coding agent.
   documented in docs/hardening.md.
 - Dashboard server header limits: the web server reads its request line and headers through the bounded line reader, so an unterminated line over 16 KiB closes the connection instead of growing the buffer, and header counts and the 32 MiB body cap stay enforced; documented in docs/hardening.md.
 - Debug adapter framing limits: the DAP client reads header lines through the bounded line reader and rejects a `Content-Length` over 16 MiB, matching the LSP client, instead of allocating a buffer of the declared size; documented in docs/hardening.md.
+- Updater download limits: `tipple update` streams release assets with a 128 MiB cap and a 120 second request timeout instead of buffering the whole response, and reports an error when either is exceeded; documented in docs/hardening.md.
