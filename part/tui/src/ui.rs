@@ -2321,6 +2321,53 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line> {
                             Style::default().fg(theme.muted),
                         ),
                     ]));
+                    if let Some(session) = &usage.session {
+                        lines.push(Line::from(Span::styled(
+                            "  session",
+                            Style::default().fg(theme.muted),
+                        )));
+                        lines.push(Line::from(vec![
+                            Span::styled(
+                                format!(
+                                    "    {}",
+                                    crate::usage::cost_text(session.totals.cost_micros)
+                                ),
+                                Style::default().fg(theme.foreground),
+                            ),
+                            Span::styled(
+                                format!(
+                                    "  {} req  {} turns",
+                                    session.totals.requests,
+                                    session.turns.len()
+                                ),
+                                Style::default().fg(theme.muted),
+                            ),
+                        ]));
+                        for turn in session
+                            .turns
+                            .iter()
+                            .rev()
+                            .take(5)
+                            .collect::<Vec<_>>()
+                            .into_iter()
+                            .rev()
+                        {
+                            lines.push(Line::from(vec![
+                                Span::styled(
+                                    format!("    turn {:<3} ", turn.turn),
+                                    Style::default().fg(theme.muted),
+                                ),
+                                Span::styled(
+                                    crate::usage::cost_text(turn.cost_micros),
+                                    Style::default().fg(theme.foreground),
+                                ),
+                                Span::styled(
+                                    format!("  {} req  {} tok", turn.requests, turn.tokens),
+                                    Style::default().fg(theme.muted),
+                                ),
+                            ]));
+                        }
+                    }
                     lines.push(Line::from(Span::styled(
                         format!("  last {} days", usage.last_days.len()),
                         Style::default().fg(theme.muted),
@@ -5869,9 +5916,35 @@ mod tests {
                     requests: 2,
                 },
             )],
+            session: Some(crate::usage::UsageSessionView {
+                session: "s-1".to_string(),
+                totals: crate::usage::UsageTotalsView {
+                    cost_micros: 1_000_000,
+                    input_tokens: 80,
+                    output_tokens: 40,
+                    requests: 2,
+                },
+                turns: vec![
+                    crate::usage::UsageTurnView {
+                        turn: 1,
+                        requests: 1,
+                        tokens: 60,
+                        cost_micros: 400_000,
+                    },
+                    crate::usage::UsageTurnView {
+                        turn: 2,
+                        requests: 1,
+                        tokens: 60,
+                        cost_micros: 600_000,
+                    },
+                ],
+            }),
         };
         state.apply(Event::App(AppEvent::UsageLedger(view)));
         let text = render(&mut state, 120, 40);
+        assert!(text.contains("session"));
+        assert!(text.contains("turn 1"));
+        assert!(text.contains("$0.6000"));
         assert!(text.contains("today"));
         assert!(text.contains("$1.0000"));
         assert!(text.contains("2 req"));

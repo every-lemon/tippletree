@@ -23,6 +23,7 @@ use crate::compaction::{self, SUMMARY_SYSTEM_PROMPT};
 use crate::config::LoopConfig;
 use crate::event::{AgentEvent, PermissionRequest};
 use crate::hooks::HookEngine;
+use crate::ledger::{RequestUsage, TurnLedger};
 use crate::routing::{self, ModelRole, Route};
 
 pub type EventSink = mpsc::UnboundedSender<AgentEvent>;
@@ -44,6 +45,7 @@ pub struct LoopOutcome {
     pub permission_required: Option<PermissionRequest>,
     pub second_opinion: Option<crate::second_opinion::SecondOpinionReport>,
     pub session_id: Option<String>,
+    pub ledger: TurnLedger,
 }
 
 #[derive(Debug, Clone)]
@@ -860,6 +862,7 @@ impl AgentLoop {
         let mut total_cost = 0.0;
         let mut has_cost = false;
         let mut turns = 0usize;
+        let mut turn_ledger = TurnLedger::default();
         let mut ladder = crate::ladder::FailureLadder::new(self.config.failure_ladder_max_attempts);
         let mut stop_reason = StopReason::EndTurn;
         let mut permission_required: Option<PermissionRequest> = None;
@@ -1171,6 +1174,7 @@ impl AgentLoop {
                     permission_required: None,
                     session_id: self.session_id().map(str::to_string),
                     second_opinion: None,
+                    ledger: TurnLedger::default(),
                 };
             }
         }
@@ -1606,6 +1610,25 @@ impl AgentLoop {
                     has_cost = true;
                 }
                 let cost_so_far = if has_cost { Some(total_cost) } else { None };
+                let request = RequestUsage {
+                    turn: turns,
+                    request: 1,
+                    provider: self.provider.name().to_string(),
+                    model: active_route.model.clone(),
+                    usage: turn_usage.clone(),
+                    cost_usd: turn_cost,
+                    total_cost_usd: cost_so_far,
+                };
+                let _ = sink.send(AgentEvent::RequestUsage {
+                    turn: request.turn,
+                    request: request.request,
+                    provider: request.provider.clone(),
+                    model: request.model.clone(),
+                    usage: request.usage.clone(),
+                    cost_usd: request.cost_usd,
+                    total_cost_usd: request.total_cost_usd,
+                });
+                turn_ledger.record(request);
                 let _ = sink.send(AgentEvent::Usage {
                     turn: turns,
                     turn_usage: turn_usage.clone(),
@@ -1632,6 +1655,7 @@ impl AgentLoop {
                     cache_creation_input_tokens: turn_usage.cache_creation_input_tokens,
                     cache_read_input_tokens: turn_usage.cache_read_input_tokens,
                     cost_usd: turn_cost.unwrap_or(0.0),
+                    turn: Some(turns),
                 };
                 if let Err(err) = ledger.record(&record) {
                     let _ = sink.send(AgentEvent::Error {
@@ -2625,6 +2649,7 @@ impl AgentLoop {
             permission_required,
             second_opinion,
             session_id: self.session_id().map(str::to_string),
+            ledger: turn_ledger,
         }
     }
 }
@@ -4246,6 +4271,120 @@ mod tests {
             event,
             AgentEvent::Error { message } if message.contains("budget exceeded")
         )));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn cached_usage_events(text: &str) -> Vec<Result<StreamEvent, ProviderError>> {
+        vec![
+            Ok(StreamEvent::TextDelta {
+                text: text.to_string(),
+            }),
+            Ok(StreamEvent::Usage(TokenUsage {
+                input_tokens: 1_000_000,
+                output_tokens: 0,
+                cache_creation_input_tokens: 1_000_000,
+                cache_read_input_tokens: 1_000_000,
+            })),
+            Ok(StreamEvent::Done {
+                stop_reason: StopReason::EndTurn,
+            }),
+        ]
+    }
+
+    #[tokio::test]
+    async fn cache_aware_budget_warns_before_cap_and_stops_at_cap() {
+        let dir =
+            std::env::temp_dir().join(format!("tipple-loop-cache-budget-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let registry = Arc::new(registry_with(&["echo"]));
+        // 1M input at $1/M + 1M cache write at 1.25x + 1M cache read at 0.1x = $2.35.
+        let expected_cost = 2.35;
+
+        let warn_ledger = dir.join("ledger-warn.jsonl");
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![cached_usage_events("done")],
+        ));
+        let budget = tipple_config::BudgetConfig {
+            session_usd: Some(2.5),
+            daily_usd: None,
+            warn_at: vec![0.5],
+        };
+        let config = LoopConfig::new("model")
+            .with_ledger_path(&warn_ledger)
+            .with_pricing(1.0, 0.0)
+            .with_budget(&budget);
+        let agent = AgentLoop::new(provider, registry.clone(), config, dir.clone());
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("hello")], cancel);
+        let outcome = handle.await.unwrap();
+        let events = drain(&mut rx);
+        assert_eq!(outcome.stop_reason, StopReason::EndTurn);
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::BudgetWarning { scope, spent_usd, .. }
+                if scope == "session" && (spent_usd - expected_cost).abs() < 1e-6
+        )));
+        assert!(!events
+            .iter()
+            .any(|event| matches!(event, AgentEvent::BudgetExceeded { .. })));
+        let request_events: Vec<(Option<f64>, Option<f64>)> = events
+            .iter()
+            .filter_map(|event| match event {
+                AgentEvent::RequestUsage {
+                    cost_usd,
+                    total_cost_usd,
+                    ..
+                } => Some((*cost_usd, *total_cost_usd)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(request_events.len(), 1);
+        assert!((request_events[0].0.unwrap() - expected_cost).abs() < 1e-9);
+        assert!((request_events[0].1.unwrap() - expected_cost).abs() < 1e-9);
+        let summary = outcome.ledger.summary();
+        assert_eq!(summary.turns, 1);
+        assert_eq!(summary.requests, 1);
+        assert_eq!(summary.input_tokens, 1_000_000);
+        assert_eq!(summary.cache_creation_input_tokens, 1_000_000);
+        assert_eq!(summary.cache_read_input_tokens, 1_000_000);
+        assert!((summary.cost_usd.unwrap() - expected_cost).abs() < 1e-9);
+        let records = tipple_session::UsageLedger::new(&warn_ledger)
+            .entries()
+            .unwrap();
+        assert_eq!(records.len(), 1);
+        assert_eq!(records[0].turn, Some(1));
+        assert!(records[0].cache_read_input_tokens > 0);
+
+        let stop_ledger = dir.join("ledger-stop.jsonl");
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![cached_usage_events("done"), cached_usage_events("again")],
+        ));
+        let stop_budget = tipple_config::BudgetConfig {
+            session_usd: Some(2.0),
+            daily_usd: None,
+            warn_at: vec![0.8],
+        };
+        let config = LoopConfig::new("model")
+            .with_ledger_path(&stop_ledger)
+            .with_pricing(1.0, 0.0)
+            .with_budget(&stop_budget);
+        let agent = AgentLoop::new(provider.clone(), registry, config, dir.clone());
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("hello")], cancel);
+        let outcome = handle.await.unwrap();
+        let events = drain(&mut rx);
+        assert_eq!(outcome.stop_reason, StopReason::Unknown);
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::BudgetExceeded { scope, spent_usd, cap_usd }
+                if scope == "session"
+                    && (spent_usd - expected_cost).abs() < 1e-6
+                    && (cap_usd - 2.0).abs() < 1e-9
+        )));
+        assert_eq!(provider.requests().len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -7411,6 +7411,26 @@ pub fn usage_json_value(view: &tipple_tui::usage::UsageView, days: u64) -> serde
             })
         })
         .collect();
+    let session = view.session.as_ref().map(|session| {
+        let turns: Vec<serde_json::Value> = session
+            .turns
+            .iter()
+            .map(|turn| {
+                serde_json::json!({
+                    "turn": turn.turn,
+                    "requests": turn.requests,
+                    "tokens": turn.tokens,
+                    "cost_usd": turn.cost_micros as f64 / 1_000_000.0,
+                })
+            })
+            .collect();
+        serde_json::json!({
+            "session": session.session,
+            "cost_usd": session.totals.cost_micros as f64 / 1_000_000.0,
+            "requests": session.totals.requests,
+            "turns": turns,
+        })
+    });
     serde_json::json!({
         "days": days,
         "total": usage_totals_json(&view.total),
@@ -7418,6 +7438,7 @@ pub fn usage_json_value(view: &tipple_tui::usage::UsageView, days: u64) -> serde
         "last_days": last_days,
         "by_model": by_model,
         "by_provider": by_provider,
+        "session": session,
     })
 }
 
