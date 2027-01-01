@@ -11,6 +11,7 @@ pub mod hooks;
 pub mod ladder;
 pub mod long_session;
 pub mod pool;
+pub mod review_bots;
 pub mod routing;
 pub mod second_opinion;
 pub mod skills;
@@ -40,6 +41,10 @@ pub use long_session::{
 pub use pool::{
     PoolBudget, PoolReport, WorkerPool, WorkerPoolHandle, WorkerResult, WorkerSpec, WorkerStatus,
     MAX_STEER_ROUNDS,
+};
+pub use review_bots::{
+    format_report as format_review_bots_report, merge_findings, report_value as review_bots_value,
+    run_review_bots, MergedFinding, ReviewBotRun, ReviewBotsReport,
 };
 pub use routing::{
     explain_role_routes, reasoning_budget, resolve_role_routes, resolve_role_routes_with_policy,

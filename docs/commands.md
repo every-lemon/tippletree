@@ -965,6 +965,12 @@ tipple git log --oneline -5
 | `/git fetch`, `/git pull`, `/git push`, `/git pr` | sync remotes and create a pull request with optional `gh` |
 | `/pr [title]` | commit, push, and open a pull request through the auto-PR flow |
 | `/pr review <n> [--apply]` | read review comments, apply suggested fixes, reply, and re-request review |
+| `/stack [list]` | list tracked stacked branches and their chains |
+| `/stack create <branch> [base]` | create a branch stacked on `base` (default: current branch) and track its parent |
+| `/stack restack [branch]` | rebase a stacked branch onto its updated parent (aborts and reports on conflict) |
+| `/stack submit [branch] [--draft] [--dry-run]` | push the chain and open one pull request per branch, each based on its parent |
+| `/cherry-pick <rev>...` | cherry-pick commits onto the current branch; conflicts abort with the conflicted files listed |
+| `/bisect [--good rev] [--bad rev] <test>` | bisect history with a test command and report the first bad commit |
 | `/ci watch <n> [--once] [--no-fix]` | watch a pull request's CI checks and attempt fixes on failure |
 | `/issue <n>` | load a tracker issue into the transcript and context (`/issue list [query]`, `/issue create <title>`) |
 | `/git log [n]`, `/git blame <path>` | inspect history or line authorship |
@@ -981,6 +987,31 @@ non-zero unless `--override-reason <reason>` logs an explicit override. See
 tipple review --diff
 tipple review --diff --override-reason "verified manually"
 ```
+
+## `tipple review --bots`
+
+Run several reviewer bots over the working-tree diff at once, each with its own
+focus, and merge their findings into one report. The built-in bots are
+`correctness`, `security`, `tests`, `performance`, and `docs`; `[review_bots]`
+replaces them with named bots (`name`, `focus`, optional `prompt`, `provider`,
+`model`, and `timeout_secs`) plus a default `timeout_secs` and
+`blocking_severities`. Each bot runs concurrently with its own timeout, and a
+failing or slow bot is reported without blocking the others. Findings that name
+the same file, line, and reason are merged, keeping the highest severity and
+every bot that raised it, then ranked by severity and file/line.
+
+```sh
+tipple review --bots                    # run every configured bot
+tipple review --bots --bot security     # limit to specific bots
+tipple review --bots --json             # machine-readable merged report
+tipple review --bots --pr 42            # post findings as inline PR comments
+```
+
+| Command | Meaning |
+| --- | --- |
+| `tipple review --bots [--bot <name>]...` | fan out to the selected review bots and print the merged report |
+| `tipple review --bots --json` | print the per-bot runs and merged findings as JSON |
+| `tipple review --bots --pr <number>` | post each merged finding with a file and line as an inline PR comment |
 
 ## `tipple fix-last`
 
@@ -1400,6 +1431,14 @@ tipple dashboard
 tipple dashboard repo-a repo-b --html > workspaces.html
 ```
 
+`tipple dashboard serve [--port 8788] [--token <token>] [--days 30]
+[--session-limit 10] [--no-issues] [--print-url]` starts a local-only,
+read-only web dashboard on `127.0.0.1` with the same data (sessions, cost
+analytics, repo health, active tasks, recent activity). It prints a tokenised
+URL (`http://127.0.0.1:<port>/?token=<token>`), sets an HttpOnly cookie, and
+rejects non-loopback `Host`/`Origin` headers and unauthenticated requests.
+See [health.md](health.md).
+
 See [health.md](health.md).
 
 ## `tipple health`
@@ -1423,6 +1462,27 @@ tipple health repo-a repo-b --html > health.html
 ```
 
 See [health.md](health.md).
+
+## `tipple upgrades`
+
+Propose dependency upgrades for Cargo, npm, Python, and Go projects, grouped
+into safe and risky, with changelog links/summaries and advisory summaries.
+
+| Flag | Meaning |
+| --- | --- |
+| `--json` | emit proposals as JSON (`tools`, `safe`, `risky`, `warnings`) |
+| `--apply` | apply safe upgrades (or all with `--all`) and run project tests |
+| `--all` | include risky major upgrades when applying |
+| `--package <name>` | only propose or apply this package (repeatable) |
+| `--timeout <ms>` | per-command timeout (default 240000) |
+
+```sh
+tipple upgrades
+tipple upgrades --json
+tipple upgrades --apply --all
+```
+
+See [upgrades.md](upgrades.md).
 
 ## `tipple stats`
 
@@ -1634,6 +1694,13 @@ Project memory (`.tippletree/memory.md` at the repository root) is synced too,
 as the record `projects/<project>/memory.md` where `<project>` is the
 repository directory name in kebab-case, so the same project shares its memory
 across machines without mixing it with another project's.
+
+Hub listing commands: `tipple sync records [--json]` prints every record stored
+in the workspace with its version, update time, and hash, and
+`tipple sync conflicts [--json]` prints the hub's conflict history — every
+`PUT` that lost to a newer version, with the base and hub versions it saw
+(the hub keeps the last 200). Both read `GET /v1/records` and
+`GET /v1/conflicts`.
 
 ### Sync hub: `tipple sync serve`, `connect`, `upload`, `download`
 

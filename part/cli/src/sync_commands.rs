@@ -143,6 +143,8 @@ pub fn sync_command(args: SyncArgs) -> Output {
         } => return connect_hub(&paths, url, token, workspace.clone()),
         SyncAction::Upload => return hub_upload(&paths, &config),
         SyncAction::Download => return hub_download(&paths, &config),
+        SyncAction::Records => return hub_records(&paths, &config, args.json),
+        SyncAction::Conflicts => return hub_conflicts(&paths, &config, args.json),
         _ => {}
     }
     match sync_backend(&config) {
@@ -201,7 +203,9 @@ pub fn sync_command(args: SyncArgs) -> Output {
         | SyncAction::Serve { .. }
         | SyncAction::Connect { .. }
         | SyncAction::Upload
-        | SyncAction::Download => Output::error("tipple sync: unreachable".to_string()),
+        | SyncAction::Download
+        | SyncAction::Records
+        | SyncAction::Conflicts => Output::error("tipple sync: unreachable".to_string()),
     }
 }
 
@@ -232,6 +236,67 @@ fn sync_backend(config: &tipple_config::Config) -> SyncBackend {
     } else {
         SyncBackend::None
     }
+}
+
+fn hub_records(paths: &Paths, config: &tipple_config::Config, json: bool) -> Output {
+    let client = match hub_client(paths) {
+        Ok(client) => client,
+        Err(err) => return Output::error(format!("tipple sync records: {err}")),
+    };
+    let workspace = config.sync_server.workspace.clone();
+    crate::with_runtime(async move {
+        let records = match client.records().await {
+            Ok(records) => records,
+            Err(err) => return Output::error(format!("tipple sync records: {err}")),
+        };
+        if json {
+            let payload = serde_json::json!({ "workspace": workspace, "records": records });
+            return Output::ok(format!("{payload}\n"));
+        }
+        if records.is_empty() {
+            return Output::ok(format!("no records in workspace {workspace}\n"));
+        }
+        let mut text = format!("workspace: {workspace}\nrecords: {}\n", records.len());
+        for record in &records {
+            text.push_str(&format!(
+                "  {} v{} updated {} {}\n",
+                record.path,
+                record.version,
+                record.updated_at,
+                record.hash.chars().take(12).collect::<String>()
+            ));
+        }
+        Output::ok(text)
+    })
+}
+
+fn hub_conflicts(paths: &Paths, config: &tipple_config::Config, json: bool) -> Output {
+    let client = match hub_client(paths) {
+        Ok(client) => client,
+        Err(err) => return Output::error(format!("tipple sync conflicts: {err}")),
+    };
+    let workspace = config.sync_server.workspace.clone();
+    crate::with_runtime(async move {
+        let conflicts = match client.conflicts().await {
+            Ok(conflicts) => conflicts,
+            Err(err) => return Output::error(format!("tipple sync conflicts: {err}")),
+        };
+        if json {
+            let payload = serde_json::json!({ "workspace": workspace, "conflicts": conflicts });
+            return Output::ok(format!("{payload}\n"));
+        }
+        if conflicts.is_empty() {
+            return Output::ok(format!("no conflicts recorded in workspace {workspace}\n"));
+        }
+        let mut text = format!("workspace: {workspace}\nconflicts: {}\n", conflicts.len());
+        for entry in &conflicts {
+            text.push_str(&format!(
+                "  {} at {} base v{} hub v{}\n",
+                entry.path, entry.at, entry.base_version, entry.hub_version
+            ));
+        }
+        Output::ok(text)
+    })
 }
 
 fn hub_command(

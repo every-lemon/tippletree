@@ -13,8 +13,51 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  assets:
+    name: man pages and completions
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: release-assets-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            release-assets-
+
+      - name: Build tipple
+        run: cargo build --release --locked -p tipple-cli
+
+      - name: Generate man pages and completions
+        run: |
+          set -euo pipefail
+          mkdir -p dist/man dist/completions
+          ./target/release/tipple man --dir dist/man > /dev/null
+          ./target/release/tipple completions bash > dist/completions/tipple.bash
+          ./target/release/tipple completions zsh > dist/completions/_tipple
+          ./target/release/tipple completions fish > dist/completions/tipple.fish
+          ./target/release/tipple completions powershell > dist/completions/_tipple.ps1
+          ./target/release/tipple completions elvish > dist/completions/tipple.elv
+          echo "man pages: $(ls dist/man | wc -l)"
+          ls dist/completions
+
+      - name: Upload man pages and completions
+        uses: actions/upload-artifact@v4
+        with:
+          name: assets
+          path: dist
+          if-no-files-found: error
+
   build:
     name: ${{ matrix.name }}
+    needs: assets
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
@@ -49,6 +92,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Download man pages and completions
+        uses: actions/download-artifact@v4
+        with:
+          name: assets
+          path: dist
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -73,9 +122,10 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           cp "target/${{ matrix.target }}/release/tipple" dist/tipple
-          cp LICENSE README.md dist/
+          cp LICENSE README.md CHANGELOG.md dist/
+          cp -R docs dist/docs
           chmod +x dist/tipple
-          tar -czf "${{ matrix.archive }}" -C dist tipple LICENSE README.md
+          tar -czf "${{ matrix.archive }}" -C dist tipple LICENSE README.md CHANGELOG.md docs man completions
           if command -v sha256sum >/dev/null 2>&1; then
             sha256sum "${{ matrix.archive }}" > "${{ matrix.archive }}.sha256"
           else
@@ -90,8 +140,9 @@ jobs:
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item "target/${{ matrix.target }}/release/tipple.exe" "dist/tipple.exe"
-          Copy-Item LICENSE, README.md "dist/"
-          Compress-Archive -Path dist/tipple.exe, dist/LICENSE, dist/README.md -DestinationPath "${{ matrix.archive }}" -Force
+          Copy-Item LICENSE, README.md, CHANGELOG.md "dist/"
+          Copy-Item -Recurse docs "dist/docs"
+          Compress-Archive -Path dist/tipple.exe, dist/LICENSE, dist/README.md, dist/CHANGELOG.md, dist/docs, dist/man, dist/completions -DestinationPath "${{ matrix.archive }}" -Force
           $hash = (Get-FileHash "${{ matrix.archive }}" -Algorithm SHA256).Hash.ToLower()
           Set-Content -Path "${{ matrix.archive }}.sha256" -Value "$hash  ${{ matrix.archive }}" -Encoding ascii
           Get-Content "${{ matrix.archive }}.sha256"

@@ -64,15 +64,16 @@ fn session_row(summary: &SessionSummary, usage: Option<&(f64, u64, u64)>) -> Val
     })
 }
 
-pub async fn collect(paths: &[PathBuf], options: &DashboardOptions) -> Value {
+pub fn collect_sessions(
+    limit: usize,
+    days: u64,
+) -> (
+    Vec<SessionSummary>,
+    BTreeMap<String, (f64, u64, u64)>,
+    Vec<Value>,
+) {
     let now_ms = now_millis();
-    let window_start = now_ms.saturating_sub(options.days.max(1) * 86_400_000);
-    let health_options = HealthOptions {
-        days: options.days,
-        limit: options.limit,
-        skip_issues: options.skip_issues,
-        ..HealthOptions::default()
-    };
+    let window_start = now_ms.saturating_sub(days.max(1) * 86_400_000);
     let entries = UsageLedger::default_state().entries().unwrap_or_default();
     let mut usage_by_session: BTreeMap<String, (f64, u64, u64)> = BTreeMap::new();
     for record in &entries {
@@ -94,11 +95,24 @@ pub async fn collect(paths: &[PathBuf], options: &DashboardOptions) -> Value {
     }
     let mut summaries = SessionStore::default_store().list().unwrap_or_default();
     summaries.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
-    let session_rows: Vec<Value> = summaries
+    let rows: Vec<Value> = summaries
         .iter()
-        .take(options.session_limit.max(1))
+        .take(limit.max(1))
         .map(|summary| session_row(summary, usage_by_session.get(&summary.id)))
         .collect();
+    (summaries, usage_by_session, rows)
+}
+
+pub async fn collect(paths: &[PathBuf], options: &DashboardOptions) -> Value {
+    let now_ms = now_millis();
+    let health_options = HealthOptions {
+        days: options.days,
+        limit: options.limit,
+        skip_issues: options.skip_issues,
+        ..HealthOptions::default()
+    };
+    let (summaries, usage_by_session, session_rows) =
+        collect_sessions(options.session_limit, options.days);
     let mut reports = Vec::new();
     for path in paths {
         let workspace = canonical_string(path);

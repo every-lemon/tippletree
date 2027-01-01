@@ -9,15 +9,18 @@ pub mod capability;
 pub mod changelog;
 pub mod checkpoint;
 pub mod ci_watch;
+pub mod code_index;
 pub mod commit;
 pub mod commit_style;
 pub mod conventions;
 pub mod custom;
 pub mod dap;
+pub mod db;
 pub mod failure_log;
 pub mod failure_triage;
 pub mod fix_loop;
 pub mod git_ops;
+pub mod git_workflow;
 pub mod health;
 pub mod hotspots;
 pub mod injection;
@@ -27,6 +30,7 @@ pub mod last_error;
 pub mod lsp_support;
 pub mod mcp;
 pub mod mcp_registry;
+pub mod net;
 pub mod output;
 pub mod packages;
 pub mod perf;
@@ -52,6 +56,7 @@ pub mod test_runner;
 pub mod triage;
 pub mod types;
 pub mod undo_tree;
+pub mod upgrades;
 pub mod util;
 pub mod wasm_plugin;
 
@@ -117,6 +122,7 @@ pub use mcp_registry::{
     find_mcp_registry_entry, format_mcp_registry, mcp_registry, placeholders, search_mcp_registry,
     McpRegistryEntry, MCP_REGISTRY,
 };
+pub use net::{fetch_bytes, fetch_text};
 pub use output::{compress_output, CompressConfig, OutputStore, StoredOutput};
 pub use perf::{
     build_run, compare_runs, format_comparison, format_hot_functions, format_hot_symbols,

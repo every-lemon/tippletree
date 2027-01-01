@@ -55,6 +55,7 @@ pub enum CoreCommand {
     CompactPreview,
     RefreshWorkspace,
     GitCommand(String),
+    GitWorkflowCommand(String),
     UndoLast,
     ListCheckpoints,
     RevertToCheckpoint(u64),
@@ -1834,6 +1835,14 @@ impl Worker {
         self.refresh_workspace();
     }
 
+    fn run_git_workflow_command(&mut self, command: &str) {
+        match tipple_tools::git_workflow::run_slash_command(&self.cwd, command) {
+            Ok(text) => self.emit(AppEvent::Info(text.trim_end().to_string())),
+            Err(error) => self.emit(AppEvent::Info(format!("git workflow error: {error}"))),
+        }
+        self.refresh_workspace();
+    }
+
     fn switch_model(&mut self, provider: String, model: String) {
         if let Err(err) = self.registry.resolve(&provider) {
             self.emit(AppEvent::TurnError(format!("cannot switch model: {err}")));
@@ -2352,6 +2361,9 @@ async fn run_worker(
                         Some(CoreCommand::GitCommand(command)) => {
                             worker.run_git_command(&command)
                         }
+                        Some(CoreCommand::GitWorkflowCommand(command)) => {
+                            worker.run_git_workflow_command(&command)
+                        }
                         Some(CoreCommand::UndoLast) => {}
                         Some(CoreCommand::ListCheckpoints) => worker.list_checkpoints(),
                         Some(CoreCommand::RevertToCheckpoint(_)) => {}
@@ -2446,6 +2458,9 @@ async fn run_worker(
                 Some(CoreCommand::CompactPreview) => worker.compact_preview().await,
                 Some(CoreCommand::RefreshWorkspace) => worker.refresh_workspace(),
                 Some(CoreCommand::GitCommand(command)) => worker.run_git_command(&command),
+                Some(CoreCommand::GitWorkflowCommand(command)) => {
+                    worker.run_git_workflow_command(&command)
+                }
                 Some(CoreCommand::UndoLast) => worker.undo_checkpoints(None),
                 Some(CoreCommand::ListCheckpoints) => worker.list_checkpoints(),
                 Some(CoreCommand::RevertToCheckpoint(id)) => worker.undo_checkpoints(Some(id)),

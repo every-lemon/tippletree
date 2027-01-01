@@ -597,6 +597,32 @@ max_concurrent = 2
 base_url = "http://127.0.0.1:8080/v1"
 ```
 
+### `[databases.<name>]`
+
+Named database connections for `tipple db list|introspect|query|migrate`.
+Each entry has a `url` (a SQLite file path, `sqlite://`, or a
+`postgres://` / `postgresql://` URL) and a `read_only` flag.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `databases.<name>.url` | string | `""` | connection target; relative SQLite paths resolve from the working directory |
+| `databases.<name>.read_only` | bool | `true` | refuse modifying statements and migration `--apply` on this connection |
+
+```toml
+[databases.app]
+url = "data/app.db"
+read_only = false
+
+[databases.analytics]
+url = "postgres://reader:secret@db.internal:5432/analytics"
+read_only = true
+```
+
+Credentials in connection URLs are never printed: `tipple db list`,
+`tipple db introspect`, query output, and errors show `user:***@host` and mask
+`password=`/`token=` query parameters. Passwords in PostgreSQL URLs are moved
+to `PGPASSWORD` for the `psql` child process instead of appearing in argv.
+
 ### `[remote]`
 
 Run shell commands on a remote target instead of the local host. When
@@ -647,6 +673,19 @@ The `devcontainer` target discovers `.devcontainer/devcontainer.json` (or
 the persistent shell session is bypassed for remote targets. SSH commands run
 `cd <remote_root>/<relative cwd> && bash -s` with the command on stdin; with
 `sync = true` the workspace is rsynced to `remote_root` first.
+
+### `[marketplace]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `index` | string | unset | marketplace index location: a local path, `file://` URL, or `https://` URL; `tipple plugins search` reads it, and `--index` overrides it per call |
+
+```toml
+[marketplace]
+index = "https://example.test/tippletree/index.json"
+```
+
+See [plugins.md](plugins.md) for the index format and search behaviour.
 
 ### `[local]`
 
