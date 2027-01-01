@@ -75,6 +75,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "/theme",
         "Pick a theme by name, edit one with `editor`, or cycle with no name",
     ),
+    (
+        "/images",
+        "Preview the attached PNG inline with kitty or sixel",
+    ),
     ("/mouse", "Toggle mouse capture"),
     ("/animations", "Toggle reduced motion"),
     ("/clear", "Clear the transcript"),
@@ -240,6 +244,24 @@ pub struct ThemeEditor {
     pub input: Option<ThemeEditorInput>,
     pub message: Option<String>,
     pub dir: std::path::PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageOverlay {
+    pub path: String,
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    pub bytes: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImagePlacement {
+    pub path: String,
+    pub x: u16,
+    pub y: u16,
+    pub cols: u16,
+    pub rows: u16,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1335,6 +1357,9 @@ pub struct TuiState {
     pub permissions_overlay: Option<PermissionsOverlay>,
     pub permissions: Vec<PermissionEntry>,
     pub theme_editor: Option<ThemeEditor>,
+    pub image_protocol: crate::canvas::ImageProtocol,
+    pub image_overlay: Option<ImageOverlay>,
+    pub image_placement: Option<ImagePlacement>,
 }
 
 impl Default for TuiState {
@@ -1495,6 +1520,9 @@ impl TuiState {
             permissions_overlay: None,
             permissions: Vec::new(),
             theme_editor: None,
+            image_protocol: crate::canvas::ImageProtocol::detect(),
+            image_overlay: None,
+            image_placement: None,
         }
     }
 
@@ -1914,6 +1942,13 @@ impl TuiState {
                 "Tune colour tokens and save a custom theme",
                 "/theme editor",
                 &["theme", "editor", "custom", "colour", "color", "palette"],
+            ),
+            PaletteItem::new(
+                "cmd:/images",
+                "Preview attached image",
+                "Show an attached PNG inline with kitty or sixel",
+                "/images",
+                &["image", "preview", "picture", "inline", "kitty", "sixel"],
             ),
             PaletteItem::new(
                 "cmd:/mouse",
@@ -2755,6 +2790,7 @@ impl TuiState {
             || self.memory_overlay.is_some()
             || self.permissions_overlay.is_some()
             || self.theme_editor.is_some()
+            || self.image_overlay.is_some()
             || self.model_picker.is_some()
             || self.help_open
             || self.session_picker.is_some()
@@ -4038,6 +4074,13 @@ impl TuiState {
         if self.theme_editor.is_some() {
             return self.handle_theme_editor_key(key);
         }
+        if self.image_overlay.is_some() {
+            if matches!(key.code, KeyCode::Esc | KeyCode::Char('q')) {
+                self.image_overlay = None;
+                self.image_placement = None;
+            }
+            return Vec::new();
+        }
         if self.onboarding.is_some() {
             return self.handle_onboarding_key(key);
         }
@@ -4626,6 +4669,63 @@ impl TuiState {
         }
         self.onboarding = Some(onboarding);
         Vec::new()
+    }
+
+    pub fn open_image_overlay(&mut self, attachments: Vec<std::path::PathBuf>) {
+        if self.image_protocol == crate::canvas::ImageProtocol::Off {
+            self.messages.push(Message::new(
+                Role::System,
+                "inline images need a kitty or sixel terminal (set TIPPLE_TREE_IMAGE_PROTOCOL=kitty|sixel to override)".to_string(),
+            ));
+            self.scroll_from_bottom = 0;
+            return;
+        }
+        let Some(path) = attachments.last() else {
+            self.messages.push(Message::new(
+                Role::System,
+                "no image attached — add one with @path.png or Ctrl+V".to_string(),
+            ));
+            self.scroll_from_bottom = 0;
+            return;
+        };
+        let bytes = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                self.messages.push(Message::new(
+                    Role::System,
+                    format!("cannot read {}: {err}", path.display()),
+                ));
+                self.scroll_from_bottom = 0;
+                return;
+            }
+        };
+        match tipple_term::png_dimensions(&bytes) {
+            Some((width, height)) => {
+                let name = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("image")
+                    .to_string();
+                self.image_overlay = Some(ImageOverlay {
+                    path: path.display().to_string(),
+                    name,
+                    width,
+                    height,
+                    bytes: bytes.len(),
+                });
+                self.image_placement = None;
+            }
+            None => {
+                self.messages.push(Message::new(
+                    Role::System,
+                    format!(
+                        "only PNG images can be previewed inline ({})",
+                        path.display()
+                    ),
+                ));
+                self.scroll_from_bottom = 0;
+            }
+        }
     }
 
     pub fn open_theme_editor(&mut self) {
@@ -5724,6 +5824,8 @@ impl TuiState {
             Some((name, rest)) => (name, rest.trim()),
             None => (input, ""),
         };
+        let attachments =
+            crate::mentions::image_attachment_paths(&self.input, std::path::Path::new(&self.cwd));
         self.input.clear();
         self.cursor = 0;
         self.palette_selected = 0;
@@ -5974,6 +6076,9 @@ impl TuiState {
                     format!("unknown theme `{}` (available: {available})", argument),
                 ));
                 return Vec::new();
+            }
+            "/images" => {
+                self.open_image_overlay(attachments);
             }
             "/mouse" => {
                 self.mouse_enabled = !self.mouse_enabled;
@@ -7560,6 +7665,65 @@ mod tests {
         let saved = std::fs::read_to_string(&path).expect("saved theme file");
         assert!(saved.contains("shimmer_base = \"#7fd1ff\""));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn images_command_previews_attached_png_and_closes_on_escape() {
+        let root = std::env::temp_dir().join(format!("tipple-images-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let mut png = vec![0u8; 24];
+        png[..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
+        png[12..16].copy_from_slice(b"IHDR");
+        png[16..20].copy_from_slice(&640u32.to_be_bytes());
+        png[20..24].copy_from_slice(&480u32.to_be_bytes());
+        let path = root.join("shot.png");
+        std::fs::write(&path, &png).unwrap();
+        std::fs::write(root.join("clip.gif"), b"GIF89a").unwrap();
+        let mut state = TuiState::new();
+        state.cwd = root.display().to_string();
+        state.image_protocol = crate::canvas::ImageProtocol::Kitty;
+        state.execute_command("/images");
+        assert!(state.image_overlay.is_none());
+        assert!(state
+            .messages
+            .last()
+            .unwrap()
+            .text()
+            .contains("no image attached"));
+        state.input = "@shot.png".to_string();
+        state.execute_command("/images");
+        let overlay = state.image_overlay.as_ref().expect("overlay");
+        assert_eq!(overlay.name, "shot.png");
+        assert_eq!(overlay.width, 640);
+        assert_eq!(overlay.height, 480);
+        assert_eq!(overlay.bytes, 24);
+        state.apply(key(KeyCode::Esc));
+        assert!(state.image_overlay.is_none());
+        state.input = "@clip.gif".to_string();
+        state.execute_command("/images");
+        assert!(state.image_overlay.is_none());
+        assert!(state
+            .messages
+            .last()
+            .unwrap()
+            .text()
+            .contains("only PNG images"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn images_command_reports_unsupported_terminals() {
+        let mut state = TuiState::new();
+        state.image_protocol = crate::canvas::ImageProtocol::Off;
+        state.execute_command("/images");
+        assert!(state.image_overlay.is_none());
+        assert!(state
+            .messages
+            .last()
+            .unwrap()
+            .text()
+            .contains("kitty or sixel terminal"));
     }
 
     #[test]

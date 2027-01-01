@@ -124,6 +124,41 @@ pub fn draw(frame: &mut Frame, state: &mut TuiState) {
     }
     draw_overlays(frame, state, area, rects);
     draw_toast(frame, state, area);
+    let placement = image_overlay_rects(state, area).and_then(|(_, rect)| {
+        state
+            .image_overlay
+            .as_ref()
+            .map(|overlay| crate::state::ImagePlacement {
+                path: overlay.path.clone(),
+                x: rect.x,
+                y: rect.y,
+                cols: rect.width,
+                rows: rect.height,
+            })
+    });
+    state.image_placement = placement;
+}
+
+fn image_overlay_rects(state: &TuiState, area: Rect) -> Option<(Rect, Rect)> {
+    let overlay = state.image_overlay.as_ref()?;
+    let aspect = overlay.height as f32 / overlay.width.max(1) as f32;
+    let cols = area.width.saturating_sub(8).clamp(8, 64);
+    let max_rows = area.height.saturating_sub(11).clamp(4, 20);
+    let rows = ((cols as f32 * aspect / 2.0).round() as u16).clamp(4, max_rows);
+    let progress = state.overlay_progress();
+    let box_rect = animated_rect(
+        area,
+        cols.saturating_add(2),
+        rows.saturating_add(4),
+        progress,
+    );
+    let image_rect = Rect::new(
+        box_rect.x.saturating_add(1),
+        box_rect.y.saturating_add(2),
+        box_rect.width.saturating_sub(2),
+        box_rect.height.saturating_sub(4),
+    );
+    Some((box_rect, image_rect))
 }
 
 fn draw_toast(frame: &mut Frame, state: &TuiState, area: Rect) {
@@ -3450,6 +3485,7 @@ fn modal_active(state: &TuiState) -> bool {
         || state.permissions_overlay.is_some()
         || state.memory_overlay.is_some()
         || state.theme_editor.is_some()
+        || state.image_overlay.is_some()
         || state.workspace_picker.is_some()
         || state.command_palette.is_some()
 }
@@ -4110,6 +4146,38 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
             Style::default().fg(theme.muted),
         )));
         frame.render_widget(Paragraph::new(lines).block(block), overlay_area);
+    }
+
+    if let Some(overlay) = &state.image_overlay {
+        if let Some((box_rect, _)) = image_overlay_rects(state, area) {
+            frame.render_widget(Clear, box_rect);
+            let block = Block::bordered()
+                .border_style(Style::default().fg(fade_color(theme.accent, progress)))
+                .title(Span::styled(
+                    format!(" Image — {} ", overlay.name),
+                    overlay_title_style(progress, theme.accent),
+                ));
+            frame.render_widget(block, box_rect);
+            if box_rect.width > 2 && box_rect.height > 1 {
+                let meta = format!(
+                    " {}×{} · {} KB · {} · Esc close ",
+                    overlay.width,
+                    overlay.height,
+                    (overlay.bytes as f32 / 1024.0).max(0.1).round() as usize,
+                    state.image_protocol.label()
+                );
+                let meta_rect = Rect::new(
+                    box_rect.x.saturating_add(1),
+                    box_rect.y.saturating_add(1),
+                    box_rect.width.saturating_sub(2),
+                    1,
+                );
+                frame.render_widget(
+                    Paragraph::new(Span::styled(meta, Style::default().fg(theme.muted))),
+                    meta_rect,
+                );
+            }
+        }
     }
 
     if let Some(picker) = &state.workspace_picker {
@@ -5568,6 +5636,31 @@ mod tests {
             Some(crate::state::ThemeEditorInput::Hex("#7fd1ff".to_string()));
         let text = render(&mut state, 140, 34);
         assert!(text.contains("background hex: #7fd1ff"));
+    }
+
+    #[test]
+    fn image_overlay_renders_metadata_and_sets_placement() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.image_protocol = crate::canvas::ImageProtocol::Kitty;
+        state.image_overlay = Some(crate::state::ImageOverlay {
+            path: "/tmp/shot.png".to_string(),
+            name: "shot.png".to_string(),
+            width: 640,
+            height: 480,
+            bytes: 2048,
+        });
+        let text = render(&mut state, 120, 36);
+        assert!(text.contains("Image — shot.png"));
+        assert!(text.contains("640×480"));
+        assert!(text.contains("kitty"));
+        let placement = state.image_placement.as_ref().expect("placement");
+        assert_eq!(placement.path, "/tmp/shot.png");
+        assert!(placement.cols > 8);
+        assert!(placement.rows >= 4);
+        state.image_overlay = None;
+        let _ = render(&mut state, 120, 36);
+        assert!(state.image_placement.is_none());
     }
 
     #[test]

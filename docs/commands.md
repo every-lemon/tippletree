@@ -45,7 +45,7 @@ tipple --demo
 
 The TUI has a `/` palette (`/agent`, `/skill`, `/compact`, `/undo`,
 `/checkpoints`, `/diff`, `/copy`, `/tool`, `/export`, `/usage`, `/cwd`, `/memory`, `/permissions`, `/model`, `/sessions`,
-`/new`, `/fork [label]`, `/settings`, `/theme [name|editor]`, `/edit`, `/rewind [n]`, `/open <path>[:line]`, `/search <query>`, `/find`, `/explain [text]`, `/mouse`, `/animations`, `/clear`,
+`/new`, `/fork [label]`, `/settings`, `/theme [name|editor]`, `/images`, `/edit`, `/rewind [n]`, `/open <path>[:line]`, `/search <query>`, `/find`, `/explain [text]`, `/mouse`, `/animations`, `/clear`,
 `/help`, `/quit`), `@` file mentions (including image attachments such as
 `@shot.png`), `Ctrl+V` clipboard image attachments (Linux `wl-paste`/`xclip`), command
 templates, and an `@`-mention context injector. `Ctrl+Shift+E` (or
@@ -284,6 +284,14 @@ the new theme with `/theme <name>`, the command palette, the settings overlay,
 `--theme <name>`, or `[general] theme`. In the TUI, `/theme editor` opens an
 overlay that edits the same tokens with live preview and saves the file for
 you.
+
+## `/images`
+
+Previews the last PNG attached to the composer (`@shot.png` or `Ctrl+V`)
+inline using the terminal's graphics protocol. The overlay shows the file
+name, pixel dimensions, size, and detected protocol (`kitty` or `sixel`);
+`Esc` closes it. Only PNG is supported; override detection with
+`TIPPLE_TREE_IMAGE_PROTOCOL=kitty|sixel|off`.
 
 ## `tipple run --long`
 

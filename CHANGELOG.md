@@ -306,6 +306,11 @@ First release of TippleTree, a terminal coding agent.
   preview over the 16 colour tokens, arrow-key lighten/darken, exact `#rrggbb`
   entry, rename, reset, and save to `themes/<name>.toml` with catalog reload
   and persistence.
+- Inline image previews (`/images`): kitty graphics and sixel encoders in
+  `tipple-term` (PNG decode, 216-colour sixel quantiser, chunked kitty
+  transmit), protocol detection with `TIPPLE_TREE_IMAGE_PROTOCOL` override,
+  and an overlay that draws the last attached PNG with its dimensions and
+  protocol.
 - Transcript find (`Ctrl+F`), visual copy mode (`y` via OSC 52), copy last
   reply (`Ctrl+Shift+Y`), and markdown export.
 - Terminal integration: window title follows the session, and a long turn
