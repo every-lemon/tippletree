@@ -220,13 +220,13 @@ impl WorklogStore {
             Err(err) => return Err(format!("cannot read {}: {err}", path.display())),
         };
         let mut entries = Vec::new();
-        for (index, line) in contents.lines().enumerate() {
+        for line in contents.lines() {
             if line.trim().is_empty() {
                 continue;
             }
-            let entry: WorklogEntry = serde_json::from_str(line)
-                .map_err(|err| format!("invalid entry on line {}: {err}", index + 1))?;
-            entries.push(entry);
+            if let Ok(entry) = serde_json::from_str::<WorklogEntry>(line) {
+                entries.push(entry);
+            }
         }
         Ok(entries)
     }
@@ -588,7 +588,7 @@ mod tests {
     }
 
     #[test]
-    fn corrupt_active_timer_and_entries_report_errors() {
+    fn corrupt_active_timer_errors_and_entries_skip_malformed_lines() {
         let dir = TempDir::new("corrupt");
         let store = WorklogStore::new(&dir.path);
         fs::write(store.active_path(), "not json").unwrap();
@@ -597,9 +597,14 @@ mod tests {
         assert!(store.start_at("new task", None, 1_000).is_err());
         let good = store.record("valid task", None, 0, 1_000, None).unwrap();
         let good_line = serde_json::to_string(&good).unwrap();
-        fs::write(store.entries_path(), format!("{good_line}\n\nnot json\n")).unwrap();
-        let error = store.entries().unwrap_err();
-        assert!(error.contains("line 3"));
-        assert_eq!(store.entries().unwrap_err().matches("line 3").count(), 1);
+        fs::write(
+            store.entries_path(),
+            format!("{good_line}\n\nnot json\n{{\"truncated\":\n"),
+        )
+        .unwrap();
+        let entries = store.entries().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].id, good.id);
+        assert_eq!(entries[0].task, "valid task");
     }
 }
