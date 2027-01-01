@@ -139,7 +139,7 @@ writes `config.toml` for you.
 | `tipple audit-log [--tail N] [--tool <name>] [--json]` | Read the tool-call audit log (decisions `allow`/`ask`/`deny`, session, arguments, denial reason) written by `[audit]` |
 | `tipple team list\|show <name>` | List configured `[teams.<name>]` rosters and members, or show one team's members, agent types, models, and turn budgets |
 | `tipple swarm board\|add\|claim\|done\|release\|next\|queue\|push\|merge\|cancel` | Shared task board and FIFO merge queue for parallel agents; `merge` lands queued branches in order and records conflicts |
-| `tipple watch [--max-attempts N] [--timeout-secs S] [--fix <cmd>] [--no-agent] <command>` | Re-run a failing command, hand the failure tail to the agent or `--fix`, and repeat until it passes |
+| `tipple watch [--max-attempts N] [--timeout-secs S] [--fix <cmd>] [--no-agent] [--rerun] <command>` | Re-run a failing command, hand the failure tail to the agent or `--fix`, and repeat until it passes; `--rerun` reruns the command when workspace files change |
 | `tipple agent list\|show <name>` | List built-in premade agents (`general`, `build`, `plan`, `explore`, `debug`, `review`, `test`, `docs`, `refactor`, `git`, `security`, `explain`, `perf`, `migrate`) and user-defined agents (config/project `agents/*.md`), or show one agent's metadata, tools, permissions, and prompt |
 | `tipple impact [files...] [--json]` | Map changed files to the tests likely to be affected via test naming conventions and the dependency graph (also the `test_impact` tool) |
 | `tipple hotspots [path] [--days N] [--limit N] [--json]` | Rank source files by churn times cyclomatic complexity from git history (also the `hotspots` tool) |

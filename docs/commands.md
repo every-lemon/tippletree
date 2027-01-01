@@ -2418,6 +2418,7 @@ tipple watch cargo test -p tipple-loop
 tipple watch --max-attempts 4 --timeout-secs 300 cargo test --workspace
 tipple watch --fix "cargo fmt" -- cargo fmt -- --check
 tipple watch --no-agent cargo test
+tipple watch --rerun --debounce-ms 300 --max-runs 3 cargo test --workspace
 ```
 
 Each failure hands the tail of the output to the agent (`tipple run`) or to
