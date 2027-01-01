@@ -27,6 +27,7 @@ Commands:
   /pr review <n> [--apply] read review comments, apply suggested fixes, reply, and re-request review
   /ci watch <n> [--once] [--no-fix] watch CI checks for a pull request and attempt fixes
   /issue <n> | /issue list [query] | /issue create <title> load, list, or create tracker issues
+  /commit [message] scan staged changes for secrets, then commit
   /sessions       list saved sessions
   /subagents      list child sessions spawned from this session
   /resume <id>    continue a saved session
@@ -52,6 +53,7 @@ pub enum ChatCommand {
     Pr(Option<String>),
     Ci(Option<String>),
     Issue(Option<String>),
+    Commit(Option<String>),
     Sessions,
     Subagents,
     Resume(Option<String>),
@@ -85,6 +87,7 @@ pub fn parse_chat_input(input: &str) -> ChatCommand {
         "pr" => ChatCommand::Pr(arg),
         "ci" => ChatCommand::Ci(arg),
         "issue" | "issues" => ChatCommand::Issue(arg),
+        "commit" => ChatCommand::Commit(arg),
         "sessions" => ChatCommand::Sessions,
         "subagent" | "subagents" => ChatCommand::Subagents,
         "resume" => ChatCommand::Resume(arg),
@@ -889,6 +892,43 @@ impl ChatRuntime {
                 }
                 true
             }
+            ChatCommand::Commit(raw) => {
+                let raw = raw.unwrap_or_default();
+                let mut options = tipple_tools::CommitOptions::from_config(&self.config.commit);
+                let mut words: Vec<&str> = Vec::new();
+                for token in raw.split_whitespace() {
+                    match token {
+                        "--all" | "-a" => options.stage_all = true,
+                        "--allow-secrets" => options.allow_secrets = true,
+                        other => words.push(other),
+                    }
+                }
+                let message = if words.is_empty() {
+                    None
+                } else {
+                    Some(words.join(" "))
+                };
+                match tipple_tools::commit_changes(&self.cwd, message.as_deref(), &options) {
+                    Ok(outcome) if outcome.blocked => {
+                        let _ = write!(
+                            err,
+                            "{}",
+                            tipple_tools::format_commit_outcome(&outcome)
+                        );
+                    }
+                    Ok(outcome) => {
+                        let _ = write!(
+                            out,
+                            "{}",
+                            tipple_tools::format_commit_outcome(&outcome)
+                        );
+                    }
+                    Err(error) => {
+                        let _ = writeln!(err, "commit error: {error}");
+                    }
+                }
+                true
+            }
             ChatCommand::Git(args) => {
                 self.git_command(args.as_deref().unwrap_or("status"), out, err);
                 true
@@ -1261,6 +1301,17 @@ mod tests {
     }
 
     #[test]
+    fn commit_slash_command_parses() {
+        assert!(matches!(
+            parse_chat_input("/commit fix parser"),
+            ChatCommand::Commit(Some(_))
+        ));
+        assert!(matches!(
+            parse_chat_input("/commit"),
+            ChatCommand::Commit(None)
+        ));
+    }
+
     fn git_slash_commands_stage_commit_and_create_branch() {
         let (mut runtime, dir) = test_runtime("unused");
         let repo = dir.join("repo");

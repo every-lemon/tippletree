@@ -605,6 +605,8 @@ impl Server {
             "issue/create" => RequestOutcome::Immediate(self.issue_create(params).await),
             "issue/comment" => RequestOutcome::Immediate(self.issue_comment(params).await),
             "issue/close" => RequestOutcome::Immediate(self.issue_close(params).await),
+            "commit/scan" => RequestOutcome::Immediate(self.commit_scan(params)),
+            "commit/create" => RequestOutcome::Immediate(self.commit_create(params)),
             "jobs/list" => RequestOutcome::Immediate(self.jobs_list()),
             other => RequestOutcome::Immediate(Err(RpcError::new(
                 -32601,
@@ -636,7 +638,8 @@ impl Server {
                 "attach": true,
                 "live": true,
                 "ciWatch": true,
-                "issues": true
+                "issues": true,
+                "commit": true
             }
         }))
     }
@@ -1497,6 +1500,64 @@ impl Server {
             options.state = Some(state.to_string());
         }
         options
+    }
+
+    fn commit_options(&self, params: &Value) -> tipple_tools::CommitOptions {
+        let mut options = tipple_tools::CommitOptions::from_config(&self.options.config.commit);
+        if params
+            .get("stage_all")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            options.stage_all = true;
+        }
+        if params
+            .get("allow_secrets")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            options.allow_secrets = true;
+        }
+        if params.get("sign").and_then(Value::as_bool).unwrap_or(false) {
+            options.sign = true;
+        }
+        options
+    }
+
+    fn commit_scan(&mut self, params: Value) -> Result<Value, RpcError> {
+        let cwd = self.issue_cwd(&params);
+        let include_unstaged = params
+            .get("include_unstaged")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let report = tipple_tools::scan_staged_or_all(&cwd, include_unstaged)
+            .map_err(|err| RpcError::new(-32000, err))?;
+        self.send_notification(
+            "commit/scanned",
+            json!({"findings": report.findings.len(), "files": report.files}),
+        );
+        serde_json::to_value(&report)
+            .map_err(|err| RpcError::new(-32000, format!("serialize scan: {err}")))
+    }
+
+    fn commit_create(&mut self, params: Value) -> Result<Value, RpcError> {
+        let cwd = self.issue_cwd(&params);
+        let options = self.commit_options(&params);
+        let message = params.get("message").and_then(Value::as_str);
+        let outcome = tipple_tools::commit_changes(&cwd, message, &options)
+            .map_err(|err| RpcError::new(-32000, err))?;
+        self.send_notification(
+            "commit/finished",
+            json!({
+                "committed": outcome.committed,
+                "blocked": outcome.blocked,
+                "hash": outcome.hash,
+                "message": outcome.message,
+                "findings": outcome.findings.len()
+            }),
+        );
+        serde_json::to_value(&outcome)
+            .map_err(|err| RpcError::new(-32000, format!("serialize commit: {err}")))
     }
 
     async fn issue_list(&mut self, params: Value) -> Result<Value, RpcError> {

@@ -38,7 +38,7 @@ pub const BUILTIN_AGENTS: [(&str, &str); 3] = [
 
 pub const LONG_TURN_MS: u64 = 1500;
 
-pub const COMMANDS: [(&str, &str); 32] = [
+pub const COMMANDS: [(&str, &str); 33] = [
     ("/agent", "Switch agent mode (general, plan, explore)"),
     ("/usage", "Show usage totals from the ledger"),
     ("/cwd", "Switch workspace directory"),
@@ -55,6 +55,7 @@ pub const COMMANDS: [(&str, &str); 32] = [
     ("/pr", "Commit, push, and open a pull request"),
     ("/ci", "Watch pull request CI checks and attempt fixes"),
     ("/issue", "Load a tracker issue into context"),
+    ("/commit", "Scan staged changes for secrets and commit"),
     ("/compact", "Compact the conversation now"),
     ("/model", "Switch the active model"),
     ("/sessions", "New fetch, resume, or delete sessions"),
@@ -945,6 +946,7 @@ pub enum AppEvent {
     CiWatchStatus(Option<String>),
     CiWatchFinished(String),
     IssueLoaded { text: String },
+    CommitFinished(String),
     UpdateAvailable(String),
     BudgetWarning {
         scope: String,
@@ -1003,6 +1005,7 @@ pub enum Effect {
     ReviewPr { number: u64, apply: bool },
     WatchCi { number: u64, once: bool, fix: bool },
     IssueCommand(String),
+    CommitCommand(String),
     RefreshSessions,
     DeleteSession(String),
     SaveProvider { provider: String, api_key: String, model: String },
@@ -1534,6 +1537,7 @@ impl TuiState {
             PaletteItem::new("cmd:/search", "Search workspace", "Search file contents across the workspace", "/search", &["search", "grep", "find", "content"]),
             PaletteItem::new("cmd:/diff", "Open diff panel", "Workspace changes in the side panel", "/diff", &["diff", "changes", "panel"]),
             PaletteItem::new("cmd:/git", "Git actions", "Stage, unstage, branch, commit, stash, fetch and pull", "/git", &["git", "stage", "branch", "commit", "stash", "pr"]),
+            PaletteItem::new("cmd:/commit", "Scan and commit", "Scan staged changes for secrets and commit", "/commit", &["commit", "secret", "scan", "save"]),
             PaletteItem::new("cmd:/pr", "Open pull request", "Commit, push, and open a pull request", "/pr", &["pr", "pull", "request", "push", "commit"]),
             PaletteItem::new("cmd:/find", "Find in transcript", "Search the transcript", "Ctrl+F", &["find", "search", "transcript"]),
             PaletteItem::new("cmd:/copy", "Copy last reply", "Copy the last assistant reply", "Ctrl+Shift+Y", &["copy", "clipboard", "reply"]),
@@ -2794,6 +2798,10 @@ impl TuiState {
                 self.scroll_from_bottom = 0;
             }
             AppEvent::IssueLoaded { text } => {
+                self.messages.push(Message::new(Role::System, text));
+                self.scroll_from_bottom = 0;
+            }
+            AppEvent::CommitFinished(text) => {
                 self.messages.push(Message::new(Role::System, text));
                 self.scroll_from_bottom = 0;
             }
@@ -5024,6 +5032,9 @@ impl TuiState {
                 }
                 return vec![Effect::IssueCommand(argument.to_string())];
             }
+            "/commit" => {
+                return vec![Effect::CommitCommand(argument.trim().to_string())];
+            }
             "/undo" => {
                 return vec![Effect::UndoLast];
             }
@@ -5924,7 +5935,7 @@ mod tests {
         let mut state = TuiState::new();
         typed(&mut state, "/");
         assert!(state.palette_active());
-        assert_eq!(state.palette_matches().len(), 32);
+        assert_eq!(state.palette_matches().len(), 33);
         assert!(state
             .palette_matches()
             .iter()
@@ -6937,6 +6948,20 @@ mod tests {
             .messages
             .iter()
             .any(|message| message.text().contains("PR #42 CI: success")));
+    }
+
+    #[test]
+    fn commit_command_emits_commit_command_effect() {
+        let mut state = TuiState::new();
+        typed(&mut state, "/commit");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(effects, vec![Effect::CommitCommand(String::new())]);
+        typed(&mut state, "/commit --all fix parser");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(
+            effects,
+            vec![Effect::CommitCommand("--all fix parser".to_string())]
+        );
     }
 
     #[test]

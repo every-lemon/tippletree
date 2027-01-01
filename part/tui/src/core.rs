@@ -63,6 +63,7 @@ pub enum CoreCommand {
     ReviewPr { number: u64, apply: bool },
     WatchCi { number: u64, once: bool, fix: bool },
     IssueCommand(String),
+    CommitCommand(String),
     RefreshSessions,
     DeleteSession(String),
     SaveProvider {
@@ -1543,6 +1544,36 @@ impl Worker {
         self.refresh_workspace();
     }
 
+    fn commit_command(&mut self, raw: String) {
+        let mut options = tipple_tools::CommitOptions::from_config(&self.config.commit);
+        let mut words: Vec<&str> = Vec::new();
+        for token in raw.split_whitespace() {
+            match token {
+                "--all" | "-a" => options.stage_all = true,
+                "--allow-secrets" => options.allow_secrets = true,
+                other => words.push(other),
+            }
+        }
+        let message = if words.is_empty() {
+            None
+        } else {
+            Some(words.join(" "))
+        };
+        let cwd = self.cwd.clone();
+        let result = tokio::task::block_in_place(|| {
+            tipple_tools::commit_changes(&cwd, message.as_deref(), &options)
+        });
+        match result {
+            Ok(outcome) => self.emit(AppEvent::CommitFinished(
+                tipple_tools::format_commit_outcome(&outcome)
+                    .trim_end()
+                    .to_string(),
+            )),
+            Err(error) => self.emit(AppEvent::Info(format!("commit error: {error}"))),
+        }
+        self.refresh_workspace();
+    }
+
     fn issue_command(&mut self, raw: String) {
         let options = tipple_tools::IssueTrackerOptions::from_config(&self.config.issues);
         let trimmed = raw.trim().to_string();
@@ -2019,6 +2050,7 @@ async fn run_worker(
                         | Some(CoreCommand::ReviewPr { .. })
                         | Some(CoreCommand::WatchCi { .. })
                         | Some(CoreCommand::IssueCommand(_))
+                        | Some(CoreCommand::CommitCommand(_))
                         | Some(CoreCommand::RefreshSessions)
                         | Some(CoreCommand::DeleteSession(_))
                         | Some(CoreCommand::SaveProvider { .. })
@@ -2098,6 +2130,7 @@ async fn run_worker(
                     worker.watch_ci(number, once, fix)
                 }
                 Some(CoreCommand::IssueCommand(raw)) => worker.issue_command(raw),
+                Some(CoreCommand::CommitCommand(raw)) => worker.commit_command(raw),
                 Some(CoreCommand::RefreshSessions) => worker.refresh_sessions(),
                 Some(CoreCommand::DeleteSession(id)) => worker.delete_session(&id),
                 Some(CoreCommand::SaveProvider {

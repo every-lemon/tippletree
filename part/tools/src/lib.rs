@@ -2,6 +2,7 @@ pub mod auto_pr;
 pub mod ast;
 pub mod builtins;
 pub mod ci_watch;
+pub mod commit;
 pub mod issues;
 pub mod pr_review;
 pub mod checkpoint;
@@ -25,6 +26,11 @@ pub use auto_pr::{
 pub use ci_watch::{
     format_ci_report, watch_loop, watch_once, CiCheck, CiWatchOptions, CiWatchReport,
     FailureMapping,
+};
+pub use commit::{
+    commit_changes, format_commit_outcome, format_secret_scan, mask_value, scan_diff, scan_paths,
+    scan_staged, scan_staged_or_all, scan_text, CommitOptions, CommitOutcome, SecretFinding,
+    SecretScanReport,
 };
 pub use issues::{
     assign_issue, close_issue, comment_issue, create_issue, format_issue_detail, format_issue_list,

@@ -238,6 +238,22 @@ pub enum IssueAction {
 }
 
 #[derive(Args, Debug)]
+pub struct CommitArgs {
+    #[arg(short, long, help = "Commit message (generated when omitted)")]
+    pub message: Option<String>,
+    #[arg(long, help = "Stage all changes before committing")]
+    pub all: bool,
+    #[arg(long, help = "Scan for secrets without committing")]
+    pub scan_only: bool,
+    #[arg(long, help = "Commit even when the secret scan finds matches")]
+    pub allow_secrets: bool,
+    #[arg(long, help = "Sign the commit")]
+    pub sign: bool,
+    #[arg(long, help = "Emit the result as JSON")]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
 pub struct CiArgs {
     #[command(subcommand)]
     pub action: CiAction,
@@ -789,6 +805,8 @@ pub enum Command {
     Ci(CiArgs),
     #[command(about = "List, show, create, comment, label, assign, or close issues")]
     Issue(IssueArgs),
+    #[command(about = "Scan staged changes for secrets, then commit")]
+    Commit(CommitArgs),
     #[command(about = "Show usage totals by day, model, and provider")]
     Usage(UsageArgs),
     #[command(about = "List, add, or remove persistent memory entries")]
@@ -1442,6 +1460,46 @@ async fn issue_command(args: IssueArgs, cwd: Option<PathBuf>) -> Output {
                 Err(err) => Output::error(format!("tipple issue: {err}")),
             }
         }
+    }
+}
+
+fn commit_command(args: CommitArgs, cwd: Option<PathBuf>) -> Output {
+    let directory =
+        cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let config = match load_config() {
+        Ok(config) => config,
+        Err(output) => return output,
+    };
+    let mut options = tipple_tools::CommitOptions::from_config(&config.commit);
+    if args.all {
+        options.stage_all = true;
+    }
+    if args.allow_secrets {
+        options.allow_secrets = true;
+    }
+    if args.sign {
+        options.sign = true;
+    }
+    if args.scan_only {
+        return match tipple_tools::scan_staged_or_all(&directory, args.all) {
+            Ok(report) if args.json => match serde_json::to_string_pretty(&report) {
+                Ok(json) => Output::ok(format!("{json}\n")),
+                Err(err) => Output::error(format!("tipple commit: {err}")),
+            },
+            Ok(report) => Output::ok(tipple_tools::format_secret_scan(&report)),
+            Err(err) => Output::error(format!("tipple commit: {err}")),
+        };
+    }
+    match tipple_tools::commit_changes(&directory, args.message.as_deref(), &options) {
+        Ok(outcome) if args.json => match serde_json::to_string_pretty(&outcome) {
+            Ok(json) => Output::ok(format!("{json}\n")),
+            Err(err) => Output::error(format!("tipple commit: {err}")),
+        },
+        Ok(outcome) if outcome.blocked => {
+            Output::error(tipple_tools::format_commit_outcome(&outcome))
+        }
+        Ok(outcome) => Output::ok(tipple_tools::format_commit_outcome(&outcome)),
+        Err(err) => Output::error(format!("tipple commit: {err}")),
     }
 }
 
@@ -3376,6 +3434,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Pr(args)) => pr_command(args, cli.cwd.clone()),
         Some(Command::Ci(args)) => ci_command(args, cli.cwd.clone()),
         Some(Command::Issue(args)) => with_runtime(issue_command(args, cli.cwd.clone())),
+        Some(Command::Commit(args)) => commit_command(args, cli.cwd.clone()),
         Some(Command::Serve(args)) => with_runtime(serve_command(args, agent, demo)),
         Some(Command::Keys(args)) => keys_command(args),
         Some(Command::Update(args)) => with_runtime(update_command(args)),
@@ -4229,6 +4288,38 @@ mod tests {
                 _ => panic!("expected pr review"),
             },
             _ => panic!("expected pr"),
+        }
+    }
+
+    #[test]
+    fn commit_commands_parse() {
+        match Cli::try_parse_from([
+            "tipple",
+            "commit",
+            "--all",
+            "--allow-secrets",
+            "-m",
+            "fix parser",
+            "--json",
+        ])
+        .expect("parse commit")
+        .command
+        {
+            Some(Command::Commit(args)) => {
+                assert!(args.all);
+                assert!(args.allow_secrets);
+                assert_eq!(args.message.as_deref(), Some("fix parser"));
+                assert!(args.json);
+                assert!(!args.scan_only);
+            }
+            _ => panic!("expected commit"),
+        }
+        match Cli::try_parse_from(["tipple", "commit", "--scan-only"])
+            .expect("parse commit scan")
+            .command
+        {
+            Some(Command::Commit(args)) => assert!(args.scan_only),
+            _ => panic!("expected commit"),
         }
     }
 

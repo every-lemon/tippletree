@@ -701,6 +701,25 @@ linear_team_id = "team-uuid"
 labels = ["triage"]
 ```
 
+### `[commit]`
+
+Secret scanning and commit behaviour for `tipple commit`, `/commit`, the
+`git_commit` agent tool, and app-server `commit/create`.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `scan_secrets` | bool | `true` | scan staged changes for secrets before committing |
+| `allow_secrets` | bool | `false` | commit even when the scan finds matches |
+| `stage_all` | bool | `false` | run `git add -A` before committing |
+| `sign` | bool | `false` | sign commits with `git commit -S` |
+
+```toml
+[commit]
+scan_secrets = true
+stage_all = true
+sign = false
+```
+
 ### `[budget]`
 
 | Key | Type | Default | Meaning |
