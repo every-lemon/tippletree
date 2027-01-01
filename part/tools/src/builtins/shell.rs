@@ -323,4 +323,23 @@ mod tests {
         assert!(second.content.contains("sub"));
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[tokio::test]
+    async fn failed_command_appends_failure_triage() {
+        let dir = std::env::temp_dir().join(format!("tipple-shell-triage-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let ctx = ToolContext::new(dir.clone());
+        let tool = ShellTool::new();
+        let output = tool
+            .execute(
+                json!({"command": "echo 'error[E0425]: missing value' >&2; exit 101"}),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert!(output.is_error);
+        assert!(output.content.contains("[failure triage] build:"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
