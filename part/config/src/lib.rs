@@ -714,7 +714,6 @@ impl PolicyConfig {
         match self.preset {
             PolicyPreset::Balanced => {}
             PolicyPreset::Strict => {
-                config.tools.default = Permission::Ask;
                 for tool in [
                     "shell",
                     "write",
@@ -736,7 +735,9 @@ impl PolicyConfig {
                 config.auto_pr.enabled = false;
             }
             PolicyPreset::Yolo => {
-                config.tools.default = Permission::Allow;
+                if config.tools.default == Permission::Ask {
+                    config.tools.default = Permission::Allow;
+                }
             }
         }
     }
@@ -2450,6 +2451,23 @@ mod tests {
         assert_eq!(parsed.audit.path.as_deref(), Some("/tmp/audit.jsonl"));
         assert_eq!(PolicyPreset::parse("YOLO"), Some(PolicyPreset::Yolo));
         assert_eq!(PolicyPreset::parse("bogus"), None);
+    }
+
+    #[test]
+    fn policy_presets_keep_explicit_tools_default() {
+        let mut strict = Config::default();
+        strict.tools.default = Permission::Allow;
+        strict.policy.preset = PolicyPreset::Strict;
+        let policy = strict.policy.clone();
+        policy.apply(&mut strict);
+        assert_eq!(strict.tools.default, Permission::Allow);
+
+        let mut yolo = Config::default();
+        yolo.tools.default = Permission::Deny;
+        yolo.policy.preset = PolicyPreset::Yolo;
+        let policy = yolo.policy.clone();
+        policy.apply(&mut yolo);
+        assert_eq!(yolo.tools.default, Permission::Deny);
     }
 
     #[test]
