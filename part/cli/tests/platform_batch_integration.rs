@@ -86,8 +86,8 @@ fn pack_plugin(source_dir: &Path, archive: &Path) {
 #[test]
 fn plugin_marketplace_install_list_remove_and_bad_hash() {
     let root = temp_root("marketplace");
-    if !command_available(&root, &["plugins", "search"]) {
-        eprintln!("skipping plugin marketplace test: `tipple plugins search` is not on main yet");
+    if !command_available(&root, &["plugins", "install"]) {
+        eprintln!("skipping plugin marketplace test: `tipple plugins install` is not on main yet");
         return;
     }
 
