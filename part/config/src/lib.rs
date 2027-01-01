@@ -365,6 +365,7 @@ pub struct SubagentsConfig {
     pub enabled: bool,
     pub max_turns: usize,
     pub max_parallel: usize,
+    pub timeout_secs: u64,
     pub types: BTreeMap<String, SubagentTypeConfig>,
 }
 
@@ -374,6 +375,7 @@ impl Default for SubagentsConfig {
             enabled: true,
             max_turns: 8,
             max_parallel: 4,
+            timeout_secs: 300,
             types: BTreeMap::new(),
         }
     }
@@ -967,12 +969,14 @@ mod tests {
         let path = dir.path.join("config.toml");
         fs::write(
             &path,
-            "[subagents]\nmax_turns = 5\nmax_parallel = 6\n[subagents.types.explore]\nmodel = \"cheap-model\"\nmax_turns = 3\n",
+            "[subagents]\nmax_turns = 5\nmax_parallel = 6\ntimeout_secs = 90\n[subagents.types.explore]\nmodel = \"cheap-model\"\nmax_turns = 3\n",
         )
         .unwrap();
         let loaded = load_from(&path).unwrap();
         assert_eq!(loaded.subagents.max_turns, 5);
         assert_eq!(loaded.subagents.max_parallel, 6);
+        assert_eq!(loaded.subagents.timeout_secs, 90);
+        assert_eq!(defaults.subagents.timeout_secs, 300);
         assert_eq!(defaults.subagents.max_parallel, 4);
         let explore = loaded.subagents.types.get("explore").unwrap();
         assert_eq!(explore.model.as_deref(), Some("cheap-model"));

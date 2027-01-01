@@ -211,6 +211,10 @@ All turn notifications include `sessionId`.
 - `turn/error` — `{ "sessionId": "...", "message": "..." }`
 - `session/todos` — `{ "sessionId": "...", "items": [] }`
 - `subagent/delta` — `{ "sessionId": "...", "subagentId": "subagent-1", "text": "..." }`
+- `subagent/tool_start` — `{ "sessionId": "...", "subagentId": "subagent-1", "id": "call_1", "name": "read", "input": {} }`
+- `subagent/tool_output` — `{ "sessionId": "...", "subagentId": "subagent-1", "id": "call_1", "name": "read", "content": "...", "isError": false }`
+- `subagent/done` — `{ "sessionId": "...", "subagentId": "subagent-1", "stopReason": "EndTurn", "turns": 1, "usage": {}, "costUsd": 0.001 }`
+- `subagent/error` — `{ "sessionId": "...", "subagentId": "subagent-1", "message": "..." }`
 - `budget/warning` / `budget/exceeded` — `{ "sessionId": "...", "scope": "session", "spentUsd": 0.8, "capUsd": 1.0 }`
 - `context/compacted` — `{ "sessionId": "...", "savedTokens": 1200 }`
 

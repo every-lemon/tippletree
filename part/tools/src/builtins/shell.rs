@@ -106,6 +106,8 @@ impl Tool for ShellTool {
                     display: ToolDisplay::new(ToolKind::Shell, command.to_string())
                         .with_preview(message),
                     images: Vec::new(),
+                    usage: None,
+                    cost_usd: None,
                 });
             }
         };
@@ -130,6 +132,8 @@ impl Tool for ShellTool {
             is_error,
             display: ToolDisplay::new(ToolKind::Shell, command.to_string()).with_preview(preview),
             images: Vec::new(),
+            usage: None,
+            cost_usd: None,
         })
     }
 }

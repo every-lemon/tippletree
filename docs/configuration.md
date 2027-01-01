@@ -72,7 +72,7 @@ validates the value before saving:
 | `general.log_file` | log file path |
 | `budget.session_usd`, `budget.daily_usd` | positive amount (`none`/`unset` clears) |
 | `compaction.enabled`, `compaction.threshold`, `compaction.keep_recent_turns` | bool, 0–1 number, integer |
-| `subagents.enabled`, `subagents.max_turns`, `subagents.max_parallel` | bool and positive integers |
+| `subagents.enabled`, `subagents.max_turns`, `subagents.max_parallel`, `subagents.timeout_secs` | bool and positive integers |
 | `sessions.auto_prune_days` | positive integer (`none`/`unset` clears) |
 | `tools.default` | `allow`, `ask`, or `deny` |
 | `keys.<action>` | key chord for a TUI action, e.g. `keys.quit ctrl+q` |
@@ -333,7 +333,12 @@ timeout = 2000
 | --- | --- | --- | --- |
 | `enabled` | bool | `true` | allow the `task` tool to delegate work |
 | `max_turns` | integer | `8` | turn budget for a subagent |
+| `max_parallel` | integer | `4` | concurrent child limit for `parallel_tasks` |
+| `timeout_secs` | integer | `300` | per-child timeout; timed-out children are cancelled |
 | `types` | table | `{}` | per-type overrides: `[subagents.types.<name>] model = "..."`, `max_turns = 4` |
+
+See [subagents.md](subagents.md) for child sessions, permissions, events, and
+CLI usage.
 
 ### `[compaction]`
 

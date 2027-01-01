@@ -21,6 +21,7 @@ Commands:
   /agent <name>   switch agent (general, plan, explore, or custom)
   /compact        compact conversation history
   /sessions       list saved sessions
+  /subagents      list child sessions spawned from this session
   /resume <id>    continue a saved session
   /new            start a new session
   /help           show this help
@@ -38,6 +39,7 @@ pub enum ChatCommand {
     Agent(Option<String>),
     Compact,
     Sessions,
+    Subagents,
     Resume(Option<String>),
     New,
     Help,
@@ -66,6 +68,7 @@ pub fn parse_chat_input(input: &str) -> ChatCommand {
         "agent" => ChatCommand::Agent(arg),
         "compact" => ChatCommand::Compact,
         "sessions" => ChatCommand::Sessions,
+        "subagent" | "subagents" => ChatCommand::Subagents,
         "resume" => ChatCommand::Resume(arg),
         "new" => ChatCommand::New,
         "help" => ChatCommand::Help,
@@ -380,6 +383,32 @@ impl ChatRuntime {
                 }
                 true
             }
+            ChatCommand::Subagents => {
+                match self.store.list() {
+                    Ok(summaries) => {
+                        let parent_id = self
+                            .session
+                            .as_ref()
+                            .map(|session| session.id().to_string());
+                        let children: Vec<tipple_session::SessionSummary> = summaries
+                            .into_iter()
+                            .filter(|summary| match &parent_id {
+                                Some(id) => summary.parent_id.as_deref() == Some(id.as_str()),
+                                None => summary.parent_id.is_some(),
+                            })
+                            .collect();
+                        if children.is_empty() {
+                            let _ = writeln!(out, "no subagent sessions");
+                        } else {
+                            let _ = write!(out, "{}", crate::format_sessions(&children));
+                        }
+                    }
+                    Err(error) => {
+                        let _ = writeln!(err, "error: cannot list sessions: {error}");
+                    }
+                }
+                true
+            }
             ChatCommand::Resume(None) => {
                 let _ = writeln!(err, "usage: /resume <id> (list sessions with /sessions)");
                 true
@@ -566,6 +595,8 @@ mod tests {
         );
         assert_eq!(parse_chat_input("/compact"), ChatCommand::Compact);
         assert_eq!(parse_chat_input("/sessions"), ChatCommand::Sessions);
+        assert_eq!(parse_chat_input("/subagents"), ChatCommand::Subagents);
+        assert_eq!(parse_chat_input("/subagent"), ChatCommand::Subagents);
         assert_eq!(
             parse_chat_input("/resume abc123"),
             ChatCommand::Resume(Some("abc123".to_string()))

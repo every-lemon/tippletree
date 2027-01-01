@@ -86,6 +86,8 @@ pub struct RunArgs {
     pub cwd: Option<PathBuf>,
     #[arg(long, help = "Maximum agent turns")]
     pub max_turns: Option<usize>,
+    #[arg(long, value_name = "AGENT", help = "Run as a subagent agent type (built-in or custom)")]
+    pub subagent: Option<String>,
     #[arg(long, help = "Emit agent events as JSON lines")]
     pub json: bool,
     #[arg(long, help = "Include raw provider error detail on stderr")]
@@ -790,8 +792,10 @@ async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output
     if prompt.trim().is_empty() {
         return Output::error("tipple: run requires a prompt".to_string());
     }
-    let restored_agent = agent
+    let restored_agent = args
+        .subagent
         .clone()
+        .or_else(|| agent.clone())
         .or(command_agent)
         .or_else(|| resumed_state.as_ref().and_then(|state| state.agent_mode.clone()));
     let selection = match resolve_agent(&cwd, restored_agent.as_deref()) {

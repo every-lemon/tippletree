@@ -773,6 +773,8 @@ impl Tool for McpTool {
                     is_error: result.is_error,
                     display,
                     images: Vec::new(),
+                    usage: None,
+                    cost_usd: None,
                 })
             }
             Err(err) => Ok(ToolOutput::error(

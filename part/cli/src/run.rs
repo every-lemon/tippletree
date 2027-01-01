@@ -194,6 +194,47 @@ fn first_line(text: &str, limit: usize) -> String {
     }
 }
 
+pub fn format_subagent_status(subagent_id: &str, event: &AgentEvent) -> Option<String> {
+    match event {
+        AgentEvent::TurnStarted { .. } => Some(format!("[{subagent_id}] started")),
+        AgentEvent::ToolStart { name, input, .. } => Some(format!(
+            "[{subagent_id}] → {name} {}",
+            compact_input(input)
+        )),
+        AgentEvent::ToolOutput {
+            name,
+            content,
+            is_error,
+            ..
+        } => {
+            let marker = if *is_error { "✗" } else { "✓" };
+            Some(format!(
+                "[{subagent_id}] {marker} {name}: {}",
+                first_line(content, 120)
+            ))
+        }
+        AgentEvent::Done {
+            turns,
+            usage,
+            cost_usd,
+            ..
+        } => {
+            let cost = cost_usd
+                .map(|value| format!(" · ${value:.4}"))
+                .unwrap_or_default();
+            Some(format!(
+                "[{subagent_id}] done · {turns} turns · {} in / {} out tokens{cost}",
+                usage.input_tokens, usage.output_tokens
+            ))
+        }
+        AgentEvent::Error { message } => Some(format!("[{subagent_id}] error: {}", first_line(message, 160))),
+        AgentEvent::ModelFallback { from, to, .. } => {
+            Some(format!("[{subagent_id}] fallback: {from} → {to}"))
+        }
+        _ => None,
+    }
+}
+
 pub async fn stream_agent(
     provider: Arc<dyn Provider>,
     tools: Arc<ToolRegistry>,
@@ -324,7 +365,18 @@ pub async fn stream_agent_with_history_cancel(
                 }
                 AgentEvent::Usage { .. } => {}
                 AgentEvent::Compacted { .. } => {}
-                AgentEvent::SubagentEvent { .. } => {}
+                AgentEvent::SubagentEvent {
+                    subagent_id,
+                    event,
+                } => {
+                    if let Some(line) = format_subagent_status(subagent_id, event) {
+                        if need_newline {
+                            let _ = writeln!(out);
+                            need_newline = false;
+                        }
+                        let _ = writeln!(err, "{line}");
+                    }
+                }
                 AgentEvent::TodoUpdated { .. } => {}
                 AgentEvent::ModelFallback { .. } => {}
                 AgentEvent::AutoContinue { .. } => {}
@@ -617,6 +669,7 @@ mod tests {
             provider,
             cwd,
             max_turns,
+            subagent,
             json,
             verbose,
             resume,
@@ -630,6 +683,7 @@ mod tests {
         assert_eq!(provider.as_deref(), Some("p"));
         assert_eq!(cwd.unwrap().to_str(), Some("/tmp"));
         assert_eq!(max_turns, Some(3));
+        assert_eq!(subagent, None);
         assert!(json);
         assert!(!verbose);
         assert_eq!(resume, None);
@@ -675,6 +729,48 @@ mod tests {
         let cli = crate::Cli::try_parse_from(["tipple", "-i"]).unwrap();
         assert!(cli.interactive);
         assert!(cli.command.is_none());
+    }
+
+    #[test]
+    fn run_subagent_flag_parses_and_formats_child_events() {
+        use clap::Parser;
+        let cli = crate::Cli::try_parse_from([
+            "tipple", "run", "--subagent", "explore", "inspect", "the", "repo",
+        ])
+        .unwrap();
+        let Some(crate::Command::Run(RunArgs { subagent, prompt, .. })) = cli.command else {
+            panic!("expected run command");
+        };
+        assert_eq!(subagent.as_deref(), Some("explore"));
+        assert_eq!(prompt.join(" "), "inspect the repo");
+        let line = format_subagent_status(
+            "subagent-1",
+            &AgentEvent::ToolStart {
+                id: "1".to_string(),
+                name: "read".to_string(),
+                input: serde_json::json!({"path": "README.md"}),
+            },
+        )
+        .unwrap();
+        assert!(line.contains("[subagent-1]"));
+        assert!(line.contains("read"));
+        let done = format_subagent_status(
+            "subagent-1",
+            &AgentEvent::Done {
+                stop_reason: StopReason::EndTurn,
+                turns: 1,
+                usage: tipple_provider::TokenUsage {
+                    input_tokens: 10,
+                    output_tokens: 5,
+                    cache_creation_input_tokens: 0,
+                    cache_read_input_tokens: 0,
+                },
+                cost_usd: Some(0.001),
+            },
+        )
+        .unwrap();
+        assert!(done.contains("done"));
+        assert!(done.contains("10 in / 5 out tokens"));
     }
 
     #[test]

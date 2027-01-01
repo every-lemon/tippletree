@@ -1127,6 +1127,26 @@ impl AgentLoop {
             for (index, (call, execution, checkpoint_ids)) in hook_results.into_iter().enumerate() {
                 match execution {
                     Execution::Completed(mut output) => {
+                        if let Some(child_usage) = output.usage.take() {
+                            total_usage.input_tokens += child_usage.input_tokens;
+                            total_usage.output_tokens += child_usage.output_tokens;
+                            total_usage.cache_creation_input_tokens +=
+                                child_usage.cache_creation_input_tokens;
+                            total_usage.cache_read_input_tokens +=
+                                child_usage.cache_read_input_tokens;
+                            if let Some(child_cost) = output.cost_usd.take() {
+                                total_cost += child_cost;
+                                has_cost = true;
+                            }
+                            let cost_so_far = if has_cost { Some(total_cost) } else { None };
+                            let _ = sink.send(AgentEvent::Usage {
+                                turn: turns,
+                                turn_usage: child_usage,
+                                total_usage: total_usage.clone(),
+                                cost_usd: cost_so_far,
+                            });
+                            self.persist_usage(sink, &total_usage, cost_so_far);
+                        }
                         if let Some((target, summary)) = &diagnostics_summary {
                             if *target == index {
                                 if !output.content.trim().is_empty() {
