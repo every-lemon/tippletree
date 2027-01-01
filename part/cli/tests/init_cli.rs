@@ -40,7 +40,7 @@ fn init_scaffolds_project_and_preserves_files_without_force() {
     assert!(work.join(".tippletree").join("commands").is_dir());
     assert!(work.join(".tippletree").join("skills").is_dir());
     assert!(work.join(".tippletree").join("memory.md").is_file());
-    let agents = work.join("AGENTS.md");
+    let agents = work.join("TIPPLE.md");
     assert!(agents.is_file());
     fs::write(&agents, "custom instructions\n").unwrap();
     let second = run_tipple(&root, &["init"]);
@@ -63,7 +63,7 @@ fn init_global_creates_config_and_directories() {
     assert!(config_dir.join("agents").is_dir());
     assert!(config_dir.join("commands").is_dir());
     assert!(config_dir.join("skills").is_dir());
-    assert!(config_dir.join("AGENTS.md").is_file());
+    assert!(config_dir.join("TIPPLE.md").is_file());
     let config = fs::read_to_string(config_dir.join("config.toml")).unwrap();
     assert!(config.contains("config_version"));
     let _ = fs::remove_dir_all(&root);

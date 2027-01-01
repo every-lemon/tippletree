@@ -20,7 +20,7 @@ updater (standalone)
 
 - **`part/core`** — shared foundation types and version helpers.
 - **`part/config`** — TOML config load/save, permissions, paths, project
-  context loading (`ContextLoader` / `AGENTS.md` hierarchy), custom agent
+  context loading (`ContextLoader` / `TIPPLE.md` hierarchy), custom agent
   definitions, slash-command templates, YAML frontmatter parsing, and the
   `[hooks]` config section.
 - **`part/sandbox`** — workspace path checks, command/argument permission
@@ -140,8 +140,9 @@ warn-continue elsewhere; malformed or timed-out hooks never crash the loop.
 
 ## Context, agents, and commands
 
-- `ContextLoader` collects `~/.config/tippletree/AGENTS.md` and root-to-leaf
-  project `AGENTS.md` files plus an optional config system prompt, and reports
+- `ContextLoader` collects `~/.config/tippletree/TIPPLE.md` and root-to-leaf
+  project `TIPPLE.md` files (falling back to legacy `TIPPLETREE.md` and
+  `AGENTS.md` when absent) plus an optional config system prompt, and reports
   what was included.
 - Custom agents load from `~/.config/tippletree/agents/*.md` and
   `.tippletree/agents/*.md` with frontmatter for description, model, tools,

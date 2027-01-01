@@ -26,7 +26,7 @@ First release of TippleTree, a terminal coding agent.
 - Web UI on `tipple serve --web`: embedded single-binary HTML/CSS/JS client served at `/ui` with token login, session list/new/resume, live SSE transcript and tool rows, image attachments, permission approval buttons, review-mode hunk approve/reject, workspace diff view, background jobs, and a model/token/cost status bar; HTTP bridge over the existing JSON-RPC app-server, localhost bind by default, authenticated API/SSE routes, and exposure guidance for `--host 0.0.0.0`.
 - Interactive Git surface in the TUI and chat: `/git` actions for status, stage/unstage, hunk and line staging, confirmed discard, commit/amend with generated messages, branch list/checkout/create/delete, stash push/list/pop/apply/drop, fetch/pull/push, optional `gh` PR creation, log/blame, and conflict inspection/resolution; the Git side panel now shows branches with ahead/behind counts, stashes, and in-progress operations/conflicts.
 - Long Session mode (`[long_session]`, `tipple run --long`, `tipple sessions long <id>`): bounded autonomous runs with start time, minimum/maximum duration, tick cadence, check-ins, per-turn/total budget caps, goal/no-progress/error-loop stops, persistent JSONL logs and markdown reports, resumable state, and a TUI status-bar countdown.
-- `tipple init [path] [--global] [--force]` scaffolds project `.tippletree/` directories, `memory.md`, and `AGENTS.md` (or global config files) without overwriting existing files unless forced.
+- `tipple init [path] [--global] [--force]` scaffolds project `.tippletree/` directories, `memory.md`, and `TIPPLE.md` (or global config files) without overwriting existing files unless forced; the context loader prefers `TIPPLE.md` and still reads legacy `TIPPLETREE.md` and `AGENTS.md` files when absent.
 - Review mode (`[review]`): hunk-by-hunk approve / reject / edit of pending `write`/`edit` changes before they land, with a TUI overlay and an interactive `tipple chat` gate, plus `auto_approve` to skip the prompt.
 - Lifecycle hooks (`[[hooks.entries]]`) for session start, prompt submit, pre/post tool use, permission decisions, and agent stop, with JSON stdin payloads, tool matchers, exit-code pass/block/warn semantics, stdout context injection, timeouts and output caps, and `tipple hooks test <event> [--tool <name>]`.
 - File checkpoints: `tipple undo [--list|--all] [--session <id>]`.
@@ -117,7 +117,7 @@ First release of TippleTree, a terminal coding agent.
 - Agent loop with tool permissions (`allow` / `ask` / `deny`), argument
   scoped rules, custom subprocess tools, MCP servers, subagents, lifecycle
   hooks, compaction, and file checkpoints with undo.
-- Markdown-based agents, command templates, and skills, plus `AGENTS.md`
+- Markdown-based agents, command templates, and skills, plus `TIPPLE.md`
   context discovery.
 - Session store with titles, search, JSON/markdown export, JSON import,
   and pruning.

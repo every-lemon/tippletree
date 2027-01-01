@@ -23,7 +23,7 @@ every section has defaults, so an empty file behaves like no file at all.
 | `$XDG_CONFIG_HOME/tippletree/memory.md` | global persistent memory entries (one `- entry` per line) |
 | `.tippletree/memory.md` in the workspace | project-scoped persistent memory entries |
 | `.tippletree/agents/`, `.tippletree/commands/`, `.tippletree/skills/` in the workspace | project-scoped definitions (project wins over global on name clashes) |
-| `AGENTS.md` in the workspace or any ancestor, plus `~/.config/tippletree/AGENTS.md` | context appended to the system prompt |
+| `TIPPLE.md` in the workspace or any ancestor, plus `~/.config/tippletree/TIPPLE.md` | context appended to the system prompt (legacy `TIPPLETREE.md` and `AGENTS.md` fallbacks are still read when `TIPPLE.md` is absent) |
 
 ### Portable mode
 

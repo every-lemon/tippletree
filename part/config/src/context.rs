@@ -113,7 +113,28 @@ impl ContextLoader {
         self.home
             .join(".config")
             .join("tippletree")
-            .join("AGENTS.md")
+            .join("TIPPLE.md")
+    }
+
+    fn global_candidates(&self) -> Vec<PathBuf> {
+        let root = self.home.join(".config").join("tippletree");
+        vec![
+            root.join("TIPPLE.md"),
+            root.join("TIPPLETREE.md"),
+            root.join("AGENTS.md"),
+        ]
+    }
+
+    fn project_candidates(&self, dir: &Path) -> Vec<PathBuf> {
+        vec![
+            dir.join("TIPPLE.md"),
+            dir.join("TIPPLETREE.md"),
+            dir.join("AGENTS.md"),
+        ]
+    }
+
+    fn first_existing(paths: &[PathBuf]) -> Option<PathBuf> {
+        paths.iter().find(|path| path.is_file()).cloned()
     }
 
     pub fn load(&self) -> ContextBundle {
@@ -124,12 +145,15 @@ impl ContextLoader {
             }
         }
         let mut seen: Vec<PathBuf> = Vec::new();
-        self.collect_file(&self.global_path(), ContextScope::Global, &mut bundle, &mut seen);
+        if let Some(path) = Self::first_existing(&self.global_candidates()) {
+            self.collect_file(&path, ContextScope::Global, &mut bundle, &mut seen);
+        }
         let mut ancestors: Vec<&Path> = self.cwd.ancestors().collect();
         ancestors.reverse();
         for ancestor in ancestors {
-            let path = ancestor.join("AGENTS.md");
-            self.collect_file(&path, ContextScope::Project, &mut bundle, &mut seen);
+            if let Some(path) = Self::first_existing(&self.project_candidates(ancestor)) {
+                self.collect_file(&path, ContextScope::Project, &mut bundle, &mut seen);
+            }
         }
         bundle
     }
@@ -200,13 +224,13 @@ mod tests {
         fs::create_dir_all(home.join(".config").join("tippletree")).unwrap();
         fs::create_dir_all(&nested).unwrap();
         fs::write(
-            home.join(".config").join("tippletree").join("AGENTS.md"),
+            home.join(".config").join("tippletree").join("TIPPLE.md"),
             "global rules",
         )
         .unwrap();
-        fs::write(project.join("AGENTS.md"), "root rules").unwrap();
-        fs::write(project.join("crates").join("AGENTS.md"), "mid rules").unwrap();
-        fs::write(nested.join("AGENTS.md"), "leaf rules").unwrap();
+        fs::write(project.join("TIPPLE.md"), "root rules").unwrap();
+        fs::write(project.join("crates").join("TIPPLE.md"), "mid rules").unwrap();
+        fs::write(nested.join("TIPPLE.md"), "leaf rules").unwrap();
         let bundle = ContextLoader::new(&nested, &home)
             .with_config_system(Some("config prompt".to_string()))
             .load();
@@ -250,11 +274,28 @@ mod tests {
         let work = home.join(".config").join("tippletree");
         fs::create_dir_all(&work).unwrap();
         fs::write(
-            home.join(".config").join("tippletree").join("AGENTS.md"),
+            home.join(".config").join("tippletree").join("TIPPLE.md"),
             "global",
         )
         .unwrap();
         let bundle = ContextLoader::new(&work, &home).load();
         assert_eq!(bundle.documents.len(), 1);
+    }
+
+    #[test]
+    fn prefers_tipple_md_and_accepts_legacy_fallbacks() {
+        let root = TempDir::new("legacy");
+        let home = root.path.join("home");
+        let project = root.path.join("project");
+        fs::create_dir_all(project.join(".tippletree")).unwrap();
+        fs::write(project.join("TIPPLETREE.md"), "legacy tippletree").unwrap();
+        let bundle = ContextLoader::new(&project, &home).load();
+        assert_eq!(bundle.documents.len(), 1);
+        assert!(bundle.documents[0].path.ends_with("TIPPLETREE.md"));
+        fs::write(project.join("AGENTS.md"), "legacy agents").unwrap();
+        fs::write(project.join("TIPPLE.md"), "primary").unwrap();
+        let bundle = ContextLoader::new(&project, &home).load();
+        assert_eq!(bundle.documents.len(), 1);
+        assert!(bundle.documents[0].content.contains("primary"));
     }
 }
