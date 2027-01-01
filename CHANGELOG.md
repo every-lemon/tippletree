@@ -340,6 +340,12 @@ First release of TippleTree, a terminal coding agent.
 
 ### Core features
 
+- Documentation lookup: the `docs_lookup` tool resolves Rust standard library
+  items on doc.rust-lang.org (with prelude-name shortcuts and struct/enum/
+  trait/fn/macro candidate probing), crate items on docs.rs (version and crate
+  selection), and searches the project's own markdown docs; every answer cites
+  its source URL or `path:line` heading, with HTML rendered to readable text
+  and size/timeout caps; documented in docs/docs-lookup.md.
 - Notebook tool: the `notebook` tool reads Jupyter `.ipynb` cells and stored
   outputs and executes code cells in order with the local `python3`, capturing
   stdout, stderr, the trailing expression value, and tracebacks; outputs and

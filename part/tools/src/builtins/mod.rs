@@ -5,6 +5,7 @@ pub mod build_fix;
 pub mod commit;
 pub mod debug;
 pub mod diagnostics;
+pub mod docs_lookup;
 pub mod edit;
 pub mod git;
 pub mod glob;
@@ -93,6 +94,7 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(packages::PackageRemoveTool),
         Arc::new(ast::AstSearchTool),
         Arc::new(ast::AstEditTool),
+        Arc::new(docs_lookup::DocsLookupTool),
         Arc::new(notebook::NotebookTool),
         Arc::new(issues::IssueListTool),
         Arc::new(issues::IssueShowTool),

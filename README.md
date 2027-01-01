@@ -212,6 +212,9 @@ writes `config.toml` for you.
   automatic server detection, initialize/didOpen/didChange handling,
   diagnostics for edited files appended to edit results, hover, definition,
   and document symbols; see [docs/lsp.md](docs/lsp.md).
+- Documentation lookup: `docs_lookup` fetches and cites Rust std pages, crate
+  docs on docs.rs, and the project's own markdown docs; see
+  [docs/docs-lookup.md](docs/docs-lookup.md).
 - Notebooks (`notebook` tool): read Jupyter `.ipynb` cells and stored outputs,
   execute code cells in order with the local `python3`, capture stdout, stderr,
   trailing expression values, and tracebacks, and write outputs and execution
@@ -333,6 +336,7 @@ markdown answer.
 - [docs/testing.md](docs/testing.md) — test runner detection and the structured `test_run` tool
 - [docs/fix-build.md](docs/fix-build.md) — the `fix_build` loop over build checks and auto-fixers
 - [docs/safeguard.md](docs/safeguard.md) — the built-in Safeguard safety layer for offensive security requests
+- [docs/docs-lookup.md](docs/docs-lookup.md) — the `docs_lookup` tool for std, crate, and project documentation with citations
 - [docs/notebook.md](docs/notebook.md) — the `notebook` tool for reading and executing Jupyter cells
 - [docs/safe-mode.md](docs/safe-mode.md) — safe mode for untrusted repositories: no network, no installs, confined writes
 - [docs/env.md](docs/env.md) — environment recipes in `.tippletree/env.md` and `tipple env`
