@@ -1186,9 +1186,11 @@ impl Session {
             if line.trim().is_empty() {
                 continue;
             }
-            let value: Value =
-                serde_json::from_str(line).map_err(|err| SessionError::Io(err.to_string()))?;
-            let is_message = value.get("type").and_then(Value::as_str) == Some("message");
+            serde_json::from_str::<Value>(line).map_err(|err| SessionError::Io(err.to_string()))?;
+            let is_message = matches!(
+                serde_json::from_str::<RawLine>(line),
+                Ok(RawLine::Message { .. })
+            );
             if is_message {
                 seen_messages += 1;
                 if seen_messages > keep {
@@ -1220,16 +1222,17 @@ impl Session {
             if line.trim().is_empty() {
                 continue;
             }
-            let value: Value =
-                serde_json::from_str(line).map_err(|err| SessionError::Io(err.to_string()))?;
-            let is_message = value.get("type").and_then(Value::as_str) == Some("message");
-            if is_message {
+            serde_json::from_str::<Value>(line).map_err(|err| SessionError::Io(err.to_string()))?;
+            let message = match serde_json::from_str::<RawLine>(line) {
+                Ok(RawLine::Message { message, .. }) => Some(message),
+                _ => None,
+            };
+            if let Some(message) = message {
                 if cutoff {
                     removed += 1;
                     continue;
                 }
-                let is_user =
-                    value.pointer("/message/role").and_then(Value::as_str) == Some("user");
+                let is_user = message.role == Role::User;
                 if is_user {
                     seen_users += 1;
                     if seen_users > keep_user_messages {
@@ -1891,6 +1894,29 @@ mod tests {
         assert_eq!(session.truncate_messages(5).unwrap(), 0);
         assert_eq!(session.truncate_messages(0).unwrap(), 1);
         assert!(store.load(&id).unwrap().messages.is_empty());
+    }
+
+    #[test]
+    fn truncate_messages_ignores_malformed_message_lines() {
+        let dir = TestDir::new("truncate-malformed");
+        let store = SessionStore::new(&dir.path);
+        let session = store.create("/repo", "model").unwrap();
+        let id = session.id().to_string();
+        session.append_message(&Message::user("one")).unwrap();
+        session.append_message(&Message::user("two")).unwrap();
+        let path = session.path();
+        let mut contents = fs::read_to_string(&path).unwrap();
+        contents.push_str("{\"type\":\"message\"}\n");
+        fs::write(&path, contents).unwrap();
+        assert_eq!(session.truncate_messages(2).unwrap(), 0);
+        assert_eq!(store.load(&id).unwrap().messages.len(), 2);
+        assert_eq!(session.truncate_user_messages(2).unwrap(), 0);
+        assert_eq!(store.load(&id).unwrap().messages.len(), 2);
+        assert_eq!(session.truncate_messages(1).unwrap(), 1);
+        let state = store.load(&id).unwrap();
+        assert_eq!(state.messages.len(), 1);
+        assert_eq!(state.messages[0].text(), "one");
+        let _ = fs::remove_dir_all(&dir.path);
     }
 
     #[test]
