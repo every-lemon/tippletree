@@ -12,6 +12,7 @@ pub mod context;
 pub mod env_recipe;
 pub mod frontmatter;
 pub mod hooks;
+pub mod import;
 pub mod install;
 pub mod plugins;
 pub mod profiles;
@@ -68,8 +69,13 @@ fn unversioned_config() -> u32 {
     0
 }
 
+pub mod knowledge;
 pub mod memory;
 
+pub use knowledge::{
+    format_hits, IngestReport, KnowledgeEntry, KnowledgeError, KnowledgeHit, KnowledgePaths,
+    KnowledgeScope, KnowledgeStore,
+};
 pub use memory::{MemoryEntry, MemoryError, MemoryPaths, MemoryResolver, MemoryScope, MemoryStore};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

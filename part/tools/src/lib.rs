@@ -9,12 +9,14 @@ pub mod commit;
 pub mod commit_style;
 pub mod custom;
 pub mod dap;
+pub mod failure_triage;
 pub mod fix_loop;
 pub mod git_ops;
 pub mod issues;
 pub mod last_error;
 pub mod lsp_support;
 pub mod mcp;
+pub mod mcp_registry;
 pub mod output;
 pub mod packages;
 pub mod pr_narrative;
@@ -22,7 +24,9 @@ pub mod pr_review;
 pub mod quality;
 pub mod registry;
 pub mod remote;
+pub mod repo_overview;
 pub mod review;
+pub mod runtimes;
 pub mod rust_support;
 pub mod semantic;
 pub mod shell_session;
@@ -72,6 +76,10 @@ pub use mcp::{
     load_mcp_servers, McpCallResult, McpClient, McpError, McpPrompt, McpPromptArgument,
     McpPromptCommand, McpPromptResult, McpReport, McpResource, McpResourceContent, McpResourceTool,
     McpTool, McpToolDefinition,
+};
+pub use mcp_registry::{
+    find_mcp_registry_entry, format_mcp_registry, mcp_registry, placeholders, search_mcp_registry,
+    McpRegistryEntry, MCP_REGISTRY,
 };
 pub use output::{compress_output, CompressConfig, OutputStore, StoredOutput};
 pub use pr_narrative::{

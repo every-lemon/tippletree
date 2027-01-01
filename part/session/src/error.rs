@@ -7,6 +7,7 @@ pub enum SessionError {
     NotFound(String),
     InvalidId(String),
     AlreadyExists(String),
+    InvalidFork(String),
 }
 
 impl fmt::Display for SessionError {
@@ -17,6 +18,7 @@ impl fmt::Display for SessionError {
             Self::NotFound(id) => write!(f, "session not found: {id}"),
             Self::InvalidId(id) => write!(f, "invalid session id: {id}"),
             Self::AlreadyExists(id) => write!(f, "session already exists: {id}"),
+            Self::InvalidFork(message) => write!(f, "invalid fork: {message}"),
         }
     }
 }
