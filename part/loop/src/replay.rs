@@ -140,7 +140,7 @@ impl RecordedEvent {
                 cache_read_input_tokens: usage.cache_read_input_tokens,
             }),
             StreamEvent::Done { stop_reason } => Some(Self::Done {
-                stop_reason: stop_reason_key(*stop_reason).to_string(),
+                stop_reason: stop_reason_key(stop_reason).to_string(),
             }),
             StreamEvent::Error { message, retryable } => Some(Self::Error {
                 message: message.clone(),
@@ -184,7 +184,7 @@ impl RecordedEvent {
     }
 }
 
-pub fn stop_reason_key(reason: StopReason) -> &'static str {
+pub fn stop_reason_key(reason: &StopReason) -> &'static str {
     match reason {
         StopReason::EndTurn => "end_turn",
         StopReason::MaxTokens => "max_tokens",
