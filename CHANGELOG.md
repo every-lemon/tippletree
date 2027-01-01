@@ -14,7 +14,15 @@ First release of TippleTree, a terminal coding agent.
 - Consensus edits: `[second_opinion] consensus = true` gates `write`, `edit`, and `apply_patch` (configurable via `consensus_tools`) on approval from a different reviewer model route before the tool runs, returning the rejection reason to the agent; `block_on_unavailable` controls fail-closed behavior when no reviewer route is reachable.
 - Offline mode: `--offline`, `TIPPLETREE_OFFLINE=1`, or `[general] offline = true` refuses network tools (`web_search`, `web_fetch`, issue tracker), disables update checks, and allows only local model providers (`ollama` or a localhost `base_url`); `tipple config set general.offline true` edits the setting.
 - Update channels: `[general] update_channel = "stable" | "beta" | "nightly"` (edited with `tipple config set general.update_channel`) and `tipple update --channel <name>` select which GitHub releases the updater and TUI update notice consider; `stable` accepts published releases only, `beta` adds `-beta`/`-rc` pre-releases, and `nightly` accepts nightly pre-releases too.
+- Failure triage: failed `shell` commands append a `[failure triage] <category>: <summary>` line, and the `triage_failure` agent tool classifies build, test, permission, missing-dependency, network, timeout, not-found, and runtime failures with next-step hints; documented in `docs/failure-triage.md`.
 
+- Project knowledge base: `tipple knowledge add|search|remove|ingest` stores
+  tagged facts and Markdown/reStructuredText/text doc chunks in
+  `.tippletree/knowledge.json` (global entries in
+  `$XDG_CONFIG_HOME/tippletree/knowledge.json`) with ranked retrieval over
+  text, tags, and sources; the `knowledge` agent tool exposes the same
+  `add`/`search`/`list`/`remove`/`ingest` actions and re-ingesting a changed
+  file replaces its stale chunks.
 - Generated PR narrative: `tipple pr narrative [--base ref] [--issue ref] [--title text] [--verify step] [--out file] [--json]`
   turns the branch diff into a pull request body — commits, changed files
   grouped by area with line counts, verification steps inferred from the
@@ -96,6 +104,14 @@ First release of TippleTree, a terminal coding agent.
   commands, entry points, tests, docs, CI workflows, and project guidance;
   `--json` prints structured output and `--ask` runs a read-only `explore`
   agent turn grounded in the overview.
+- MCP server catalog: `tipple mcp catalog [query] [--json]` browses a built-in
+  registry of well-known MCP servers (reference filesystem, git, memory,
+  sequential-thinking, time, fetch, and everything servers, plus Playwright,
+  Brave Search, GitHub's hosted endpoint, Sentry, and Slack) with transport,
+  command or URL, required variables, and tags; `tipple mcp install <name>
+  [--alias <server>] [--env KEY=VALUE]...` adds an entry to `[mcp]`, refusing
+  with the missing variable names when a token is absent and substituting
+  `${VAR}` placeholders in arguments, URLs, and headers.
 - `tipple commit` with a built-in secret scan: blocks commits when the staged
   diff contains AWS keys, GitHub/Slack/Stripe/OpenAI/Anthropic/Google/npm
   tokens, JWTs, private key blocks, or high-entropy `password`/`token`/`secret`

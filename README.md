@@ -64,8 +64,8 @@ writes `config.toml` for you.
 | Approval forwarding to a phone | `[approval_push]` pushes each `permission/request` to an ntfy topic or JSON webhook with a mobile `/approve` link; Approve once / Always allow / Deny on the phone answers the same approval gate, with `--timeout_secs` auto-deny and `approval/pending`, `approval/pushed`, `approval/resolved` events |
 | `tipple models [provider \| roles]` | List the provider catalog and configured default, or show the model role table and fallbacks |
 | `tipple bench run\|report\|pick` | Score several `provider/model` routes on an eval suite from your repo, rank them by pass rate, cost, and speed, and write the winner into `[roles]` for a role |
-| `tipple mcp list\|add\|remove\|test` | Manage MCP servers and test stdio/HTTP connections; tools register as `mcp__<server>__<tool>` under normal permissions |
 | `tipple local status\|launch\|use` | Local model support for Ollama and llama.cpp servers: probe the endpoint, list models, start `llama-server` with `[local]` GPU offload flags (`gpu_layers`, `ctx_size`, `threads`, `flash_attn`), and point the default provider at the local model |
+| `tipple mcp list\|add\|remove\|test\|catalog\|install` | Manage MCP servers and test stdio/HTTP connections; `catalog` browses well-known servers and `install` adds one (with `--env KEY=VALUE` for its tokens); tools register as `mcp__<server>__<tool>` under normal permissions |
 | `tipple auth set <provider> [key]` | Store a provider API key in the OS keychain or secure fallback file (prompts on a TTY) |
 | `tipple auth status` / `remove <provider>` / `migrate` | Show key sources, delete a stored key, or move plaintext config keys into the secret store |
 | `tipple sessions [--search <q>]` | List saved sessions, or ranked full-text search over a local session index (`tipple sessions search <query>`, `--cwd`, `--model`, `--since <days>`, `--limit`, `--json`); `tipple sessions reindex` rebuilds it |
@@ -87,6 +87,7 @@ writes `config.toml` for you.
 | `tipple audit` | Audit dependencies for known vulnerabilities (`cargo audit`, `npm audit`, `pip-audit`, or a configured command), sorted by severity with fixed versions and advisory links (`--fix`, `--command`, `--json`); also the `dependency_audit` agent tool, chat/TUI `/audit`, and `[tools.audit]` config |
 | `tipple worklog [start\|stop\|add\|list\|summary\|status]` | Track time per session and task with a start/stop timer or manual entries, list entries with filters, and summarise totals by task and session |
 | `tipple memory [add "<text>" [--project]] [remove <index-or-text>]` | List, add, or remove persistent global/project memory entries |
+| `tipple knowledge [add \"<text>\" [--tag t] [--source s]] [search \"<query>\"] [remove <id-or-text>] [ingest [--path dir]]` | Durable project knowledge entries plus search and doc ingestion (`knowledge` agent tool) |
 | `tipple config [show\|validate\|migrate\|set <key> <value>\|profile ...]` | Print config path/defaults, show redacted TOML, validate values, migrate/back up config, set a scalar key, or manage named profiles per project |
 | `tipple search --semantic <query>` | Search code semantically over a lazy local chunk index with offline token ranking or local Ollama/llama.cpp embeddings (`--rebuild`, `--json`) |
 | `tipple doctor` | Diagnose config, providers, state dir, sandbox, update reachability, terminal |
@@ -246,6 +247,10 @@ writes `config.toml` for you.
   route to approve each `write`/`edit`/`apply_patch` tool call before it runs,
   rejecting unsafe changes with the reviewer's reason (set `consensus_tools`
   to change the gated tools or `block_on_unavailable` to fail closed).
+- Failure triage: failed `shell` results append a `[failure triage]`
+  classification line, and the `triage_failure` tool classifies build, test,
+  permission, dependency, network, timeout, runtime, and not-found failures
+  with next-step hints.
 - Update notice: the TUI checks GitHub releases at most once a day (cached
   in the state dir, never blocking startup) and shows an `update available`
   hint in the status bar; turn it off with `[general] check_for_updates = false`.
