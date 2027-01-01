@@ -504,7 +504,7 @@ fn event_loop(terminal: &mut TermBackend, guard: &mut TerminalGuard) -> io::Resu
             format!("keybinding warning: {warning}"),
         ));
     }
-    if update_config.general.check_for_updates {
+    if update_config.general.check_for_updates && !tipple_config::offline_mode(&update_config) {
         let state_dir = tipple_config::paths().state_dir;
         let current = tipple_core::VERSION;
         let now = crate::update::now_millis();

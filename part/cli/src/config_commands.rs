@@ -537,6 +537,11 @@ pub fn apply_config_set(
             config.general.check_for_updates = parsed;
             Ok(format!("general.check_for_updates = {parsed}"))
         }
+        "general.offline" => {
+            let parsed = parse_bool(key, value)?;
+            config.general.offline = parsed;
+            Ok(format!("general.offline = {parsed}"))
+        }
         "general.max_concurrent" => {
             let parsed = parse_usize(key, value, 1)?;
             config.general.max_concurrent = parsed;
@@ -1332,6 +1337,15 @@ mod tests {
         )
         .unwrap();
         assert!(!config.general.check_for_updates);
+        apply_config_set(
+            &mut config,
+            "general.offline",
+            "true",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap();
+        assert!(config.general.offline);
         apply_config_set(
             &mut config,
             "general.max_concurrent",

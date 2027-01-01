@@ -14,6 +14,7 @@ flags work before or after the subcommand.
 | `--theme <name>` | TUI colour theme: `dark`, `light`, `high-contrast`, `forest`, `sunset`, or any theme listed by `tipple themes list` |
 | `--log-level <level>` | enable file logging (`error`, `warn`, `info`, `debug`, or `off`) to `<state dir>/logs/tippletree.log`; off by default |
 | `--profile <name>` | apply a named config profile for this run (`none` disables profiles) |
+| `--offline` | refuse network calls and allow only local model providers (`TIPPLETREE_OFFLINE=1` or `[general] offline = true` also enable it) |
 | `-h`, `--help` | print help |
 
 `tipple` with no subcommand launches the interactive TUI when stdin/stdout

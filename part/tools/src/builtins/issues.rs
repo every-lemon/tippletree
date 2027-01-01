@@ -84,6 +84,13 @@ impl Tool for IssueListTool {
     }
 
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        if ctx.offline {
+            return Ok(ToolOutput::error(
+                ToolKind::Other,
+                "issue_list",
+                "offline mode: network access is disabled",
+            ));
+        }
         let cwd = workspace(ctx);
         let options = options(&input);
         let query = input
@@ -126,6 +133,13 @@ impl Tool for IssueShowTool {
     }
 
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        if ctx.offline {
+            return Ok(ToolOutput::error(
+                ToolKind::Other,
+                "issue_show",
+                "offline mode: network access is disabled",
+            ));
+        }
         let cwd = workspace(ctx);
         let id = required_str(&input, "id")?;
         let options = options(&input);
@@ -164,6 +178,13 @@ impl Tool for IssueCreateTool {
     }
 
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        if ctx.offline {
+            return Ok(ToolOutput::error(
+                ToolKind::Other,
+                "issue_create",
+                "offline mode: network access is disabled",
+            ));
+        }
         let cwd = workspace(ctx);
         let title = required_str(&input, "title")?;
         let body = input
@@ -214,6 +235,13 @@ impl Tool for IssueCommentTool {
     }
 
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        if ctx.offline {
+            return Ok(ToolOutput::error(
+                ToolKind::Other,
+                "issue_comment",
+                "offline mode: network access is disabled",
+            ));
+        }
         let cwd = workspace(ctx);
         let id = required_str(&input, "id")?;
         let body = required_str(&input, "body")?;
@@ -251,6 +279,13 @@ impl Tool for IssueCloseTool {
     }
 
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        if ctx.offline {
+            return Ok(ToolOutput::error(
+                ToolKind::Other,
+                "issue_close",
+                "offline mode: network access is disabled",
+            ));
+        }
         let cwd = workspace(ctx);
         let id = required_str(&input, "id")?;
         let options = options(&input);
@@ -287,6 +322,13 @@ impl Tool for IssueLabelTool {
     }
 
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        if ctx.offline {
+            return Ok(ToolOutput::error(
+                ToolKind::Other,
+                "issue_label",
+                "offline mode: network access is disabled",
+            ));
+        }
         let cwd = workspace(ctx);
         let id = required_str(&input, "id")?;
         let labels = string_list(&input, "labels");
@@ -324,6 +366,13 @@ impl Tool for IssueAssignTool {
     }
 
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        if ctx.offline {
+            return Ok(ToolOutput::error(
+                ToolKind::Other,
+                "issue_assign",
+                "offline mode: network access is disabled",
+            ));
+        }
         let cwd = workspace(ctx);
         let id = required_str(&input, "id")?;
         let assignee = required_str(&input, "assignee")?;

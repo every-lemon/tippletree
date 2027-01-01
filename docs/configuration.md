@@ -75,6 +75,7 @@ validates the value before saving:
 | `general.theme` (alias `tui.theme`) | built-in or custom theme name |
 | `general.editor` | editor command, e.g. `"code --wait"` |
 | `general.check_for_updates` | `true` or `false` |
+| `general.offline` | `true` or `false` |
 | `general.max_concurrent` | integer at least 1 |
 | `general.log_level` | `error`, `warn`, `info`, `debug`, or `off` |
 | `general.log_file` | log file path |
@@ -184,6 +185,7 @@ the active profile:
 | `log_file` | string | `<state dir>/logs/tippletree.log` | log file path (relative paths resolve from the working directory) |
 | `editor` | string | `$EDITOR`, else `nvim`/`vim`/`nano`/`vi` | editor command used by `/open`, `o`/`Enter` on transcript file references, and the Files panel touched list; e.g. `"code --wait"` |
 | `max_concurrent` | integer | `2` | global default concurrent request limit per provider |
+| `offline` | bool | `false` | offline mode: refuse network tools and update checks, and allow only local model providers (`ollama` or a localhost base URL); `TIPPLETREE_OFFLINE=1` or `--offline` also enables it |
 
 ```toml
 [general]
@@ -193,6 +195,7 @@ default_model = "claude-sonnet-4-5"
 fallback_models = ["claude-haiku-4-5"]
 check_for_updates = true
 max_concurrent = 2
+offline = false
 ```
 
 The TUI asks the GitHub releases API for the latest tag at most once a day,
@@ -200,6 +203,13 @@ caches the answer in the state directory (never blocking startup), and shows
 `update available: vX.Y.Z — run tipple update` in the status bar when a newer
 release exists. Offline checks fail silently and are retried the next day.
 Set `check_for_updates = false` to turn the check off.
+
+With `offline = true` (or `--offline` / `TIPPLETREE_OFFLINE=1`), TippleTree
+does not call the network: `web_search`, `web_fetch`, and issue-tracker tools
+return an offline error, `tipple update` refuses to run, and only local model
+providers are registered (`ollama` and providers whose `base_url` host is
+`localhost` or `127.0.0.1`). Remote providers fail with an offline-mode
+message naming the blocked provider.
 
 ### `[roles]`
 

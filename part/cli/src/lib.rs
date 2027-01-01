@@ -75,6 +75,12 @@ pub struct Cli {
         help = "Use a named config profile for this run (overrides project and config selection; `none` disables)"
     )]
     pub profile: Option<String>,
+    #[arg(
+        long,
+        global = true,
+        help = "Offline mode: refuse network calls and allow only local model providers"
+    )]
+    pub offline: bool,
     #[command(subcommand)]
     pub command: Option<Command>,
 }
@@ -2678,6 +2684,11 @@ fn update_error_notice(err: &tipple_updater::UpdateError) -> Option<String> {
 }
 
 async fn update_command(args: UpdateArgs) -> Output {
+    if tipple_config::offline_mode(&tipple_config::load().unwrap_or_default()) {
+        return Output::error(
+            "tipple update: offline mode is enabled; network access is disabled".to_string(),
+        );
+    }
     let client = tipple_updater::GitHubClient::new();
     let installed = match std::env::current_exe() {
         Ok(path) => path,
@@ -3932,6 +3943,9 @@ pub fn execute(cli: Cli) -> Output {
     }
     if let Some(profile) = &cli.profile {
         std::env::set_var(tipple_config::profiles::PROFILE_ENV, profile);
+    }
+    if cli.offline {
+        std::env::set_var("TIPPLETREE_OFFLINE", "1");
     }
     let agent = cli.agent.clone();
     let demo = cli.demo || tipple_tui::demo::demo_enabled();

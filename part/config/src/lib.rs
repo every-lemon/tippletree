@@ -96,6 +96,18 @@ pub struct GeneralConfig {
     pub editor: Option<String>,
     pub max_concurrent: usize,
     pub profile: Option<String>,
+    pub offline: bool,
+}
+
+pub fn offline_mode(config: &Config) -> bool {
+    if let Ok(value) = std::env::var("TIPPLETREE_OFFLINE") {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "1" | "true" | "yes" | "on" => return true,
+            "0" | "false" | "no" | "off" => return false,
+            _ => {}
+        }
+    }
+    config.general.offline
 }
 
 impl Default for GeneralConfig {
@@ -111,6 +123,7 @@ impl Default for GeneralConfig {
             editor: None,
             max_concurrent: 2,
             profile: None,
+            offline: false,
         }
     }
 }
