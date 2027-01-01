@@ -6182,7 +6182,7 @@ fn format_undo_tree_changes(changes: &[tipple_tools::FileChange]) -> String {
     out
 }
 
-fn format_undo_tree_restore(report: &tipple_tools::RestoreReport) -> String {
+fn format_undo_tree_restore(report: &tipple_tools::TurnRestoreReport) -> String {
     if report.has_conflicts() {
         let mut out = format!(
             "cannot restore turn {}: {} file(s) would be overwritten\n",

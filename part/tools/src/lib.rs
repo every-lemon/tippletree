@@ -151,7 +151,7 @@ pub use types::{
     ToolContext, ToolDefinition, ToolDisplay, ToolError, ToolKind, ToolOutput, ToolSource,
 };
 pub use undo_tree::{
-    ChangeStatus, FileChange, RestoreConflict, RestoreReport, TurnFile, TurnSnapshot, UndoTree,
+    ChangeStatus, FileChange, RestoreConflict, TurnFile, TurnRestoreReport, TurnSnapshot, UndoTree,
     UndoTreeError,
 };
 

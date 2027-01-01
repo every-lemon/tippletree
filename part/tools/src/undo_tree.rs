@@ -93,7 +93,7 @@ pub struct RestoreConflict {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct RestoreReport {
+pub struct TurnRestoreReport {
     pub turn: u64,
     pub restored: Vec<String>,
     pub removed: Vec<String>,
@@ -103,7 +103,7 @@ pub struct RestoreReport {
     pub applied: bool,
 }
 
-impl RestoreReport {
+impl TurnRestoreReport {
     pub fn has_conflicts(&self) -> bool {
         !self.conflicts.is_empty()
     }
@@ -319,7 +319,7 @@ impl UndoTree {
         turn: u64,
         path: Option<&str>,
         force: bool,
-    ) -> Result<RestoreReport, UndoTreeError> {
+    ) -> Result<TurnRestoreReport, UndoTreeError> {
         let snapshots = self.load(session)?;
         let target = snapshots
             .iter()
@@ -347,7 +347,7 @@ impl UndoTree {
         let mut paths: BTreeSet<String> = BTreeSet::new();
         paths.extend(target_keys.keys().cloned());
         paths.extend(current.keys().cloned());
-        let mut report = RestoreReport {
+        let mut report = TurnRestoreReport {
             turn,
             ..Default::default()
         };
