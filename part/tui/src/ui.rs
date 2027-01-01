@@ -1875,7 +1875,14 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line> {
                     } else {
                         Style::default().fg(theme.foreground)
                     };
-                    lines.push(Line::from(Span::styled(format!("{marker}{path}"), style)));
+                    let budget = width.saturating_sub(3).max(4);
+                    for (line_index, chunk) in wrap_text(path, budget).into_iter().enumerate() {
+                        if line_index == 0 {
+                            lines.push(Line::from(Span::styled(format!("{marker}{chunk}"), style)));
+                        } else {
+                            lines.push(Line::from(Span::styled(format!("   {chunk}"), style)));
+                        }
+                    }
                 }
                 lines.push(Line::from(""));
             }
@@ -5919,6 +5926,34 @@ mod tests {
         assert!(text.contains("MCP 2"));
         assert!(text.contains("Fix compile"));
         assert!(text.contains("2023-11-14"));
+    }
+
+    #[test]
+    fn long_touched_paths_wrap_with_continuation_indent() {
+        let mut state = TuiState::new();
+        state.tab = SideTab::Files;
+        state.touched_selected = 1;
+        state.touched_files =
+            vec!["very/long/directory/name/100-sessions-spawn-demo.gif".to_string()];
+        let lines: Vec<String> = sidebar_content(&state, 24)
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| span.content.to_string())
+                    .collect::<String>()
+            })
+            .collect();
+        let path_lines: Vec<&String> = lines
+            .iter()
+            .filter(|line| {
+                line.contains("very/long") || line.contains("spawn-demo") || line.contains("gif")
+            })
+            .collect();
+        assert!(path_lines.len() > 1, "path should wrap: {lines:?}");
+        for line in &path_lines {
+            assert!(line.starts_with("   "), "{path_lines:?}");
+        }
     }
 
     #[test]
