@@ -27,6 +27,8 @@ every section has defaults, so an empty file behaves like no file at all.
 | `$XDG_STATE_HOME/tippletree/workspaces.json` | recent workspaces for the `/cwd` picker |
 | `$XDG_CONFIG_HOME/tippletree/memory.md` | global persistent memory entries (one `- entry` per line) |
 | `.tippletree/memory.md` in the workspace | project-scoped persistent memory entries |
+| `$XDG_CONFIG_HOME/tippletree/knowledge.json` | global knowledge entries |
+| `.tippletree/knowledge.json` in the workspace | project knowledge entries and ingested doc chunks |
 | `.tippletree/agents/`, `.tippletree/commands/`, `.tippletree/skills/` in the workspace | project-scoped definitions (project wins over global on name clashes) |
 | `TIPPLE.md` in the workspace or any ancestor, plus `~/.config/tippletree/TIPPLE.md` | context appended to the system prompt (legacy `TIPPLETREE.md` and `AGENTS.md` fallbacks are still read when `TIPPLE.md` is absent) |
 

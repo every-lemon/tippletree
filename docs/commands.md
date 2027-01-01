@@ -748,6 +748,25 @@ in `.tippletree/memory.md` under the current directory.
 | `tipple memory add "<text>" [--project]` | add an entry (global by default, `--project` for the workspace) |
 | `tipple memory remove <index-or-text>` | remove by listed index, exact text, or a unique substring |
 
+## `tipple knowledge`
+
+Durable project knowledge facts plus retrieval over repository docs. Entries
+are JSON records with an id, tags, and optional source; ingested docs are
+chunked by Markdown headings and tagged `doc`. Project knowledge lives in
+`.tippletree/knowledge.json`; global knowledge lives in
+`$XDG_CONFIG_HOME/tippletree/knowledge.json`.
+
+| Command | Meaning |
+| --- | --- |
+| `tipple knowledge` | list entries (both scopes; `--global` for global only) |
+| `tipple knowledge add "<text>" [--tag <tag>]... [--source <ref>] [--global]` | add a fact (project scope by default) |
+| `tipple knowledge search "<query>" [--limit N] [--global]` | rank entries by term, tag, and source matches |
+| `tipple knowledge remove <id-or-text> [--global]` | remove by id, exact text, or substring |
+| `tipple knowledge ingest [--path <dir>] [--global]` | chunk and index Markdown/reStructuredText/text docs, replacing changed sources |
+
+All subcommands accept `--json`. The agent also has a `knowledge` tool with
+`add`, `search`, `list`, `remove`, and `ingest` actions.
+
 ## `tipple usage`
 
 Show spend and token totals from the usage ledger by day, model, and provider.

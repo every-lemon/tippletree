@@ -8,6 +8,7 @@ pub mod git;
 pub mod glob;
 pub mod grep;
 pub mod issues;
+pub mod knowledge;
 pub mod jobs;
 pub mod lsp;
 pub mod memory;
