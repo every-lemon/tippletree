@@ -134,7 +134,9 @@ Keys resolve in this order:
 4. `providers.<name>.api_key` in `config.toml` (legacy plaintext)
 
 `tipple auth status` shows the resolved source for every provider plus the
-backend in use. `tipple auth remove <provider>` deletes the stored key and any
+backend in use; the keyless local providers (`ollama`, `llamacpp`) read
+`not required (local server)` when nothing is set for them.
+`tipple auth remove <provider>` deletes the stored key and any
 plaintext copy in `config.toml`. `TIPPLETREE_KEYCHAIN=off` (also `file` or
 `false`) forces the secure file fallback; `TIPPLETREE_KEYCHAIN_PROGRAM` points
 the keychain backend at a specific helper binary; `TIPPLETREE_SECRETS_FILE`
