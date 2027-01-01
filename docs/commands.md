@@ -1011,6 +1011,18 @@ configured. Suggested entries print as ready-to-paste TOML:
 "cargo *" = "allow"
 ```
 
+## `tipple checklist`
+
+Show the repository review checklist from `.tipple/review.md` (appended to the
+agent system prompt and enforced as findings by the second-opinion review
+gate). Items print as `- [R1] text`; `--json` emits `{"path","items":[{"id","text"}]}`.
+
+```sh
+tipple checklist
+tipple checklist --json
+tipple checklist ./path/to/repo
+```
+
 ## `tipple models [provider]`
 
 List the static model catalog, marking the configured default. Pass a
