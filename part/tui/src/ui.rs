@@ -2314,8 +2314,7 @@ fn draw_sidebar(frame: &mut Frame, state: &TuiState, area: Rect) {
     if inner.height <= 1 {
         return;
     }
-    let mut tab_spans: Vec<Span> = Vec::new();
-    for tab in [
+    let tabs = [
         SideTab::Files,
         SideTab::Diff,
         SideTab::Todo,
@@ -2323,7 +2322,10 @@ fn draw_sidebar(frame: &mut Frame, state: &TuiState, area: Rect) {
         SideTab::Git,
         SideTab::Sessions,
         SideTab::Jobs,
-    ] {
+    ];
+    let mut tab_spans: Vec<Span> = Vec::new();
+    let mut tab_width = 0usize;
+    for tab in tabs {
         let style = if tab == active {
             Style::default()
                 .fg(theme.selected_fg)
@@ -2334,9 +2336,29 @@ fn draw_sidebar(frame: &mut Frame, state: &TuiState, area: Rect) {
         };
         tab_spans.push(Span::styled(tab.label().to_string(), style));
         tab_spans.push(Span::styled("│", Style::default().fg(theme.muted)));
+        tab_width += tab.label().chars().count() + 1;
     }
+    let tab_line = if tab_width > inner.width as usize {
+        Line::from(Span::styled(
+            truncate_display(
+                &format!(
+                    " ▸ {} {}/{} ",
+                    active.label(),
+                    active.index() + 1,
+                    tabs.len()
+                ),
+                inner.width as usize,
+            ),
+            Style::default()
+                .fg(theme.selected_fg)
+                .bg(theme.accent)
+                .add_modifier(Modifier::BOLD),
+        ))
+    } else {
+        Line::from(tab_spans)
+    };
     let tab_area = Rect::new(inner.x, inner.y + 1, inner.width, 1);
-    frame.render_widget(Paragraph::new(Line::from(tab_spans)), tab_area);
+    frame.render_widget(Paragraph::new(tab_line), tab_area);
     if inner.height <= 2 {
         return;
     }
