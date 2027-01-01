@@ -333,13 +333,17 @@ mod tests {
         let tool = ShellTool::new();
         let output = tool
             .execute(
-                json!({"command": "echo 'error[E0425]: missing value' >&2; exit 101"}),
+                json!({"command": "printf 'error[E0425]: missing value\\n'; exit 101"}),
                 &ctx,
             )
             .await
             .unwrap();
         assert!(output.is_error);
-        assert!(output.content.contains("[failure triage] build:"));
+        assert!(
+            output.content.contains("[failure triage] build:"),
+            "content: {}",
+            output.content
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
