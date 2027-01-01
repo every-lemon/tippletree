@@ -111,6 +111,10 @@ writes `config.toml` for you.
 - Default TippleTree brand theme (Canopy Green, Deep Canopy, Ink, Snow) with
   splash bulb light-up, streaming pulse, tool spinner, completion flourish,
   and reduced-motion controls.
+- Structural search and AST edits: `ast_search` (tree-sitter queries across
+  Rust, TypeScript/JavaScript, Python, and Go) and `ast_edit` (capture-based
+  replacements and identifier renames with preview), see
+  [docs/ast.md](docs/ast.md).
 - Lint and coverage loops: `lint` (cargo clippy, eslint, ruff, go vet) and
   `coverage` (cargo llvm-cov, go cover, jest, pytest-cov) tools with structured
   results and auto-detection, optional `[tools.lint] auto_after_edit` appending

@@ -139,6 +139,12 @@ First release of TippleTree, a terminal coding agent.
 
 ### Core features
 
+- Tree-sitter structural search and AST-aware editing: `ast_search` runs
+  tree-sitter S-expression queries over Rust, TypeScript/JavaScript, Python,
+  and Go files returning capture matches with file, line, column, and text;
+  `ast_edit` replaces captured nodes from templates with sibling-capture
+  placeholders or renames identifiers across files, with a preview option;
+  documented in docs/ast.md.
 - Lint and coverage loops: `lint` and `coverage` built-in tools auto-detect
   the project's linter (cargo clippy, eslint, ruff, go vet) and coverage
   runner (cargo llvm-cov, go cover, jest coverage, pytest-cov), parse their
