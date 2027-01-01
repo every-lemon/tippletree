@@ -1,6 +1,7 @@
 pub mod builtins;
 pub mod checkpoint;
 pub mod custom;
+pub mod git_ops;
 pub mod mcp;
 pub mod registry;
 pub mod review;
@@ -17,6 +18,12 @@ pub use mcp::{
     McpResourceTool, McpTool, McpToolDefinition,
 };
 pub use registry::{permission_for_config, Execution, McpConnection, Tool, ToolRegistry};
+pub use git_ops::{
+    blame, branches, conflict_report, current_branch, discover_repo, parse_porcelain, remotes,
+    run_git, status, stash_list, suggest_commit_message, worktrees, GitBlameLine, GitBranchInfo,
+    GitConflictReport, GitRemoteInfo, GitStatusEntry, GitStatusReport, GitStashEntry,
+    GitWorktreeInfo,
+};
 pub use review::{
     apply_choices, diff_hunks, preview_change, AutoApproveReviewer, ChangeReviewer, HunkChoice,
     PendingChange, PendingHunk, ReviewResponse, ReviewTool,

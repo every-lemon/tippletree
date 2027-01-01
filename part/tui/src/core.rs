@@ -1291,8 +1291,15 @@ impl Worker {
         let context = crate::workspace::git_context(&self.cwd);
         self.emit(AppEvent::GitContext {
             cwd: self.cwd.display().to_string(),
-            branch: context.branch,
+            branch: context.branch.clone(),
             dirty: context.dirty,
+        });
+        let entries = tipple_tools::git_ops::status(&self.cwd)
+            .map(|report| report.entries)
+            .unwrap_or_default();
+        self.emit(AppEvent::GitDetails {
+            entries,
+            staged_diff: crate::workspace::scan_staged_diff(&self.cwd),
         });
     }
 

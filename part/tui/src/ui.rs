@@ -1636,6 +1636,67 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line> {
                 }
             }
         }
+        SideTab::Git => {
+            let branch = state
+                .git_branch
+                .clone()
+                .unwrap_or_else(|| "detached".to_string());
+            lines.push(Line::from(Span::styled(
+                format!("  {branch}  {} changed", state.git_entries.len()),
+                Style::default().fg(theme.accent).add_modifier(Modifier::BOLD),
+            )));
+            if state.git_entries.is_empty() {
+                lines.push(Line::from(Span::styled(
+                    "  working tree clean",
+                    Style::default().fg(theme.muted),
+                )));
+            }
+            for entry in &state.git_entries {
+                let label = if entry.untracked() {
+                    "??".to_string()
+                } else {
+                    format!("{}{}", entry.index_status, entry.worktree_status)
+                        .trim()
+                        .to_string()
+                };
+                let color = if entry.untracked() {
+                    theme.success
+                } else if entry.index_status != " " {
+                    theme.warning
+                } else {
+                    theme.error
+                };
+                lines.push(Line::from(vec![
+                    Span::styled(format!(" {label:2} "), Style::default().fg(color)),
+                    Span::styled(entry.path.clone(), Style::default().fg(theme.foreground)),
+                ]));
+            }
+            if !state.staged_diff.is_empty() {
+                lines.push(Line::from(""));
+                lines.push(Line::from(Span::styled(
+                    "  staged diff",
+                    Style::default().fg(theme.accent).add_modifier(Modifier::BOLD),
+                )));
+                for line in &state.staged_diff {
+                    let style = match line.kind {
+                        '+' => Style::default().fg(theme.success),
+                        '-' => Style::default().fg(theme.error),
+                        '@' => Style::default().fg(theme.accent),
+                        _ => Style::default().fg(theme.foreground),
+                    };
+                    for (index, chunk) in wrap_text(&line.text, width.max(4)).into_iter().enumerate() {
+                        if index == 0 {
+                            lines.push(Line::from(Span::styled(
+                                format!(" {}{chunk}", line.kind),
+                                style,
+                            )));
+                        } else {
+                            lines.push(Line::from(Span::styled(format!("  {chunk}"), style)));
+                        }
+                    }
+                }
+            }
+        }
         SideTab::Usage => {
             let cost = state.cost_micros as f64 / 1_000_000.0;
             let rows = [
@@ -1780,7 +1841,13 @@ fn draw_sidebar(frame: &mut Frame, state: &TuiState, area: Rect) {
     }
     let active = state.tab;
     let mut tab_spans: Vec<Span> = Vec::new();
-    for tab in [SideTab::Files, SideTab::Diff, SideTab::Todo, SideTab::Usage] {
+    for tab in [
+        SideTab::Files,
+        SideTab::Diff,
+        SideTab::Todo,
+        SideTab::Usage,
+        SideTab::Git,
+    ] {
         let style = if tab == active {
             Style::default()
                 .fg(theme.selected_fg)
@@ -3976,6 +4043,35 @@ mod tests {
         assert!(text.contains("model fallback"));
         assert!(text.contains("rate limited"));
         assert!(text.contains("hook denied write"));
+    }
+
+    #[test]
+    fn git_panel_shows_entries_and_staged_diff() {
+        let mut state = TuiState::new();
+        state.sidebar_open = true;
+        state.tab = SideTab::Git;
+        state.apply(Event::App(AppEvent::GitContext {
+            cwd: ".".to_string(),
+            branch: Some("main".to_string()),
+            dirty: 2,
+        }));
+        state.apply(Event::App(AppEvent::GitDetails {
+            entries: vec![tipple_tools::GitStatusEntry {
+                path: "src/lib.rs".to_string(),
+                index_status: "M".to_string(),
+                worktree_status: " ".to_string(),
+                status: "M".to_string(),
+            }],
+            staged_diff: vec![DiffLine {
+                kind: '+',
+                text: "added staged line".to_string(),
+            }],
+        }));
+        let text = render(&mut state, 120, 30);
+        assert!(text.contains("main"));
+        assert!(text.contains("src/lib.rs"));
+        assert!(text.contains("staged diff"));
+        assert!(text.contains("added staged line"));
     }
 
     #[test]

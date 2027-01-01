@@ -159,6 +159,7 @@ pub enum Action {
     DiffTab,
     TodoTab,
     UsageTab,
+    GitTab,
     OpenFile,
 }
 
@@ -169,7 +170,7 @@ pub struct ActionSpec {
     pub description: &'static str,
 }
 
-pub const ACTIONS: [ActionSpec; 25] = [
+pub const ACTIONS: [ActionSpec; 26] = [
     ActionSpec { action: Action::Quit, name: "quit", default: "ctrl+c", description: "Cancel streaming turn or quit" },
     ActionSpec { action: Action::CommandPalette, name: "command_palette", default: "ctrl+p", description: "Open the command palette" },
     ActionSpec { action: Action::NewTab, name: "new_tab", default: "ctrl+t", description: "Open a new session tab" },
@@ -194,6 +195,7 @@ pub const ACTIONS: [ActionSpec; 25] = [
     ActionSpec { action: Action::DiffTab, name: "diff_tab", default: "2", description: "Show Diff panel tab" },
     ActionSpec { action: Action::TodoTab, name: "todo_tab", default: "3", description: "Show Todo panel tab" },
     ActionSpec { action: Action::UsageTab, name: "usage_tab", default: "4", description: "Show Usage panel tab" },
+    ActionSpec { action: Action::GitTab, name: "git_tab", default: "5", description: "Show Git panel tab" },
     ActionSpec { action: Action::OpenFile, name: "open_file", default: "o", description: "Open selected transcript file reference" },
 ];
 

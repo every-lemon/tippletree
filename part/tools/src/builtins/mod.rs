@@ -39,5 +39,18 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(git::GitStatusTool),
         Arc::new(git::GitDiffTool),
         Arc::new(git::GitLogTool),
+        Arc::new(git::GitBlameTool),
+        Arc::new(git::GitBranchTool),
+        Arc::new(git::GitStageTool),
+        Arc::new(git::GitCommitTool),
+        Arc::new(git::GitStashTool),
+        Arc::new(git::GitResetTool),
+        Arc::new(git::GitTagTool),
+        Arc::new(git::GitRemoteTool),
+        Arc::new(git::GitSyncTool),
+        Arc::new(git::GitMergeTool),
+        Arc::new(git::GitRebaseTool),
+        Arc::new(git::GitWorktreeTool),
+        Arc::new(git::GitPrTool),
     ]
 }
