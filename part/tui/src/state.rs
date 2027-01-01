@@ -60,15 +60,6 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ),
     ("/diff", "Open the diff panel for workspace changes"),
     ("/git", "Git actions: status, stage, branch, commit, stash"),
-    ("/stack", "Stacked branches: create, restack, submit, list"),
-    (
-        "/cherry-pick",
-        "Cherry-pick commits onto the current branch",
-    ),
-    (
-        "/bisect",
-        "Bisect history with a test command to find the culprit",
-    ),
     ("/pr", "Commit, push, and open a pull request"),
     ("/ci", "Watch pull request CI checks and attempt fixes"),
     ("/issue", "Load a tracker issue into context"),
@@ -106,6 +97,15 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("/clear", "Clear the transcript"),
     ("/help", "Show keys and commands"),
     ("/quit", "Exit TippleTree"),
+    ("/stack", "Stacked branches: create, restack, submit, list"),
+    (
+        "/cherry-pick",
+        "Cherry-pick commits onto the current branch",
+    ),
+    (
+        "/bisect",
+        "Bisect history with a test command to find the culprit",
+    ),
 ];
 
 fn env_flag(name: &str) -> bool {
