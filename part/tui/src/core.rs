@@ -1068,7 +1068,7 @@ impl Worker {
             return AgentSpec {
                 instructions: Some(instructions),
                 allowlist: custom.tools.clone(),
-                read_only: false,
+                read_only: custom.is_read_only(),
                 provider: custom.provider.clone(),
                 model: custom.model.clone(),
             };

@@ -4,18 +4,23 @@ use tipple_config::{AgentDefinition, AgentLoader, AgentMode};
 
 use crate::{AgentAction, AgentArgs, Output};
 
-const BUILTINS: [(&str, &str, &str); 3] = [
-    ("general", "Full read/write agent", "primary"),
-    ("plan", "Read-only planning agent", "subagent"),
-    ("explore", "Read-only exploration agent", "subagent"),
-];
-
 pub fn format_agent_list(agents: &[AgentDefinition]) -> String {
     let mut out = String::new();
-    for (name, description, mode) in BUILTINS {
-        out.push_str(&format!("{name}\tbuiltin\t{mode}\t{description}\n"));
-    }
     for agent in agents {
+        if agent.is_builtin() {
+            out.push_str(&format!(
+                "{}\tbuiltin\t{}\t{}\n",
+                agent.name,
+                agent.mode.as_str(),
+                agent
+                    .description
+                    .trim()
+                    .is_empty()
+                    .then_some("(no description)")
+                    .unwrap_or(agent.description.as_str())
+            ));
+            continue;
+        }
         out.push_str(&format!(
             "{}\t{}\t{}\t{}\t{}\n",
             agent.name,
@@ -68,6 +73,9 @@ pub fn format_agent_show(agent: &AgentDefinition) -> String {
         "provider: {}\n",
         agent.provider.as_deref().unwrap_or("(default)")
     ));
+    if let Some(role) = &agent.role {
+        out.push_str(&format!("role: {role}\n"));
+    }
     out.push_str(&format!(
         "tools: {}\n",
         match &agent.tools {
@@ -107,24 +115,6 @@ pub fn format_agent_show(agent: &AgentDefinition) -> String {
     out
 }
 
-fn builtin_show(name: &str) -> Option<String> {
-    for (builtin, description, mode) in BUILTINS {
-        if builtin != name {
-            continue;
-        }
-        let prompt = match name {
-            "plan" => "Plan mode: inspect the workspace with read-only tools and return a concrete plan without modifying files or running commands that change the workspace.",
-            "explore" => "Explore mode: search and read the workspace with read-only tools and report findings without modifying files or running commands that change the workspace.",
-            _ => "General mode: complete the task using all tools allowed by policy.",
-        };
-        return Some(format!(
-            "name: {builtin}\ndescription: {description}\nmode: {mode} (builtin)\nmodel: (default)\nprovider: (default)\ntools: {}\nsource: built in\nprompt:\n  {prompt}\n",
-            if name == "general" { "(all allowed by policy)" } else { "read, glob, grep" }
-        ));
-    }
-    None
-}
-
 pub fn agent_command(args: AgentArgs) -> Output {
     let action = args.action.unwrap_or(AgentAction::List);
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
@@ -142,21 +132,12 @@ pub fn agent_command(args: AgentArgs) -> Output {
         }
         AgentAction::Show { name } => {
             let name = name.trim();
-            if let Some(text) = builtin_show(name) {
-                let mut output = Output::ok(text);
-                output.stderr = warning_text;
-                return output;
-            }
             if let Some(agent) = report.get(name) {
                 let mut output = Output::ok(format_agent_show(agent));
                 output.stderr = warning_text;
                 return output;
             }
-            let mut available: Vec<String> = BUILTINS
-                .iter()
-                .map(|(name, _, _)| name.to_string())
-                .collect();
-            available.extend(report.names());
+            let available: Vec<String> = report.names();
             let message = format!(
                 "tipple agent: no agent named `{name}` (available: {})",
                 available.join(", ")
