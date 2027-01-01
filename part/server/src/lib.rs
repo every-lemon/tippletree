@@ -660,6 +660,8 @@ impl Server {
             "issue/comment" => RequestOutcome::Immediate(self.issue_comment(params).await),
             "issue/close" => RequestOutcome::Immediate(self.issue_close(params).await),
             "commit/scan" => RequestOutcome::Immediate(self.commit_scan(params)),
+            "signing/status" => RequestOutcome::Immediate(self.signing_status(params)),
+            "protection/check" => RequestOutcome::Immediate(self.protection_check(params)),
             "commit/create" => RequestOutcome::Immediate(self.commit_create(params)),
             "jobs/list" => RequestOutcome::Immediate(self.jobs_list()),
             "jobs/kill" => RequestOutcome::Immediate(self.jobs_kill(params)),
@@ -1788,6 +1790,33 @@ impl Server {
             options.sign = true;
         }
         options
+    }
+
+    fn signing_status(&mut self, params: Value) -> Result<Value, RpcError> {
+        let cwd = self.issue_cwd(&params);
+        let status =
+            tipple_tools::signing_status(&cwd).map_err(|err| RpcError::new(-32000, err))?;
+        serde_json::to_value(&status)
+            .map_err(|err| RpcError::new(-32000, format!("serialize signing status: {err}")))
+    }
+
+    fn protection_check(&mut self, params: Value) -> Result<Value, RpcError> {
+        let cwd = self.issue_cwd(&params);
+        let branch = params.get("branch").and_then(Value::as_str);
+        let repo = params.get("repo").and_then(Value::as_str);
+        let status = tipple_tools::branch_protection(&cwd, branch, repo)
+            .map_err(|err| RpcError::new(-32000, err))?;
+        self.send_notification(
+            "protection/checked",
+            json!({
+                "repo": status.repo,
+                "branch": status.branch,
+                "protected": status.protected,
+                "requiredChecks": status.required_checks.len()
+            }),
+        );
+        serde_json::to_value(&status)
+            .map_err(|err| RpcError::new(-32000, format!("serialize protection: {err}")))
     }
 
     fn commit_scan(&mut self, params: Value) -> Result<Value, RpcError> {
