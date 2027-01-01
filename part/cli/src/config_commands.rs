@@ -501,6 +501,45 @@ pub fn apply_config_set(
             config.review.context_lines = parsed;
             Ok(format!("review.context_lines = {parsed}"))
         }
+        "long_session.enabled" => {
+            let parsed = parse_bool(key, value)?;
+            config.long_session.enabled = parsed;
+            Ok(format!("long_session.enabled = {parsed}"))
+        }
+        "long_session.start_at" => {
+            config.long_session.start_at = value.trim().to_string();
+            Ok(format!("long_session.start_at = {}", config.long_session.start_at))
+        }
+        "long_session.min_duration_secs" => {
+            let parsed = parse_usize(key, value, 0)? as u64;
+            config.long_session.min_duration_secs = parsed;
+            Ok(format!("long_session.min_duration_secs = {parsed}"))
+        }
+        "long_session.max_duration_secs" => {
+            let parsed = parse_usize(key, value, 1)? as u64;
+            config.long_session.max_duration_secs = parsed;
+            Ok(format!("long_session.max_duration_secs = {parsed}"))
+        }
+        "long_session.tick_secs" => {
+            let parsed = parse_usize(key, value, 0)? as u64;
+            config.long_session.tick_secs = parsed;
+            Ok(format!("long_session.tick_secs = {parsed}"))
+        }
+        "long_session.check_in_every_secs" => {
+            let parsed = parse_usize(key, value, 1)? as u64;
+            config.long_session.check_in_every_secs = parsed;
+            Ok(format!("long_session.check_in_every_secs = {parsed}"))
+        }
+        "long_session.max_idle_ticks" => {
+            let parsed = parse_usize(key, value, 0)?;
+            config.long_session.max_idle_ticks = parsed;
+            Ok(format!("long_session.max_idle_ticks = {parsed}"))
+        }
+        "long_session.max_error_ticks" => {
+            let parsed = parse_usize(key, value, 0)?;
+            config.long_session.max_error_ticks = parsed;
+            Ok(format!("long_session.max_error_ticks = {parsed}"))
+        }
         "sessions.auto_prune_days" => {
             if is_unset(value) {
                 config.sessions.auto_prune_days = None;

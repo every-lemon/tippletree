@@ -394,6 +394,40 @@ pub struct BudgetConfig {
     pub daily_usd: Option<f64>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LongSessionConfig {
+    pub enabled: bool,
+    pub start_at: String,
+    pub min_duration_secs: u64,
+    pub max_duration_secs: u64,
+    pub tick_secs: u64,
+    pub check_in_every_secs: u64,
+    pub max_idle_ticks: usize,
+    pub max_error_ticks: usize,
+    pub max_turns_per_tick: usize,
+    pub turn_budget_usd: Option<f64>,
+    pub total_budget_usd: Option<f64>,
+}
+
+impl Default for LongSessionConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            start_at: "now".to_string(),
+            min_duration_secs: 0,
+            max_duration_secs: 3600,
+            tick_secs: 5,
+            check_in_every_secs: 300,
+            max_idle_ticks: 3,
+            max_error_ticks: 3,
+            max_turns_per_tick: 12,
+            turn_budget_usd: None,
+            total_budget_usd: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ReviewConfig {
@@ -425,6 +459,7 @@ pub struct Config {
     pub subagents: SubagentsConfig,
     pub hooks: HooksConfig,
     pub review: ReviewConfig,
+    pub long_session: LongSessionConfig,
     pub sessions: SessionsConfig,
     pub budget: BudgetConfig,
     #[serde(default)]
@@ -443,6 +478,7 @@ impl Default for Config {
             subagents: SubagentsConfig::default(),
             hooks: HooksConfig::default(),
             review: ReviewConfig::default(),
+            long_session: LongSessionConfig::default(),
             sessions: SessionsConfig::default(),
             budget: BudgetConfig::default(),
             keys: BTreeMap::new(),

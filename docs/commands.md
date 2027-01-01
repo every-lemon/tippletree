@@ -244,6 +244,19 @@ list is discoverable. Copy it to `<name>.toml`, edit the hex colours, and pick
 the new theme with `/theme <name>`, the command palette, the settings overlay,
 `--theme <name>`, or `[general] theme`.
 
+## `tipple run --long`
+
+Run a bounded autonomous long session. `--start-at`, `--min-duration`,
+`--max-duration`, `--tick-secs`, `--check-in-secs`, `--turn-budget`,
+`--total-budget`, and `--goal` override `[long_session]` config. Progress and
+the final report path go to stderr. Resume an interrupted run with
+`tipple sessions long <id>`. See [long-session.md](long-session.md).
+
+```sh
+tipple run --long --goal "update the docs" "Audit and update docs/"
+tipple sessions long 1a2cf0f0a61a5ee00
+```
+
 ## `tipple run`
 
 One-shot agent run; streams text to stdout until the turn ends. The prompt can
