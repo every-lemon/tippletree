@@ -166,6 +166,20 @@ the matching keybinding or slash command. Press `Ctrl+,` for settings and
 
 ## Error messages and exit codes
 
+Every command uses the same exit-code convention:
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Success, including a passing check (`tipple docs check`, `tipple eval run`, `tipple perf check`, `tipple safeguard check`) |
+| `1` | Handled failure or a failing verdict: missing config, missing file, not a git repository, unknown id, a flagged or blocked `safeguard check`, a failing eval or perf gate |
+| `2` | Bad usage: unknown flag or subcommand, missing required argument, invalid option value, or an empty required prompt, query, or command |
+
+Documented exceptions that pass a child or class status through:
+
+- `tipple run` prints a class-specific code (table below) for provider and loop failures.
+- `tipple remote run`, `tipple env run`, and `tipple git` exit with the wrapped command's status, and `tipple test` and `tipple watch` exit with the last attempt's status.
+- `tipple bench run` and `tipple bench apply` exit `1` for invalid input (unknown role, empty route list, unreadable suite, unknown run id).
+
 Provider and loop errors are mapped to short actionable messages with the raw
 detail shown as a second line when `--verbose` is passed. `tipple run` prints
 a one-line stderr summary and exits with a class-specific code:
@@ -1915,6 +1929,8 @@ recorded in `installed.json`.
 | `tipple plugins search [query] [--index <src>] [--json]` | Search the marketplace index over names, descriptions, authors, and tags |
 | `tipple plugins install <name> [--index <src>] [--force] [--json]` | Install a marketplace entry after verifying its archive sha256 and manifest |
 | `tipple plugins update [name] [--index <src>] [--json]` | Reinstall installed plugins whose index entry has a newer version |
+| `tipple plugins validate <dir> [--json]` | Check a plugin directory before publishing: manifest, skills directory, hook scripts, WASM modules |
+| `tipple plugins pack <dir> [--output <file>] [--json]` | Validate and pack a plugin directory into a reproducible `.tar.gz`, printing its sha256 and an index entry |
 
 Enabled plugin skills load between global skills and project skills, and
 plugin hook entries run through the same hook engine as `config.toml`
