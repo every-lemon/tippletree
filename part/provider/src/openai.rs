@@ -1,4 +1,6 @@
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use serde_json::{json, Map, Value};
 
@@ -17,6 +19,22 @@ pub const OPENAI_API_VERSION: &str = "2024-06-01";
 pub enum OpenAiAuth {
     Bearer,
     ApiKeyHeader,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenAiApiMode {
+    Chat,
+    Responses,
+}
+
+impl OpenAiApiMode {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "" | "chat" | "chat_completions" => Some(Self::Chat),
+            "responses" => Some(Self::Responses),
+            _ => None,
+        }
+    }
 }
 
 pub fn preset_base_url(name: &str) -> Option<&'static str> {
@@ -40,6 +58,10 @@ pub struct OpenAiProvider {
     api_key: Option<String>,
     base_url: String,
     auth: OpenAiAuth,
+    api: OpenAiApiMode,
+    api_version: String,
+    deployment: Option<String>,
+    fallback_chat: Arc<AtomicBool>,
     client: reqwest::Client,
 }
 
@@ -66,8 +88,30 @@ impl OpenAiProvider {
             api_key,
             base_url: base_url.trim_end_matches('/').to_string(),
             auth,
+            api: OpenAiApiMode::Chat,
+            api_version: OPENAI_API_VERSION.to_string(),
+            deployment: None,
+            fallback_chat: Arc::new(AtomicBool::new(false)),
             client: reqwest::Client::new(),
         })
+    }
+
+    pub fn with_api(mut self, api: OpenAiApiMode) -> Self {
+        self.api = api;
+        self
+    }
+
+    pub fn with_api_version(mut self, api_version: impl Into<String>) -> Self {
+        let version = api_version.into();
+        if !version.trim().is_empty() {
+            self.api_version = version;
+        }
+        self
+    }
+
+    pub fn with_deployment(mut self, deployment: Option<String>) -> Self {
+        self.deployment = deployment.filter(|value| !value.trim().is_empty());
+        self
     }
 
     pub fn auth(&self) -> OpenAiAuth {
@@ -78,21 +122,72 @@ impl OpenAiProvider {
         &self.base_url
     }
 
+    pub fn api_mode(&self) -> OpenAiApiMode {
+        self.api
+    }
+
+    pub fn api_version(&self) -> &str {
+        &self.api_version
+    }
+
+    pub fn deployment(&self) -> Option<&str> {
+        self.deployment.as_deref()
+    }
+
+    fn azure_deployment(&self, model: &str) -> Result<String, ProviderError> {
+        if self.name != "azure" {
+            return Ok(model.to_string());
+        }
+        if let Some(deployment) = &self.deployment {
+            return Ok(deployment.clone());
+        }
+        let model = model.trim();
+        if model.is_empty() {
+            return Err(ProviderError::Config(
+                "azure openai requires a deployment name; set [providers.azure] deployment or use a deployment model id".to_string(),
+            ));
+        }
+        Ok(model.to_string())
+    }
+
     pub fn chat_endpoint(&self, model: &str) -> String {
         if self.name == "azure" {
             if self.base_url.contains("/chat/completions") {
                 return self.base_url.clone();
             }
+            let deployment = self
+                .deployment
+                .clone()
+                .filter(|value| !value.trim().is_empty())
+                .unwrap_or_else(|| model.to_string());
             return format!(
                 "{}/openai/deployments/{}/chat/completions?api-version={}",
-                self.base_url, model, OPENAI_API_VERSION
+                self.base_url, deployment, self.api_version
             );
         }
         format!("{}/chat/completions", self.base_url)
     }
 
+    pub fn responses_endpoint(&self, model: &str) -> Result<String, ProviderError> {
+        if self.name == "azure" {
+            let deployment = self.azure_deployment(model)?;
+            return Ok(format!(
+                "{}/openai/deployments/{}/responses?api-version={}",
+                self.base_url, deployment, self.api_version
+            ));
+        }
+        Ok(format!("{}{}", self.base_url, crate::responses::RESPONSES_API_PATH))
+    }
+
     pub fn models_endpoint(&self) -> String {
         format!("{}/models", self.base_url)
+    }
+
+    pub fn deployments_endpoint(&self) -> String {
+        format!(
+            "{}/openai/deployments?api-version={}",
+            self.base_url, self.api_version
+        )
     }
 
     fn authorize(&self, builder: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
@@ -470,13 +565,13 @@ impl Provider for OpenAiProvider {
     }
 
     async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {
-        if self.name == "azure" {
-            return Err(ProviderError::Unsupported(
-                "azure model listing requires a deployment catalog".to_string(),
-            ));
-        }
+        let endpoint = if self.name == "azure" {
+            self.deployments_endpoint()
+        } else {
+            self.models_endpoint()
+        };
         let response = self
-            .authorize(self.client.get(self.models_endpoint()))
+            .authorize(self.client.get(endpoint))
             .send()
             .await
             .map_err(|err| ProviderError::Network(err.to_string()))?;
@@ -506,7 +601,30 @@ impl Provider for OpenAiProvider {
     }
 
     async fn stream_chat(&self, request: ChatRequest) -> Result<ChatStream, ProviderError> {
-        let body = build_request_body(&request);
+        if self.api == OpenAiApiMode::Responses
+            && !self.fallback_chat.load(Ordering::SeqCst)
+        {
+            match self.stream_responses(&request).await {
+                Ok(stream) => return Ok(stream),
+                Err(err) if crate::responses::is_responses_unsupported(&err) => {
+                    self.fallback_chat.store(true, Ordering::SeqCst);
+                }
+                Err(err) => return Err(err),
+            }
+        }
+        self.stream_chat_completions(&request).await
+    }
+}
+
+impl OpenAiProvider {
+    async fn stream_chat_completions(
+        &self,
+        request: &ChatRequest,
+    ) -> Result<ChatStream, ProviderError> {
+        if self.name == "azure" {
+            let _ = self.azure_deployment(&request.model)?;
+        }
+        let body = build_request_body(request);
         let endpoint = self.chat_endpoint(&request.model);
         let response = self
             .authorize(
@@ -531,6 +649,38 @@ impl Provider for OpenAiProvider {
         Ok(sse_response_stream(
             response.bytes_stream(),
             OpenAiDecoder::new(),
+        ))
+    }
+
+    async fn stream_responses(
+        &self,
+        request: &ChatRequest,
+    ) -> Result<ChatStream, ProviderError> {
+        let endpoint = self.responses_endpoint(&request.model)?;
+        let body = crate::responses::build_request_body(request);
+        let response = self
+            .authorize(
+                self.client
+                    .post(endpoint)
+                    .header("content-type", "application/json")
+                    .json(&body),
+            )
+            .send()
+            .await
+            .map_err(|err| ProviderError::Network(err.to_string()))?;
+        if !response.status().is_success() {
+            let status = response.status().as_u16();
+            let retry_after = response
+                .headers()
+                .get("retry-after")
+                .and_then(|value| value.to_str().ok())
+                .map(str::to_string);
+            let body = response.text().await.unwrap_or_default();
+            return Err(crate::provider::status_error(status, body, retry_after.as_deref()));
+        }
+        Ok(sse_response_stream(
+            response.bytes_stream(),
+            crate::responses::ResponsesDecoder::new(),
         ))
     }
 }
@@ -693,6 +843,141 @@ mod tests {
             other => panic!("unexpected event: {other:?}"),
         }
         assert!(decoder.finish().is_empty());
+    }
+
+    #[test]
+    fn azure_config_overrides_deployment_and_version() {
+        let provider = OpenAiProvider::new(
+            "azure",
+            Some("k".to_string()),
+            Some("https://example.openai.azure.com/".to_string()),
+        )
+        .unwrap()
+        .with_deployment(Some("prod-deploy".to_string()))
+        .with_api_version("2024-10-21");
+        assert_eq!(provider.auth(), OpenAiAuth::ApiKeyHeader);
+        assert_eq!(provider.deployment(), Some("prod-deploy"));
+        assert_eq!(provider.api_version(), "2024-10-21");
+        assert_eq!(
+            provider.chat_endpoint("ignored-model"),
+            "https://example.openai.azure.com/openai/deployments/prod-deploy/chat/completions?api-version=2024-10-21"
+        );
+        assert_eq!(
+            provider.responses_endpoint("ignored-model").unwrap(),
+            "https://example.openai.azure.com/openai/deployments/prod-deploy/responses?api-version=2024-10-21"
+        );
+        assert_eq!(
+            provider.deployments_endpoint(),
+            "https://example.openai.azure.com/openai/deployments?api-version=2024-10-21"
+        );
+    }
+
+    #[test]
+    fn azure_missing_deployment_is_a_clear_error() {
+        let provider = OpenAiProvider::new(
+            "azure",
+            Some("k".to_string()),
+            Some("https://example.openai.azure.com".to_string()),
+        )
+        .unwrap();
+        let err = provider.responses_endpoint("").unwrap_err();
+        assert!(err.to_string().contains("requires a deployment name"));
+    }
+
+    #[test]
+    fn responses_mode_falls_back_to_chat_when_unsupported() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::time::Duration;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut data = Vec::new();
+                let mut buf = [0u8; 4096];
+                loop {
+                    let count = stream.read(&mut buf).unwrap();
+                    if count == 0 {
+                        break;
+                    }
+                    data.extend_from_slice(&buf[..count]);
+                    if let Some(position) = data.windows(4).position(|window| window == b"\r\n\r\n") {
+                        let head = String::from_utf8_lossy(&data[..position]);
+                        let content_length = head
+                            .lines()
+                            .find_map(|line| {
+                                let lower = line.to_ascii_lowercase();
+                                lower
+                                    .strip_prefix("content-length:")
+                                    .and_then(|value| value.trim().parse::<usize>().ok())
+                            })
+                            .unwrap_or(0);
+                        if data.len() >= position + 4 + content_length {
+                            break;
+                        }
+                    }
+                }
+                let request = String::from_utf8_lossy(&data);
+                let (status, content_type, body) = if request.starts_with("POST /v1/responses") {
+                    (
+                        "404 Not Found",
+                        "application/json",
+                        r#"{"error":{"message":"responses endpoint not supported"}}"#.to_string(),
+                    )
+                } else if request.starts_with("POST /v1/chat/completions") {
+                    (
+                        "200 OK",
+                        "text/event-stream",
+                        "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n".to_string(),
+                    )
+                } else {
+                    ("404 Not Found", "application/json", r#"{"error":"unknown"}"#.to_string())
+                };
+                let response = format!(
+                    "HTTP/1.1 {status}\r\ncontent-type: {content_type}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(response.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            use futures_util::StreamExt;
+            let provider = OpenAiProvider::new(
+                "openai",
+                Some("key".to_string()),
+                Some(format!("http://{addr}/v1")),
+            )
+            .unwrap()
+            .with_api(OpenAiApiMode::Responses);
+            let request = ChatRequest {
+                model: "gpt-5".to_string(),
+                messages: vec![Message::user("hello")],
+                ..ChatRequest::default()
+            };
+            let mut stream = tokio::time::timeout(Duration::from_secs(5), provider.stream_chat(request))
+                .await
+                .unwrap()
+                .unwrap();
+            let mut saw_text = false;
+            let mut saw_done = false;
+            while let Some(item) = stream.next().await {
+                match item.unwrap() {
+                    StreamEvent::TextDelta { text } if text == "ok" => saw_text = true,
+                    StreamEvent::Done { .. } => saw_done = true,
+                    _ => {}
+                }
+            }
+            assert!(saw_text);
+            assert!(saw_done);
+        });
+        server.join().unwrap();
     }
 
     #[test]

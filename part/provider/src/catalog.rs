@@ -92,6 +92,12 @@ pub fn curated_models_for(provider: &str) -> Vec<ModelInfo> {
             0.0,
             0.0,
         )],
+        "azure" => vec![
+            model("azure", "gpt-4o", 128_000, 16_384, 2.5, 10.0),
+            model("azure", "gpt-4o-mini", 128_000, 16_384, 0.15, 0.6),
+            model("azure", "gpt-4.1", 1_047_576, 32_768, 2.0, 8.0),
+            model("azure", "gpt-5", 400_000, 128_000, 1.25, 10.0),
+        ],
         "bedrock" => vec![
             model(
                 "bedrock",

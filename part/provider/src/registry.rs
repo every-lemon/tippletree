@@ -8,7 +8,7 @@ use crate::bedrock::BedrockProvider;
 use crate::catalog::curated_models_for;
 use crate::copilot::CopilotProvider;
 use crate::gemini::GeminiProvider;
-use crate::openai::OpenAiProvider;
+use crate::openai::{OpenAiApiMode, OpenAiProvider};
 use crate::provider::Provider;
 use crate::retry::{RetryPolicy, RetryingProvider};
 use crate::types::{ModelInfo, ProviderError};
@@ -31,6 +31,28 @@ pub const KNOWN_PROVIDERS: &[&str] = &[
 
 pub fn known_providers() -> &'static [&'static str] {
     KNOWN_PROVIDERS
+}
+
+fn build_openai_provider(
+    name: String,
+    api_key: Option<String>,
+    base_url: Option<String>,
+    entry: Option<&tipple_config::ProviderConfig>,
+) -> Result<OpenAiProvider, ProviderError> {
+    let mut provider = OpenAiProvider::new(name, api_key, base_url)?;
+    if let Some(entry) = entry {
+        if !entry.api.trim().is_empty() {
+            let mode = OpenAiApiMode::parse(&entry.api).ok_or_else(|| {
+                ProviderError::Config(format!("invalid openai api mode: {}", entry.api))
+            })?;
+            provider = provider.with_api(mode);
+        }
+        if let Some(version) = &entry.api_version {
+            provider = provider.with_api_version(version.clone());
+        }
+        provider = provider.with_deployment(entry.deployment.clone());
+    }
+    Ok(provider)
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -66,8 +88,24 @@ impl ProviderRegistry {
                 .providers
                 .get(&name)
                 .or_else(|| config.providers.get(&name.to_lowercase()));
-            let api_key = resolve_api_key_in(config, &name, lookup);
-            let base_url = entry.and_then(|provider| provider.base_url.clone());
+            let api_key = resolve_api_key_in(config, &name, lookup).or_else(|| {
+                if name == "azure" {
+                    lookup("AZURE_OPENAI_API_KEY")
+                        .map(|value| value.trim().to_string())
+                        .filter(|value| !value.is_empty())
+                } else {
+                    None
+                }
+            });
+            let base_url = entry.and_then(|provider| provider.base_url.clone()).or_else(|| {
+                if name == "azure" {
+                    lookup("AZURE_OPENAI_ENDPOINT")
+                        .map(|value| value.trim().to_string())
+                        .filter(|value| !value.is_empty())
+                } else {
+                    None
+                }
+            });
             let prompt_cache = entry.map(|provider| provider.prompt_cache).unwrap_or(true);
             if name == "anthropic" {
                 if let Some(api_key) = api_key {
@@ -115,7 +153,7 @@ impl ProviderRegistry {
                 if key.is_none() && base_url.is_none() {
                     continue;
                 }
-                if let Ok(provider) = OpenAiProvider::new(name.clone(), key, base_url) {
+                if let Ok(provider) = build_openai_provider(name.clone(), key, base_url, entry) {
                     adapters.insert(name, Arc::new(provider));
                 }
                 continue;
@@ -125,7 +163,7 @@ impl ProviderRegistry {
             if requires_key && api_key.is_none() && !has_custom_endpoint {
                 continue;
             }
-            if let Ok(provider) = OpenAiProvider::new(name.clone(), api_key, base_url) {
+            if let Ok(provider) = build_openai_provider(name.clone(), api_key, base_url, entry) {
                 adapters.insert(name, Arc::new(provider));
             }
         }
@@ -163,6 +201,7 @@ impl ProviderRegistry {
         }
         Some(match name {
             "bedrock" => "missing AWS credentials: set AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY (and AWS_REGION) or configure [providers.bedrock]".to_string(),
+            "azure" => "missing API key or endpoint: set AZURE_API_KEY and configure [providers.azure] base_url, deployment, and api_version".to_string(),
             "copilot" => "missing token: set GITHUB_COPILOT_TOKEN or configure [providers.copilot]".to_string(),
             "gemini-openai" => format!(
                 "missing API key: set {} or configure [providers.gemini-openai]",
@@ -262,6 +301,9 @@ mod tests {
             (
                 "anthropic",
                 ProviderConfig {
+                    api: "chat".to_string(),
+                    deployment: None,
+                    api_version: None,
                     prompt_cache: true,
                     api_key: Some("sk-ant".to_string()),
                     base_url: None,
@@ -270,6 +312,9 @@ mod tests {
             (
                 "openrouter",
                 ProviderConfig {
+                    api: "chat".to_string(),
+                    deployment: None,
+                    api_version: None,
                     prompt_cache: true,
                     api_key: Some("sk-or".to_string()),
                     base_url: None,
@@ -278,6 +323,9 @@ mod tests {
             (
                 "ollama",
                 ProviderConfig {
+                    api: "chat".to_string(),
+                    deployment: None,
+                    api_version: None,
                     prompt_cache: true,
                     api_key: None,
                     base_url: None,
@@ -310,10 +358,35 @@ mod tests {
     }
 
     #[test]
+    fn azure_registers_with_env_key_and_config_endpoint() {
+        let config = config_with(vec![(
+            "azure",
+            ProviderConfig {
+                api: "chat".to_string(),
+                deployment: Some("prod".to_string()),
+                api_version: Some("2024-10-21".to_string()),
+                prompt_cache: true,
+                api_key: None,
+                base_url: Some("https://example.openai.azure.com".to_string()),
+            },
+        )]);
+        let env = |key: &str| match key {
+            "AZURE_OPENAI_API_KEY" => Some("az-key".to_string()),
+            _ => None,
+        };
+        let registry = ProviderRegistry::from_config_with_env(&config, &env);
+        assert!(registry.get("azure").is_some());
+        assert!(registry.availability("azure").is_none());
+    }
+
+    #[test]
     fn unknown_configured_provider_uses_openai_compatible_adapter() {
         let config = config_with(vec![(
             "local-llm",
             ProviderConfig {
+                api: "chat".to_string(),
+                deployment: None,
+                api_version: None,
                 prompt_cache: true,
                 api_key: Some("key".to_string()),
                 base_url: Some("http://127.0.0.1:8080/v1".to_string()),
@@ -328,6 +401,9 @@ mod tests {
         let config = config_with(vec![(
             "custom",
             ProviderConfig {
+                api: "chat".to_string(),
+                deployment: None,
+                api_version: None,
                 prompt_cache: true,
                 api_key: None,
                 base_url: Some("http://127.0.0.1:8080/v1".to_string()),
@@ -356,6 +432,10 @@ mod tests {
             .availability("bedrock")
             .unwrap()
             .contains("AWS_ACCESS_KEY_ID"));
+        assert!(registry
+            .availability("azure")
+            .unwrap()
+            .contains("AZURE_API_KEY"));
         assert!(registry.availability("ollama").is_none());
     }
 
@@ -383,6 +463,9 @@ mod tests {
         let config = config_with(vec![(
             "bedrock",
             ProviderConfig {
+                api: "chat".to_string(),
+                deployment: None,
+                api_version: None,
                 prompt_cache: true,
                 api_key: Some("AK:SK".to_string()),
                 base_url: Some("us-east-2".to_string()),
@@ -397,6 +480,9 @@ mod tests {
         let config = config_with(vec![(
             "anthropic",
             ProviderConfig {
+                api: "chat".to_string(),
+                deployment: None,
+                api_version: None,
                 prompt_cache: true,
                 api_key: Some("k".to_string()),
                 base_url: None,
