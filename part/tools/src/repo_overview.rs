@@ -4,7 +4,18 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
-use crate::quality::is_test_path;
+fn is_test_path(path: &str) -> bool {
+    let normalized = path.replace('\\', "/").to_ascii_lowercase();
+    let name = normalized.rsplit('/').next().unwrap_or(&normalized);
+    normalized
+        .split('/')
+        .any(|part| part == "tests" || part == "test" || part == "__tests__")
+        || name.starts_with("test_")
+        || name.contains("_test.")
+        || name.contains(".test.")
+        || name.contains("_spec.")
+        || name.contains(".spec.")
+}
 
 const SKIP_DIRS: [&str; 12] = [
     ".git",
