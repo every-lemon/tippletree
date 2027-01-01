@@ -157,6 +157,50 @@ pub fn find_entry<'a>(index: &'a MarketplaceIndex, name: &str) -> Option<&'a Mar
         .find(|entry| entry.name.eq_ignore_ascii_case(&key))
 }
 
+pub fn compare_versions(left: &str, right: &str) -> std::cmp::Ordering {
+    let left = left.trim().trim_start_matches(['v', 'V']);
+    let right = right.trim().trim_start_matches(['v', 'V']);
+    let mut left_parts = left.split('.');
+    let mut right_parts = right.split('.');
+    loop {
+        match (left_parts.next(), right_parts.next()) {
+            (None, None) => return std::cmp::Ordering::Equal,
+            (Some(a), Some(b)) => {
+                if a == b {
+                    continue;
+                }
+                let ordering = match (a.parse::<u64>(), b.parse::<u64>()) {
+                    (Ok(x), Ok(y)) => x.cmp(&y),
+                    (Ok(_), Err(_)) => std::cmp::Ordering::Greater,
+                    (Err(_), Ok(_)) => std::cmp::Ordering::Less,
+                    (Err(_), Err(_)) => a.cmp(b),
+                };
+                if ordering != std::cmp::Ordering::Equal {
+                    return ordering;
+                }
+            }
+            (Some(a), None) => {
+                return if a.parse::<u64>().is_ok() {
+                    std::cmp::Ordering::Greater
+                } else {
+                    std::cmp::Ordering::Less
+                };
+            }
+            (None, Some(b)) => {
+                return if b.parse::<u64>().is_ok() {
+                    std::cmp::Ordering::Less
+                } else {
+                    std::cmp::Ordering::Greater
+                };
+            }
+        }
+    }
+}
+
+pub fn is_newer_version(candidate: &str, installed: &str) -> bool {
+    compare_versions(candidate, installed) == std::cmp::Ordering::Greater
+}
+
 pub fn load_index_file(path: &std::path::Path) -> Result<MarketplaceIndex, String> {
     let text = fs::read_to_string(path)
         .map_err(|err| format!("cannot read marketplace index {}: {err}", path.display()))?;
@@ -284,6 +328,19 @@ mod tests {
             Some(std::path::PathBuf::from("/tmp/index.json"))
         );
         assert_eq!(local_index_path("https://example.test/index.json"), None);
+    }
+
+    #[test]
+    fn orders_versions() {
+        assert!(is_newer_version("1.2.0", "1.0.0"));
+        assert!(is_newer_version("1.10.0", "1.9.9"));
+        assert!(is_newer_version("2.0", "1.9.9"));
+        assert!(is_newer_version("1.0.1", "1.0"));
+        assert!(is_newer_version("v1.1.0", "1.0.0"));
+        assert!(!is_newer_version("1.0.0", "1.0.0"));
+        assert!(!is_newer_version("1.0.0", "1.0.1"));
+        assert!(compare_versions("1.0.0", "1.0.0-rc1") == std::cmp::Ordering::Greater);
+        assert!(is_newer_version("1.0.0", "0.9.9"));
     }
 
     #[test]
