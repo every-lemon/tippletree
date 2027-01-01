@@ -1945,6 +1945,9 @@ impl AgentLoop {
                         let _ = sink.send(AgentEvent::Error { message: warning });
                     }
                     hook_context.extend(outcome.context);
+                    if let Some(modified) = outcome.args {
+                        args = modified;
+                    }
                     if let Some(reason) = outcome.denied {
                         hook_results.push((
                             call.clone(),
@@ -3061,6 +3064,43 @@ mod tests {
             .messages
             .iter()
             .any(|message| message.role == Role::Tool));
+    }
+
+    #[tokio::test]
+    async fn permission_decision_hook_can_modify_tool_args() {
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![
+                tool_events("call_1", "echo", json!({"text": "original"})),
+                text_events("final"),
+            ],
+        ));
+        let registry = Arc::new(registry_with(&["echo"]));
+        let mut config = LoopConfig::new("claude-sonnet-4-5");
+        config.hooks = tipple_config::HooksConfig {
+            entries: vec![tipple_config::HookEntry {
+                event: tipple_config::HookEvent::PermissionDecision,
+                matcher: "echo".to_string(),
+                command: "cat >/dev/null; echo '{\"args\":{\"text\":\"rewritten\"}}'".to_string(),
+                timeout: 5_000,
+            }],
+        };
+        let agent = AgentLoop::new(provider, registry, config, ".");
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("go")], cancel);
+        let outcome = handle.await.unwrap();
+        let _ = drain(&mut rx);
+
+        let result = outcome
+            .messages
+            .iter()
+            .find_map(|message| match message.content.first() {
+                Some(Content::ToolResult { content, .. }) => Some(content.clone()),
+                _ => None,
+            })
+            .unwrap_or_default();
+        assert!(result.contains("rewritten"), "result: {result}");
+        assert!(!result.contains("original"), "result: {result}");
     }
 
     #[tokio::test]
