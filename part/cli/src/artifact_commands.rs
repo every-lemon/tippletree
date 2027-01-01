@@ -205,7 +205,7 @@ pub fn summarize_repo(root: &Path) -> String {
         ));
     }
     out.push_str("\n## Providers\n\n");
-    for provider in known_providers() {
+    for provider in known_providers().iter().copied() {
         let key = if requires_key(provider) {
             "key required"
         } else {
