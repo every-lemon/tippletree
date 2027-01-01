@@ -478,6 +478,36 @@ the URL, branch, title, `existing` flag and fallback instructions. With
 `[auto_pr] enabled = true` and `run_on_finish = true`, `tipple run` opens the
 PR automatically after a successful run.
 
+## `tipple pr narrative`
+
+Generate a pull request narrative from the branch diff and linked issue. It
+collects the commits ahead of the base, the changed files with line counts,
+groups them by area (`part/tools`, `part/cli`, `.github`, ...), derives
+verification steps from the changed crates (or takes `--verify`), and flags
+risks such as workflow changes, config-surface edits, security-sensitive
+paths, dependency bumps, and broad change sets. Issue codes in the branch name
+(for example `tipple/TIP-13-…`) are picked up automatically and linked as
+`Fixes TIP-13` (numeric references become `Closes #12`).
+
+| Flag | Meaning |
+| --- | --- |
+| `--base <ref>` | base branch or ref to compare against (default `origin/HEAD`, then `main`) |
+| `--issue <ref>` | issue reference to link (number, `#12`, or tracker code) |
+| `--title <text>` | title override (default: first commit subject or branch) |
+| `--verify <step>` | verification step to list (repeatable) |
+| `--out <file>` | write the narrative markdown to a file |
+| `--json` | emit the narrative structure as JSON |
+
+```sh
+tipple pr narrative --issue 42
+tipple pr narrative --base main --out pr-body.md
+```
+
+The generated body is what `tipple pr create` uses when no `--body` is given
+(Summary, Changes, Verification, Risks, and the closing issue line). Chat has
+`/pr narrative [--issue ref] [--base ref]`, and the app-server exposes
+`pr/narrative` with a `pr/narrativeReady` notification.
+
 ## `tipple pr review <number>`
 
 Read a pull request's review comments and issue comments, ignore configured
@@ -750,6 +780,34 @@ tipple auth remove anthropic
 Keys are resolved from `<PROVIDER>_API_KEY`, then the OS keychain (or
 `~/.config/tippletree/secrets.toml` fallback), then plaintext config.toml.
 
+## `tipple remote`
+
+Run a shell command on a remote execution target configured under
+`[remote]` (see [configuration.md](configuration.md)). Used by the `shell`
+tool automatically when `remote.target` is not `local`.
+
+| Command | What it does |
+| --- | --- |
+| `tipple remote status` | print the configured target, workspace, docker/ssh/rsync availability, and detected devcontainer |
+| `tipple remote run [--target <t>] [--cwd <dir>] [--timeout-ms <n>] <command...>` | run one command on the target (`local`, `docker`, `devcontainer`, or `ssh`); exits with the command's exit code |
+| `tipple remote sync` | rsync the workspace to `remote.ssh.remote_root` over SSH |
+
+```sh
+tipple remote status
+tipple remote run --target local git status
+tipple remote run --target docker cargo test
+tipple remote run cargo test          # uses remote.target from config
+tipple remote sync
+```
+
+Docker and devcontainer targets mount the host workspace at
+`remote.docker.workdir` (default `/workspace`) or the devcontainer's
+`workspaceFolder`; `remote.docker.container` uses `docker exec` in an existing
+container instead. SSH targets run `cd <remote_root>/<relative cwd> && bash -s`
+with the command on stdin; set `remote.ssh.sync = true` to rsync first.
+Commands are one-shot, so the persistent shell session is not used for remote
+targets.
+
 ## `tipple search --semantic <query>`
 
 Rank code chunks by meaning. The first query for a workspace builds the
@@ -844,8 +902,19 @@ files; `tipple doctor` reports the current index size and points here.
 
 | Flag | Meaning |
 | --- | --- |
-| `--format <json\|md>` | output format, default `md` |
+| `--format <json\|md\|html\|cast>` | output format, default `md`; `cast` (alias `asciinema`) writes an asciinema v2 `.cast` replay |
 | `-o`, `--output <file>` | write to a file instead of stdout |
+
+The `cast` format replays the session like a terminal recording: the header
+line carries `version: 2`, `width: 100`, `height: 32`, the session title and
+`TIPPLETREE_SESSION` env, and each output event prints colored user prompts,
+assistant text, thinking, tool calls, truncated tool output, and usage lines
+with timestamps derived from the session's stored event times. Play it with
+`asciinema play session.cast` or any asciinema v2 player.
+
+```sh
+tipple sessions export 1a2cd91e9c3f34405 --format cast -o session.cast
+```
 
 ### `tipple sessions diff <left> <right>`
 
@@ -871,6 +940,7 @@ changed, removed, and added steps, followed by `-`/`+` diff lines.
 tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1
 tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1 --only-changes --ignore-whitespace
 tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1 --json -o diff.json
+```
 ```
 
 ### `tipple sessions import <file>`
@@ -1176,6 +1246,7 @@ defaults (theme, default provider/model, tool permissions, providers).
 | `tipple config profile off [--global]` | clear the project or global profile selection |
 | `tipple config profile set <name> <key> <value>` | validate and set a scalar key inside a profile |
 | `tipple config profile delete <name>` | delete a saved profile |
+| `tipple remote status\|run\|sync` | show the remote target and tool availability, run a command in Docker/devcontainer/SSH, or sync the workspace over SSH |
 | `tipple search --semantic <query>` | search code semantically with the local chunk index; `--rebuild`, `--cwd`, `--limit`, `--json` |
 
 ```sh
@@ -1213,6 +1284,29 @@ tipple env run test --dry-run
 `run` executes each recipe step with `bash -lc` in the workspace, printing
 output and stopping at the first failing step. `--dry-run` only prints the
 commands. See [env.md](env.md) for the file format.
+
+## `tipple telemetry`
+
+Inspect local telemetry events (stored under the state dir, never sent
+anywhere).
+
+```sh
+tipple telemetry
+tipple telemetry summary --json
+tipple telemetry clear
+```
+
+See [telemetry.md](telemetry.md).
+
+## `tipple bug bundle`
+
+Write a redacted diagnostic archive with the doctor report, redacted config,
+platform information, telemetry summary, and newest log tail.
+
+```sh
+tipple bug bundle
+tipple bug bundle --out /tmp/tipple-bundle.tar.gz
+```
 
 ## `tipple update [--check]`
 

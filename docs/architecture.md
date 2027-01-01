@@ -103,12 +103,14 @@ Built-in tools registered in `ToolRegistry`:
 - Files: `read`, `read_image`, `write`, `edit`, `apply_patch`
 - Search: `glob`, `grep`
 - Execution: `shell`
+- Data: `notebook` (read and execute Jupyter `.ipynb` cells with the local `python3`, writing captured outputs back)
 - Web: `web_fetch`
 - Git: `git_status`, `git_diff`, `git_log`, `git_blame`, `git_branch`, `git_stage`, `git_commit`, `git_stash`, `git_reset`, `git_tag`, `git_remote`, `git_sync`, `git_merge`, `git_rebase`, `git_worktree`, and `git_pr`
 - Rust: `rust_project`, `rust_check`, `cargo_task`, `rust_fix`, and `rust_lsp` (rust-analyzer diagnostics, hover, definition, and document symbols)
 - Language servers: `lsp` (generic LSP client for TypeScript, Python, Go, and Rust servers with diagnostics, hover, definition, and document symbols; edited non-Rust files get LSP diagnostics appended to the tool result)
 - Packages: `package_projects`, `package_add`, and `package_remove` for cargo, npm, pnpm, yarn, uv, and pip with lockfile snapshots and rollback
 - Testing: `test_run` (cargo, go, vitest, jest, npm, pytest detection with structured failure parsing)
+- Build loop: `fix_build` (build check plus auto-fixer loop with progress detection)
 - Planning: `todo`
 - Output: `tool_output` (reads, searches, and lists stored copies of tool
   results the loop compressed because they exceeded the `[tools.tool_output]`
