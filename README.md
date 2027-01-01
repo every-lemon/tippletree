@@ -477,6 +477,7 @@ command reference, and the generated reference pages in sync.
 ### Installing, architecture, and security
 
 - [docs/install.md](docs/install.md) — installing, updating, and portable mode
+- [docs/release.md](docs/release.md) — release checklist: the release assistant, tagging, archive contents, and post-release verification
 - [docs/architecture.md](docs/architecture.md) — workspace crates and dependency direction
 - [docs/security.md](docs/security.md) — how the harness constrains the model and tools
 - [docs/hardening.md](docs/hardening.md) — the core panic-hardening check
