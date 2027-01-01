@@ -4,6 +4,7 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- Safe mode end-to-end coverage: a CLI test runs the demo provider in safe mode against a temp repo, asserting network commands, package installs, and out-of-workspace writes are denied while in-workspace write/edit/read succeed; sandbox denials now surface the specific safe-mode reason instead of a generic failure.
 - Shell allowlist mode for policy rules: `[policy] shell_allowlist_mode = true` with `shell_allowlist` command prefixes or glob patterns lets listed shell commands run without asking while everything else asks, with explicit denies still winning, conservative handling of env assignments, pipelines, subshells, and sudo, and dry-run explanations naming the matched entry.
 - SQL tool `indexes` action: lists each index with its table, name,
   uniqueness, and indexed columns for SQLite (`PRAGMA index_list`/`index_info`,

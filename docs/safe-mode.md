@@ -52,6 +52,8 @@ Ordinary development commands such as `cargo build`, `cargo test`, `npm test`,
 `git status`, `git add`, `git commit`, `ls`, and `python3 script.py` still run
 under the normal permission rules.
 
+The end-to-end test `part/cli/tests/safe_mode_e2e.rs` runs the binary in safe mode against a temp repo and checks that network commands, package installs, and out-of-workspace writes are refused with specific reasons while in-workspace writes, edits, and reads succeed.
+
 ## Limitations
 
 Safe mode is a policy layer, not a kernel sandbox. The shell blocklists are
