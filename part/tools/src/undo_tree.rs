@@ -14,6 +14,8 @@ pub struct TurnFile {
     pub path: String,
     pub key: String,
     pub size: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modified_nanos: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -190,6 +192,21 @@ impl UndoTree {
         let mut snapshots = self.load(session)?;
         let turn = snapshots.last().map(|snapshot| snapshot.turn).unwrap_or(0) + 1;
         let mut files = Vec::new();
+        let previous: BTreeMap<String, (String, u64, Option<u64>)> = snapshots
+            .last()
+            .map(|snapshot| {
+                snapshot
+                    .files
+                    .iter()
+                    .map(|file| {
+                        (
+                            file.path.clone(),
+                            (file.key.clone(), file.size, file.modified_nanos),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         for relative in walk_files(workspace) {
             let full = workspace.join(&relative);
             let Ok(meta) = fs::metadata(&full) else {
@@ -198,15 +215,38 @@ impl UndoTree {
             if meta.len() > MAX_SNAPSHOT_BYTES {
                 continue;
             }
+            let path = relative.to_string_lossy().replace('\\', "/");
+            let modified_nanos = meta
+                .modified()
+                .ok()
+                .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+                .map(|duration| duration.as_nanos() as u64);
+            if let (Some((key, size, previous_modified)), Some(modified)) =
+                (previous.get(&path), modified_nanos)
+            {
+                if *size == meta.len()
+                    && *previous_modified == Some(modified)
+                    && self.blob_path(key).exists()
+                {
+                    files.push(TurnFile {
+                        path,
+                        key: key.clone(),
+                        size: *size,
+                        modified_nanos,
+                    });
+                    continue;
+                }
+            }
             let Ok(bytes) = fs::read(&full) else {
                 continue;
             };
             let key = content_key(&bytes);
             self.store_blob(&key, &bytes)?;
             files.push(TurnFile {
-                path: relative.to_string_lossy().replace('\\', "/"),
+                path,
                 key,
                 size: bytes.len() as u64,
+                modified_nanos,
             });
         }
         files.sort_by(|left, right| left.path.cmp(&right.path));
@@ -476,6 +516,74 @@ mod tests {
         fs::write(workspace.join("extra.txt"), "extra\n").unwrap();
         store.capture(session, workspace, "third").unwrap();
         store.list(session).unwrap()
+    }
+
+    #[test]
+    fn reuses_unchanged_files_by_size_and_mtime() {
+        let dir = temp_dir("stat-cache");
+        let workspace = dir.join("ws");
+        fs::create_dir_all(&workspace).unwrap();
+        fs::write(workspace.join("a.txt"), "alpha\n").unwrap();
+        fs::write(workspace.join("b.txt"), "beta\n").unwrap();
+        let store = UndoTree::new(dir.join("state"));
+        let first = store.capture("session-a", &workspace, "one").unwrap();
+        let first_key = first
+            .files
+            .iter()
+            .find(|file| file.path == "a.txt")
+            .unwrap()
+            .key
+            .clone();
+        assert!(first.files[0].modified_nanos.is_some());
+
+        let second = store.capture("session-a", &workspace, "two").unwrap();
+        assert_eq!(second.files.len(), 2);
+        assert_eq!(
+            second
+                .files
+                .iter()
+                .find(|file| file.path == "a.txt")
+                .unwrap()
+                .key,
+            first_key
+        );
+        assert!(second
+            .files
+            .iter()
+            .all(|file| file.modified_nanos.is_some()));
+
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        fs::write(workspace.join("a.txt"), "gamma\n").unwrap();
+        let third = store.capture("session-a", &workspace, "three").unwrap();
+        let changed = third
+            .files
+            .iter()
+            .find(|file| file.path == "a.txt")
+            .unwrap();
+        assert_ne!(changed.key, first_key);
+        assert_eq!(
+            third
+                .files
+                .iter()
+                .find(|file| file.path == "b.txt")
+                .unwrap()
+                .key,
+            second
+                .files
+                .iter()
+                .find(|file| file.path == "b.txt")
+                .unwrap()
+                .key
+        );
+        let restored = store
+            .restore("session-a", &workspace, 1, None, true)
+            .unwrap();
+        assert!(restored.snapshot.is_some());
+        assert_eq!(
+            fs::read_to_string(workspace.join("a.txt")).unwrap(),
+            "alpha\n"
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

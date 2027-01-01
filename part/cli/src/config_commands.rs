@@ -500,18 +500,49 @@ pub fn validate_config(
         }
     }
     if remote_target == "ssh" {
-        let has_host = config
-            .remote
-            .ssh
-            .host
-            .as_deref()
-            .map(|value| !value.trim().is_empty())
-            .unwrap_or(false);
-        if !has_host {
-            issues.push(ConfigIssue::error(
-                "remote.ssh.host",
-                "ssh target needs remote.ssh.host",
-            ));
+        match config.remote.active_ssh() {
+            Ok(ssh) => {
+                let has_host = ssh
+                    .host
+                    .as_deref()
+                    .map(|value| !value.trim().is_empty())
+                    .unwrap_or(false);
+                if !has_host {
+                    issues.push(ConfigIssue::error(
+                        "remote.ssh.host",
+                        "ssh target needs remote.ssh.host",
+                    ));
+                }
+            }
+            Err(message) => issues.push(ConfigIssue::error("remote.ssh_profile", message)),
+        }
+    }
+    if let Some(profile) = config
+        .remote
+        .ssh_profile
+        .as_deref()
+        .map(str::trim)
+        .filter(|profile| !profile.is_empty())
+    {
+        if !config.remote.ssh_profiles.contains_key(profile) {
+            let available = config
+                .remote
+                .ssh_profiles
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ");
+            let suffix = if available.is_empty() {
+                "no profiles under remote.ssh_profiles".to_string()
+            } else {
+                format!("available: {available}")
+            };
+            if !issues.iter().any(|issue| issue.key == "remote.ssh_profile") {
+                issues.push(ConfigIssue::error(
+                    "remote.ssh_profile",
+                    format!("remote.ssh_profile `{profile}` is not defined ({suffix})"),
+                ));
+            }
         }
     }
     if config.remote.docker.workdir.trim().is_empty() {

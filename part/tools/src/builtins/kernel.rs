@@ -11,11 +11,12 @@ use tokio::sync::Mutex;
 
 use crate::registry::Tool;
 use crate::types::{ToolContext, ToolDisplay, ToolError, ToolKind, ToolOutput};
-use crate::util::{first_lines, truncate_output};
+use crate::util::{first_lines, read_line_bounded, truncate_output, BoundedLine};
 
 const DEFAULT_TIMEOUT_MS: u64 = 30_000;
 const MAX_TIMEOUT_MS: u64 = 600_000;
 const MAX_OUTPUT_CHARS: usize = 20_000;
+const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 
 const PYTHON_RUNNER: &str = r#"import ast, contextlib, io, json, sys
 
@@ -254,17 +255,20 @@ impl KernelSession {
             .flush()
             .await
             .map_err(|err| (false, err.to_string()))?;
-        let mut line = String::new();
-        let read = tokio::time::timeout(
+        let line = tokio::time::timeout(
             Duration::from_millis(timeout_ms),
-            self.stdout.read_line(&mut line),
+            read_line_bounded(&mut self.stdout, MAX_RESPONSE_BYTES),
         )
         .await
-        .map_err(|_| (true, format!("timed out after {timeout_ms} ms")))?;
-        let read = read.map_err(|err| (false, err.to_string()))?;
-        if read == 0 {
-            return Err((false, "kernel process exited".to_string()));
-        }
+        .map_err(|_| (true, format!("timed out after {timeout_ms} ms")))?
+        .map_err(|err| (false, err.to_string()))?;
+        let line = match line {
+            BoundedLine::Line(line) => line,
+            BoundedLine::Skipped => {
+                return Err((false, "kernel response exceeds size limit".to_string()))
+            }
+            BoundedLine::Eof => return Err((false, "kernel process exited".to_string())),
+        };
         serde_json::from_str(line.trim())
             .map_err(|err| (false, format!("invalid kernel response: {err}")))
     }
@@ -578,23 +582,17 @@ impl Tool for KernelTool {
                         })
                     }
                     Err((timed_out, message)) => {
-                        if timed_out {
-                            let removed = {
-                                let mut guard = self.sessions.lock().await;
-                                guard.remove(&session_key)
-                            };
-                            if let Some(entry) = removed {
-                                stop_session(entry.session).await;
-                            }
+                        let removed = {
+                            let mut guard = self.sessions.lock().await;
+                            guard.remove(&session_key)
+                        };
+                        if let Some(entry) = removed {
+                            stop_session(entry.session).await;
                         }
                         Ok(ToolOutput::error(
                             ToolKind::Other,
                             format!("kernel {session_key}"),
-                            if timed_out {
-                                format!("{message}; session {session_key} was stopped")
-                            } else {
-                                message
-                            },
+                            format!("{message}; session {session_key} was stopped"),
                         ))
                     }
                 }
@@ -701,6 +699,35 @@ mod tests {
         let fresh = tool.execute(json!({"code": "2 + 2"}), &ctx).await.unwrap();
         assert!(!fresh.is_error, "{}", fresh.content);
         assert!(fresh.content.contains("=> 4"));
+        let _ = tool
+            .execute(json!({"action": "close"}), &ctx)
+            .await
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn dead_session_is_stopped_and_respawned() {
+        if std::process::Command::new("python3")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            return;
+        }
+        let root = temp_dir("dead");
+        let tool = KernelTool::new();
+        let ctx = ToolContext::new(&root);
+        let crashed = tool
+            .execute(json!({"code": "import os\nos._exit(1)"}), &ctx)
+            .await
+            .unwrap();
+        assert!(crashed.is_error);
+        assert!(crashed.content.contains("kernel process exited"));
+        assert!(crashed.content.contains("session python was stopped"));
+        let fresh = tool.execute(json!({"code": "3 * 3"}), &ctx).await.unwrap();
+        assert!(!fresh.is_error, "{}", fresh.content);
+        assert!(fresh.content.contains("=> 9"));
         let _ = tool
             .execute(json!({"action": "close"}), &ctx)
             .await
