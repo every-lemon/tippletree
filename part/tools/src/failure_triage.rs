@@ -7,8 +7,10 @@ pub enum FailureCategory {
     Permission,
     MissingDependency,
     Network,
+    Provider,
     Build,
     Test,
+    Lint,
     NotFound,
     Runtime,
     Unknown,
@@ -21,8 +23,10 @@ impl FailureCategory {
             Self::Permission => "permission",
             Self::MissingDependency => "missing-dependency",
             Self::Network => "network",
+            Self::Provider => "provider",
             Self::Build => "build",
             Self::Test => "test",
+            Self::Lint => "lint",
             Self::NotFound => "not-found",
             Self::Runtime => "runtime",
             Self::Unknown => "unknown",
@@ -186,6 +190,47 @@ fn classify(text: &str) -> (FailureCategory, Option<String>, Vec<String>) {
     if contains_any(
         &lower,
         &[
+            "rate limit",
+            "rate_limit",
+            "overloaded",
+            "context length",
+            "context_length_exceeded",
+            "context window",
+            "prompt is too long",
+            "provider error",
+            "stream error",
+            "upstream error",
+            "invalid api key",
+            "model not found",
+        ],
+    ) {
+        return (
+            FailureCategory::Provider,
+            first_matching_line(
+                text,
+                &[
+                    "rate limit",
+                    "rate_limit",
+                    "overloaded",
+                    "context length",
+                    "context window",
+                    "prompt is too long",
+                    "provider error",
+                    "stream error",
+                    "upstream error",
+                    "invalid api key",
+                    "model not found",
+                ],
+            ),
+            vec![
+                "retry once with the fallback provider or model route".to_string(),
+                "reduce the request size or compaction window for context errors".to_string(),
+            ],
+        );
+    }
+    if contains_any(
+        &lower,
+        &[
             "error: could not compile",
             "error[e",
             "syntax error",
@@ -251,6 +296,46 @@ fn classify(text: &str) -> (FailureCategory, Option<String>, Vec<String>) {
             vec![
                 "read the failing assertion and reproduce with the single test".to_string(),
                 "fix the implementation or the test expectation, then rerun the suite".to_string(),
+            ],
+        );
+    }
+    if contains_any(
+        &lower,
+        &[
+            "clippy::",
+            "would reformat",
+            "eslint",
+            "no-unused-vars",
+            "flake8",
+            "golangci-lint",
+            "golint",
+            "pylint",
+            "ruff check",
+            "lint error",
+            "lint failed",
+        ],
+    ) {
+        return (
+            FailureCategory::Lint,
+            first_matching_line(
+                text,
+                &[
+                    "clippy::",
+                    "would reformat",
+                    "eslint",
+                    "no-unused-vars",
+                    "flake8",
+                    "golangci-lint",
+                    "golint",
+                    "pylint",
+                    "ruff check",
+                    "lint error",
+                    "lint failed",
+                ],
+            ),
+            vec![
+                "run the project's formatter or linter fixer first".to_string(),
+                "resolve the remaining lint warnings before rerunning".to_string(),
             ],
         );
     }
@@ -377,6 +462,55 @@ mod tests {
         let unknown = classify_failure("something odd happened", None, Some(1));
         assert_eq!(unknown.category, FailureCategory::Unknown);
         assert_eq!(unknown.summary, "something odd happened");
+    }
+
+    #[test]
+    fn classifies_lint_and_provider_failures() {
+        let lint = classify_failure(
+            "warning: unused variable: `x`\n  --> src/lib.rs:1:9\n  = note: `#[warn(unused_variables)]`\nhelp: if this is intentional, prefix it with an underscore\nerror: could not compile `demo`",
+            Some("cargo clippy -- -D warnings"),
+            Some(101),
+        );
+        assert_eq!(lint.category, FailureCategory::Build);
+        let clippy = classify_failure(
+            "error: `clippy::needless_return` was triggered by this lint\nwould reformat src/main.rs",
+            Some("cargo clippy -- -D warnings"),
+            Some(101),
+        );
+        assert_eq!(clippy.category, FailureCategory::Lint);
+        assert!(clippy.summary.contains("clippy::needless_return"));
+        let fmt = classify_failure(
+            "Diff in src/main.rs:1:\nwould reformat src/main.rs",
+            Some("cargo fmt --all -- --check"),
+            Some(1),
+        );
+        assert_eq!(fmt.category, FailureCategory::Lint);
+        assert!(fmt.summary.contains("would reformat"));
+        let eslint = classify_failure(
+            "src/app.ts\n  1:1  error  no-unused-vars  'x' is defined but never used",
+            Some("npx eslint src"),
+            Some(1),
+        );
+        assert_eq!(eslint.category, FailureCategory::Lint);
+        assert_eq!(eslint.category.as_str(), "lint");
+
+        let provider = classify_failure(
+            "provider error: 429 rate_limit_error: rate limit exceeded, retry after 60s",
+            None,
+            None,
+        );
+        assert_eq!(provider.category, FailureCategory::Provider);
+        assert_eq!(provider.category.as_str(), "provider");
+        assert!(provider.summary.contains("rate limit"));
+        let context = classify_failure(
+            "prompt is too long: 210000 tokens > 200000 maximum context length",
+            None,
+            None,
+        );
+        assert_eq!(context.category, FailureCategory::Provider);
+        let overloaded =
+            classify_failure("overloaded_error: upstream service overloaded", None, None);
+        assert_eq!(overloaded.category, FailureCategory::Provider);
     }
 
     #[test]
