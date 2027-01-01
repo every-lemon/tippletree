@@ -133,7 +133,7 @@ pub fn unpack_archive(bytes: &[u8], dest: &Path, gzipped: bool) -> Result<(), St
         }
         if !entry_type.is_file() {
             return Err(format!(
-                "marketplace archive contains unsupported entry type `{}` at `{}`",
+                "marketplace archive contains unsupported entry type `{:?}` at `{}`",
                 entry_type,
                 path.display()
             ));
