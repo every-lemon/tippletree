@@ -189,7 +189,7 @@ impl PolicyRuleSet {
         let allow = matched
             .iter()
             .find(|rule| rule.decision == PolicyDecision::Allow);
-        let chosen = deny.or(ask).or(allow).cloned();
+        let chosen: Option<PolicyRule> = deny.or(ask).or(allow).map(|rule| (**rule).clone());
         let decision = chosen.as_ref().map(|rule| rule.decision);
         let explanation = explain(&action, &candidates, chosen.as_ref());
         PolicyEvaluation {
