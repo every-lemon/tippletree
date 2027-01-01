@@ -309,6 +309,22 @@ impl Default for ShellConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct DebugConfig {
+    pub adapter: String,
+    pub timeout: u64,
+}
+
+impl Default for DebugConfig {
+    fn default() -> Self {
+        Self {
+            adapter: String::new(),
+            timeout: 10_000,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ToolsConfig {
     pub default: Permission,
     pub permissions: BTreeMap<String, Permission>,
@@ -320,6 +336,7 @@ pub struct ToolsConfig {
     pub lint: LintConfig,
     pub coverage: CoverageConfig,
     pub shell: ShellConfig,
+    pub debug: DebugConfig,
 }
 
 impl Default for ToolsConfig {
@@ -335,6 +352,7 @@ impl Default for ToolsConfig {
             lint: LintConfig::default(),
             coverage: CoverageConfig::default(),
             shell: ShellConfig::default(),
+            debug: DebugConfig::default(),
         }
     }
 }

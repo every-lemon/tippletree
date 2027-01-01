@@ -116,6 +116,11 @@ writes `config.toml` for you.
 - Default TippleTree brand theme (Canopy Green, Deep Canopy, Ink, Snow) with
   splash bulb light-up, streaming pulse, tool spinner, completion flourish,
   and reduced-motion controls.
+- Debugger-driven agent (DAP): `debug_launch`, `debug_breakpoint`,
+  `debug_step`, `debug_inspect`, and `debug_stop` tools over a JSON debug
+  adapter client for LLDB (Rust/C/C++), debugpy (Python), and Node adapters,
+  with breakpoints, stepping, stack frames, locals, evaluate, watches, and a
+  compact variables panel; see [docs/debugging.md](docs/debugging.md).
 - Persistent shell session: the `shell` tool keeps one bash process so cwd,
   env, aliases, and history persist between calls, with timeout reset and
   `[tools.shell] persistent = false` for one-off commands; see

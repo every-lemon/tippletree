@@ -7,6 +7,7 @@ pub mod issues;
 pub mod pr_review;
 pub mod checkpoint;
 pub mod custom;
+pub mod dap;
 pub mod git_ops;
 pub mod lsp_support;
 pub mod mcp;
