@@ -17,6 +17,8 @@ const RUST_SERVERS: &[(&str, &[&str])] = &[("rust-analyzer", &[])];
 
 const DIAGNOSTICS_TIMEOUT: Duration = Duration::from_secs(15);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+const MAX_HEADER_LINE_BYTES: usize = 8 * 1024;
+const MAX_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Language {
@@ -165,6 +167,48 @@ pub fn missing_server_message(language: Language) -> String {
         language.candidates().join(", "),
         language.install_hint()
     )
+}
+
+fn checked_content_length(raw: &str) -> Result<usize, String> {
+    let length = raw
+        .trim()
+        .parse::<usize>()
+        .map_err(|_| format!("invalid Content-Length: {raw}"))?;
+    if length > MAX_MESSAGE_BYTES {
+        return Err(format!(
+            "language server Content-Length {length} exceeds the {MAX_MESSAGE_BYTES} byte limit"
+        ));
+    }
+    Ok(length)
+}
+
+async fn read_header_line<R: tokio::io::AsyncBufRead + Unpin>(
+    reader: &mut R,
+) -> Result<Option<String>, String> {
+    let mut line = Vec::new();
+    loop {
+        let (chunk, consumed, done) = {
+            let available = reader.fill_buf().await.map_err(|err| err.to_string())?;
+            if available.is_empty() {
+                if line.is_empty() {
+                    return Ok(None);
+                }
+                return Ok(Some(String::from_utf8_lossy(&line).into_owned()));
+            }
+            match available.iter().position(|byte| *byte == b'\n') {
+                Some(position) => (available[..=position].to_vec(), position + 1, true),
+                None => (available.to_vec(), available.len(), false),
+            }
+        };
+        reader.consume(consumed);
+        if line.len() + chunk.len() > MAX_HEADER_LINE_BYTES {
+            return Err("language server header line too large".to_string());
+        }
+        line.extend_from_slice(&chunk);
+        if done {
+            return Ok(Some(String::from_utf8_lossy(&line).into_owned()));
+        }
+    }
 }
 
 pub struct LspClient {
@@ -325,21 +369,16 @@ impl LspClient {
     async fn read_raw(&mut self) -> Result<Value, String> {
         let mut length = None;
         loop {
-            let mut line = String::new();
-            let read = self
-                .reader
-                .read_line(&mut line)
-                .await
-                .map_err(|err| err.to_string())?;
-            if read == 0 {
-                return Err(format!("{} closed stdout", self.spec.command));
-            }
+            let line = match read_header_line(&mut self.reader).await? {
+                Some(line) => line,
+                None => return Err(format!("{} closed stdout", self.spec.command)),
+            };
             let trimmed = line.trim();
             if trimmed.is_empty() {
                 break;
             }
             if let Some(value) = trimmed.strip_prefix("Content-Length:") {
-                length = value.trim().parse::<usize>().ok();
+                length = Some(checked_content_length(value)?);
             }
         }
         let length = length.ok_or_else(|| "missing Content-Length".to_string())?;
@@ -782,6 +821,34 @@ while True:
         assert!(find_executable(&script.to_string_lossy()).is_some());
         assert!(find_executable(&dir.join("missing-server").to_string_lossy()).is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn checked_content_length_rejects_absurd_sizes() {
+        assert_eq!(checked_content_length(" 128 ").unwrap(), 128);
+        assert!(checked_content_length("not-a-number").is_err());
+        assert!(checked_content_length("18446744073709551615").is_err());
+        assert!(checked_content_length(&(MAX_MESSAGE_BYTES + 1).to_string()).is_err());
+    }
+
+    #[tokio::test]
+    async fn header_lines_are_bounded() {
+        let input = b"Content-Length: 12\r\n\r\n".to_vec();
+        let mut reader = BufReader::new(&input[..]);
+        assert_eq!(
+            read_header_line(&mut reader).await.unwrap().as_deref(),
+            Some("Content-Length: 12\r\n")
+        );
+        assert_eq!(
+            read_header_line(&mut reader).await.unwrap().as_deref(),
+            Some("\r\n")
+        );
+        assert!(read_header_line(&mut reader).await.unwrap().is_none());
+
+        let oversized = vec![b'a'; MAX_HEADER_LINE_BYTES + 1];
+        let mut reader = BufReader::new(&oversized[..]);
+        let error = read_header_line(&mut reader).await.unwrap_err();
+        assert!(error.contains("header line too large"));
     }
 
     #[tokio::test]
