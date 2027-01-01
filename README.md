@@ -106,7 +106,7 @@ writes `config.toml` for you.
 | `tipple eval suites` / `tipple eval run <suite>` | Run prompt/eval regression suites (built-in `core`, `prompts`, or project `.tippletree/evals/*.toml`) in isolated workspaces with file, output, and command checks |
 | `tipple jobs list\|show <id>\|attach <id>\|kill <id>` | Manage background shell jobs that outlive a turn (registry in the state dir, output tailing, follow, kill) |
 | `tipple safeguard status\|check\|log\|egress check` | Inspect the built-in Safeguard policy, classify a command or prompt, check outbound network egress, and read the audit log |
-| `tipple agent list\|show <name>` | List built-in and user-defined agents (config/project `agents/*.md`) or show one agent's metadata and prompt |
+| `tipple agent list\|show <name>` | List built-in premade agents (`general`, `build`, `plan`, `explore`, `debug`, `review`, `test`, `docs`, `refactor`, `git`, `security`, `explain`, `perf`, `migrate`) and user-defined agents (config/project `agents/*.md`), or show one agent's metadata, tools, permissions, and prompt |
 | `tipple update [--check]` | Check GitHub Releases, download with SHA256SUMS verification, stage, atomically apply, and verify health (restores backup on failure) |
 | `tipple completions <shell>` | Generate bash/zsh/fish completions |
 | `tipple man [command...] [--dir <path>] [--list]` | Print or install roff man pages for `tipple` and every subcommand |
@@ -146,6 +146,11 @@ writes `config.toml` for you.
 - Side panel (`Ctrl+B`) with Files, Diff, Todo, Usage, Git, Sessions, Jobs, and Map tabs; `/diff`
   jumps to the Diff tab for the current workspace changes and the Files
   tab refreshes after write/edit tools.
+- Built-in premade agents: `general`, `build`, `plan`, `explore`, `debug`,
+  `review`, `test`, `docs`, `refactor`, `git`, `security`, `explain`, `perf`,
+  and `migrate` ship in the binary with prompts, tool allowlists, permission
+  postures, and default model roles; user files of the same name override them
+  and listings show `builtin` vs user source.
 - Role-based model routing (`[roles]` planner/coder/summariser/subagent plus per-tool overrides): per-role provider, model, reasoning effort, ordered fallback routes with backoff, auth-failure reporting, cost-aware summariser defaults, and `tipple models roles`.
 - Policy presets (`strict` / `balanced` / `yolo`) that set a baseline for tool
   permissions, Safeguard mode, subagents, and auto-PR, plus a JSONL tool-call

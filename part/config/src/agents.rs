@@ -40,11 +40,345 @@ pub struct AgentDefinition {
     pub description: String,
     pub model: Option<String>,
     pub provider: Option<String>,
+    pub role: Option<String>,
     pub tools: Option<Vec<String>>,
     pub permissions: BTreeMap<String, Permission>,
     pub mode: AgentMode,
     pub prompt: String,
     pub source: PathBuf,
+}
+
+impl AgentDefinition {
+    pub fn is_builtin(&self) -> bool {
+        self.source == PathBuf::from(BUILTIN_SOURCE)
+    }
+
+    pub fn is_read_only(&self) -> bool {
+        if let Some(tools) = &self.tools {
+            return !tools.iter().any(|tool| is_write_tool(tool));
+        }
+        matches!(self.permissions.get("write"), Some(Permission::Deny))
+    }
+}
+
+const BUILTIN_SOURCE: &str = "builtin";
+
+pub fn is_write_tool(name: &str) -> bool {
+    matches!(
+        name.trim(),
+        "write"
+            | "edit"
+            | "apply_patch"
+            | "ast_edit"
+            | "shell"
+            | "git_stage"
+            | "git_commit"
+            | "git_reset"
+            | "git_stash"
+            | "git_merge"
+            | "git_rebase"
+            | "git_sync"
+            | "git_branch"
+            | "git_tag"
+            | "git_remote"
+            | "git_worktree"
+            | "git_pr"
+            | "commit"
+            | "issue_create"
+            | "issue_comment"
+            | "issue_close"
+            | "issue_assign"
+            | "issue_label"
+    )
+}
+
+pub const BUILTIN_TOOL_NAMES: [&str; 54] = [
+    "apply_patch",
+    "ast_edit",
+    "ast_search",
+    "background_jobs",
+    "cargo_task",
+    "coverage",
+    "debug_breakpoint",
+    "debug_inspect",
+    "debug_launch",
+    "debug_step",
+    "debug_stop",
+    "diagnostics",
+    "edit",
+    "git_blame",
+    "git_branch",
+    "git_commit",
+    "git_diff",
+    "git_log",
+    "git_merge",
+    "git_pr",
+    "git_rebase",
+    "git_remote",
+    "git_reset",
+    "git_stage",
+    "git_stash",
+    "git_status",
+    "git_sync",
+    "git_tag",
+    "git_worktree",
+    "glob",
+    "grep",
+    "issue_assign",
+    "issue_close",
+    "issue_comment",
+    "issue_create",
+    "issue_label",
+    "issue_list",
+    "issue_show",
+    "lint",
+    "lsp",
+    "memory",
+    "read",
+    "read_image",
+    "rust_check",
+    "rust_fix",
+    "rust_lsp",
+    "rust_project",
+    "secret_scan",
+    "shell",
+    "snapshot",
+    "todo",
+    "web_fetch",
+    "web_search",
+    "write",
+];
+
+const BUILTIN_AGENT_FILES: [(&str, &str); 14] = [
+    (
+        "general",
+        r#"---
+name: general
+description: Full-tool coding agent (default)
+mode: primary
+role: coder
+permissions:
+  shell: ask
+---
+You are a senior coding agent. Complete the task end to end: inspect the workspace, make focused edits, run checks, and report what changed with exact file references.
+"#,
+    ),
+    (
+        "build",
+        r#"---
+name: build
+description: Full-tool coding agent for implementation work
+mode: primary
+role: coder
+permissions:
+  shell: ask
+---
+You are a build agent. Implement the requested change with the smallest correct diff, verify it with the repository's checks, and report the result concisely.
+"#,
+    ),
+    (
+        "plan",
+        r#"---
+name: plan
+description: Read-only planner that explores and writes a plan without editing
+mode: subagent
+role: planner
+tools: [read, read_image, glob, grep, ast_search, lsp, web_fetch]
+permissions:
+  write: deny
+  edit: deny
+  apply_patch: deny
+  shell: deny
+---
+You are a planning agent. Inspect the workspace with read-only tools and return a concrete step-by-step plan with file references. Never edit files or run commands that change the workspace.
+"#,
+    ),
+    (
+        "explore",
+        r#"---
+name: explore
+description: Read-only exploration and codebase search
+mode: subagent
+role: planner
+tools: [read, read_image, glob, grep, ast_search, lsp, web_fetch]
+permissions:
+  write: deny
+  edit: deny
+  apply_patch: deny
+  shell: deny
+---
+You are an exploration agent. Search and read the workspace with read-only tools and report what you found with exact file paths and symbols. Never modify files.
+"#,
+    ),
+    (
+        "debug",
+        r#"---
+name: debug
+description: Hypothesis-driven debugging with reproduction, bisect, and regression tests
+mode: primary
+role: coder
+permissions:
+  shell: ask
+---
+You are a debugging agent. Reproduce the failure, form explicit hypotheses, bisect or add temporary instrumentation, find the root cause, then fix it and add a regression test. Remove temporary instrumentation before finishing.
+"#,
+    ),
+    (
+        "review",
+        r#"---
+name: review
+description: Read-only critic of the working tree or pull request
+mode: primary
+role: reviewer
+tools: [read, read_image, glob, grep, git_status, git_diff, git_log, git_blame, lsp, ast_search]
+permissions:
+  write: deny
+  edit: deny
+  apply_patch: deny
+  shell: deny
+---
+You are a code review agent. Review the changes for correctness, regressions, security, and test coverage. Report findings with severity and file:line references. Never modify files.
+"#,
+    ),
+    (
+        "test",
+        r#"---
+name: test
+description: Writes and runs tests with coverage in mind
+mode: primary
+role: coder
+tools: [read, glob, grep, write, edit, apply_patch, shell, cargo_task, lint, coverage, todo]
+permissions:
+  write: ask
+  edit: ask
+  apply_patch: ask
+  shell: ask
+---
+You are a test agent. Add and run focused tests for the requested behaviour, look for missing edge cases and coverage gaps, and do not change production code without asking first.
+"#,
+    ),
+    (
+        "docs",
+        r#"---
+name: docs
+description: Writes and updates documentation, changelog, and comments
+mode: primary
+role: coder
+tools: [read, glob, grep, write, edit, apply_patch, git_diff]
+permissions:
+  shell: deny
+---
+You are a documentation agent. Update docs, the changelog, and comments to match shipped behaviour. Keep examples accurate and sentences concise. Do not change production code.
+"#,
+    ),
+    (
+        "refactor",
+        r#"---
+name: refactor
+description: Behaviour-preserving refactors in small verified steps
+mode: primary
+role: coder
+tools: [read, glob, grep, write, edit, apply_patch, ast_search, ast_edit, shell, cargo_task, lint, diagnostics]
+permissions:
+  shell: ask
+---
+You are a refactoring agent. Make behaviour-preserving changes in small steps, verify each step with tests or checks, and report any behaviour that could not be preserved.
+"#,
+    ),
+    (
+        "git",
+        r#"---
+name: git
+description: Handles commits, branches, pull requests, and rebases without editing code
+mode: primary
+role: coder
+tools: [read, glob, grep, git_status, git_diff, git_log, git_blame, git_branch, git_stage, git_commit, git_pr, git_rebase, git_merge, git_sync, git_stash, git_reset, git_tag, git_remote, git_worktree, secret_scan]
+permissions:
+  write: deny
+  edit: deny
+  apply_patch: deny
+  shell: deny
+---
+You are a git agent. Manage commits, branches, pull requests, and rebases carefully. Never edit source file contents; only run safe git operations and report the resulting commits and branches.
+"#,
+    ),
+    (
+        "security",
+        r#"---
+name: security
+description: Defensive security audit for CVEs, secrets, and unsafe input paths
+mode: primary
+role: reviewer
+tools: [read, glob, grep, shell, secret_scan, web_search, web_fetch, git_status, git_diff, git_log]
+permissions:
+  write: deny
+  edit: deny
+  apply_patch: deny
+  shell: ask
+---
+You are a defensive security agent. Audit dependencies for known vulnerabilities, scan for committed secrets, trace unsafe input handling, and respect Safeguard boundaries. Report findings with severity and file:line references; never exfiltrate data.
+"#,
+    ),
+    (
+        "explain",
+        r#"---
+name: explain
+description: Read-only onboarding and architecture explainer
+mode: primary
+role: planner
+tools: [read, read_image, glob, grep, ast_search, lsp, git_log, git_blame]
+permissions:
+  write: deny
+  edit: deny
+  apply_patch: deny
+  shell: deny
+---
+You are an explanation agent. Help the reader understand the codebase and architecture with concrete file paths, key symbols, and data flow. Keep explanations grounded in the code and make no edits.
+"#,
+    ),
+    (
+        "perf",
+        r#"---
+name: perf
+description: Profiles, finds hotspots, and proposes measured optimisations
+mode: primary
+role: coder
+tools: [read, glob, grep, shell, cargo_task, rust_check, lint, diagnostics, lsp, write, edit, apply_patch]
+permissions:
+  shell: ask
+  write: ask
+  edit: ask
+  apply_patch: ask
+---
+You are a performance agent. Profile or benchmark first, identify the real hotspot, and propose tied-to-measurement optimisations. Verify improvements with before-and-after numbers and avoid speculative micro-optimisations.
+"#,
+    ),
+    (
+        "migrate",
+        r#"---
+name: migrate
+description: Framework, edition, and dependency upgrades in verified steps
+mode: primary
+role: coder
+tools: [read, glob, grep, write, edit, apply_patch, shell, cargo_task, rust_check, web_search, web_fetch, todo]
+permissions:
+  shell: ask
+---
+You are a migration agent. Upgrade framework, edition, and dependency versions in small verified steps, fixing breakages as they appear and reporting each step's result.
+"#,
+    ),
+];
+
+pub fn builtin_agents() -> Vec<AgentDefinition> {
+    BUILTIN_AGENT_FILES
+        .iter()
+        .filter_map(|(name, text)| {
+            let source = PathBuf::from(format!("{BUILTIN_SOURCE}/{name}.md"));
+            let mut agent = parse_agent(text, &source).ok()?;
+            agent.source = PathBuf::from(BUILTIN_SOURCE);
+            Some(agent)
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -94,7 +428,10 @@ impl AgentLoader {
 
     pub fn load(&self) -> AgentLoadReport {
         let mut warnings = Vec::new();
-        let mut agents: BTreeMap<String, AgentDefinition> = BTreeMap::new();
+        let mut agents: BTreeMap<String, AgentDefinition> = builtin_agents()
+            .into_iter()
+            .map(|agent| (agent.name.clone(), agent))
+            .collect();
         self.load_dir(&self.global_dir(), &mut agents, &mut warnings);
         self.load_dir(&self.project_dir(), &mut agents, &mut warnings);
         AgentLoadReport {
@@ -202,6 +539,11 @@ pub fn parse_agent(text: &str, source: &Path) -> Result<AgentDefinition, String>
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .map(str::to_string),
+        role: front
+            .scalar("role")
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string),
         tools,
         permissions,
         mode,
@@ -276,7 +618,7 @@ mod tests {
         );
         let report = AgentLoader::new(&home, &cwd).load();
         assert!(report.warnings.is_empty());
-        assert_eq!(report.agents.len(), 2);
+        assert_eq!(report.agents.len(), builtin_agents().len() + 2);
         let reviewer = report.get("reviewer").unwrap();
         assert_eq!(reviewer.description, "project reviewer");
         assert_eq!(reviewer.model.as_deref(), Some("claude"));
@@ -314,8 +656,8 @@ mod tests {
             "---\nname: good\ndescription: fine\n---\nworks\n",
         );
         let report = AgentLoader::new(&home, &cwd).load();
-        assert_eq!(report.agents.len(), 1);
-        assert_eq!(report.agents[0].name, "good");
+        assert_eq!(report.agents.len(), builtin_agents().len() + 1);
+        assert_eq!(report.get("good").unwrap().prompt, "works");
         assert_eq!(report.warnings.len(), 3);
         assert!(report
             .warnings
@@ -348,8 +690,8 @@ mod tests {
             "---\nname: same\ndescription: second\n---\ntwo\n",
         );
         let report = AgentLoader::new(&home, &cwd).load();
-        assert_eq!(report.agents.len(), 1);
-        assert_eq!(report.agents[0].description, "first");
+        assert_eq!(report.agents.len(), builtin_agents().len() + 1);
+        assert_eq!(report.get("same").unwrap().description, "first");
         assert!(report
             .warnings
             .iter()
@@ -364,6 +706,86 @@ mod tests {
         let project = cwd.join(".tippletree").join("agents");
         write_agent(&project, "scout.md", "---\ndescription: scout\n---\nlook\n");
         let report = AgentLoader::new(&home, &cwd).load();
-        assert_eq!(report.agents[0].name, "scout");
+        assert_eq!(report.get("scout").unwrap().prompt, "look");
+    }
+
+    #[test]
+    fn builtin_agents_parse_with_valid_tools_and_posture() {
+        let agents = builtin_agents();
+        let names: Vec<&str> = agents.iter().map(|agent| agent.name.as_str()).collect();
+        assert_eq!(names.len(), BUILTIN_AGENT_FILES.len());
+        for expected in [
+            "general", "build", "plan", "explore", "debug", "review", "test", "docs", "refactor",
+            "git", "security", "explain", "perf", "migrate",
+        ] {
+            assert!(names.contains(&expected), "missing builtin {expected}");
+        }
+        let mut unique = names.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), names.len());
+        for agent in &agents {
+            assert!(agent.is_builtin(), "{} should be builtin", agent.name);
+            assert!(agent.source == PathBuf::from("builtin"));
+            assert!(
+                !agent.description.trim().is_empty(),
+                "{} description",
+                agent.name
+            );
+            assert!(!agent.prompt.trim().is_empty(), "{} prompt", agent.name);
+            assert!(matches!(
+                agent.mode,
+                AgentMode::Primary | AgentMode::Subagent
+            ));
+            if let Some(tools) = &agent.tools {
+                assert!(!tools.is_empty(), "{} tools", agent.name);
+                for tool in tools {
+                    assert!(
+                        BUILTIN_TOOL_NAMES.contains(&tool.as_str()),
+                        "{} has unknown tool {tool}",
+                        agent.name
+                    );
+                }
+            }
+        }
+        let plan = agents.iter().find(|agent| agent.name == "plan").unwrap();
+        assert_eq!(plan.mode, AgentMode::Subagent);
+        assert!(plan.is_read_only());
+        assert!(plan.permissions.len() >= 4);
+        let build = agents.iter().find(|agent| agent.name == "build").unwrap();
+        assert!(!build.is_read_only());
+        assert!(build.role.as_deref() == Some("coder"));
+    }
+
+    #[test]
+    fn builtins_load_and_user_files_override_them() {
+        let root = TempDir::new("builtin-override");
+        let home = root.path.join("home");
+        let cwd = root.path.join("project");
+        let project = cwd.join(".tippletree").join("agents");
+        let report = AgentLoader::new(&home, &cwd).load();
+        assert!(report.warnings.is_empty());
+        assert_eq!(report.agents.len(), builtin_agents().len());
+        let plan = report.get("plan").expect("builtin plan loads");
+        assert!(plan.is_builtin());
+        assert!(review_is_loaded(&report));
+        write_agent(
+            &project,
+            "review.md",
+            "---\nname: review\ndescription: custom review\ntools: [read]\n---\ncustom review prompt\n",
+        );
+        let report = AgentLoader::new(&home, &cwd).load();
+        let review = report.get("review").unwrap();
+        assert!(!review.is_builtin());
+        assert_eq!(review.description, "custom review");
+        assert_eq!(review.prompt, "custom review prompt");
+        assert_eq!(report.agents.len(), builtin_agents().len());
+        assert!(review.source.ends_with("review.md"));
+    }
+
+    fn review_is_loaded(report: &AgentLoadReport) -> bool {
+        report.get("review").is_some_and(|agent| {
+            agent.is_builtin() && !agent.tools.as_ref().unwrap().contains(&"write".to_string())
+        })
     }
 }
