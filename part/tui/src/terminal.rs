@@ -1,61 +1,32 @@
-use std::io::{self, stdout};
-use std::panic;
-use std::sync::Once;
+use std::io;
 
-use crossterm::cursor::Show;
-use crossterm::execute;
-use crossterm::terminal::{
-    disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen,
-};
-use crossterm::event::{DisableMouseCapture, EnableMouseCapture};
-
-static PANIC_HOOK: Once = Once::new();
+use tipple_term::Terminal;
 
 pub fn restore_terminal() {
-    let mut out = stdout();
-    let _ = execute!(out, DisableMouseCapture, LeaveAlternateScreen, Show);
-    let _ = disable_raw_mode();
-}
-
-fn install_panic_hook() {
-    PANIC_HOOK.call_once(|| {
-        let previous = panic::take_hook();
-        panic::set_hook(Box::new(move |info| {
-            restore_terminal();
-            previous(info);
-        }));
-    });
+    let mut out = io::stdout();
+    let _ = tipple_term::write_leave(&mut out);
 }
 
 pub struct TerminalGuard {
-    active: bool,
+    terminal: Option<Terminal>,
 }
 
 impl TerminalGuard {
     pub fn enter() -> io::Result<Self> {
-        enable_raw_mode()?;
-        let mut out = stdout();
-        if let Err(err) = execute!(out, EnterAlternateScreen, EnableMouseCapture) {
-            let _ = disable_raw_mode();
-            return Err(err);
-        }
-        install_panic_hook();
-        Ok(Self { active: true })
+        Ok(Self {
+            terminal: Some(Terminal::enter()?),
+        })
     }
 
     pub fn restore(&mut self) {
-        if self.active {
-            restore_terminal();
-            self.active = false;
+        if let Some(mut terminal) = self.terminal.take() {
+            let _ = terminal.restore();
         }
     }
 
     pub fn resume(&mut self) -> io::Result<()> {
-        if !self.active {
-            enable_raw_mode()?;
-            let mut out = stdout();
-            execute!(out, EnterAlternateScreen, EnableMouseCapture)?;
-            self.active = true;
+        if self.terminal.is_none() {
+            self.terminal = Some(Terminal::enter()?);
         }
         Ok(())
     }

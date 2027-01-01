@@ -2,13 +2,10 @@ use std::collections::HashMap;
 use std::io::{self, stdout, Write};
 use std::time::{Duration, Instant};
 
-use crossterm::event::{
-    self as ct_event, DisableMouseCapture, EnableMouseCapture, Event as CtEvent, KeyEventKind,
-};
-use crossterm::execute;
-use ratatui::backend::CrosstermBackend;
+use crossterm::event::{self as ct_event, Event as CtEvent, KeyEventKind};
 use ratatui::Terminal;
 
+use crate::backend::TermBackend;
 use crate::core::{CoreCommand, CoreRuntime};
 use crate::mock::MockFeed;
 use crate::prefs::{load_prefs, save_prefs, TuiPrefs};
@@ -311,7 +308,7 @@ pub fn initial_theme() -> Option<String> {
 
 pub fn run() -> io::Result<()> {
     let mut guard = TerminalGuard::enter()?;
-    let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
+    let mut terminal = Terminal::new(TermBackend::new()?)?;
     let result = event_loop(&mut terminal, &mut guard);
     guard.restore();
     result
@@ -320,7 +317,7 @@ pub fn run() -> io::Result<()> {
 fn handle_open_effects(
     effects: &[Effect],
     state: &mut TuiState,
-    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    terminal: &mut Terminal<TermBackend>,
     guard: &mut TerminalGuard,
 ) -> io::Result<()> {
     for effect in effects {
@@ -361,7 +358,7 @@ fn handle_open_effects(
 }
 
 fn event_loop(
-    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    terminal: &mut Terminal<TermBackend>,
     guard: &mut TerminalGuard,
 ) -> io::Result<()> {
     let prefs = load_prefs();
@@ -538,11 +535,13 @@ fn event_loop(
         }
         if mouse_captured != state.mouse_enabled {
             let mut out = stdout();
-            if state.mouse_enabled {
-                let _ = execute!(out, EnableMouseCapture);
+            let sequence = if state.mouse_enabled {
+                tipple_term::ENABLE_MOUSE
             } else {
-                let _ = execute!(out, DisableMouseCapture);
-            }
+                tipple_term::DISABLE_MOUSE
+            };
+            let _ = out.write_all(sequence.as_bytes());
+            let _ = out.flush();
             mouse_captured = state.mouse_enabled;
         }
         if let Some(text) = state.take_clipboard() {

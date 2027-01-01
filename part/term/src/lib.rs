@@ -14,7 +14,11 @@ pub use input::{
 pub use layout::{split_horizontal, split_vertical, Constraint, Direction, Layout, Rect};
 pub use render::DiffRenderer;
 pub use style::{merge_spans, Alignment, Line, Span, Style};
-pub use terminal::{write_enter, write_leave, Terminal};
+pub use terminal::{
+    terminal_size, write_enter, write_leave, Terminal, DISABLE_BRACKETED_PASTE, DISABLE_MOUSE,
+    ENABLE_BRACKETED_PASTE, ENABLE_MOUSE, ENTER_ALTERNATE_SCREEN, HIDE_CURSOR,
+    LEAVE_ALTERNATE_SCREEN, SHOW_CURSOR,
+};
 pub use widgets::{
     Block, LineInput, List, Overlay, Paragraph, Scrollbar, Table, TextArea,
 };

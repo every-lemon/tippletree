@@ -1,4 +1,5 @@
 pub mod app;
+pub mod backend;
 pub mod core;
 pub mod demo;
 pub mod errors;

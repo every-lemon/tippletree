@@ -42,8 +42,12 @@ updater (standalone)
   apply/re-exec flow.
 - **`part/cli`** — `tipple` command (non-interactive runs, session commands,
   auth/config commands, JSON event output).
+- **`part/term`** — TippleTree's terminal layer: cell buffers, diff rendering,
+  layout, styles, input parsing, widgets, and terminal enter/restore. The TUI
+  hands its rendered cells to `tipple-term`'s buffer and diff renderer, so
+  terminal output and screen ownership live in this crate.
 - **`part/tui`** — interactive terminal interface built on the loop events and
-  session store.
+  session store, rendering through `tipple-term`.
 
 ## Agent loop and event flow
 
