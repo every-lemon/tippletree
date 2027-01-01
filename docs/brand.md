@@ -25,22 +25,21 @@
 | `assets/brand/tippletree-icon.svg` | Square icon-only mark: app icon, favicon, avatars, widgets |
 | `assets/brand/tippletree-mono.svg` | Monochrome horizontal lockup in Snow on transparent: dark terminals, dark UI |
 | `assets/brand/tippletree-terminal.txt` | Terminal mark in plain (no colour) and ANSI 24-bit colour variants |
-| `assets/brand/preview-*.png` | Rasterised previews of the above (`preview-brand-sheet.png` is the overview) |
+| `assets/brand/preview-*.png` | Rasterised previews of the above (`preview-brand-sheet.png` is the overview, `preview-candidates.png` the A/B/C selection sheet) |
 
-Every SVG is hand-written. The mark is one solid colour made from rounded
-strokes and a circle; the wordmark is live text in a system sans stack, so there
-are no embedded fonts, gradients, or rasters.
+Every SVG is hand-written. The mark is flat filled shapes in two greens; the
+wordmark is live text in a system sans stack, so there are no embedded fonts,
+gradients, or rasters.
 
 ## Mark construction
 
-- Hub: one small terracotta circle at the centre.
-- Rays: twelve evenly spaced rounded spokes (30° apart) radiating from the hub
-  in one flat terracotta colour.
-- Trunk: the downward spoke is longer than the others, so the crown reads as a
-  sunburst canopy over a short trunk — a TippleTree.
-
-The mark is legible at 16 px, needs no outline or ornament, and collapses to a
-single Snow colour in the monochrome variant.
+- Canopy: two stacked rounded triangles in Canopy Green — a smaller top tier
+  overlapping a wider bottom tier, drawn with round joins so every corner is
+  soft.
+- Trunk: one short rounded bar in Deep Canopy beneath the lower tier.
+- That is the whole mark: a simple tiered evergreen, flat, no outlines, no
+  gradients, no rays. It stays crisp at 16 px and collapses to a single Snow
+  colour in the monochrome variant.
 
 ## Wordmark
 
@@ -59,35 +58,35 @@ word in Snow. Keep the word on one line and never draw custom letterforms.
 
 | Name | Hex | Where |
 | --- | --- | --- |
-| Tipple Terracotta | `#D97757` | Starburst mark |
-| Canopy Green | `#1F7A4C` | "Tree" in the light-surface wordmark |
+| Canopy Green | `#1F7A4C` | Mark canopy tiers, "Tree" in the light-surface wordmark |
+| Deep Canopy | `#14523B` | Mark trunk |
 | Ink | `#0D1F1A` | "Tipple" in the light-surface wordmark and body text on light surfaces |
 | Snow | `#EAF4EE` | Monochrome lockup and text on dark surfaces |
 
-The warm terracotta is the mark; green appears only in the wordmark. Do not add
-new hues for brand assets.
+The identity is green-led. There is no orange or terracotta in the brand; do
+not add new hues for brand assets.
 
 ## Clear space and minimum size
 
-- Clear space: keep at least the length of a short ray (37 units in the
-  128-unit icon box, about a quarter of the mark's width) free on every side of
-  the lockup or icon.
+- Clear space: keep at least 24 units (about one fifth of the mark's height, the
+  width of the canopy overhang) free on every side of the lockup or icon.
 - Minimum size for the horizontal lockup: 160 px wide on screen, 32 mm in
   print. Below that, switch to the icon-only mark.
-- Minimum size for the icon: 16 px (favicon size; the starburst and trunk still
-  read).
-- Minimum size for the terminal mark: 7 columns wide; the art is 7 columns by
-  4 rows and the TUI shows the text-only splash on narrower panes.
+- Minimum size for the icon: 16 px (favicon size; the two canopy tiers and
+  trunk still read).
+- Minimum size for the terminal mark: 12 columns wide; the art is 12 columns by
+  5 rows and the TUI shows the text-only splash on narrower panes.
 
 ## Terminal art
 
 `assets/brand/tippletree-terminal.txt` holds two sections separated by a blank
 line:
 
-- `plain: starburst sun and trunk, no colour` — a four-line mark using box
-  drawing characters and `✳` for the hub. Safe on any terminal.
-- `ansi: 24-bit terracotta` — the same four lines in Tipple Terracotta
-  (`ESC[38;2;217;119;87m`), ending each row with `ESC[0m`.
+- `plain: tiered canopy and trunk, no colour` — a five-line block-art tree,
+  safe on any terminal.
+- `ansi: 24-bit two greens` — the same five lines in Canopy Green with the trunk
+  in Deep Canopy (`ESC[38;2;31;122;76m` / `ESC[38;2;20;82;59m`), ending each
+  row with `ESC[0m`.
 
 Print a section straight to a terminal:
 
