@@ -658,6 +658,7 @@ pub struct SessionTab {
     pub todos: Vec<TodoItem>,
     pub streaming: bool,
     pub approval: Option<ApprovalPrompt>,
+    pub approval_queue: Vec<ApprovalPrompt>,
     pub review: Option<ReviewPrompt>,
 }
 
@@ -690,6 +691,7 @@ impl SessionTab {
             todos: Vec::new(),
             streaming: false,
             approval: None,
+            approval_queue: Vec::new(),
             review: None,
         }
     }
@@ -824,11 +826,16 @@ impl SessionTab {
                 input,
             } => {
                 self.streaming = true;
-                self.approval = Some(ApprovalPrompt {
+                let prompt = ApprovalPrompt {
                     request_id,
                     tool,
                     input,
-                });
+                };
+                if self.approval.is_none() {
+                    self.approval = Some(prompt);
+                } else {
+                    self.approval_queue.push(prompt);
+                }
             }
             AppEvent::ReviewRequested { request_id, change } => {
                 self.streaming = true;
@@ -1361,6 +1368,7 @@ pub struct TuiState {
     pub theme: Theme,
     pub theme_name: String,
     pub approval: Option<ApprovalPrompt>,
+    pub approval_queue: Vec<ApprovalPrompt>,
     pub review: Option<ReviewPrompt>,
     pub second_opinion: Option<SecondOpinionPrompt>,
     pub long_session: Option<LongSessionView>,
@@ -1529,6 +1537,7 @@ impl TuiState {
             theme: theme_by_name(DEFAULT_THEME),
             theme_name: DEFAULT_THEME.to_string(),
             approval: None,
+            approval_queue: Vec::new(),
             review: None,
             second_opinion: None,
             long_session: None,
@@ -3411,11 +3420,16 @@ impl TuiState {
                 input,
             } => {
                 let notice_tool = tool.clone();
-                self.approval = Some(ApprovalPrompt {
+                let prompt = ApprovalPrompt {
                     request_id,
                     tool,
                     input,
-                });
+                };
+                if self.approval.is_none() {
+                    self.approval = Some(prompt);
+                } else {
+                    self.approval_queue.push(prompt);
+                }
                 self.status = Status::Streaming;
                 if self.notify && !self.focused {
                     self.pending_completion =
@@ -3516,6 +3530,7 @@ impl TuiState {
                 self.cost_micros = cost_micros;
                 self.status = Status::Idle;
                 self.approval = None;
+                self.approval_queue.clear();
                 self.budget_warning = false;
                 self.budget_exceeded = false;
                 self.jump_target = None;
@@ -3710,6 +3725,7 @@ impl TuiState {
                 self.budget_exceeded = true;
                 self.status = Status::Idle;
                 self.approval = None;
+                self.approval_queue.clear();
                 let cap_key = if scope == "daily" {
                     "daily_usd"
                 } else {
@@ -3794,6 +3810,7 @@ impl TuiState {
                 self.error_card = Some(friendly);
                 self.status = Status::Idle;
                 self.approval = None;
+                self.approval_queue.clear();
                 self.scroll_from_bottom = 0;
             }
         }
@@ -4045,6 +4062,7 @@ impl TuiState {
         tab.todos = self.todos.clone();
         tab.streaming = streaming;
         tab.approval = self.approval.clone();
+        tab.approval_queue = self.approval_queue.clone();
         tab.review = self.review.clone();
     }
 
@@ -4072,6 +4090,7 @@ impl TuiState {
         };
         self.history_pos = None;
         self.approval = tab.approval;
+        self.approval_queue = tab.approval_queue;
         self.review = tab.review;
         self.find = None;
         self.visual = None;
@@ -4106,6 +4125,7 @@ impl TuiState {
         self.todos.clear();
         self.status = Status::Idle;
         self.approval = None;
+        self.approval_queue.clear();
         self.find = None;
         self.visual = None;
         self.rewind_picker = None;
@@ -4170,6 +4190,7 @@ impl TuiState {
             self.had_user_message = false;
             self.todos.clear();
             self.approval = None;
+            self.approval_queue.clear();
             self.status = Status::Idle;
             self.info = Some("tab closed; started a fresh session".to_string());
             return Vec::new();
@@ -5706,7 +5727,10 @@ impl TuiState {
             | KeyCode::Esc => ApprovalDecision::Deny,
             _ => return Vec::new(),
         };
-        self.approval = None;
+        self.approval = self.approval_queue.first().cloned();
+        if self.approval.is_some() {
+            self.approval_queue.remove(0);
+        }
         vec![Effect::Approve {
             request_id: prompt.request_id,
             decision,
@@ -10119,6 +10143,45 @@ mod tests {
             }
             other => panic!("unexpected effect: {other:?}"),
         }
+    }
+
+    #[test]
+    fn concurrent_approval_requests_queue_without_overwriting() {
+        let mut state = TuiState::new();
+        for id in [1, 2] {
+            state.apply(Event::App(AppEvent::PermissionRequested {
+                request_id: id,
+                tool: "shell".to_string(),
+                input: r#"{"command":"cargo test"}"#.to_string(),
+            }));
+        }
+        assert_eq!(
+            state.approval.as_ref().map(|prompt| prompt.request_id),
+            Some(1)
+        );
+        assert_eq!(state.approval_queue.len(), 1);
+        let effects = state.apply(key(KeyCode::Char('y')));
+        assert!(matches!(
+            effects.as_slice(),
+            [Effect::Approve {
+                request_id: 1,
+                decision: ApprovalDecision::AllowOnce
+            }]
+        ));
+        assert_eq!(
+            state.approval.as_ref().map(|prompt| prompt.request_id),
+            Some(2)
+        );
+        assert!(state.approval_queue.is_empty());
+        let effects = state.apply(key(KeyCode::Char('d')));
+        assert!(matches!(
+            effects.as_slice(),
+            [Effect::Approve {
+                request_id: 2,
+                decision: ApprovalDecision::Deny
+            }]
+        ));
+        assert!(state.approval.is_none());
     }
 
     #[test]
