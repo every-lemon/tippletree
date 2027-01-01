@@ -491,6 +491,8 @@ command reference, and the generated reference pages in sync.
 
 - [docs/install.md](docs/install.md) — installing, updating, and portable mode
 - [docs/release.md](docs/release.md) — release checklist: the release assistant, tagging, archive contents, and post-release verification
+- [docs/artifacts.md](docs/artifacts.md) — `tipple artifacts` repository bundle: architecture diagram, report, changelog, PDFs, and index page
+- [docs/semver.md](docs/semver.md) — `tipple semver` public API diff between two refs and the suggested version bump
 - [docs/architecture.md](docs/architecture.md) — workspace crates and dependency direction
 - [docs/security.md](docs/security.md) — how the harness constrains the model and tools
 - [docs/hardening.md](docs/hardening.md) — the core panic-hardening check
@@ -499,6 +501,7 @@ command reference, and the generated reference pages in sync.
 - [docs/brand.md](docs/brand.md) — naming rules, logo files, palette, and the terminal mark
 - [docs/tui-design.md](docs/tui-design.md) — the interactive TUI design brief
 - [docs/web-ui.md](docs/web-ui.md) — the embedded browser UI served by `tipple serve --web`
+- [docs/sync-hub.md](docs/sync-hub.md) — the sync hub: `tipple sync serve`, `connect`, `upload`, `download`, records, and conflicts
 - [docs/server-protocol.md](docs/server-protocol.md) — app-server JSON-RPC methods and notifications
 
 ### Agents and the workspace
@@ -535,6 +538,7 @@ command reference, and the generated reference pages in sync.
 - [docs/data.md](docs/data.md) — the `sql` and `csv` tools for database queries and CSV analysis
 - [docs/notebook.md](docs/notebook.md) — the `notebook` tool for reading and executing Jupyter cells
 - [docs/failure-triage.md](docs/failure-triage.md) — failure classification and the `triage_failure` tool
+- [docs/failure-log.md](docs/failure-log.md) — `tipple failure-log` parses stack traces and CI logs, resolves frames, and ranks the likely culprit
 - [docs/tool-output.md](docs/tool-output.md) — tool output compression for large results
 - [docs/capabilities.md](docs/capabilities.md) — the `probe_capabilities` tool for context, output limits, and tool-calling support
 - [docs/local-models.md](docs/local-models.md) — local model servers with Ollama and llama.cpp
@@ -554,6 +558,7 @@ command reference, and the generated reference pages in sync.
 - [docs/secrets.md](docs/secrets.md) — provider keys from 1Password or Bitwarden secret managers
 - [docs/triage.md](docs/triage.md) — `tipple issue triage` labels, duplicates, and assignment
 - [docs/health.md](docs/health.md) — `tipple health` repository health dashboard
+- [docs/dashboard.md](docs/dashboard.md) — `tipple dashboard` side-by-side workspace health and activity, HTML export, and `dashboard serve`
 - [docs/worklog.md](docs/worklog.md) — `tipple worklog` time tracking
 - [docs/telemetry.md](docs/telemetry.md) — local-only telemetry events and `tipple bug bundle`
 - [docs/smoke.md](docs/smoke.md) — the one-command smoke test for a clean checkout
