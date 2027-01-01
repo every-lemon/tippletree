@@ -54,6 +54,9 @@ fn ansi_text(buffer: &Buffer) -> String {
             .unwrap_or(0);
         let mut current: Option<(Color, Color, Attrs)> = None;
         for cell in row.iter().take(end) {
+            if cell.width == 0 {
+                continue;
+            }
             let style = (cell.fg, cell.bg, cell.attrs);
             if current != Some(style) {
                 out.push_str("\x1b[0m");
@@ -303,4 +306,16 @@ fn settings() -> TuiState {
         ("triage".to_string(), "Sort failing checks".to_string()),
     ];
     state
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ansi_text_emits_wide_glyphs_once() {
+        let mut buffer = Buffer::new(4, 1);
+        assert!(buffer.set(0, 0, Cell::new('東')));
+        assert_eq!(ansi_text(&buffer), "東 \n");
+    }
 }
