@@ -156,13 +156,49 @@ pub fn parse_apply_args(args: &[String]) -> Result<ApplyRequest, UpdateError> {
     })
 }
 
-pub fn temp_sibling(target: &Path) -> PathBuf {
+fn sibling_with_suffix(target: &Path, suffix: &str) -> PathBuf {
     let name = target
         .file_name()
         .map(|name| name.to_string_lossy().to_string())
         .unwrap_or_else(|| "tipple".to_string());
     let parent = target.parent().unwrap_or_else(|| Path::new("."));
-    parent.join(format!("{name}.new"))
+    parent.join(format!("{name}{suffix}"))
+}
+
+pub fn temp_sibling(target: &Path) -> PathBuf {
+    sibling_with_suffix(target, ".new")
+}
+
+pub fn stale_sibling(target: &Path) -> PathBuf {
+    sibling_with_suffix(target, ".old")
+}
+
+fn swap_aside_running_binary(fs: &dyn FileSystem, target: &Path) -> Result<(), UpdateError> {
+    let stale = stale_sibling(target);
+    if fs.exists(&stale) {
+        fs.remove_file(&stale)?;
+    }
+    fs.rename(target, &stale)
+}
+
+fn install_over(fs: &dyn FileSystem, source: &Path, target: &Path) -> Result<(), UpdateError> {
+    let direct = match fs.rename(source, target) {
+        Ok(()) => return Ok(()),
+        Err(err) => err,
+    };
+    if swap_aside_running_binary(fs, target).is_err() {
+        return Err(direct);
+    }
+    match fs.rename(source, target) {
+        Ok(()) => {
+            let _ = fs.remove_file(&stale_sibling(target));
+            Ok(())
+        }
+        Err(err) => {
+            let _ = fs.rename(&stale_sibling(target), target);
+            Err(err)
+        }
+    }
 }
 
 pub fn verify_staged(
@@ -193,7 +229,7 @@ pub fn replace_binary(
     let temp = temp_sibling(target);
     fs.write(&temp, &staged_bytes)?;
     fs.set_executable(&temp)?;
-    if let Err(err) = fs.rename(&temp, target) {
+    if let Err(err) = install_over(fs, &temp, target) {
         let _ = fs.remove_file(&temp);
         return Err(err);
     }
@@ -206,7 +242,7 @@ pub fn restore_backup(
     backup: &Path,
 ) -> Result<(), UpdateError> {
     if fs.exists(backup) {
-        fs.rename(backup, target)?;
+        install_over(fs, backup, target)?;
     }
     Ok(())
 }
@@ -220,6 +256,7 @@ pub fn finalize_verify(
 ) -> Result<String, UpdateError> {
     if healthy {
         let _ = fs.remove_file(backup);
+        let _ = fs.remove_file(&stale_sibling(target));
         cleanup_staging(fs, staging_dir);
         Ok("update verified".to_string())
     } else {
@@ -469,6 +506,77 @@ mod tests {
         assert!(matches!(err, UpdateError::Io(_)));
         assert_eq!(fs.0.get(&target).unwrap(), b"old-binary");
         assert!(!fs.0.contains(&temp_sibling(&target)));
+    }
+
+    #[test]
+    fn locked_target_swaps_running_binary_aside() {
+        struct LockedTargetFs {
+            inner: MemoryFs,
+            deny_install: bool,
+        }
+        impl FileSystem for LockedTargetFs {
+            fn exists(&self, path: &Path) -> bool {
+                self.inner.exists(path)
+            }
+            fn read(&self, path: &Path) -> Result<Vec<u8>, UpdateError> {
+                self.inner.read(path)
+            }
+            fn write(&self, path: &Path, bytes: &[u8]) -> Result<(), UpdateError> {
+                self.inner.write(path, bytes)
+            }
+            fn rename(&self, from: &Path, to: &Path) -> Result<(), UpdateError> {
+                let install = from
+                    .file_name()
+                    .map(|name| name.to_string_lossy().ends_with(".new"))
+                    .unwrap_or(false);
+                let aside = to
+                    .file_name()
+                    .map(|name| name.to_string_lossy().ends_with(".old"))
+                    .unwrap_or(false);
+                if (install && self.deny_install) || (!aside && self.inner.exists(to)) {
+                    return Err(UpdateError::Io(format!(
+                        "{}: Access is denied (os error 5)",
+                        to.display()
+                    )));
+                }
+                self.inner.rename(from, to)
+            }
+            fn remove_file(&self, path: &Path) -> Result<(), UpdateError> {
+                self.inner.remove_file(path)
+            }
+            fn remove_dir_all(&self, path: &Path) -> Result<(), UpdateError> {
+                self.inner.remove_dir_all(path)
+            }
+            fn create_dir_all(&self, path: &Path) -> Result<(), UpdateError> {
+                self.inner.create_dir_all(path)
+            }
+            fn set_executable(&self, path: &Path) -> Result<(), UpdateError> {
+                self.inner.set_executable(path)
+            }
+        }
+        let target = PathBuf::from("/bin/tipple");
+        let staged = PathBuf::from("/state/updates/tipple.staged");
+        let backup = PathBuf::from("/bin/tipple.backup");
+
+        let fs = LockedTargetFs {
+            inner: mem_fs(&target, &staged, &backup),
+            deny_install: false,
+        };
+        replace_binary(&fs, &target, &staged, &backup).unwrap();
+        assert_eq!(fs.inner.get(&target).unwrap(), b"new-binary");
+        assert_eq!(fs.inner.get(&backup).unwrap(), b"old-binary");
+        assert!(!fs.inner.contains(&temp_sibling(&target)));
+        assert!(!fs.inner.contains(&stale_sibling(&target)));
+
+        let fs = LockedTargetFs {
+            inner: mem_fs(&target, &staged, &backup),
+            deny_install: true,
+        };
+        let err = replace_binary(&fs, &target, &staged, &backup).unwrap_err();
+        assert!(matches!(err, UpdateError::Io(_)));
+        assert_eq!(fs.inner.get(&target).unwrap(), b"old-binary");
+        assert!(!fs.inner.contains(&temp_sibling(&target)));
+        assert!(!fs.inner.contains(&stale_sibling(&target)));
     }
 
     #[test]
