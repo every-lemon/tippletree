@@ -572,6 +572,7 @@ command reference, and the generated reference pages in sync.
 - [docs/migrate.md](docs/migrate.md) — `tipple migrate` from CLAUDE.md, Cursor, Copilot, and Codex files
 - [docs/conventions.md](docs/conventions.md) — `tipple conventions` repository conventions discovery
 - [docs/env.md](docs/env.md) — environment recipes in `.tippletree/env.md` and `tipple env`
+- [docs/container.md](docs/container.md) — container environments: `.tippletree/environment.toml`, the `shell` tool's task container, and `tipple container status|run`
 - [docs/safe-mode.md](docs/safe-mode.md) — safe mode for untrusted repositories: no network, no installs, confined writes
 - [docs/policy.md](docs/policy.md) — policy presets and the tool-call audit log
 - [docs/secrets.md](docs/secrets.md) — provider keys from 1Password or Bitwarden secret managers

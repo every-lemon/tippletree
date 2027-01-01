@@ -17,8 +17,7 @@ returns a response summary with secrets removed.
 | `body` | Raw text body |
 
 Send at most one of `json`, `form`, and `body`; two of them is an argument
-error. `json` wins over `form` when only one is set, and the body is sent as
-given.
+error. The single field that is set is sent as given.
 
 `timeout_secs` defaults to 30 and is clamped to 300. `follow_redirects` defaults
 to `false`; `true` follows up to five redirects. `max_body_bytes` caps the

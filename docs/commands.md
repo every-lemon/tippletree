@@ -2315,7 +2315,8 @@ commands. See [env.md](env.md) for the file format.
 ## `tipple container`
 
 Inspect and drive the per-repository container environment from
-`.tippletree/environment.toml` (see [configuration.md](configuration.md)).
+`.tippletree/environment.toml` (see [container.md](container.md) and
+[configuration.md](configuration.md)).
 
 | Command | What it does |
 | --- | --- |
