@@ -2245,6 +2245,71 @@ fn draw_visual_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
     frame.render_widget(Paragraph::new(lines).block(block), overlay);
 }
 
+fn draw_rewind_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
+    let theme = state.theme;
+    let progress = state.overlay_progress();
+    if let Some(picker) = &state.rewind_picker {
+        let height = (picker.targets.len() as u16 + 4).min(area.height);
+        let width = area.width.saturating_sub(8).min(84);
+        let rect = animated_rect(area, width, height, progress);
+        frame.render_widget(Clear, rect);
+        let block = Block::bordered()
+            .border_style(Style::default().fg(fade_color(theme.accent, progress)))
+            .title(Span::styled(
+                " Rewind to a user message ",
+                overlay_title_style(progress, theme.accent),
+            ));
+        let mut lines: Vec<Line<'static>> = Vec::new();
+        for (index, target) in picker.targets.iter().enumerate() {
+            let selected = index == picker.selected;
+            let style = if selected {
+                Style::default()
+                    .fg(theme.selected_fg)
+                    .bg(theme.accent)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(theme.foreground)
+            };
+            let marker = if selected { "▸ " } else { "  " };
+            lines.push(Line::from(Span::styled(
+                format!("{marker}{}  {}", format_timestamp(target.timestamp), target.preview),
+                style,
+            )));
+        }
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            "  ↑↓ move · Enter rewind · Esc cancel",
+            Style::default().fg(theme.muted),
+        )));
+        frame.render_widget(Paragraph::new(lines).block(block), rect);
+    }
+    if let Some(confirm) = &state.rewind_confirm {
+        let width = area.width.saturating_sub(8).min(84);
+        let rect = animated_rect(area, width, 6, progress);
+        frame.render_widget(Clear, rect);
+        let block = Block::bordered()
+            .border_style(Style::default().fg(fade_color(theme.accent, progress)))
+            .title(Span::styled(
+                " Rewind conversation ",
+                overlay_title_style(progress, theme.accent),
+            ));
+        let lines = vec![
+            Line::from(Span::styled(
+                format!(
+                    "  {} file checkpoint(s) were made after this message.",
+                    confirm.checkpoints
+                ),
+                Style::default().fg(theme.foreground),
+            )),
+            Line::from(Span::styled(
+                "  y revert checkpoints too · n keep files · Esc cancel",
+                Style::default().fg(theme.muted),
+            )),
+        ];
+        frame.render_widget(Paragraph::new(lines).block(block), rect);
+    }
+}
+
 fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRects) {
     let theme = state.theme;
     let progress = state.overlay_progress();
@@ -2253,6 +2318,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
     draw_visual_overlay(frame, state, area);
     draw_approval_overlay(frame, state, area);
     draw_session_picker(frame, state, area);
+    draw_rewind_overlay(frame, state, area);
     if state.palette_active() && state.model_picker.is_none() && !state.help_open {
         let matches = state.palette_matches();
         let height = (matches.len().max(1) as u16) + 2;

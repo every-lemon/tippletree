@@ -566,6 +566,7 @@ mod tests {
             max_turns,
             json,
             resume,
+            rewind,
         })) = cli.command
         else {
             panic!("expected run command");
@@ -577,6 +578,7 @@ mod tests {
         assert_eq!(max_turns, Some(3));
         assert!(json);
         assert_eq!(resume, None);
+        assert_eq!(rewind, None);
     }
 
     #[test]

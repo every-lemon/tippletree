@@ -18,6 +18,12 @@ First release of TippleTree, a terminal coding agent.
 - `tipple skills [show <name>]` and `tipple hooks list`.
 - File checkpoints: `tipple undo [--list|--all] [--session <id>]`.
 - Global `--agent`, `--demo`, and `--theme` flags.
+- Edit and resend the last user message (`Up` on empty composer, `/edit`),
+  `/rewind [n]` picker with session truncation and checkpoint revert offer,
+  and `tipple run --resume <id> --rewind <n>` CLI parity.
+- Optional file logging via `--log-level` and `[general] log_level`/`log_file`
+  with rotating, secret-scrubbed logs, panic crash reports under the state
+  logs directory, and doctor reporting of the log dir and last crash.
 - `tipple themes list` showing built-in and custom themes with their source,
   plus the `themes` starter template written on first use.
 
