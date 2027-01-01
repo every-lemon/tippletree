@@ -402,6 +402,7 @@ mod tests {
             report.tests,
             vec![
                 "src/helper_test.rs".to_string(),
+                "src/main.rs".to_string(),
                 "tests/util_test.rs".to_string()
             ]
         );
