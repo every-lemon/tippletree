@@ -143,11 +143,7 @@ pub fn remove_mcp_server(config: &mut Config, name: &str) -> Result<String, Stri
 fn mcp_error_output(name: &str, error: &McpError) -> Output {
     let text = format!("MCP server {name}: {error}");
     let friendly = tipple_tui::errors::classify_error(&text, Some("mcp"));
-    Output {
-        stdout: String::new(),
-        stderr: format!("tipple mcp: {}\n", friendly.one_line()),
-        code: friendly.class.exit_code().max(1),
-    }
+    Output::error(format!("tipple mcp: {}", friendly.one_line()))
 }
 
 async fn test_mcp_server(name: &str, config: &Config) -> Output {

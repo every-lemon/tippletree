@@ -238,10 +238,12 @@ impl Sandbox {
         if self.safe_mode && self.safe_mode_denial(tool, args).is_some() {
             return Decision::Deny;
         }
-        if let Some(evaluation) = self
-            .policy_rules
-            .evaluate_tool(tool, args, &self.workspace_root)
-        {
+        if let Some(evaluation) = self.policy_rules.evaluate_tool_with_home(
+            tool,
+            args,
+            &self.workspace_root,
+            self.home_dir.as_deref(),
+        ) {
             match evaluation.decision {
                 Some(PolicyDecision::Deny) => return Decision::Deny,
                 Some(PolicyDecision::Allow) => return Decision::Allow,

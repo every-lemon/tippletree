@@ -362,6 +362,13 @@ impl ToolRegistry {
                 ));
             }
         };
+        if let Err(err) = crate::validation::validate_arguments(&tool.input_schema(), &input) {
+            return Execution::Completed(ToolOutput::error(
+                crate::types::ToolKind::Other,
+                name.to_string(),
+                format!("invalid arguments for {name}: {err}"),
+            ));
+        }
         let fallback = tool
             .default_permission()
             .unwrap_or_else(|| self.sandbox.permission_for(name));
