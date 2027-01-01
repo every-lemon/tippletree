@@ -1317,11 +1317,11 @@ pub enum Effect {
     RemoveSessionGrant(PermissionEntry),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MessageCacheKey {
     pub width: u16,
     pub wrap: bool,
-    pub theme: String,
+    pub theme: Theme,
     pub reasoning_expanded: bool,
     pub tools_expanded: bool,
     pub subagents_expanded: bool,

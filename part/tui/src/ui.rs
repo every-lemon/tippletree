@@ -357,54 +357,83 @@ fn message_cache_key(state: &TuiState, width: usize) -> MessageCacheKey {
     MessageCacheKey {
         width: width as u16,
         wrap: state.wrap,
-        theme: format!("{}:{:?}", state.theme_name, state.theme),
+        theme: state.theme,
         reasoning_expanded: state.reasoning_expanded,
         tools_expanded: state.tools_expanded,
         subagents_expanded: state.subagents_expanded,
     }
 }
 
+fn fingerprint_mix(hash: &mut u64, value: u64) {
+    *hash = (*hash ^ value).wrapping_mul(0x100000001b3);
+    *hash ^= *hash >> 29;
+}
+
+fn fingerprint_str(hash: &mut u64, text: &str) {
+    for byte in text.as_bytes() {
+        *hash = (*hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3);
+    }
+}
+
 fn message_fingerprint(message: &Message, state: &TuiState, is_last: bool) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    std::mem::discriminant(&message.role).hash(&mut hasher);
-    message.streaming.hash(&mut hasher);
+    let mut hash = 0xcbf29ce484222325u64;
+    let role_tag = match message.role {
+        Role::User => 0,
+        Role::Assistant => 1,
+        Role::Tool => 2,
+        Role::System => 3,
+        Role::Divider => 4,
+    };
+    fingerprint_mix(&mut hash, role_tag);
+    fingerprint_mix(&mut hash, u64::from(message.streaming));
     if is_last && message.streaming {
         let phase = (state.shimmer_phase() * 40.0).round() as u32;
-        phase.hash(&mut hasher);
-        state.cursor_visible().hash(&mut hasher);
-        state.elapsed_ms.hash(&mut hasher);
+        fingerprint_mix(&mut hash, u64::from(phase));
+        fingerprint_mix(&mut hash, u64::from(state.cursor_visible()));
+        fingerprint_mix(&mut hash, state.elapsed_ms);
     }
     for part in &message.parts {
         match part {
             Part::Text(text) => {
-                0u8.hash(&mut hasher);
-                text.len().hash(&mut hasher);
-                text.as_bytes().first().hash(&mut hasher);
-                text.as_bytes().last().hash(&mut hasher);
+                fingerprint_mix(&mut hash, 0);
+                fingerprint_mix(&mut hash, text.len() as u64);
+                fingerprint_mix(
+                    &mut hash,
+                    u64::from(text.as_bytes().first().copied().unwrap_or(0)),
+                );
+                fingerprint_mix(
+                    &mut hash,
+                    u64::from(text.as_bytes().last().copied().unwrap_or(0)),
+                );
             }
             Part::Reasoning(text) => {
-                1u8.hash(&mut hasher);
-                text.len().hash(&mut hasher);
+                fingerprint_mix(&mut hash, 1);
+                fingerprint_mix(&mut hash, text.len() as u64);
             }
             Part::Tool(call) => {
-                2u8.hash(&mut hasher);
-                call.name.hash(&mut hasher);
-                call.summary.hash(&mut hasher);
-                call.output.len().hash(&mut hasher);
-                call.expanded.hash(&mut hasher);
-                std::mem::discriminant(&call.status).hash(&mut hasher);
-                call.started_ms.hash(&mut hasher);
+                fingerprint_mix(&mut hash, 2);
+                fingerprint_str(&mut hash, &call.name);
+                fingerprint_str(&mut hash, &call.summary);
+                fingerprint_mix(&mut hash, call.output.len() as u64);
+                fingerprint_mix(&mut hash, u64::from(call.expanded));
+                let status_tag = match call.status {
+                    ToolStatus::Pending => 0,
+                    ToolStatus::Running => 1,
+                    ToolStatus::Done => 2,
+                    ToolStatus::Failed => 3,
+                };
+                fingerprint_mix(&mut hash, status_tag);
+                fingerprint_mix(&mut hash, call.started_ms);
             }
             Part::Subagent(subagent) => {
-                3u8.hash(&mut hasher);
-                subagent.id.hash(&mut hasher);
-                subagent.text.len().hash(&mut hasher);
-                subagent.expanded.hash(&mut hasher);
+                fingerprint_mix(&mut hash, 3);
+                fingerprint_str(&mut hash, &subagent.id);
+                fingerprint_mix(&mut hash, subagent.text.len() as u64);
+                fingerprint_mix(&mut hash, u64::from(subagent.expanded));
             }
         }
     }
-    hasher.finish()
+    hash
 }
 
 fn refresh_message_cache(state: &mut TuiState, width: usize) {
