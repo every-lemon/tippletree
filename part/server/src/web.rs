@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -101,11 +101,21 @@ pub async fn serve_web_with(
     }
 }
 
+const EVENT_HISTORY: usize = 512;
+
+#[derive(Debug, Clone)]
+struct EventRecord {
+    id: u64,
+    value: Value,
+}
+
 struct Bridge {
     token: String,
     status: Value,
     in_tx: mpsc::UnboundedSender<String>,
     events: broadcast::Sender<Value>,
+    numbered_events: broadcast::Sender<EventRecord>,
+    event_history: Arc<Mutex<VecDeque<EventRecord>>>,
     pending: Arc<Mutex<HashMap<String, oneshot::Sender<Value>>>>,
     relay: Arc<ApprovalRelay>,
     next_id: AtomicU64,
@@ -145,6 +155,38 @@ impl Bridge {
             }
         });
         let (events, _) = broadcast::channel::<Value>(1024);
+        let (numbered_events, _) = broadcast::channel::<EventRecord>(1024);
+        let event_history = Arc::new(Mutex::new(VecDeque::<EventRecord>::new()));
+        {
+            let raw_events = events.clone();
+            let numbered = numbered_events.clone();
+            let history = event_history.clone();
+            let mut rx = raw_events.subscribe();
+            tokio::spawn(async move {
+                let mut next_event_id = 0u64;
+                loop {
+                    match rx.recv().await {
+                        Ok(value) => {
+                            next_event_id += 1;
+                            let record = EventRecord {
+                                id: next_event_id,
+                                value,
+                            };
+                            {
+                                let mut entries = history.lock().unwrap();
+                                entries.push_back(record.clone());
+                                while entries.len() > EVENT_HISTORY {
+                                    entries.pop_front();
+                                }
+                            }
+                            let _ = numbered.send(record);
+                        }
+                        Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(broadcast::error::RecvError::Closed) => break,
+                    }
+                }
+            });
+        }
         let events_for_reader = events.clone();
         let pending = Arc::new(Mutex::new(HashMap::<String, oneshot::Sender<Value>>::new()));
         let pending_for_reader = pending.clone();
@@ -192,6 +234,8 @@ impl Bridge {
             status,
             in_tx,
             events,
+            numbered_events,
+            event_history,
             pending,
             relay,
             next_id: AtomicU64::new(1),
@@ -436,7 +480,12 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
         if !authorized(&req, &bridge.token) {
             return write_json(&mut writer, 401, json!({"error": "unauthorized"})).await;
         }
-        return stream_sse(&mut writer, &bridge).await;
+        let last_event_id = req
+            .headers
+            .get("last-event-id")
+            .or_else(|| req.query.get("last_event_id"))
+            .and_then(|value| value.trim().parse::<u64>().ok());
+        return stream_sse(&mut writer, &bridge, last_event_id).await;
     }
     if path == "/ui" || path == "/ui/" || path == "/index.html" {
         if req.method != "GET" {
@@ -756,9 +805,20 @@ async fn write_response(
     writer.flush().await
 }
 
+async fn write_sse_record(
+    writer: &mut tokio::net::tcp::OwnedWriteHalf,
+    record: &EventRecord,
+) -> io::Result<()> {
+    let data = serde_json::to_string(&record.value).unwrap_or_else(|_| "{}".to_string());
+    let chunk = format!("id: {}\nevent: message\ndata: {data}\n\n", record.id);
+    writer.write_all(chunk.as_bytes()).await?;
+    writer.flush().await
+}
+
 async fn stream_sse(
     writer: &mut tokio::net::tcp::OwnedWriteHalf,
     bridge: &Bridge,
+    last_event_id: Option<u64>,
 ) -> io::Result<()> {
     let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-cache, no-transform\r\nConnection: keep-alive\r\nX-Accel-Buffering: no\r\nX-Content-Type-Options: nosniff\r\n\r\n";
     writer.write_all(head.as_bytes()).await?;
@@ -766,22 +826,38 @@ async fn stream_sse(
         .write_all(b"event: ready\ndata: {\"ok\":true}\n\n")
         .await?;
     writer.flush().await?;
-    let mut rx = bridge.events.subscribe();
+    let mut rx = bridge.numbered_events.subscribe();
+    let mut last_sent = last_event_id.unwrap_or(0);
+    if let Some(last_event_id) = last_event_id {
+        let replay: Vec<EventRecord> = bridge
+            .event_history
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|record| record.id > last_event_id)
+            .cloned()
+            .collect();
+        for record in replay {
+            if write_sse_record(writer, &record).await.is_err() {
+                return Ok(());
+            }
+            last_sent = record.id;
+        }
+    }
     let mut ping = tokio::time::interval(std::time::Duration::from_secs(15));
     ping.tick().await;
     loop {
         tokio::select! {
             event = rx.recv() => {
                 match event {
-                    Ok(value) => {
-                        let data = serde_json::to_string(&value).unwrap_or_else(|_| "{}".to_string());
-                        let chunk = format!("event: message\ndata: {data}\n\n");
-                        if writer.write_all(chunk.as_bytes()).await.is_err() {
+                    Ok(record) => {
+                        if record.id <= last_sent {
+                            continue;
+                        }
+                        if write_sse_record(writer, &record).await.is_err() {
                             break;
                         }
-                        if writer.flush().await.is_err() {
-                            break;
-                        }
+                        last_sent = record.id;
                     }
                     Err(broadcast::error::RecvError::Lagged(_)) => continue,
                     Err(broadcast::error::RecvError::Closed) => break,
@@ -1219,6 +1295,89 @@ mod tests {
         let prompt = prompt_task.await.unwrap();
         assert_eq!(prompt.0, 200);
         assert!(prompt.1.contains("end_turn"));
+        handle.task.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn sse_replays_missed_events_when_client_reconnects_with_last_event_id() {
+        let (handle, dir) = start_test_server().await;
+        let init = http_request(
+            handle.addr,
+            "POST",
+            "/api/rpc",
+            Some("test-token"),
+            Some(r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#),
+        )
+        .await;
+        assert_eq!(init.0, 200);
+        let create = http_request(
+            handle.addr,
+            "POST",
+            "/api/rpc",
+            Some("test-token"),
+            Some(r#"{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/tmp"}}"#),
+        )
+        .await;
+        let create_json: Value = serde_json::from_str(&create.1).unwrap();
+        let session_id = create_json["result"]["sessionId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let prompt = http_request(
+            handle.addr,
+            "POST",
+            "/api/rpc",
+            Some("test-token"),
+            Some(
+                &json!({
+                    "jsonrpc": "2.0",
+                    "id": 3,
+                    "method": "session/prompt",
+                    "params": {"sessionId": session_id, "input": "hello web"}
+                })
+                .to_string(),
+            ),
+        )
+        .await;
+        assert_eq!(prompt.0, 200);
+
+        let mut stream = TcpStream::connect(handle.addr).await.unwrap();
+        stream
+            .write_all(
+                format!(
+                    "GET /api/events?token=test-token HTTP/1.1\r\nHost: {}\r\nLast-Event-ID: 0\r\nConnection: keep-alive\r\n\r\n",
+                    handle.addr
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut status = String::new();
+        reader.read_line(&mut status).await.unwrap();
+        assert!(status.contains("200"));
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).await.unwrap();
+            if line.trim().is_empty() {
+                break;
+            }
+        }
+        let events = read_sse_until(&mut reader, |value| {
+            value.get("method").and_then(Value::as_str) == Some("turn/complete")
+        })
+        .await;
+        assert!(
+            events.iter().any(|event| {
+                event.get("method").and_then(Value::as_str) == Some("message/delta")
+                    && event["params"]["text"]
+                        .as_str()
+                        .unwrap_or("")
+                        .contains("web hello")
+            }),
+            "replayed events should include the assistant delta: {events:?}"
+        );
         handle.task.abort();
         let _ = std::fs::remove_dir_all(&dir);
     }
