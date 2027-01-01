@@ -112,7 +112,7 @@ impl ApprovalRelay {
         } else {
             0
         };
-        let approval = PendingApproval {
+        let mut approval = PendingApproval {
             id: id.clone(),
             request_id: request_id.clone(),
             tool,
@@ -127,6 +127,14 @@ impl ApprovalRelay {
             let mut pending = self.pending.lock().unwrap();
             if pending.len() >= MAX_PENDING_ENTRIES {
                 pending.retain(|_, entry| entry.status == "pending");
+            }
+            let latest = pending
+                .values()
+                .map(|entry| entry.created_at)
+                .max()
+                .unwrap_or(0);
+            if approval.created_at <= latest {
+                approval.created_at = latest + 1;
             }
             pending.insert(id.clone(), approval.clone());
         }
@@ -280,7 +288,11 @@ impl ApprovalRelay {
             .values()
             .filter(|entry| entry.status == "pending")
             .collect();
-        entries.sort_by_key(|entry| entry.created_at);
+        entries.sort_by(|left, right| {
+            left.created_at
+                .cmp(&right.created_at)
+                .then_with(|| approval_sequence(&left.id).cmp(&approval_sequence(&right.id)))
+        });
         entries
             .into_iter()
             .map(|entry| entry.to_json(&self.public_url, &self.token))
@@ -316,6 +328,13 @@ fn response_decision(response: &Value) -> String {
         _ => String::new(),
     };
     normalize_decision(&value).unwrap_or_else(|_| "deny".to_string())
+}
+
+fn approval_sequence(id: &str) -> u64 {
+    id.rsplit('-')
+        .next()
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(u64::MAX)
 }
 
 fn id_key(id: &Value) -> String {
@@ -780,6 +799,27 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn pending_approvals_keep_insertion_order_within_one_millisecond() {
+        let (relay, _in_rx, _events) = relay();
+        for id in 1..=5 {
+            relay.forward(&json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "params": {"tool": "shell", "input": {"command": format!("echo {id}")}}
+            }));
+        }
+        let listed = relay.list_pending();
+        let request_ids: Vec<Value> = listed
+            .iter()
+            .map(|entry| entry["requestId"].clone())
+            .collect();
+        assert_eq!(
+            request_ids,
+            vec![json!(1), json!(2), json!(3), json!(4), json!(5)]
+        );
+    }
+
+    #[tokio::test]
     async fn decide_rejects_unknown_decisions_and_missing_or_finished_approvals() {
         let (relay, mut in_rx, mut events) = relay();
         relay.forward(&json!({
@@ -851,6 +891,32 @@ mod tests {
         relay.resolve_from_response(&json!({"jsonrpc": "2.0", "id": "perm-7", "result": "deny"}));
         assert!(events.try_recv().is_err());
         assert_eq!(relay.get(&approval_id).unwrap()["status"], "resolved");
+    }
+
+    #[tokio::test]
+    async fn list_pending_breaks_created_at_ties_by_insertion_sequence() {
+        let (relay, _in_rx, _events) = relay_with(ApprovalPushConfig::default());
+        {
+            let mut pending = relay.pending.lock().unwrap();
+            let mut second = pending_approval("apr-2");
+            second.created_at = 500;
+            second.expires_at = 0;
+            let mut first = pending_approval("apr-1");
+            first.created_at = 500;
+            first.expires_at = 0;
+            let mut later = pending_approval("apr-10");
+            later.created_at = 900;
+            later.expires_at = 0;
+            pending.insert("apr-2".to_string(), second);
+            pending.insert("apr-10".to_string(), later);
+            pending.insert("apr-1".to_string(), first);
+        }
+        let listed = relay.list_pending();
+        let ids: Vec<&str> = listed
+            .iter()
+            .map(|entry| entry["approvalId"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, vec!["apr-1", "apr-2", "apr-10"]);
     }
 
     #[tokio::test]
