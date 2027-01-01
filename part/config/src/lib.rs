@@ -11,6 +11,7 @@ pub mod commands;
 pub mod context;
 pub mod custom_tools;
 pub mod env_recipe;
+pub mod environment;
 pub mod frontmatter;
 pub mod hooks;
 pub mod import;
@@ -33,6 +34,11 @@ pub use commands::{
 pub use context::{ConfigLoader, ContextBundle, ContextDocument, ContextLoader, ContextScope};
 pub use env_recipe::{
     parse_env_recipes, EnvRecipe, EnvRecipes, ENV_RECIPE_DIR, ENV_RECIPE_FILE, MAX_RECIPES,
+};
+pub use environment::{
+    discover_environment, find_environment_file, load_environment_file, parse_environment,
+    EnvironmentFile, EnvironmentSpec, DEFAULT_TIMEOUT_MS, DEFAULT_WORKDIR, ENVIRONMENT_DIR,
+    ENVIRONMENT_FILE, MIN_TIMEOUT_MS,
 };
 pub use hooks::{HookEntry, HookEvent, HooksConfig, HOOK_EVENTS};
 pub use install::{
