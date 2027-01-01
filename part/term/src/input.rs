@@ -237,6 +237,15 @@ impl InputParser {
                 KeyCode::Esc,
                 Modifiers::none(),
             )));
+        } else if self.buffer == [0x1b, b'O'] {
+            self.buffer.clear();
+            events.push(InputEvent::Key(KeyEvent::new(
+                KeyCode::Char('O'),
+                Modifiers {
+                    alt: true,
+                    ..Modifiers::default()
+                },
+            )));
         }
         self.buffer.clear();
         events
@@ -290,7 +299,6 @@ impl InputParser {
                         break;
                     }
                     let third = self.buffer[2];
-                    self.buffer.drain(..3);
                     if let Some(code) = match third {
                         b'A' => Some(KeyCode::Up),
                         b'B' => Some(KeyCode::Down),
@@ -304,7 +312,17 @@ impl InputParser {
                         b'S' => Some(KeyCode::F(4)),
                         _ => None,
                     } {
+                        self.buffer.drain(..3);
                         events.push(InputEvent::Key(KeyEvent::new(code, Modifiers::none())));
+                    } else {
+                        self.buffer.drain(..2);
+                        events.push(InputEvent::Key(KeyEvent::new(
+                            KeyCode::Char('O'),
+                            Modifiers {
+                                alt: true,
+                                ..Modifiers::default()
+                            },
+                        )));
                     }
                     continue;
                 }
@@ -715,6 +733,37 @@ mod tests {
     }
 
     #[test]
+    fn alt_o_without_ss3_final_does_not_swallow_following_keys() {
+        let alt_o = InputEvent::Key(KeyEvent::new(
+            KeyCode::Char('O'),
+            Modifiers {
+                alt: true,
+                ..Modifiers::default()
+            },
+        ));
+        let mut parser = InputParser::new();
+        assert!(parser.feed(b"\x1bO").is_empty());
+        assert_eq!(
+            parser.feed(b"a"),
+            vec![
+                alt_o.clone(),
+                InputEvent::Key(KeyEvent::new(KeyCode::Char('a'), Modifiers::none())),
+            ]
+        );
+        let mut lone = InputParser::new();
+        assert!(lone.feed(b"\x1bO").is_empty());
+        assert_eq!(lone.finish(), vec![alt_o]);
+        let mut ss3 = InputParser::new();
+        assert_eq!(
+            ss3.feed(b"\x1bOP\x1bOA"),
+            vec![
+                InputEvent::Key(KeyEvent::new(KeyCode::F(1), Modifiers::none())),
+                InputEvent::Key(KeyEvent::new(KeyCode::Up, Modifiers::none())),
+            ]
+        );
+    }
+
+    #[test]
     fn flushes_pending_escape_and_backtab() {
         let mut parser = InputParser::new();
         assert!(parser.feed(b"\x1b").is_empty());
@@ -735,5 +784,112 @@ mod tests {
                 }
             ))]
         );
+    }
+
+    struct Rng(u64);
+
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        fn below(&mut self, limit: usize) -> usize {
+            (self.next() % limit as u64) as usize
+        }
+    }
+
+    fn drain_all(parser: &mut InputParser, chunks: &[&[u8]]) -> Vec<InputEvent> {
+        let mut events = Vec::new();
+        for chunk in chunks {
+            events.extend(parser.feed(chunk));
+        }
+        events.extend(parser.finish());
+        events
+    }
+
+    #[test]
+    fn property_chunk_splits_never_change_events() {
+        let alphabet: &[u8] = &[
+            b'a', b'1', b';', b'~', b'[', b'O', b'M', b'm', b'<', 0x1b, 0xc3, 0xa9, 0x80, 0x7f,
+            b'A', b't',
+        ];
+        let mut rng = Rng(0x5eed_1234_9abc_def1);
+        for _ in 0..400 {
+            let length = rng.below(14) + 1;
+            let data: Vec<u8> = (0..length)
+                .map(|_| alphabet[rng.below(alphabet.len())])
+                .collect();
+            let whole = drain_all(&mut InputParser::new(), &[&data]);
+            let mut singles = Vec::new();
+            for byte in &data {
+                singles.push(std::slice::from_ref(byte));
+            }
+            assert_eq!(drain_all(&mut InputParser::new(), &singles), whole);
+            for split in 1..data.len() {
+                let parts = &[&data[..split], &data[split..]];
+                assert_eq!(drain_all(&mut InputParser::new(), parts), whole);
+            }
+        }
+    }
+
+    #[test]
+    fn property_arbitrary_bytes_leave_no_state_behind() {
+        let mut rng = Rng(0x0d15_ea5e_1234_5678);
+        for _ in 0..400 {
+            let length = rng.below(40);
+            let data: Vec<u8> = (0..length).map(|_| rng.below(256) as u8).collect();
+            let mut parser = InputParser::new();
+            let mut events = parser.feed(&data);
+            events.extend(parser.finish());
+            assert_eq!(
+                parser.feed(b"z"),
+                vec![InputEvent::Key(KeyEvent::new(
+                    KeyCode::Char('z'),
+                    Modifiers::none()
+                ))]
+            );
+            assert!(events.len() <= data.len() + 1);
+        }
+    }
+
+    #[test]
+    fn property_printable_bytes_are_plain_characters() {
+        let mut rng = Rng(0x00c0_ffee_0000_0001);
+        for _ in 0..200 {
+            let length = rng.below(24) + 1;
+            let data: Vec<u8> = (0..length).map(|_| 0x20 + rng.below(0x5f) as u8).collect();
+            let mut parser = InputParser::new();
+            let events = parser.feed(&data);
+            let expected: Vec<InputEvent> = data
+                .iter()
+                .map(|byte| {
+                    InputEvent::Key(KeyEvent::new(
+                        KeyCode::Char(*byte as char),
+                        Modifiers::none(),
+                    ))
+                })
+                .collect();
+            assert_eq!(events, expected);
+        }
+    }
+
+    #[test]
+    fn property_bracketed_paste_round_trips_any_printable_text() {
+        let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+        for _ in 0..200 {
+            let length = rng.below(30);
+            let text: String = (0..length)
+                .map(|_| (0x20 + rng.below(0x5f) as u8) as char)
+                .collect();
+            let mut wire = b"\x1b[200~".to_vec();
+            wire.extend_from_slice(text.as_bytes());
+            wire.extend_from_slice(b"\x1b[201~");
+            let mut parser = InputParser::new();
+            let events = parser.feed(&wire);
+            assert_eq!(events, vec![InputEvent::Paste(text)]);
+        }
     }
 }

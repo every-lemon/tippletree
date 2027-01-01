@@ -3,6 +3,8 @@ name: CI
 on:
   pull_request:
     types: [opened, synchronize, reopened]
+  push:
+    branches: [main]
   schedule:
     - cron: "17 4 * * *"
   workflow_dispatch:
@@ -14,6 +16,7 @@ concurrency:
 jobs:
   check:
     name: fmt, clippy, test, hardening
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -46,10 +49,12 @@ jobs:
         run: bash scripts/test-install.sh
       - name: Checksum combiner fixture test
         run: bash scripts/test-combine-checksums.sh
+      - name: Compatibility matrix check
+        run: python3 scripts/test-compatibility.py
 
   cross:
     name: check ${{ matrix.target }}
-    if: github.event_name != 'schedule'
+    if: github.event_name != 'pull_request'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     env:

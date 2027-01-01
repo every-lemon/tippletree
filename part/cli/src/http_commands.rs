@@ -194,3 +194,129 @@ pub fn http_command(args: HttpArgs) -> Output {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+    use tipple_tools::http_client::HttpAuth;
+
+    fn saved(method: &str, url: &str) -> SavedRequest {
+        SavedRequest {
+            description: String::new(),
+            params: BTreeMap::new(),
+            spec: tipple_tools::http_client::HttpRequestSpec {
+                method: method.to_string(),
+                url: url.to_string(),
+                ..Default::default()
+            },
+        }
+    }
+
+    #[test]
+    fn method_defaults_to_get_and_uppercases() {
+        assert_eq!(method_of(&saved("", "https://example.test")), "GET");
+        assert_eq!(method_of(&saved("post", "https://example.test")), "POST");
+    }
+
+    #[test]
+    fn list_formats_empty_report_with_hint() {
+        let report = SavedRequestReport::default();
+        let text = format_request_list(&report);
+        assert!(text.contains("no saved requests"));
+    }
+
+    #[test]
+    fn list_prints_name_method_url_and_optional_description() {
+        let mut report = SavedRequestReport::default();
+        report.requests.insert(
+            "create".to_string(),
+            saved("post", "https://api.example.test/items"),
+        );
+        let mut described = saved("get", "https://api.example.test/items");
+        described.description = "  List items  ".to_string();
+        report.requests.insert("list".to_string(), described);
+        let text = format_request_list(&report);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines[0], "create\tPOST\thttps://api.example.test/items");
+        assert_eq!(
+            lines[1],
+            "list\tGET\thttps://api.example.test/items\tList items"
+        );
+    }
+
+    #[test]
+    fn show_renders_metadata_and_redacts_sensitive_headers() {
+        let mut request = saved("post", "https://api.example.test/items");
+        request.description = "Create an item".to_string();
+        request.params.insert("env".to_string(), "prod".to_string());
+        request
+            .spec
+            .query
+            .insert("dry_run".to_string(), "1".to_string());
+        request
+            .spec
+            .headers
+            .insert("Authorization".to_string(), "Bearer secret".to_string());
+        request
+            .spec
+            .headers
+            .insert("Accept".to_string(), "application/json".to_string());
+        request.spec.auth = Some(HttpAuth {
+            kind: "bearer".to_string(),
+            secret: "token-value".to_string(),
+            username: None,
+            header: None,
+        });
+        request.spec.body = Some("line one\nline two".to_string());
+        request
+            .spec
+            .form
+            .insert("field".to_string(), "value".to_string());
+        let text = format_request_show("create", &request);
+        assert!(
+            text.starts_with("name: create\nmethod: POST\nurl: https://api.example.test/items\n")
+        );
+        assert!(text.contains("description: Create an item\n"));
+        assert!(text.contains("params:\n  env: prod\n"));
+        assert!(text.contains("query:\n  dry_run: 1\n"));
+        assert!(text.contains("headers:\n"));
+        assert!(!text.contains("Bearer secret"));
+        assert!(text.contains("  Accept: application/json\n"));
+        assert!(text.contains("auth: bearer (token-value)\n"));
+        assert!(text.contains("body:\n  line one\n  line two\n"));
+        assert!(text.contains("form:\n  field: value\n"));
+    }
+
+    #[test]
+    fn show_pretty_prints_json_and_skips_empty_sections() {
+        let mut request = saved("put", "https://api.example.test/items/1");
+        request.spec.json = Some(serde_json::json!({"a": 1}));
+        let text = format_request_show("update", &request);
+        assert!(!text.contains("description:"));
+        assert!(!text.contains("params:"));
+        assert!(!text.contains("query:"));
+        assert!(!text.contains("headers:"));
+        assert!(!text.contains("auth:"));
+        assert!(!text.contains("body:"));
+        assert!(!text.contains("form:"));
+        assert!(text.contains("json:\n  {\n    \"a\": 1\n  }\n"));
+    }
+
+    #[test]
+    fn unknown_request_error_lists_available_names_or_add_hint() {
+        let empty = SavedRequestReport::default();
+        let output = unknown_request_error(&empty, " missing ");
+        assert_eq!(output.code, 1);
+        assert!(output.stderr.contains("no saved request named `missing`"));
+        assert!(output.stderr.contains(".tippletree/http-requests/"));
+
+        let mut report = SavedRequestReport::default();
+        report
+            .requests
+            .insert("list".to_string(), saved("get", "https://api.example.test"));
+        let output = unknown_request_error(&report, "missing");
+        assert_eq!(output.code, 1);
+        assert!(output.stderr.contains("(available: list)"));
+    }
+}

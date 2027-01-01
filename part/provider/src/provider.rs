@@ -98,7 +98,10 @@ pub fn parse_retry_after(value: Option<&str>) -> Option<u64> {
 }
 
 fn chrono_free_http_date_ms(value: &str) -> Option<u64> {
-    let parts: Vec<&str> = value.split_whitespace().collect();
+    let mut parts: Vec<&str> = value.split_whitespace().collect();
+    if parts.len() == 6 && parts[0].ends_with(',') {
+        parts.remove(0);
+    }
     if parts.len() < 4 {
         return None;
     }
@@ -271,6 +274,15 @@ mod tests {
         assert_eq!(parse_retry_after(Some("soon")), None);
         assert_eq!(parse_retry_after(Some("NaN")), None);
         assert_eq!(parse_retry_after(Some("21 Oct 2015 07:28:00 GMT")), Some(0));
+        assert_eq!(
+            parse_retry_after(Some("Wed, 21 Oct 2015 07:28:00 GMT")),
+            Some(0)
+        );
+        assert!(
+            parse_retry_after(Some("Wed, 21 Oct 2099 07:28:00 GMT"))
+                .is_some_and(|millis| millis > 1_000_000_000_000),
+            "a future http date should resolve to a delay"
+        );
         assert_eq!(parse_retry_after(Some("21 Oct 2015 07:28")), None);
         assert_eq!(parse_retry_after(Some("21 Oct")), None);
         assert_eq!(parse_retry_after(Some("21 Foo 2015 07:28:00 GMT")), None);

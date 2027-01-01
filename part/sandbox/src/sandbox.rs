@@ -431,14 +431,31 @@ impl Sandbox {
             "web_fetch" | "web_search" => {
                 return Some("network access is disabled in safe mode".to_string());
             }
-            "issue_list" | "issue_show" | "issue_create" | "issue_comment" | "issue_close"
-            | "issue_label" | "issue_assign" | "git_sync" | "git_pr" => {
+            "issue_list"
+            | "issue_show"
+            | "issue_create"
+            | "issue_comment"
+            | "issue_close"
+            | "issue_label"
+            | "issue_assign"
+            | "git_sync"
+            | "git_pr"
+            | "issue_triage"
+            | "pr_review"
+            | "browser"
+            | "docs_lookup"
+            | "http_request"
+            | "sql"
+            | "preview"
+            | "package_add"
+            | "package_remove"
+            | "toolchain_bootstrap" => {
                 return Some("network access is disabled in safe mode".to_string());
             }
             name if name.starts_with("mcp__") => {
                 return Some("MCP tools are disabled in safe mode".to_string());
             }
-            "shell" => {
+            "shell" | "lint" | "coverage" | "dependency_audit" | "test_run" | "fix_build" => {
                 if let Some(command) = args.get("command").and_then(Value::as_str) {
                     return self.safe_mode_shell_denial(command);
                 }
@@ -839,7 +856,7 @@ fn path_candidates(path: &str, workspace_root: &Path) -> Vec<String> {
 fn argument_candidates(tool: &str, args: &Value, workspace_root: &Path) -> Vec<String> {
     let mut candidates = Vec::new();
     match tool {
-        "shell" => {
+        "shell" | "lint" | "coverage" | "dependency_audit" | "test_run" | "fix_build" => {
             if let Some(command) = args.get("command").and_then(Value::as_str) {
                 candidates.push(command.to_string());
             }
@@ -1219,6 +1236,20 @@ mod tests {
             Decision::Deny
         );
         assert_eq!(sandbox.resolve("issue_list", &json!({})), Decision::Deny);
+        for tool in [
+            "browser",
+            "docs_lookup",
+            "package_add",
+            "package_remove",
+            "toolchain_bootstrap",
+            "pr_review",
+            "issue_triage",
+            "http_request",
+            "sql",
+            "preview",
+        ] {
+            assert_eq!(sandbox.resolve(tool, &json!({})), Decision::Deny, "{tool}");
+        }
         for command in [
             "curl https://example.com",
             "wget https://example.com/file",
@@ -1436,6 +1467,65 @@ mod tests {
         assert_ne!(
             sandbox.resolve("write", &json!({"path": "src/lib.rs"})),
             Decision::Deny
+        );
+    }
+
+    #[test]
+    fn command_override_tools_follow_exec_policy_and_safe_mode() {
+        let dir = TempDir::new("override-policy");
+        let workspace = dir.path.join("workspace");
+        fs::create_dir_all(&workspace).unwrap();
+        let mut config = Config::default();
+        config.policy.rules = vec![
+            tipple_config::PolicyRuleConfig {
+                name: None,
+                action: "exec".to_string(),
+                pattern: "curl*".to_string(),
+                decision: "deny".to_string(),
+                reason: None,
+            },
+            tipple_config::PolicyRuleConfig {
+                name: None,
+                action: "exec".to_string(),
+                pattern: "cargo test*".to_string(),
+                decision: "allow".to_string(),
+                reason: None,
+            },
+        ];
+        let sandbox = Sandbox::from_config(&config, &workspace);
+        for tool in [
+            "lint",
+            "coverage",
+            "dependency_audit",
+            "test_run",
+            "fix_build",
+        ] {
+            assert_eq!(
+                sandbox.resolve(tool, &json!({"command": "curl https://example.com"})),
+                Decision::Deny,
+                "{tool}"
+            );
+            assert_eq!(
+                sandbox.resolve(tool, &json!({"command": "cargo test --all"})),
+                Decision::Allow,
+                "{tool}"
+            );
+        }
+        let safe = Sandbox::from_config(&safe_mode_config(), &workspace);
+        assert_eq!(
+            safe.resolve(
+                "dependency_audit",
+                &json!({"command": "curl https://example.com"})
+            ),
+            Decision::Deny
+        );
+        assert_eq!(
+            safe.resolve("test_run", &json!({"command": "npm install left-pad"})),
+            Decision::Deny
+        );
+        assert_eq!(
+            safe.resolve("test_run", &json!({"filter": "cli"})),
+            Decision::Allow
         );
     }
 

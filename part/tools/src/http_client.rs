@@ -251,14 +251,52 @@ pub fn check_redirect_target(policy: &WebPolicy, hops: usize, url: &str) -> Resu
     policy.check_url(url).map_err(|err| err.to_string())
 }
 
-fn redirect_policy(policy: WebPolicy) -> reqwest::redirect::Policy {
+fn redirect_policy(
+    policy: WebPolicy,
+    origin_host: String,
+    guarded: bool,
+) -> reqwest::redirect::Policy {
     reqwest::redirect::Policy::custom(move |attempt| {
         let hops = attempt.previous().len() + 1;
-        match check_redirect_target(&policy, hops, attempt.url().as_str()) {
-            Ok(()) => attempt.follow(),
-            Err(message) => attempt.error(message),
+        if let Err(message) = check_redirect_target(&policy, hops, attempt.url().as_str()) {
+            return attempt.error(message);
         }
+        let target = attempt.url().as_str().to_string();
+        if guarded && !same_host(&origin_host, &target) {
+            let host = url_host(&target).unwrap_or_default();
+            return attempt.error(format!(
+                "refusing to follow a redirect to another host ({host}) with credentials attached"
+            ));
+        }
+        attempt.follow()
     })
+}
+
+fn describe_request_error(err: reqwest::Error) -> String {
+    let mut message = format!("request failed: {err}");
+    let mut source = std::error::Error::source(&err);
+    while let Some(cause) = source {
+        let text = cause.to_string();
+        if !message.contains(&text) {
+            message.push_str(&format!(": {text}"));
+        }
+        source = cause.source();
+    }
+    message
+}
+
+pub fn url_host(url: &str) -> Option<String> {
+    let parsed = reqwest::Url::parse(url.trim()).ok()?;
+    parsed.host_str().map(|host| host.to_ascii_lowercase())
+}
+
+pub fn same_host(left: &str, right: &str) -> bool {
+    let left = left.trim().to_ascii_lowercase();
+    let right = right.trim().to_ascii_lowercase();
+    match (url_host(&left), url_host(&right)) {
+        (Some(a), Some(b)) => a == b,
+        _ => left == right,
+    }
 }
 
 pub async fn send(spec: &HttpRequestSpec, config: &Config) -> Result<HttpResponse, String> {
@@ -280,10 +318,12 @@ pub async fn send_with_policy(
         .unwrap_or(DEFAULT_MAX_BODY_BYTES)
         .clamp(256, MAX_MAX_BODY_BYTES);
     let follow = spec.follow_redirects.unwrap_or(false);
+    let origin_host = url_host(spec.url.trim()).unwrap_or_default();
+    let guarded = spec.auth.is_some();
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(timeout))
         .redirect(if follow {
-            redirect_policy(policy.clone())
+            redirect_policy(policy.clone(), origin_host, guarded)
         } else {
             reqwest::redirect::Policy::none()
         })
@@ -312,10 +352,7 @@ pub async fn send_with_policy(
         request = request.body(body.clone());
     }
 
-    let response = request
-        .send()
-        .await
-        .map_err(|err| format!("request failed: {err}"))?;
+    let response = request.send().await.map_err(describe_request_error)?;
     let status = response.status().as_u16();
     let final_url = response.url().to_string();
     let mut response_headers = BTreeMap::new();
@@ -724,6 +761,74 @@ mod tests {
             }
         });
         port
+    }
+
+    #[test]
+    fn host_comparison_ignores_port_and_scheme_but_not_host() {
+        assert!(same_host("http://127.0.0.1:8080/a", "https://127.0.0.1/b"));
+        assert!(same_host(
+            "https://Example.com/x",
+            "https://example.com:443/y"
+        ));
+        assert!(!same_host(
+            "http://127.0.0.1:8080/a",
+            "http://localhost:8080/b"
+        ));
+        assert!(!same_host("https://example.com", "https://api.example.com"));
+        assert_eq!(url_host("http://[::1]:9000/x").as_deref(), Some("[::1]"));
+        assert_eq!(url_host("not a url"), None);
+    }
+
+    fn redirect_to_other_host(target: String) -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buffer = [0u8; 4096];
+                let _ = stream.read(&mut buffer);
+                let response = format!(
+                    "HTTP/1.1 302 Found\r\nLocation: {target}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                );
+                let _ = stream.write_all(response.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+        port
+    }
+
+    #[tokio::test]
+    async fn redirect_to_another_host_drops_credentials_or_refuses() {
+        let target_port = serve("final", "");
+        let policy = WebPolicy::new().allow_private(true);
+        let config = Config::default();
+        std::env::set_var("TIPPLETREE_REDIRECT_TOKEN", "redirect-secret-value");
+        let port = redirect_to_other_host(format!("http://localhost:{target_port}/next"));
+        let spec = HttpRequestSpec {
+            url: format!("http://127.0.0.1:{port}/start"),
+            follow_redirects: Some(true),
+            auth: Some(HttpAuth {
+                kind: "bearer".to_string(),
+                secret: "env:TIPPLETREE_REDIRECT_TOKEN".to_string(),
+                username: None,
+                header: None,
+            }),
+            ..Default::default()
+        };
+        let error = send_with_policy(&spec, &config, &policy).await.unwrap_err();
+        assert!(error.contains("another host"), "{error}");
+        assert!(!error.contains("redirect-secret-value"), "{error}");
+
+        let port = redirect_to_other_host(format!("http://localhost:{target_port}/next"));
+        let anonymous = HttpRequestSpec {
+            url: format!("http://127.0.0.1:{port}/start"),
+            follow_redirects: Some(true),
+            ..Default::default()
+        };
+        let response = send_with_policy(&anonymous, &config, &policy)
+            .await
+            .unwrap();
+        assert_eq!(response.status, 200);
+        assert_eq!(response.body, "final");
     }
 
     #[tokio::test]

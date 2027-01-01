@@ -35,8 +35,27 @@ pub fn html_to_text(html: &str) -> String {
             break;
         }
         if html[cursor..].starts_with('<') {
-            if let Some(end) = rest.find('>') {
-                cursor += end + 1;
+            let mut quote: Option<char> = None;
+            let mut end: Option<usize> = None;
+            for (offset, character) in rest.char_indices() {
+                match quote {
+                    Some(open) => {
+                        if character == open {
+                            quote = None;
+                        }
+                    }
+                    None => {
+                        if character == '"' || character == '\'' {
+                            quote = Some(character);
+                        } else if character == '>' {
+                            end = Some(cursor + offset);
+                            break;
+                        }
+                    }
+                }
+            }
+            if let Some(end) = end {
+                cursor = end + 1;
                 without_blocks.push(' ');
                 continue;
             }
@@ -265,6 +284,12 @@ mod tests {
         assert!(!text.contains("alert"));
         assert!(!text.contains("color:red"));
         assert!(!text.contains("<p>"));
+    }
+
+    #[test]
+    fn keeps_quoted_attribute_text_out_of_the_output() {
+        let html = r#"<p>Read <a title="a > b" href='x > y'>the docs</a> now</p><div class="z">Done</div>"#;
+        assert_eq!(html_to_text(html), "Read the docs now Done");
     }
 
     #[tokio::test]

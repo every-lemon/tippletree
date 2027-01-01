@@ -1317,11 +1317,11 @@ pub enum Effect {
     RemoveSessionGrant(PermissionEntry),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MessageCacheKey {
     pub width: u16,
     pub wrap: bool,
-    pub theme: String,
+    pub theme: Theme,
     pub reasoning_expanded: bool,
     pub tools_expanded: bool,
     pub subagents_expanded: bool,
@@ -1340,6 +1340,7 @@ pub struct TuiState {
     pub cursor: usize,
     pub history: Vec<String>,
     pub history_pos: Option<usize>,
+    pub history_draft: Option<String>,
     pub focus: Focus,
     pub sidebar_open: bool,
     pub sidebar_width: u16,
@@ -1511,6 +1512,7 @@ impl TuiState {
             cursor: 0,
             history: Vec::new(),
             history_pos: None,
+            history_draft: None,
             focus: Focus::Composer,
             sidebar_open: false,
             sidebar_width: DEFAULT_SIDEBAR_WIDTH,
@@ -2529,6 +2531,7 @@ impl TuiState {
             self.history.push(prompt.clone());
         }
         self.history_pos = None;
+        self.history_draft = None;
         self.input.clear();
         self.cursor = 0;
         self.mention = None;
@@ -3269,6 +3272,9 @@ impl TuiState {
                     streaming: role == Role::Assistant || role == Role::Tool,
                     timestamp: now_millis(),
                 });
+                if role == Role::User {
+                    self.info = None;
+                }
                 self.scroll_from_bottom = 0;
             }
             AppEvent::Delta(text) => {
@@ -4114,6 +4120,7 @@ impl TuiState {
             Status::Idle
         };
         self.history_pos = None;
+        self.history_draft = None;
         self.approval = tab.approval;
         self.approval_queue = tab.approval_queue;
         self.review = tab.review;
@@ -4161,6 +4168,7 @@ impl TuiState {
         self.file_links.clear();
         self.selected_file = 0;
         self.history_pos = None;
+        self.history_draft = None;
         self.info = Some(format!("tab {} opened", self.session_tabs.len()));
         Vec::new()
     }
@@ -6746,6 +6754,7 @@ impl TuiState {
                             self.history.push(text.clone());
                         }
                         self.history_pos = None;
+                        self.history_draft = None;
                         self.input.clear();
                         self.cursor = 0;
                         self.mention = None;
@@ -7082,6 +7091,9 @@ impl TuiState {
         if self.history.is_empty() {
             return;
         }
+        if self.history_pos.is_none() {
+            self.history_draft = Some(self.input.clone());
+        }
         let next = match self.history_pos {
             None => self.history.len() - 1,
             Some(pos) => pos.saturating_sub(1),
@@ -7101,8 +7113,8 @@ impl TuiState {
         };
         if pos + 1 >= self.history.len() {
             self.history_pos = None;
-            self.input.clear();
-            self.cursor = 0;
+            let draft = self.history_draft.take().unwrap_or_default();
+            self.set_input(&draft);
         } else {
             let next = pos + 1;
             self.history_pos = Some(next);
@@ -7353,6 +7365,18 @@ mod tests {
         assert_eq!(state.input, "second");
         state.apply(key(KeyCode::Down));
         assert_eq!(state.input, "");
+    }
+
+    #[test]
+    fn history_recall_restores_composer_draft() {
+        let mut state = TuiState::new();
+        state.history = vec!["previous".to_string()];
+        typed(&mut state, "my draft");
+        state.apply(key(KeyCode::Up));
+        assert_eq!(state.input, "previous");
+        state.apply(key(KeyCode::Down));
+        assert_eq!(state.input, "my draft");
+        assert!(state.history_pos.is_none());
     }
 
     #[test]
@@ -10308,6 +10332,14 @@ mod tests {
         assert!(state.approval.is_none());
         assert!(state.approval_queue.is_empty());
         assert!(!state.is_streaming());
+    }
+
+    #[test]
+    fn starting_a_user_turn_clears_stale_toast() {
+        let mut state = TuiState::new();
+        state.info = Some("copied 12 chars".to_string());
+        state.apply(Event::App(AppEvent::MessageStarted(Role::User)));
+        assert!(state.info.is_none());
     }
 
     #[test]
