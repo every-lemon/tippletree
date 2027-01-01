@@ -10,7 +10,7 @@ use crate::{load_config, BenchAction, BenchArgs, Output};
 
 pub const BENCH_ROLES: &[&str] = &["planner", "coder", "summariser", "subagent", "reviewer"];
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BenchRoute {
     pub provider: String,
     pub model: String,
@@ -167,7 +167,7 @@ pub fn list_runs() -> Vec<(String, PathBuf)> {
         .filter_map(|entry| entry.ok())
         .filter(|entry| entry.path().extension().and_then(|ext| ext.to_str()) == Some("json"))
         .filter_map(|entry| {
-            let id = entry.file_stem()?.to_str()?.to_string();
+            let id = entry.path().file_stem()?.to_str()?.to_string();
             Some((id, entry.path()))
         })
         .collect();
@@ -240,7 +240,10 @@ pub fn format_run(run: &BenchRun) -> String {
     out
 }
 
-pub fn role_entry(config: &mut Config, role: &str) -> Option<&mut tipple_config::ModelRoleConfig> {
+pub fn role_entry<'a>(
+    config: &'a mut Config,
+    role: &str,
+) -> Option<&'a mut tipple_config::ModelRoleConfig> {
     match role.trim().to_ascii_lowercase().as_str() {
         "planner" | "plan" => Some(&mut config.roles.planner),
         "coder" | "code" => Some(&mut config.roles.coder),
@@ -298,16 +301,26 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-async fn run_command(
-    suite_spec: &str,
-    models: &str,
-    role: Option<&str>,
-    filter: Option<&str>,
+struct RunOptions<'a> {
+    suite: &'a str,
+    models: &'a str,
+    role: Option<&'a str>,
+    filter: Option<&'a str>,
     json: bool,
-    demo: bool,
     no_save: bool,
     apply: bool,
-) -> Output {
+}
+
+async fn run_command(options: RunOptions<'_>, demo: bool) -> Output {
+    let RunOptions {
+        suite: suite_spec,
+        models,
+        role,
+        filter,
+        json,
+        no_save,
+        apply,
+    } = options;
     let config = match load_config() {
         Ok(config) => config,
         Err(output) => return output,
@@ -494,17 +507,16 @@ pub async fn bench_command(args: BenchArgs, demo: bool) -> Output {
             no_save,
             apply,
         } => {
-            run_command(
-                &suite,
-                &models,
-                role.as_deref(),
-                filter.as_deref(),
+            let options = RunOptions {
+                suite: &suite,
+                models: &models,
+                role: role.as_deref(),
+                filter: filter.as_deref(),
                 json,
-                demo,
                 no_save,
                 apply,
-            )
-            .await
+            };
+            run_command(options, demo).await
         }
         BenchAction::Report { id, json } => report_command(id.as_deref(), json),
         BenchAction::Pick {
