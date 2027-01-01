@@ -7,6 +7,7 @@ pub mod docs_commands;
 pub mod doctor;
 pub mod env_commands;
 pub mod eval_commands;
+pub mod explain_commands;
 pub mod extension_commands;
 pub mod fix_last_commands;
 pub mod init_commands;
@@ -206,6 +207,23 @@ pub struct FixLastArgs {
     #[arg(short, long, help = "Model to use")]
     pub model: Option<String>,
     #[arg(long, help = "Provider to use")]
+    pub provider: Option<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct ExplainArgs {
+    #[arg(help = "Repository directory (defaults to the current directory)")]
+    pub path: Option<String>,
+    #[arg(
+        long,
+        help = "Ask the agent a question grounded in the repository overview"
+    )]
+    pub ask: Option<String>,
+    #[arg(long, help = "Print the overview as JSON")]
+    pub json: bool,
+    #[arg(short, long, help = "Model to use with --ask")]
+    pub model: Option<String>,
+    #[arg(long, help = "Provider to use with --ask")]
     pub provider: Option<String>,
 }
 
@@ -539,16 +557,22 @@ pub enum SessionsAction {
         #[arg(
             long,
             default_value = "md",
-            help = "Output format: json, md, html, or cast (asciinema v2)"
+            help = "Output format: json, md, html, cast, openai, or anthropic"
         )]
         format: String,
         #[arg(short, long, help = "Write to a file instead of stdout")]
         output: Option<PathBuf>,
     },
-    #[command(about = "Import a session exported as JSON")]
+    #[command(about = "Import a session from JSON, OpenAI, or Anthropic messages")]
     Import {
-        #[arg(help = "Path to an exported JSON file")]
+        #[arg(help = "Path to an exported JSON or message file")]
         file: PathBuf,
+        #[arg(
+            long,
+            default_value = "auto",
+            help = "Input format: auto, json, openai, or anthropic"
+        )]
+        format: String,
     },
     #[command(about = "Resume an interrupted long session")]
     Long {
@@ -1271,10 +1295,29 @@ pub enum LocalAction {
     Use,
 }
 
+#[derive(Args, Debug)]
+pub struct MigrateArgs {
+    #[arg(
+        long,
+        help = "Import into the global config directory instead of this project"
+    )]
+    pub global: bool,
+    #[arg(long, help = "Write the changes (dry run by default)")]
+    pub apply: bool,
+    #[arg(long, help = "Overwrite existing TIPPLE.md and config values")]
+    pub force: bool,
+    #[arg(long, help = "Emit the report as JSON")]
+    pub json: bool,
+}
+
 #[derive(Subcommand, Debug)]
 pub enum Command {
     #[command(about = "Initialize project or global TippleTree files")]
     Init(InitArgs),
+    #[command(
+        about = "Import CLAUDE.md, Cursor, AGENTS.md, Codex, and Copilot files into TIPPLE.md and config"
+    )]
+    Migrate(MigrateArgs),
     #[command(about = "Run a prompt in one shot")]
     Run(RunArgs),
     #[command(about = "Start a line-based interactive chat without the full TUI")]
@@ -1380,6 +1423,10 @@ pub enum Command {
         #[arg(help = "Shell to print the hook for: bash, zsh, or fish")]
         shell: String,
     },
+    #[command(
+        about = "Explain the repository layout, languages, entry points, and build/test commands"
+    )]
+    Explain(ExplainArgs),
     #[command(about = "Start the JSON-RPC app-server on stdin/stdout")]
     Serve(ServeArgs),
     #[command(about = "List or set TUI keybindings")]
@@ -2548,6 +2595,40 @@ fn pr_review_command(args: PrReviewArgs, directory: &Path, config: &Config) -> O
         },
         Ok(report) => Output::ok(tipple_tools::format_review_report(&report)),
         Err(err) => Output::error(format!("tipple pr review: {err}")),
+    }
+}
+
+fn migrate_command(args: MigrateArgs, cwd: Option<PathBuf>) -> Output {
+    let paths = tipple_config::paths();
+    let base =
+        cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let root = if args.global {
+        std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| base.clone())
+    } else {
+        base
+    };
+    let (tipple_md, config_file) = if args.global {
+        (paths.config_dir.join("TIPPLE.md"), paths.config_file)
+    } else {
+        (root.join("TIPPLE.md"), paths.config_file)
+    };
+    let options = tipple_config::import::ImportOptions {
+        root,
+        tipple_md,
+        config_file,
+        apply: args.apply,
+        force: args.force,
+        global: args.global,
+    };
+    match tipple_config::import::import_from(&options) {
+        Ok(report) if args.json => match serde_json::to_string_pretty(&report) {
+            Ok(json) => Output::ok(format!("{json}\n")),
+            Err(err) => Output::error(format!("tipple migrate: {err}")),
+        },
+        Ok(report) => Output::ok(tipple_config::import::format_import_report(&report)),
+        Err(err) => Output::error(format!("tipple migrate: {err}")),
     }
 }
 
@@ -3968,6 +4049,8 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                 let rendered = match lower.as_str() {
                     "json" => store.export_json(&id),
                     "md" | "markdown" => store.export_markdown(&id),
+                    "openai" => store.export_openai(&id),
+                    "anthropic" => store.export_anthropic(&id),
                     "html" => store.load(&id).map(|state| {
                         let theme_name = load_config()
                             .map(|config| config.general.theme)
@@ -3978,7 +4061,7 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                     "cast" | "asciinema" => store.export_cast(&id),
                     other => {
                         return Output::error(format!(
-                            "tipple sessions: unknown format: {other} (use json, md, html, or cast)"
+                            "tipple sessions: unknown format: {other} (use json, md, html, cast, openai, or anthropic)"
                         ))
                     }
                 };
@@ -3996,10 +4079,22 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                     None => Output::ok(format!("{contents}\n")),
                 }
             }
-            SessionsAction::Import { file } => match store.import_json_from(&file) {
-                Ok(session) => Output::ok(format!("imported session {}\n", session.id())),
-                Err(err) => Output::error(format!("tipple sessions: {err}")),
-            },
+            SessionsAction::Import { file, format } => {
+                let lower = format.trim().to_ascii_lowercase();
+                let result = match lower.as_str() {
+                    "json" | "native" | "tippletree" => store.import_json_from(&file),
+                    "auto" | "openai" | "anthropic" => store.import_messages_from(&file, &lower),
+                    other => {
+                        return Output::error(format!(
+                            "tipple sessions: unknown format: {other} (use auto, json, openai, or anthropic)"
+                        ))
+                    }
+                };
+                match result {
+                    Ok(session) => Output::ok(format!("imported session {}\n", session.id())),
+                    Err(err) => Output::error(format!("tipple sessions: {err}")),
+                }
+            }
             SessionsAction::Search {
                 query,
                 cwd,
@@ -5850,6 +5945,7 @@ pub fn execute(cli: Cli) -> Output {
     match cli.command {
         None => Output::ok(splash()),
         Some(Command::Init(args)) => init_commands::init_command(args),
+        Some(Command::Migrate(args)) => migrate_command(args, cli.cwd.clone()),
         Some(Command::Run(args)) => with_runtime(run_command(args, agent, demo)),
         Some(Command::Sessions(args)) => with_runtime(sessions_command(args)),
         Some(Command::Chat(args)) => with_runtime(chat_command(args, agent, demo)),
@@ -5895,6 +5991,7 @@ pub fn execute(cli: Cli) -> Output {
         }
         Some(Command::RecordLast(args)) => fix_last_commands::record_last_command(args),
         Some(Command::ShellHook { shell }) => fix_last_commands::shell_hook_command(&shell),
+        Some(Command::Explain(args)) => with_runtime(explain_commands::explain_command(args, demo)),
         Some(Command::Pr(args)) => pr_command(args, cli.cwd.clone()),
         Some(Command::Ci(args)) => ci_command(args, cli.cwd.clone()),
         Some(Command::Issue(args)) => with_runtime(issue_command(args, cli.cwd.clone())),

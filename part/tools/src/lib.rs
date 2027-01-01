@@ -23,6 +23,7 @@ pub mod quality;
 pub mod registry;
 pub mod remote;
 pub mod repo_map;
+pub mod repo_overview;
 pub mod review;
 pub mod runtimes;
 pub mod rust_support;
