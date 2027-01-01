@@ -9,6 +9,7 @@ flags work before or after the subcommand.
 | --- | --- |
 | `-V`, `--version` | print the version |
 | `--cwd <path>` | start the TUI in this workspace directory (top-level; `tipple run` also accepts `--cwd`) |
+| `-i`, `--interactive` | start the line-based interactive chat instead of the full TUI (top-level; same REPL as `tipple chat`) |
 | `--agent <name>` | run as `general`, `plan`, `explore`, or a custom agent name (from `.tippletree/agents` or the config dir) |
 | `--demo` | use the offline scripted provider (same as `TIPPLETREE_DEMO=1`) |
 | `--safe` | safe mode for untrusted repositories: no network, no package installs, writes confined to the workspace (see [safe-mode.md](safe-mode.md)) |
@@ -804,11 +805,16 @@ tipple explain --ask "how do I run the tests and where is the CLI wired?"
 ## `tipple models [provider]`
 
 List the static model catalog, marking the configured default. Pass a
-provider name to filter.
+provider name to filter, or `roles` to show the model role table with
+fallbacks, provider, model, and reasoning effort per role (planner, coder,
+summariser, subagent, and per-tool overrides). `--roles` is the flag form of
+`tipple models roles`.
 
 ```sh
 tipple models
 tipple models openai
+tipple models roles
+tipple models --roles
 ```
 
 ## `tipple auth`
