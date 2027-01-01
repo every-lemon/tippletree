@@ -4,6 +4,7 @@ pub mod attach_commands;
 pub mod audit_commands;
 pub mod bench_commands;
 pub mod chat;
+pub mod checklist_commands;
 pub mod config_commands;
 pub mod dashboard;
 pub mod docs_commands;
@@ -19,15 +20,18 @@ pub mod local_commands;
 pub mod logging;
 pub mod man;
 pub mod mcp_commands;
+pub mod multi_commands;
 pub mod notify;
 pub mod run;
 pub mod safeguard_commands;
 pub mod snippet_commands;
 pub mod swarm_commands;
 pub mod sync_commands;
+pub mod sync_hub;
 pub mod team_commands;
 pub mod telemetry_commands;
 pub mod testgen_commands;
+pub mod tools_commands;
 pub mod watch_commands;
 pub mod workspace_commands;
 
@@ -276,6 +280,14 @@ pub struct RecordLastArgs {
     pub cwd: Option<String>,
     #[arg(last = true, help = "Failed command and its arguments, after --")]
     pub command: Vec<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct ChecklistArgs {
+    #[arg(help = "Repository directory (defaults to the current directory)")]
+    pub path: Option<String>,
+    #[arg(long, help = "Print the checklist as JSON")]
+    pub json: bool,
 }
 
 #[derive(Args, Debug)]
@@ -638,10 +650,15 @@ pub struct PrCreateArgs {
 
 #[derive(Args, Debug)]
 pub struct ModelsArgs {
-    #[arg(help = "Only list models for this provider, or `roles` for the role table")]
+    #[arg(help = "Only list models for this provider, or `roles`/`routes` for the routing tables")]
     pub provider: Option<String>,
     #[arg(long, help = "Show the configured model role table")]
     pub roles: bool,
+    #[arg(
+        long,
+        help = "Show resolved model routes with the reason each was chosen"
+    )]
+    pub routes: bool,
 }
 
 #[derive(Args, Debug)]
@@ -1300,6 +1317,52 @@ pub struct UndoArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct UndoTreeArgs {
+    #[command(subcommand)]
+    pub action: Option<UndoTreeAction>,
+    #[arg(long, help = "Session id (defaults to the most recent session)")]
+    pub session: Option<String>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum UndoTreeAction {
+    #[command(about = "List workspace turns captured for this session")]
+    List {
+        #[arg(long, help = "Emit JSON instead of text")]
+        json: bool,
+    },
+    #[command(about = "Capture the workspace as a new turn")]
+    Capture {
+        #[arg(default_value = "manual checkpoint", help = "Label for the turn")]
+        label: String,
+        #[arg(long, help = "Workspace directory (defaults to cwd)")]
+        cwd: Option<String>,
+    },
+    #[command(about = "Show the files a turn changed, or a line diff for one file")]
+    Diff {
+        #[arg(long, help = "Turn to inspect")]
+        turn: u64,
+        #[arg(long, help = "Limit the diff to a single file path")]
+        path: Option<String>,
+        #[arg(long, help = "Emit JSON instead of text")]
+        json: bool,
+    },
+    #[command(about = "Restore one file or the whole tree to an earlier turn")]
+    Restore {
+        #[arg(long, help = "Turn to restore")]
+        turn: u64,
+        #[arg(long, help = "Restore only this file path")]
+        path: Option<String>,
+        #[arg(long, help = "Overwrite files that changed since the last checkpoint")]
+        force: bool,
+        #[arg(long, help = "Workspace directory (defaults to cwd)")]
+        cwd: Option<String>,
+        #[arg(long, help = "Emit JSON instead of text")]
+        json: bool,
+    },
+}
+
+#[derive(Args, Debug)]
 pub struct BisectArgs {
     #[arg(
         long,
@@ -1785,6 +1848,11 @@ pub enum Command {
     #[command(about = "List or revert file checkpoints")]
     Undo(UndoArgs),
     #[command(
+        name = "undo-tree",
+        about = "List, diff, and restore workspace files to any earlier turn"
+    )]
+    UndoTree(UndoTreeArgs),
+    #[command(
         about = "List session turns or rewind the workspace and conversation to an earlier turn"
     )]
     Rewind(RewindArgs),
@@ -1841,6 +1909,8 @@ pub enum Command {
     Attach(AttachArgs),
     #[command(about = "Run the second-opinion review gate on the working-tree diff")]
     Review(ReviewArgs),
+    #[command(about = "Show the repository review checklist from .tipple/review.md")]
+    Checklist(ChecklistArgs),
     #[command(about = "Summarize recorded approvals and suggest policy rules from repeated ones")]
     Approvals(ApprovalsArgs),
     #[command(about = "Explain the last failed shell command and propose a corrected command")]
@@ -1872,6 +1942,10 @@ pub enum Command {
         about = "Create and use a shared team workspace for sessions, memory, and permissions"
     )]
     Workspace(WorkspaceArgs),
+    #[command(about = "List, validate, or scaffold TOML-defined custom tools")]
+    Tools(ToolsArgs),
+    #[command(about = "Run one prompt across several repositories with linked pull requests")]
+    Multi(MultiArgs),
     #[command(about = "Generate shell completions")]
     Completions {
         #[arg(help = "Target shell")]
@@ -1960,6 +2034,48 @@ pub struct SearchArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct ToolsArgs {
+    #[command(subcommand)]
+    pub action: Option<ToolsAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ToolsAction {
+    #[command(about = "List custom tools from config and tool files")]
+    List {
+        #[arg(long, help = "Emit the tool list as JSON")]
+        json: bool,
+    },
+    #[command(about = "Validate one tool file, or every discovered tool file")]
+    Validate {
+        #[arg(help = "Tool file to validate")]
+        path: Option<PathBuf>,
+    },
+    #[command(about = "Write a template tool file into .tippletree/tools")]
+    New {
+        #[arg(help = "Tool name")]
+        name: String,
+        #[arg(long, help = "Directory to write into instead of .tippletree/tools")]
+        dir: Option<PathBuf>,
+    },
+}
+
+#[derive(Args, Debug)]
+pub struct MultiArgs {
+    #[arg(help = "Prompt sent to every repository")]
+    pub prompt: Vec<String>,
+    #[arg(
+        long = "repo",
+        help = "Repository directory (repeatable; defaults to [multi_repo] repos)"
+    )]
+    pub repos: Vec<PathBuf>,
+    #[arg(long, help = "Do not open pull requests after each run")]
+    pub no_pr: bool,
+    #[arg(long, help = "Emit the summary as JSON")]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
 pub struct WorkspaceArgs {
     #[command(subcommand)]
     pub action: Option<WorkspaceAction>,
@@ -2000,6 +2116,34 @@ pub enum WorkspaceAction {
     },
     #[command(about = "Import shared sessions, memory, and permissions into this machine")]
     Apply,
+    #[command(about = "List workspace members and their roles")]
+    Members {
+        #[command(subcommand)]
+        action: Option<WorkspaceMembersAction>,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum WorkspaceMembersAction {
+    #[command(about = "Add a member with a role")]
+    Add {
+        #[arg(help = "Member name")]
+        name: String,
+        #[arg(help = "Role: owner, editor, or viewer")]
+        role: String,
+    },
+    #[command(about = "Change a member's role")]
+    Set {
+        #[arg(help = "Member name")]
+        name: String,
+        #[arg(help = "Role: owner, editor, or viewer")]
+        role: String,
+    },
+    #[command(about = "Remove a member")]
+    Remove {
+        #[arg(help = "Member name")]
+        name: String,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -2025,6 +2169,31 @@ pub enum SyncAction {
         #[arg(help = "Git URL of the settings and session sync repository")]
         url: String,
     },
+    #[command(about = "Serve a sync hub that stores records for other machines")]
+    Serve {
+        #[arg(long, default_value = "8787", help = "Port to listen on")]
+        port: u16,
+        #[arg(
+            long,
+            help = "Bearer token clients must present (or TIPPLETREE_SYNC_TOKEN)"
+        )]
+        token: Option<String>,
+        #[arg(long, help = "Directory that stores hub workspaces")]
+        storage: Option<PathBuf>,
+    },
+    #[command(about = "Point this machine at a sync hub")]
+    Connect {
+        #[arg(help = "Hub URL, e.g. http://host:8787")]
+        url: String,
+        #[arg(help = "Bearer token for the hub")]
+        token: String,
+        #[arg(long, help = "Workspace name to sync with (default: default)")]
+        workspace: Option<String>,
+    },
+    #[command(about = "Upload local settings and sessions to the sync hub")]
+    Upload,
+    #[command(about = "Download settings and sessions from the sync hub")]
+    Download,
 }
 
 #[derive(Args, Debug)]
@@ -2591,6 +2760,106 @@ pub fn format_model_roles(
                     .map(|effort| format!(" · reasoning {effort}"))
                     .unwrap_or_default();
                 out.push_str(&format!("    {tool:<12} {}{reasoning}\n", primary.label()));
+            }
+        }
+    }
+    out
+}
+
+pub fn format_model_routes(
+    config: &Config,
+    session_provider: &str,
+    session_model: &str,
+    provider_names: &[String],
+) -> String {
+    let mut out = String::new();
+    let session_label = format!("{session_provider}/{session_model}");
+    out.push_str(&format!("Model routes (session {session_label})\n"));
+    let names: std::collections::BTreeSet<String> = provider_names
+        .iter()
+        .map(|name| name.to_ascii_lowercase())
+        .collect();
+    let fallbacks = &config.general.fallback_models;
+    if config.routing.enabled && !config.routing.tiers.is_empty() {
+        let tiers: Vec<String> = config.routing.tiers.keys().cloned().collect();
+        out.push_str(&format!(
+            "  policy tiers: {}{}\n",
+            tiers.join(", "),
+            config
+                .routing
+                .default_tier
+                .as_deref()
+                .map(|tier| format!(" (default: {tier})"))
+                .unwrap_or_default()
+        ));
+    }
+    let roles = [
+        ("planner", tipple_loop::ModelRole::Planner),
+        ("coder", tipple_loop::ModelRole::Coder),
+        ("summariser", tipple_loop::ModelRole::Summariser),
+        ("subagent", tipple_loop::ModelRole::Subagent),
+        ("reviewer", tipple_loop::ModelRole::Reviewer),
+    ];
+    for (name, role) in roles {
+        let decisions = tipple_loop::explain_role_routes(
+            &config.roles,
+            &config.routing,
+            fallbacks,
+            session_provider,
+            session_model,
+            role,
+            None,
+            &names,
+        );
+        let Some(primary) = decisions.first() else {
+            continue;
+        };
+        out.push_str(&format!(
+            "  {name:<10} {}  [{}]\n",
+            primary.route.label(),
+            primary.reason
+        ));
+        for decision in decisions.iter().skip(1) {
+            out.push_str(&format!(
+                "             fallback {}  [{}]\n",
+                decision.route.label(),
+                decision.reason
+            ));
+        }
+    }
+    let tool_names: std::collections::BTreeSet<String> = config
+        .roles
+        .tools
+        .keys()
+        .chain(config.routing.tool_tiers.keys())
+        .cloned()
+        .collect();
+    if !tool_names.is_empty() {
+        out.push_str("  tool routes:\n");
+        for tool in tool_names {
+            let decisions = tipple_loop::explain_role_routes(
+                &config.roles,
+                &config.routing,
+                fallbacks,
+                session_provider,
+                session_model,
+                tipple_loop::ModelRole::Subagent,
+                Some(&tool),
+                &names,
+            );
+            if let Some(primary) = decisions.first() {
+                out.push_str(&format!(
+                    "    {tool:<12} {}  [{}]\n",
+                    primary.route.label(),
+                    primary.reason
+                ));
+                for decision in decisions.iter().skip(1) {
+                    out.push_str(&format!(
+                        "                 fallback {}  [{}]\n",
+                        decision.route.label(),
+                        decision.reason
+                    ));
+                }
             }
         }
     }
@@ -3977,11 +4246,15 @@ async fn review_command(args: ReviewArgs) -> Output {
         &writer_model,
         &provider_names,
     );
-    let outcome = tipple_loop::run_second_opinion(
+    let checklist = tipple_config::review_checklist::load_review_checklist(&cwd)
+        .map(|checklist| tipple_config::review_checklist::prompt_section(&checklist))
+        .filter(|section| !section.is_empty());
+    let outcome = tipple_loop::run_second_opinion_with_checklist(
         &second,
         "manual review --diff",
         "working-tree changes",
         &diff,
+        checklist.as_deref(),
         &routes,
         &providers,
     )
@@ -4373,6 +4646,20 @@ fn models_command(args: ModelsArgs) -> Output {
     let provider_names = tipple_provider::ProviderRegistry::from_config(&config).names();
     let default_provider = select_provider(&config, &provider_names, None);
     let default_model = select_model(&config, &default_provider, None);
+    if args.routes
+        || args
+            .provider
+            .as_deref()
+            .map(|value| value.eq_ignore_ascii_case("routes"))
+            .unwrap_or(false)
+    {
+        return Output::ok(format_model_routes(
+            &config,
+            &default_provider,
+            &default_model,
+            &provider_names,
+        ));
+    }
     if args.roles
         || args
             .provider
@@ -6034,6 +6321,193 @@ fn undo_command(args: UndoArgs) -> Output {
     }
 }
 
+fn format_undo_tree_turns(snapshots: &[tipple_tools::TurnSnapshot]) -> String {
+    if snapshots.is_empty() {
+        return "no turns captured for this session\n".to_string();
+    }
+    let mut out = String::new();
+    for snapshot in snapshots {
+        out.push_str(&format!(
+            "{:>3}  {}  {:>4} files  {}\n",
+            snapshot.turn,
+            format_timestamp(snapshot.timestamp),
+            snapshot.files.len(),
+            snapshot.label
+        ));
+    }
+    out
+}
+
+fn format_undo_tree_changes(changes: &[tipple_tools::FileChange]) -> String {
+    if changes.is_empty() {
+        return "no file changes in this turn\n".to_string();
+    }
+    let mut out = String::new();
+    for change in changes {
+        out.push_str(&format!(
+            "{}  {}  ({} -> {} bytes)\n",
+            change.status.label(),
+            change.path,
+            change.before_size,
+            change.after_size
+        ));
+    }
+    out
+}
+
+fn format_undo_tree_restore(report: &tipple_tools::TurnRestoreReport) -> String {
+    if report.has_conflicts() {
+        let mut out = format!(
+            "cannot restore turn {}: {} file(s) would be overwritten\n",
+            report.turn,
+            report.conflicts.len()
+        );
+        for conflict in &report.conflicts {
+            out.push_str(&format!("  {}: {}\n", conflict.path, conflict.reason));
+        }
+        out.push_str("re-run with --force to overwrite, or restore a single file with --path\n");
+        return out;
+    }
+    if !report.applied {
+        return format!(
+            "workspace already matches turn {} ({} file(s) unchanged)\n",
+            report.turn, report.unchanged
+        );
+    }
+    let mut out = format!("restored turn {}\n", report.turn);
+    for path in &report.restored {
+        out.push_str(&format!("  restored {path}\n"));
+    }
+    for path in &report.removed {
+        out.push_str(&format!("  removed {path}\n"));
+    }
+    if let Some(snapshot) = report.snapshot {
+        out.push_str(&format!("recorded as turn {snapshot}\n"));
+    }
+    out
+}
+
+fn undo_tree_command(args: UndoTreeArgs) -> Output {
+    let sessions = tipple_session::SessionStore::default_store();
+    let session_id = match &args.session {
+        Some(id) => id.clone(),
+        None => match sessions.list() {
+            Ok(summaries) => summaries
+                .first()
+                .map(|summary| summary.id.clone())
+                .unwrap_or_else(|| "default".to_string()),
+            Err(err) => return Output::error(format!("tipple undo-tree: {err}")),
+        },
+    };
+    let tree = tipple_tools::UndoTree::default_state();
+    match args.action.unwrap_or(UndoTreeAction::List { json: false }) {
+        UndoTreeAction::List { json } => {
+            let snapshots = match tree.list(&session_id) {
+                Ok(snapshots) => snapshots,
+                Err(err) => return Output::error(format!("tipple undo-tree: {err}")),
+            };
+            if json {
+                let body = match serde_json::to_string_pretty(&snapshots) {
+                    Ok(body) => body,
+                    Err(err) => return Output::error(format!("tipple undo-tree: {err}")),
+                };
+                return Output::ok(format!("{body}\n"));
+            }
+            Output::ok(format_undo_tree_turns(&snapshots))
+        }
+        UndoTreeAction::Capture { label, cwd } => {
+            let workspace = cwd
+                .map(PathBuf::from)
+                .or_else(|| std::env::current_dir().ok())
+                .unwrap_or_else(|| PathBuf::from("."));
+            match tree.capture(&session_id, &workspace, &label) {
+                Ok(snapshot) => Output::ok(format!(
+                    "captured turn {} ({} files)\n",
+                    snapshot.turn,
+                    snapshot.files.len()
+                )),
+                Err(err) => Output::error(format!("tipple undo-tree: {err}")),
+            }
+        }
+        UndoTreeAction::Diff { turn, path, json } => {
+            if let Some(path) = path {
+                return match tree.file_diff(&session_id, turn, &path) {
+                    Ok(diff) if json => Output::ok(format!(
+                        "{}\n",
+                        serde_json::json!({ "turn": turn, "path": path, "diff": diff })
+                    )),
+                    Ok(diff) => Output::ok(diff),
+                    Err(err) => Output::error(format!("tipple undo-tree: {err}")),
+                };
+            }
+            let changes = match tree.changes(&session_id, turn) {
+                Ok(changes) => changes,
+                Err(err) => return Output::error(format!("tipple undo-tree: {err}")),
+            };
+            if json {
+                let rows: Vec<serde_json::Value> = changes
+                    .iter()
+                    .map(|change| {
+                        serde_json::json!({
+                            "path": change.path,
+                            "status": change.status.label(),
+                            "before_size": change.before_size,
+                            "after_size": change.after_size,
+                        })
+                    })
+                    .collect();
+                return Output::ok(format!("{}\n", serde_json::Value::Array(rows)));
+            }
+            Output::ok(format_undo_tree_changes(&changes))
+        }
+        UndoTreeAction::Restore {
+            turn,
+            path,
+            force,
+            cwd,
+            json,
+        } => {
+            let workspace = cwd
+                .map(PathBuf::from)
+                .or_else(|| std::env::current_dir().ok())
+                .unwrap_or_else(|| PathBuf::from("."));
+            let report = match tree.restore(&session_id, &workspace, turn, path.as_deref(), force) {
+                Ok(report) => report,
+                Err(err) => return Output::error(format!("tipple undo-tree: {err}")),
+            };
+            if json {
+                let body = serde_json::json!({
+                    "turn": report.turn,
+                    "applied": report.applied,
+                    "restored": report.restored,
+                    "removed": report.removed,
+                    "unchanged": report.unchanged,
+                    "conflicts": report
+                        .conflicts
+                        .iter()
+                        .map(|conflict| serde_json::json!({ "path": conflict.path, "reason": conflict.reason }))
+                        .collect::<Vec<_>>(),
+                    "snapshot": report.snapshot,
+                });
+                let text = format_undo_tree_restore(&report);
+                if report.has_conflicts() {
+                    return Output {
+                        stdout: format!("{body}\n"),
+                        stderr: text,
+                        code: 1,
+                    };
+                }
+                return Output::ok(format!("{body}\n"));
+            }
+            let text = format_undo_tree_restore(&report);
+            if report.has_conflicts() {
+                return Output::error(text.trim_end().to_string());
+            }
+            Output::ok(text)
+        }
+    }
+}
+
 fn format_turns(turns: &[tipple_session::SessionTurn]) -> String {
     if turns.is_empty() {
         return "no turns in this session\n".to_string();
@@ -7472,6 +7946,7 @@ fn command_label(command: Option<&Command>) -> &'static str {
         Some(Command::Doctor) => "doctor",
         Some(Command::Hooks(_)) => "hooks",
         Some(Command::Undo(_)) => "undo",
+        Some(Command::UndoTree(_)) => "undo-tree",
         Some(Command::Snapshot(_)) => "snapshot",
         Some(Command::Bisect(_)) => "bisect",
         Some(Command::Skills(_)) => "skills",
@@ -7568,6 +8043,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Knowledge(args)) => knowledge_command(args),
         Some(Command::Hooks(args)) => with_runtime(hooks_command(args)),
         Some(Command::Undo(args)) => undo_command(args),
+        Some(Command::UndoTree(args)) => undo_tree_command(args),
         Some(Command::Rewind(args)) => rewind_command(args),
         Some(Command::Snapshot(args)) => snapshot_command(args),
         Some(Command::Preview(args)) => with_runtime(preview_command(args)),
@@ -7594,6 +8070,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Bug(args)) => telemetry_commands::bug_command(args),
         Some(Command::Attach(args)) => attach_commands::attach_command(args),
         Some(Command::Review(args)) => with_runtime(review_command(args)),
+        Some(Command::Checklist(args)) => checklist_commands::checklist_command(args),
         Some(Command::Approvals(args)) => approval_commands::approvals_command(args),
         Some(Command::FixLast(args)) => {
             with_runtime(fix_last_commands::fix_last_command(args, demo))
@@ -7616,6 +8093,8 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Docs(args)) => docs_commands::docs_command(args),
         Some(Command::Sync(args)) => sync_commands::sync_command(args),
         Some(Command::Workspace(args)) => workspace_commands::workspace_command(args),
+        Some(Command::Tools(args)) => tools_commands::tools_command(args),
+        Some(Command::Multi(args)) => multi_commands::multi_command(args),
         Some(Command::Update(args)) => with_runtime(update_command(args)),
         Some(Command::Config(args)) => config_command(args),
         Some(Command::Mcp(args)) => with_runtime(mcp_commands::mcp_command(args)),

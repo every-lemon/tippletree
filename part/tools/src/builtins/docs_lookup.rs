@@ -151,6 +151,22 @@ fn crate_candidates(krate: &str, item: &str, version: &str) -> Vec<String> {
         .collect()
 }
 
+fn apply_base(candidates: Vec<String>, base: Option<&str>, default_base: &str) -> Vec<String> {
+    match base {
+        Some(base) => {
+            let base = base.trim_end_matches('/');
+            candidates
+                .into_iter()
+                .map(|url| match url.strip_prefix(default_base) {
+                    Some(rest) => format!("{base}{rest}"),
+                    None => url,
+                })
+                .collect()
+        }
+        None => candidates,
+    }
+}
+
 fn check_policy(ctx: &ToolContext, url: &str) -> Result<(), ToolError> {
     let result = match &ctx.sandbox {
         Some(sandbox) => sandbox.check_url(url),
@@ -365,6 +381,7 @@ impl Tool for DocsLookupTool {
                 },
                 "crate": {"type": "string", "description": "Crate name for source=crate when the query is a bare item"},
                 "version": {"type": "string", "description": "Crate documentation version (default latest)"},
+                "base_url": {"type": "string", "description": "Override the documentation origin (for example a local rustdoc server or mirror)"},
                 "limit": {"type": "integer", "description": "Maximum project documentation matches (default 8, max 25)"},
                 "max_chars": {"type": "integer", "description": "Maximum characters of remote documentation to return (default 6000, max 20000)"}
             },
@@ -388,6 +405,15 @@ impl Tool for DocsLookupTool {
             .get("version")
             .and_then(Value::as_str)
             .unwrap_or("latest");
+        let base_url = input.get("base_url").and_then(Value::as_str);
+        if let Some(base) = base_url {
+            let lower = base.to_ascii_lowercase();
+            if !(lower.starts_with("http://") || lower.starts_with("https://")) {
+                return Err(ToolError::InvalidArgs(
+                    "base_url must start with http:// or https://".to_string(),
+                ));
+            }
+        }
         let limit = input
             .get("limit")
             .and_then(Value::as_u64)
@@ -426,7 +452,11 @@ impl Tool for DocsLookupTool {
         };
         match source {
             "std" => {
-                let candidates = std_candidates(query).map_err(ToolError::InvalidArgs)?;
+                let candidates = apply_base(
+                    std_candidates(query).map_err(ToolError::InvalidArgs)?,
+                    base_url,
+                    "https://doc.rust-lang.org",
+                );
                 match lookup_remote(ctx, &candidates, max_chars).await {
                     Ok(content) => Ok(ToolOutput {
                         is_error: false,
@@ -452,7 +482,11 @@ impl Tool for DocsLookupTool {
                 if krate.is_empty() || krate.contains('/') || krate.contains(' ') {
                     return Err(ToolError::InvalidArgs("invalid crate name".to_string()));
                 }
-                let candidates = crate_candidates(&krate, query, version);
+                let candidates = apply_base(
+                    crate_candidates(&krate, query, version),
+                    base_url,
+                    "https://docs.rs",
+                );
                 match lookup_remote(ctx, &candidates, max_chars).await {
                     Ok(content) => Ok(ToolOutput {
                         is_error: false,

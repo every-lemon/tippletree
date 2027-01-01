@@ -106,6 +106,28 @@ fn wait_for_exit(child: &mut Child, timeout_ms: u64) -> Option<std::process::Exi
     None
 }
 
+fn quit_tui(
+    child: &mut Child,
+    writer: &mut File,
+    attempts: usize,
+    per_attempt_ms: u64,
+) -> Option<std::process::ExitStatus> {
+    for attempt in 0..attempts {
+        if attempt > 0 {
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        let _ = writer.write_all(b"\x1b");
+        let _ = writer.flush();
+        std::thread::sleep(Duration::from_millis(150));
+        let _ = writer.write_all(b"q");
+        let _ = writer.flush();
+        if let Some(status) = wait_for_exit(child, per_attempt_ms) {
+            return Some(status);
+        }
+    }
+    None
+}
+
 fn tail(text: &str, chars: usize) -> String {
     let collected: Vec<char> = text.chars().collect();
     let start = collected.len().saturating_sub(chars);
@@ -188,24 +210,12 @@ fn tui_in_pty_streams_demo_reply_and_restores_terminal() {
     );
     send("\x1b");
     std::thread::sleep(Duration::from_millis(300));
-    let mut status = None;
-    for attempt in 0..5 {
-        if attempt > 0 {
-            send("\x1b");
-            std::thread::sleep(Duration::from_millis(200));
-        }
-        send("q");
-        status = wait_for_exit(&mut child, 5_000);
-        if status.is_some() {
-            break;
-        }
-    }
-
+    drop(send);
+    let status = quit_tui(&mut child, &mut writer, 8, 5_000);
     if status.is_none() {
         let _ = child.kill();
         let _ = child.wait();
     }
-    drop(send);
     drop(writer);
     let _ = reader_thread.join();
     let output = captured_text(&captured);
@@ -304,13 +314,12 @@ fn tui_explain_command_sends_fenced_prompt() {
     std::thread::sleep(Duration::from_millis(300));
     send("\x1b");
     std::thread::sleep(Duration::from_millis(300));
-    send("q");
-    let status = wait_for_exit(&mut child, 12_000);
+    drop(send);
+    let status = quit_tui(&mut child, &mut writer, 8, 5_000);
     if status.is_none() {
         let _ = child.kill();
         let _ = child.wait();
     }
-    drop(send);
     drop(writer);
     let _ = reader_thread.join();
     let output = captured_text(&captured);

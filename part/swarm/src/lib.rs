@@ -570,4 +570,129 @@ mod tests {
         assert!(reloaded.next().unwrap().is_none());
         let _ = fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn status_labels_and_open_flags_match_their_variants() {
+        assert_eq!(TaskStatus::Open.label(), "open");
+        assert_eq!(TaskStatus::Claimed.label(), "claimed");
+        assert_eq!(TaskStatus::Blocked.label(), "blocked");
+        assert_eq!(TaskStatus::Done.label(), "done");
+        assert!(TaskStatus::Open.is_open());
+        assert!(!TaskStatus::Claimed.is_open());
+        assert!(!TaskStatus::Blocked.is_open());
+        assert!(!TaskStatus::Done.is_open());
+        assert_eq!(QueueStatus::Queued.label(), "queued");
+        assert_eq!(QueueStatus::Merged.label(), "merged");
+        assert_eq!(QueueStatus::Failed.label(), "failed");
+        assert_eq!(QueueStatus::Cancelled.label(), "cancelled");
+        assert!(QueueStatus::Queued.is_queued());
+        assert!(!QueueStatus::Merged.is_queued());
+        assert!(!QueueStatus::Failed.is_queued());
+        assert!(!QueueStatus::Cancelled.is_queued());
+    }
+
+    #[test]
+    fn blank_inputs_and_unknown_ids_are_rejected() {
+        let root = temp_root("invalid");
+        let board = SwarmBoard::new(&root);
+        let queue = MergeQueue::new(&root);
+        let task = board
+            .add("triage bug", "   ", Some("   "), Some("   "))
+            .unwrap();
+        assert_eq!(task.status, TaskStatus::Open);
+        assert_eq!(task.owner, None);
+        assert_eq!(task.branch, None);
+        assert_eq!(task.description, "");
+        assert!(matches!(
+            board.claim("T-1", "   ", false).unwrap_err(),
+            SwarmError::Invalid(_)
+        ));
+        assert!(matches!(
+            board.claim("T-9", "alice", false).unwrap_err(),
+            SwarmError::NotFound(_)
+        ));
+        assert!(matches!(
+            board.release("T-9").unwrap_err(),
+            SwarmError::NotFound(_)
+        ));
+        assert!(board.get("T-9").unwrap().is_none());
+        assert!(matches!(
+            queue.enqueue("   ", None, None).unwrap_err(),
+            SwarmError::Invalid(_)
+        ));
+        assert!(matches!(
+            queue.complete("Q-9").unwrap_err(),
+            SwarmError::NotFound(_)
+        ));
+        assert!(matches!(
+            queue.fail("Q-9", "boom").unwrap_err(),
+            SwarmError::NotFound(_)
+        ));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn corrupt_state_files_report_invalid_json() {
+        let root = temp_root("corrupt");
+        fs::write(root.join("board.json"), "{not json").unwrap();
+        fs::write(root.join("queue.json"), "{not json").unwrap();
+        let board = SwarmBoard::new(&root);
+        let queue = MergeQueue::new(&root);
+        assert!(matches!(board.list().unwrap_err(), SwarmError::Invalid(_)));
+        assert!(matches!(queue.list().unwrap_err(), SwarmError::Invalid(_)));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn concurrent_adds_keep_every_task_with_unique_ids() {
+        let root = temp_root("concurrent");
+        let mut handles = Vec::new();
+        for worker in 0..6 {
+            let root = root.clone();
+            handles.push(std::thread::spawn(move || {
+                let board = SwarmBoard::new(&root);
+                for index in 0..5 {
+                    board
+                        .add(
+                            &format!("worker {worker} task {index}"),
+                            "",
+                            Some(&format!("worker-{worker}")),
+                            None,
+                        )
+                        .unwrap();
+                }
+            }));
+        }
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        let board = SwarmBoard::new(&root);
+        let tasks = board.list().unwrap();
+        assert_eq!(tasks.len(), 30);
+        let mut ids: Vec<String> = tasks.iter().map(|task| task.id.clone()).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), 30);
+        let queue = MergeQueue::new(&root);
+        let mut handles = Vec::new();
+        for worker in 0..4 {
+            let root = root.clone();
+            handles.push(std::thread::spawn(move || {
+                let queue = MergeQueue::new(&root);
+                let item = queue
+                    .enqueue(&format!("agent/{worker}"), None, None)
+                    .unwrap();
+                item.id
+            }));
+        }
+        let mut queue_ids: Vec<String> = handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap())
+            .collect();
+        queue_ids.sort();
+        queue_ids.dedup();
+        assert_eq!(queue_ids.len(), 4);
+        assert_eq!(queue.list().unwrap().len(), 4);
+        let _ = fs::remove_dir_all(&root);
+    }
 }
