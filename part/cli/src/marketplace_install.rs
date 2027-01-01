@@ -132,7 +132,11 @@ pub fn unpack_archive(bytes: &[u8], dest: &Path, gzipped: bool) -> Result<(), St
             continue;
         }
         if !entry_type.is_file() {
-            continue;
+            return Err(format!(
+                "marketplace archive contains unsupported entry type `{:?}` at `{}`",
+                entry_type,
+                path.display()
+            ));
         }
         total = total.saturating_add(entry.size());
         if total > MAX_UNPACKED_BYTES {
@@ -352,6 +356,25 @@ mod tests {
         let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
         std::io::Write::write_all(&mut encoder, &tar_bytes).unwrap();
         encoder.finish().unwrap()
+    }
+
+    #[test]
+    fn unpack_archive_rejects_non_regular_entries() {
+        let root = temp_root("symlink");
+        let dest = root.join("out");
+        let mut builder = tar::Builder::new(Vec::new());
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(tar::EntryType::Symlink);
+        header.set_size(0);
+        header.set_mode(0o777);
+        header.set_link_name("target").unwrap();
+        builder
+            .append_data(&mut header, "plugin/link", std::io::empty())
+            .unwrap();
+        let archive = builder.into_inner().unwrap();
+        let err = unpack_archive(&archive, &dest, false).unwrap_err();
+        assert!(err.contains("unsupported entry type"), "{err}");
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
