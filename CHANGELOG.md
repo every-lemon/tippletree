@@ -6,6 +6,7 @@ First release of TippleTree, a terminal coding agent.
 
 ### CLI
 
+- Prompt snippet library: built-in `explain`, `review`, `tests`, `refactor`, and `commit` snippets plus user snippets from `$XDG_CONFIG_HOME/tippletree/snippets/*.md` and `.tippletree/snippets/*.md` (project overrides global/built-in), with `$ARGUMENTS` expansion, `tipple snippets list|show`, and chat/TUI `/snippet <name> [args]`.
 - Changelog generation: `tipple changelog` reads git history and renders a
   markdown section grouped into `### Added`, `### Changed`, `### Fixed`, and
   `### Removed` from the repository's `Added for ...` subjects, conventional

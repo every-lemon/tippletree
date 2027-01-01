@@ -20,6 +20,7 @@ pub mod reload;
 pub mod secret_manager;
 pub mod secrets;
 pub mod skills;
+pub mod snippets;
 pub mod telemetry;
 
 pub use agents::{AgentDefinition, AgentLoadReport, AgentLoader, AgentMode};
@@ -62,6 +63,7 @@ pub use skills::{
     parse_skill, SkillDefinition, SkillError, SkillInvocation, SkillLoadReport, SkillLoader,
     SkillResolver,
 };
+pub use snippets::{builtin_snippets, expand_snippet, Snippet, SnippetLoadReport, SnippetLoader};
 pub use telemetry::{
     Telemetry, TelemetryEvent, TelemetrySummary, MAX_TELEMETRY_EVENTS, TELEMETRY_DIR,
     TELEMETRY_FILE,

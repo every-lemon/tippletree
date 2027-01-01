@@ -165,6 +165,10 @@ writes `config.toml` for you.
   and `migrate` ship in the binary with prompts, tool allowlists, permission
   postures, and default model roles; user files of the same name override them
   and listings show `builtin` vs user source.
+- Prompt snippet library: built-in `explain`, `review`, `tests`, `refactor`,
+  and `commit` snippets plus user snippets in config/project `snippets/*.md`,
+  listed and shown by `tipple snippets list|show`, expandable with
+  `/snippet <name> [args]` in chat and the TUI.
 - Role-based model routing (`[roles]` planner/coder/summariser/subagent plus per-tool overrides): per-role provider, model, reasoning effort, ordered fallback routes with backoff, auth-failure reporting, cost-aware summariser defaults, and `tipple models roles`.
 - Policy presets (`strict` / `balanced` / `yolo`) that set a baseline for tool
   permissions, Safeguard mode, subagents, and auto-PR, plus a JSONL tool-call

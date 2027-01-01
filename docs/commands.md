@@ -82,7 +82,7 @@ tipple --demo
 
 The TUI has a `/` palette (`/agent`, `/skill`, `/compact`, `/undo`,
 `/checkpoints`, `/diff`, `/copy`, `/tool`, `/export`, `/usage`, `/cwd`, `/memory`, `/permissions`, `/model`, `/sessions`,
-`/new`, `/fork [label]`, `/settings`, `/theme [name|editor]`, `/images`, `/language [code]`, `/screen-reader`, `/edit`, `/rewind [n]`, `/open <path>[:line]`, `/search <query>`, `/find`, `/explain [text]`, `/mouse`, `/animations`, `/clear`,
+`/new`, `/fork [label]`, `/snippet [name] [args]`, `/settings`, `/theme [name|editor]`, `/images`, `/language [code]`, `/screen-reader`, `/edit`, `/rewind [n]`, `/open <path>[:line]`, `/search <query>`, `/find`, `/explain [text]`, `/mouse`, `/animations`, `/clear`,
 `/help`, `/quit`), `@` file mentions (including image attachments such as
 `@shot.png`), `Ctrl+V` clipboard image attachments (Linux `wl-paste`/`xclip`), command
 templates, and an `@`-mention context injector. `Ctrl+Shift+E` (or
@@ -439,6 +439,7 @@ Slash commands:
 | `/sessions` | list saved sessions |
 | `/resume <id>` | continue a saved session |
 | `/new` | start a new session |
+| `/snippet <name> [args]` | expand a prompt snippet into a new turn (`/snippets` lists them) |
 | `/fork [label]` | copy the current session into an independent branch and switch to it |
 | `/forks` | list forks of the current session with last answers and token usage |
 | `/compare <a> <b>` | show two sessions' last answers, changed files, and usage side by side |
@@ -456,6 +457,20 @@ Chat sessions persist in the state dir just like `tipple run` and the TUI.
 tipple chat
 tipple -i
 tipple chat --resume abc123
+```
+
+### `tipple snippets`
+
+Prompt snippets are reusable prompts with `$ARGUMENTS` substitution. Five ship
+built in (`explain`, `review`, `tests`, `refactor`, `commit`); user snippets
+live in `$XDG_CONFIG_HOME/tippletree/snippets/*.md` and
+`.tippletree/snippets/*.md` (project overrides global and built-ins). Use
+`tipple snippets list` and `tipple snippets show <name>` to inspect them; chat
+and TUI expand them with `/snippet <name> [args]`.
+
+```sh
+tipple snippets list
+tipple snippets show tests
 ```
 
 ## `tipple agent`
