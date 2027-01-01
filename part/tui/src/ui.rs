@@ -5294,7 +5294,7 @@ mod tests {
         draw(&mut frame, &mut state);
         let text = buffer_text(&buffer);
         let toast_row = text.lines().nth(1).unwrap_or_default();
-        assert!(toast_row.contains("界界界"), "{toast_row:?}");
+        assert_eq!(toast_row.matches('界').count(), 3, "{toast_row:?}");
     }
 
     #[test]
