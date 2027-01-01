@@ -174,6 +174,35 @@ fn init_work_tree(root: &Path) {
         .status()
         .unwrap();
     assert!(init.success());
+    let email = Command::new("git")
+        .args(["config", "user.email", "test@example.com"])
+        .current_dir(&work)
+        .status()
+        .unwrap();
+    assert!(email.success());
+    let name = Command::new("git")
+        .args(["config", "user.name", "Test"])
+        .current_dir(&work)
+        .status()
+        .unwrap();
+    assert!(name.success());
+    fs::write(
+        work.join("src").join("lib.rs"),
+        "pub fn run(input: &str) {\n    println!(\"{input}\");\n}\n",
+    )
+    .unwrap();
+    let add = Command::new("git")
+        .args(["add", "-A"])
+        .current_dir(&work)
+        .status()
+        .unwrap();
+    assert!(add.success());
+    let commit = Command::new("git")
+        .args(["commit", "-q", "-m", "initial"])
+        .current_dir(&work)
+        .status()
+        .unwrap();
+    assert!(commit.success());
     fs::write(
         work.join("src").join("lib.rs"),
         "pub fn run(input: &str) {\n    std::process::Command::new(input).status().unwrap();\n}\n",
