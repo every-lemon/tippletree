@@ -320,7 +320,8 @@ writes `config.toml` for you.
   `pyright`, `pylsp`), Go (`gopls`), and Rust (`rust-analyzer`) with
   automatic server detection, initialize/didOpen/didChange handling,
   diagnostics for edited files appended to edit results, hover, definition,
-  and document symbols; see [docs/lsp.md](docs/lsp.md).
+  document symbols, find references, multi-file rename, and code action
+  listing/apply; see [docs/lsp.md](docs/lsp.md).
 - Browser automation: `browser` drives a headless Chromium/Chrome session
   over the DevTools protocol — navigate, click, type, evaluate, read text, wait
   for selectors, set the viewport, and capture screenshots; see
