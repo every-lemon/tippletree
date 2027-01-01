@@ -5,6 +5,13 @@
 First release of TippleTree, a terminal coding agent.
 
 ### CLI
+- Session tags, pinning, folders, and transcript bookmarks: `tipple sessions
+  tag|untag|pin|unpin|folder|bookmark|bookmarks|unbookmark` with `--tag`,
+  `--folder`, and `--pinned` filters on `tipple sessions list`; pinned sessions
+  sort first; the TUI session picker pins (`p`), tags (`t`), and files (`f`)
+  sessions and shows markers and metadata; `b` bookmarks the last reply or
+  selected transcript block and `B` jumps to the next bookmark, with `★`
+  markers in the transcript.
 - Consensus edits: `[second_opinion] consensus = true` gates `write`, `edit`, and `apply_patch` (configurable via `consensus_tools`) on approval from a different reviewer model route before the tool runs, returning the rejection reason to the agent; `block_on_unavailable` controls fail-closed behavior when no reviewer route is reachable.
 - Offline mode: `--offline`, `TIPPLETREE_OFFLINE=1`, or `[general] offline = true` refuses network tools (`web_search`, `web_fetch`, issue tracker), disables update checks, and allows only local model providers (`ollama` or a localhost `base_url`); `tipple config set general.offline true` edits the setting.
 

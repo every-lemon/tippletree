@@ -243,7 +243,13 @@ writes `config.toml` for you.
 - Session picker (`/sessions`): resume, create, rename, delete, search (ranked
   results show the matching turn and jump straight to it)
   (type to filter through the core search with matching snippets), export
-  (`e`) or import (`i`) sessions; titles show in the picker and status bar.
+  (`e`) or import (`i`) sessions, pin (`p`), tag (`t`), or move to a folder
+  (`f`); pinned sessions sort first with `★`, tags and folders show in the
+  picker, and titles show in the picker and status bar.
+- Session metadata and transcript bookmarks: `tipple sessions tag|untag|pin|
+  unpin|folder|bookmark|bookmarks|unbookmark` plus `--tag`, `--folder`, and
+  `--pinned` list filters; in the TUI transcript `b` bookmarks the last reply
+  (or the selected block in visual mode) and `B` jumps to the next bookmark.
 - Agent modes (`Ctrl+G` or `/agent <name>`): `general`, `plan`, `explore`
   (read-only), or a custom agent; the status bar shows the mode and the
   active permission mode (`auto` / `ask` / `plan`).

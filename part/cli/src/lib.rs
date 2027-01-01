@@ -3501,10 +3501,12 @@ fn session_folder_command(
 ) -> Result<String, tipple_session::SessionError> {
     let session = store.open(id)?;
     session.set_folder(name)?;
-    Ok(match name.map(str::trim).filter(|value| !value.is_empty()) {
-        Some(name) => format!("session {id} folder: {name}\n"),
-        None => format!("cleared folder for session {id}\n"),
-    })
+    Ok(
+        match name.map(str::trim).filter(|value| !value.is_empty()) {
+            Some(name) => format!("session {id} folder: {name}\n"),
+            None => format!("cleared folder for session {id}\n"),
+        },
+    )
 }
 
 fn session_bookmark_command(
@@ -3537,7 +3539,9 @@ fn session_bookmark_command(
         }
     };
     session.add_bookmark(message_index, &label)?;
-    Ok(format!("bookmarked message {message_index} in session {id}\n"))
+    Ok(format!(
+        "bookmarked message {message_index} in session {id}\n"
+    ))
 }
 
 fn session_unbookmark_command(
@@ -5189,6 +5193,51 @@ mod tests {
         assert!(text.contains("agent_stop"));
         assert!(text.contains("  500ms"));
         assert!(format_hooks(&[]).contains("no hooks configured"));
+    }
+
+    #[test]
+    fn session_listing_shows_pins_tags_and_folders_and_filters() {
+        let summaries = vec![
+            tipple_session::SessionSummary {
+                id: "aaa".to_string(),
+                created_at: 1,
+                updated_at: 2,
+                cwd: "/repo".to_string(),
+                model: "m".to_string(),
+                parent_id: None,
+                title: Some("Fix compile".to_string()),
+                tags: vec!["bug".to_string(), "ui".to_string()],
+                pinned: true,
+                folder: Some("release".to_string()),
+                message_count: 3,
+            },
+            tipple_session::SessionSummary {
+                id: "bbb".to_string(),
+                created_at: 1,
+                updated_at: 3,
+                cwd: "/repo".to_string(),
+                model: "m".to_string(),
+                parent_id: None,
+                title: None,
+                tags: vec!["ui".to_string()],
+                pinned: false,
+                folder: None,
+                message_count: 1,
+            },
+        ];
+        let text = format_sessions(&summaries);
+        assert!(text.contains("* Fix compile  aaa"));
+        assert!(text.contains("[release]"));
+        assert!(text.contains("#bug #ui"));
+        let pinned = filter_sessions(summaries.clone(), &[], None, true);
+        assert_eq!(pinned.len(), 1);
+        assert_eq!(pinned[0].id, "aaa");
+        let tagged = filter_sessions(summaries.clone(), &["#bug".to_string()], None, false);
+        assert_eq!(tagged.len(), 1);
+        let foldered = filter_sessions(summaries.clone(), &[], Some("release"), false);
+        assert_eq!(foldered.len(), 1);
+        let ui = filter_sessions(summaries, &["ui".to_string()], None, false);
+        assert_eq!(ui.len(), 2);
     }
 
     #[test]

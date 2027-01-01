@@ -1591,7 +1591,12 @@ mod tests {
         let first = store.create("/repo", "model").unwrap();
         let first_id = first.id().to_string();
         first
-            .set_tags(&["#bug".to_string(), "bug".to_string(), "".to_string(), "ui".to_string()])
+            .set_tags(&[
+                "#bug".to_string(),
+                "bug".to_string(),
+                "".to_string(),
+                "ui".to_string(),
+            ])
             .unwrap();
         first.set_pinned(true).unwrap();
         first.set_folder(Some("release")).unwrap();

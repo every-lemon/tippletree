@@ -692,6 +692,29 @@ and updates the index as new messages are written.
 | `--model <model>` | only sessions using that model |
 | `--since <days>` | only sessions updated in the last N days |
 | `--live` | only sessions currently hosted by a running server (`tipple sessions list --live` is equivalent) |
+| `--tag <tag>` | only sessions carrying this tag (repeatable) |
+| `--folder <name>` | only sessions in that folder |
+| `--pinned` | only pinned sessions |
+
+Session metadata lives in the session's own JSONL file as events, so it
+survives moves and exports:
+
+```sh
+tipple sessions tag abc123 bug ui       # add tags
+tipple sessions untag abc123 ui         # remove tags
+tipple sessions pin abc123              # pin to the top of the list
+tipple sessions unpin abc123
+tipple sessions folder abc123 release   # set a folder (omit the name to clear)
+tipple sessions list --tag bug --folder release --pinned
+tipple sessions bookmarks abc123
+tipple sessions bookmark abc123 4 "final answer"
+tipple sessions unbookmark abc123 4
+```
+
+Pinned sessions sort first and are marked `*` in `tipple sessions list`, with
+`[folder]` and `#tags` shown after the row. Transcript bookmarks are stored on
+the session by message index with an optional label (defaults to the start of
+the message text) and appear as `★` markers in the TUI transcript.
 
 ### `tipple attach [<session-id>]`
 

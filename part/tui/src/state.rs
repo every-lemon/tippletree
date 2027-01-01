@@ -5546,8 +5546,7 @@ impl TuiState {
             KeyCode::Char('f') => {
                 if selected > 0 {
                     if let Some(entry) = self.sessions.get(selected - 1) {
-                        self.session_folder_edit =
-                            Some(entry.folder.clone().unwrap_or_default());
+                        self.session_folder_edit = Some(entry.folder.clone().unwrap_or_default());
                     }
                 }
             }
@@ -7666,6 +7665,9 @@ mod tests {
             model: "m".to_string(),
             messages: 2,
             updated_at: 10,
+            tags: Vec::new(),
+            pinned: false,
+            folder: None,
         }])));
         state.session_picker = Some(SessionPicker {
             selected: 1,
@@ -7742,6 +7744,81 @@ mod tests {
     }
 
     #[test]
+    fn session_picker_pin_tag_and_folder_edits_emit_effects() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::SessionsLoaded(vec![SessionEntry {
+            id: "s1".to_string(),
+            title: Some("Fix".to_string()),
+            model: "m".to_string(),
+            messages: 1,
+            updated_at: 10,
+            tags: vec!["bug".to_string()],
+            pinned: false,
+            folder: None,
+        }])));
+        state.session_picker = Some(SessionPicker {
+            selected: 1,
+            confirm_delete: false,
+        });
+        let effects = state.apply(key(KeyCode::Char('p')));
+        assert_eq!(
+            effects,
+            vec![Effect::SetSessionPinned {
+                id: "s1".to_string(),
+                pinned: true
+            }]
+        );
+        assert!(state.sessions[0].pinned);
+        state.apply(key(KeyCode::Char('t')));
+        assert_eq!(state.session_tagging.as_deref(), Some("bug"));
+        typed(&mut state, " shell");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(
+            effects,
+            vec![Effect::SetSessionTags {
+                id: "s1".to_string(),
+                tags: vec!["bug".to_string(), "shell".to_string()]
+            }]
+        );
+        state.apply(key(KeyCode::Char('f')));
+        typed(&mut state, "release");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(
+            effects,
+            vec![Effect::SetSessionFolder {
+                id: "s1".to_string(),
+                folder: Some("release".to_string())
+            }]
+        );
+        assert_eq!(state.sessions[0].folder.as_deref(), Some("release"));
+    }
+
+    #[test]
+    fn transcript_bookmarks_toggle_and_jump() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(AppEvent::Delta("first reply".to_string())));
+        state.apply(Event::App(AppEvent::MessageCompleted));
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(AppEvent::Delta("second reply".to_string())));
+        state.apply(Event::App(AppEvent::MessageCompleted));
+        state.apply(key(KeyCode::Tab));
+        let effects = state.apply(key(KeyCode::Char('b')));
+        assert!(matches!(
+            effects.first(),
+            Some(Effect::AddBookmark { message_index, label })
+                if *message_index == 1 && label.contains("second reply")
+        ));
+        assert_eq!(state.bookmarks, vec![1]);
+        let effects = state.apply(key(KeyCode::Char('B')));
+        assert!(effects.is_empty());
+        assert_eq!(state.jump_target, Some(1));
+        let effects = state.apply(key(KeyCode::Char('b')));
+        assert_eq!(effects, vec![Effect::RemoveBookmark { message_index: 1 }]);
+        assert!(state.bookmarks.is_empty());
+    }
+
+    #[test]
     fn copy_last_code_block_extracts_fenced_content() {
         let mut state = TuiState::new();
         state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
@@ -7813,6 +7890,9 @@ mod tests {
             model: "m".to_string(),
             messages: 2,
             updated_at: 10,
+            tags: Vec::new(),
+            pinned: false,
+            folder: None,
         }])));
         state.session_id = "abc".to_string();
         assert_eq!(state.session_title().as_deref(), Some("Fix compile"));
@@ -7852,6 +7932,9 @@ mod tests {
             model: "m".to_string(),
             messages: 2,
             updated_at: 10,
+            tags: Vec::new(),
+            pinned: false,
+            folder: None,
         }])));
         state.session_picker = Some(SessionPicker {
             selected: 1,
@@ -8253,6 +8336,9 @@ mod tests {
             model: "m".to_string(),
             messages: 1,
             updated_at: 1,
+            tags: Vec::new(),
+            pinned: false,
+            folder: None,
         }])));
         assert_eq!(state.terminal_title(), "TippleTree · Cache pass");
     }
@@ -8444,6 +8530,9 @@ mod tests {
             model: "m".to_string(),
             messages: 2,
             updated_at: 10,
+            tags: Vec::new(),
+            pinned: false,
+            folder: None,
         }])));
         state.session_picker = Some(SessionPicker {
             selected: 0,
@@ -8522,6 +8611,9 @@ mod tests {
             model: "m".to_string(),
             messages: 2,
             updated_at: 10,
+            tags: Vec::new(),
+            pinned: false,
+            folder: None,
         }])));
         state.session_picker = Some(SessionPicker {
             selected: 1,
