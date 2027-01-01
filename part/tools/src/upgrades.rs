@@ -348,12 +348,18 @@ fn ecosystem_commands(cwd: &Path) -> Vec<(&'static str, QualityCommand)> {
 
 fn propagate_audit(proposals: &mut [Value], audit_findings: &[Value]) {
     for proposal in proposals.iter_mut() {
-        let Some(name) = proposal.get("name").and_then(Value::as_str) else {
+        let Some(name) = proposal
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+        else {
             continue;
         };
         let advisories: Vec<Value> = audit_findings
             .iter()
-            .filter(|finding| finding.get("package").and_then(Value::as_str).unwrap_or("") == name)
+            .filter(|finding| {
+                finding.get("package").and_then(Value::as_str).unwrap_or("") == name.as_str()
+            })
             .map(|finding| {
                 json!({
                     "id": finding.get("id").cloned().unwrap_or(Value::Null),
@@ -398,7 +404,7 @@ fn propagate_audit(proposals: &mut [Value], audit_findings: &[Value]) {
             object.insert(
                 "changelog".to_string(),
                 json!({
-                    "url": changelog_url(&ecosystem, name),
+                    "url": changelog_url(&ecosystem, &name),
                     "summary": changelog_summary(&kind, &safety, &current, &target, &ids),
                 }),
             );
