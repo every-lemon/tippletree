@@ -85,7 +85,7 @@ decision = "deny"
 
 | Field | Meaning |
 | --- | --- |
-| `action` | `read` (read, grep, glob, ls, notebook reads, ast_edit previews, read-only git tools), `write` (write, edit, apply_patch, patch, notebook writes and execute, ast_edit writes, and the path arguments of git tools), or `exec` (shell, background_jobs, and the git tools matched by their equivalent `git …` command) |
+| `action` | `read` (read, grep, glob, ls, notebook reads, ast_edit previews, read-only git tools), `write` (write, edit, apply_patch, patch, notebook writes and execute, ast_edit writes, and the path arguments of git tools), or `exec` (shell, background_jobs, the git tools matched by their equivalent `git …` command, and the `command` override of `lint`, `coverage`, `dependency_audit`, `test_run` and `fix_build`) |
 | `pattern` | glob over the target: a workspace-relative path for `read`/`write`, or the command string for `exec` |
 | `decision` | `allow`, `ask`, or `deny` |
 | `name` | optional rule label used in messages and the dry run |
