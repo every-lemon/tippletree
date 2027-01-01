@@ -92,46 +92,41 @@ platform-independently.
 
 ### Keybinding table
 
+Bindings are configurable in `[keybindings]`; the defaults below match
+`part/tui/src/keymap.rs` and `tipple keys`.
+
 | Context | Keys | Action |
 | --- | --- | --- |
-| Global | `Ctrl+C` (empty composer) / `Ctrl+D` / `<leader> q` | Exit TippleTree |
-| Global | `Ctrl+P` | Command palette |
-| Global | `?` (outside composer) | Help overlay listing all bindings |
-| Global | `<leader> b` | Toggle side panel |
-| Global | `<leader> 1` / `<leader> 2` / `<leader> 3` | Focus transcript / composer / side panel |
-| Global | `Tab` / `Shift+Tab` (outside composer) | Cycle pane focus |
-| Global | `<leader> n` / `<leader> l` | New session / session list |
-| Global | `<leader> w` | Close current tab |
-| Global | `Ctrl+Tab` / `Alt+Down`, `Ctrl+Shift+Tab` / `Alt+Up` | Next / previous session tab |
-| Global | `<leader> s` | Status dialog (version, protocol, providers) |
-| Global | `<leader> z` | Toggle mouse capture (release for native terminal selection) |
+| Global | `Ctrl+C` | Cancel streaming turn, or quit when idle |
+| Global | `Ctrl+X` (`leader`) | Leader prefix: `p` palette, `m` model picker, `n` new tab, `s` sessions, `a` cycle agent, `b` sidebar, `t` theme, `?` help |
+| Global | `Ctrl+P` | Open the command palette |
+| Global | `Ctrl+T` / `Ctrl+W` | New session tab / close current tab |
+| Global | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Switch to the next / previous tab |
+| Global | `Ctrl+B` | Show or hide the side panel |
+| Global | `Ctrl+G` | Cycle agent modes |
+| Global | `Ctrl+F` / `Ctrl+Shift+F` | Find in transcript / search workspace files |
+| Global | `Ctrl+,` | Open settings overlay |
+| Global | `Ctrl+L` | Clear the visible transcript |
+| Global | `Ctrl+Shift+Y` | Copy the last assistant reply |
+| Global | `Tab` | Toggle composer / transcript focus |
+| Global | `?` | Help overlay listing bindings |
+| Global | `Ctrl+M` or `/model` | Open the model switcher |
 | Composer | `Enter` | Send prompt |
 | Composer | `Shift+Enter` / `Alt+Enter` | Insert newline |
-| Composer | `/` at empty line | Open slash-command palette (`/model`, `/new`, `/compact`, `/clear`, `/help`, `/diff`, `/git`, `/todo`, `/theme`) |
-| Composer | `@` | File mention completion rooted at cwd |
-| Composer | `Tab` / `Shift+Tab` | Complete next / previous suggestion; accept inline file path |
-| Composer | `Up` / `Down` (empty line or history mode) | Walk prompt history |
-| Composer | `Ctrl+R` | History reverse search |
-| Composer | `Ctrl+E` | Open `$EDITOR` for the current draft |
-| Composer | `Esc` | Close palette or, when idle, interrupt the running turn |
-| Composer | `Ctrl+U` | Clear current line |
+| Composer | `Ctrl+V` | Paste (bracketed paste) |
+| Composer | `Ctrl+A` / `Ctrl+E` | Start / end of line |
+| Composer | `Ctrl+U` / `Ctrl+K` / `Ctrl+W` | Clear line / kill to end / delete word |
+| Composer | `Esc` | Close completion or interrupt the running turn |
 | Transcript | `j`/`k`, `Up`/`Down` | Scroll one line |
-| Transcript | `PgUp`/`PgDn` or `Ctrl+B`/`Ctrl+F` | Scroll page |
-| Transcript | `Ctrl+U` / `Ctrl+D` | Half-page scroll |
+| Transcript | `PgUp`/`PgDn`, `[`/`]` | Scroll a page / previous or next hunk |
 | Transcript | `g` / `G` | Jump to top / re-attach tail |
-| Transcript | `Enter` on a tool card | Expand/collapse tool card |
-| Transcript | `y` | Copy selected block (OSC 52 with native fallback) |
-| Transcript | `<leader> f` | Find in transcript |
-| Side panel | `1`–`4` | Switch Files / Diff / Todo / Usage tab; `/git` opens the Git tab with an action |
-| Side panel | `j`/`k`, `Enter` | Navigate tree / open file in `$EDITOR` (read-only preview inline otherwise) |
-| Side panel | `]` / `[` | Next / previous diff hunk |
-| Side panel | `n` / `p` | Next / previous diff file |
-| Side panel | `v` | Toggle unified / split diff |
-| Side panel | `m` | Mark file reviewed |
-| Side panel | `d` | Toggle diff source (working tree / last turn) |
-| Model switcher | `Ctrl+M` or `/model` | Open switcher; type to filter, `Enter` apply, `Ctrl+F` favourite, `Esc` cancel |
-| Approval dialog | `y` / `n` / `a` / `1`–`9` | Approve / deny / approve always / pick numbered choice |
-| Question dialog | `1`–`9`, `Enter` | Answer free-form or select from provided options |
+| Transcript | `r` / `t` / `s` | Toggle reasoning / tool cards / subagent details |
+| Transcript | `v` / `c` / `o` | Visual copy mode / copy code block / open selected file |
+| Side panel | `1`–`6` | Switch Files / Diff / Todo / Usage / Git / Sessions tab |
+| Side panel | Up/Down or `j`/`k`, `Enter` | Navigate / open the selected item |
+| Approval dialog | `y` / `a` / `n` or `Esc` | Approve once / always allow / deny |
+| Question dialog | `1`–`9`, `Enter` | Pick a numbered choice or answer free-form |
+| Toast | automatic | Top-right ephemeral feedback clears after six seconds |
 
 ### Mouse behaviour
 
