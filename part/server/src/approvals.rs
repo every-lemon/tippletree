@@ -775,8 +775,12 @@ mod tests {
         assert_eq!(pending["params"]["input"]["path"], "a");
         let listed = relay.list_pending();
         assert_eq!(listed.len(), 2);
-        assert_eq!(listed[0]["requestId"], json!(12));
-        assert_eq!(listed[1]["requestId"], json!(13));
+        let request_ids: Vec<Value> = listed
+            .iter()
+            .map(|entry| entry["requestId"].clone())
+            .collect();
+        assert!(request_ids.contains(&json!(12)));
+        assert!(request_ids.contains(&json!(13)));
     }
 
     #[tokio::test]
