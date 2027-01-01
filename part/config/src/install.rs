@@ -587,7 +587,7 @@ mod tests {
     fn discovery_reports_a_repository_without_any_skill() {
         let root = temp_root("no-skills");
         fs::create_dir_all(root.join("docs")).unwrap();
-        let error = discover_skills(&root).unwrap_err();
+        let error = discover_skills(&root).err().unwrap();
         assert!(error.contains("no SKILL.md found"), "{error}");
         let _ = fs::remove_dir_all(&root);
     }
@@ -654,7 +654,7 @@ mod tests {
     #[test]
     fn manifest_lookup_rejects_a_repository_without_one() {
         let root = temp_root("no-manifest");
-        let error = find_manifest(&root).unwrap_err();
+        let error = find_manifest(&root).err().unwrap();
         assert!(error.contains(MANIFEST_FILE), "{error}");
         let _ = fs::remove_dir_all(&root);
     }
