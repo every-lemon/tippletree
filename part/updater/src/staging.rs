@@ -1,4 +1,4 @@
-use std::io::Read;
+use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 
 use flate2::read::GzDecoder;
@@ -84,13 +84,21 @@ pub fn read_manifest(fs: &dyn FileSystem, dir: &Path) -> Result<StagingManifest,
 
 pub fn is_archive(asset_name: &str) -> bool {
     let lower = asset_name.to_ascii_lowercase();
-    lower.ends_with(".tar.gz") || lower.ends_with(".tgz")
+    lower.ends_with(".tar.gz") || lower.ends_with(".tgz") || lower.ends_with(".zip")
+}
+
+fn is_binary_name(name: &str) -> bool {
+    name == "tipple" || name == "tipple.exe"
 }
 
 const MAX_ARCHIVE_BYTES: u64 = 256 * 1024 * 1024;
 
 pub fn extract_binary(asset_name: &str, bytes: &[u8]) -> Result<Vec<u8>, UpdateError> {
-    if !is_archive(asset_name) {
+    let lower = asset_name.to_ascii_lowercase();
+    if lower.ends_with(".zip") {
+        return extract_zip_binary(asset_name, bytes);
+    }
+    if !lower.ends_with(".tar.gz") && !lower.ends_with(".tgz") {
         return Ok(bytes.to_vec());
     }
     let decoder = GzDecoder::new(bytes);
@@ -109,7 +117,7 @@ pub fn extract_binary(asset_name: &str, bytes: &[u8]) -> Result<Vec<u8>, UpdateE
             .file_name()
             .and_then(|name| name.to_str())
             .unwrap_or("");
-        if name == "tipple" {
+        if is_binary_name(name) {
             if entry.size() > MAX_ARCHIVE_BYTES {
                 return Err(UpdateError::Parse(format!(
                     "archive entry exceeds the {MAX_ARCHIVE_BYTES} byte limit"
@@ -121,6 +129,39 @@ pub fn extract_binary(asset_name: &str, bytes: &[u8]) -> Result<Vec<u8>, UpdateE
                 .map_err(|err| UpdateError::Parse(format!("read archive entry: {err}")))?;
             return Ok(content);
         }
+    }
+    Err(UpdateError::MissingAsset(format!(
+        "archive {asset_name} does not contain a tipple binary"
+    )))
+}
+
+fn extract_zip_binary(asset_name: &str, bytes: &[u8]) -> Result<Vec<u8>, UpdateError> {
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes))
+        .map_err(|err| UpdateError::Parse(format!("bad zip archive: {err}")))?;
+    for index in 0..archive.len() {
+        let mut file = archive
+            .by_index(index)
+            .map_err(|err| UpdateError::Parse(format!("bad zip entry: {err}")))?;
+        if file.is_dir() {
+            continue;
+        }
+        let name = file
+            .enclosed_name()
+            .and_then(|path| path.file_name().map(|name| name.to_owned()))
+            .and_then(|name| name.into_string().ok())
+            .unwrap_or_default();
+        if !is_binary_name(&name) {
+            continue;
+        }
+        if file.size() > MAX_ARCHIVE_BYTES {
+            return Err(UpdateError::Parse(format!(
+                "archive entry exceeds the {MAX_ARCHIVE_BYTES} byte limit"
+            )));
+        }
+        let mut content = Vec::new();
+        file.read_to_end(&mut content)
+            .map_err(|err| UpdateError::Parse(format!("read zip entry: {err}")))?;
+        return Ok(content);
     }
     Err(UpdateError::MissingAsset(format!(
         "archive {asset_name} does not contain a tipple binary"
@@ -169,6 +210,36 @@ mod tests {
         assert!(matches!(err, UpdateError::MissingAsset(_)));
         assert!(!is_archive("tipple-linux-x86_64"));
         assert!(is_archive("tipple-linux-x86_64.TAR.GZ"));
+        assert!(is_archive("tipple-windows-x86_64.zip"));
+    }
+
+    #[test]
+    fn extract_binary_from_windows_zip() {
+        let archive = test_zip(&[
+            ("LICENSE", b"mit"),
+            ("tipple.exe", b"windows-payload"),
+            ("README.md", b"docs"),
+        ]);
+        let extracted = extract_binary("tipple-windows-x86_64.zip", &archive).unwrap();
+        assert_eq!(extracted, b"windows-payload");
+        let missing = test_zip(&[("README.md", b"docs")]);
+        let err = extract_binary("tipple-windows-x86_64.zip", &missing).unwrap_err();
+        assert!(matches!(err, UpdateError::MissingAsset(_)));
+        let corrupt = extract_binary("tipple-windows-x86_64.zip", b"not a zip").unwrap_err();
+        assert!(matches!(corrupt, UpdateError::Parse(_)));
+    }
+
+    fn test_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        use std::io::Write;
+        use zip::write::SimpleFileOptions;
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let options =
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        for (name, content) in entries {
+            writer.start_file(*name, options).unwrap();
+            writer.write_all(content).unwrap();
+        }
+        writer.finish().unwrap().into_inner()
     }
 
     #[test]
