@@ -24,8 +24,9 @@ macOS, x86_64 or aarch64), verifies it against the published SHA256 file,
 installs `tipple` into `~/.local/bin` (use `--prefix DIR` to change that),
 and links `tt` beside it. `--version vX.Y.Z` pins a release. Releases also
 ship aarch64 Linux, macOS (Apple silicon and Intel), and Windows x86_64
-builds; see [docs/install.md](docs/install.md) for manual install, portable
-mode, and update details.
+builds, and every archive carries the man pages, shell completions, and docs
+beside the binary; see [docs/install.md](docs/install.md) for manual install,
+portable mode, and update details.
 
 ## Quick start
 
