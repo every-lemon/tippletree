@@ -18,6 +18,16 @@ First release of TippleTree, a terminal coding agent.
   `Closes #12`); `tipple pr create` now defaults to this body, chat has
   `/pr narrative`, and the app-server exposes `pr/narrative` with a
   `pr/narrativeReady` notification.
+- Commit signing and branch protection awareness: `tipple signing status` and
+  `tipple signing setup [--format ssh|gpg] [--key <path-or-id>] [--email <addr>]`
+  create an ed25519 SSH signing key with an `allowed_signers` file or wire a
+  GPG key, and report format, signing key, `commit.gpgsign`, tool availability
+  and readiness notes; `tipple protect [branch] [--repo] [--json]` reads GitHub
+  branch protection (required checks, required reviews, admin enforcement,
+  force-push/deletion rules), and `tipple pr create` prints a `note:` about the
+  base branch's required checks or reviews; chat has `/signing` and `/protect`;
+  the app-server exposes `signing/status` and `protection/check` (with a
+  `protection/checked` notification).
 - Safe mode for untrusted repositories: `--safe`, `[safe_mode] enabled = true`
   (`tipple config set safe_mode.enabled true`), `TIPPLE_SAFE_MODE=1`, or a
   `.tippletree/safe-mode` marker file denies network tools and shell network

@@ -484,6 +484,20 @@ Result: `{ committed, blocked, hash, message, files, findings, summary }`.
 Notifications: `commit/scanned` — `{ sessionId, findings, files }` and
 `commit/finished` — `{ sessionId, committed, blocked, hash, message, findings }`.
 
+### `signing/status`, `protection/check`
+
+`signing/status` reports commit signing configuration for a session workspace
+(format, signing key, `commit.gpgsign`, tool availability, allowed signers,
+readiness, notes). `protection/check` reads GitHub branch protection for the
+given branch (default: current branch), returning required checks, required
+reviews, admin enforcement, force-push/deletion flags, and notes; it emits a
+`protection/checked` notification.
+
+```json
+{ "id": 1, "method": "signing/status", "params": { "sessionId": "abc123" } }
+{ "id": 2, "method": "protection/check", "params": { "sessionId": "abc123", "branch": "main", "repo": "acme/demo" } }
+```
+
 ### `jobs/list`
 
 Lists background work visible to the server (currently the active turn and

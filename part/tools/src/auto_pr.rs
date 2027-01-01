@@ -52,6 +52,8 @@ pub struct AutoPrReport {
     pub existing: bool,
     pub dirty_included: bool,
     pub instructions: Option<String>,
+    #[serde(default)]
+    pub protection: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -554,6 +556,7 @@ fn finish(
         existing: false,
         dirty_included: dirty,
         instructions: None,
+        protection: None,
     };
     let push_args = ["push", "-u", "origin", branch];
     match capture("git", &push_args, repo) {
@@ -649,6 +652,9 @@ fn finish(
         args.push("--label");
         args.push(label);
     }
+    report.protection = crate::signing::branch_protection(repo, Some(base), None)
+        .ok()
+        .and_then(|status| crate::signing::protection_summary(&status));
     match capture(&gh, &args, repo) {
         Ok((true, stdout, _)) => {
             report.url = extract_url(&stdout).or_else(|| Some(stdout));
@@ -709,6 +715,9 @@ pub fn format_report(report: &AutoPrReport) -> String {
     if let Some(instructions) = &report.instructions {
         out.push_str(instructions);
         out.push('\n');
+    }
+    if let Some(protection) = &report.protection {
+        out.push_str(&format!("note: {protection}\n"));
     }
     out
 }
