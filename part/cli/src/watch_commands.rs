@@ -1,4 +1,5 @@
 use std::fs;
+use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -57,6 +58,7 @@ fn run_shell(cwd: &Path, command: &str, timeout_secs: u64) -> CommandOutcome {
         .stdin(Stdio::null())
         .stdout(Stdio::from(file))
         .stderr(Stdio::from(stderr_file))
+        .process_group(0)
         .spawn()
     {
         Ok(child) => child,
@@ -81,6 +83,7 @@ fn run_shell(cwd: &Path, command: &str, timeout_secs: u64) -> CommandOutcome {
             }
             Ok(None) => {
                 if started.elapsed() > Duration::from_secs(timeout_secs.max(1)) {
+                    tipple_sandbox::kill_process_group(child.id());
                     let _ = child.kill();
                     let _ = child.wait();
                     timed_out = true;
@@ -255,5 +258,42 @@ pub fn watch_command(args: WatchArgs) -> Output {
         stdout: transcript,
         stderr: String::new(),
         code: 1,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn process_alive(pid: u32) -> bool {
+        let status = format!("/proc/{pid}/status");
+        match fs::read_to_string(&status) {
+            Ok(text) => !text.contains("State:\tZ"),
+            Err(_) => false,
+        }
+    }
+
+    #[test]
+    fn timed_out_watch_command_kills_background_children() {
+        let dir = std::env::temp_dir().join(format!("tipple-watch-pg-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let outcome = run_shell(&dir, "sleep 120 & echo $! > child.pid; sleep 120", 1);
+        assert!(outcome.timed_out, "{}", outcome.output);
+        let pid: u32 = fs::read_to_string(dir.join("child.pid"))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let mut alive = process_alive(pid);
+        for _ in 0..40 {
+            if !alive {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+            alive = process_alive(pid);
+        }
+        assert!(!alive, "background child {pid} survived the watch timeout");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

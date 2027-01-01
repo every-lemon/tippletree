@@ -469,6 +469,7 @@ async fn finish_child(
             drop(stdin);
         }
     }
+    let pid = child.id();
     match tokio::time::timeout(
         Duration::from_millis(timeout_ms.max(100)),
         child.wait_with_output(),
@@ -482,12 +483,17 @@ async fn finish_child(
             timed_out: false,
         }),
         Ok(Err(err)) => Err(RemoteError::Io(err.to_string())),
-        Err(_) => Ok(RemoteRun {
-            target: target.to_string(),
-            output: format!("command timed out after {timeout_ms} ms on {target}"),
-            exit_code: 124,
-            timed_out: true,
-        }),
+        Err(_) => {
+            if let Some(pid) = pid {
+                tipple_sandbox::kill_process_group(pid);
+            }
+            Ok(RemoteRun {
+                target: target.to_string(),
+                output: format!("command timed out after {timeout_ms} ms on {target}"),
+                exit_code: 124,
+                timed_out: true,
+            })
+        }
     }
 }
 
@@ -511,7 +517,8 @@ async fn run_local(cwd: &Path, command: &str, timeout_ms: u64) -> Result<RemoteR
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .kill_on_drop(true);
+        .kill_on_drop(true)
+        .process_group(0);
     let child = process.spawn().map_err(|err| spawn_error("bash", err))?;
     finish_child(child, "local", timeout_ms, None).await
 }
@@ -541,7 +548,8 @@ async fn build_devcontainer_image(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .kill_on_drop(true);
+        .kill_on_drop(true)
+        .process_group(0);
     if let Ok(status) = inspect.status().await {
         if status.success() {
             return Ok(tag);
@@ -559,7 +567,8 @@ async fn build_devcontainer_image(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .kill_on_drop(true);
+        .kill_on_drop(true)
+        .process_group(0);
     let child = build.spawn().map_err(|err| spawn_error(program, err))?;
     let run = finish_child(child, "docker", timeout_ms, None).await?;
     if run.timed_out || run.exit_code != 0 {
@@ -599,7 +608,8 @@ async fn run_docker(
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .kill_on_drop(true);
+            .kill_on_drop(true)
+            .process_group(0);
         let child = process.spawn().map_err(|err| spawn_error(program, err))?;
         return finish_child(child, "docker", timeout, None).await;
     }
@@ -675,7 +685,8 @@ async fn run_docker(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .kill_on_drop(true);
+        .kill_on_drop(true)
+        .process_group(0);
     let child = process.spawn().map_err(|err| spawn_error(program, err))?;
     let target = if devcontainer {
         "devcontainer"
@@ -771,7 +782,8 @@ pub async fn sync_workspace(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .kill_on_drop(true);
+        .kill_on_drop(true)
+        .process_group(0);
     let child = process.spawn().map_err(|err| spawn_error("rsync", err))?;
     let run = finish_child(child, "ssh", timeout, None).await?;
     if run.timed_out || run.exit_code != 0 {
@@ -819,7 +831,8 @@ async fn run_ssh(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .kill_on_drop(true);
+        .kill_on_drop(true)
+        .process_group(0);
     let child = process.spawn().map_err(|err| spawn_error("ssh", err))?;
     finish_child(child, "ssh", timeout, Some(command)).await
 }
