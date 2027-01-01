@@ -6,6 +6,7 @@ pub mod copilot;
 pub mod eventstream;
 pub mod gemini;
 pub mod image;
+pub mod local;
 pub mod openai;
 pub mod provider;
 pub mod registry;
@@ -29,6 +30,12 @@ pub use image::{
     clipboard_image, content_hash, image_dimensions, image_from_base64, save_attachment,
     supports_images, ImageContent, ImageMediaType, ImageSource, MAX_IMAGE_BYTES,
     MAX_SESSION_INLINE_BYTES,
+};
+pub use local::{
+    format_bytes, host_port, local_launch_plan, local_provider_base_url, local_root_url,
+    probe_local, resolve_runtime, root_of, supports_gpu_layers, LocalLaunchPlan, LocalLoadedModel,
+    LocalModelInfo, LocalRuntime, LocalServerStatus, LLAMACPP_DEFAULT_PORT, LLAMACPP_DEFAULT_URL,
+    OLLAMA_DEFAULT_PORT, OLLAMA_DEFAULT_URL,
 };
 pub use openai::{preset_base_url, OpenAiApiMode, OpenAiAuth, OpenAiDecoder, OpenAiProvider};
 pub use provider::{

@@ -80,6 +80,7 @@ validates the value before saving:
 | `general.editor` | editor command, e.g. `"code --wait"` |
 | `general.check_for_updates` | `true` or `false` |
 | `general.offline` | `true` or `false` |
+| `general.update_channel` | `stable`, `beta`, or `nightly` |
 | `general.max_concurrent` | integer at least 1 |
 | `general.log_level` | `error`, `warn`, `info`, `debug`, or `off` |
 | `general.log_file` | log file path |
@@ -234,6 +235,7 @@ separate indexes, and each refresh records the current git `HEAD`.
 | `editor` | string | `$EDITOR`, else `nvim`/`vim`/`nano`/`vi` | editor command used by `/open`, `o`/`Enter` on transcript file references, and the Files panel touched list; e.g. `"code --wait"` |
 | `max_concurrent` | integer | `2` | global default concurrent request limit per provider |
 | `offline` | bool | `false` | offline mode: refuse network tools and update checks, and allow only local model providers (`ollama` or a localhost base URL); `TIPPLETREE_OFFLINE=1` or `--offline` also enables it |
+| `update_channel` | string | `"stable"` | release channel for `tipple update` and the TUI notice: `stable`, `beta` (pre-releases, excluding nightly/alpha), or `nightly` (every published release) |
 
 ```toml
 [general]
@@ -244,6 +246,7 @@ fallback_models = ["claude-haiku-4-5"]
 check_for_updates = true
 max_concurrent = 2
 offline = false
+update_channel = "stable"
 ```
 
 The TUI asks the GitHub releases API for the latest tag at most once a day,
@@ -251,6 +254,11 @@ caches the answer in the state directory (never blocking startup), and shows
 `update available: vX.Y.Z — run tipple update` in the status bar when a newer
 release exists. Offline checks fail silently and are retried the next day.
 Set `check_for_updates = false` to turn the check off.
+
+`update_channel` chooses which GitHub releases the updater considers: `stable`
+uses published releases only, `beta` additionally accepts `-beta`/`-rc`
+pre-releases, and `nightly` accepts nightly pre-releases too. Override it per
+run with `tipple update --channel beta`.
 
 With `offline = true` (or `--offline` / `TIPPLETREE_OFFLINE=1`), TippleTree
 does not call the network: `web_search`, `web_fetch`, and issue-tracker tools
@@ -337,6 +345,22 @@ Actions: `quit`, `command_palette`, `new_tab`, `close_tab`, `next_tab`,
 `copy_code`, `help`, `files_tab`, `diff_tab`, `todo_tab`, `usage_tab`, `git_tab`,
 `sessions_tab`, `jobs_tab`, and `open_file`. `tipple keys` lists the effective chords and `tipple keys set
 <action> <chord>` writes one to config.
+
+Three presets change the default chords while keeping the rest of the
+defaults: `vim` (leader `ctrl+w`, close tab `ctrl+q`, copy reply `ctrl+y`),
+`emacs` (palette `alt+x`, find `ctrl+s`, copy reply `alt+w`, help `ctrl+h`,
+sidebar `alt+b`), and `chrome` (help `f1`, sidebar `ctrl+shift+b`, copy reply
+`ctrl+shift+c`, palette `ctrl+shift+p`, clear `ctrl+shift+l`). Set one with
+`keys.preset = "vim"`, and individual `[keys]` entries still override the
+preset. `tipple keys preset list` prints the presets and
+`tipple keys preset <name|default>` switches or resets them. Function keys
+`f1` through `f12` are valid chords.
+
+```toml
+[keys]
+preset = "emacs"
+find = "ctrl+r"
+```
 
 ### Opening files in an editor
 
@@ -430,7 +454,9 @@ copying it into another machine's user themes folder or into
 
 One table per provider. Known providers: `anthropic`, `openai`,
 `openrouter`, `groq`, `deepseek`, `xai`, `mistral`, `together`, `gemini`,
-`azure`, `ollama`, `bedrock`, `copilot`, `vertex`.
+`azure`, `ollama`, `llamacpp`, `bedrock`, `copilot`, `vertex`. `ollama` and `llamacpp`
+are local server runtimes and need no API key; see
+[local-models.md](local-models.md).
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -449,6 +475,39 @@ max_concurrent = 2
 [providers.openai]
 base_url = "http://127.0.0.1:8080/v1"
 ```
+
+### `[local]`
+
+Settings for a local model server (Ollama or llama.cpp), including the GPU
+offload flags `tipple local launch` passes to `llama-server`.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `runtime` | `"auto"` \| `"ollama"` \| `"llamacpp"` | `"auto"` | local runtime to target; `auto` resolves to `llamacpp` when `model_path` is set or the endpoint uses port 8080 |
+| `base_url` | string | runtime default | server root (`http://localhost:11434` or `http://localhost:8080`); also seeds the matching provider endpoint |
+| `model` | string | unset | model id for `tipple local status`, `tipple local use`, and the llama.cpp `--alias` |
+| `model_path` | string | unset | GGUF file for llama.cpp; required before `tipple local launch` |
+| `binary` | string | `llama-server` / `ollama` | executable `tipple local launch` runs |
+| `gpu_layers` | integer | server default | llama.cpp `-ngl`; `-1` offloads every layer to the GPU |
+| `ctx_size` | integer | server default | llama.cpp `--ctx-size` context length |
+| `threads` | integer | server default | llama.cpp `-t` CPU threads |
+| `flash_attn` | bool | `false` | add `--flash-attn` to the llama.cpp command |
+| `extra_args` | array of strings | `[]` | extra server arguments appended verbatim |
+
+```toml
+[local]
+runtime = "llamacpp"
+model = "qwen2.5-coder"
+model_path = "/models/qwen2.5-coder-7b-q4_k_m.gguf"
+gpu_layers = -1
+ctx_size = 32768
+threads = 8
+flash_attn = true
+```
+
+`tipple config validate` reports an unknown runtime, a `gpu_layers` below `-1`,
+and zero `ctx_size` or `threads` as errors, and warns when `gpu_layers` is set
+on the Ollama runtime, which picks GPU layers itself.
 
 ### `[tools]`
 
@@ -523,6 +582,17 @@ See [snapshots.md](snapshots.md).
 | `audit.timeout` | milliseconds | `180000` | dependency audit run timeout |
 
 See [quality.md](quality.md).
+
+#### Tool output: `[tools.tool_output]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `compress` | bool | `true` | compress oversized tool results before they reach the model |
+| `max_chars` | integer | `20000` | character budget for one tool result; larger results are stored and compressed |
+| `head_lines` | integer | `80` | leading lines kept in the compressed result |
+| `tail_lines` | integer | `40` | trailing lines kept in the compressed result |
+
+See [tool-output.md](tool-output.md).
 
 #### Shell: `[tools.shell]`
 
@@ -921,7 +991,9 @@ Written by the settings overlay (`Ctrl+,`). Keys:
 | `mouse` | bool | `true` | mouse capture |
 | `animations` | bool | `true` | shimmer and motion effects; `false` is reduced motion |
 | `wrap` | bool | `true` | wrap long transcript lines |
-| `notify` | bool | `true` | bell + OSC 777 notification when a long turn ends while unfocused |
+| `notify` | bool | `true` | OSC 777 notification when a long turn ends or an approval is needed while unfocused |
+| `notify_sound` | bool | `true` | ring the terminal bell with each notification |
+| `notify_command` | string | empty | shell command run on each notification, with `TIPPLETREE_NOTIFY_TITLE` and `TIPPLETREE_NOTIFY_BODY` set |
 
 ## Markdown definition files
 

@@ -103,6 +103,7 @@ pub struct GeneralConfig {
     pub max_concurrent: usize,
     pub profile: Option<String>,
     pub offline: bool,
+    pub update_channel: String,
 }
 
 pub fn offline_mode(config: &Config) -> bool {
@@ -130,6 +131,7 @@ impl Default for GeneralConfig {
             max_concurrent: 2,
             profile: None,
             offline: false,
+            update_channel: "stable".to_string(),
         }
     }
 }
@@ -363,6 +365,26 @@ impl Default for DebugConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct ToolOutputConfig {
+    pub compress: bool,
+    pub max_chars: usize,
+    pub head_lines: usize,
+    pub tail_lines: usize,
+}
+
+impl Default for ToolOutputConfig {
+    fn default() -> Self {
+        Self {
+            compress: true,
+            max_chars: 20_000,
+            head_lines: 80,
+            tail_lines: 40,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ToolsConfig {
     pub default: Permission,
     pub permissions: BTreeMap<String, Permission>,
@@ -376,6 +398,7 @@ pub struct ToolsConfig {
     pub audit: AuditConfig,
     pub shell: ShellConfig,
     pub debug: DebugConfig,
+    pub tool_output: ToolOutputConfig,
 }
 
 impl Default for ToolsConfig {
@@ -393,6 +416,7 @@ impl Default for ToolsConfig {
             audit: AuditConfig::default(),
             shell: ShellConfig::default(),
             debug: DebugConfig::default(),
+            tool_output: ToolOutputConfig::default(),
         }
     }
 }
@@ -929,7 +953,7 @@ impl Default for ApprovalPushConfig {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct IssuesConfig {
     pub provider: String,
@@ -1037,11 +1061,44 @@ impl Default for SemanticSearchConfig {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct LocalConfig {
+    pub runtime: String,
+    pub base_url: Option<String>,
+    pub model: Option<String>,
+    pub model_path: Option<String>,
+    pub binary: Option<String>,
+    pub gpu_layers: Option<i32>,
+    pub ctx_size: Option<usize>,
+    pub threads: Option<usize>,
+    pub flash_attn: bool,
+    pub extra_args: Vec<String>,
+}
+
+impl Default for LocalConfig {
+    fn default() -> Self {
+        Self {
+            runtime: "auto".to_string(),
+            base_url: None,
+            model: None,
+            model_path: None,
+            binary: None,
+            gpu_layers: None,
+            ctx_size: None,
+            threads: None,
+            flash_attn: false,
+            extra_args: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Config {
     #[serde(default = "unversioned_config")]
     pub config_version: u32,
     pub general: GeneralConfig,
     pub providers: BTreeMap<String, ProviderConfig>,
+    pub local: LocalConfig,
     pub tools: ToolsConfig,
     pub mcp: McpConfig,
     pub compaction: CompactionConfig,
@@ -1074,6 +1131,7 @@ impl Default for Config {
             config_version: CONFIG_VERSION,
             general: GeneralConfig::default(),
             providers: BTreeMap::new(),
+            local: LocalConfig::default(),
             tools: ToolsConfig::default(),
             mcp: McpConfig::default(),
             compaction: CompactionConfig::default(),
