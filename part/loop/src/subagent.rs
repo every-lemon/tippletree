@@ -24,6 +24,7 @@ pub enum SubagentType {
     General,
     Explore,
     Plan,
+    Testgen,
 }
 
 impl SubagentType {
@@ -32,6 +33,7 @@ impl SubagentType {
             "" | "general" => Some(Self::General),
             "explore" => Some(Self::Explore),
             "plan" => Some(Self::Plan),
+            "testgen" => Some(Self::Testgen),
             _ => None,
         }
     }
@@ -41,6 +43,7 @@ impl SubagentType {
             Self::General => "general",
             Self::Explore => "explore",
             Self::Plan => "plan",
+            Self::Testgen => "testgen",
         }
     }
 
@@ -58,6 +61,9 @@ impl SubagentType {
             }
             Self::Plan => {
                 "You are a planning subagent. Inspect the codebase with the available read-only tools and return a concrete step-by-step plan. Do not attempt to modify files."
+            }
+            Self::Testgen => {
+                "You are in test-generation mode. Write tests for existing code: read the target files and their uncovered paths, add or update test files only, match the project's test framework and conventions, run the tests to verify they pass, and never modify production source files. Report which tests you added and what they cover."
             }
         }
     }
@@ -114,6 +120,7 @@ impl SubagentTool {
             "general".to_string(),
             "explore".to_string(),
             "plan".to_string(),
+            "testgen".to_string(),
         ];
         for name in custom_agents.keys() {
             if !agent_types.contains(name) {

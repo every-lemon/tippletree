@@ -24,6 +24,7 @@ pub mod swarm_commands;
 pub mod sync_commands;
 pub mod team_commands;
 pub mod telemetry_commands;
+pub mod testgen_commands;
 pub mod watch_commands;
 
 use std::io::{self, IsTerminal, Write};
@@ -52,7 +53,7 @@ pub struct Cli {
     #[arg(
         long,
         global = true,
-        help = "Agent to run as: general, plan, explore, or a custom agent name"
+        help = "Agent to run as: general, plan, explore, testgen, or a custom agent name"
     )]
     pub agent: Option<String>,
     #[arg(
@@ -228,6 +229,37 @@ pub struct ExplainArgs {
     pub model: Option<String>,
     #[arg(long, help = "Provider to use with --ask")]
     pub provider: Option<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct TestgenArgs {
+    #[arg(help = "Only consider files whose path contains one of these substrings")]
+    pub paths: Vec<String>,
+    #[arg(
+        long,
+        value_name = "N",
+        help = "How many lowest-coverage files to target (default 5)"
+    )]
+    pub top: Option<usize>,
+    #[arg(
+        long,
+        value_name = "PCT",
+        help = "Fail when line coverage stays below this percentage"
+    )]
+    pub target: Option<f64>,
+    #[arg(
+        long,
+        help = "Print the coverage gap plan and prompt without calling a model"
+    )]
+    pub dry_run: bool,
+    #[arg(long, help = "Skip the post-run coverage check")]
+    pub no_verify: bool,
+    #[arg(short, long, help = "Model to use")]
+    pub model: Option<String>,
+    #[arg(long, help = "Provider to use")]
+    pub provider: Option<String>,
+    #[arg(long, help = "Maximum agent turns")]
+    pub max_turns: Option<usize>,
 }
 
 #[derive(Args, Debug)]
@@ -1703,6 +1735,8 @@ pub enum Command {
         about = "Explain the repository layout, languages, entry points, and build/test commands"
     )]
     Explain(ExplainArgs),
+    #[command(about = "Write tests for the least-covered code using coverage gaps")]
+    Testgen(TestgenArgs),
     #[command(about = "Start the JSON-RPC app-server on stdin/stdout")]
     Serve(ServeArgs),
     #[command(about = "List or set TUI keybindings")]
@@ -7102,6 +7136,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::RecordLast(args)) => fix_last_commands::record_last_command(args),
         Some(Command::ShellHook { shell }) => fix_last_commands::shell_hook_command(&shell),
         Some(Command::Explain(args)) => with_runtime(explain_commands::explain_command(args, demo)),
+        Some(Command::Testgen(args)) => with_runtime(testgen_commands::testgen_command(args, demo)),
         Some(Command::Pr(args)) => pr_command(args, cli.cwd.clone()),
         Some(Command::Ci(args)) => ci_command(args, cli.cwd.clone()),
         Some(Command::Issue(args)) => with_runtime(issue_command(args, cli.cwd.clone())),

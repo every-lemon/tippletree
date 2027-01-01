@@ -20,7 +20,7 @@ pub const CONTINUATION_PROMPT: &str = "… ";
 pub const CHAT_HELP: &str = "\
 Commands:
   /model <name>   switch model
-  /agent <name>   switch agent (general, plan, explore, or custom)
+  /agent <name>   switch agent (general, plan, explore, testgen, or custom)
   /compact        compact conversation history
   /git <cmd>      git status/stage/unstage/discard/commit/branch/stash/fetch/pull/push/pr/log/blame/conflicts
   /pr [title]     commit, push, and open a pull request for workspace changes

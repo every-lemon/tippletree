@@ -58,6 +58,7 @@ writes `config.toml` for you.
 | `tipple review --diff [--override-reason <reason>]` | Run the second-opinion review gate manually on the working-tree diff |
 | `tipple fix-last [--dry-run] [--run] [--json]` | Explain the last failed shell command (from the shell tool `last-error.json` record or the `tipple shell-hook` terminal hook) and propose a corrected command |
 | `tipple explain [path] [--json] [--ask <question>]` | Repository onboarding overview: languages, top directories, manifests with build/test commands, entry points, tests, docs, CI, and project guidance; `--ask` answers a question with the read-only `explore` agent grounded in the overview |
+| `tipple testgen [--top <n>] [--target <pct>] [--dry-run] [--no-verify]` | Coverage-guided test generation: rank the least-covered source files with their uncovered line ranges, run the `testgen` agent to write tests, and report the coverage delta |
 | `tipple run --long` / `tipple sessions long <id>` | Bounded autonomous long sessions with start/min/max timing, budgets, tick cadence, stop reasons, persistent log/report, and resumable state |
 | `tipple chat` (`tipple -i`) | Line-based interactive chat: streaming output, multiline input, slash commands (`/model`, `/agent`, `/compact`, `/sessions`, `/resume`, `/new`, `/help`, `/quit`), persisted sessions, `--resume <id>` |
 | `tipple serve [--model <name>] [--provider <p>] [--agent <name>]` | Headless JSON-RPC 2.0 app-server on stdin/stdout for editor integrations; honours `--cwd` and `--demo`, streams turn notifications, relays permission requests, and exits cleanly when stdin closes |
@@ -219,6 +220,10 @@ writes `config.toml` for you.
   reports, dependency counts and lockfile age, open issues, and git churn
   hotspots, with `--json` and a self-contained `--html` dashboard for several
   repositories side by side; see [docs/health.md](docs/health.md).
+  results and auto-detection, uncovered line ranges in coverage results,
+  optional `[tools.lint] auto_after_edit` appending lint issues to edit
+  results, and `tipple testgen` / `--agent testgen` coverage-guided test
+  writing; see [docs/quality.md](docs/quality.md).
 - Dependency audit: `tipple audit` and the `dependency_audit` tool run
   `cargo audit`, `npm audit`, or `pip-audit` and return vulnerabilities sorted
   by severity with fixed versions and advisory links, with `--fix` for the
@@ -387,8 +392,8 @@ writes `config.toml` for you.
   `--pinned` list filters; in the TUI transcript `b` bookmarks the last reply
   (or the selected block in visual mode) and `B` jumps to the next bookmark.
 - Agent modes (`Ctrl+G` or `/agent <name>`): `general`, `plan`, `explore`
-  (read-only), or a custom agent; the status bar shows the mode and the
-  active permission mode (`auto` / `ask` / `plan`).
+  (read-only), `testgen` (test-generation mode), or a custom agent; the status
+  bar shows the mode and the active permission mode (`auto` / `ask` / `plan`).
 
 ### Offline demo mode
 
