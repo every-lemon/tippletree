@@ -2005,6 +2005,7 @@ Write the generated reference docs into the docs directory
 | Flag | Description | Default |
 | --- | --- | --- |
 | `--dir <DIR>` | Documentation directory to write into | `docs` |
+| `--check` | Report stale reference docs and exit 1 instead of writing them |  |
 
 ### `tipple docs check`
 

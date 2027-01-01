@@ -864,6 +864,10 @@ the manifest version is rewritten, the changelog section is inserted under the
 committed, and the tag is created. Applying refuses to run on a dirty working
 tree unless `--allow-dirty` is passed.
 
+Planning also refuses before anything is written when the commit range since
+the previous tag is empty, when the target tag already exists, or when the
+requested version is not greater than the current one.
+
 | Command | Meaning |
 | --- | --- |
 | `tipple release` | print the plan for a patch bump |
@@ -2261,6 +2265,31 @@ tipple env run test --dry-run
 output and stopping at the first failing step. `--dry-run` only prints the
 commands. See [env.md](env.md) for the file format.
 
+## `tipple db`
+
+Inspect SQLite and PostgreSQL databases, run read-only queries, and draft
+migrations. A target is a connection name from `[databases.<name>]` in
+`config.toml` or a SQLite path / `postgres://` URL.
+
+```sh
+tipple db list
+tipple db introspect app --json
+tipple db query app "SELECT id, name FROM users ORDER BY id" --max-rows 20 --format table
+tipple db query app "UPDATE users SET name = 'Ada' WHERE id = 1" --write
+tipple db migrate app --schema schema.sql
+tipple db migrate app --schema schema.sql --apply
+```
+
+`list` shows engine, redacted target, and read-only state; `introspect`
+reports tables, columns, and indexes; `query` refuses modifying statements
+unless `--write` is passed on a read-write connection, caps rows with
+`--max-rows` (default 200, maximum 5000), and cancels slow statements after
+`--timeout-ms` (default 30000); `migrate` drafts `CREATE TABLE`,
+`CREATE INDEX`, and `ALTER TABLE ... ADD COLUMN` statements from a desired
+schema file and only executes them with `--apply` on a read-write connection.
+Credentials in connection URLs are redacted everywhere. See
+[data.md](data.md#tipple-db).
+
 ## `tipple telemetry`
 
 Inspect local telemetry events (stored under the state dir, never sent
@@ -2290,7 +2319,9 @@ Check GitHub Releases for a newer Linux x86_64 build, download the asset and
 its `SHA256SUMS` file into the state update directory
 (`$XDG_STATE_HOME/tippletree/update/`, or `tippletree-data/state/update/` in
 portable mode), verify the checksum, stage it, and then re-exec into
-`tipple --apply-update <staged-binary>`. The updater verifies the staged
+`tipple --apply-update <staged-binary>`. The asset is a gzip tarball holding a
+`tipple` entry or the Windows `.zip` asset holding `tipple.exe`; the binary is
+extracted from whichever archive was selected. The updater verifies the staged
 binary checksum again, atomically replaces the installed binary with a backup,
 and runs the new binary with `--verify-update`, which checks its version and
 health, reports success, and removes the staged files and backup. If the new
@@ -2386,6 +2417,7 @@ tipple watch cargo test -p tipple-loop
 tipple watch --max-attempts 4 --timeout-secs 300 cargo test --workspace
 tipple watch --fix "cargo fmt" -- cargo fmt -- --check
 tipple watch --no-agent cargo test
+tipple watch --rerun --debounce-ms 300 --max-runs 3 cargo test --workspace
 ```
 
 Each failure hands the tail of the output to the agent (`tipple run`) or to
@@ -2480,6 +2512,13 @@ point at files that do not exist, and commands that are documented without
 existing or exist without being documented in `docs/commands.md`; it exits `1`
 when anything drifted, `0` when clean, and `--json` prints the findings as
 JSON. `tipple docs` (or `tipple docs list`) names the generated files.
+
+`tipple docs generate --check` compares the generated files with what is
+committed and exits `1` with the stale paths (without writing anything);
+`tipple docs check` covers the same staleness plus broken links and command
+coverage. The integration test `docs_reference` runs the same staleness check
+in CI, so a CLI change that alters the reference must regenerate it in the same
+pull request.
 
 `tipple docs site` builds a static HTML site from the markdown docs: one page
 per `docs/**/*.md` file plus `README.md` as `index.html`, with a sidebar

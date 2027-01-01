@@ -484,6 +484,7 @@ async fn stream_history_cancel(
                     exit_code = 1;
                 }
                 AgentEvent::Usage { .. } => {}
+                AgentEvent::RequestUsage { .. } => {}
                 AgentEvent::Compacted { .. } | AgentEvent::ContextUsage { .. } => {}
                 AgentEvent::SubagentEvent { subagent_id, event } => {
                     if let Some(line) = format_subagent_status(subagent_id, event) {
@@ -918,6 +919,7 @@ mod tests {
                 value.get("TextDelta").is_some()
                     || value.get("Done").is_some()
                     || value.get("Usage").is_some()
+                    || value.get("RequestUsage").is_some()
                     || value.get("ContextUsage").is_some()
                     || value.get("TurnStarted").is_some()
             );
