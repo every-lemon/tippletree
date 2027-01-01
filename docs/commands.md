@@ -28,7 +28,7 @@ tipple --demo
 
 The TUI has a `/` palette (`/agent`, `/skill`, `/compact`, `/undo`,
 `/checkpoints`, `/diff`, `/copy`, `/tool`, `/export`, `/usage`, `/cwd`, `/memory`, `/permissions`, `/model`, `/sessions`,
-`/new`, `/settings`, `/theme [name]`, `/find`, `/mouse`, `/animations`, `/clear`,
+`/new`, `/settings`, `/theme [name]`, `/edit`, `/rewind [n]`, `/find`, `/mouse`, `/animations`, `/clear`,
 `/help`, `/quit`), `@` file mentions, command templates, and an `@`-mention
 context injector. `/cwd [path]` switches the workspace (starting a new session
 rooted there); with no path it opens a workspace picker that browses from the
@@ -44,7 +44,18 @@ would persist (`y` allows once, `a` allows and saves that pattern to
 `[tools] rules`, `d` / `Enter` / `Esc` deny; there is no default allow).
 `/permissions` lists active config rules and session grants with tool, pattern,
 decision and source; `Enter` cycles a decision, `d` removes a session grant
-(session grants reset on a new session, config rules persist). Press `Ctrl+P` (or the leader chord `Ctrl+X` then `p`) to
+(session grants reset on a new session, config rules persist). `Up` on an empty composer (or `/edit`) loads the last user message back
+into the composer for editing; pressing `Enter` rewinds the conversation to
+just before that message (dropping that turn and everything after it) and
+sends the edited prompt as a fresh turn. `/rewind` opens a picker of earlier
+user turns and `/rewind <n>` jumps straight back `n` user messages; the
+selected message is loaded into the composer and later turns are dropped. If
+file checkpoints were recorded after the target message, a prompt offers to
+revert them too (`y` reverts, `n` keeps files). `tipple run --resume <id>
+--rewind <n>` gives the same truncation one-shot by dropping the last `n` user
+turns before running the new prompt.
+
+Press `Ctrl+P` (or the leader chord `Ctrl+X` then `p`) to
 open the command palette: a fuzzy, recently-used-first list of app actions
 such as new/switch/search sessions, export, model switching, agents, skills,
 themes, side-panel tabs, and keybinding help. Each entry shows a short

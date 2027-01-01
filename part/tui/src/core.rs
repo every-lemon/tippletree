@@ -39,6 +39,10 @@ pub enum CoreCommand {
     UndoLast,
     ListCheckpoints,
     RevertToCheckpoint(u64),
+    Rewind {
+        keep_user_messages: usize,
+        revert_checkpoint: Option<u64>,
+    },
     RunSkill(String),
     SearchSessions(String),
     ExportSession(String),
@@ -912,6 +916,33 @@ impl Worker {
         self.emit(AppEvent::CheckpointsUpdated(count));
     }
 
+    fn rewind(&mut self, keep_user_messages: usize, revert_checkpoint: Option<u64>) {
+        let cutoff = self
+            .history
+            .iter()
+            .enumerate()
+            .filter(|(_, message)| message.role == ProviderRole::User)
+            .nth(keep_user_messages)
+            .map(|(index, _)| index);
+        match cutoff {
+            Some(index) => self.history.truncate(index),
+            None if keep_user_messages == 0 => self.history.clear(),
+            None => {}
+        }
+        if let Some(session) = &self.session {
+            if let Err(err) = session.truncate_user_messages(keep_user_messages) {
+                self.emit(AppEvent::TurnError(format!("rewind failed: {err}")));
+                return;
+            }
+        }
+        if let Some(id) = revert_checkpoint {
+            self.undo_checkpoints(Some(id));
+        }
+        self.emit(AppEvent::Info(format!(
+            "rewound conversation to {keep_user_messages} earlier user message(s)"
+        )));
+    }
+
     fn undo_checkpoints(&mut self, target: Option<u64>) {
         let Some(session) = &self.session else {
             self.emit(AppEvent::Info("nothing to undo: no active session".to_string()));
@@ -1439,6 +1470,7 @@ async fn run_worker(
                         Some(CoreCommand::UndoLast) => {}
                         Some(CoreCommand::ListCheckpoints) => worker.list_checkpoints(),
                         Some(CoreCommand::RevertToCheckpoint(_)) => {}
+                        Some(CoreCommand::Rewind { .. }) => {}
                         Some(CoreCommand::RunSkill(_)) => {}
                         Some(CoreCommand::SearchSessions(query)) => worker.search_sessions(query),
                         Some(CoreCommand::ExportSession(_)) => {}
@@ -1491,6 +1523,10 @@ async fn run_worker(
                 Some(CoreCommand::UndoLast) => worker.undo_checkpoints(None),
                 Some(CoreCommand::ListCheckpoints) => worker.list_checkpoints(),
                 Some(CoreCommand::RevertToCheckpoint(id)) => worker.undo_checkpoints(Some(id)),
+                Some(CoreCommand::Rewind {
+                    keep_user_messages,
+                    revert_checkpoint,
+                }) => worker.rewind(keep_user_messages, revert_checkpoint),
                 Some(CoreCommand::SearchSessions(query)) => worker.search_sessions(query),
                 Some(CoreCommand::ExportSession(id)) => worker.export_session(id),
                 Some(CoreCommand::ImportSession(path)) => worker.import_session(path),

@@ -31,7 +31,7 @@ pub const BUILTIN_AGENTS: [(&str, &str); 3] = [
 
 pub const LONG_TURN_MS: u64 = 1500;
 
-pub const COMMANDS: [(&str, &str); 24] = [
+pub const COMMANDS: [(&str, &str); 26] = [
     ("/agent", "Switch agent mode (general, plan, explore)"),
     ("/usage", "Show usage totals from the ledger"),
     ("/cwd", "Switch workspace directory"),
@@ -50,6 +50,8 @@ pub const COMMANDS: [(&str, &str); 24] = [
     ("/new", "Start a new session"),
     ("/settings", "Open the settings overlay"),
     ("/find", "Search the transcript"),
+    ("/edit", "Edit and resend the last user message"),
+    ("/rewind", "Rewind to an earlier user message"),
     ("/theme", "Pick a theme by name, or cycle with no name"),
     ("/mouse", "Toggle mouse capture"),
     ("/animations", "Toggle reduced motion"),
@@ -106,6 +108,7 @@ pub struct Message {
     pub role: Role,
     pub parts: Vec<Part>,
     pub streaming: bool,
+    pub timestamp: u64,
 }
 
 impl Message {
@@ -114,6 +117,7 @@ impl Message {
             role,
             parts: vec![Part::Text(text.into())],
             streaming: false,
+            timestamp: now_millis(),
         }
     }
 
@@ -390,6 +394,35 @@ pub struct CheckpointsOverlay {
     pub selected: usize,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RewindTarget {
+    pub index: usize,
+    pub preview: String,
+    pub timestamp: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RewindPicker {
+    pub targets: Vec<RewindTarget>,
+    pub selected: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RewindConfirm {
+    pub keep: usize,
+    pub keep_user_messages: usize,
+    pub text: String,
+    pub checkpoints: usize,
+    pub revert_checkpoint: u64,
+}
+
+pub fn now_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 pub fn short_path(path: &str) -> String {
     let trimmed = path.trim_end_matches('/');
     if trimmed.is_empty() {
@@ -514,6 +547,7 @@ pub enum Effect {
     UndoLast,
     ListCheckpoints,
     RevertToCheckpoint(u64),
+    Rewind { keep_user_messages: usize, revert_checkpoint: Option<u64> },
     RunSkill(String),
     SearchSessions(String),
     ExportSession(String),
@@ -624,6 +658,9 @@ pub struct TuiState {
     pub message_cache: Vec<CachedMessage>,
     pub checkpoints: usize,
     pub checkpoints_overlay: Option<CheckpointsOverlay>,
+    pub rewind_picker: Option<RewindPicker>,
+    pub rewind_confirm: Option<RewindConfirm>,
+    pub edit_rewind: Option<usize>,
     pub notify: bool,
     pub focused: bool,
     pub turn_started_ms: u64,
@@ -741,6 +778,9 @@ impl TuiState {
             message_cache: Vec::new(),
             checkpoints: 0,
             checkpoints_overlay: None,
+            rewind_picker: None,
+            rewind_confirm: None,
+            edit_rewind: None,
             notify: true,
             focused: true,
             turn_started_ms: 0,
@@ -943,6 +983,8 @@ impl TuiState {
             PaletteItem::new("cmd:/compact", "Compact conversation", "Compact the conversation now", "/compact", &["compact", "summarize", "context"]),
             PaletteItem::new("cmd:/undo", "Undo last checkpoint", "Revert the most recent file checkpoint", "/undo", &["undo", "revert", "checkpoint"]),
             PaletteItem::new("cmd:/checkpoints", "Browse checkpoints", "Browse and revert file checkpoints", "/checkpoints", &["checkpoints", "restore", "undo"]),
+            PaletteItem::new("cmd:/edit", "Edit last message", "Edit and resend the last user message", "/edit", &["edit", "resend", "retry"]),
+            PaletteItem::new("cmd:/rewind", "Rewind conversation", "Jump back to an earlier user message", "/rewind", &["rewind", "truncate", "back"]),
             PaletteItem::new("cmd:/diff", "Open diff panel", "Workspace changes in the side panel", "/diff", &["diff", "changes", "panel"]),
             PaletteItem::new("cmd:/find", "Find in transcript", "Search the transcript", "Ctrl+F", &["find", "search", "transcript"]),
             PaletteItem::new("cmd:/copy", "Copy last reply", "Copy the last assistant reply", "Ctrl+Shift+Y", &["copy", "clipboard", "reply"]),
@@ -1610,6 +1652,8 @@ impl TuiState {
             || self.model_picker.is_some()
             || self.help_open
             || self.session_picker.is_some()
+            || self.rewind_picker.is_some()
+            || self.rewind_confirm.is_some()
             || self.onboarding.is_some()
             || self.settings_open
             || self.palette_active();
@@ -1777,6 +1821,7 @@ impl TuiState {
                     role,
                     parts: Vec::new(),
                     streaming: role == Role::Assistant || role == Role::Tool,
+                    timestamp: now_millis(),
                 });
                 self.scroll_from_bottom = 0;
             }
@@ -2126,9 +2171,219 @@ impl TuiState {
                 role: Role::Assistant,
                 parts: Vec::new(),
                 streaming: true,
+                timestamp: now_millis(),
             });
         }
         self.messages.last_mut().expect("message pushed above")
+    }
+
+    pub fn last_user_message_index(&self) -> Option<usize> {
+        self.messages
+            .iter()
+            .rposition(|message| message.role == Role::User)
+    }
+
+    pub fn user_message_index_from_end(&self, count: usize) -> Option<usize> {
+        self.messages
+            .iter()
+            .enumerate()
+            .rev()
+            .filter(|(_, message)| message.role == Role::User)
+            .nth(count.saturating_sub(1))
+            .map(|(index, _)| index)
+    }
+
+    pub fn load_last_user_for_edit(&mut self) -> bool {
+        if self.is_streaming() {
+            return false;
+        }
+        let Some(index) = self.last_user_message_index() else {
+            return false;
+        };
+        let text = self.messages[index].text();
+        self.edit_rewind = Some(index);
+        self.set_input(&text);
+        self.focus = Focus::Composer;
+        self.rewind_picker = None;
+        true
+    }
+
+    fn rewind_preview(text: &str) -> String {
+        let single: String = text
+            .lines()
+            .next()
+            .unwrap_or("")
+            .chars()
+            .take(60)
+            .collect();
+        if text.lines().count() > 1 || text.chars().count() > 60 {
+            format!("{single}…")
+        } else {
+            single
+        }
+    }
+
+    fn open_rewind_picker(&mut self) -> Vec<Effect> {
+        if self.is_streaming() {
+            self.messages.push(Message::new(
+                Role::System,
+                "cannot rewind while a turn is running".to_string(),
+            ));
+            self.scroll_from_bottom = 0;
+            return Vec::new();
+        }
+        let targets: Vec<RewindTarget> = self
+            .messages
+            .iter()
+            .enumerate()
+            .filter(|(_, message)| message.role == Role::User)
+            .map(|(index, message)| RewindTarget {
+                index,
+                preview: Self::rewind_preview(&message.text()),
+                timestamp: message.timestamp,
+            })
+            .collect();
+        if targets.is_empty() {
+            self.messages.push(Message::new(
+                Role::System,
+                "no user messages to rewind to".to_string(),
+            ));
+            self.scroll_from_bottom = 0;
+            return Vec::new();
+        }
+        let mut targets = targets;
+        targets.reverse();
+        self.rewind_picker = Some(RewindPicker {
+            targets,
+            selected: 0,
+        });
+        Vec::new()
+    }
+
+    fn begin_rewind(&mut self, index: usize) -> Vec<Effect> {
+        if self.is_streaming() {
+            self.messages.push(Message::new(
+                Role::System,
+                "cannot rewind while a turn is running".to_string(),
+            ));
+            self.scroll_from_bottom = 0;
+            return Vec::new();
+        }
+        let Some(message) = self.messages.get(index) else {
+            return Vec::new();
+        };
+        if message.role != Role::User {
+            return Vec::new();
+        }
+        let text = message.text();
+        let timestamp = message.timestamp;
+        let later: Vec<CheckpointEntry> = if self.session_id.is_empty() {
+            Vec::new()
+        } else {
+            tipple_tools::CheckpointStore::default_state()
+                .list_checkpoints(&self.session_id)
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|record| record.timestamp > timestamp)
+                .map(|record| CheckpointEntry {
+                    id: record.id,
+                    tool: record.tool,
+                    path: record.path,
+                    timestamp: record.timestamp,
+                })
+                .collect()
+        };
+        if let Some(earliest) = later.iter().min_by_key(|entry| entry.timestamp) {
+            self.rewind_confirm = Some(RewindConfirm {
+                keep: index,
+                keep_user_messages: self.user_messages_before(index),
+                text,
+                checkpoints: later.len(),
+                revert_checkpoint: earliest.id,
+            });
+            Vec::new()
+        } else {
+            self.execute_rewind(index, text, None)
+        }
+    }
+
+    fn user_messages_before(&self, index: usize) -> usize {
+        self.messages[..index.min(self.messages.len())]
+            .iter()
+            .filter(|message| message.role == Role::User)
+            .count()
+    }
+
+    fn execute_rewind(&mut self, keep: usize, text: String, revert_checkpoint: Option<u64>) -> Vec<Effect> {
+        let keep = keep.min(self.messages.len());
+        let keep_user_messages = self.user_messages_before(keep);
+        self.messages.truncate(keep);
+        self.edit_rewind = None;
+        self.rewind_picker = None;
+        self.rewind_confirm = None;
+        self.status = Status::Idle;
+        self.scroll_from_bottom = 0;
+        self.set_input(&text);
+        self.focus = Focus::Composer;
+        vec![Effect::Rewind {
+            keep_user_messages,
+            revert_checkpoint,
+        }]
+    }
+
+    fn handle_rewind_picker_key(&mut self, key: KeyEvent) -> Vec<Effect> {
+        let Some(picker) = self.rewind_picker.as_mut() else {
+            return Vec::new();
+        };
+        match key.code {
+            KeyCode::Esc => {
+                self.rewind_picker = None;
+                Vec::new()
+            }
+            KeyCode::Up => {
+                picker.selected = picker.selected.saturating_sub(1);
+                Vec::new()
+            }
+            KeyCode::Down => {
+                if picker.selected + 1 < picker.targets.len() {
+                    picker.selected += 1;
+                }
+                Vec::new()
+            }
+            KeyCode::Enter => {
+                let selected = picker.selected;
+                let Some(target) = self
+                    .rewind_picker
+                    .as_ref()
+                    .and_then(|picker| picker.targets.get(selected))
+                    .cloned()
+                else {
+                    return Vec::new();
+                };
+                self.rewind_picker = None;
+                self.begin_rewind(target.index)
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn handle_rewind_confirm_key(&mut self, key: KeyEvent) -> Vec<Effect> {
+        let Some(confirm) = self.rewind_confirm.clone() else {
+            return Vec::new();
+        };
+        match key.code {
+            KeyCode::Char('y') | KeyCode::Char('Y') => {
+                self.execute_rewind(confirm.keep, confirm.text, Some(confirm.revert_checkpoint))
+            }
+            KeyCode::Char('n') | KeyCode::Char('N') => {
+                self.execute_rewind(confirm.keep, confirm.text, None)
+            }
+            KeyCode::Esc => {
+                self.rewind_confirm = None;
+                Vec::new()
+            }
+            _ => Vec::new(),
+        }
     }
 
     fn handle_key(&mut self, key: KeyEvent) -> Vec<Effect> {
@@ -2249,6 +2504,12 @@ impl TuiState {
         }
         if self.skill_picker.is_some() {
             return self.handle_skill_picker_key(key);
+        }
+        if self.rewind_picker.is_some() {
+            return self.handle_rewind_picker_key(key);
+        }
+        if self.rewind_confirm.is_some() {
+            return self.handle_rewind_confirm_key(key);
         }
         if self.checkpoints_overlay.is_some() {
             return self.handle_checkpoints_key(key);
@@ -3275,6 +3536,45 @@ impl TuiState {
                 self.settings_open = true;
                 self.settings_selected = 0;
             }
+            "/edit" => {
+                if self.load_last_user_for_edit() {
+                    self.info = Some("editing last message: press Enter to resend".to_string());
+                } else {
+                    self.messages.push(Message::new(
+                        Role::System,
+                        "no user message to edit".to_string(),
+                    ));
+                    self.scroll_from_bottom = 0;
+                }
+                return Vec::new();
+            }
+            "/rewind" => {
+                if argument.is_empty() {
+                    return self.open_rewind_picker();
+                }
+                let count: usize = match argument.split_whitespace().next().unwrap_or("").parse() {
+                    Ok(value) if value >= 1 => value,
+                    _ => {
+                        self.messages.push(Message::new(
+                            Role::System,
+                            "usage: /rewind [n] (n counts user messages from the end)".to_string(),
+                        ));
+                        self.scroll_from_bottom = 0;
+                        return Vec::new();
+                    }
+                };
+                match self.user_message_index_from_end(count) {
+                    Some(index) => return self.begin_rewind(index),
+                    None => {
+                        self.messages.push(Message::new(
+                            Role::System,
+                            format!("cannot rewind {count} user message(s): not enough user turns"),
+                        ));
+                        self.scroll_from_bottom = 0;
+                        return Vec::new();
+                    }
+                }
+            }
             "/theme" => {
                 if argument.is_empty() {
                     return self.cycle_theme(1);
@@ -3361,14 +3661,26 @@ impl TuiState {
                         self.pasted_note = None;
                         self.turn_started_ms = self.elapsed_ms;
                         self.had_user_message = true;
+                        let mut effects = Vec::new();
+                        if let Some(keep) = self.edit_rewind.take() {
+                            let keep = keep.min(self.messages.len());
+                            let keep_user_messages = self.user_messages_before(keep);
+                            self.messages.truncate(keep);
+                            effects.push(Effect::Rewind {
+                                keep_user_messages,
+                                revert_checkpoint: None,
+                            });
+                        }
                         self.messages.push(Message {
                             role: Role::User,
                             parts: vec![Part::Text(text.clone())],
                             streaming: false,
+                            timestamp: now_millis(),
                         });
                         self.status = Status::Streaming;
                         self.scroll_from_bottom = 0;
-                        return vec![Effect::Submit(text)];
+                        effects.push(Effect::Submit(text));
+                        return effects;
                     }
                 }
             }
@@ -3625,6 +3937,18 @@ impl TuiState {
             self.move_cursor_vertical(false);
             return;
         }
+        if self.input.is_empty() && self.history_pos.is_none() {
+            if let Some(index) = self.last_user_message_index() {
+                let text = self.messages[index].text();
+                self.edit_rewind = Some(index);
+                if !self.history.is_empty() {
+                    self.history_pos = Some(self.history.len() - 1);
+                }
+                self.set_input(&text);
+                return;
+            }
+        }
+        self.edit_rewind = None;
         if self.history.is_empty() {
             return;
         }
@@ -3999,7 +4323,7 @@ mod tests {
         let mut state = TuiState::new();
         typed(&mut state, "/");
         assert!(state.palette_active());
-        assert_eq!(state.palette_matches().len(), 24);
+        assert_eq!(state.palette_matches().len(), 26);
         typed(&mut state, "he");
         assert_eq!(state.palette_matches().len(), 1);
         assert_eq!(state.palette_matches()[0].0, "/help");
@@ -5801,6 +6125,126 @@ mod tests {
         assert_eq!(aurora.title, "Theme: aurora");
         let _ = std::fs::remove_dir_all(&user);
         let _ = std::fs::remove_dir_all(&project);
+    }
+
+    fn prompt(state: &mut TuiState, text: &str) {
+        typed(state, text);
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(effects.iter().any(|effect| matches!(effect, Effect::Submit(_))));
+        state.apply(Event::App(AppEvent::MessageCompleted));
+    }
+
+    #[test]
+    fn up_on_empty_composer_edits_and_resends_last_user_message() {
+        let mut state = TuiState::new();
+        prompt(&mut state, "first");
+        prompt(&mut state, "second");
+        let second_index = state.messages.len() - 1;
+        assert_eq!(state.messages[second_index].text(), "second");
+        state.apply(key(KeyCode::Up));
+        assert_eq!(state.input, "second");
+        assert_eq!(state.edit_rewind, Some(second_index));
+        typed(&mut state, " edited");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(effects.iter().any(|effect| matches!(
+            effect,
+            Effect::Rewind { keep_user_messages: 1, revert_checkpoint: None }
+        )));
+        assert!(effects.iter().any(|effect| matches!(effect, Effect::Submit(text) if text == "second edited")));
+        assert_eq!(state.messages.len(), 2);
+        assert_eq!(state.messages[0].text(), "first");
+        assert_eq!(state.messages[1].text(), "second edited");
+        assert!(state.edit_rewind.is_none());
+    }
+
+    #[test]
+    fn slash_edit_loads_last_user_message_without_truncating() {
+        let mut state = TuiState::new();
+        prompt(&mut state, "first");
+        prompt(&mut state, "second");
+        let before = state.messages.len();
+        typed(&mut state, "/edit");
+        state.apply(key(KeyCode::Enter));
+        assert_eq!(state.input, "second");
+        assert!(state.edit_rewind.is_some());
+        assert_eq!(state.messages.len(), before);
+    }
+
+    #[test]
+    fn rewind_command_opens_picker_and_selection_truncates_before_target() {
+        let mut state = TuiState::new();
+        prompt(&mut state, "first");
+        prompt(&mut state, "second");
+        typed(&mut state, "/rewind");
+        state.apply(key(KeyCode::Enter));
+        let picker = state.rewind_picker.as_ref().expect("picker open");
+        assert_eq!(picker.targets.len(), 2);
+        assert_eq!(picker.targets[0].preview, "second");
+        assert_eq!(picker.targets[1].preview, "first");
+        state.apply(key(KeyCode::Down));
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(effects.iter().any(|effect| matches!(
+            effect,
+            Effect::Rewind { keep_user_messages: 0, revert_checkpoint: None }
+        )));
+        assert!(state.rewind_picker.is_none());
+        assert!(state.messages.is_empty());
+        assert_eq!(state.input, "first");
+    }
+
+    #[test]
+    fn rewind_with_count_jumps_back_and_offers_checkpoint_revert() {
+        let mut state = TuiState::new();
+        prompt(&mut state, "first");
+        prompt(&mut state, "second");
+        prompt(&mut state, "third");
+        typed(&mut state, "/rewind 2");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(effects.iter().any(|effect| matches!(
+            effect,
+            Effect::Rewind { keep_user_messages: 1, revert_checkpoint: None }
+        )));
+        assert_eq!(state.messages.len(), 1);
+        assert_eq!(state.messages[0].text(), "first");
+        assert_eq!(state.input, "second");
+
+        let mut confirm_state = TuiState::new();
+        prompt(&mut confirm_state, "one");
+        prompt(&mut confirm_state, "two");
+        confirm_state.rewind_confirm = Some(RewindConfirm {
+            keep: 1,
+            keep_user_messages: 1,
+            text: "two".to_string(),
+            checkpoints: 2,
+            revert_checkpoint: 7,
+        });
+        let effects = confirm_state.apply(key(KeyCode::Char('y')));
+        assert!(effects.iter().any(|effect| matches!(
+            effect,
+            Effect::Rewind { keep_user_messages: 1, revert_checkpoint: Some(7) }
+        )));
+        assert_eq!(confirm_state.messages.len(), 1);
+        assert_eq!(confirm_state.input, "two");
+    }
+
+    #[test]
+    fn rewind_is_rejected_while_streaming_and_for_bad_counts() {
+        let mut state = TuiState::new();
+        prompt(&mut state, "first");
+        typed(&mut state, "second");
+        state.apply(key(KeyCode::Enter));
+        assert!(state.is_streaming());
+        typed(&mut state, "/rewind 1");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(effects.is_empty());
+        assert!(state.messages.iter().any(|message| message.role == Role::System
+            && message.text().contains("cannot rewind")));
+        state.apply(Event::App(AppEvent::MessageCompleted));
+        typed(&mut state, "/rewind 5");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(effects.is_empty());
+        assert!(state.messages.iter().any(|message| message.role == Role::System
+            && message.text().contains("not enough user turns")));
     }
 
 }

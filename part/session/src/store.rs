@@ -906,6 +906,78 @@ impl Session {
         self.store.load(&self.meta.id)
     }
 
+    pub fn truncate_messages(&self, keep: usize) -> Result<usize, SessionError> {
+        let path = self.path();
+        let contents = fs::read_to_string(&path).map_err(|err| SessionError::Io(err.to_string()))?;
+        let mut kept_lines: Vec<String> = Vec::new();
+        let mut seen_messages = 0usize;
+        let mut removed = 0usize;
+        for line in contents.lines() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let value: Value =
+                serde_json::from_str(line).map_err(|err| SessionError::Io(err.to_string()))?;
+            let is_message = value.get("type").and_then(Value::as_str) == Some("message");
+            if is_message {
+                seen_messages += 1;
+                if seen_messages > keep {
+                    removed += 1;
+                    continue;
+                }
+            }
+            kept_lines.push(line.to_string());
+        }
+        if removed == 0 {
+            return Ok(0);
+        }
+        let mut rewritten = kept_lines.join("\n");
+        rewritten.push('\n');
+        fs::write(&path, rewritten).map_err(|err| SessionError::Io(err.to_string()))?;
+        Ok(removed)
+    }
+
+    pub fn truncate_user_messages(&self, keep_user_messages: usize) -> Result<usize, SessionError> {
+        let path = self.path();
+        let contents = fs::read_to_string(&path).map_err(|err| SessionError::Io(err.to_string()))?;
+        let mut kept_lines: Vec<String> = Vec::new();
+        let mut seen_users = 0usize;
+        let mut removed = 0usize;
+        let mut cutoff = false;
+        for line in contents.lines() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let value: Value =
+                serde_json::from_str(line).map_err(|err| SessionError::Io(err.to_string()))?;
+            let is_message = value.get("type").and_then(Value::as_str) == Some("message");
+            if is_message {
+                if cutoff {
+                    removed += 1;
+                    continue;
+                }
+                let is_user =
+                    value.pointer("/message/role").and_then(Value::as_str) == Some("user");
+                if is_user {
+                    seen_users += 1;
+                    if seen_users > keep_user_messages {
+                        cutoff = true;
+                        removed += 1;
+                        continue;
+                    }
+                }
+            }
+            kept_lines.push(line.to_string());
+        }
+        if removed == 0 {
+            return Ok(0);
+        }
+        let mut rewritten = kept_lines.join("\n");
+        rewritten.push('\n');
+        fs::write(&path, rewritten).map_err(|err| SessionError::Io(err.to_string()))?;
+        Ok(removed)
+    }
+
     pub fn set_todos(&self, items: &[SessionTodo]) -> Result<(), SessionError> {
         self.append_event(&SessionEvent::todos(items.to_vec()))
     }
@@ -1344,6 +1416,52 @@ mod tests {
         assert!(inspection.todos.is_empty());
         assert_eq!(inspection.agent_mode, None);
         let _ = fs::remove_dir_all(&dir.path);
+    }
+
+    #[test]
+    fn truncate_messages_keeps_prefix_and_preserves_metadata() {
+        let dir = TestDir::new("truncate");
+        let store = SessionStore::new(&dir.path);
+        let session = store.create("/repo", "model").unwrap();
+        let id = session.id().to_string();
+        session.append_message(&Message::user("one")).unwrap();
+        session
+            .append_message(&Message::new(Role::Assistant, vec![Content::text("two")]))
+            .unwrap();
+        session.append_message(&Message::user("three")).unwrap();
+        session.set_title("my title").unwrap();
+        assert_eq!(session.truncate_messages(1).unwrap(), 2);
+        let state = store.load(&id).unwrap();
+        assert_eq!(state.messages.len(), 1);
+        assert_eq!(state.messages[0].text(), "one");
+        assert_eq!(state.title.as_deref(), Some("my title"));
+        assert_eq!(session.truncate_messages(5).unwrap(), 0);
+        assert_eq!(session.truncate_messages(0).unwrap(), 1);
+        assert!(store.load(&id).unwrap().messages.is_empty());
+    }
+
+    #[test]
+    fn truncate_user_messages_removes_target_turn_and_later() {
+        let dir = TestDir::new("truncate-users");
+        let store = SessionStore::new(&dir.path);
+        let session = store.create("/repo", "model").unwrap();
+        let id = session.id().to_string();
+        session.append_message(&Message::user("one")).unwrap();
+        session
+            .append_message(&Message::new(Role::Assistant, vec![Content::text("reply one")]))
+            .unwrap();
+        session.append_message(&Message::user("two")).unwrap();
+        session
+            .append_message(&Message::new(Role::Assistant, vec![Content::text("reply two")]))
+            .unwrap();
+        session.append_message(&Message::user("three")).unwrap();
+        assert_eq!(session.truncate_user_messages(1).unwrap(), 3);
+        let state = store.load(&id).unwrap();
+        assert_eq!(state.messages.len(), 2);
+        assert_eq!(state.messages[0].text(), "one");
+        assert_eq!(state.messages[1].text(), "reply one");
+        assert_eq!(session.truncate_user_messages(0).unwrap(), 2);
+        assert!(store.load(&id).unwrap().messages.is_empty());
     }
 
 }
