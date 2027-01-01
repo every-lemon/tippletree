@@ -10,8 +10,10 @@ pub mod init_commands;
 pub mod logging;
 pub mod man;
 pub mod mcp_commands;
+pub mod notify;
 pub mod run;
 pub mod safeguard_commands;
+pub mod swarm_commands;
 pub mod team_commands;
 
 use std::io::{self, IsTerminal, Write};
@@ -322,6 +324,42 @@ pub struct CommitArgs {
     #[arg(long, help = "Sign the commit")]
     pub sign: bool,
     #[arg(long, help = "Emit the result as JSON")]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct SigningArgs {
+    #[command(subcommand)]
+    pub action: Option<SigningAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum SigningAction {
+    #[command(about = "Show the commit signing configuration")]
+    Status {
+        #[arg(long, help = "Emit the status as JSON")]
+        json: bool,
+    },
+    #[command(about = "Configure commit signing (ssh key or gpg key id)")]
+    Setup {
+        #[arg(long, default_value = "ssh", help = "Signing format: ssh or gpg")]
+        format: String,
+        #[arg(long, help = "SSH key path or GPG key id")]
+        key: Option<String>,
+        #[arg(long, help = "Email for the allowed signers entry")]
+        email: Option<String>,
+        #[arg(long, help = "Emit the status as JSON")]
+        json: bool,
+    },
+}
+
+#[derive(Args, Debug)]
+pub struct ProtectArgs {
+    #[arg(help = "Branch to inspect (default: current branch)")]
+    pub branch: Option<String>,
+    #[arg(long, help = "Repository in owner/repo form")]
+    pub repo: Option<String>,
+    #[arg(long, help = "Emit the status as JSON")]
     pub json: bool,
 }
 
@@ -646,6 +684,11 @@ pub enum KeysAction {
         action: String,
         #[arg(help = "Key chord, e.g. ctrl+p or ctrl+shift+f")]
         chord: String,
+    },
+    #[command(about = "List or apply a keybinding preset (vim, emacs, chrome, default)")]
+    Preset {
+        #[arg(help = "Preset name, or `list` (default)")]
+        name: Option<String>,
     },
 }
 
@@ -992,6 +1035,10 @@ pub enum Command {
     Issue(IssueArgs),
     #[command(about = "Scan staged changes for secrets, then commit")]
     Commit(CommitArgs),
+    #[command(about = "Show or configure commit signing (SSH or GPG)")]
+    Signing(SigningArgs),
+    #[command(about = "Check GitHub branch protection for the current branch")]
+    Protect(ProtectArgs),
     #[command(about = "Show usage totals by day, model, and provider")]
     Usage(UsageArgs),
     #[command(
@@ -1032,6 +1079,8 @@ pub enum Command {
     Git(GitArgs),
     #[command(about = "List, show, attach to, or kill background jobs")]
     Jobs(JobsArgs),
+    #[command(about = "Shared task board and merge queue for parallel agents")]
+    Swarm(SwarmArgs),
     #[command(about = "Inspect the safeguard policy, check text, and read its audit log")]
     Safeguard(SafeguardArgs),
     #[command(about = "List and inspect configured agent teams")]
@@ -1046,6 +1095,8 @@ pub enum Command {
     Serve(ServeArgs),
     #[command(about = "List or set TUI keybindings")]
     Keys(KeysArgs),
+    #[command(about = "Send a desktop terminal notification with an optional bell")]
+    Notify(NotifyArgs),
     #[command(about = "Generate shell completions")]
     Completions {
         #[arg(help = "Target shell")]
@@ -1053,6 +1104,20 @@ pub enum Command {
     },
     #[command(about = "Print or install man pages for tipple and its subcommands")]
     Man(ManArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct NotifyArgs {
+    #[arg(
+        long,
+        value_name = "TITLE",
+        help = "Notification title (default TippleTree)"
+    )]
+    pub title: Option<String>,
+    #[arg(help = "Notification body")]
+    pub message: Vec<String>,
+    #[arg(long, help = "Skip the terminal bell")]
+    pub no_bell: bool,
 }
 
 #[derive(Args, Debug)]
@@ -1114,6 +1179,79 @@ pub struct GitArgs {
         help = "Arguments passed to git"
     )]
     pub args: Vec<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct SwarmArgs {
+    #[command(subcommand)]
+    pub action: Option<SwarmAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum SwarmAction {
+    #[command(about = "Show the shared task board")]
+    Board {
+        #[arg(long, help = "Emit the board as JSON")]
+        json: bool,
+    },
+    #[command(about = "Add a task to the shared board")]
+    Add {
+        #[arg(help = "Task title")]
+        title: String,
+        #[arg(long, default_value = "", help = "Task description")]
+        description: String,
+        #[arg(long, help = "Agent claiming the task immediately")]
+        owner: Option<String>,
+        #[arg(long, help = "Branch the task is worked on")]
+        branch: Option<String>,
+    },
+    #[command(about = "Claim a board task")]
+    Claim {
+        #[arg(help = "Board task id")]
+        id: String,
+        #[arg(long, help = "Agent claiming the task")]
+        owner: String,
+        #[arg(long, help = "Reassign a task claimed by another agent")]
+        force: bool,
+    },
+    #[command(about = "Mark a board task done")]
+    Done {
+        #[arg(help = "Board task id")]
+        id: String,
+        #[arg(long, help = "Completion note")]
+        notes: Option<String>,
+    },
+    #[command(about = "Release a board task back to open")]
+    Release {
+        #[arg(help = "Board task id")]
+        id: String,
+    },
+    #[command(about = "Show the next open board task")]
+    Next,
+    #[command(about = "Show the merge queue")]
+    Queue {
+        #[arg(long, help = "Emit the queue as JSON")]
+        json: bool,
+    },
+    #[command(about = "Add a branch to the merge queue")]
+    Push {
+        #[arg(help = "Branch to merge")]
+        branch: String,
+        #[arg(long, help = "Board task the branch finishes")]
+        task: Option<String>,
+        #[arg(long, help = "Agent that produced the branch")]
+        owner: Option<String>,
+    },
+    #[command(about = "Merge queued branches into the current branch")]
+    Merge {
+        #[arg(long, help = "Merge at most one queued branch")]
+        once: bool,
+    },
+    #[command(about = "Cancel a queued branch")]
+    Cancel {
+        #[arg(help = "Queue item id")]
+        id: String,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -2087,6 +2225,66 @@ fn commit_command(args: CommitArgs, cwd: Option<PathBuf>) -> Output {
         }
         Ok(outcome) => Output::ok(tipple_tools::format_commit_outcome(&outcome)),
         Err(err) => Output::error(format!("tipple commit: {err}")),
+    }
+}
+
+fn signing_command(args: SigningArgs, cwd: Option<PathBuf>) -> Output {
+    let directory =
+        cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    match args.action.unwrap_or(SigningAction::Status { json: false }) {
+        SigningAction::Status { json } => match tipple_tools::signing_status(&directory) {
+            Ok(status) if json => match serde_json::to_string_pretty(&status) {
+                Ok(json) => Output::ok(format!("{json}\n")),
+                Err(err) => Output::error(format!("tipple signing: {err}")),
+            },
+            Ok(status) => Output::ok(tipple_tools::format_signing_status(&status)),
+            Err(err) => Output::error(format!("tipple signing: {err}")),
+        },
+        SigningAction::Setup {
+            format,
+            key,
+            email,
+            json,
+        } => {
+            let result = match format.to_ascii_lowercase().as_str() {
+                "ssh" => {
+                    tipple_tools::setup_ssh_signing(&directory, key.as_deref(), email.as_deref())
+                }
+                "gpg" | "openpgp" => {
+                    let key = key
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty());
+                    match key {
+                        Some(key) => tipple_tools::setup_gpg_signing(&directory, key),
+                        None => Err("--key <gpg-key-id> is required for gpg signing".to_string()),
+                    }
+                }
+                other => Err(format!("unknown signing format `{other}` (use ssh or gpg)")),
+            };
+            match result {
+                Ok(status) if json => match serde_json::to_string_pretty(&status) {
+                    Ok(json) => Output::ok(format!("{json}\n")),
+                    Err(err) => Output::error(format!("tipple signing: {err}")),
+                },
+                Ok(status) => Output::ok(tipple_tools::format_signing_status(&status)),
+                Err(err) => Output::error(format!("tipple signing: {err}")),
+            }
+        }
+    }
+}
+
+fn protect_command(args: ProtectArgs, cwd: Option<PathBuf>) -> Output {
+    let directory =
+        cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    match tipple_tools::branch_protection(&directory, args.branch.as_deref(), args.repo.as_deref())
+    {
+        Ok(status) if args.json => match serde_json::to_string_pretty(&status) {
+            Ok(json) => Output::ok(format!("{json}\n")),
+            Err(err) => Output::error(format!("tipple protect: {err}")),
+        },
+        Ok(status) => Output::ok(tipple_tools::format_protection(&status)),
+        Err(err) => Output::error(format!("tipple protect: {err}")),
     }
 }
 
@@ -3918,6 +4116,43 @@ fn keys_command(args: KeysArgs) -> Output {
                 Err(err) => Output::error(format!("tipple keys: {err}")),
             }
         }
+        Some(KeysAction::Preset { name }) => {
+            let requested = name.unwrap_or_else(|| "list".to_string());
+            let requested = requested.trim().to_ascii_lowercase();
+            if requested == "list" {
+                let mut out = String::new();
+                for preset in tipple_tui::keymap::PRESETS {
+                    out.push_str(&format!("{:<8} {}\n", preset.name, preset.description));
+                }
+                return Output::ok(out.trim_end().to_string());
+            }
+            let mut config = match load_config() {
+                Ok(config) => config,
+                Err(output) => return output,
+            };
+            if requested != "default" && tipple_tui::keymap::preset(&requested).is_none() {
+                let names: Vec<&str> = tipple_tui::keymap::PRESETS
+                    .iter()
+                    .map(|preset| preset.name)
+                    .collect();
+                return Output::error(format!(
+                    "tipple keys: unknown preset `{requested}` (available: {}, default)",
+                    names.join(", ")
+                ));
+            }
+            config.keys.clear();
+            if requested != "default" {
+                config.keys.insert("preset".to_string(), requested.clone());
+            }
+            match tipple_config::save(&config) {
+                Ok(()) => Output::ok(if requested == "default" {
+                    "keybindings reset to defaults".to_string()
+                } else {
+                    format!("keybindings preset = {requested}")
+                }),
+                Err(err) => Output::error(format!("tipple keys: {err}")),
+            }
+        }
     }
 }
 
@@ -4523,6 +4758,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Git(args)) => git_command(args, cli.cwd.clone()),
         Some(Command::Jobs(args)) => jobs_command(args),
         Some(Command::Safeguard(args)) => safeguard_commands::safeguard_command(args),
+        Some(Command::Swarm(args)) => swarm_commands::swarm_command(args, cli.cwd.as_deref()),
         Some(Command::Team(args)) => team_commands::team_command(args),
         Some(Command::Env(args)) => env_commands::env_command(args),
         Some(Command::Attach(args)) => attach_commands::attach_command(args),
@@ -4531,12 +4767,15 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Ci(args)) => ci_command(args, cli.cwd.clone()),
         Some(Command::Issue(args)) => with_runtime(issue_command(args, cli.cwd.clone())),
         Some(Command::Commit(args)) => commit_command(args, cli.cwd.clone()),
+        Some(Command::Signing(args)) => signing_command(args, cli.cwd.clone()),
+        Some(Command::Protect(args)) => protect_command(args, cli.cwd.clone()),
         Some(Command::Serve(args)) => with_runtime(serve_command(args, agent, demo)),
         Some(Command::Keys(args)) => keys_command(args),
         Some(Command::Update(args)) => with_runtime(update_command(args)),
         Some(Command::Config(args)) => config_command(args),
         Some(Command::Mcp(args)) => with_runtime(mcp_commands::mcp_command(args)),
         Some(Command::Agent(args)) => agent_commands::agent_command(args),
+        Some(Command::Notify(args)) => notify::notify_command(args),
         Some(Command::Doctor) => {
             let (report, code) = doctor::run();
             Output {
@@ -5142,6 +5381,18 @@ mod tests {
     }
 
     #[test]
+    fn keys_preset_list_shows_presets() {
+        let output = run(["tipple", "keys", "preset", "list"]);
+        assert_eq!(output.code, 0);
+        for preset in ["vim", "emacs", "chrome"] {
+            assert!(output.stdout.contains(preset), "missing {preset}");
+        }
+        let none = run(["tipple", "keys", "preset"]);
+        assert_eq!(none.code, 0);
+        assert!(none.stdout.contains("emacs"));
+    }
+
+    #[test]
     fn command_factory_has_expected_names() {
         let command = Cli::command();
         let names: Vec<&str> = command.get_subcommands().map(|s| s.get_name()).collect();
@@ -5466,6 +5717,40 @@ mod tests {
                 _ => panic!("expected pr review"),
             },
             _ => panic!("expected pr"),
+        }
+    }
+
+    #[test]
+    fn signing_and_protect_commands_parse() {
+        match Cli::try_parse_from(["tipple", "signing", "setup", "--format", "ssh", "--json"])
+            .expect("parse signing setup")
+            .command
+        {
+            Some(Command::Signing(args)) => match args.action {
+                Some(SigningAction::Setup { format, json, .. }) => {
+                    assert_eq!(format, "ssh");
+                    assert!(json);
+                }
+                _ => panic!("expected signing setup"),
+            },
+            _ => panic!("expected signing"),
+        }
+        match Cli::try_parse_from(["tipple", "signing"])
+            .expect("parse signing")
+            .command
+        {
+            Some(Command::Signing(args)) => assert!(args.action.is_none()),
+            _ => panic!("expected signing"),
+        }
+        match Cli::try_parse_from(["tipple", "protect", "main", "--repo", "acme/demo"])
+            .expect("parse protect")
+            .command
+        {
+            Some(Command::Protect(args)) => {
+                assert_eq!(args.branch.as_deref(), Some("main"));
+                assert_eq!(args.repo.as_deref(), Some("acme/demo"));
+            }
+            _ => panic!("expected protect"),
         }
     }
 
