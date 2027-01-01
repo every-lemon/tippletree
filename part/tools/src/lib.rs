@@ -33,6 +33,7 @@ pub mod mcp_registry;
 pub mod net;
 pub mod output;
 pub mod packages;
+pub mod perf;
 pub mod pr_narrative;
 pub mod pr_review;
 pub mod preview;
@@ -51,7 +52,9 @@ pub mod shell_session;
 pub mod signing;
 pub mod snapshot;
 pub mod test_impact;
+pub mod test_loop;
 pub mod test_runner;
+pub mod test_selection;
 pub mod triage;
 pub mod types;
 pub mod undo_tree;
@@ -123,6 +126,12 @@ pub use mcp_registry::{
 };
 pub use net::{fetch_bytes, fetch_text};
 pub use output::{compress_output, CompressConfig, OutputStore, StoredOutput};
+pub use perf::{
+    build_run, compare_runs, format_comparison, format_hot_functions, format_hot_symbols,
+    format_run, list_baselines, load_baseline, parse_perf_report, percent_delta, rank_hot,
+    run_workloads, save_baseline, BenchSample, ComparisonRow, Delta, HotFunction, HotSymbol,
+    PerfComparison, PerfRun, DEFAULT_ITERATIONS, DEFAULT_THRESHOLD_PCT,
+};
 pub use pr_narrative::{
     build_narrative, format_narrative, issue_code_from_branch, ChangeGroup, ChangedFile,
     NarrativeOptions, PrNarrative,
@@ -155,6 +164,11 @@ pub use signing::{
 pub use snapshot::{is_risky_command, RestoreReport, SnapshotLimits, SnapshotMeta, SnapshotStore};
 pub use test_impact::{
     changed_files_from_git, impacted_tests, ChangedFileImpact, ImpactItem, ImpactReport,
+};
+pub use test_loop::{next_step, LoopMeasurement, LoopOptions, LoopStep, LoopStop, UncoveredGap};
+pub use test_selection::{
+    changed_files, discover_packages, repo_files, select_targets, CargoPackage, TargetKind,
+    TestSelection, TestTarget,
 };
 pub use triage::{
     build_plan, choose_assignee, classify_labels, duplicate_score, format_triage_report, tokenize,

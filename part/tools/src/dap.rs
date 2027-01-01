@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde_json::{json, Value};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout};
 
 const DEFAULT_TIMEOUT_MS: u64 = 10_000;
@@ -174,22 +174,23 @@ impl DapClient {
             if remaining.is_zero() {
                 return Err("debug adapter timed out".to_string());
             }
-            let mut line = String::new();
-            let read = match tokio::time::timeout(remaining, self.reader.read_line(&mut line)).await
+            let line = match tokio::time::timeout(
+                remaining,
+                crate::lsp_support::read_header_line(&mut self.reader),
+            )
+            .await
             {
-                Ok(Ok(read)) => read,
+                Ok(Ok(Some(line))) => line,
+                Ok(Ok(None)) => return Err("debug adapter closed stdout".to_string()),
                 Ok(Err(err)) => return Err(format!("debug adapter read failed: {err}")),
                 Err(_) => return Err("debug adapter timed out".to_string()),
             };
-            if read == 0 {
-                return Err("debug adapter closed stdout".to_string());
-            }
             let trimmed = line.trim();
             if trimmed.is_empty() {
                 break;
             }
             if let Some(value) = trimmed.strip_prefix("Content-Length:") {
-                length = value.trim().parse::<usize>().ok();
+                length = Some(crate::lsp_support::checked_content_length(value)?);
             }
         }
         let length = length.ok_or_else(|| "missing Content-Length".to_string())?;
@@ -1132,6 +1133,28 @@ while True:
         assert_eq!(language_for_program(Path::new("main.rs")), Some("lldb"));
         assert_eq!(language_for_program(Path::new("index.ts")), Some("node"));
         assert_eq!(language_for_program(Path::new("script.py")), Some("python"));
+    }
+
+    #[tokio::test]
+    async fn rejects_an_absurd_content_length() {
+        let dir = temp_dir("dap-limit");
+        let script = dir.join("bad_dap.sh");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\nprintf 'Content-Length: 18446744073709551615\\r\\n\\r\\n'\n",
+        )
+        .unwrap();
+        let spec = AdapterSpec {
+            language: "python".to_string(),
+            command: "sh".to_string(),
+            args: vec![script.display().to_string()],
+        };
+        let mut client = DapClient::start(&dir, &spec).await.unwrap();
+        let err = client
+            .read_message(tokio::time::Instant::now() + Duration::from_secs(5))
+            .await
+            .unwrap_err();
+        assert!(err.contains("exceeds"), "{err}");
     }
 
     #[tokio::test]

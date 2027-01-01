@@ -12,9 +12,10 @@ pub use apply::{
     APPLY_FLAG, VERIFY_FLAG,
 };
 pub use release::{
-    evaluate_release, parse_checksum_file, select_binary_asset, select_checksum_asset,
-    GitHubClient, LocalReleaseClient, Release, ReleaseAsset, ReleaseClient, UpdateCandidate,
-    LATEST_RELEASE_URL, REPO,
+    evaluate_release, host_platform, parse_checksum_file, select_binary_asset,
+    select_binary_asset_for, select_checksum_asset, select_checksum_asset_for, GitHubClient,
+    LocalReleaseClient, Release, ReleaseAsset, ReleaseClient, UpdateCandidate, LATEST_RELEASE_URL,
+    REPO,
 };
 pub use staging::{
     cleanup_staging, extract_binary, is_archive, sha256_hex, stage, staging_paths, verify_sha256,
