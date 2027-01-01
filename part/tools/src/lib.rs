@@ -18,6 +18,7 @@ pub mod rust_support;
 pub mod shell_session;
 pub mod snapshot;
 pub mod types;
+pub mod wasm_plugin;
 pub mod util;
 
 pub use auto_pr::{

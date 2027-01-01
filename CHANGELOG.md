@@ -6,6 +6,12 @@ First release of TippleTree, a terminal coding agent.
 
 ### CLI
 
+- WASM plugin API: enabled plugins can declare `[[tools]]` in
+  `.tipple-plugin.toml` (name, description, relative `wasm` module, optional
+  `input_schema`, `timeout_ms`); tools run in a wasmtime sandbox without host
+  imports, with fuel limits and a JSON request/response ABI (`tipple_alloc`
+  plus `tipple_tool` over exported linear memory), and register alongside
+  built-in tools without replacing existing names.
 - `tipple commit` with a built-in secret scan: blocks commits when the staged
   diff contains AWS keys, GitHub/Slack/Stripe/OpenAI/Anthropic/Google/npm
   tokens, JWTs, private key blocks, or high-entropy `password`/`token`/`secret`
