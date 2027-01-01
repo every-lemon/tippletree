@@ -127,8 +127,16 @@ STDIN.each_line do |line|
 end
 "##;
 
+type SessionHandle = Arc<Mutex<KernelSession>>;
+
+#[derive(Clone)]
+struct KernelEntry {
+    language: Interpreter,
+    session: SessionHandle,
+}
+
 pub struct KernelTool {
-    sessions: Arc<Mutex<BTreeMap<String, KernelSession>>>,
+    sessions: Arc<Mutex<BTreeMap<String, KernelEntry>>>,
 }
 
 impl KernelTool {
@@ -261,7 +269,7 @@ impl KernelSession {
             .map_err(|err| (false, format!("invalid kernel response: {err}")))
     }
 
-    async fn shutdown(mut self) {
+    async fn shutdown(&mut self) {
         let _ = self.stdin.shutdown().await;
         let _ = self.child.kill().await;
     }
@@ -278,8 +286,9 @@ impl KernelSession {
     }
 }
 
-async fn stop_session(session: KernelSession) {
-    session.shutdown().await;
+async fn stop_session(session: SessionHandle) {
+    let mut guard = session.lock().await;
+    guard.shutdown().await;
 }
 
 fn render_result(value: &Value) -> (String, bool) {
@@ -370,25 +379,31 @@ impl Tool for KernelTool {
             .min(MAX_TIMEOUT_MS);
         match action {
             "list" => {
-                let mut guard = self.sessions.lock().await;
-                if guard.is_empty() {
-                    return Ok(ToolOutput {
-                        is_error: false,
-                        display: ToolDisplay::new(ToolKind::Other, "kernel list")
-                            .with_preview("no kernel sessions"),
-                        content: "no kernel sessions".to_string(),
-                        images: Vec::new(),
-                        usage: None,
-                        cost_usd: None,
-                    });
-                }
+                let entries: Vec<(String, KernelEntry)> = {
+                    let guard = self.sessions.lock().await;
+                    if guard.is_empty() {
+                        return Ok(ToolOutput {
+                            is_error: false,
+                            display: ToolDisplay::new(ToolKind::Other, "kernel list")
+                                .with_preview("no kernel sessions"),
+                            content: "no kernel sessions".to_string(),
+                            images: Vec::new(),
+                            usage: None,
+                            cost_usd: None,
+                        });
+                    }
+                    guard
+                        .iter()
+                        .map(|(name, entry)| (name.clone(), entry.clone()))
+                        .collect()
+                };
                 let mut lines = Vec::new();
-                for (name, session) in guard.iter_mut() {
-                    lines.push(format!(
-                        "{name}  {}  {}",
-                        session.language.name(),
-                        session.status()
-                    ));
+                for (name, entry) in entries {
+                    let status = match entry.session.try_lock() {
+                        Ok(mut session) => session.status(),
+                        Err(_) => "running (busy)".to_string(),
+                    };
+                    lines.push(format!("{name}  {}  {status}", entry.language.name()));
                 }
                 let content = lines.join("\n");
                 Ok(ToolOutput {
@@ -402,30 +417,42 @@ impl Tool for KernelTool {
                 })
             }
             "close" => {
-                let mut guard = self.sessions.lock().await;
-                if let Some(name) = session_input {
-                    if let Some(session) = guard.remove(name) {
-                        stop_session(session).await;
-                        let content = format!("closed session: {name}");
-                        return Ok(ToolOutput {
-                            is_error: false,
-                            display: ToolDisplay::new(ToolKind::Other, "kernel close")
-                                .with_preview(content.clone()),
-                            content,
-                            images: Vec::new(),
-                            usage: None,
-                            cost_usd: None,
-                        });
+                let removed: Vec<(String, KernelEntry)> = {
+                    let mut guard = self.sessions.lock().await;
+                    match session_input {
+                        Some(name) => guard
+                            .remove(name)
+                            .map(|entry| (name.to_string(), entry))
+                            .into_iter()
+                            .collect(),
+                        None => std::mem::take(&mut *guard).into_iter().collect(),
                     }
-                    return Ok(ToolOutput::error(
-                        ToolKind::Other,
-                        "kernel close",
-                        format!("no kernel session named {name}"),
-                    ));
+                };
+                if let Some(name) = session_input {
+                    if removed.is_empty() {
+                        return Ok(ToolOutput::error(
+                            ToolKind::Other,
+                            "kernel close",
+                            format!("no kernel session named {name}"),
+                        ));
+                    }
+                    for (_, entry) in removed {
+                        stop_session(entry.session).await;
+                    }
+                    let content = format!("closed session: {name}");
+                    return Ok(ToolOutput {
+                        is_error: false,
+                        display: ToolDisplay::new(ToolKind::Other, "kernel close")
+                            .with_preview(content.clone()),
+                        content,
+                        images: Vec::new(),
+                        usage: None,
+                        cost_usd: None,
+                    });
                 }
-                let count = guard.len();
-                for (_, session) in std::mem::take(&mut *guard) {
-                    stop_session(session).await;
+                let count = removed.len();
+                for (_, entry) in removed {
+                    stop_session(entry.session).await;
                 }
                 let content = format!("closed {count} session(s)");
                 Ok(ToolOutput {
@@ -447,13 +474,22 @@ impl Tool for KernelTool {
                 let session_key = session_input
                     .map(str::to_string)
                     .unwrap_or_else(|| interpreter.name().to_string());
-                let mut guard = self.sessions.lock().await;
-                if let Some(existing) = guard.remove(&session_key) {
-                    stop_session(existing).await;
+                let existing = {
+                    let mut guard = self.sessions.lock().await;
+                    guard.remove(&session_key)
+                };
+                if let Some(existing) = existing {
+                    stop_session(existing.session).await;
                 }
                 match KernelSession::spawn(interpreter, &ctx.cwd, ctx).await {
                     Ok(session) => {
-                        guard.insert(session_key.clone(), session);
+                        self.sessions.lock().await.insert(
+                            session_key.clone(),
+                            KernelEntry {
+                                language: interpreter,
+                                session: Arc::new(Mutex::new(session)),
+                            },
+                        );
                         let content =
                             format!("restarted session: {session_key} ({})", interpreter.name());
                         Ok(ToolOutput {
@@ -486,32 +522,43 @@ impl Tool for KernelTool {
                 let session_key = session_input
                     .map(str::to_string)
                     .unwrap_or_else(|| interpreter.name().to_string());
-                let mut guard = self.sessions.lock().await;
-                if let Some(existing) = guard.get(&session_key) {
-                    if existing.language != interpreter {
-                        return Err(ToolError::InvalidArgs(format!(
-                            "session {session_key} runs {}, not {}",
-                            existing.language.name(),
-                            interpreter.name()
-                        )));
-                    }
-                } else {
-                    match KernelSession::spawn(interpreter, &ctx.cwd, ctx).await {
-                        Ok(session) => {
-                            guard.insert(session_key.clone(), session);
+                let handle = {
+                    let mut guard = self.sessions.lock().await;
+                    if let Some(existing) = guard.get(&session_key) {
+                        if existing.language != interpreter {
+                            return Err(ToolError::InvalidArgs(format!(
+                                "session {session_key} runs {}, not {}",
+                                existing.language.name(),
+                                interpreter.name()
+                            )));
                         }
-                        Err(message) => {
-                            return Ok(ToolOutput::error(
-                                ToolKind::Other,
-                                format!("kernel {session_key}"),
-                                message,
-                            ));
+                        existing.session.clone()
+                    } else {
+                        match KernelSession::spawn(interpreter, &ctx.cwd, ctx).await {
+                            Ok(session) => {
+                                let handle = Arc::new(Mutex::new(session));
+                                guard.insert(
+                                    session_key.clone(),
+                                    KernelEntry {
+                                        language: interpreter,
+                                        session: handle.clone(),
+                                    },
+                                );
+                                handle
+                            }
+                            Err(message) => {
+                                return Ok(ToolOutput::error(
+                                    ToolKind::Other,
+                                    format!("kernel {session_key}"),
+                                    message,
+                                ));
+                            }
                         }
                     }
-                }
-                let outcome = match guard.get_mut(&session_key) {
-                    Some(session) => session.run(code, timeout_ms).await,
-                    None => Err((false, "kernel session unavailable".to_string())),
+                };
+                let outcome = {
+                    let mut session = handle.lock().await;
+                    session.run(code, timeout_ms).await
                 };
                 match outcome {
                     Ok(value) => {
@@ -532,8 +579,12 @@ impl Tool for KernelTool {
                     }
                     Err((timed_out, message)) => {
                         if timed_out {
-                            if let Some(session) = guard.remove(&session_key) {
-                                stop_session(session).await;
+                            let removed = {
+                                let mut guard = self.sessions.lock().await;
+                                guard.remove(&session_key)
+                            };
+                            if let Some(entry) = removed {
+                                stop_session(entry.session).await;
                             }
                         }
                         Ok(ToolOutput::error(
@@ -650,6 +701,43 @@ mod tests {
         let fresh = tool.execute(json!({"code": "2 + 2"}), &ctx).await.unwrap();
         assert!(!fresh.is_error, "{}", fresh.content);
         assert!(fresh.content.contains("=> 4"));
+        let _ = tool
+            .execute(json!({"action": "close"}), &ctx)
+            .await
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn running_one_session_does_not_block_another() {
+        if std::process::Command::new("python3")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            return;
+        }
+        let root = temp_dir("parallel-sessions");
+        let tool = KernelTool::new();
+        let ctx = ToolContext::new(&root);
+        let slow = tool.execute(
+            json!({"session": "slow", "code": "import time\ntime.sleep(1.5)", "timeout_ms": 5000}),
+            &ctx,
+        );
+        let fast = tool.execute(json!({"session": "fast", "code": "6 * 7"}), &ctx);
+        let started = std::time::Instant::now();
+        let (_, fast_result) = tokio::join!(slow, async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let result = fast.await.unwrap();
+            (started.elapsed(), result)
+        });
+        let (elapsed, output) = fast_result;
+        assert!(!output.is_error, "{}", output.content);
+        assert!(output.content.contains("=> 42"));
+        assert!(
+            elapsed < Duration::from_millis(1200),
+            "second session waited {elapsed:?} for the first"
+        );
         let _ = tool
             .execute(json!({"action": "close"}), &ctx)
             .await

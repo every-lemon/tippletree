@@ -629,6 +629,9 @@ pub fn redacted_config(config: &Config) -> Config {
     if redacted.issues.linear_api_key.is_some() {
         redacted.issues.linear_api_key = Some("<redacted>".to_string());
     }
+    for database in redacted.databases.values_mut() {
+        database.url = tipple_tools::db::redact_url(&database.url);
+    }
     for server in redacted.mcp.servers.values_mut() {
         if server.bearer_token.is_some() {
             server.bearer_token = Some("<redacted>".to_string());

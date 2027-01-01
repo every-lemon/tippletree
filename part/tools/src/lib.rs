@@ -14,10 +14,12 @@ pub mod commit_style;
 pub mod conventions;
 pub mod custom;
 pub mod dap;
+pub mod db;
 pub mod failure_log;
 pub mod failure_triage;
 pub mod fix_loop;
 pub mod git_ops;
+pub mod git_workflow;
 pub mod health;
 pub mod hotspots;
 pub mod injection;
@@ -27,6 +29,7 @@ pub mod last_error;
 pub mod lsp_support;
 pub mod mcp;
 pub mod mcp_registry;
+pub mod net;
 pub mod output;
 pub mod packages;
 pub mod pr_narrative;
@@ -42,6 +45,7 @@ pub mod review;
 pub mod runtimes;
 pub mod rust_support;
 pub mod semantic;
+pub mod semver;
 pub mod shell_session;
 pub mod signing;
 pub mod snapshot;
@@ -116,6 +120,7 @@ pub use mcp_registry::{
     find_mcp_registry_entry, format_mcp_registry, mcp_registry, placeholders, search_mcp_registry,
     McpRegistryEntry, MCP_REGISTRY,
 };
+pub use net::{fetch_bytes, fetch_text};
 pub use output::{compress_output, CompressConfig, OutputStore, StoredOutput};
 pub use pr_narrative::{
     build_narrative, format_narrative, issue_code_from_branch, ChangeGroup, ChangedFile,
@@ -137,6 +142,10 @@ pub use review::{
 pub use rust_support::{
     detect_project, diagnostics_json, lsp_action, parse_cargo_messages, run_cargo, RustDiagnostic,
     RustProjectInfo,
+};
+pub use semver::{
+    compare_refs, parse_public_items, suggest_bump, ApiChange, ApiItem, ChangeClass, SemverOptions,
+    SemverReport,
 };
 pub use signing::{
     branch_protection, format_protection, format_signing_status, protection_summary,
