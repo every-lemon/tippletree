@@ -1,9 +1,11 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
+use tipple_provider::ProviderError;
 use tipple_tools::failure_triage::{classify_failure, FailureCategory};
 
 pub const DEFAULT_MAX_ATTEMPTS: usize = 3;
+pub const NETWORK_BACKOFF_BASE_MS: u64 = 250;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -89,11 +91,52 @@ pub fn classify_tool_failure(tool: &str, content: &str) -> Option<FailureClass> 
 }
 
 pub fn classify_provider_failure(message: &str) -> FailureClass {
-    let triage = classify_failure(message, None, None);
+    classify_payload(message)
+}
+
+pub fn classify_provider_error(error: &ProviderError) -> FailureClass {
+    match error {
+        ProviderError::Network(_) => FailureClass::Network,
+        ProviderError::Status { body, .. } => classify_payload(body),
+        ProviderError::Protocol {
+            message, status, ..
+        } => {
+            if status.is_some() && classify_payload(message) != FailureClass::Network {
+                FailureClass::Provider
+            } else {
+                classify_payload(message)
+            }
+        }
+        ProviderError::Http(message) => classify_payload(message),
+        ProviderError::Auth(_)
+        | ProviderError::RateLimit { .. }
+        | ProviderError::ContextOverflow(_)
+        | ProviderError::Parse(_)
+        | ProviderError::Config(_)
+        | ProviderError::Unsupported(_) => FailureClass::Provider,
+    }
+}
+
+fn classify_payload(text: &str) -> FailureClass {
+    let triage = classify_failure(text, None, None);
     match FailureClass::from_category(triage.category) {
         Some(FailureClass::Network) => FailureClass::Network,
         _ => FailureClass::Provider,
     }
+}
+
+pub fn jitter_seed() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.subsec_nanos() as u64)
+        .unwrap_or(0)
+}
+
+pub fn network_backoff_ms(attempt: usize, jitter_seed: u64) -> u64 {
+    let shift = attempt.saturating_sub(1).min(6) as u32;
+    let base = NETWORK_BACKOFF_BASE_MS.saturating_mul(1u64 << shift);
+    let jitter = jitter_seed % NETWORK_BACKOFF_BASE_MS;
+    base.saturating_add(jitter)
 }
 
 pub fn strategy_hint(class: FailureClass, attempt: usize, max: usize) -> String {
@@ -317,6 +360,76 @@ mod tests {
             classify_provider_failure("unexpected end of stream"),
             FailureClass::Provider
         );
+    }
+
+    #[test]
+    fn classifies_provider_error_payloads_from_real_bodies() {
+        assert_eq!(
+            classify_provider_error(&ProviderError::Status {
+                status: 429,
+                body: r#"{"error":{"type":"rate_limit_error","message":"rate limit exceeded"}}"#
+                    .to_string(),
+            }),
+            FailureClass::Provider
+        );
+        assert_eq!(
+            classify_provider_error(&ProviderError::Status {
+                status: 400,
+                body: r#"{"error":{"type":"invalid_request_error","message":"maximum context length exceeded"}}"#
+                    .to_string(),
+            }),
+            FailureClass::Provider
+        );
+        assert_eq!(
+            classify_provider_error(&ProviderError::Auth("invalid_api_key: bad key".to_string())),
+            FailureClass::Provider
+        );
+        assert!(ProviderError::Auth("bad key".to_string()).is_auth());
+        assert_eq!(
+            classify_provider_error(&ProviderError::RateLimit {
+                message: "slow down".to_string(),
+                retry_after_ms: Some(1000),
+            }),
+            FailureClass::Provider
+        );
+        assert_eq!(
+            classify_provider_error(&ProviderError::ContextOverflow(
+                "prompt is too long".to_string()
+            )),
+            FailureClass::Provider
+        );
+        assert_eq!(
+            classify_provider_error(&ProviderError::Network("connection refused".to_string())),
+            FailureClass::Network
+        );
+        assert_eq!(
+            classify_provider_error(&ProviderError::Http(
+                "could not resolve host: api.anthropic.com".to_string()
+            )),
+            FailureClass::Network
+        );
+        assert_eq!(
+            classify_provider_error(&ProviderError::Status {
+                status: 503,
+                body: "service unavailable".to_string(),
+            }),
+            FailureClass::Provider
+        );
+    }
+
+    #[test]
+    fn network_backoff_grows_with_attempts_and_stays_bounded() {
+        for attempt in 1..=4usize {
+            let base = NETWORK_BACKOFF_BASE_MS * (1u64 << (attempt - 1));
+            for seed in [0u64, 7, 249, 12_345, u64::MAX] {
+                let delay = network_backoff_ms(attempt, seed);
+                assert!(
+                    delay >= base && delay < base + NETWORK_BACKOFF_BASE_MS,
+                    "attempt {attempt} seed {seed} delay {delay}"
+                );
+            }
+        }
+        assert!(network_backoff_ms(64, 0) <= NETWORK_BACKOFF_BASE_MS * 65);
     }
 
     #[test]
