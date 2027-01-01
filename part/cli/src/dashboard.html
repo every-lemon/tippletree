@@ -248,8 +248,10 @@ li .detail { color: #8b93a3; font-size: 12px; white-space: nowrap; }
     var stats = await response[1].json();
     var tasks = await response[2].json();
     var activity = await response[3].json();
+    var whoamiResponse = await fetch("/api/whoami", { credentials: "same-origin" });
+    var whoami = whoamiResponse.ok ? await whoamiResponse.json() : {};
     var workspace = (dashboard.workspaces || [])[0] || {};
-    document.getElementById("workspace").textContent = (workspace.repo || "workspace") + " " + (workspace.workspace || workspace.path || "");
+    document.getElementById("workspace").textContent = (workspace.repo || "workspace") + " " + (workspace.workspace || workspace.path || "") + (whoami.role ? " · " + whoami.role : "");
     document.getElementById("updated").textContent = "Updated " + new Date().toLocaleTimeString();
     renderSummary(dashboard, stats);
     renderStats(stats);

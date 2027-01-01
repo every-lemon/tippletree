@@ -30,6 +30,7 @@ pub mod marketplace_author;
 pub mod marketplace_commands;
 pub mod marketplace_install;
 pub mod mcp_commands;
+pub mod mock_commands;
 pub mod multi_commands;
 pub mod notify;
 pub mod perf_commands;
@@ -1305,6 +1306,38 @@ pub struct PluginsArgs {
     pub action: Option<PluginsAction>,
 }
 
+#[derive(Args, Debug)]
+pub struct MockArgs {
+    #[command(subcommand)]
+    pub action: Option<MockAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum MockAction {
+    #[command(about = "Validate a mock route table")]
+    Check {
+        #[arg(help = "Route table file (defaults to .tippletree/mock-routes.toml)")]
+        routes: Option<String>,
+        #[arg(long, help = "Print the routes as JSON")]
+        json: bool,
+    },
+    #[command(about = "Serve the routes over HTTP until interrupted")]
+    Serve {
+        #[arg(help = "Route table file (defaults to .tippletree/mock-routes.toml)")]
+        routes: Option<String>,
+        #[arg(long, default_value = "127.0.0.1", help = "Address to bind")]
+        host: String,
+        #[arg(
+            long,
+            default_value_t = 8080,
+            help = "Port to bind (0 picks a free port)"
+        )]
+        port: u16,
+        #[arg(long, help = "Do not log requests")]
+        quiet: bool,
+    },
+}
+
 #[derive(Subcommand, Debug)]
 pub enum PluginsAction {
     #[command(about = "List installed plugins")]
@@ -1485,6 +1518,15 @@ pub enum HttpAction {
             help = "Override a saved request parameter"
         )]
         params: Vec<String>,
+    },
+    #[command(about = "Serve canned responses from a route table for offline runs")]
+    Mock {
+        #[arg(
+            help = "TOML file of [[route]] entries with method, path, status, headers, and body"
+        )]
+        routes: std::path::PathBuf,
+        #[arg(long, help = "Port to bind on 127.0.0.1 (default: an ephemeral port)")]
+        port: Option<u16>,
     },
 }
 
@@ -2324,6 +2366,8 @@ pub enum Command {
     Skills(SkillsArgs),
     #[command(about = "List, install, remove, enable, or disable plugins")]
     Plugins(PluginsArgs),
+    #[command(about = "Serve canned HTTP responses from a route table")]
+    Mock(MockArgs),
     #[command(about = "List and run eval suites for regression testing")]
     Eval(EvalArgs),
     #[command(about = "Run commands in Docker, devcontainer, or SSH targets")]
@@ -2573,6 +2617,17 @@ pub struct MultiArgs {
     pub no_pr: bool,
     #[arg(long, help = "Emit the summary as JSON")]
     pub json: bool,
+    #[arg(
+        long,
+        help = "List the repositories in the workspace manifest without running a prompt"
+    )]
+    pub list: bool,
+    #[arg(
+        long,
+        value_name = "FILE",
+        help = "Repository manifest (defaults to .tippletree/repos.toml in the workspace)"
+    )]
+    pub manifest: Option<PathBuf>,
 }
 
 #[derive(Args, Debug)]
@@ -3707,6 +3762,7 @@ async fn chat_command(args: ChatArgs, agent: Option<String>, demo: bool) -> Outp
                 store
                     .resume(session.id())
                     .unwrap_or_else(|_| tipple_session::SessionState {
+                        schema_version: tipple_session::SESSION_SCHEMA_VERSION,
                         id: session.id().to_string(),
                         created_at: 0,
                         updated_at: 0,
@@ -4692,6 +4748,18 @@ fn changelog_command(args: ChangelogArgs, cwd: Option<PathBuf>) -> Output {
     options.date = args.date.clone().or(options.date);
     options.repo_url = args.repo_url.clone().or(options.repo_url);
     options.include_merges = args.include_merges;
+    let unreleased = options
+        .version
+        .as_deref()
+        .map(str::trim)
+        .map(|value| value.is_empty() || value.eq_ignore_ascii_case("unreleased"))
+        .unwrap_or(true);
+    if args.date.is_some() && unreleased {
+        return Output::error(
+            "tipple changelog: --date needs --version (the Unreleased heading has no date)"
+                .to_string(),
+        );
+    }
     let write_path = match &args.output {
         Some(path) => Some(path.clone()),
         None if args.write => Some(directory.join(&options.file)),
@@ -8515,13 +8583,18 @@ async fn dashboard_serve_command(args: DashboardServeArgs) -> Output {
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
         .unwrap_or_else(tipple_server::web::generate_token);
+    let config = match load_config() {
+        Ok(config) => config,
+        Err(output) => return output,
+    };
     let state = dashboard_serve::DashboardServerState::new(
         cwd,
         token.clone(),
         args.days,
         args.session_limit,
         args.no_issues,
-    );
+    )
+    .with_config(config);
     let (addr, task) = match dashboard_serve::bind_dashboard(args.port, state).await {
         Ok(value) => value,
         Err(err) => return Output::error(format!("tipple dashboard serve: {err}")),
@@ -9316,6 +9389,12 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Bisect(args)) => with_runtime(bisect_command(args)),
         Some(Command::Skills(args)) => skills_command(args),
         Some(Command::Plugins(args)) => with_runtime(extension_commands::plugins_command(args)),
+        Some(Command::Mock(args)) => with_runtime(mock_commands::mock_command(
+            args.action.unwrap_or(MockAction::Check {
+                routes: None,
+                json: false,
+            }),
+        )),
         Some(Command::Search(args)) => search_command(args),
         Some(Command::CodeSearch(args)) => code_search_command(args),
         Some(Command::Eval(args)) => with_runtime(eval_commands::eval_command(args, demo)),
