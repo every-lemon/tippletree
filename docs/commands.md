@@ -498,6 +498,25 @@ tipple snippets list
 tipple snippets show tests
 ```
 
+### `tipple http`
+
+Saved HTTP requests are reusable API calls stored as TOML under
+`.tippletree/http-requests/*.toml` and
+`$XDG_CONFIG_HOME/tippletree/http-requests/*.toml` (project overrides global).
+A file holds one table per request name with `url`, `method`, `headers`,
+`query`, `body`/`json`/`form`, `auth`, and `params` defaults; `{{name}}`
+placeholders in the request are filled from the defaults plus `--param`
+overrides. `tipple http list` prints each request, `tipple http show` prints
+one with sensitive header values masked as `***`, and `tipple http run` sends
+it; the `http_request` tool runs the same saved requests through `request` and
+`params` (see [http-client.md](http-client.md)).
+
+```sh
+tipple http list
+tipple http show get_user
+tipple http run get_user --param id=42
+```
+
 ## `tipple agent`
 
 Manage user-defined agents (markdown files in the config or project `agents/`
@@ -1626,7 +1645,7 @@ per-model and per-provider shares over a rolling window.
 
 | Flag | Meaning |
 | --- | --- |
-| `--days <n>` | days in the window, including today (default 30) |
+| `--days <n>` | days in the window, including today (default 30, clamped to 3650) |
 | `--json` | emit `days`, `total`, `average`, `peak_day`, `by_day`, `by_model`, and `by_provider` |
 
 ```sh
@@ -1780,6 +1799,10 @@ in `config.toml`, then `$USER`. A denied action exits non-zero and names the
 user's role and the role the action requires. The last owner cannot be removed
 or demoted.
 
+The app server enforces the same roles: `session/prompt`, `pr/create`, and
+`commit/create` require `editor`, and a viewer gets a `-32000` error naming the
+required role.
+
 `apply` copies shared sessions that are not present locally and rebuilds the
 session search index, adds shared memory entries to
 `$XDG_CONFIG_HOME/tippletree/memory.md` without duplicating existing ones, and
@@ -1866,7 +1889,7 @@ Show spend and token totals from the usage ledger by day, model, and provider.
 
 | Flag | Meaning |
 | --- | --- |
-| `--days <n>` | number of days in the daily breakdown (default 7) |
+| `--days <n>` | number of days in the daily breakdown (default 7, clamped to 3650) |
 | `--json` | emit totals as JSON: `total`, `today`, `last_days`, `by_model`, `by_provider` |
 
 ## `tipple audit`

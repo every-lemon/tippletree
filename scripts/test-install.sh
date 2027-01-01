@@ -47,15 +47,16 @@ write_checksum() {
 
 run_install() {
   local prefix="$1"
+  shift
   PATH="$shim:$PATH" \
     FIXTURE_DIR="$fixtures" \
     TIPPLETREE_ARCHIVE="$archive_name" \
     MANDIR="$tmp/man" \
-    sh "$installer" --version v0.0.1 --prefix "$prefix"
+    sh "$installer" --version v0.0.1 --prefix "$prefix" "$@"
 }
 
 stage="$tmp/stage"
-mkdir -p "$stage/man"
+mkdir -p "$stage/man" "$stage/completions"
 cat > "$stage/tipple" <<'BIN'
 #!/bin/sh
 if [ "$1" = "--version" ]; then
@@ -69,8 +70,9 @@ echo "license" > "$stage/LICENSE"
 echo "readme" > "$stage/README.md"
 echo "log" > "$stage/CHANGELOG.md"
 echo ".TH TIPPLE 1" > "$stage/man/tipple.1"
+echo "complete -W tipple tt" > "$stage/completions/tipple.bash"
 
-tar -czf "$fixtures/$archive_name" -C "$stage" tipple LICENSE README.md CHANGELOG.md man
+tar -czf "$fixtures/$archive_name" -C "$stage" tipple LICENSE README.md CHANGELOG.md man completions
 write_checksum
 
 prefix="$tmp/prefix"
@@ -82,6 +84,14 @@ fi
 [ "$(readlink "$prefix/tt")" = "tipple" ] || fail "tt symlink target wrong"
 [ -f "$tmp/man/tipple.1" ] || fail "man page not installed"
 case "$out" in *"Installed tipple and tt"*) ;; *) fail "missing install message: $out" ;; esac
+
+comp_fixtures="$tmp/comp-prefix"
+comp_dir="$tmp/completions"
+if ! out="$(run_install "$comp_fixtures" --completions "$comp_dir" 2>&1)"; then
+  fail "install with completions failed: $out"
+fi
+[ -f "$comp_dir/tipple.bash" ] || fail "completion not copied into --completions dir"
+case "$out" in *"Installed shell completions into"*) ;; *) fail "missing completions message: $out" ;; esac
 
 link_stage="$tmp/link-stage"
 mkdir -p "$link_stage/man"
@@ -99,7 +109,7 @@ fi
 case "$out" in *"regular tipple binary"*) ;; *) fail "unexpected symlink error: $out" ;; esac
 [ ! -e "$link_prefix/tipple" ] || fail "prefix touched on symlink archive"
 
-tar -czf "$fixtures/$archive_name" -C "$stage" tipple LICENSE README.md CHANGELOG.md man
+tar -czf "$fixtures/$archive_name" -C "$stage" tipple LICENSE README.md CHANGELOG.md man completions
 echo "0000000000000000000000000000000000000000000000000000000000000000  $archive_name" > "$fixtures/$archive_name.sha256"
 mismatch_prefix="$tmp/mismatch-prefix"
 if out="$(run_install "$mismatch_prefix" 2>&1)"; then

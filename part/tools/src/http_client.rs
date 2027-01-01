@@ -1,4 +1,6 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -412,6 +414,262 @@ pub fn response_json(response: &HttpResponse) -> Value {
     })
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedRequest {
+    pub description: String,
+    pub params: BTreeMap<String, String>,
+    #[serde(flatten)]
+    pub spec: HttpRequestSpec,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct SavedRequestReport {
+    pub requests: BTreeMap<String, SavedRequest>,
+    pub warnings: Vec<String>,
+}
+
+impl SavedRequestReport {
+    pub fn get(&self, name: &str) -> Option<&SavedRequest> {
+        let name = name.trim();
+        self.requests.get(name).or_else(|| {
+            self.requests
+                .iter()
+                .find(|(key, _)| key.eq_ignore_ascii_case(name))
+                .map(|(_, request)| request)
+        })
+    }
+
+    pub fn name_of(&self, name: &str) -> Option<String> {
+        let name = name.trim();
+        self.requests
+            .keys()
+            .find(|key| key.as_str() == name || key.eq_ignore_ascii_case(name))
+            .cloned()
+    }
+
+    pub fn names(&self) -> Vec<&str> {
+        self.requests.keys().map(String::as_str).collect()
+    }
+}
+
+pub struct SavedRequestLoader {
+    config_dir: PathBuf,
+    cwd: PathBuf,
+}
+
+impl SavedRequestLoader {
+    pub fn new(home: impl Into<PathBuf>, cwd: impl Into<PathBuf>) -> Self {
+        Self {
+            config_dir: home.into().join(".config").join("tippletree"),
+            cwd: cwd.into(),
+        }
+    }
+
+    pub fn from_env(cwd: impl Into<PathBuf>) -> Self {
+        Self {
+            config_dir: tipple_config::paths().config_dir,
+            cwd: cwd.into(),
+        }
+    }
+
+    pub fn global_dir(&self) -> PathBuf {
+        self.config_dir.join("http-requests")
+    }
+
+    pub fn project_dir(&self) -> PathBuf {
+        self.cwd.join(".tippletree").join("http-requests")
+    }
+
+    pub fn load(&self) -> SavedRequestReport {
+        let mut report = SavedRequestReport::default();
+        self.load_dir(&self.global_dir(), &mut report);
+        self.load_dir(&self.project_dir(), &mut report);
+        report
+    }
+
+    fn load_dir(&self, dir: &Path, report: &mut SavedRequestReport) {
+        let entries = match fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return,
+            Err(err) => {
+                report
+                    .warnings
+                    .push(format!("failed to read {}: {err}", dir.display()));
+                return;
+            }
+        };
+        let mut paths: Vec<PathBuf> = entries
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("toml"))
+            .collect();
+        paths.sort();
+        for path in paths {
+            let text = match fs::read_to_string(&path) {
+                Ok(text) => text,
+                Err(err) => {
+                    report
+                        .warnings
+                        .push(format!("failed to read {}: {err}", path.display()));
+                    continue;
+                }
+            };
+            match toml::from_str::<BTreeMap<String, SavedRequest>>(&text) {
+                Ok(requests) => {
+                    for (name, request) in requests {
+                        report.requests.insert(name, request);
+                    }
+                }
+                Err(err) => report.warnings.push(format!(
+                    "invalid saved request file {}: {err}",
+                    path.display()
+                )),
+            }
+        }
+    }
+}
+
+fn substitute_params(
+    text: &str,
+    params: &BTreeMap<String, String>,
+    missing: &mut BTreeSet<String>,
+) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find("{{") {
+        let after = &rest[start + 2..];
+        let Some(end) = after.find("}}") else {
+            break;
+        };
+        out.push_str(&rest[..start]);
+        let name = after[..end].trim();
+        if name.is_empty() {
+            out.push_str("{{}}");
+        } else if let Some(value) = params.get(name) {
+            out.push_str(value);
+        } else {
+            missing.insert(name.to_string());
+            out.push_str(&after[..end + 2]);
+        }
+        rest = &after[end + 2..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn substitute_map(
+    map: &BTreeMap<String, String>,
+    params: &BTreeMap<String, String>,
+    missing: &mut BTreeSet<String>,
+) -> BTreeMap<String, String> {
+    map.iter()
+        .map(|(key, value)| (key.clone(), substitute_params(value, params, missing)))
+        .collect()
+}
+
+fn substitute_json(
+    value: &Value,
+    params: &BTreeMap<String, String>,
+    missing: &mut BTreeSet<String>,
+) -> Value {
+    match value {
+        Value::String(text) => Value::String(substitute_params(text, params, missing)),
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(|item| substitute_json(item, params, missing))
+                .collect(),
+        ),
+        Value::Object(map) => Value::Object(
+            map.iter()
+                .map(|(key, item)| (key.clone(), substitute_json(item, params, missing)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+pub fn expand_spec(
+    spec: &HttpRequestSpec,
+    params: &BTreeMap<String, String>,
+) -> Result<HttpRequestSpec, String> {
+    let mut missing = BTreeSet::new();
+    let expanded = HttpRequestSpec {
+        method: spec.method.clone(),
+        url: substitute_params(&spec.url, params, &mut missing),
+        query: substitute_map(&spec.query, params, &mut missing),
+        headers: substitute_map(&spec.headers, params, &mut missing),
+        body: spec
+            .body
+            .as_deref()
+            .map(|text| substitute_params(text, params, &mut missing)),
+        json: spec
+            .json
+            .as_ref()
+            .map(|value| substitute_json(value, params, &mut missing)),
+        form: substitute_map(&spec.form, params, &mut missing),
+        auth: spec.auth.clone(),
+        timeout_secs: spec.timeout_secs,
+        follow_redirects: spec.follow_redirects,
+        max_body_bytes: spec.max_body_bytes,
+    };
+    if missing.is_empty() {
+        return Ok(expanded);
+    }
+    let names: Vec<String> = missing.into_iter().collect();
+    Err(format!(
+        "missing parameter{}: {}",
+        if names.len() == 1 { "" } else { "s" },
+        names.join(", ")
+    ))
+}
+
+pub fn resolve_saved_request(
+    report: &SavedRequestReport,
+    name: &str,
+    overrides: &BTreeMap<String, String>,
+) -> Result<HttpRequestSpec, String> {
+    let saved = report.get(name).ok_or_else(|| {
+        if report.requests.is_empty() {
+            format!(
+                "no saved request named `{}` (add one under .tippletree/http-requests/)",
+                name.trim()
+            )
+        } else {
+            format!(
+                "no saved request named `{}` (available: {})",
+                name.trim(),
+                report.names().join(", ")
+            )
+        }
+    })?;
+    let mut params = saved.params.clone();
+    for (key, value) in overrides {
+        params.insert(key.clone(), value.clone());
+    }
+    expand_spec(&saved.spec, &params)
+}
+
+pub fn parse_param_overrides(pairs: &[String]) -> Result<BTreeMap<String, String>, String> {
+    let mut params = BTreeMap::new();
+    for pair in pairs {
+        let pair = pair.trim();
+        if pair.is_empty() {
+            continue;
+        }
+        let Some((key, value)) = pair.split_once('=') else {
+            return Err(format!("parameter `{pair}` must be written as name=value"));
+        };
+        let key = key.trim();
+        if key.is_empty() {
+            return Err(format!("parameter `{pair}` is missing its name before `=`"));
+        }
+        params.insert(key.to_string(), value.trim().to_string());
+    }
+    Ok(params)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -749,5 +1007,145 @@ mod tests {
         assert!(is_sensitive_header("Authorization"));
         assert!(is_sensitive_header("SET-COOKIE"));
         assert!(!is_sensitive_header("content-type"));
+    }
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-http-requests-{name}-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn loads_saved_requests_with_project_override() {
+        let home = temp_dir("home");
+        let cwd = temp_dir("cwd");
+        let global_dir = home
+            .join(".config")
+            .join("tippletree")
+            .join("http-requests");
+        let project_dir = cwd.join(".tippletree").join("http-requests");
+        fs::create_dir_all(&global_dir).unwrap();
+        fs::create_dir_all(&project_dir).unwrap();
+        fs::write(
+            global_dir.join("api.toml"),
+            "[get_user]\ndescription = \"global\"\nurl = \"https://api.example.test/users/{{id}}\"\n",
+        )
+        .unwrap();
+        fs::write(
+            project_dir.join("api.toml"),
+            "[get_user]\ndescription = \"project\"\nurl = \"https://api.example.test/users/{{id}}\"\n\n[health]\nurl = \"https://api.example.test/health\"\n",
+        )
+        .unwrap();
+        let report = SavedRequestLoader::new(&home, &cwd).load();
+        assert!(report.warnings.is_empty());
+        assert_eq!(report.names(), vec!["get_user", "health"]);
+        assert_eq!(report.get("get_user").unwrap().description, "project");
+        assert!(report.get("GET_USER").is_some());
+        assert_eq!(report.name_of("health").as_deref(), Some("health"));
+
+        let err = resolve_saved_request(&report, "get_user", &BTreeMap::new()).unwrap_err();
+        assert_eq!(err, "missing parameter: id");
+        let overrides = BTreeMap::from([("id".to_string(), "9".to_string())]);
+        let spec = resolve_saved_request(&report, "get_user", &overrides).unwrap();
+        assert_eq!(spec.url, "https://api.example.test/users/9");
+    }
+
+    #[test]
+    fn loader_warns_on_invalid_request_file() {
+        let home = temp_dir("bad-home");
+        let cwd = temp_dir("bad-cwd");
+        let project_dir = cwd.join(".tippletree").join("http-requests");
+        fs::create_dir_all(&project_dir).unwrap();
+        fs::write(project_dir.join("broken.toml"), "not = [valid").unwrap();
+        let report = SavedRequestLoader::new(&home, &cwd).load();
+        assert!(report.requests.is_empty());
+        assert_eq!(report.warnings.len(), 1);
+        assert!(report.warnings[0].contains("broken.toml"));
+    }
+
+    #[test]
+    fn expands_params_in_url_headers_and_json() {
+        let spec = HttpRequestSpec {
+            method: "POST".to_string(),
+            url: "https://api.example.test/users/{{ id }}".to_string(),
+            headers: BTreeMap::from([("X-Tenant".to_string(), "{{tenant}}".to_string())]),
+            body: Some("{\"name\":\"{{name}}\"}".to_string()),
+            json: None,
+            ..HttpRequestSpec::default()
+        };
+        let params = BTreeMap::from([
+            ("id".to_string(), "42".to_string()),
+            ("tenant".to_string(), "acme".to_string()),
+            ("name".to_string(), "Ada".to_string()),
+            ("unused".to_string(), "ignored".to_string()),
+        ]);
+        let expanded = expand_spec(&spec, &params).unwrap();
+        assert_eq!(expanded.url, "https://api.example.test/users/42");
+        assert_eq!(expanded.headers.get("X-Tenant").unwrap(), "acme");
+        assert_eq!(expanded.body.as_deref(), Some("{\"name\":\"Ada\"}"));
+
+        let json_spec = HttpRequestSpec {
+            url: "https://api.example.test".to_string(),
+            json: Some(serde_json::json!({"text": "{{name}}", "count": 2})),
+            ..HttpRequestSpec::default()
+        };
+        let expanded = expand_spec(&json_spec, &params).unwrap();
+        assert_eq!(
+            expanded.json,
+            Some(serde_json::json!({"text": "Ada", "count": 2}))
+        );
+    }
+
+    #[test]
+    fn expand_spec_reports_missing_params() {
+        let spec = HttpRequestSpec {
+            url: "https://api.example.test/{{id}}/{{extra}}".to_string(),
+            ..HttpRequestSpec::default()
+        };
+        let params = BTreeMap::from([("id".to_string(), "1".to_string())]);
+        let err = expand_spec(&spec, &params).unwrap_err();
+        assert_eq!(err, "missing parameter: extra");
+    }
+
+    #[test]
+    fn resolve_saved_request_applies_defaults_then_overrides() {
+        let mut report = SavedRequestReport::default();
+        report.requests.insert(
+            "fetch".to_string(),
+            SavedRequest {
+                description: "fetch a user".to_string(),
+                params: BTreeMap::from([
+                    ("id".to_string(), "1".to_string()),
+                    ("tenant".to_string(), "acme".to_string()),
+                ]),
+                spec: HttpRequestSpec {
+                    method: "GET".to_string(),
+                    url: "https://api.example.test/{{tenant}}/users/{{id}}".to_string(),
+                    ..HttpRequestSpec::default()
+                },
+            },
+        );
+        let spec = resolve_saved_request(&report, "fetch", &BTreeMap::new()).unwrap();
+        assert_eq!(spec.url, "https://api.example.test/acme/users/1");
+        let overrides = BTreeMap::from([("id".to_string(), "7".to_string())]);
+        let spec = resolve_saved_request(&report, "FETCH", &overrides).unwrap();
+        assert_eq!(spec.url, "https://api.example.test/acme/users/7");
+        let err = resolve_saved_request(&report, "missing", &BTreeMap::new()).unwrap_err();
+        assert_eq!(err, "no saved request named `missing` (available: fetch)");
+    }
+
+    #[test]
+    fn parse_param_overrides_reads_pairs() {
+        let pairs = vec!["id=42".to_string(), " token = abc ".to_string()];
+        let parsed = parse_param_overrides(&pairs).unwrap();
+        assert_eq!(parsed.get("id").unwrap(), "42");
+        assert_eq!(parsed.get("token").unwrap(), "abc");
+        assert!(parse_param_overrides(&["novalue".to_string()]).is_err());
+        assert!(parse_param_overrides(&["=value".to_string()]).is_err());
+        assert!(parse_param_overrides(&[]).unwrap().is_empty());
     }
 }

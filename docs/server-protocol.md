@@ -13,6 +13,15 @@ The TippleTree app-server is a JSON-RPC 2.0 server over stdio for editor and IDE
 - Notifications have no `id` and carry `method` and `params`.
 - Server-to-client requests have an `id` and expect a response.
 
+## Workspace roles
+
+When the configured workspace has `members.toml` entries, the write routes
+`session/prompt`, `pr/create`, and `commit/create` require the acting user's
+role to be `editor` or `owner` (see
+[commands.md](commands.md#workspace-roles)). A viewer or non-member gets a
+`-32000` error naming the role the action requires. Workspaces without
+members stay single-user, and read-only routes are not role-gated.
+
 ## Methods
 
 ### `initialize`

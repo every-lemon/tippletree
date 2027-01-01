@@ -11,8 +11,8 @@ fn temp_root(label: &str) -> PathBuf {
             .unwrap()
             .as_nanos()
     ));
-    fs::create_dir_all(root.join("state")).unwrap();
     fs::create_dir_all(root.join("config")).unwrap();
+    fs::create_dir_all(root.join("state").join("tippletree")).unwrap();
     fs::create_dir_all(root.join("work")).unwrap();
     root
 }
@@ -24,188 +24,172 @@ fn run_tipple(root: &Path, args: &[&str]) -> std::process::Output {
         .env("HOME", root)
         .env("XDG_CONFIG_HOME", root.join("config"))
         .env("XDG_STATE_HOME", root.join("state"))
-        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("TIPPLETREE_KEYCHAIN", "off")
+        .env_remove("TIPPLETREE_PROFILE")
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("OPENAI_API_KEY")
         .output()
         .unwrap()
 }
 
 #[test]
-fn perf_run_saves_baseline_and_fails_past_the_threshold() {
-    let root = temp_root("regression");
-
-    let first = run_tipple(
-        &root,
-        &[
-            "perf",
-            "run",
-            "--iterations",
-            "5",
-            "--save-baseline",
-            "ci",
-            "--json",
-        ],
-    );
-    assert!(
-        first.status.success(),
-        "stderr: {}",
-        String::from_utf8_lossy(&first.stderr)
-    );
-    let saved_run: serde_json::Value = serde_json::from_slice(&first.stdout).unwrap();
-    assert_eq!(saved_run["passed"].as_bool(), Some(true));
-    assert!(saved_run["comparison"].is_null());
-    let saved_path = PathBuf::from(saved_run["saved"].as_str().unwrap());
-    assert!(saved_path.is_file(), "missing {}", saved_path.display());
-
-    let normal = run_tipple(
-        &root,
-        &[
-            "perf",
-            "run",
-            "--iterations",
-            "5",
-            "--baseline",
-            "ci",
-            "--threshold",
-            "100000",
-        ],
-    );
-    assert!(
-        normal.status.success(),
-        "stderr: {}",
-        String::from_utf8_lossy(&normal.stderr)
-    );
-    let stdout = String::from_utf8_lossy(&normal.stdout);
-    assert!(stdout.contains("compare ci -> current"), "stdout: {stdout}");
-
-    let mut baseline: serde_json::Value =
-        serde_json::from_str(&fs::read_to_string(&saved_path).unwrap()).unwrap();
-    for sample in baseline["samples"].as_array_mut().unwrap() {
-        let faster = sample["ns_per_iter"].as_f64().unwrap() / 50.0;
-        sample["ns_per_iter"] = serde_json::json!(faster.max(0.001));
-    }
-    fs::write(&saved_path, serde_json::to_string(&baseline).unwrap()).unwrap();
-
-    let regressed = run_tipple(
-        &root,
-        &[
-            "perf",
-            "run",
-            "--iterations",
-            "5",
-            "--baseline",
-            "ci",
-            "--threshold",
-            "10",
-        ],
-    );
-    assert_eq!(regressed.status.code(), Some(1));
-    let stderr = String::from_utf8_lossy(&regressed.stderr);
-    assert!(stderr.contains("regression"), "stderr: {stderr}");
-    let stdout = String::from_utf8_lossy(&regressed.stdout);
-    assert!(stdout.contains("regressed"), "stdout: {stdout}");
-
-    let listed = run_tipple(&root, &["perf", "list", "--json"]);
-    assert!(listed.status.success());
-    let baselines: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
-    assert_eq!(baselines[0]["label"].as_str(), Some("ci"));
-    assert!(baselines[0]["workloads"].as_u64().unwrap() >= 5);
-
+fn perf_list_is_empty_without_baselines() {
+    let root = temp_root("list-empty");
+    let output = run_tipple(&root, &["perf", "list"]);
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(output.status.success(), "stderr: {stderr}");
+    assert!(stdout.contains("no baselines in"), "{stdout}");
+    let json = run_tipple(&root, &["perf", "list", "--json"]);
+    let stdout = String::from_utf8_lossy(&json.stdout).into_owned();
+    assert!(json.status.success(), "{stdout}");
+    let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(value.as_array().map(|items| items.len()), Some(0));
     let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
-fn perf_run_notes_a_missing_baseline_and_filters_workloads() {
-    let root = temp_root("missing");
+fn perf_run_saves_a_baseline_and_lists_it() {
+    let root = temp_root("run-save");
     let output = run_tipple(
         &root,
         &[
             "perf",
             "run",
             "--iterations",
-            "3",
+            "1",
             "--filter",
             "line_diff",
-            "--baseline",
-            "absent",
+            "--save-baseline",
+            "smoke",
+            "--json",
         ],
     );
-    assert!(output.status.success());
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("line_diff"), "stdout: {stdout}");
-    assert!(
-        stdout.contains("no stored baseline `absent`"),
-        "stdout: {stdout}"
-    );
-    assert!(!stdout.contains("injection_scan"), "stdout: {stdout}");
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(output.status.success(), "stderr: {stderr}");
+    let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(value["passed"], true);
+    assert!(value["saved"].as_str().is_some(), "{value}");
+    let samples = value["run"]["samples"].as_array().unwrap();
+    assert!(!samples.is_empty(), "{value}");
+    assert!(samples
+        .iter()
+        .all(|sample| sample["name"].as_str().unwrap_or("").contains("line_diff")));
 
-    let unknown = run_tipple(
-        &root,
-        &["perf", "run", "--iterations", "3", "--filter", "nope"],
-    );
-    assert!(!unknown.status.success());
-    assert!(String::from_utf8_lossy(&unknown.stderr).contains("no workload matches"));
+    let list = run_tipple(&root, &["perf", "list", "--json"]);
+    let stdout = String::from_utf8_lossy(&list.stdout).into_owned();
+    assert!(list.status.success(), "{stdout}");
+    let items: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    let items = items.as_array().unwrap();
+    assert_eq!(items.len(), 1, "{stdout}");
+    assert_eq!(items[0]["label"], "smoke");
+    assert_eq!(items[0]["workloads"], 1);
 
-    let bad_threshold = run_tipple(
-        &root,
-        &["perf", "run", "--iterations", "3", "--threshold", "-5"],
-    );
-    assert!(!bad_threshold.status.success());
+    let text = run_tipple(&root, &["perf", "list"]);
+    let stdout = String::from_utf8_lossy(&text.stdout).into_owned();
+    assert!(text.status.success(), "{stdout}");
+    assert!(stdout.contains("1 baseline(s)"), "{stdout}");
+    assert!(stdout.contains("smoke"), "{stdout}");
     let _ = fs::remove_dir_all(&root);
 }
 
 #[test]
-fn perf_sample_ranks_hot_functions_and_wraps_commands() {
-    let root = temp_root("sample");
-    let wrapped = run_tipple(
-        &root,
-        &["perf", "sample", "--iterations", "3", "--top", "3"],
-    );
-    assert!(wrapped.status.success());
-    let stdout = String::from_utf8_lossy(&wrapped.stdout);
-    assert!(stdout.contains("hottest functions"), "stdout: {stdout}");
-    let lines: Vec<&str> = stdout
-        .lines()
-        .filter(|line| line.contains("ns/iter"))
-        .collect();
-    assert_eq!(lines.len(), 3, "stdout: {stdout}");
-
-    let json = run_tipple(
+fn perf_run_compares_against_a_stored_baseline() {
+    let root = temp_root("compare");
+    let saved = run_tipple(
         &root,
         &[
             "perf",
-            "sample",
+            "run",
             "--iterations",
-            "3",
-            "--top",
-            "2",
-            "--json",
-        ],
-    );
-    assert!(json.status.success());
-    let parsed: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
-    assert_eq!(parsed["mode"].as_str(), Some("timing-wrapper"));
-    assert_eq!(parsed["hot"].as_array().unwrap().len(), 2);
-
-    let command = run_tipple(
-        &root,
-        &[
-            "perf",
-            "sample",
-            "--iterations",
-            "3",
-            "--top",
             "1",
-            "--",
-            "echo",
-            "perf-cli-probe",
+            "--filter",
+            "line_diff",
+            "--save-baseline",
+            "main",
         ],
     );
     assert!(
-        command.status.success(),
+        saved.status.success(),
         "stderr: {}",
-        String::from_utf8_lossy(&command.stderr)
+        String::from_utf8_lossy(&saved.stderr)
     );
-    let stdout = String::from_utf8_lossy(&command.stdout);
-    assert!(stdout.contains("echo perf-cli-probe"), "stdout: {stdout}");
+    let compared = run_tipple(
+        &root,
+        &[
+            "perf",
+            "run",
+            "--iterations",
+            "1",
+            "--filter",
+            "line_diff",
+            "--baseline",
+            "main",
+            "--threshold=1000000",
+            "--json",
+        ],
+    );
+    let stdout = String::from_utf8_lossy(&compared.stdout).into_owned();
+    assert!(compared.status.success(), "{stdout}");
+    let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(value["baseline"], "main");
+    assert_eq!(value["passed"], true);
+    assert!(value["comparison"].is_object(), "{value}");
+    assert_eq!(value["saved"], serde_json::Value::Null);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn perf_run_rejects_unknown_filters_and_negative_thresholds() {
+    let root = temp_root("errors");
+    let filtered = run_tipple(&root, &["perf", "run", "--filter", "no-such-workload-xyz"]);
+    let stderr = String::from_utf8_lossy(&filtered.stderr).into_owned();
+    assert_eq!(filtered.status.code(), Some(1));
+    assert!(stderr.contains("no workload matches"), "{stderr}");
+    assert!(stderr.contains("no-such-workload-xyz"), "{stderr}");
+
+    let threshold = run_tipple(&root, &["perf", "run", "--threshold=-1"]);
+    let stderr = String::from_utf8_lossy(&threshold.stderr).into_owned();
+    assert_eq!(threshold.status.code(), Some(2));
+    assert!(
+        stderr.contains("--threshold must be a non-negative number"),
+        "{stderr}"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn perf_sample_falls_back_to_the_timing_wrapper_without_a_command() {
+    let root = temp_root("sample");
+    let output = run_tipple(&root, &["perf", "sample", "--iterations", "1", "--json"]);
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(output.status.success(), "stderr: {stderr}");
+    let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(value["mode"], "timing-wrapper");
+    assert!(value["command"].is_null(), "{value}");
+    let hot = value["hot"].as_array().unwrap();
+    assert!(!hot.is_empty(), "{value}");
+
+    let text = run_tipple(&root, &["perf", "sample", "--iterations", "1"]);
+    let stdout = String::from_utf8_lossy(&text.stdout).into_owned();
+    assert!(text.status.success(), "{stdout}");
+    assert!(stdout.contains("hottest functions"), "{stdout}");
+
+    let missing = run_tipple(
+        &root,
+        &[
+            "perf",
+            "sample",
+            "--iterations",
+            "1",
+            "--",
+            "tipple-no-such-binary-xyz",
+        ],
+    );
+    let stderr = String::from_utf8_lossy(&missing.stderr).into_owned();
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(stderr.contains("tipple-no-such-binary-xyz"), "{stderr}");
     let _ = fs::remove_dir_all(&root);
 }

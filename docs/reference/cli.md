@@ -1023,6 +1023,31 @@ Show one snippet's prompt and source
 | --- | --- | --- |
 | `<NAME>` | Snippet name |  |
 
+## `tipple http`
+
+List, show, or run saved HTTP requests
+
+### `tipple http list`
+
+List saved HTTP requests from .tippletree/http-requests/
+
+### `tipple http show`
+
+Show one saved HTTP request
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<NAME>` | Saved request name |  |
+
+### `tipple http run`
+
+Send one saved HTTP request
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<NAME>` | Saved request name |  |
+| `--param <NAME=VALUE>` | Override a saved request parameter |  |
+
 ## `tipple doctor`
 
 Diagnose the installation and environment
