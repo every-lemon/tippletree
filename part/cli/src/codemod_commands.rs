@@ -171,7 +171,7 @@ fn edits_for_file(
     }
     edits.sort_by_key(|edit| edit.start);
     for pair in edits.windows(2) {
-        if pair[0].end > pair[1].start {
+        if pair[0].end > pair[1].start || pair[0].start == pair[1].start {
             return Err(format!(
                 "ambiguous match in {} at line {}: overlapping targets cannot be rewritten safely",
                 path.display(),
@@ -415,14 +415,17 @@ mod tests {
         ));
         std::fs::create_dir_all(&root).unwrap();
         let path = root.join("nested.rs");
-        std::fs::write(&path, "fn main() { outer(inner()); }\n").unwrap();
+        std::fs::write(&path, "fn main() { let x = foo(); }\n").unwrap();
         let recipe = Recipe {
             id: "wrap-call",
             description: "test recipe",
             args: &["from", "to"],
-            query: |language| (language == "rust").then_some("(call_expression) @target"),
+            query: |language| {
+                (language == "rust")
+                    .then_some("(call_expression) @target\n(call_expression) @target")
+            },
         };
-        let err = edits_for_file(&recipe, &path, "outer(inner())", "Ok({match})").unwrap_err();
+        let err = edits_for_file(&recipe, &path, "foo()", "Ok({match})").unwrap_err();
         assert!(err.contains("ambiguous match"), "unexpected error: {err}");
         let _ = std::fs::remove_dir_all(&root);
     }
