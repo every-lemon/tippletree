@@ -6,6 +6,15 @@ First release of TippleTree, a terminal coding agent.
 
 ### CLI
 
+- Local web dashboard server: `tipple dashboard serve` binds `127.0.0.1`
+  (`--port`, default 8788) and serves a read-only, self-contained HTML/JS
+  dashboard with sessions, cost analytics, repo health, active tasks, and
+  recent activity; access is tokenised (`--token` or a per-run token, delivered
+  by the printed URL, `Authorization: Bearer`, `X-Dashboard-Token`, or an
+  HttpOnly `SameSite=Strict` cookie) with loopback Host and Origin checks, and
+  JSON routes `/api/dashboard`, `/api/stats`, `/api/health`, `/api/sessions`,
+  `/api/tasks`, `/api/activity`, and `/healthz`; documented in docs/health.md.
+
 - Prompt snippet library: built-in `explain`, `review`, `tests`, `refactor`, and `commit` snippets plus user snippets from `$XDG_CONFIG_HOME/tippletree/snippets/*.md` and `.tippletree/snippets/*.md` (project overrides global/built-in), with `$ARGUMENTS` expansion, `tipple snippets list|show`, and chat/TUI `/snippet <name> [args]`.
 - Changelog generation: `tipple changelog` reads git history and renders a
   markdown section grouped into `### Added`, `### Changed`, `### Fixed`, and

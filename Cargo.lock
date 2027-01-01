@@ -1877,6 +1877,7 @@ dependencies = [
  "tipple-safeguard",
  "tipple-sandbox",
  "tipple-session",
+ "tipple-swarm",
  "tipple-tools",
  "tokio",
 ]

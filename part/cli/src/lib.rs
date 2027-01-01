@@ -6,6 +6,7 @@ pub mod bench_commands;
 pub mod chat;
 pub mod config_commands;
 pub mod dashboard;
+pub mod dashboard_serve;
 pub mod docs_commands;
 pub mod docs_site;
 pub mod doctor;
@@ -1553,7 +1554,10 @@ pub enum WorklogAction {
 }
 
 #[derive(Args, Debug)]
+#[command(args_conflicts_with_subcommands = true)]
 pub struct DashboardArgs {
+    #[command(subcommand)]
+    pub action: Option<DashboardAction>,
     #[arg(help = "Repository paths to show side by side (defaults to the current directory)")]
     pub paths: Vec<PathBuf>,
     #[arg(
@@ -1580,6 +1584,36 @@ pub struct DashboardArgs {
     pub json: bool,
     #[arg(long, help = "Render a self-contained HTML dashboard")]
     pub html: bool,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum DashboardAction {
+    #[command(about = "Serve a local-only web dashboard on 127.0.0.1")]
+    Serve(DashboardServeArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct DashboardServeArgs {
+    #[arg(long, default_value_t = 8788, help = "Port to bind on 127.0.0.1")]
+    pub port: u16,
+    #[arg(long, help = "Access token (generated per run when omitted)")]
+    pub token: Option<String>,
+    #[arg(
+        long,
+        default_value_t = 30,
+        help = "Days for cost analytics and activity"
+    )]
+    pub days: u64,
+    #[arg(
+        long,
+        default_value_t = 10,
+        help = "Maximum saved sessions to list and inspect"
+    )]
+    pub session_limit: usize,
+    #[arg(long, help = "Skip open issue queries in the repo health card")]
+    pub no_issues: bool,
+    #[arg(long, help = "Print the dashboard URL and exit without serving")]
+    pub print_url: bool,
 }
 
 #[derive(Subcommand, Debug)]
@@ -7019,7 +7053,42 @@ async fn health_command(args: HealthArgs) -> Output {
     Output::ok(format!("{}\n", text.join("\n\n")))
 }
 
+async fn dashboard_serve_command(args: DashboardServeArgs) -> Output {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let token = args
+        .token
+        .clone()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(tipple_server::web::generate_token);
+    let state = dashboard_serve::DashboardServerState::new(
+        cwd,
+        token.clone(),
+        args.days,
+        args.session_limit,
+        args.no_issues,
+    );
+    let (addr, task) = match dashboard_serve::bind_dashboard(args.port, state).await {
+        Ok(value) => value,
+        Err(err) => return Output::error(format!("tipple dashboard serve: {err}")),
+    };
+    let url = format!("http://{addr}/?token={token}");
+    if args.print_url {
+        task.abort();
+        return Output::ok(format!("{url}\n"));
+    }
+    println!("TippleTree dashboard: {url}");
+    println!("Local only (127.0.0.1). Press Ctrl+C to stop.");
+    let _ = std::io::Write::flush(&mut std::io::stdout());
+    let _ = tokio::signal::ctrl_c().await;
+    task.abort();
+    Output::ok(String::new())
+}
+
 async fn dashboard_command(args: DashboardArgs) -> Output {
+    if let Some(DashboardAction::Serve(serve)) = args.action {
+        return dashboard_serve_command(serve).await;
+    }
     let paths = if args.paths.is_empty() {
         vec![std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))]
     } else {
@@ -9346,6 +9415,55 @@ mod tests {
                 assert!(!args.json);
             }
             _ => panic!("expected usage args"),
+        }
+    }
+
+    #[test]
+    fn dashboard_serve_args_parse_flags() {
+        let parsed = Cli::try_parse_from([
+            "tipple",
+            "dashboard",
+            "serve",
+            "--port",
+            "9001",
+            "--token",
+            "abc123",
+            "--days",
+            "7",
+            "--session-limit",
+            "4",
+            "--no-issues",
+            "--print-url",
+        ])
+        .expect("dashboard serve");
+        match parsed.command {
+            Some(Command::Dashboard(args)) => match args.action {
+                Some(DashboardAction::Serve(serve)) => {
+                    assert_eq!(serve.port, 9001);
+                    assert_eq!(serve.token.as_deref(), Some("abc123"));
+                    assert_eq!(serve.days, 7);
+                    assert_eq!(serve.session_limit, 4);
+                    assert!(serve.no_issues);
+                    assert!(serve.print_url);
+                }
+                _ => panic!("expected dashboard serve action"),
+            },
+            _ => panic!("expected dashboard command"),
+        }
+        let defaults = Cli::try_parse_from(["tipple", "dashboard", "serve", "--print-url"])
+            .expect("dashboard serve defaults");
+        match defaults.command {
+            Some(Command::Dashboard(args)) => match args.action {
+                Some(DashboardAction::Serve(serve)) => {
+                    assert_eq!(serve.port, 8788);
+                    assert_eq!(serve.days, 30);
+                    assert_eq!(serve.session_limit, 10);
+                    assert!(serve.token.is_none());
+                    assert!(!serve.no_issues);
+                }
+                _ => panic!("expected dashboard serve action"),
+            },
+            _ => panic!("expected dashboard command"),
         }
     }
 
