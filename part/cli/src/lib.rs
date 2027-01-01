@@ -3369,7 +3369,7 @@ fn themes_command(args: ThemesArgs) -> Output {
     match args.action {
         None | Some(ThemesAction::List) => {
             let catalog = tipple_tui::theme::default_catalog();
-            let mut output = Output::ok(format_themes(catalog));
+            let mut output = Output::ok(format_themes(&catalog));
             if !catalog.warnings().is_empty() {
                 output.stderr = format!("{}\n", catalog.warnings().join("\n"));
             }
