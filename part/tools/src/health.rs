@@ -902,6 +902,7 @@ mod tests {
         let dir = temp_repo("static");
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::create_dir_all(dir.join("tests")).unwrap();
+        std::fs::create_dir_all(dir.join("coverage")).unwrap();
         std::fs::write(
             dir.join("Cargo.toml"),
             "[package]\nname = \"demo\"\n\n[dependencies]\nserde = \"1\"\ntokio = \"1\"\n",
