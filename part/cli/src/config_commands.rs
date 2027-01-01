@@ -486,6 +486,21 @@ pub fn apply_config_set(
             config.subagents.timeout_secs = parsed as u64;
             Ok(format!("subagents.timeout_secs = {parsed}"))
         }
+        "review.enabled" => {
+            let parsed = parse_bool(key, value)?;
+            config.review.enabled = parsed;
+            Ok(format!("review.enabled = {parsed}"))
+        }
+        "review.auto_approve" => {
+            let parsed = parse_bool(key, value)?;
+            config.review.auto_approve = parsed;
+            Ok(format!("review.auto_approve = {parsed}"))
+        }
+        "review.context_lines" => {
+            let parsed = parse_usize(key, value, 0)?;
+            config.review.context_lines = parsed;
+            Ok(format!("review.context_lines = {parsed}"))
+        }
         "sessions.auto_prune_days" => {
             if is_unset(value) {
                 config.sessions.auto_prune_days = None;

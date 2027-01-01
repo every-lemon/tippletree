@@ -14,8 +14,8 @@ use tipple_loop::{AgentEvent, AgentLoop, Cancellation, LoopConfig, LoopOutcome, 
 use tipple_provider::{Message, ProviderRegistry, Role as ProviderRole};
 use tipple_session::{Session, SessionStore};
 use tipple_tools::{
-    all_builtin_tools, permission_for_config, Tool, ToolContext, ToolError, ToolOutput,
-    ToolRegistry, ToolKind,
+    all_builtin_tools, permission_for_config, ChangeReviewer, PendingChange, ReviewResponse,
+    ReviewTool, Tool, ToolContext, ToolError, ToolOutput, ToolRegistry, ToolKind,
 };
 
 use crate::state::{
@@ -31,6 +31,10 @@ pub enum CoreCommand {
     SubmitTemplate(String),
     Cancel,
     Approve { request_id: u64, decision: ApprovalDecision },
+    ResolveReview {
+        request_id: u64,
+        response: tipple_tools::ReviewResponse,
+    },
     SwitchModel { provider: String, model: String },
     RenameSession { id: String, title: String },
     SetAgent(String),
@@ -64,6 +68,48 @@ pub enum CoreCommand {
     TogglePermission(PermissionEntry),
     RemoveSessionGrant(PermissionEntry),
     Quit,
+}
+
+pub struct ReviewState {
+    next_id: AtomicU64,
+    events: std::sync::mpsc::Sender<AppEvent>,
+    pending: Mutex<HashMap<u64, oneshot::Sender<ReviewResponse>>>,
+}
+
+impl ReviewState {
+    fn new(events: std::sync::mpsc::Sender<AppEvent>) -> Self {
+        Self {
+            next_id: AtomicU64::new(1),
+            events,
+            pending: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn request(&self, change: &PendingChange) -> oneshot::Receiver<ReviewResponse> {
+        let request_id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        let (tx, rx) = oneshot::channel();
+        self.pending.lock().unwrap().insert(request_id, tx);
+        let _ = self.events.send(AppEvent::ReviewRequested {
+            request_id,
+            change: change.clone(),
+        });
+        rx
+    }
+
+    pub fn resolve(&self, request_id: u64, response: ReviewResponse) {
+        if let Some(tx) = self.pending.lock().unwrap().remove(&request_id) {
+            let _ = tx.send(response);
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl ChangeReviewer for ReviewState {
+    async fn review(&self, change: &PendingChange) -> ReviewResponse {
+        let rx = self.request(change);
+        rx.await
+            .unwrap_or_else(|_| ReviewResponse::reject_all(change.hunks.len()))
+    }
 }
 
 pub struct ApprovalState {
@@ -326,19 +372,33 @@ impl Tool for GatedTool {
 pub fn build_tool_registry(config: &Config, approvals: Arc<ApprovalState>) -> Arc<ToolRegistry> {
     let workspace = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     let permissions = Arc::new(Mutex::new(PermissionRuntime::new(config, workspace)));
-    build_tool_registry_with_permissions(config, approvals, permissions)
+    let (events, _) = std::sync::mpsc::channel();
+    let reviews = Arc::new(ReviewState::new(events));
+    build_tool_registry_with_permissions(config, approvals, permissions, reviews)
 }
 
 fn build_tool_registry_with_permissions(
     config: &Config,
     approvals: Arc<ApprovalState>,
     permissions: Arc<Mutex<PermissionRuntime>>,
+    reviews: Arc<ReviewState>,
 ) -> Arc<ToolRegistry> {
     let mut registry = ToolRegistry::new();
+    let reviewer: Option<Arc<dyn ChangeReviewer>> = if config.review.enabled
+        && !config.review.auto_approve
+    {
+        Some(reviews as Arc<dyn ChangeReviewer>)
+    } else {
+        None
+    };
     for tool in all_builtin_tools() {
         let permission = permission_for_config(config, tool.name());
+        let inner = match &reviewer {
+            Some(reviewer) => ReviewTool::wrap(tool, reviewer.clone()),
+            None => tool,
+        };
         registry.register(Arc::new(GatedTool {
-            inner: tool,
+            inner,
             permission,
             approvals: approvals.clone(),
             permissions: permissions.clone(),
@@ -547,6 +607,7 @@ struct Worker {
     history: Vec<Message>,
     events: std::sync::mpsc::Sender<AppEvent>,
     approvals: Arc<ApprovalState>,
+    reviews: Arc<ReviewState>,
     commands: CommandResolver,
     titles: HashMap<String, String>,
     agent: String,
@@ -570,6 +631,7 @@ impl Worker {
         }
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let approvals = Arc::new(ApprovalState::new(events.clone()));
+        let reviews = Arc::new(ReviewState::new(events.clone()));
         let permissions = Arc::new(Mutex::new(PermissionRuntime::new(&config, cwd.clone())));
         let commands = CommandLoader::from_env(&cwd).resolver();
         let agent_report = AgentLoader::from_env(&cwd).load();
@@ -585,6 +647,7 @@ impl Worker {
             history: Vec::new(),
             events,
             approvals,
+            reviews,
             commands,
             titles: HashMap::new(),
             agent: "general".to_string(),
@@ -783,6 +846,7 @@ impl Worker {
             &self.config,
             self.approvals.clone(),
             self.permissions.clone(),
+            self.reviews.clone(),
         );
         let spec = self.resolve_agent_spec(name);
         let include: Option<Vec<&str>> = match &spec.allowlist {
@@ -1499,6 +1563,12 @@ async fn run_worker(
                         Some(CoreCommand::Approve { request_id, decision }) => {
                             worker.approvals.resolve(request_id, decision);
                         }
+                        Some(CoreCommand::ResolveReview {
+                            request_id,
+                            response,
+                        }) => {
+                            worker.reviews.resolve(request_id, response);
+                        }
                         Some(CoreCommand::SwitchModel { provider, model }) => {
                             worker.switch_model(provider, model);
                         }
@@ -1562,6 +1632,12 @@ async fn run_worker(
                 Some(CoreCommand::Cancel) => {}
                 Some(CoreCommand::Approve { request_id, decision }) => {
                     worker.approvals.resolve(request_id, decision);
+                }
+                Some(CoreCommand::ResolveReview {
+                    request_id,
+                    response,
+                }) => {
+                    worker.reviews.resolve(request_id, response);
                 }
                 Some(CoreCommand::SwitchModel { provider, model }) => {
                     worker.switch_model(provider, model);

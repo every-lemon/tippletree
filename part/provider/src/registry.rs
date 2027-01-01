@@ -302,6 +302,7 @@ mod tests {
             compaction: Default::default(),
             subagents: Default::default(),
             hooks: Default::default(),
+            review: Default::default(),
             sessions: Default::default(),
             budget: Default::default(),
             keys: Default::default(),

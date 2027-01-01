@@ -394,6 +394,24 @@ pub struct BudgetConfig {
     pub daily_usd: Option<f64>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReviewConfig {
+    pub enabled: bool,
+    pub auto_approve: bool,
+    pub context_lines: usize,
+}
+
+impl Default for ReviewConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            auto_approve: false,
+            context_lines: 2,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -406,6 +424,7 @@ pub struct Config {
     pub compaction: CompactionConfig,
     pub subagents: SubagentsConfig,
     pub hooks: HooksConfig,
+    pub review: ReviewConfig,
     pub sessions: SessionsConfig,
     pub budget: BudgetConfig,
     #[serde(default)]
@@ -423,6 +442,7 @@ impl Default for Config {
             compaction: CompactionConfig::default(),
             subagents: SubagentsConfig::default(),
             hooks: HooksConfig::default(),
+            review: ReviewConfig::default(),
             sessions: SessionsConfig::default(),
             budget: BudgetConfig::default(),
             keys: BTreeMap::new(),
