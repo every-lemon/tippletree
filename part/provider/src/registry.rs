@@ -376,6 +376,7 @@ mod tests {
             commit: Default::default(),
             approval_push: Default::default(),
             changelog: Default::default(),
+            issue_pr: Default::default(),
             issues: Default::default(),
             long_session: Default::default(),
             sessions: Default::default(),
