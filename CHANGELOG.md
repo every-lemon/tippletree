@@ -99,6 +99,11 @@ First release of TippleTree, a terminal coding agent.
   `git_commit`; app-server `commit/scan` and `commit/create` with
   `commit/scanned` and `commit/finished` notifications; `[commit]` config
   (`scan_secrets`, `allow_secrets`, `stage_all`, `sign`).
+- Session replay export: `tipple sessions export <id> --format cast` (alias
+  `asciinema`) writes an asciinema v2 `.cast` recording of the stored session
+  from its recorded event timestamps, with colored user prompts, assistant
+  text, thinking, tool calls, truncated tool output, and usage lines for
+  playback in `asciinema play` or any v2 player.
 - Approval forwarding to a phone: `tipple serve --web` registers each
   `permission/request` as a forwarded approval, pushes its mobile `/approve`
   link through an ntfy topic or generic JSON webhook (`[approval_push]`
