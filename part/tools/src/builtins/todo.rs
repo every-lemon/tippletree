@@ -202,7 +202,10 @@ mod tests {
         assert_eq!(list.items()[1].status, TodoStatus::Pending);
         assert!(output.content.contains("1 [in_progress] read code"));
         let error = tool
-            .execute(json!({"todos": [{"content": "x", "status": "bogus"}]}), &ctx)
+            .execute(
+                json!({"todos": [{"content": "x", "status": "bogus"}]}),
+                &ctx,
+            )
             .await;
         assert!(error.is_err());
         assert_eq!(list.items().len(), 2);

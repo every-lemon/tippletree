@@ -1,12 +1,13 @@
 pub mod apply_patch;
 pub mod ast;
+pub mod commit;
 pub mod debug;
 pub mod diagnostics;
 pub mod edit;
 pub mod git;
 pub mod glob;
-pub mod issues;
 pub mod grep;
+pub mod issues;
 pub mod jobs;
 pub mod lsp;
 pub mod memory;
@@ -54,6 +55,7 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(git::GitBranchTool),
         Arc::new(git::GitStageTool),
         Arc::new(git::GitCommitTool),
+        Arc::new(commit::SecretScanTool),
         Arc::new(git::GitStashTool),
         Arc::new(git::GitResetTool),
         Arc::new(git::GitTagTool),

@@ -88,9 +88,9 @@ impl Tool for MemoryTool {
                     .and_then(Value::as_str)
                     .ok_or_else(|| ToolError::InvalidArgs("missing text".to_string()))?;
                 let scope = scope.unwrap_or(MemoryScope::Project);
-                self.store
-                    .add(scope, text)
-                    .map(|entry| format!("Saved to {} memory: {}", entry.scope.as_str(), entry.text))
+                self.store.add(scope, text).map(|entry| {
+                    format!("Saved to {} memory: {}", entry.scope.as_str(), entry.text)
+                })
             }
             "remove" => {
                 let text = input
@@ -101,7 +101,10 @@ impl Tool for MemoryTool {
                     if removed == 0 {
                         "No matching memory entry found.".to_string()
                     } else {
-                        format!("Removed {removed} memory entr{}", if removed == 1 { "y" } else { "ies" })
+                        format!(
+                            "Removed {removed} memory entr{}",
+                            if removed == 1 { "y" } else { "ies" }
+                        )
                     }
                 })
             }
@@ -138,8 +141,8 @@ mod tests {
     use super::*;
     use std::fs;
     use std::path::PathBuf;
-    use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
 
     use crate::registry::{Execution, ToolRegistry};
     use tipple_config::MemoryPaths;
@@ -178,12 +181,9 @@ mod tests {
             .await
             .unwrap();
         assert!(added.content.contains("Saved to global memory"));
-        tool.execute(
-            json!({"action": "add", "text": "this repo uses uv"}),
-            &ctx,
-        )
-        .await
-        .unwrap();
+        tool.execute(json!({"action": "add", "text": "this repo uses uv"}), &ctx)
+            .await
+            .unwrap();
         let listed = tool.execute(json!({"action": "list"}), &ctx).await.unwrap();
         assert!(listed.content.contains("[global] prefers tabs"));
         assert!(listed.content.contains("[project] this repo uses uv"));

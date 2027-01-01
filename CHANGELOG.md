@@ -6,6 +6,15 @@ First release of TippleTree, a terminal coding agent.
 
 ### CLI
 
+- `tipple commit` with a built-in secret scan: blocks commits when the staged
+  diff contains AWS keys, GitHub/Slack/Stripe/OpenAI/Anthropic/Google/npm
+  tokens, JWTs, private key blocks, or high-entropy `password`/`token`/`secret`
+  assignments, masking every value (inline `tipple:allow-secret` skips a line);
+  flags `-m`, `--all`, `--scan-only`, `--allow-secrets`, `--sign`, `--json`;
+  chat/TUI `/commit`; `secret_scan` agent tool and secret scanning inside
+  `git_commit`; app-server `commit/scan` and `commit/create` with
+  `commit/scanned` and `commit/finished` notifications; `[commit]` config
+  (`scan_secrets`, `allow_secrets`, `stage_all`, `sign`).
 - OS keychain for API keys and config profiles: `tipple auth set` stores keys in libsecret (`secret-tool`) or the macOS Keychain with a `0600` `secrets.toml` fallback, `auth status|remove|migrate` report and manage sources, and plaintext keys move out of `config.toml`; named profiles (`profiles/<name>.toml` overlays) switch per project via `.tippletree/profile`, `--profile`, or `general.profile` with `tipple config profile list|show|create|use|off|set|delete`; TUI, chat, and `tipple serve` hot-reload config edits with validation, keeping the last good config and reporting invalid edits (`config/reloaded` / `config/error`).
 - Semantic code search: `semantic_search` tool, `tipple search --semantic <query>` (`--rebuild`, `--json`), and a semantic mode toggle in the TUI search overlay; symbol-aware code chunking, a lazy incremental index under the state directory keyed by canonical repo (gitignored, binary, symlink, and oversized files skipped), optional local embeddings via Ollama/llama.cpp with a deterministic offline token/symbol ranking fallback, and `[semantic_search]` config.
 - Role-based model routing (`[roles]`): planner, coder, summariser, and subagent defaults plus per-tool overrides, provider/model/reasoning route selection, ordered fallback chains with short backoff for rate limits/5xx/timeouts/context overflow, non-fallback auth reporting, cost-aware summariser defaults, `tipple models roles`, and role details in `tipple config show`.

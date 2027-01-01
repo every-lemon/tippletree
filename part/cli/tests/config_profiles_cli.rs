@@ -34,11 +34,7 @@ fn run_tipple(root: &Path, args: &[&str]) -> std::process::Output {
         .unwrap()
 }
 
-fn run_with_env(
-    root: &Path,
-    args: &[&str],
-    extra: &[(&str, &str)],
-) -> std::process::Output {
+fn run_with_env(root: &Path, args: &[&str], extra: &[(&str, &str)]) -> std::process::Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_tipple"));
     command
         .args(args)
@@ -75,7 +71,11 @@ fn auth_keys_use_secure_fallback_store_not_plaintext_config() {
     let root = temp_root("auth-fallback");
     let set = run_tipple(&root, &["auth", "set", "anthropic", "sk-ant-secret"]);
     assert!(set.status.success(), "{}", stderr(&set));
-    assert!(stdout(&set).contains("saved API key for anthropic"), "{}", stdout(&set));
+    assert!(
+        stdout(&set).contains("saved API key for anthropic"),
+        "{}",
+        stdout(&set)
+    );
     let secrets = config_dir(&root).join("secrets.toml");
     assert!(secrets.is_file());
     let contents = fs::read_to_string(&secrets).unwrap();
@@ -126,7 +126,11 @@ fn auth_migrate_moves_plaintext_keys_to_store() {
     assert!(stdout(&status).contains("config"), "{}", stdout(&status));
     let migrated = run_tipple(&root, &["auth", "migrate"]);
     assert!(migrated.status.success(), "{}", stderr(&migrated));
-    assert!(stdout(&migrated).contains("moved 2 API key(s)"), "{}", stdout(&migrated));
+    assert!(
+        stdout(&migrated).contains("moved 2 API key(s)"),
+        "{}",
+        stdout(&migrated)
+    );
     let config_text = fs::read_to_string(config_dir(&root).join("config.toml")).unwrap();
     assert!(!config_text.contains("sk-plain"), "{config_text}");
     assert!(!config_text.contains("sk-openai"), "{config_text}");
@@ -189,11 +193,7 @@ fn auth_keys_use_os_keychain_when_available() {
         ],
     );
     assert!(set.status.success(), "{}", stderr(&set));
-    assert!(
-        stdout(&set).contains("system keychain"),
-        "{}",
-        stdout(&set)
-    );
+    assert!(stdout(&set).contains("system keychain"), "{}", stdout(&set));
     assert!(!config_dir(&root).join("secrets.toml").exists());
     let status = run_with_env(
         &root,
@@ -228,26 +228,49 @@ fn profiles_select_per_project_and_apply_overrides() {
     let created = run_tipple(&root, &["config", "profile", "create", "work"]);
     assert!(created.status.success(), "{}", stderr(&created));
     assert!(stdout(&created).contains("created profile work"));
-    assert!(config_dir(&root).join("profiles").join("work.toml").is_file());
+    assert!(config_dir(&root)
+        .join("profiles")
+        .join("work.toml")
+        .is_file());
 
     let set = run_tipple(
         &root,
         &["config", "profile", "set", "work", "general.theme", "dark"],
     );
     assert!(set.status.success(), "{}", stderr(&set));
-    assert!(stdout(&set).contains("general.theme = dark"), "{}", stdout(&set));
+    assert!(
+        stdout(&set).contains("general.theme = dark"),
+        "{}",
+        stdout(&set)
+    );
 
     let before = run_tipple(&root, &["config", "show"]);
-    assert!(!stdout(&before).contains("theme = \"dark\""), "{}", stdout(&before));
+    assert!(
+        !stdout(&before).contains("theme = \"dark\""),
+        "{}",
+        stdout(&before)
+    );
 
     let used = run_tipple(&root, &["config", "profile", "use", "work"]);
     assert!(used.status.success(), "{}", stderr(&used));
-    assert!(root.join("work").join(".tippletree").join("profile").is_file());
+    assert!(root
+        .join("work")
+        .join(".tippletree")
+        .join("profile")
+        .is_file());
 
     let report = run_tipple(&root, &["config"]);
-    assert!(stdout(&report).contains("profile: work"), "{}", stdout(&report));
+    assert!(
+        stdout(&report).contains("profile: work"),
+        "{}",
+        stdout(&report)
+    );
     let show = run_tipple(&root, &["config", "show"]);
-    assert!(stdout(&show).contains("theme = \"dark\""), "{}", stdout(&show));
+    assert!(
+        stdout(&show).contains("theme = \"dark\""),
+        "{}",
+        stdout(&show)
+    );
 
     let listed = run_tipple(&root, &["config", "profile", "list"]);
     assert!(stdout(&listed).contains("* work"), "{}", stdout(&listed));
@@ -275,9 +298,17 @@ fn profiles_select_per_project_and_apply_overrides() {
 
     let off = run_tipple(&root, &["config", "profile", "off"]);
     assert!(off.status.success(), "{}", stderr(&off));
-    assert!(!root.join("work").join(".tippletree").join("profile").exists());
+    assert!(!root
+        .join("work")
+        .join(".tippletree")
+        .join("profile")
+        .exists());
     let show = run_tipple(&root, &["config", "show"]);
-    assert!(!stdout(&show).contains("theme = \"dark\""), "{}", stdout(&show));
+    assert!(
+        !stdout(&show).contains("theme = \"dark\""),
+        "{}",
+        stdout(&show)
+    );
 }
 
 #[test]
@@ -295,7 +326,14 @@ fn profile_flag_overrides_selection_and_reports_errors() {
     .success());
     assert!(run_tipple(
         &root,
-        &["config", "profile", "set", "studio", "general.theme", "forest"]
+        &[
+            "config",
+            "profile",
+            "set",
+            "studio",
+            "general.theme",
+            "forest"
+        ]
     )
     .status
     .success());
@@ -303,7 +341,11 @@ fn profile_flag_overrides_selection_and_reports_errors() {
         .status
         .success());
     let flagged = run_tipple(&root, &["--profile", "studio", "config", "show"]);
-    assert!(stdout(&flagged).contains("theme = \"forest\""), "{}", stdout(&flagged));
+    assert!(
+        stdout(&flagged).contains("theme = \"forest\""),
+        "{}",
+        stdout(&flagged)
+    );
     let disabled = run_tipple(&root, &["--profile", "none", "config", "show"]);
     assert!(!stdout(&disabled).contains("theme = \"forest\""));
     assert!(!stdout(&disabled).contains("theme = \"dark\""));
@@ -311,15 +353,18 @@ fn profile_flag_overrides_selection_and_reports_errors() {
     let missing = run_tipple(&root, &["config", "profile", "use", "ghost"]);
     assert!(!missing.status.success());
     let message = stderr(&missing);
+    assert!(message.contains("profile not found"), "{message}");
     assert!(
-        message.contains("profile not found"),
+        message.contains("available profiles: studio, work"),
         "{message}"
     );
-    assert!(message.contains("available profiles: studio, work"), "{message}");
 
     let deleted = run_tipple(&root, &["config", "profile", "delete", "studio"]);
     assert!(deleted.status.success(), "{}", stderr(&deleted));
-    assert!(!config_dir(&root).join("profiles").join("studio.toml").exists());
+    assert!(!config_dir(&root)
+        .join("profiles")
+        .join("studio.toml")
+        .exists());
 }
 
 #[test]

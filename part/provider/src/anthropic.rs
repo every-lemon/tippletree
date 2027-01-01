@@ -181,10 +181,7 @@ pub fn build_request_body_with_cache(request: &ChatRequest, prompt_cache: bool) 
             .collect();
         if prompt_cache {
             if let Some(last) = tools.last_mut().and_then(Value::as_object_mut) {
-                last.insert(
-                    "cache_control".to_string(),
-                    json!({"type": "ephemeral"}),
-                );
+                last.insert("cache_control".to_string(), json!({"type": "ephemeral"}));
             }
         }
         body.insert("tools".to_string(), Value::Array(tools));
@@ -193,10 +190,7 @@ pub fn build_request_body_with_cache(request: &ChatRequest, prompt_cache: bool) 
         body.insert("temperature".to_string(), json!(temperature));
     }
     if !request.stop_sequences.is_empty() {
-        body.insert(
-            "stop_sequences".to_string(),
-            json!(request.stop_sequences),
-        );
+        body.insert("stop_sequences".to_string(), json!(request.stop_sequences));
     }
     if let Some(budget) = request.thinking_budget_tokens {
         body.insert(
@@ -211,10 +205,7 @@ fn mark_last_message(messages: &mut [Value]) {
     if let Some(message) = messages.last_mut() {
         if let Some(blocks) = message.get_mut("content").and_then(Value::as_array_mut) {
             if let Some(block) = blocks.last_mut().and_then(Value::as_object_mut) {
-                block.insert(
-                    "cache_control".to_string(),
-                    json!({"type": "ephemeral"}),
-                );
+                block.insert("cache_control".to_string(), json!({"type": "ephemeral"}));
             }
         }
     }
@@ -323,10 +314,7 @@ impl StreamDecoder for AnthropicDecoder {
                 }
             }
             "content_block_start" => {
-                let index = payload
-                    .get("index")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0) as usize;
+                let index = payload.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
                 let block = payload.get("content_block");
                 let block_type = block
                     .and_then(|value| value.get("type"))
@@ -382,10 +370,7 @@ impl StreamDecoder for AnthropicDecoder {
                 }
             }
             "content_block_delta" => {
-                let index = payload
-                    .get("index")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0) as usize;
+                let index = payload.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
                 let delta = payload.get("delta");
                 let delta_type = delta
                     .and_then(|value| value.get("type"))
@@ -393,7 +378,10 @@ impl StreamDecoder for AnthropicDecoder {
                     .unwrap_or("");
                 match delta_type {
                     "text_delta" => {
-                        if let Some(text) = delta.and_then(|value| value.get("text")).and_then(Value::as_str) {
+                        if let Some(text) = delta
+                            .and_then(|value| value.get("text"))
+                            .and_then(Value::as_str)
+                        {
                             out.push(Ok(StreamEvent::TextDelta {
                                 text: text.to_string(),
                             }));
@@ -427,10 +415,7 @@ impl StreamDecoder for AnthropicDecoder {
                 }
             }
             "content_block_stop" => {
-                let index = payload
-                    .get("index")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(0) as usize;
+                let index = payload.get("index").and_then(Value::as_u64).unwrap_or(0) as usize;
                 if let Some(accumulator) = self.tool_calls.remove(&index) {
                     let arguments = if accumulator.input_json.trim().is_empty() {
                         json!({})
@@ -512,7 +497,11 @@ impl Provider for AnthropicProvider {
                 .and_then(|value| value.to_str().ok())
                 .map(str::to_string);
             let body = response.text().await.unwrap_or_default();
-            return Err(crate::provider::status_error(status, body, retry_after.as_deref()));
+            return Err(crate::provider::status_error(
+                status,
+                body,
+                retry_after.as_deref(),
+            ));
         }
         let payload: Value = response
             .json()
@@ -549,7 +538,11 @@ impl Provider for AnthropicProvider {
                 .and_then(|value| value.to_str().ok())
                 .map(str::to_string);
             let body = response.text().await.unwrap_or_default();
-            return Err(crate::provider::status_error(status, body, retry_after.as_deref()));
+            return Err(crate::provider::status_error(
+                status,
+                body,
+                retry_after.as_deref(),
+            ));
         }
         Ok(sse_response_stream(
             response.bytes_stream(),
@@ -563,7 +556,10 @@ mod tests {
     use super::*;
     use crate::types::{Message, ToolDef};
 
-    fn collect(decoder: &mut AnthropicDecoder, events: &[&str]) -> Vec<Result<StreamEvent, ProviderError>> {
+    fn collect(
+        decoder: &mut AnthropicDecoder,
+        events: &[&str],
+    ) -> Vec<Result<StreamEvent, ProviderError>> {
         let mut out = Vec::new();
         for data in events {
             out.extend(decoder.decode(&SseEvent {
@@ -610,7 +606,10 @@ mod tests {
         assert_eq!(body["messages"][0]["role"], "user");
         assert_eq!(body["messages"][1]["content"][0]["type"], "tool_use");
         assert_eq!(body["messages"][2]["content"][0]["type"], "tool_result");
-        assert_eq!(body["messages"][2]["content"][0]["cache_control"]["type"], "ephemeral");
+        assert_eq!(
+            body["messages"][2]["content"][0]["cache_control"]["type"],
+            "ephemeral"
+        );
         assert_eq!(body["tools"][0]["input_schema"]["type"], "object");
         assert_eq!(body["tools"][0]["cache_control"]["type"], "ephemeral");
         assert_eq!(body["thinking"]["budget_tokens"], 1024);
@@ -633,7 +632,9 @@ mod tests {
         let body = build_request_body_with_cache(&request, false);
         assert_eq!(body["system"], "be brief");
         assert!(body["tools"][0].get("cache_control").is_none());
-        assert!(body["messages"][0]["content"][0].get("cache_control").is_none());
+        assert!(body["messages"][0]["content"][0]
+            .get("cache_control")
+            .is_none());
     }
 
     #[test]
@@ -648,8 +649,12 @@ mod tests {
             ],
         );
         let events: Vec<StreamEvent> = events.into_iter().map(Result::unwrap).collect();
-        assert!(matches!(&events[0], StreamEvent::Usage(usage) if usage.input_tokens == 10 && usage.cache_creation_input_tokens == 100 && usage.cache_read_input_tokens == 200));
-        assert!(matches!(&events[1], StreamEvent::Usage(usage) if usage.input_tokens == 10 && usage.output_tokens == 5 && usage.cache_creation_input_tokens == 100 && usage.cache_read_input_tokens == 200));
+        assert!(
+            matches!(&events[0], StreamEvent::Usage(usage) if usage.input_tokens == 10 && usage.cache_creation_input_tokens == 100 && usage.cache_read_input_tokens == 200)
+        );
+        assert!(
+            matches!(&events[1], StreamEvent::Usage(usage) if usage.input_tokens == 10 && usage.output_tokens == 5 && usage.cache_creation_input_tokens == 100 && usage.cache_read_input_tokens == 200)
+        );
     }
 
     #[test]
@@ -674,8 +679,15 @@ mod tests {
         assert!(matches!(&events[1], StreamEvent::ReasoningDelta { text } if text == "hmm"));
         assert!(matches!(&events[2], StreamEvent::TextDelta { text } if text == "Hi"));
         assert!(matches!(&events[3], StreamEvent::TextDelta { text } if text == " there"));
-        assert!(matches!(&events[4], StreamEvent::Usage(usage) if usage.input_tokens == 12 && usage.output_tokens == 7));
-        assert!(matches!(&events[5], StreamEvent::Done { stop_reason: StopReason::EndTurn }));
+        assert!(
+            matches!(&events[4], StreamEvent::Usage(usage) if usage.input_tokens == 12 && usage.output_tokens == 7)
+        );
+        assert!(matches!(
+            &events[5],
+            StreamEvent::Done {
+                stop_reason: StopReason::EndTurn
+            }
+        ));
     }
 
     #[test]
@@ -700,7 +712,9 @@ mod tests {
                 name: "shell".to_string()
             }
         );
-        assert!(matches!(&events[1], StreamEvent::ToolCallDelta { arguments_delta, .. } if arguments_delta == "{\"cmd\":"));
+        assert!(
+            matches!(&events[1], StreamEvent::ToolCallDelta { arguments_delta, .. } if arguments_delta == "{\"cmd\":")
+        );
         assert_eq!(
             events[3],
             StreamEvent::ToolCallDone {
@@ -722,9 +736,7 @@ mod tests {
         let mut decoder = AnthropicDecoder::new();
         let events = collect(
             &mut decoder,
-            &[
-                r#"{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#,
-            ],
+            &[r#"{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#],
         );
         match &events[0] {
             Ok(StreamEvent::Error { message, retryable }) => {
@@ -745,7 +757,8 @@ mod tests {
 
     #[test]
     fn provider_exposes_endpoints() {
-        let provider = AnthropicProvider::with_base_url("key", Some("https://example.test/".to_string()));
+        let provider =
+            AnthropicProvider::with_base_url("key", Some("https://example.test/".to_string()));
         assert_eq!(provider.name(), "anthropic");
         assert_eq!(provider.endpoint(), "https://example.test/v1/messages");
         assert_eq!(provider.models_endpoint(), "https://example.test/v1/models");

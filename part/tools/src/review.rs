@@ -289,8 +289,16 @@ pub fn apply_choices(change: &PendingChange, choices: &[HunkChoice]) -> String {
 }
 
 pub fn diff_hunks(old: &str, new: &str) -> Vec<PendingHunk> {
-    let old_lines: Vec<&str> = if old.is_empty() { Vec::new() } else { old.lines().collect() };
-    let new_lines: Vec<&str> = if new.is_empty() { Vec::new() } else { new.lines().collect() };
+    let old_lines: Vec<&str> = if old.is_empty() {
+        Vec::new()
+    } else {
+        old.lines().collect()
+    };
+    let new_lines: Vec<&str> = if new.is_empty() {
+        Vec::new()
+    } else {
+        new.lines().collect()
+    };
     if old_lines == new_lines {
         return Vec::new();
     }
@@ -316,10 +324,7 @@ pub fn diff_hunks(old: &str, new: &str) -> Vec<PendingHunk> {
         .collect()
 }
 
-fn lcs_regions(
-    old: &[&str],
-    new: &[&str],
-) -> Vec<(usize, usize, usize, usize)> {
+fn lcs_regions(old: &[&str], new: &[&str]) -> Vec<(usize, usize, usize, usize)> {
     let n = old.len();
     let m = new.len();
     let mut table = vec![vec![0u32; m + 1]; n + 1];
@@ -459,12 +464,9 @@ mod tests {
         });
         let tool = ReviewTool::wrap(inner, reviewer);
         let ctx = ToolContext::new(&dir);
-        tool.execute(
-            json!({"path": "sample.txt", "content": "one\nTWO\n"}),
-            &ctx,
-        )
-        .await
-        .unwrap();
+        tool.execute(json!({"path": "sample.txt", "content": "one\nTWO\n"}), &ctx)
+            .await
+            .unwrap();
         assert_eq!(fs::read_to_string(&file).unwrap(), "one\nEDITED\n");
         let _ = fs::remove_dir_all(&dir);
     }

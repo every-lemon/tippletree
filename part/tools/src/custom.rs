@@ -3,8 +3,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::Value;
-use tipple_config::{Config, CustomCommand, CustomToolConfig, Permission, split_arguments};
-use tipple_sandbox::{Sandbox, kill_process_group};
+use tipple_config::{split_arguments, Config, CustomCommand, CustomToolConfig, Permission};
+use tipple_sandbox::{kill_process_group, Sandbox};
 
 use crate::registry::Tool;
 use crate::types::{ToolContext, ToolDisplay, ToolError, ToolKind, ToolOutput, ToolSource};
@@ -31,9 +31,9 @@ impl CustomTool {
         sandbox: Arc<Sandbox>,
     ) -> Result<Self, String> {
         if key.is_empty()
-            || !key
-                .chars()
-                .all(|character| character.is_ascii_alphanumeric() || character == '-' || character == '_')
+            || !key.chars().all(|character| {
+                character.is_ascii_alphanumeric() || character == '-' || character == '_'
+            })
         {
             return Err(format!("invalid custom tool name: {key}"));
         }
@@ -262,11 +262,18 @@ mod tests {
                 2_000,
             ),
         );
-        config.tools.permissions.insert("custom__echo_args".to_string(), Permission::Allow);
+        config
+            .tools
+            .permissions
+            .insert("custom__echo_args".to_string(), Permission::Allow);
         let registry = ToolRegistry::from_config_in(&config, &dir);
         let ctx = ToolContext::new(&dir);
         let execution = registry
-            .execute("custom__echo_args", serde_json::json!({"name": "world", "count": 2}), &ctx)
+            .execute(
+                "custom__echo_args",
+                serde_json::json!({"name": "world", "count": 2}),
+                &ctx,
+            )
             .await;
         match execution {
             Execution::Completed(output) => {
@@ -284,10 +291,7 @@ mod tests {
         let dir = temp_dir("stdin");
         let mut config = config_with(
             "echo_json",
-            tool_def(
-                CustomCommand::Argv(vec!["cat".to_string()]),
-                2_000,
-            ),
+            tool_def(CustomCommand::Argv(vec!["cat".to_string()]), 2_000),
         );
         config
             .tools
@@ -315,7 +319,11 @@ mod tests {
         let mut config = config_with(
             "slow",
             tool_def(
-                CustomCommand::Argv(vec!["bash".to_string(), "-c".to_string(), "sleep 5".to_string()]),
+                CustomCommand::Argv(vec![
+                    "bash".to_string(),
+                    "-c".to_string(),
+                    "sleep 5".to_string(),
+                ]),
                 100,
             ),
         );
@@ -326,7 +334,9 @@ mod tests {
         let registry = ToolRegistry::from_config_in(&config, &dir);
         let ctx = ToolContext::new(&dir);
         let started = std::time::Instant::now();
-        let execution = registry.execute("custom__slow", serde_json::json!({}), &ctx).await;
+        let execution = registry
+            .execute("custom__slow", serde_json::json!({}), &ctx)
+            .await;
         assert!(started.elapsed() < Duration::from_secs(2));
         match execution {
             Execution::Completed(output) => {
@@ -346,7 +356,13 @@ mod tests {
             tool_def(CustomCommand::Argv(vec!["true".to_string()]), 1_000),
         );
         let registry = ToolRegistry::from_config_in(&config, &dir);
-        assert_eq!(registry.get("custom__confirm").unwrap().default_permission(), Some(Permission::Ask));
+        assert_eq!(
+            registry
+                .get("custom__confirm")
+                .unwrap()
+                .default_permission(),
+            Some(Permission::Ask)
+        );
         let ctx = ToolContext::new(&dir);
         let execution = registry
             .execute("custom__confirm", serde_json::json!({}), &ctx)

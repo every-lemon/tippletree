@@ -87,7 +87,10 @@ impl Tool for ShellTool {
                     }
                 }
             }
-            let cwd_override = input.get("cwd").and_then(Value::as_str).map(|_| cwd.as_path());
+            let cwd_override = input
+                .get("cwd")
+                .and_then(Value::as_str)
+                .map(|_| cwd.as_path());
             let result = match guard.as_mut() {
                 Some(session) => session.run(command, cwd_override, timeout_ms).await,
                 None => Err("persistent shell unavailable".to_string()),
@@ -164,30 +167,28 @@ impl Tool for ShellTool {
             .map_err(|err| ToolError::Io(err.to_string()))?;
         let process_id = child.id();
 
-        let output = match tokio::time::timeout(
-            Duration::from_millis(timeout_ms),
-            child.wait_with_output(),
-        )
-        .await
-        {
-            Ok(Ok(output)) => output,
-            Ok(Err(err)) => return Err(ToolError::Io(err.to_string())),
-            Err(_) => {
-                if let Some(pid) = process_id {
-                    kill_process_group(pid);
+        let output =
+            match tokio::time::timeout(Duration::from_millis(timeout_ms), child.wait_with_output())
+                .await
+            {
+                Ok(Ok(output)) => output,
+                Ok(Err(err)) => return Err(ToolError::Io(err.to_string())),
+                Err(_) => {
+                    if let Some(pid) = process_id {
+                        kill_process_group(pid);
+                    }
+                    let message = format!("command timed out after {timeout_ms} ms");
+                    return Ok(ToolOutput {
+                        content: message.clone(),
+                        is_error: true,
+                        display: ToolDisplay::new(ToolKind::Shell, command.to_string())
+                            .with_preview(message),
+                        images: Vec::new(),
+                        usage: None,
+                        cost_usd: None,
+                    });
                 }
-                let message = format!("command timed out after {timeout_ms} ms");
-                return Ok(ToolOutput {
-                    content: message.clone(),
-                    is_error: true,
-                    display: ToolDisplay::new(ToolKind::Shell, command.to_string())
-                        .with_preview(message),
-                    images: Vec::new(),
-                    usage: None,
-                    cost_usd: None,
-                });
-            }
-        };
+            };
 
         let mut content = String::from_utf8_lossy(&output.stdout).into_owned();
         let stderr = String::from_utf8_lossy(&output.stderr);

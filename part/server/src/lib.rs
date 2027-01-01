@@ -5,9 +5,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
-use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
-use tokio::sync::{mpsc, oneshot};
-use tokio::task::JoinHandle;
 use tipple_config::{AgentLoader, Config, Permission};
 use tipple_loop::{AgentEvent, AgentLoop, Cancellation, LoopConfig, LoopOutcome, SubagentType};
 use tipple_provider::{Message, Provider, ProviderError, ProviderRegistry};
@@ -16,6 +13,9 @@ use tipple_tools::review::{ChangeReviewer, PendingChange, ReviewResponse};
 use tipple_tools::{
     permission_for_config, Tool, ToolContext, ToolError, ToolKind, ToolOutput, ToolRegistry,
 };
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
+use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinHandle;
 
 pub mod framing;
 pub mod live;
@@ -61,9 +61,8 @@ impl ServeOptions {
 
     pub fn with_config_and_store(config: Config, session_store: SessionStore) -> Self {
         let registry = ProviderRegistry::from_config(&config);
-        let provider_factory = Arc::new(move |provider: &str, _model: &str| {
-            registry.resolve(provider)
-        });
+        let provider_factory =
+            Arc::new(move |provider: &str, _model: &str| registry.resolve(provider));
         Self {
             config,
             session_store,
@@ -127,11 +126,8 @@ where
     let gate = Arc::new(ApprovalGate::new(out_tx.clone()));
     let review_gate = Arc::new(ReviewGate::new(out_tx.clone()));
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-    let watcher = tipple_config::ConfigWatcher::seeded(
-        tipple_config::paths(),
-        cwd,
-        options.config.clone(),
-    );
+    let watcher =
+        tipple_config::ConfigWatcher::seeded(tipple_config::paths(), cwd, options.config.clone());
     let second_opinion_gate = Arc::new(SecondOpinionGate::new(out_tx.clone()));
     let live_options = options.live.clone();
     let mut server = Server {
@@ -247,10 +243,7 @@ impl ApprovalGate {
     }
 
     async fn request(&self, tool: &str, input: &Value) -> ApprovalDecision {
-        let request_id = format!(
-            "perm-{}",
-            self.next_id.fetch_add(1, Ordering::SeqCst)
-        );
+        let request_id = format!("perm-{}", self.next_id.fetch_add(1, Ordering::SeqCst));
         let (tx, rx) = oneshot::channel();
         self.pending.lock().unwrap().insert(request_id.clone(), tx);
         let _ = self.out_tx.send(json!({
@@ -296,9 +289,7 @@ fn parse_decision(result: Option<&Value>) -> ApprovalDecision {
     };
     match value.trim().to_ascii_lowercase().as_str() {
         "allow_once" | "allowonce" | "allow" => ApprovalDecision::AllowOnce,
-        "always" | "always_allow" | "alwaysallow" | "allow_always" => {
-            ApprovalDecision::AlwaysAllow
-        }
+        "always" | "always_allow" | "alwaysallow" | "allow_always" => ApprovalDecision::AlwaysAllow,
         _ => ApprovalDecision::Deny,
     }
 }
@@ -474,7 +465,10 @@ impl SecondOpinionGate {
         }
     }
 
-    fn request(&self, report: &tipple_loop::SecondOpinionReport) -> (String, oneshot::Receiver<Option<String>>) {
+    fn request(
+        &self,
+        report: &tipple_loop::SecondOpinionReport,
+    ) -> (String, oneshot::Receiver<Option<String>>) {
         let request_id = format!(
             "second-opinion-{}",
             self.next_id.fetch_add(1, Ordering::SeqCst)
@@ -660,6 +654,8 @@ impl Server {
             "issue/create" => RequestOutcome::Immediate(self.issue_create(params).await),
             "issue/comment" => RequestOutcome::Immediate(self.issue_comment(params).await),
             "issue/close" => RequestOutcome::Immediate(self.issue_close(params).await),
+            "commit/scan" => RequestOutcome::Immediate(self.commit_scan(params)),
+            "commit/create" => RequestOutcome::Immediate(self.commit_create(params)),
             "jobs/list" => RequestOutcome::Immediate(self.jobs_list()),
             "jobs/kill" => RequestOutcome::Immediate(self.jobs_kill(params)),
             other => RequestOutcome::Immediate(Err(RpcError::new(
@@ -692,7 +688,8 @@ impl Server {
                 "attach": true,
                 "live": true,
                 "ciWatch": true,
-                "issues": true
+                "issues": true,
+                "commit": true
             }
         }))
     }
@@ -715,11 +712,7 @@ impl Server {
                     .and_then(Value::as_str)
                     .or_else(|| client.as_str())
             })
-            .or_else(|| {
-                params
-                    .get("clientId")
-                    .and_then(Value::as_str)
-            })
+            .or_else(|| params.get("clientId").and_then(Value::as_str))
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .unwrap_or("owner")
@@ -781,11 +774,14 @@ impl Server {
                     "client {label} took over the session from {previous} (last writer wins)"
                 );
                 self.append_note(session_id, &note);
-                self.send_notification("session/writer", json!({
-                    "sessionId": session_id,
-                    "writer": label,
-                    "previous": previous
-                }));
+                self.send_notification(
+                    "session/writer",
+                    json!({
+                        "sessionId": session_id,
+                        "writer": label,
+                        "previous": previous
+                    }),
+                );
             }
         }
         self.last_writer.insert(session_id.to_string(), label);
@@ -882,12 +878,15 @@ impl Server {
             live::hostname()
         );
         self.append_note(&session_id, &note);
-        self.send_notification("session/attached", json!({
-            "sessionId": session_id,
-            "client": client,
-            "owner": { "pid": std::process::id(), "host": live::hostname() },
-            "attachedClients": count
-        }));
+        self.send_notification(
+            "session/attached",
+            json!({
+                "sessionId": session_id,
+                "client": client,
+                "owner": { "pid": std::process::id(), "host": live::hostname() },
+                "attachedClients": count
+            }),
+        );
         self.publish_live(&session_id);
         let session = self
             .sessions
@@ -930,11 +929,14 @@ impl Server {
         };
         let note = format!("client {label} detached; session left running");
         self.append_note(&session_id, &note);
-        self.send_notification("session/detached", json!({
-            "sessionId": session_id,
-            "client": client,
-            "attachedClients": count
-        }));
+        self.send_notification(
+            "session/detached",
+            json!({
+                "sessionId": session_id,
+                "client": client,
+                "attachedClients": count
+            }),
+        );
         self.publish_live(&session_id);
         Ok(json!({ "detached": true, "attachedClients": count }))
     }
@@ -975,7 +977,10 @@ impl Server {
             .create(&cwd_text, &model)
             .map_err(|err| RpcError::new(-32000, format!("failed to create session: {err}")))?;
         if let Err(err) = session.set_agent_mode(&agent) {
-            return Err(RpcError::new(-32000, format!("failed to persist agent mode: {err}")));
+            return Err(RpcError::new(
+                -32000,
+                format!("failed to persist agent mode: {err}"),
+            ));
         }
         let id = session.id().to_string();
         self.sessions.insert(
@@ -1012,10 +1017,7 @@ impl Server {
             .and_then(Value::as_str)
             .map(str::to_string)
         else {
-            return RequestOutcome::Immediate(Err(RpcError::new(
-                -32602,
-                "missing sessionId",
-            )));
+            return RequestOutcome::Immediate(Err(RpcError::new(-32602, "missing sessionId")));
         };
         let mut input = params
             .get("input")
@@ -1117,11 +1119,18 @@ impl Server {
             let Some(inner) = registry.get(&name) else {
                 continue;
             };
-            let permission = self.options.config.tools.permissions.get(&name).copied().unwrap_or_else(|| {
-                inner
-                    .default_permission()
-                    .unwrap_or_else(|| permission_for_config(&self.options.config, &name))
-            });
+            let permission = self
+                .options
+                .config
+                .tools
+                .permissions
+                .get(&name)
+                .copied()
+                .unwrap_or_else(|| {
+                    inner
+                        .default_permission()
+                        .unwrap_or_else(|| permission_for_config(&self.options.config, &name))
+                });
             registry.register(Arc::new(GatedTool {
                 inner,
                 permission,
@@ -1159,14 +1168,9 @@ impl Server {
             let base = tipple_loop::default_system_prompt(&tool_names);
             config.system = Some(format!("{base}\n\n{instructions}"));
         }
-        let mut agent = AgentLoop::new(
-            provider,
-            tools,
-            config,
-            session.cwd.clone(),
-        )
-        .with_session(session.session.clone())
-        .with_mcp_config(self.options.config.clone());
+        let mut agent = AgentLoop::new(provider, tools, config, session.cwd.clone())
+            .with_session(session.session.clone())
+            .with_mcp_config(self.options.config.clone());
         let _ = &mut agent;
         let mut messages = session.history.clone();
         messages.push(Message::user_with_images(input, images));
@@ -1399,7 +1403,10 @@ impl Server {
             .get("dryRun")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        let apply = params.get("apply").and_then(Value::as_bool).unwrap_or(false);
+        let apply = params
+            .get("apply")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let options = tipple_tools::PrReviewOptions {
             repo: params
                 .get("repo")
@@ -1500,14 +1507,8 @@ impl Server {
             .get("repo")
             .and_then(Value::as_str)
             .map(str::to_string);
-        options.once = params
-            .get("once")
-            .and_then(Value::as_bool)
-            .unwrap_or(true);
-        options.fix = params
-            .get("fix")
-            .and_then(Value::as_bool)
-            .unwrap_or(true);
+        options.once = params.get("once").and_then(Value::as_bool).unwrap_or(true);
+        options.fix = params.get("fix").and_then(Value::as_bool).unwrap_or(true);
         if let Some(interval) = params.get("intervalSecs").and_then(Value::as_u64) {
             options.poll_interval_secs = interval;
         }
@@ -1557,6 +1558,64 @@ impl Server {
             options.state = Some(state.to_string());
         }
         options
+    }
+
+    fn commit_options(&self, params: &Value) -> tipple_tools::CommitOptions {
+        let mut options = tipple_tools::CommitOptions::from_config(&self.options.config.commit);
+        if params
+            .get("stage_all")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            options.stage_all = true;
+        }
+        if params
+            .get("allow_secrets")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+        {
+            options.allow_secrets = true;
+        }
+        if params.get("sign").and_then(Value::as_bool).unwrap_or(false) {
+            options.sign = true;
+        }
+        options
+    }
+
+    fn commit_scan(&mut self, params: Value) -> Result<Value, RpcError> {
+        let cwd = self.issue_cwd(&params);
+        let include_unstaged = params
+            .get("include_unstaged")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let report = tipple_tools::scan_staged_or_all(&cwd, include_unstaged)
+            .map_err(|err| RpcError::new(-32000, err))?;
+        self.send_notification(
+            "commit/scanned",
+            json!({"findings": report.findings.len(), "files": report.files}),
+        );
+        serde_json::to_value(&report)
+            .map_err(|err| RpcError::new(-32000, format!("serialize scan: {err}")))
+    }
+
+    fn commit_create(&mut self, params: Value) -> Result<Value, RpcError> {
+        let cwd = self.issue_cwd(&params);
+        let options = self.commit_options(&params);
+        let message = params.get("message").and_then(Value::as_str);
+        let outcome = tipple_tools::commit_changes(&cwd, message, &options)
+            .map_err(|err| RpcError::new(-32000, err))?;
+        self.send_notification(
+            "commit/finished",
+            json!({
+                "committed": outcome.committed,
+                "blocked": outcome.blocked,
+                "hash": outcome.hash,
+                "message": outcome.message,
+                "findings": outcome.findings.len()
+            }),
+        );
+        serde_json::to_value(&outcome)
+            .map_err(|err| RpcError::new(-32000, format!("serialize commit: {err}")))
     }
 
     async fn issue_list(&mut self, params: Value) -> Result<Value, RpcError> {
@@ -1663,10 +1722,10 @@ impl Server {
         let mut files = Vec::new();
         let mut patch = String::new();
         for entry in &report.entries {
-            let staged = tipple_tools::git_ops::diff_text(&cwd, &entry.path, true)
-                .unwrap_or_default();
-            let unstaged = tipple_tools::git_ops::diff_text(&cwd, &entry.path, false)
-                .unwrap_or_default();
+            let staged =
+                tipple_tools::git_ops::diff_text(&cwd, &entry.path, true).unwrap_or_default();
+            let unstaged =
+                tipple_tools::git_ops::diff_text(&cwd, &entry.path, false).unwrap_or_default();
             let mut content = String::new();
             if !staged.is_empty() {
                 content.push_str(&staged);
@@ -1813,18 +1872,27 @@ impl Server {
     fn forward_event(&mut self, session_id: &str, event: AgentEvent) {
         match event {
             AgentEvent::TextDelta { text } => {
-                self.send_notification("message/delta", json!({"sessionId": session_id, "text": text}));
+                self.send_notification(
+                    "message/delta",
+                    json!({"sessionId": session_id, "text": text}),
+                );
             }
             AgentEvent::ReasoningDelta { text } => {
-                self.send_notification("reasoning/delta", json!({"sessionId": session_id, "text": text}));
+                self.send_notification(
+                    "reasoning/delta",
+                    json!({"sessionId": session_id, "text": text}),
+                );
             }
             AgentEvent::ToolStart { id, name, input } => {
-                self.send_notification("tool/start", json!({
-                    "sessionId": session_id,
-                    "id": id,
-                    "name": name,
-                    "input": input
-                }));
+                self.send_notification(
+                    "tool/start",
+                    json!({
+                        "sessionId": session_id,
+                        "id": id,
+                        "name": name,
+                        "input": input
+                    }),
+                );
             }
             AgentEvent::ToolOutput {
                 id,
@@ -1833,21 +1901,27 @@ impl Server {
                 is_error,
                 display,
             } => {
-                self.send_notification("tool/update", json!({
-                    "sessionId": session_id,
-                    "id": id,
-                    "name": name,
-                    "content": content,
-                    "isError": is_error,
-                    "title": display.title
-                }));
+                self.send_notification(
+                    "tool/update",
+                    json!({
+                        "sessionId": session_id,
+                        "id": id,
+                        "name": name,
+                        "content": content,
+                        "isError": is_error,
+                        "title": display.title
+                    }),
+                );
             }
             AgentEvent::ToolEnd { id, name } => {
-                self.send_notification("tool/end", json!({
-                    "sessionId": session_id,
-                    "id": id,
-                    "name": name
-                }));
+                self.send_notification(
+                    "tool/end",
+                    json!({
+                        "sessionId": session_id,
+                        "id": id,
+                        "name": name
+                    }),
+                );
                 if name == "background_jobs" {
                     self.emit_jobs_update();
                 }
@@ -1858,31 +1932,40 @@ impl Server {
                 total_usage,
                 cost_usd,
             } => {
-                self.send_notification("usage/update", json!({
-                    "sessionId": session_id,
-                    "turn": turn,
-                    "turnUsage": turn_usage,
-                    "usage": total_usage,
-                    "costUsd": cost_usd
-                }));
+                self.send_notification(
+                    "usage/update",
+                    json!({
+                        "sessionId": session_id,
+                        "turn": turn,
+                        "turnUsage": turn_usage,
+                        "usage": total_usage,
+                        "costUsd": cost_usd
+                    }),
+                );
             }
             AgentEvent::ProviderWait {
                 provider,
                 reason,
                 delay_ms,
             } => {
-                self.send_notification("provider/waiting", json!({
-                    "sessionId": session_id,
-                    "provider": provider,
-                    "reason": reason,
-                    "delayMs": delay_ms
-                }));
+                self.send_notification(
+                    "provider/waiting",
+                    json!({
+                        "sessionId": session_id,
+                        "provider": provider,
+                        "reason": reason,
+                        "delayMs": delay_ms
+                    }),
+                );
             }
             AgentEvent::Error { message } => {
-                self.send_notification("turn/error", json!({
-                    "sessionId": session_id,
-                    "message": message
-                }));
+                self.send_notification(
+                    "turn/error",
+                    json!({
+                        "sessionId": session_id,
+                        "message": message
+                    }),
+                );
             }
             AgentEvent::SafeguardBlocked {
                 rule,
@@ -1891,37 +1974,51 @@ impl Server {
                 decision,
                 tool,
             } => {
-                self.send_notification("safeguard/blocked", json!({
-                    "sessionId": session_id,
-                    "rule": rule,
-                    "category": category,
-                    "message": message,
-                    "decision": decision,
-                    "tool": tool
-                }));
+                self.send_notification(
+                    "safeguard/blocked",
+                    json!({
+                        "sessionId": session_id,
+                        "rule": rule,
+                        "category": category,
+                        "message": message,
+                        "decision": decision,
+                        "tool": tool
+                    }),
+                );
             }
             AgentEvent::TodoUpdated { items } => {
-                self.send_notification("session/todos", json!({
-                    "sessionId": session_id,
-                    "items": items
-                }));
+                self.send_notification(
+                    "session/todos",
+                    json!({
+                        "sessionId": session_id,
+                        "items": items
+                    }),
+                );
             }
             AgentEvent::SubagentEvent { subagent_id, event } => match event.as_ref() {
                 AgentEvent::TextDelta { text } | AgentEvent::ReasoningDelta { text } => {
-                    self.send_notification("subagent/delta", json!({
-                        "sessionId": session_id,
-                        "subagentId": subagent_id,
-                        "text": text
-                    }));
+                    self.send_notification(
+                        "subagent/delta",
+                        json!({
+                            "sessionId": session_id,
+                            "subagentId": subagent_id,
+                            "text": text
+                        }),
+                    );
                 }
-                AgentEvent::ToolStart { id, name, input, .. } => {
-                    self.send_notification("subagent/tool_start", json!({
-                        "sessionId": session_id,
-                        "subagentId": subagent_id,
-                        "id": id,
-                        "name": name,
-                        "input": input
-                    }));
+                AgentEvent::ToolStart {
+                    id, name, input, ..
+                } => {
+                    self.send_notification(
+                        "subagent/tool_start",
+                        json!({
+                            "sessionId": session_id,
+                            "subagentId": subagent_id,
+                            "id": id,
+                            "name": name,
+                            "input": input
+                        }),
+                    );
                 }
                 AgentEvent::ToolOutput {
                     id,
@@ -1930,14 +2027,17 @@ impl Server {
                     is_error,
                     ..
                 } => {
-                    self.send_notification("subagent/tool_output", json!({
-                        "sessionId": session_id,
-                        "subagentId": subagent_id,
-                        "id": id,
-                        "name": name,
-                        "content": content,
-                        "isError": is_error
-                    }));
+                    self.send_notification(
+                        "subagent/tool_output",
+                        json!({
+                            "sessionId": session_id,
+                            "subagentId": subagent_id,
+                            "id": id,
+                            "name": name,
+                            "content": content,
+                            "isError": is_error
+                        }),
+                    );
                 }
                 AgentEvent::Done {
                     stop_reason,
@@ -1945,80 +2045,119 @@ impl Server {
                     usage,
                     cost_usd,
                 } => {
-                    self.send_notification("subagent/done", json!({
-                        "sessionId": session_id,
-                        "subagentId": subagent_id,
-                        "stopReason": format!("{stop_reason:?}"),
-                        "turns": turns,
-                        "usage": usage,
-                        "costUsd": cost_usd
-                    }));
+                    self.send_notification(
+                        "subagent/done",
+                        json!({
+                            "sessionId": session_id,
+                            "subagentId": subagent_id,
+                            "stopReason": format!("{stop_reason:?}"),
+                            "turns": turns,
+                            "usage": usage,
+                            "costUsd": cost_usd
+                        }),
+                    );
                 }
                 AgentEvent::Error { message } => {
-                    self.send_notification("subagent/error", json!({
-                        "sessionId": session_id,
-                        "subagentId": subagent_id,
-                        "message": message
-                    }));
+                    self.send_notification(
+                        "subagent/error",
+                        json!({
+                            "sessionId": session_id,
+                            "subagentId": subagent_id,
+                            "message": message
+                        }),
+                    );
                 }
                 _ => {}
             },
-            AgentEvent::BudgetWarning { scope, spent_usd, cap_usd } => {
-                self.send_notification("budget/warning", json!({
-                    "sessionId": session_id,
-                    "scope": scope,
-                    "spentUsd": spent_usd,
-                    "capUsd": cap_usd
-                }));
+            AgentEvent::BudgetWarning {
+                scope,
+                spent_usd,
+                cap_usd,
+            } => {
+                self.send_notification(
+                    "budget/warning",
+                    json!({
+                        "sessionId": session_id,
+                        "scope": scope,
+                        "spentUsd": spent_usd,
+                        "capUsd": cap_usd
+                    }),
+                );
             }
-            AgentEvent::BudgetExceeded { scope, spent_usd, cap_usd } => {
-                self.send_notification("budget/exceeded", json!({
-                    "sessionId": session_id,
-                    "scope": scope,
-                    "spentUsd": spent_usd,
-                    "capUsd": cap_usd
-                }));
+            AgentEvent::BudgetExceeded {
+                scope,
+                spent_usd,
+                cap_usd,
+            } => {
+                self.send_notification(
+                    "budget/exceeded",
+                    json!({
+                        "sessionId": session_id,
+                        "scope": scope,
+                        "spentUsd": spent_usd,
+                        "capUsd": cap_usd
+                    }),
+                );
             }
             AgentEvent::Compacted { saved_tokens } => {
-                self.send_notification("context/compacted", json!({
-                    "sessionId": session_id,
-                    "savedTokens": saved_tokens
-                }));
+                self.send_notification(
+                    "context/compacted",
+                    json!({
+                        "sessionId": session_id,
+                        "savedTokens": saved_tokens
+                    }),
+                );
             }
             AgentEvent::ContextUsage {
                 used_tokens,
                 window_tokens,
             } => {
-                self.send_notification("context/update", json!({
-                    "sessionId": session_id,
-                    "usedTokens": used_tokens,
-                    "windowTokens": window_tokens
-                }));
+                self.send_notification(
+                    "context/update",
+                    json!({
+                        "sessionId": session_id,
+                        "usedTokens": used_tokens,
+                        "windowTokens": window_tokens
+                    }),
+                );
             }
             AgentEvent::SecondOpinionStarted { provider, model } => {
-                self.send_notification("second_opinion/started", json!({
-                    "sessionId": session_id,
-                    "provider": provider,
-                    "model": model
-                }));
+                self.send_notification(
+                    "second_opinion/started",
+                    json!({
+                        "sessionId": session_id,
+                        "provider": provider,
+                        "model": model
+                    }),
+                );
             }
             AgentEvent::SecondOpinionReport { report } => {
-                self.send_notification("second_opinion/report", json!({
-                    "sessionId": session_id,
-                    "report": report
-                }));
+                self.send_notification(
+                    "second_opinion/report",
+                    json!({
+                        "sessionId": session_id,
+                        "report": report
+                    }),
+                );
             }
             AgentEvent::SecondOpinionWarning { message } => {
-                self.send_notification("second_opinion/warning", json!({
-                    "sessionId": session_id,
-                    "message": message
-                }));
+                self.send_notification(
+                    "second_opinion/warning",
+                    json!({
+                        "sessionId": session_id,
+                        "message": message
+                    }),
+                );
             }
             _ => {}
         }
     }
 
-    fn finish_turn(&mut self, turn: ActiveTurn, result: Result<LoopOutcome, tokio::task::JoinError>) {
+    fn finish_turn(
+        &mut self,
+        turn: ActiveTurn,
+        result: Result<LoopOutcome, tokio::task::JoinError>,
+    ) {
         let session_id = turn.session_id;
         let live_id = session_id.clone();
         match result {
@@ -2026,8 +2165,8 @@ impl Server {
                 if let Some(active) = self.sessions.get_mut(&session_id) {
                     active.history = outcome.messages.clone();
                 }
-                let stop_reason = serde_json::to_value(&outcome.stop_reason)
-                    .unwrap_or_else(|_| json!("unknown"));
+                let stop_reason =
+                    serde_json::to_value(&outcome.stop_reason).unwrap_or_else(|_| json!("unknown"));
                 let usage = serde_json::to_value(&outcome.usage).unwrap_or_else(|_| json!({}));
                 let completion = json!({
                     "sessionId": session_id,
@@ -2085,10 +2224,13 @@ impl Server {
                 }
             }
             Err(err) => {
-                self.send_notification("turn/error", json!({
-                    "sessionId": session_id,
-                    "message": format!("turn failed: {err}")
-                }));
+                self.send_notification(
+                    "turn/error",
+                    json!({
+                        "sessionId": session_id,
+                        "message": format!("turn failed: {err}")
+                    }),
+                );
                 self.send_response(
                     turn.request_id,
                     Err(RpcError::new(-32000, format!("turn failed: {err}"))),
@@ -2121,7 +2263,10 @@ fn agent_instructions(cwd: &Path, agent: &str) -> (Option<String>, Option<Vec<St
     let report = AgentLoader::from_env(cwd).load();
     if let Some(spec) = report.get(agent) {
         let instructions = if spec.prompt.trim().is_empty() {
-            format!("You are the {} agent. Complete the assigned task.", spec.name)
+            format!(
+                "You are the {} agent. Complete the assigned task.",
+                spec.name
+            )
         } else {
             spec.prompt.trim().to_string()
         };
@@ -2138,9 +2283,11 @@ mod tests {
 
     use futures_util::StreamExt;
     use serde_json::json;
-    use tokio::io::{duplex, AsyncBufReadExt, AsyncWriteExt, BufReader};
     use tipple_config::Permission as ConfigPermission;
-    use tipple_provider::{ChatRequest, ChatStream, ModelInfo, StopReason, StreamEvent, TokenUsage};
+    use tipple_provider::{
+        ChatRequest, ChatStream, ModelInfo, StopReason, StreamEvent, TokenUsage,
+    };
+    use tokio::io::{duplex, AsyncBufReadExt, AsyncWriteExt, BufReader};
 
     use crate::framing::read_message;
 
@@ -2231,11 +2378,7 @@ mod tests {
         dir
     }
 
-    fn options_for(
-        dir: &Path,
-        provider: Arc<dyn Provider>,
-        config: Config,
-    ) -> ServeOptions {
+    fn options_for(dir: &Path, provider: Arc<dyn Provider>, config: Config) -> ServeOptions {
         ServeOptions {
             config,
             session_store: SessionStore::new(dir),
@@ -2269,10 +2412,11 @@ mod tests {
 
         async fn read(&mut self) -> Value {
             let mut line = String::new();
-            let count = tokio::time::timeout(Duration::from_secs(5), self.read.read_line(&mut line))
-                .await
-                .expect("timed out waiting for server")
-                .unwrap();
+            let count =
+                tokio::time::timeout(Duration::from_secs(5), self.read.read_line(&mut line))
+                    .await
+                    .expect("timed out waiting for server")
+                    .unwrap();
             assert!(count > 0, "server closed output");
             serde_json::from_str(line.trim()).unwrap()
         }
@@ -2349,7 +2493,9 @@ mod tests {
         assert_eq!(resumed["result"]["sessionId"], session_id);
         assert_eq!(resumed["result"]["agentMode"], "plan");
 
-        let models = client.request(5, "models/list", json!({"provider": "openai"})).await;
+        let models = client
+            .request(5, "models/list", json!({"provider": "openai"}))
+            .await;
         assert!(!models["result"]["models"].as_array().unwrap().is_empty());
 
         drop(client);
@@ -2505,7 +2651,10 @@ mod tests {
                 })
                 .unwrap_or(false)
         });
-        assert!(has_note, "attach note missing from transcript: {messages:?}");
+        assert!(
+            has_note,
+            "attach note missing from transcript: {messages:?}"
+        );
 
         let live = client.request(5, "session/live", json!({})).await;
         let sessions = live["result"]["sessions"].as_array().unwrap();
@@ -2667,12 +2816,14 @@ mod tests {
             }
         }
         assert_eq!(cancel_response.unwrap()["result"]["cancelled"], true);
-        assert_eq!(prompt_response.unwrap()["result"]["stopReason"], "cancelled");
+        assert_eq!(
+            prompt_response.unwrap()["result"]["stopReason"],
+            "cancelled"
+        );
         drop(client);
         let _ = server.await;
         let _ = std::fs::remove_dir_all(&dir);
     }
-
 
     #[tokio::test]
     async fn safeguard_blocks_offensive_prompt_and_notifies() {
@@ -2736,10 +2887,14 @@ mod tests {
         assert_eq!(init["result"]["capabilities"]["jobs"], true);
         let listed = client.request(2, "jobs/list", json!({})).await;
         let jobs = listed["result"]["jobs"].as_array().unwrap();
-        assert!(jobs.iter().any(|item| item["id"] == job.id && item["running"] == true));
+        assert!(jobs
+            .iter()
+            .any(|item| item["id"] == job.id && item["running"] == true));
         let killed = client.request(3, "jobs/kill", json!({"id": job.id})).await;
         assert_eq!(killed["result"]["job"]["status"], "killed");
-        let missing = client.request(4, "jobs/kill", json!({"id": "job-nope"})).await;
+        let missing = client
+            .request(4, "jobs/kill", json!({"id": "job-nope"}))
+            .await;
         assert!(missing.get("error").is_some());
         drop(client);
         let _ = server.await;

@@ -272,10 +272,7 @@ fn fetch_threads(cwd: &Path, repo: &str, number: u64) -> BTreeMap<String, (Strin
             .get("isResolved")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        if let Some(comments) = node
-            .pointer("/comments/nodes")
-            .and_then(Value::as_array)
-        {
+        if let Some(comments) = node.pointer("/comments/nodes").and_then(Value::as_array) {
             for comment in comments {
                 if let Some(id) = comment.get("databaseId").and_then(Value::as_u64) {
                     threads.insert(id.to_string(), (thread_id.clone(), resolved));
@@ -286,11 +283,7 @@ fn fetch_threads(cwd: &Path, repo: &str, number: u64) -> BTreeMap<String, (Strin
     threads
 }
 
-fn fetch_comments(
-    cwd: &Path,
-    repo: &str,
-    number: u64,
-) -> Result<Vec<ReviewItem>, String> {
+fn fetch_comments(cwd: &Path, repo: &str, number: u64) -> Result<Vec<ReviewItem>, String> {
     let threads = fetch_threads(cwd, repo, number);
     let review_comments = gh_json(
         cwd,
@@ -411,9 +404,9 @@ fn apply_suggestion(
         .map_err(|err| format!("cannot read {}: {err}", file.display()))?;
     let trailing_newline = content.ends_with('\n');
     let lines: Vec<&str> = content.lines().collect();
-    let end_line = end
-        .or(start)
-        .ok_or_else(|| format!("comment on {path} has no line number"))? as usize;
+    let end_line =
+        end.or(start)
+            .ok_or_else(|| format!("comment on {path} has no line number"))? as usize;
     let start_line = start.unwrap_or(end_line as u32) as usize;
     if start_line == 0 || end_line < start_line || end_line > lines.len() {
         return Err(format!(
@@ -432,10 +425,7 @@ fn apply_suggestion(
         output.push('\n');
     }
     fs::write(&file, output).map_err(|err| format!("cannot write {}: {err}", file.display()))?;
-    Ok(format!(
-        "{}:{start_line}-{end_line}",
-        path
-    ))
+    Ok(format!("{}:{start_line}-{end_line}", path))
 }
 
 pub fn group_comments(items: &[ReviewItem]) -> Vec<ReviewGroup> {
@@ -529,7 +519,11 @@ pub fn format_review_report(report: &PrReviewReport) -> String {
     out
 }
 
-pub fn review_pr(cwd: &Path, number: u64, options: &PrReviewOptions) -> Result<PrReviewReport, String> {
+pub fn review_pr(
+    cwd: &Path,
+    number: u64,
+    options: &PrReviewOptions,
+) -> Result<PrReviewReport, String> {
     let Some(repo_root) = git_ops::discover_repo(cwd) else {
         return Err(format!("no git repository in {}", cwd.display()));
     };
@@ -539,7 +533,10 @@ pub fn review_pr(cwd: &Path, number: u64, options: &PrReviewOptions) -> Result<P
         .filter(|value| !value.trim().is_empty())
         .or_else(|| repo_from_remote(&repo_root))
         .ok_or_else(|| "cannot determine the GitHub repository from origin".to_string())?;
-    let pr = gh_json(&repo_root, &["api", &format!("repos/{repo}/pulls/{number}")])?;
+    let pr = gh_json(
+        &repo_root,
+        &["api", &format!("repos/{repo}/pulls/{number}")],
+    )?;
     let head_ref = pr
         .pointer("/head/ref")
         .and_then(Value::as_str)
@@ -638,18 +635,13 @@ pub fn review_pr(cwd: &Path, number: u64, options: &PrReviewOptions) -> Result<P
                 needs_attention.push(item.clone());
                 continue;
             };
-            match apply_suggestion(
-                &repo_root,
-                &path,
-                item.start_line,
-                item.line,
-                &suggestion,
-            ) {
+            match apply_suggestion(&repo_root, &path, item.start_line, item.line, &suggestion) {
                 Ok(location) => {
-                    let reply = format!(
-                        "Applied the suggested change from this comment ({location})."
-                    );
-                    report.messages.push(format!("applied suggestion on {location}"));
+                    let reply =
+                        format!("Applied the suggested change from this comment ({location}).");
+                    report
+                        .messages
+                        .push(format!("applied suggestion on {location}"));
                     applied.push(AppliedFix {
                         comment_id: item.id.clone(),
                         path,
@@ -661,7 +653,9 @@ pub fn review_pr(cwd: &Path, number: u64, options: &PrReviewOptions) -> Result<P
                     replies.push((item.id.clone(), reply));
                 }
                 Err(err) => {
-                    report.messages.push(format!("could not apply comment {}: {err}", item.id));
+                    report
+                        .messages
+                        .push(format!("could not apply comment {}: {err}", item.id));
                     needs_attention.push(item.clone());
                 }
             }
@@ -687,11 +681,20 @@ pub fn review_pr(cwd: &Path, number: u64, options: &PrReviewOptions) -> Result<P
             );
             let result = gh(
                 &repo_root,
-                &["api", "-X", "POST", &endpoint, "-f", &format!("body={reply}")],
+                &[
+                    "api",
+                    "-X",
+                    "POST",
+                    &endpoint,
+                    "-f",
+                    &format!("body={reply}"),
+                ],
             );
             fix.replied = result.map(|(ok, _, _)| ok).unwrap_or(false);
             if fix.replied {
-                report.messages.push(format!("replied to comment {}", fix.comment_id));
+                report
+                    .messages
+                    .push(format!("replied to comment {}", fix.comment_id));
             }
         }
         let thread_id = report
@@ -762,7 +765,11 @@ fn run_git_network(cwd: &Path, args: &[&str]) -> Result<String, String> {
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
     let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
     if output.status.success() {
-        Ok(if stdout.is_empty() { "pushed".to_string() } else { stdout })
+        Ok(if stdout.is_empty() {
+            "pushed".to_string()
+        } else {
+            stdout
+        })
     } else {
         Err(if stderr.is_empty() { stdout } else { stderr })
     }
@@ -802,10 +809,8 @@ mod tests {
     impl Fixture {
         fn new() -> Self {
             let id = DIRS.fetch_add(1, Ordering::SeqCst);
-            let root = std::env::temp_dir().join(format!(
-                "tipple-pr-review-{}-{id}",
-                std::process::id()
-            ));
+            let root =
+                std::env::temp_dir().join(format!("tipple-pr-review-{}-{id}", std::process::id()));
             let _ = fs::remove_dir_all(&root);
             let repo = root.join("repo");
             let remote = root.join("remote.git");
@@ -819,7 +824,10 @@ mod tests {
             git(&repo, &["add", "-A"]);
             git(&repo, &["commit", "-q", "-m", "Initial"]);
             git(&root, &["init", "-q", "--bare", "remote.git"]);
-            git(&repo, &["remote", "add", "origin", remote.to_str().unwrap()]);
+            git(
+                &repo,
+                &["remote", "add", "origin", remote.to_str().unwrap()],
+            );
             git(&repo, &["push", "-q", "-u", "origin", "main"]);
             git(&repo, &["checkout", "-q", "-b", "feature"]);
             let gh_log = root.join("gh.log");
@@ -896,7 +904,9 @@ mod tests {
     #[test]
     fn dry_run_groups_actionable_comments_and_filters_bots_and_resolved() {
         let fixture = Fixture::new();
-        let _guard = crate::TEST_ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        let _guard = crate::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
         fixture.set_env();
         let options = PrReviewOptions {
             repo: Some("acme/demo".to_string()),
@@ -937,7 +947,9 @@ mod tests {
     #[test]
     fn applies_suggestion_replies_resolves_and_requests_review() {
         let fixture = Fixture::new();
-        let _guard = crate::TEST_ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        let _guard = crate::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
         fixture.set_env();
         let options = PrReviewOptions {
             auto_apply: true,
@@ -978,7 +990,9 @@ mod tests {
     fn refuses_to_apply_when_current_branch_differs_from_pr_head() {
         let fixture = Fixture::new();
         git(&fixture.repo, &["checkout", "-q", "main"]);
-        let _guard = crate::TEST_ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        let _guard = crate::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
         fixture.set_env();
         let options = PrReviewOptions {
             auto_apply: true,

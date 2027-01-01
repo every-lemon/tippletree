@@ -127,7 +127,11 @@ impl LoopConfig {
         self
     }
 
-    pub fn with_pricing(mut self, input_cost_per_million: f64, output_cost_per_million: f64) -> Self {
+    pub fn with_pricing(
+        mut self,
+        input_cost_per_million: f64,
+        output_cost_per_million: f64,
+    ) -> Self {
         self.input_cost_per_million = Some(input_cost_per_million);
         self.output_cost_per_million = Some(output_cost_per_million);
         self
@@ -195,7 +199,6 @@ impl LoopConfig {
         self
     }
 
-
     pub fn with_model_roles(mut self, roles: &tipple_config::ModelRolesConfig) -> Self {
         self.roles = Some(roles.clone());
         self
@@ -249,7 +252,8 @@ impl LoopConfig {
                 self.subagent_models.insert(name.clone(), model.clone());
             }
             if let Some(max_turns) = config.max_turns {
-                self.subagent_type_max_turns.insert(name.clone(), max_turns.max(1));
+                self.subagent_type_max_turns
+                    .insert(name.clone(), max_turns.max(1));
             }
         }
         self

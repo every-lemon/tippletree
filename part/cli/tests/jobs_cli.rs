@@ -59,7 +59,10 @@ fn jobs_cli_lists_shows_attaches_and_kills() {
     let list_text = String::from_utf8_lossy(&listed.stdout);
     assert!(list_text.contains(&long.id), "list: {list_text}");
     assert!(list_text.contains("running"), "list: {list_text}");
-    assert!(list_text.contains("echo started; sleep 30"), "list: {list_text}");
+    assert!(
+        list_text.contains("echo started; sleep 30"),
+        "list: {list_text}"
+    );
 
     let shown = run_tipple(&root, &["jobs", "show", &long.id, "--tail", "5"]);
     assert!(shown.status.success());

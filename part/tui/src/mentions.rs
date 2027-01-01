@@ -31,7 +31,8 @@ pub fn fuzzy_score(query: &str, candidate: &str) -> Option<i32> {
                     score += 15;
                 }
             }
-            if index == 0 || candidate_lower[index - 1] == '/' || candidate_lower[index - 1] == '_' {
+            if index == 0 || candidate_lower[index - 1] == '/' || candidate_lower[index - 1] == '_'
+            {
                 score += 20;
             }
             last_match = Some(index);
@@ -99,7 +100,9 @@ pub fn extract_mentions(text: &str) -> Vec<String> {
         let candidate = token
             .trim_start_matches('@')
             .trim_end_matches(|ch: char| matches!(ch, ',' | '.' | ';' | ':' | ')' | ']'));
-        if token.starts_with('@') && !candidate.is_empty() && !found.contains(&candidate.to_string())
+        if token.starts_with('@')
+            && !candidate.is_empty()
+            && !found.contains(&candidate.to_string())
         {
             found.push(candidate.to_string());
         }
@@ -234,7 +237,10 @@ mod tests {
 
     #[test]
     fn mention_token_detection_and_replacement() {
-        assert_eq!(active_mention_token("look at @src/li"), Some((8, "src/li".to_string())));
+        assert_eq!(
+            active_mention_token("look at @src/li"),
+            Some((8, "src/li".to_string()))
+        );
         assert_eq!(active_mention_token("no mention"), None);
         assert_eq!(active_mention_token("@"), Some((0, "".to_string())));
         let replaced = replace_mention_token("look at @src/li", 8, "src/lib.rs");
@@ -244,7 +250,10 @@ mod tests {
     #[test]
     fn extract_mentions_dedupes_and_strips_punctuation() {
         let mentions = extract_mentions("check @src/a.rs, and @src/b.rs and @src/a.rs.");
-        assert_eq!(mentions, vec!["src/a.rs".to_string(), "src/b.rs".to_string()]);
+        assert_eq!(
+            mentions,
+            vec!["src/a.rs".to_string(), "src/b.rs".to_string()]
+        );
     }
 
     #[test]

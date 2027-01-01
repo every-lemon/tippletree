@@ -28,13 +28,10 @@ impl SkillLoadReport {
         if self.skills.is_empty() {
             return String::new();
         }
-        let mut listing = String::from("Available skills (use the skill tool to load one by name):");
+        let mut listing =
+            String::from("Available skills (use the skill tool to load one by name):");
         for skill in &self.skills {
-            listing.push_str(&format!(
-                "\n- {}: {}",
-                skill.name,
-                skill.description.trim()
-            ));
+            listing.push_str(&format!("\n- {}: {}", skill.name, skill.description.trim()));
         }
         listing
     }
@@ -69,10 +66,7 @@ impl SkillLoader {
         }
     }
 
-    pub fn from_config_dir(
-        config_dir: impl Into<PathBuf>,
-        cwd: impl Into<PathBuf>,
-    ) -> Self {
+    pub fn from_config_dir(config_dir: impl Into<PathBuf>, cwd: impl Into<PathBuf>) -> Self {
         Self {
             config_dir: config_dir.into(),
             cwd: cwd.into(),
@@ -328,10 +322,8 @@ mod tests {
     impl TempDir {
         fn new(label: &str) -> Self {
             let id = COUNTER.fetch_add(1, Ordering::SeqCst);
-            let path = std::env::temp_dir().join(format!(
-                "tipple-skills-{label}-{}-{id}",
-                std::process::id()
-            ));
+            let path = std::env::temp_dir()
+                .join(format!("tipple-skills-{label}-{}-{id}", std::process::id()));
             let _ = fs::remove_dir_all(&path);
             fs::create_dir_all(&path).unwrap();
             Self { path }
@@ -373,11 +365,7 @@ mod tests {
             "---\nname: deploy\ndescription: project deploy\n---\nproject steps\n",
         );
         write_skill(&project, "broken", "no frontmatter");
-        write_skill(
-            &project,
-            "nodesc",
-            "---\nname: nodesc\n---\nbody\n",
-        );
+        write_skill(&project, "nodesc", "---\nname: nodesc\n---\nbody\n");
         fs::create_dir_all(project.join("empty")).unwrap();
         let report = SkillLoader::new(&home, &cwd).load();
         assert_eq!(report.skills.len(), 2);
@@ -385,9 +373,18 @@ mod tests {
         assert_eq!(report.get("deploy").unwrap().instructions, "project steps");
         assert!(report.get("review").is_some());
         assert_eq!(report.warnings.len(), 3);
-        assert!(report.warnings.iter().any(|warning| warning.contains("broken")));
-        assert!(report.warnings.iter().any(|warning| warning.contains("nodesc")));
-        assert!(report.warnings.iter().any(|warning| warning.contains("empty")));
+        assert!(report
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("broken")));
+        assert!(report
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("nodesc")));
+        assert!(report
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("empty")));
     }
 
     #[test]

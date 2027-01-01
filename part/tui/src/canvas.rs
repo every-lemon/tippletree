@@ -1,5 +1,5 @@
-pub use tipple_term::{Buffer, Color, Constraint, Layout, Line, Modifier, Rect, Span, Style};
 use tipple_term::{Block as TermBlock, Cell, Scrollbar};
+pub use tipple_term::{Buffer, Color, Constraint, Layout, Line, Modifier, Rect, Span, Style};
 
 pub struct Block {
     inner: TermBlock,
@@ -167,7 +167,12 @@ impl<'a> Frame<'a> {
     }
 
     pub fn area(&self) -> Rect {
-        Rect::new(0, 0, self.buffer.width() as u16, self.buffer.height() as u16)
+        Rect::new(
+            0,
+            0,
+            self.buffer.width() as u16,
+            self.buffer.height() as u16,
+        )
     }
 
     pub fn render_widget<W: Widget>(&mut self, widget: W, area: Rect) {
@@ -210,7 +215,6 @@ impl<'a> Frame<'a> {
         }
     }
 }
-
 
 #[cfg(test)]
 mod tests {

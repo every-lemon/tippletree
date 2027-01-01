@@ -121,10 +121,12 @@ impl ToolRegistry {
             registry.register(tool);
         }
         let diagnostics = tipple_config::DiagnosticsConfig::default();
-        registry.register(Arc::new(crate::builtins::diagnostics::DiagnosticsTool::new(
-            diagnostics,
-            registry.sandbox.clone(),
-        )));
+        registry.register(Arc::new(
+            crate::builtins::diagnostics::DiagnosticsTool::new(
+                diagnostics,
+                registry.sandbox.clone(),
+            ),
+        ));
         registry.register(Arc::new(crate::builtins::memory::MemoryTool::new(
             tipple_config::MemoryStore::from_project_root(registry.sandbox.workspace_root()),
         )));
@@ -147,10 +149,12 @@ impl ToolRegistry {
         registry.register(Arc::new(crate::builtins::web_search::WebSearchTool::new(
             config.tools.web_search.clone(),
         )));
-        registry.register(Arc::new(crate::builtins::diagnostics::DiagnosticsTool::new(
-            config.tools.diagnostics.clone(),
-            registry.sandbox.clone(),
-        )));
+        registry.register(Arc::new(
+            crate::builtins::diagnostics::DiagnosticsTool::new(
+                config.tools.diagnostics.clone(),
+                registry.sandbox.clone(),
+            ),
+        ));
         registry.register(Arc::new(crate::builtins::memory::MemoryTool::new(
             tipple_config::MemoryStore::from_project_root(&workspace_root),
         )));
@@ -425,7 +429,11 @@ mod tests {
         let ctx = ToolContext::new(".");
         let execution = registry.execute("mock", json!({"a": 1}), &ctx).await;
         match execution {
-            Execution::PermissionRequired { tool, input, reason } => {
+            Execution::PermissionRequired {
+                tool,
+                input,
+                reason,
+            } => {
                 assert_eq!(tool, "mock");
                 assert_eq!(input, json!({"a": 1}));
                 assert!(reason.contains("mock"));
@@ -490,21 +498,30 @@ mod tests {
         assert_eq!(permission_for_config(&config, "grep"), Permission::Allow);
         assert_eq!(permission_for_config(&config, "write"), Permission::Ask);
         let mut denied = Config::default();
-        denied.tools.permissions.insert("read".to_string(), Permission::Deny);
+        denied
+            .tools
+            .permissions
+            .insert("read".to_string(), Permission::Deny);
         assert_eq!(permission_for_config(&denied, "read"), Permission::Deny);
     }
 
     #[test]
     fn registry_from_config_reads_rules() {
         let mut config = Config::default();
-        config.tools.permissions.insert("shell".to_string(), Permission::Allow);
+        config
+            .tools
+            .permissions
+            .insert("shell".to_string(), Permission::Allow);
         config.tools.default = Permission::Deny;
         let registry = ToolRegistry::from_config(&config);
         assert_eq!(registry.permission_for("shell"), Permission::Allow);
         assert_eq!(registry.permission_for("read"), Permission::Deny);
         assert!(registry.contains("shell"));
         assert!(registry.contains("read"));
-        assert!(registry.definitions().iter().any(|definition| definition.name == "grep"));
+        assert!(registry
+            .definitions()
+            .iter()
+            .any(|definition| definition.name == "grep"));
     }
 
     #[test]

@@ -65,7 +65,10 @@ fn agent_list_show_warnings_and_project_precedence() {
     assert!(stdout.contains("general\tbuiltin"), "stdout: {stdout}");
     assert!(stdout.contains("reviewer"), "stdout: {stdout}");
     assert!(stdout.contains("project reviewer"), "stdout: {stdout}");
-    assert!(stdout.contains("model=claude-sonnet provider=anthropic"), "stdout: {stdout}");
+    assert!(
+        stdout.contains("model=claude-sonnet provider=anthropic"),
+        "stdout: {stdout}"
+    );
     assert!(stderr.contains("broken.md"), "stderr: {stderr}");
     assert!(stderr.contains("frontmatter"), "stderr: {stderr}");
 
@@ -73,7 +76,10 @@ fn agent_list_show_warnings_and_project_precedence() {
     assert!(shown.status.success());
     let text = String::from_utf8_lossy(&shown.stdout);
     assert!(text.contains("name: reviewer"), "show: {text}");
-    assert!(text.contains("description: project reviewer"), "show: {text}");
+    assert!(
+        text.contains("description: project reviewer"),
+        "show: {text}"
+    );
     assert!(text.contains("model: claude-sonnet"), "show: {text}");
     assert!(text.contains("provider: anthropic"), "show: {text}");
     assert!(text.contains("tools: read, grep"), "show: {text}");
@@ -98,9 +104,7 @@ fn run_resolves_custom_slash_command_with_agent_and_arguments() {
     let root = temp_root("run-command");
     let work = root.join("work");
     fs::write(
-        work.join(".tippletree")
-            .join("agents")
-            .join("reviewer.md"),
+        work.join(".tippletree").join("agents").join("reviewer.md"),
         "---\nname: reviewer\ndescription: project reviewer\n---\nReview carefully.\n",
     )
     .unwrap();
@@ -130,6 +134,9 @@ fn run_resolves_custom_slash_command_with_agent_and_arguments() {
         contents.contains("Review src/main.rs carefully. Full: src/main.rs"),
         "session: {contents}"
     );
-    assert!(contents.contains("\"mode\":\"reviewer\""), "session: {contents}");
+    assert!(
+        contents.contains("\"mode\":\"reviewer\""),
+        "session: {contents}"
+    );
     let _ = fs::remove_dir_all(&root);
 }

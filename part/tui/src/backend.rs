@@ -46,7 +46,12 @@ impl TermBackend {
         stdout.write_all(output.as_bytes())?;
         match cursor {
             Some((x, y)) => {
-                write!(stdout, "\x1b[{};{}H", y.saturating_add(1), x.saturating_add(1))?;
+                write!(
+                    stdout,
+                    "\x1b[{};{}H",
+                    y.saturating_add(1),
+                    x.saturating_add(1)
+                )?;
                 stdout.write_all(tipple_term::SHOW_CURSOR.as_bytes())?;
             }
             None => stdout.write_all(tipple_term::HIDE_CURSOR.as_bytes())?,

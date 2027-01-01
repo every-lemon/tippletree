@@ -63,7 +63,11 @@ impl CopilotProvider {
         ]
     }
 
-    fn apply_headers(&self, mut builder: reqwest::RequestBuilder, accept: &str) -> reqwest::RequestBuilder {
+    fn apply_headers(
+        &self,
+        mut builder: reqwest::RequestBuilder,
+        accept: &str,
+    ) -> reqwest::RequestBuilder {
         for (name, value) in self.request_headers() {
             builder = builder.header(name, value);
         }
@@ -91,7 +95,11 @@ impl Provider for CopilotProvider {
                 .and_then(|value| value.to_str().ok())
                 .map(str::to_string);
             let body = response.text().await.unwrap_or_default();
-            return Err(crate::provider::status_error(status, body, retry_after.as_deref()));
+            return Err(crate::provider::status_error(
+                status,
+                body,
+                retry_after.as_deref(),
+            ));
         }
         let payload: Value = response
             .json()
@@ -133,7 +141,11 @@ impl Provider for CopilotProvider {
                 .and_then(|value| value.to_str().ok())
                 .map(str::to_string);
             let body = response.text().await.unwrap_or_default();
-            return Err(crate::provider::status_error(status, body, retry_after.as_deref()));
+            return Err(crate::provider::status_error(
+                status,
+                body,
+                retry_after.as_deref(),
+            ));
         }
         Ok(sse_response_stream(
             response.bytes_stream(),
@@ -148,13 +160,23 @@ mod tests {
 
     #[test]
     fn sends_copilot_headers() {
-        let provider = CopilotProvider::with_base_url("ghu_test", Some("https://example.test/".to_string()));
+        let provider =
+            CopilotProvider::with_base_url("ghu_test", Some("https://example.test/".to_string()));
         let headers = provider.request_headers();
-        assert!(headers.iter().any(|(name, value)| name == "authorization" && value == "Bearer ghu_test"));
+        assert!(headers
+            .iter()
+            .any(|(name, value)| name == "authorization" && value == "Bearer ghu_test"));
         assert!(headers.iter().any(|(name, _)| name == "editor-version"));
-        assert!(headers.iter().any(|(name, _)| name == "editor-plugin-version"));
-        assert!(headers.iter().any(|(name, value)| name == "copilot-integration-id" && value == "tipple"));
-        assert_eq!(provider.completions_endpoint(), "https://example.test/chat/completions");
+        assert!(headers
+            .iter()
+            .any(|(name, _)| name == "editor-plugin-version"));
+        assert!(headers
+            .iter()
+            .any(|(name, value)| name == "copilot-integration-id" && value == "tipple"));
+        assert_eq!(
+            provider.completions_endpoint(),
+            "https://example.test/chat/completions"
+        );
         assert_eq!(provider.models_endpoint(), "https://example.test/models");
         assert_eq!(provider.name(), "copilot");
     }
