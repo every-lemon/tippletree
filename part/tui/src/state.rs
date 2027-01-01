@@ -426,6 +426,7 @@ pub struct SessionTab {
     pub had_user_message: bool,
     pub todos: Vec<TodoItem>,
     pub streaming: bool,
+    pub approval: Option<ApprovalPrompt>,
 }
 
 impl SessionTab {
@@ -444,6 +445,132 @@ impl SessionTab {
             had_user_message: false,
             todos: Vec::new(),
             streaming: false,
+            approval: None,
+        }
+    }
+
+    fn current_message(&mut self) -> &mut Message {
+        let needs_new = match self.messages.last() {
+            Some(message) => message.role != Role::Assistant,
+            None => true,
+        };
+        if needs_new {
+            self.messages.push(Message {
+                role: Role::Assistant,
+                parts: Vec::new(),
+                streaming: true,
+                timestamp: now_millis(),
+            });
+        }
+        self.messages.last_mut().expect("message pushed above")
+    }
+
+    pub fn apply_event(&mut self, event: AppEvent) {
+        match event {
+            AppEvent::MessageStarted(role) => {
+                self.streaming = true;
+                self.messages.push(Message {
+                    role,
+                    parts: Vec::new(),
+                    streaming: role == Role::Assistant || role == Role::Tool,
+                    timestamp: now_millis(),
+                });
+            }
+            AppEvent::Delta(text) => {
+                self.streaming = true;
+                let message = self.current_message();
+                match message.parts.last_mut() {
+                    Some(Part::Text(existing)) => existing.push_str(&text),
+                    _ => message.parts.push(Part::Text(text)),
+                }
+            }
+            AppEvent::ReasoningDelta(text) => {
+                self.streaming = true;
+                let message = self.current_message();
+                match message.parts.last_mut() {
+                    Some(Part::Reasoning(existing)) => existing.push_str(&text),
+                    _ => message.parts.push(Part::Reasoning(text)),
+                }
+            }
+            AppEvent::ToolCallStarted { name, summary } => {
+                let message = self.current_message();
+                message.parts.push(Part::Tool(ToolCall {
+                    name,
+                    summary,
+                    status: ToolStatus::Running,
+                    output: String::new(),
+                    expanded: false,
+                    started_ms: 0,
+                    checkpoint_id: None,
+                }));
+            }
+            AppEvent::ToolCallProgress(text) => {
+                for message in self.messages.iter_mut().rev() {
+                    for part in message.parts.iter_mut().rev() {
+                        if let Part::Tool(call) = part {
+                            call.output.push_str(&text);
+                            return;
+                        }
+                    }
+                }
+            }
+            AppEvent::ToolCallCompleted { ok } => {
+                for message in self.messages.iter_mut().rev() {
+                    for part in message.parts.iter_mut().rev() {
+                        if let Part::Tool(call) = part {
+                            call.status = if ok {
+                                ToolStatus::Done
+                            } else {
+                                ToolStatus::Failed
+                            };
+                            return;
+                        }
+                    }
+                }
+            }
+            AppEvent::MessageCompleted => {
+                self.streaming = false;
+                if let Some(message) = self.messages.last_mut() {
+                    message.streaming = false;
+                }
+            }
+            AppEvent::TurnError(text) => {
+                self.streaming = false;
+                self.messages.push(Message::new(Role::System, text));
+            }
+            AppEvent::Info(text) => {
+                self.messages.push(Message::new(Role::System, text));
+            }
+            AppEvent::Usage {
+                input_tokens,
+                output_tokens,
+                cost_micros,
+            } => {
+                self.input_tokens = input_tokens;
+                self.output_tokens = output_tokens;
+                self.cost_micros = cost_micros;
+            }
+            AppEvent::TodoUpdated(items) => {
+                self.todos = items;
+            }
+            AppEvent::SessionTitleChanged { id, title } => {
+                if self.session_id == id {
+                    self.title = Some(title);
+                }
+            }
+            AppEvent::PermissionRequested {
+                request_id,
+                tool,
+                input,
+            } => {
+                self.streaming = true;
+                self.approval = Some(ApprovalPrompt {
+                    request_id,
+                    tool,
+                    input,
+                });
+            }
+            _ => {}
         }
     }
 
@@ -2604,6 +2731,7 @@ impl TuiState {
         tab.had_user_message = self.had_user_message;
         tab.todos = self.todos.clone();
         tab.streaming = streaming;
+        tab.approval = self.approval.clone();
     }
 
     fn load_active_tab(&mut self, index: usize) {
@@ -2627,7 +2755,7 @@ impl TuiState {
             Status::Idle
         };
         self.history_pos = None;
-        self.approval = None;
+        self.approval = tab.approval;
         self.find = None;
         self.visual = None;
         self.rewind_picker = None;
@@ -2640,10 +2768,6 @@ impl TuiState {
     }
 
     pub fn open_new_tab(&mut self) -> Vec<Effect> {
-        if self.is_streaming() {
-            self.info = Some("cannot open a new tab while a turn is streaming".to_string());
-            return Vec::new();
-        }
         self.save_active_tab();
         let tab = SessionTab::empty(self.next_tab_id);
         self.next_tab_id += 1;
@@ -2673,25 +2797,16 @@ impl TuiState {
         self.selected_file = 0;
         self.history_pos = None;
         self.info = Some(format!("tab {} opened", self.session_tabs.len()));
-        vec![Effect::NewSession]
+        Vec::new()
     }
 
     pub fn switch_tab(&mut self, index: usize) -> Vec<Effect> {
         if index >= self.session_tabs.len() || index == self.active_tab {
             return Vec::new();
         }
-        if self.is_streaming() {
-            self.info = Some("cannot switch tabs while a turn is streaming".to_string());
-            return Vec::new();
-        }
         self.save_active_tab();
         self.load_active_tab(index);
-        let session_id = self.session_id.clone();
-        if session_id.is_empty() {
-            vec![Effect::NewSession]
-        } else {
-            vec![Effect::ResumeSession(session_id)]
-        }
+        Vec::new()
     }
 
     fn cycle_tab(&mut self, delta: isize) -> Vec<Effect> {
@@ -2712,16 +2827,9 @@ impl TuiState {
         self.close_active_tab(false)
     }
 
-    pub fn close_active_tab(&mut self, cancel_streaming: bool) -> Vec<Effect> {
-        let mut effects = Vec::new();
-        if self.is_streaming() && cancel_streaming {
-            if let Some(message) = self.messages.last_mut() {
-                message.streaming = false;
-            }
-            self.status = Status::Idle;
-            effects.push(Effect::Interrupt);
-        }
+    pub fn close_active_tab(&mut self, _cancel_streaming: bool) -> Vec<Effect> {
         self.tab_close_confirm = false;
+        self.save_active_tab();
         if self.session_tabs.len() <= 1 {
             self.session_tabs.clear();
             let tab = SessionTab::empty(self.next_tab_id);
@@ -2738,24 +2846,47 @@ impl TuiState {
             self.cost_micros = 0;
             self.had_user_message = false;
             self.todos.clear();
+            self.approval = None;
             self.status = Status::Idle;
             self.info = Some("tab closed; started a fresh session".to_string());
-            effects.push(Effect::NewSession);
-            return effects;
+            return Vec::new();
         }
-        let removed_session = self.session_id.clone();
-        let _ = removed_session;
         self.session_tabs.remove(self.active_tab);
         let next = self.active_tab.min(self.session_tabs.len() - 1);
         self.active_tab = next;
         self.load_active_tab(next);
-        let session_id = self.session_id.clone();
-        if session_id.is_empty() {
-            effects.push(Effect::NewSession);
-        } else {
-            effects.push(Effect::ResumeSession(session_id));
+        Vec::new()
+    }
+
+    pub fn active_tab_id(&self) -> u64 {
+        self.session_tabs
+            .get(self.active_tab)
+            .map(|tab| tab.id)
+            .unwrap_or(1)
+    }
+
+    pub fn apply_tab_event(&mut self, tab_id: u64, event: AppEvent) {
+        if tab_id == self.active_tab_id() {
+            let streaming_update = match &event {
+                AppEvent::MessageCompleted | AppEvent::TurnError(_) => Some(false),
+                AppEvent::MessageStarted(_)
+                | AppEvent::Delta(_)
+                | AppEvent::ReasoningDelta(_)
+                | AppEvent::ToolCallStarted { .. }
+                | AppEvent::PermissionRequested { .. } => Some(true),
+                _ => None,
+            };
+            self.apply_app(event);
+            if let Some(update) = streaming_update {
+                if let Some(tab) = self.session_tabs.get_mut(self.active_tab) {
+                    tab.streaming = update;
+                }
+            }
+            return;
         }
-        effects
+        if let Some(tab) = self.session_tabs.iter_mut().find(|tab| tab.id == tab_id) {
+            tab.apply_event(event);
+        }
     }
 
     pub fn tab_labels(&self) -> Vec<(String, bool, bool)> {
@@ -4855,7 +4986,7 @@ mod tests {
         let mut state = TuiState::new();
         typed(&mut state, "fix the build");
         let effects = state.apply(ctrl('w'));
-        assert_eq!(effects, vec![Effect::NewSession]);
+        assert!(effects.is_empty());
         assert_eq!(state.session_tabs.len(), 1);
         assert_eq!(state.input, "");
     }
@@ -7184,14 +7315,14 @@ mod tests {
         state.cursor = 9;
         state.scroll_from_bottom = 2;
         let effects = state.apply(alt_digit('1'));
-        assert_eq!(effects, vec![Effect::ResumeSession("abc".to_string())]);
+        assert!(effects.is_empty());
         assert_eq!(state.active_tab, 0);
         assert_eq!(state.input, "draft one");
         assert_eq!(state.cursor, 8);
         assert_eq!(state.scroll_from_bottom, 5);
         assert_eq!(state.messages[0].text(), "one");
         let effects = state.apply(alt_digit('2'));
-        assert_eq!(effects, vec![Effect::NewSession]);
+        assert!(effects.is_empty());
         assert_eq!(state.active_tab, 1);
         assert_eq!(state.input, "draft two");
         assert_eq!(state.cursor, 9);
@@ -7209,7 +7340,7 @@ mod tests {
         state.apply(ctrl_key('t'));
         assert_eq!(state.session_tabs.len(), 2);
         let effects = state.apply(ctrl_key('w'));
-        assert_eq!(effects, vec![Effect::ResumeSession("abc".to_string())]);
+        assert!(effects.is_empty());
         assert_eq!(state.session_tabs.len(), 1);
         assert_eq!(state.input, "keep me");
 
@@ -7228,26 +7359,78 @@ mod tests {
         assert_eq!(state.session_tabs.len(), 2);
         state.apply(ctrl_key('w'));
         let effects = state.apply(key(KeyCode::Char('y')));
-        assert!(effects.iter().any(|effect| matches!(effect, Effect::Interrupt)));
+        assert!(effects.is_empty());
         assert_eq!(state.session_tabs.len(), 1);
         assert!(state.tab_close_confirm == false || state.status == Status::Idle);
     }
 
     #[test]
-    fn switching_is_blocked_while_streaming_and_cycles_with_ctrl_tab() {
+    fn background_tab_streaming_events_route_to_their_snapshot() {
         let mut state = TuiState::new();
+        let tab_one = state.active_tab_id();
         state.session_id = "one".to_string();
+        state.messages.push(Message::new(Role::User, "first tab prompt"));
         state.apply(ctrl_key('t'));
+        let tab_two = state.active_tab_id();
+        assert_ne!(tab_one, tab_two);
+        assert_eq!(state.session_tabs.len(), 2);
         state.session_id = "two".to_string();
-        let ctrl_tab = Event::Key(KeyEvent::new(KeyCode::Tab, KeyModifiers::CONTROL));
-        let effects = state.apply(ctrl_tab);
-        assert_eq!(effects, vec![Effect::ResumeSession("one".to_string())]);
-        assert_eq!(state.active_tab, 0);
-        state.status = Status::Streaming;
-        let effects = state.apply(alt_digit('2'));
+        state.apply_tab_event(tab_one, AppEvent::MessageStarted(Role::Assistant));
+        state.apply_tab_event(tab_one, AppEvent::Delta("background answer".to_string()));
+        state.apply_tab_event(tab_two, AppEvent::MessageStarted(Role::Assistant));
+        state.apply_tab_event(tab_two, AppEvent::Delta("active answer".to_string()));
+        assert_eq!(state.messages.last().unwrap().text(), "active answer");
+        let snapshot = state
+            .session_tabs
+            .iter()
+            .find(|tab| tab.id == tab_one)
+            .unwrap();
+        assert!(snapshot.streaming);
+        assert!(snapshot
+            .messages
+            .iter()
+            .any(|message| message.text() == "background answer"));
+        let labels = state.tab_labels();
+        assert!(labels.iter().any(|(_, active, streaming)| !*active && *streaming));
+        state.apply_tab_event(tab_one, AppEvent::MessageCompleted);
+        state.apply_tab_event(tab_two, AppEvent::MessageCompleted);
+        let snapshot = state
+            .session_tabs
+            .iter()
+            .find(|tab| tab.id == tab_one)
+            .unwrap();
+        assert!(!snapshot.streaming);
+        assert!(!state.is_streaming());
+        let effects = state.apply(alt_digit('1'));
         assert!(effects.is_empty());
-        assert_eq!(state.active_tab, 0);
-        assert!(state.info.as_deref().unwrap_or("").contains("cannot switch tabs"));
+        assert_eq!(state.messages.last().unwrap().text(), "background answer");
+    }
+
+    #[test]
+    fn closing_one_streaming_tab_keeps_the_other_tab_running() {
+        let mut state = TuiState::new();
+        let tab_one = state.active_tab_id();
+        state.apply(ctrl_key('t'));
+        state.apply_tab_event(tab_one, AppEvent::MessageStarted(Role::Assistant));
+        state.apply_tab_event(tab_one, AppEvent::Delta("still going".to_string()));
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(AppEvent::Delta("active streaming".to_string())));
+        assert!(state.is_streaming());
+        let effects = state.apply(ctrl_key('w'));
+        assert!(effects.is_empty());
+        assert!(state.tab_close_confirm);
+        let effects = state.apply(key(KeyCode::Char('y')));
+        assert!(effects.is_empty());
+        assert_eq!(state.session_tabs.len(), 1);
+        assert_eq!(state.active_tab_id(), tab_one);
+        let snapshot = state.session_tabs.first().unwrap();
+        assert!(snapshot.streaming);
+        assert!(snapshot
+            .messages
+            .iter()
+            .any(|message| message.text() == "still going"));
+        state.apply_tab_event(tab_one, AppEvent::MessageCompleted);
+        assert!(!state.session_tabs[0].streaming);
     }
 
 }

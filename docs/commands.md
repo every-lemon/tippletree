@@ -74,7 +74,10 @@ Session tabs: `Ctrl+T` opens a new session tab, `Ctrl+W` closes the current
 tab (if a turn is streaming, `y` confirms closing and cancels it, `Esc` keeps
 it), `Alt+1` … `Alt+9` jumps to a tab, and `Ctrl+Tab`/`Ctrl+Shift+Tab` cycles
 tabs. The tab bar shows each tab's title or prompt snippet with a `●` active
-marker and a `◐` streaming marker, and switching preserves each tab's
+marker and a `◐` streaming marker. Each tab keeps its own worker, so switching
+never interrupts a turn: background tabs keep streaming into their own
+transcripts, clear their marker when the turn finishes or errors, and closing
+a streaming tab cancels only that tab. Switching preserves each tab's
 transcript, composer draft and scroll position.
 
 Press `Ctrl+P` (or the leader chord `Ctrl+X` then `p`) to
