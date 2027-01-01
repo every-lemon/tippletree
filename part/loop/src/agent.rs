@@ -548,7 +548,10 @@ impl AgentLoop {
                     tipple_config::HookEvent::SessionStart,
                     session_id_text.as_deref(),
                     tipple_config::HookEvent::SessionStart.as_str(),
-                    json!({}),
+                    json!({
+                        "cwd": self.cwd.display().to_string(),
+                        "recent_context": hook_recent_context(&messages)
+                    }),
                     self.tools.sandbox(),
                 )
                 .await;
@@ -567,7 +570,11 @@ impl AgentLoop {
                     tipple_config::HookEvent::UserPromptSubmit,
                     session_id_text.as_deref(),
                     tipple_config::HookEvent::UserPromptSubmit.as_str(),
-                    json!({"prompt": prompt_text}),
+                    json!({
+                        "prompt": prompt_text,
+                        "cwd": self.cwd.display().to_string(),
+                        "recent_context": hook_recent_context(&messages)
+                    }),
                     self.tools.sandbox(),
                 )
                 .await;
@@ -1027,7 +1034,12 @@ impl AgentLoop {
                             tipple_config::HookEvent::PreToolUse,
                             session_id_text.as_deref(),
                             &call.name,
-                            json!({"tool_name": call.name, "tool_args": args}),
+                            json!({
+                                "tool_name": call.name,
+                                "tool_args": args,
+                                "cwd": self.cwd.display().to_string(),
+                                "recent_context": hook_recent_context(&messages)
+                            }),
                             self.tools.sandbox(),
                         )
                         .await;
@@ -1043,7 +1055,43 @@ impl AgentLoop {
                             call.clone(),
                             Execution::Denied {
                                 tool: call.name.clone(),
-                                reason,
+                                reason: format!("blocked by pre_tool_use hook: {reason}"),
+                            },
+                            Vec::new(),
+                        ));
+                        continue;
+                    }
+                    let decision = self.tools.permission_decision(&call.name, &args);
+                    let label = match decision {
+                        tipple_sandbox::Decision::Allow => "allow",
+                        tipple_sandbox::Decision::Ask => "ask",
+                        tipple_sandbox::Decision::Deny => "deny",
+                    };
+                    let outcome = hooks
+                        .run(
+                            tipple_config::HookEvent::PermissionDecision,
+                            session_id_text.as_deref(),
+                            &call.name,
+                            json!({
+                                "tool_name": call.name,
+                                "tool_args": args,
+                                "permission": label,
+                                "cwd": self.cwd.display().to_string(),
+                                "recent_context": hook_recent_context(&messages)
+                            }),
+                            self.tools.sandbox(),
+                        )
+                        .await;
+                    for warning in outcome.warnings {
+                        let _ = sink.send(AgentEvent::Error { message: warning });
+                    }
+                    hook_context.extend(outcome.context);
+                    if let Some(reason) = outcome.denied {
+                        hook_results.push((
+                            call.clone(),
+                            Execution::Denied {
+                                tool: call.name.clone(),
+                                reason: format!("blocked by permission_decision hook: {reason}"),
                             },
                             Vec::new(),
                         ));
@@ -1167,8 +1215,11 @@ impl AgentLoop {
                                     &call.name,
                                     json!({
                                         "tool_name": call.name,
+                                        "tool_args": call.arguments(),
                                         "tool_result": output.content,
-                                        "tool_is_error": output.is_error
+                                        "tool_is_error": output.is_error,
+                                        "cwd": self.cwd.display().to_string(),
+                                        "recent_context": hook_recent_context(&messages)
                                     }),
                                     self.tools.sandbox(),
                                 )
@@ -1225,8 +1276,11 @@ impl AgentLoop {
                                     &call.name,
                                     json!({
                                         "tool_name": call.name,
+                                        "tool_args": call.arguments(),
                                         "tool_result": reason,
-                                        "tool_is_error": true
+                                        "tool_is_error": true,
+                                        "cwd": self.cwd.display().to_string(),
+                                        "recent_context": hook_recent_context(&messages)
                                     }),
                                     self.tools.sandbox(),
                                 )
@@ -1272,7 +1326,11 @@ impl AgentLoop {
                     tipple_config::HookEvent::AgentStop,
                     session_id_text.as_deref(),
                     tipple_config::HookEvent::AgentStop.as_str(),
-                    json!({"stop_reason": format!("{:?}", stop_reason)}),
+                    json!({
+                        "stop_reason": format!("{:?}", stop_reason),
+                        "cwd": self.cwd.display().to_string(),
+                        "recent_context": hook_recent_context(&messages)
+                    }),
                     self.tools.sandbox(),
                 )
                 .await;
@@ -1302,6 +1360,29 @@ impl AgentLoop {
             session_id: self.session_id().map(str::to_string),
         }
     }
+}
+
+fn hook_recent_context(messages: &[Message]) -> Value {
+    let recent: Vec<Value> = messages
+        .iter()
+        .rev()
+        .take(8)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .map(|message| {
+            let role = match message.role {
+                Role::System => "system",
+                Role::User => "user",
+                Role::Assistant => "assistant",
+                Role::Tool => "tool",
+            };
+            let text = message.text();
+            let snippet: String = text.chars().take(400).collect();
+            json!({"role": role, "content": snippet})
+        })
+        .collect();
+    Value::Array(recent)
 }
 
 fn checkpoint_paths(tool: &str, args: &Value, cwd: &std::path::Path) -> Vec<std::path::PathBuf> {

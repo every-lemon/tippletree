@@ -314,10 +314,13 @@ headers = { Authorization = "Bearer ..." }
 
 Lifecycle hooks run shell commands at loop events. Each entry is a table:
 `event` (`session_start`, `user_prompt_submit`, `pre_tool_use`,
-`post_tool_use`, `agent_stop`), `matcher` (glob against the tool name for
-tool hooks, empty matches everything), `command`, and `timeout` in
-milliseconds (default `10000`). A `pre_tool_use` hook can deny a tool call;
-`tipple hooks list` shows what is loaded.
+`post_tool_use`, `permission_decision`, `agent_stop`), `matcher` (glob
+against the tool name for tool hooks, empty matches everything), `command`,
+and `timeout` in milliseconds (default `10000`). Hooks receive a JSON payload
+on stdin and environment variables, exit `0` to pass (stdout can inject
+context), `2` to block with the stderr reason, and any other code to warn and
+continue. `tipple hooks list` shows what is loaded and `tipple hooks test`
+runs matching hooks against a sample payload. See [hooks.md](hooks.md).
 
 ```toml
 [[hooks.entries]]
