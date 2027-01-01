@@ -9,6 +9,13 @@ First release of TippleTree, a terminal coding agent.
 - Offline mode: `--offline`, `TIPPLETREE_OFFLINE=1`, or `[general] offline = true` refuses network tools (`web_search`, `web_fetch`, issue tracker), disables update checks, and allows only local model providers (`ollama` or a localhost `base_url`); `tipple config set general.offline true` edits the setting.
 - Update channels: `[general] update_channel = "stable" | "beta" | "nightly"` (edited with `tipple config set general.update_channel`) and `tipple update --channel <name>` select which GitHub releases the updater and TUI update notice consider; `stable` accepts published releases only, `beta` adds `-beta`/`-rc` pre-releases, and `nightly` accepts nightly pre-releases too.
 
+- Commit style learning: `tipple commit-style [--limit n] [--suggest path...] [--write] [--json]`
+  analyses non-merge history for conventional commits, house prefixes (`Added
+  for`, `Changed for`, `Edited for`), subject length, capitalisation,
+  verb-first phrasing, bodies, and trailers; suggests a matching subject for
+  changed files and can write the learned template into `TIPPLE.md`
+  (`commit subject:`) so `tipple pr create` follows it; chat has
+  `/commit-style`, and the app-server exposes `commit/style`.
 - Commit signing and branch protection awareness: `tipple signing status` and
   `tipple signing setup [--format ssh|gpg] [--key <path-or-id>] [--email <addr>]`
   create an ed25519 SSH signing key with an `allowed_signers` file or wire a
