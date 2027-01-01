@@ -5649,5 +5649,4 @@ mod tests {
         assert!(format_forks(&store, "other", &[]).contains("no forks"));
         let _ = std::fs::remove_dir_all(&dir);
     }
-    }
 }
