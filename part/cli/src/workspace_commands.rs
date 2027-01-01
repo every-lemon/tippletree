@@ -477,14 +477,7 @@ fn read_permissions(root: &Path) -> SharedPermissions {
 }
 
 fn write_permissions(root: &Path, shared: &SharedPermissions) -> Result<(), String> {
-    let mut text = String::new();
-    if let Some(default) = &shared.default {
-        text.push_str(&format!("default = \"{default}\"\n"));
-    }
-    text.push_str("[permissions]\n");
-    for (tool, level) in &shared.permissions {
-        text.push_str(&format!("{tool} = \"{level}\"\n"));
-    }
+    let text = toml::to_string_pretty(shared).map_err(|err| err.to_string())?;
     let path = root.join(PERMISSIONS_FILE);
     fs::write(&path, text).map_err(|err| format!("{}: {err}", path.display()))
 }
@@ -620,6 +613,33 @@ mod tests {
             shared.permissions.get("write").map(String::as_str),
             Some("allow")
         );
+    }
+
+    #[test]
+    fn permissions_survive_tool_names_outside_bare_toml_keys() {
+        let (paths, dir) = sample_paths("dotted");
+        assert_eq!(permissions_set(&paths, "shell", "deny").code, 0);
+        assert_eq!(permissions_set(&paths, "mcp.search.web", "allow").code, 0);
+        assert_eq!(permissions_set(&paths, "default", "allow").code, 0);
+        let shared = read_permissions(&dir);
+        assert_eq!(
+            shared.permissions.get("shell").map(String::as_str),
+            Some("deny")
+        );
+        assert_eq!(
+            shared.permissions.get("mcp.search.web").map(String::as_str),
+            Some("allow")
+        );
+        assert_eq!(shared.default.as_deref(), Some("allow"));
+        let text = fs::read_to_string(dir.join(PERMISSIONS_FILE)).unwrap();
+        assert!(toml::from_str::<SharedPermissions>(&text).is_ok(), "{text}");
+        assert_eq!(apply(&paths).code, 0);
+        let config = tipple_config::load_from(&paths.config_file).unwrap();
+        assert_eq!(
+            config.tools.permissions.get("mcp.search.web"),
+            Some(&Permission::Allow)
+        );
+        assert_eq!(config.tools.default, Permission::Allow);
     }
 
     #[test]

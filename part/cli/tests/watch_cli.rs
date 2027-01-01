@@ -102,3 +102,43 @@ fn watch_gives_up_when_output_does_not_change_or_attempts_run_out() {
     );
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn watch_runs_the_agent_to_fix_and_turns_green() {
+    let root = temp_root("agent");
+    let output = Command::new(env!("CARGO_BIN_EXE_tipple"))
+        .args([
+            "watch",
+            "--max-attempts",
+            "2",
+            "--timeout-secs",
+            "60",
+            "test -f tipple-demo.md",
+        ])
+        .current_dir(root.join("work"))
+        .env("HOME", &root)
+        .env("XDG_CONFIG_HOME", root.join("config"))
+        .env("XDG_STATE_HOME", root.join("state"))
+        .env("TIPPLETREE_DEMO", "1")
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("OPENAI_API_KEY")
+        .output()
+        .unwrap();
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.status.success(), "watch: {text}");
+    assert!(text.contains("watch: attempt 1/2"), "watch: {text}");
+    assert!(
+        text.contains("watch: fix: agent fix run finished"),
+        "watch: {text}"
+    );
+    assert!(
+        text.contains("watch: green after 2 attempt(s)"),
+        "watch: {text}"
+    );
+    assert!(root.join("work").join("tipple-demo.md").is_file());
+    let _ = fs::remove_dir_all(&root);
+}

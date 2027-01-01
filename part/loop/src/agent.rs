@@ -617,6 +617,9 @@ impl AgentLoop {
             });
         }
         let env_prompt = env_recipes.prompt();
+        let checklist_prompt = tipple_config::review_checklist::load_review_checklist(&self.cwd)
+            .map(|checklist| tipple_config::review_checklist::prompt_section(&checklist))
+            .unwrap_or_default();
         let providers = self.available_providers();
         let main_role = self.main_role();
         let routes = self.role_routes(main_role, &providers);
@@ -1148,6 +1151,12 @@ impl AgentLoop {
                 if let Some(system) = effective_system.as_mut() {
                     system.push_str("\n\n");
                     system.push_str(&env_prompt);
+                }
+            }
+            if !checklist_prompt.is_empty() {
+                if let Some(system) = effective_system.as_mut() {
+                    system.push_str("\n\n");
+                    system.push_str(&checklist_prompt);
                 }
             }
             for context_text in &hook_context {
@@ -2332,11 +2341,12 @@ impl AgentLoop {
                         model: first.model.clone(),
                     });
                 }
-                match crate::second_opinion::run_second_opinion(
+                match crate::second_opinion::run_second_opinion_with_checklist(
                     &second_config,
                     &task_prompt,
                     &summary,
                     &diff,
+                    (!checklist_prompt.is_empty()).then_some(checklist_prompt.as_str()),
                     &reviewer_routes,
                     &providers,
                 )

@@ -655,7 +655,13 @@ The approval overlay's `a` ("always allow this pattern") appends a matching
 allow rule here and saves the config; `/permissions` in the TUI can cycle rule
 decisions or remove session-only grants.
 
-#### Custom tools: `[tools.custom.<name>]`
+#### Custom tools: `[tools.custom.<name>]` and `.tippletree/tools/*.toml`
+
+Custom tools can also live in tool files: `$XDG_CONFIG_HOME/tippletree/tools/<name>.toml`
+(global) and `.tippletree/tools/<name>.toml` (project, wins on name clashes),
+with the file stem as the tool name unless `name` is set. They take the same
+keys as `[tools.custom.<name>]`; list or check them with `tipple tools`, and
+`tipple tools new <name>` writes a template.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |

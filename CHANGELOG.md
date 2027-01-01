@@ -7,6 +7,7 @@ First release of TippleTree, a terminal coding agent.
 ### CLI
 
 - Prompt snippet library: built-in `explain`, `review`, `tests`, `refactor`, and `commit` snippets plus user snippets from `$XDG_CONFIG_HOME/tippletree/snippets/*.md` and `.tippletree/snippets/*.md` (project overrides global/built-in), with `$ARGUMENTS` expansion, `tipple snippets list|show`, and chat/TUI `/snippet <name> [args]`.
+- Custom tool DSL: tool files at `$XDG_CONFIG_HOME/tippletree/tools/<name>.toml` (global) and `.tippletree/tools/<name>.toml` (project) define a custom tool with `description`, `command` (shell line or argv), `parameters` JSON schema, `timeout`, `permission`, and `env_allowlist`; the file stem names the tool, project overrides global, and `[tools.custom]` wins on clashes; the registry loads them beside `[tools.custom]` entries, and `tipple tools [list [--json]|validate [file]|new <name> [--dir <path>]]` lists, checks, and scaffolds tool files.
 - Changelog generation: `tipple changelog` reads git history and renders a
   markdown section grouped into `### Added`, `### Changed`, `### Fixed`, and
   `### Removed` from the repository's `Added for ...` subjects, conventional
@@ -28,6 +29,7 @@ First release of TippleTree, a terminal coding agent.
   `[release]` config (`tag_prefix`, `version_file`, `changelog_file`, `commit`,
   `tag`, `commit_message`).
 - Team workspaces: `tipple workspace init <name>` creates a shared folder and stores `[workspace] path`, `tipple workspace share <session-id>` copies a session into it, `tipple workspace sessions [--import]` lists or imports shared sessions, `tipple workspace memory [--add <text>]` manages shared memory entries, `tipple workspace permissions [<tool> allow|ask|deny]` manages the shared tool policy, and `tipple workspace apply` imports new sessions, merges shared memory into the global memory file, and applies shared permissions to `[tools]`.
+- Per-repo review checklist: `.tipple/review.md` bullet/numbered/checkbox lines become numbered items (`R1`, `R2`, ...) that are appended to the agent system prompt and included in the second-opinion review prompt (unmet items reported as `high` findings prefixed with the item id); `tipple checklist [--json] [path]` prints the active items; documented in docs/review.md.
 - Multi-workspace dashboard: `tipple dashboard [path...]` shows repositories
   side by side, combining each repo's health report with session activity
   (session count, messages, spend, tokens, last active time), hotspots, and

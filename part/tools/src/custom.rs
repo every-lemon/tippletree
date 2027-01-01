@@ -87,16 +87,26 @@ impl CustomTool {
 }
 
 pub fn load_custom_tools(config: &Config) -> (Vec<Arc<dyn Tool>>, Vec<String>) {
-    let sandbox = Arc::new(Sandbox::from_config(
-        config,
-        std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")),
-    ));
+    let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    let sandbox = Arc::new(Sandbox::from_config(config, cwd.clone()));
     let mut tools: Vec<Arc<dyn Tool>> = Vec::new();
     let mut warnings = Vec::new();
     for (key, definition) in &config.tools.custom {
         match CustomTool::from_config(key, definition, sandbox.clone()) {
             Ok(tool) => tools.push(Arc::new(tool)),
             Err(message) => warnings.push(format!("custom tool {key}: {message}")),
+        }
+    }
+    let config_dir = tipple_config::paths().config_dir;
+    let (files, file_warnings) = tipple_config::load_tool_files(&config_dir, &cwd);
+    warnings.extend(file_warnings);
+    for file in files {
+        if config.tools.custom.contains_key(&file.name) {
+            continue;
+        }
+        match CustomTool::from_config(&file.name, &file.definition, sandbox.clone()) {
+            Ok(tool) => tools.push(Arc::new(tool)),
+            Err(message) => warnings.push(format!("custom tool {}: {message}", file.name)),
         }
     }
     (tools, warnings)
