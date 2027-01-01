@@ -6,24 +6,30 @@ pub mod builtins;
 pub mod checkpoint;
 pub mod ci_watch;
 pub mod commit;
+pub mod commit_style;
 pub mod custom;
 pub mod dap;
+pub mod fix_loop;
 pub mod git_ops;
 pub mod issues;
+pub mod last_error;
 pub mod lsp_support;
 pub mod mcp;
 pub mod output;
 pub mod packages;
+pub mod pr_narrative;
 pub mod pr_review;
 pub mod preview;
 pub mod quality;
 pub mod registry;
+pub mod remote;
 pub mod review;
 pub mod rust_support;
 pub mod semantic;
 pub mod shell_session;
 pub mod signing;
 pub mod snapshot;
+pub mod test_runner;
 pub mod triage;
 pub mod types;
 pub mod util;
@@ -45,6 +51,9 @@ pub use commit::{
     scan_staged, scan_staged_or_all, scan_text, CommitOptions, CommitOutcome, SecretFinding,
     SecretScanReport,
 };
+pub use commit_style::{
+    analyze_subjects, format_style, learn_from_repo, suggest_subject, write_convention, CommitStyle,
+};
 pub use git_ops::{
     blame, branches, conflict_report, current_branch, discover_repo, parse_porcelain, remotes,
     run_git, stash_list, status, suggest_commit_message, worktrees, GitBlameLine, GitBranchInfo,
@@ -65,6 +74,10 @@ pub use mcp::{
     McpTool, McpToolDefinition,
 };
 pub use output::{compress_output, CompressConfig, OutputStore, StoredOutput};
+pub use pr_narrative::{
+    build_narrative, format_narrative, issue_code_from_branch, ChangeGroup, ChangedFile,
+    NarrativeOptions, PrNarrative,
+};
 pub use pr_review::{
     format_review_report, review_pr, PrReviewOptions, PrReviewReport, ReviewGroup, ReviewItem,
 };
