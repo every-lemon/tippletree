@@ -1,5 +1,6 @@
 pub mod ast;
 pub mod auto_pr;
+pub mod bisect;
 pub mod builtins;
 pub mod checkpoint;
 pub mod ci_watch;

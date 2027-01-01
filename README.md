@@ -73,6 +73,7 @@ writes `config.toml` for you.
 | `tipple hooks list` | Show configured lifecycle hooks (event, matcher, timeout, command) |
 | `tipple hooks test <event> [--tool <name>]` | Run matching hooks against a sample payload and print results |
 | `tipple undo [--list|--all] [--session <id>]` | List or revert file checkpoints from write/edit tools |
+| `tipple bisect --test <cmd>` | Auto-bisect git history in throwaway worktrees to find the breaking commit, with culprit diff and revert hint |
 | `tipple snapshot list\|create\|restore\|delete` | Snapshot the workspace tree and roll back risky shell commands; the loop snapshots automatically before destructive shell commands |
 | `tipple skills [list\|show <name>\|add <git-url>\|remove <name>\|update [name]]` | List, show, install, update, or remove skills; installs pin the fetched commit in the config skills directory |
 | `tipple plugins list\|add\|remove\|enable\|disable` | Manage `.tipple-plugin.toml` plugins that contribute skills dirs and hook entry points |
@@ -116,6 +117,10 @@ writes `config.toml` for you.
 - Default TippleTree brand theme (Canopy Green, Deep Canopy, Ink, Snow) with
   splash bulb light-up, streaming pulse, tool spinner, completion flourish,
   and reduced-motion controls.
+- Blame the commit (auto-bisect): `tipple bisect --test "<cmd>"` and the
+  `bisect` tool narrow a failing check to the introducing commit using
+  throwaway git worktrees, bounded attempts, culprit diff, and revert hint;
+  see [docs/bisect.md](docs/bisect.md).
 - Debugger-driven agent (DAP): `debug_launch`, `debug_breakpoint`,
   `debug_step`, `debug_inspect`, and `debug_stop` tools over a JSON debug
   adapter client for LLDB (Rust/C/C++), debugpy (Python), and Node adapters,
