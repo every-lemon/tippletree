@@ -1067,6 +1067,26 @@ Generate shell completions for `bash`, `zsh`, `fish`, `elvish`, or
 tipple completions zsh > ~/.zfunc/_tipple
 ```
 
+## `tipple man [command...] [--dir <path>] [--list]`
+
+Print a roff man page for `tipple` or any subcommand, including nested
+commands such as `sessions export`. With no command it prints the top-level
+`tipple(1)` page; `--list` prints every page name; `--dir <path>` writes every
+page into that directory as `NAME.1` files, ready for a `man` search path.
+
+```sh
+tipple man | man -l -
+tipple man run | man -l -
+tipple man sessions export
+tipple man --list
+tipple man --dir ~/.local/share/man/man1
+```
+
+Pages are generated from the live command tree, so every subcommand and flag
+is covered without a separate doc to maintain. The install script runs
+`tipple man --dir` into `~/.local/share/man/man1` so `man tipple` and
+`man tipple-run` work after installation.
+
 ## `tipple jobs`
 
 List, inspect, follow, and stop background shell jobs that outlive a turn.

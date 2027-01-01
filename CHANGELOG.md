@@ -13,6 +13,11 @@ First release of TippleTree, a terminal coding agent.
   ancestor, are listed compactly in the agent system prompt, and are exposed
   through `tipple env list|show <name>|run <name> [--dry-run]`; `tipple init`
   creates a template env file; documented in docs/env.md.
+- Man pages for every subcommand: `tipple man [command...]` prints a roff page
+  for `tipple(1)` or any nested subcommand (`tipple man sessions export`),
+  `--list` lists every page name, and `--dir <path>` writes all pages as
+  `NAME.1` files; the generated pages cover the live command tree and the
+  install script writes them into `~/.local/share/man/man1`.
 - `tipple commit` with a built-in secret scan: blocks commits when the staged
   diff contains AWS keys, GitHub/Slack/Stripe/OpenAI/Anthropic/Google/npm
   tokens, JWTs, private key blocks, or high-entropy `password`/`token`/`secret`

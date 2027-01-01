@@ -105,6 +105,11 @@ ln -sf tipple "${PREFIX}/tt"
 
 echo "Installed tipple and tt into ${PREFIX}"
 
+MANDIR="${MANDIR:-${HOME}/.local/share/man/man1}"
+if "${PREFIX}/tipple" man --dir "$MANDIR" >/dev/null 2>&1; then
+  echo "Installed man pages into ${MANDIR}"
+fi
+
 case ":${PATH}:" in
   *":${PREFIX}:"*) ;;
   *) echo "Note: ${PREFIX} is not on your PATH; add it to use \`tipple\` directly." ;;
