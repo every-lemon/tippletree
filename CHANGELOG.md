@@ -91,6 +91,11 @@ First release of TippleTree, a terminal coding agent.
   `scripts/install.sh` picks the archive from `uname` (with
   `TIPPLETREE_ARCHIVE` override), verifies it with `sha256sum` or `shasum`,
   and links `tt`; docs/install.md documents manual install and Windows.
+- `tipple explain [path] [--json] [--ask <question>]` repository onboarding
+  command: scans languages, top directories, manifests with build/test
+  commands, entry points, tests, docs, CI workflows, and project guidance;
+  `--json` prints structured output and `--ask` runs a read-only `explore`
+  agent turn grounded in the overview.
 - `tipple commit` with a built-in secret scan: blocks commits when the staged
   diff contains AWS keys, GitHub/Slack/Stripe/OpenAI/Anthropic/Google/npm
   tokens, JWTs, private key blocks, or high-entropy `password`/`token`/`secret`

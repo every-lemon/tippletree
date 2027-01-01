@@ -7,6 +7,7 @@ pub mod docs_commands;
 pub mod doctor;
 pub mod env_commands;
 pub mod eval_commands;
+pub mod explain_commands;
 pub mod extension_commands;
 pub mod fix_last_commands;
 pub mod init_commands;
@@ -206,6 +207,23 @@ pub struct FixLastArgs {
     #[arg(short, long, help = "Model to use")]
     pub model: Option<String>,
     #[arg(long, help = "Provider to use")]
+    pub provider: Option<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct ExplainArgs {
+    #[arg(help = "Repository directory (defaults to the current directory)")]
+    pub path: Option<String>,
+    #[arg(
+        long,
+        help = "Ask the agent a question grounded in the repository overview"
+    )]
+    pub ask: Option<String>,
+    #[arg(long, help = "Print the overview as JSON")]
+    pub json: bool,
+    #[arg(short, long, help = "Model to use with --ask")]
+    pub model: Option<String>,
+    #[arg(long, help = "Provider to use with --ask")]
     pub provider: Option<String>,
 }
 
@@ -1397,6 +1415,10 @@ pub enum Command {
         #[arg(help = "Shell to print the hook for: bash, zsh, or fish")]
         shell: String,
     },
+    #[command(
+        about = "Explain the repository layout, languages, entry points, and build/test commands"
+    )]
+    Explain(ExplainArgs),
     #[command(about = "Start the JSON-RPC app-server on stdin/stdout")]
     Serve(ServeArgs),
     #[command(about = "List or set TUI keybindings")]
@@ -5910,6 +5932,7 @@ pub fn execute(cli: Cli) -> Output {
         }
         Some(Command::RecordLast(args)) => fix_last_commands::record_last_command(args),
         Some(Command::ShellHook { shell }) => fix_last_commands::shell_hook_command(&shell),
+        Some(Command::Explain(args)) => with_runtime(explain_commands::explain_command(args, demo)),
         Some(Command::Pr(args)) => pr_command(args, cli.cwd.clone()),
         Some(Command::Ci(args)) => ci_command(args, cli.cwd.clone()),
         Some(Command::Issue(args)) => with_runtime(issue_command(args, cli.cwd.clone())),
