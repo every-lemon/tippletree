@@ -1108,9 +1108,17 @@ fn markdown_lines_opt(text: &str, width: usize, theme: &Theme, wrap: bool) -> Ve
             continue;
         }
         if in_code {
-            let mut spans = vec![Span::styled("│ ", Style::default().fg(theme.muted))];
-            spans.extend(highlight_code(trimmed, theme));
-            out.push(Line::from(spans));
+            let code_width = width.saturating_sub(2).max(4);
+            let chunks = if wrap {
+                wrap_text(trimmed, code_width)
+            } else {
+                vec![trimmed.to_string()]
+            };
+            for chunk in chunks {
+                let mut spans = vec![Span::styled("│ ", Style::default().fg(theme.muted))];
+                spans.extend(highlight_code(&chunk, theme));
+                out.push(Line::from(spans));
+            }
             continue;
         }
         if trimmed.trim().is_empty() {
@@ -5162,6 +5170,21 @@ mod tests {
         assert!(text.contains("inline"));
         assert!(text.contains("┌─ rust"));
         assert!(text.contains("let x = 1;"));
+    }
+
+    #[test]
+    fn long_code_block_lines_wrap_within_render_width() {
+        let theme = crate::theme::theme_by_name("dark");
+        let lines = markdown_lines("```\n你好世界你好世界你好世界\n```", 12, &theme);
+        assert!(lines.len() >= 4);
+        for line in &lines {
+            let width: usize = line
+                .spans
+                .iter()
+                .map(|span| display_width(span.content.as_ref()))
+                .sum();
+            assert!(width <= 12, "line too wide ({width}): {line:?}");
+        }
     }
 
     #[test]
