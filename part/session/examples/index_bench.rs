@@ -14,29 +14,27 @@ fn message(index: usize) -> Message {
     )
 }
 
-fn main() {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     let root = std::env::temp_dir().join(format!("tipple-index-bench-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
-    std::fs::create_dir_all(&root).unwrap();
+    std::fs::create_dir_all(&root)?;
     let store = SessionStore::new(&root);
-    let session = store.create("/tmp", "model").unwrap();
+    let session = store.create("/tmp", "model")?;
     for index in 0..MESSAGES {
-        session.append_message(&message(index)).unwrap();
+        session.append_message(&message(index))?;
     }
     let index = SessionIndex::new(&root);
 
-    session.append_message(&message(MESSAGES)).unwrap();
+    session.append_message(&message(MESSAGES))?;
     let start = Instant::now();
-    index.reindex().unwrap();
+    index.reindex()?;
     let full = start.elapsed();
 
     let mut incremental = Vec::new();
     for offset in 0..5 {
-        session
-            .append_message(&message(MESSAGES + 1 + offset))
-            .unwrap();
+        session.append_message(&message(MESSAGES + 1 + offset))?;
         let start = Instant::now();
-        index.refresh_session(session.id()).unwrap();
+        index.refresh_session(session.id())?;
         incremental.push(start.elapsed());
     }
     let average = incremental.iter().sum::<std::time::Duration>() / incremental.len() as u32;
@@ -53,4 +51,5 @@ fn main() {
         stats.sessions, stats.documents, stats.terms
     );
     let _ = std::fs::remove_dir_all(&root);
+    Ok(())
 }
