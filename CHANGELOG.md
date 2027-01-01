@@ -8,6 +8,9 @@ First release of TippleTree, a terminal coding agent.
 
 - Prompt snippet library: built-in `explain`, `review`, `tests`, `refactor`, and `commit` snippets plus user snippets from `$XDG_CONFIG_HOME/tippletree/snippets/*.md` and `.tippletree/snippets/*.md` (project overrides global/built-in), with `$ARGUMENTS` expansion, `tipple snippets list|show`, and chat/TUI `/snippet <name> [args]`.
 - Custom tool DSL: tool files at `$XDG_CONFIG_HOME/tippletree/tools/<name>.toml` (global) and `.tippletree/tools/<name>.toml` (project) define a custom tool with `description`, `command` (shell line or argv), `parameters` JSON schema, `timeout`, `permission`, and `env_allowlist`; the file stem names the tool, project overrides global, and `[tools.custom]` wins on clashes; the registry loads them beside `[tools.custom]` entries, and `tipple tools [list [--json]|validate [file]|new <name> [--dir <path>]]` lists, checks, and scaffolds tool files.
+- Smoke test script: `scripts/smoke.sh` builds `tipple-cli` and exercises
+  `init`, `config validate`, `sessions list`, `docs check`, `man`, and
+  `doctor` in an isolated temporary home, failing on any non-zero exit.
 - Changelog generation: `tipple changelog` reads git history and renders a
   markdown section grouped into `### Added`, `### Changed`, `### Fixed`, and
   `### Removed` from the repository's `Added for ...` subjects, conventional
