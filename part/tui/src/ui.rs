@@ -4050,7 +4050,7 @@ mod tests {
         assert!(art.iter().all(|row| row.chars().count() <= 60));
         let mut state = TuiState::new();
         let text = render(&mut state, 100, 40);
-        assert!(text.contains("▄▄▄▀▀▄▄▄"));
+        assert!(text.contains("▄███  ███▄"));
         assert!(text.contains("T I P P L E T R E E"));
         assert!(text.contains("TippleTree"));
     }
