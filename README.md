@@ -512,7 +512,7 @@ command reference, and the generated reference pages in sync.
 - [docs/long-session.md](docs/long-session.md) — bounded autonomous long sessions
 - [docs/watch.md](docs/watch.md) — `tipple watch` runs a failing command and keeps fixing until it passes
 - [docs/bisect.md](docs/bisect.md) — auto-bisect to blame the commit that broke a test
-- [docs/review.md](docs/review.md) — review mode: approve, reject, or edit each diff hunk
+- [docs/review.md](docs/review.md) — review mode: approve, reject, or edit each diff hunk, the second-opinion gate, the repo review checklist, and multi-bot review
 - [docs/hooks.md](docs/hooks.md) — lifecycle hooks under `[[hooks.entries]]`
 
 ### Tools and models
@@ -521,7 +521,7 @@ command reference, and the generated reference pages in sync.
 - [docs/lsp.md](docs/lsp.md) — language servers for TypeScript, Python, Go, and Rust
 - [docs/debugging.md](docs/debugging.md) — debug adapter (DAP) client
 - [docs/quality.md](docs/quality.md) — lint and coverage tools
-- [docs/testing.md](docs/testing.md) — test runner detection and the structured `test_run` tool
+- [docs/testing.md](docs/testing.md) — test runner detection, the structured `test_run` tool, `tipple test affected`, and the coverage loop
 - [docs/fix-build.md](docs/fix-build.md) — the `fix_build` loop over build checks and auto-fixers
 - [docs/packages.md](docs/packages.md) — package manager tools for cargo, npm/pnpm/yarn, and pip/uv
 - [docs/runtimes.md](docs/runtimes.md) — runtime detection and toolchain PATH wiring for commands
