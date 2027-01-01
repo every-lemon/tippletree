@@ -123,6 +123,7 @@ Built-in tools registered in `ToolRegistry`:
 - Data: `notebook` (read and execute Jupyter `.ipynb` cells with the local `python3`, writing captured outputs back)
 - Web: `web_fetch`, `browser` (headless Chromium/Chrome over the DevTools protocol: navigate, click, type, evaluate, text, wait, viewport, screenshots)
 - Web: `web_fetch`, `docs_lookup` (std/crate documentation pages and project docs with citations)
+- Web: `http_request` (request builder for APIs: method, query, headers, bearer/basic/header auth, JSON, form, or raw body, timeout, optional redirects; prints the request line with credentials redacted and a formatted, size-capped response; shares the sandbox web policy with `web_fetch`)
 - Git: `git_status`, `git_diff`, `git_log`, `git_blame`, `git_branch`, `git_stage`, `git_commit`, `git_stash`, `git_reset`, `git_tag`, `git_remote`, `git_sync`, `git_merge`, `git_rebase`, `git_worktree`, and `git_pr`
 - Rust: `rust_project`, `rust_check`, `cargo_task`, `rust_fix`, and `rust_lsp` (rust-analyzer diagnostics, hover, definition, and document symbols)
 - Language servers: `lsp` (generic LSP client for TypeScript, Python, Go, and Rust servers with diagnostics, hover, definition, and document symbols; edited non-Rust files get LSP diagnostics appended to the tool result)
