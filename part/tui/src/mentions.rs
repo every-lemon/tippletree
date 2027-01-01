@@ -61,23 +61,13 @@ pub fn fuzzy_filter(query: &str, files: &[String], limit: usize) -> Vec<String> 
 }
 
 pub fn active_mention_token(input: &str) -> Option<(usize, String)> {
-    let bytes: Vec<(usize, char)> = input.char_indices().collect();
-    let mut end = bytes.len();
-    let mut cursor = end;
-    while cursor > 0 {
-        let ch = bytes[cursor - 1].1;
-        if ch.is_whitespace() {
-            break;
-        }
-        cursor -= 1;
-    }
-    end = bytes.len();
-    let token_start = if cursor < end {
-        bytes[cursor].0
-    } else {
-        input.len()
-    };
-    let token = &input[token_start..end];
+    let token_start = input
+        .char_indices()
+        .rev()
+        .find(|(_, ch)| ch.is_whitespace())
+        .map(|(index, ch)| index + ch.len_utf8())
+        .unwrap_or(0);
+    let token = &input[token_start..];
     token
         .strip_prefix('@')
         .map(|rest| (token_start, rest.to_string()))
@@ -243,6 +233,17 @@ mod tests {
         assert_eq!(active_mention_token("@"), Some((0, "".to_string())));
         let replaced = replace_mention_token("look at @src/li", 8, "src/lib.rs");
         assert_eq!(replaced, "look at @src/lib.rs ");
+    }
+
+    #[test]
+    fn mention_token_handles_multibyte_input() {
+        assert_eq!(active_mention_token("@é"), Some((0, "é".to_string())));
+        assert_eq!(
+            active_mention_token("look at @café/é"),
+            Some((8, "café/é".to_string()))
+        );
+        assert_eq!(active_mention_token("café "), None);
+        assert_eq!(active_mention_token("héllo"), None);
     }
 
     #[test]
