@@ -319,6 +319,10 @@ fn run_recipe(args: CodemodRunArgs) -> Output {
     let mut results: Vec<FileResult> = Vec::new();
     for relative in files {
         let path = root.join(&relative);
+        let display = path
+            .strip_prefix(&root)
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|_| relative.clone());
         let (source, edits) = match edits_for_file(recipe, &path, &from, &to) {
             Ok(result) => result,
             Err(err) => return Output::error(format!("tipple: codemod: {err}")),
@@ -328,7 +332,7 @@ fn run_recipe(args: CodemodRunArgs) -> Output {
         }
         let updated = apply_edits(&source, &edits);
         results.push(FileResult {
-            path: relative,
+            path: display,
             source,
             updated,
             edits,
