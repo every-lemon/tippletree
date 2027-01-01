@@ -165,14 +165,7 @@ pub fn detect_in_tool(name: &str, summary: &str, output: &str, cwd: &Path) -> Ve
         return refs;
     }
     for source in [summary, output] {
-        let cleaned = source
-            .replace('{', " ")
-            .replace('}', " ")
-            .replace('[', " ")
-            .replace(']', " ")
-            .replace(',', " ")
-            .replace('"', " ")
-            .replace(':', " ");
+        let cleaned = source.replace(['{', '}', '[', ']', ',', '"', ':'], " ");
         for reference in detect_in_text(&cleaned, cwd) {
             if !refs.iter().any(|existing: &FileRef| {
                 existing.path == reference.path && existing.line == reference.line

@@ -1313,9 +1313,7 @@ fn draw_transcript(frame: &mut Frame, state: &mut TuiState, area: Rect) {
                 } else {
                     Style::default().bg(theme.warning).fg(theme.selected_fg)
                 };
-                body[*line_index] =
-                    Line::from(body[*line_index].spans.iter().cloned().collect::<Vec<_>>())
-                        .style(style);
+                body[*line_index] = Line::from(body[*line_index].spans.to_vec()).style(style);
             }
         }
     }
@@ -1541,7 +1539,7 @@ fn image_chip_label(path: &std::path::Path) -> String {
         .map(|value| value.to_string_lossy().to_string())
         .unwrap_or_else(|| path.display().to_string());
     let size = std::fs::metadata(path)
-        .map(|meta| format!("{} KB", (meta.len() + 1023) / 1024))
+        .map(|meta| format!("{} KB", meta.len().div_ceil(1024)))
         .unwrap_or_else(|_| "?".to_string());
     let dims = tipple_provider::ImageContent::from_path(path, tipple_provider::MAX_IMAGE_BYTES)
         .ok()

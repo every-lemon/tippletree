@@ -174,7 +174,7 @@ pub fn load_skill_file(path: &Path) -> Result<SkillDefinition, String> {
         .and_then(|parent| parent.file_name())
         .and_then(|name| name.to_str())
         .unwrap_or("");
-    parse_skill(&text, &fallback_name.to_string(), path)
+    parse_skill(&text, fallback_name, path)
 }
 
 pub fn parse_skill(

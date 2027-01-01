@@ -216,8 +216,8 @@ mod tests {
         let dir =
             std::env::temp_dir().join(format!("tipple-ledger-{label}-{}-{id}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        let path = dir.join("ledger.jsonl");
-        path
+
+        dir.join("ledger.jsonl")
     }
 
     fn record(ts: u64, provider: &str, model: &str, cost: f64) -> UsageRecord {

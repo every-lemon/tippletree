@@ -1776,7 +1776,7 @@ impl TuiState {
             .chain(self.templates.iter().cloned())
             .filter(|(name, _)| {
                 let bare = name.trim_start_matches('/');
-                bare.starts_with(&query)
+                bare.starts_with(query)
             })
             .collect();
         matches.dedup_by(|left, right| left.0 == right.0);
@@ -4632,7 +4632,7 @@ impl TuiState {
         match key.code {
             KeyCode::Esc => {
                 self.workspace_search = None;
-                return Vec::new();
+                Vec::new()
             }
             KeyCode::Tab => {
                 search.focus = match search.focus {
@@ -4641,17 +4641,17 @@ impl TuiState {
                     SearchFocus::Case => SearchFocus::Mode,
                     SearchFocus::Mode => SearchFocus::Query,
                 };
-                return Vec::new();
+                Vec::new()
             }
             KeyCode::Up => {
                 search.selected = search.selected.saturating_sub(1);
-                return Vec::new();
+                Vec::new()
             }
             KeyCode::Down => {
                 if search.selected + 1 < search.matches.len() {
                     search.selected += 1;
                 }
-                return Vec::new();
+                Vec::new()
             }
             KeyCode::Enter => {
                 if search.focus == SearchFocus::Mode {
@@ -4681,7 +4681,7 @@ impl TuiState {
                         line: Some(item.line),
                     }];
                 }
-                return Vec::new();
+                Vec::new()
             }
             KeyCode::Char(' ') if search.focus == SearchFocus::Case => {
                 search.case_sensitive = !search.case_sensitive;
@@ -4689,7 +4689,7 @@ impl TuiState {
                 if let Some(search) = self.workspace_search.as_mut() {
                     search.mark_dirty(now);
                 }
-                return Vec::new();
+                Vec::new()
             }
             KeyCode::Backspace => {
                 let changed = match search.focus {
@@ -4703,7 +4703,7 @@ impl TuiState {
                         search.mark_dirty(now);
                     }
                 }
-                return Vec::new();
+                Vec::new()
             }
             KeyCode::Char(ch)
                 if !key.modifiers.contains(KeyModifiers::CONTROL)
@@ -4741,9 +4741,9 @@ impl TuiState {
                         search.mark_dirty(now);
                     }
                 }
-                return Vec::new();
+                Vec::new()
             }
-            _ => return Vec::new(),
+            _ => Vec::new(),
         }
     }
 
@@ -5341,7 +5341,7 @@ impl TuiState {
                     self.notify_sound = !self.notify_sound;
                     self.prefs_dirty = true;
                 }
-                6 | 7 | 8 => {}
+                6..=8 => {}
                 9 => {
                     self.settings_open = false;
                     return self.execute_command("/memory");
@@ -6278,7 +6278,7 @@ impl TuiState {
                         self.info = Some("usage: /pr review <number> [--apply]".to_string());
                         return Vec::new();
                     };
-                    let apply = parts.iter().any(|value| *value == "--apply");
+                    let apply = parts.contains(&"--apply");
                     return vec![Effect::ReviewPr { number, apply }];
                 }
                 let title = argument.trim();
@@ -6303,8 +6303,8 @@ impl TuiState {
                     self.info = Some("usage: /ci watch <number> [--once] [--no-fix]".to_string());
                     return Vec::new();
                 };
-                let once = parts.iter().any(|token| *token == "--once");
-                let fix = !parts.iter().any(|token| *token == "--no-fix");
+                let once = parts.contains(&"--once");
+                let fix = !parts.contains(&"--no-fix");
                 return vec![Effect::WatchCi { number, once, fix }];
             }
             "/issue" => {
@@ -10524,7 +10524,7 @@ mod tests {
         let effects = state.apply(key(KeyCode::Char('y')));
         assert!(effects.is_empty());
         assert_eq!(state.session_tabs.len(), 1);
-        assert!(state.tab_close_confirm == false || state.status == Status::Idle);
+        assert!(!state.tab_close_confirm || state.status == Status::Idle);
     }
 
     #[test]

@@ -9,7 +9,9 @@ use crate::types::{ToolContext, ToolDisplay, ToolError, ToolKind, ToolOutput};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum TodoStatus {
+    #[default]
     Pending,
     InProgress,
     Completed,
@@ -31,12 +33,6 @@ impl TodoStatus {
             Self::InProgress => "in_progress",
             Self::Completed => "completed",
         }
-    }
-}
-
-impl Default for TodoStatus {
-    fn default() -> Self {
-        Self::Pending
     }
 }
 

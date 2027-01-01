@@ -5,16 +5,11 @@ use std::path::{Path, PathBuf};
 use crate::frontmatter::parse_document;
 use crate::Permission;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum AgentMode {
     Primary,
+    #[default]
     Subagent,
-}
-
-impl Default for AgentMode {
-    fn default() -> Self {
-        Self::Subagent
-    }
 }
 
 impl AgentMode {
