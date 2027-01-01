@@ -8,12 +8,28 @@ struct StyledChar {
     style: Style,
 }
 
+const TAB_WIDTH: usize = 4;
+
+fn push_expanded(chars: &mut Vec<StyledChar>, ch: char, style: Style, column: &mut usize) {
+    if ch == '\t' {
+        let spaces = TAB_WIDTH - (*column % TAB_WIDTH);
+        for _ in 0..spaces {
+            chars.push(StyledChar { ch: ' ', style });
+            *column += 1;
+        }
+        return;
+    }
+    chars.push(StyledChar { ch, style });
+    *column += char_width(ch);
+}
+
 fn flatten_line(line: &Line, base: Style) -> Vec<StyledChar> {
     let mut chars = Vec::new();
+    let mut column = 0usize;
     for span in merge_spans(line.spans.clone()) {
         let style = base.merge(span.style);
         for ch in span.content.chars() {
-            chars.push(StyledChar { ch, style });
+            push_expanded(&mut chars, ch, style, &mut column);
         }
     }
     chars
@@ -191,7 +207,11 @@ fn draw_text(buffer: &mut Buffer, area: Rect, row: u16, text: &str, style: Style
     if row >= area.height || area.width == 0 {
         return;
     }
-    let chars: Vec<StyledChar> = text.chars().map(|ch| StyledChar { ch, style }).collect();
+    let mut chars = Vec::new();
+    let mut column = 0usize;
+    for ch in text.chars() {
+        push_expanded(&mut chars, ch, style, &mut column);
+    }
     let truncated = truncate_chars(&chars, area.width as usize);
     draw_chars(buffer, area, 0, row, &truncated);
 }
@@ -1064,6 +1084,24 @@ mod tests {
             }
         }
         text.trim_end().to_string()
+    }
+
+    #[test]
+    fn tabs_expand_to_tab_stops_in_paragraphs() {
+        let mut buffer = Buffer::new(20, 1);
+        Paragraph::new("\tx\ty").render(Rect::new(0, 0, 20, 1), &mut buffer);
+        assert_eq!(row_text(&buffer, 0), "    x   y");
+        let mut wide = Buffer::new(12, 1);
+        Paragraph::new("界\ta").render(Rect::new(0, 0, 12, 1), &mut wide);
+        assert_eq!(row_text(&wide, 0), "界  a");
+        let mut table = Buffer::new(10, 2);
+        Table::new(vec!["A\tB".to_string()], vec![vec!["c\td".to_string()]])
+            .render(Rect::new(0, 0, 10, 2), &mut table);
+        assert!(
+            row_text(&table, 0).starts_with("A   B"),
+            "{:?}",
+            row_text(&table, 0)
+        );
     }
 
     #[test]
