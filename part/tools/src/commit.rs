@@ -106,24 +106,21 @@ fn pattern_regexes() -> &'static Vec<(&'static str, Regex)> {
             ("npm-token", r"\bnpm_[A-Za-z0-9]{36}\b"),
         ];
         raw.into_iter()
-            .map(|(kind, pattern)| {
-                (
-                    kind,
-                    Regex::new(pattern).expect("valid secret detection pattern"),
-                )
-            })
+            .filter_map(|(kind, pattern)| Regex::new(pattern).ok().map(|regex| (kind, regex)))
             .collect()
     })
 }
 
-fn generic_regex() -> &'static Regex {
-    static GENERIC: OnceLock<Regex> = OnceLock::new();
-    GENERIC.get_or_init(|| {
-        Regex::new(
-            r#"(?i)(password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|private[_-]?key|token)\s*[:=]\s*["']?([A-Za-z0-9_\-+/=.]{12,})"#,
-        )
-        .expect("valid generic secret pattern")
-    })
+fn generic_regex() -> Option<&'static Regex> {
+    static GENERIC: OnceLock<Option<Regex>> = OnceLock::new();
+    GENERIC
+        .get_or_init(|| {
+            Regex::new(
+                r#"(?i)(password|passwd|secret|api[_-]?key|access[_-]?token|auth[_-]?token|client[_-]?secret|private[_-]?key|token)\s*[:=]\s*["']?([A-Za-z0-9_\-+/=.]{12,})"#,
+            )
+            .ok()
+        })
+        .as_ref()
 }
 
 fn entropy(value: &str) -> f64 {
@@ -186,7 +183,10 @@ pub fn scan_line(line: &str) -> Vec<(String, String)> {
             hits.push((kind.to_string(), mask_value(text)));
         }
     }
-    for capture in generic_regex().captures_iter(line) {
+    let Some(generic) = generic_regex() else {
+        return hits;
+    };
+    for capture in generic.captures_iter(line) {
         let Some(value) = capture.get(2) else {
             continue;
         };
