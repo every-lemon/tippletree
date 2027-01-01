@@ -311,6 +311,7 @@ mod tests {
             auto_pr: Default::default(),
             pr_review: Default::default(),
             ci_watch: Default::default(),
+            commit: Default::default(),
             issues: Default::default(),
             long_session: Default::default(),
             sessions: Default::default(),

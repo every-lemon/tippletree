@@ -3,6 +3,7 @@ pub mod auto_pr;
 pub mod builtins;
 pub mod checkpoint;
 pub mod ci_watch;
+pub mod commit;
 pub mod custom;
 pub mod dap;
 pub mod git_ops;
@@ -30,6 +31,11 @@ pub use checkpoint::{CheckpointError, CheckpointRecord, CheckpointStore};
 pub use ci_watch::{
     format_ci_report, watch_loop, watch_once, CiCheck, CiWatchOptions, CiWatchReport,
     FailureMapping,
+};
+pub use commit::{
+    commit_changes, format_commit_outcome, format_secret_scan, mask_value, scan_diff, scan_paths,
+    scan_staged, scan_staged_or_all, scan_text, CommitOptions, CommitOutcome, SecretFinding,
+    SecretScanReport,
 };
 pub use git_ops::{
     blame, branches, conflict_report, current_branch, discover_repo, parse_porcelain, remotes,

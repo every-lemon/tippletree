@@ -105,6 +105,7 @@ impl Backend {
                             CoreCommand::WatchCi { number, once, fix }
                         }
                         Effect::IssueCommand(raw) => CoreCommand::IssueCommand(raw),
+                        Effect::CommitCommand(raw) => CoreCommand::CommitCommand(raw),
                         Effect::RefreshSessions => CoreCommand::RefreshSessions,
                         Effect::DeleteSession(id) => CoreCommand::DeleteSession(id),
                         Effect::SaveProvider {
