@@ -161,6 +161,17 @@ First release of TippleTree, a terminal coding agent.
   `--no-plan`, `--draft`, `--no-pr`, `--provider`, `--model`, `--max-turns`,
   `--json`; `[issue_pr]` config (`plan`, `test_command`, `draft`, `labels`,
   `branch_prefix`).
+- Test-generation mode and coverage-guided test writing: built-in `testgen`
+  agent (selectable via `tipple run --agent testgen`, chat/TUI `/agent
+  testgen`, `tipple serve --agent testgen`, and as a subagent type) that
+  writes or updates test files without changing production sources;
+  `tipple testgen [paths] [--top N] [--target PCT] [--dry-run] [--no-verify]`
+  ranks the least-covered source files with their uncovered line ranges, runs
+  the `testgen` agent on that gap report, and reports the before/after
+  coverage delta and improved files; the `coverage` tool and parsers now
+  return per-file uncovered line `gaps` (llvm-cov segments, coverage.py
+  `missing_lines`, Go cover blocks) and parse custom coverage commands
+  automatically.
 - `tipple commit` with a built-in secret scan: blocks commits when the staged
   diff contains AWS keys, GitHub/Slack/Stripe/OpenAI/Anthropic/Google/npm
   tokens, JWTs, private key blocks, or high-entropy `password`/`token`/`secret`

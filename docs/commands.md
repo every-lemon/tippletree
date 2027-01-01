@@ -11,6 +11,7 @@ flags work before or after the subcommand.
 | `--cwd <path>` | start the TUI in this workspace directory (top-level; `tipple run` also accepts `--cwd`) |
 | `-i`, `--interactive` | start the line-based interactive chat instead of the full TUI (top-level; same REPL as `tipple chat`) |
 | `--agent <name>` | run as `general`, `plan`, `explore`, or a custom agent name (from `.tippletree/agents` or the config dir) |
+| `--agent <name>` | run as `general`, `plan`, `explore`, `testgen`, or a custom agent name (from `.tippletree/agents` or the config dir) |
 | `--demo` | use the offline scripted provider (same as `TIPPLETREE_DEMO=1`) |
 | `--safe` | safe mode for untrusted repositories: no network, no package installs, writes confined to the workspace (see [safe-mode.md](safe-mode.md)) |
 | `--theme <name>` | TUI colour theme: `dark`, `light`, `high-contrast`, `forest`, `sunset`, or any theme listed by `tipple themes list` |
@@ -927,6 +928,20 @@ tipple explain
 tipple explain --json
 tipple explain ./path/to/repo
 tipple explain --ask "how do I run the tests and where is the CLI wired?"
+## `tipple testgen`
+
+Write tests for the least-covered code. The command runs the project coverage
+tool, ranks the lowest-coverage source files (test files are skipped) with
+their uncovered line ranges, and starts a `testgen` agent turn with that gap
+report. After the run it re-runs coverage and prints the before/after score
+and any improved files.
+
+```sh
+tipple testgen                       # target the 5 lowest-coverage files
+tipple testgen --top 3 src/parser    # limit to 3 files matching "src/parser"
+tipple testgen --target 85           # exit non-zero unless coverage reaches 85%
+tipple testgen --dry-run             # print the gap plan and prompt only
+tipple testgen --no-verify           # skip the post-run coverage check
 ```
 
 | Flag | Meaning |
@@ -935,6 +950,16 @@ tipple explain --ask "how do I run the tests and where is the CLI wired?"
 | `--json` | print the overview as structured JSON |
 | `--ask <question>` | answer the question with the `explore` agent using the overview as context |
 | `--model`, `--provider` | override the model or provider for `--ask` |
+| `<paths>` | only consider files whose path contains one of these substrings |
+| `--top <n>` | how many lowest-coverage files to target (default 5) |
+| `--target <pct>` | fail when line coverage stays below this percentage |
+| `--dry-run` | print the coverage gap plan and the agent prompt without calling a model |
+| `--no-verify` | skip re-running coverage after the agent turn |
+| `--model`, `--provider`, `--max-turns` | override the model, provider, or turn limit |
+
+The same mode is available directly with `tipple run --agent testgen "..."`,
+`/agent testgen` in chat and the TUI, and `--agent testgen` on `tipple serve`.
+See [quality.md](quality.md#test-generation-mode).
 
 ## `tipple approvals`
 

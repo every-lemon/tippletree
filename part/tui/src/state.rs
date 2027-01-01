@@ -27,16 +27,20 @@ pub const SIDEBAR_MIN_WIDTH: u16 = 100;
 pub const SIDEBAR_MIN_PANE: u16 = 20;
 pub const SIDEBAR_MAX_PANE: u16 = 60;
 
-pub const BUILTIN_AGENTS: [(&str, &str); 3] = [
+pub const BUILTIN_AGENTS: [(&str, &str); 4] = [
     ("general", "Full read/write agent"),
     ("plan", "Read-only planning agent"),
     ("explore", "Read-only exploration agent"),
+    ("testgen", "Coverage-guided test-generation agent"),
 ];
 
 pub const LONG_TURN_MS: u64 = 1500;
 
 pub const COMMANDS: &[(&str, &str)] = &[
-    ("/agent", "Switch agent mode (general, plan, explore)"),
+    (
+        "/agent",
+        "Switch agent mode (general, plan, explore, testgen)",
+    ),
     ("/usage", "Show usage totals from the ledger"),
     ("/cwd", "Switch workspace directory"),
     ("/memory", "Show, add, or remove saved memory entries"),
@@ -8714,6 +8718,11 @@ mod tests {
             vec![Effect::SetAgent("explore".to_string())]
         );
         assert_eq!(state.agent, "explore");
+        assert_eq!(
+            state.apply(Event::Key(ctrl_g)),
+            vec![Effect::SetAgent("testgen".to_string())]
+        );
+        assert_eq!(state.agent, "testgen");
         assert_eq!(
             state.apply(Event::Key(ctrl_g)),
             vec![Effect::SetAgent("general".to_string())]

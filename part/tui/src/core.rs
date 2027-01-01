@@ -1139,6 +1139,15 @@ impl Worker {
                 provider: None,
                 model: None,
             },
+            Some(SubagentType::Testgen) => AgentSpec {
+                instructions: Some(
+                    "You are in test-generation mode. Write tests for existing code: read the target files and their uncovered paths, add or update test files only, run the tests to verify they pass, and never modify production source files.".to_string(),
+                ),
+                allowlist: None,
+                read_only: false,
+                provider: None,
+                model: None,
+            },
             _ => AgentSpec {
                 instructions: None,
                 allowlist: None,
@@ -1213,6 +1222,10 @@ impl Worker {
             (
                 "explore".to_string(),
                 "Read-only exploration agent".to_string(),
+            ),
+            (
+                "testgen".to_string(),
+                "Coverage-guided test-generation agent".to_string(),
             ),
         ];
         for custom in &self.custom_agents {

@@ -2585,6 +2585,12 @@ fn agent_instructions(cwd: &Path, agent: &str) -> (Option<String>, Option<Vec<St
                     Some(vec!["read".to_string(), "glob".to_string(), "grep".to_string()]),
                 )
             }
+            SubagentType::Testgen => {
+                return (
+                    Some("You are in test-generation mode. Write tests for existing code: read the target files and their uncovered paths, add or update test files only, run the tests to verify they pass, and never modify production source files.".to_string()),
+                    None,
+                )
+            }
         }
     }
     let report = AgentLoader::from_env(cwd).load();
