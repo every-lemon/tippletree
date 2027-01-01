@@ -20,6 +20,7 @@ pub mod eval_commands;
 pub mod explain_commands;
 pub mod extension_commands;
 pub mod fix_last_commands;
+pub mod http_commands;
 pub mod init_commands;
 pub mod local_commands;
 pub mod logging;
@@ -1303,6 +1304,42 @@ pub struct PluginsArgs {
     pub action: Option<PluginsAction>,
 }
 
+#[derive(Args, Debug)]
+pub struct HttpArgs {
+    #[command(subcommand)]
+    pub action: Option<HttpAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum HttpAction {
+    #[command(about = "List saved HTTP requests")]
+    List {
+        #[arg(long, help = "Print the saved requests as JSON")]
+        json: bool,
+    },
+    #[command(about = "Show one saved HTTP request")]
+    Show {
+        #[arg(help = "Saved request name")]
+        name: String,
+        #[arg(long, help = "Print the request as JSON")]
+        json: bool,
+    },
+    #[command(about = "Run a saved HTTP request")]
+    Run {
+        #[arg(help = "Saved request name")]
+        name: String,
+        #[arg(
+            short = 'p',
+            long = "param",
+            value_name = "NAME=VALUE",
+            help = "Fill a {placeholder} in the request (repeatable)"
+        )]
+        params: Vec<String>,
+        #[arg(long, help = "Print the response as JSON")]
+        json: bool,
+    },
+}
+
 #[derive(Subcommand, Debug)]
 pub enum PluginsAction {
     #[command(about = "List installed plugins")]
@@ -2292,6 +2329,8 @@ pub enum Command {
     Skills(SkillsArgs),
     #[command(about = "List, install, remove, enable, or disable plugins")]
     Plugins(PluginsArgs),
+    #[command(about = "List, show, and run saved HTTP requests")]
+    Http(HttpArgs),
     #[command(about = "List and run eval suites for regression testing")]
     Eval(EvalArgs),
     #[command(about = "Run commands in Docker, devcontainer, or SSH targets")]
@@ -9162,6 +9201,9 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Bisect(args)) => with_runtime(bisect_command(args)),
         Some(Command::Skills(args)) => skills_command(args),
         Some(Command::Plugins(args)) => with_runtime(extension_commands::plugins_command(args)),
+        Some(Command::Http(args)) => with_runtime(http_commands::http_command(
+            args.action.unwrap_or(HttpAction::List { json: false }),
+        )),
         Some(Command::Search(args)) => search_command(args),
         Some(Command::CodeSearch(args)) => code_search_command(args),
         Some(Command::Eval(args)) => with_runtime(eval_commands::eval_command(args, demo)),

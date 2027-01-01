@@ -1918,6 +1918,24 @@ tipple skills update deploy
 tipple skills remove deploy
 ```
 
+## `tipple http`
+
+Saved HTTP requests live in `requests.toml` under
+`$XDG_CONFIG_HOME/tippletree/` or `.tippletree/` in the repository (project
+requests override user requests with the same name). See
+[http-client.md](http-client.md) for the file format and placeholder rules.
+
+| Command | What it does |
+| --- | --- |
+| `tipple http list [--json]` | List saved requests with method, URL, description, default parameters, and source file |
+| `tipple http show <name> [--json]` | Show one saved request |
+| `tipple http run <name> [-p name=value]... [--json]` | Send the request with `{placeholder}` values filled from the request's params and `-p` overrides |
+
+```sh
+tipple http list
+tipple http run create-issue -p title="Fix login"
+```
+
 ## `tipple plugins`
 
 Plugins are git repositories with a `.tipple-plugin.toml` manifest (name,

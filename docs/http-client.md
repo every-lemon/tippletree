@@ -71,3 +71,43 @@ body (JSON bodies are pretty-printed). `format: "json"` returns the same data as
 `status`, `url`, `headers`, `body`, `truncated`, and `redacted_headers`.
 A non-2xx response is returned as normal output with its status so the agent can
 read and branch on it.
+
+## Saved requests
+
+`tipple http` keeps reusable requests in `requests.toml` files:
+
+- `$XDG_CONFIG_HOME/tippletree/requests.toml` for user-wide requests;
+- `.tippletree/requests.toml` in the repository for project requests, which
+  win when both files define the same name.
+
+```toml
+[requests.create-issue]
+method = "POST"
+url = "https://api.github.com/repos/{repo}/issues"
+description = "Open a GitHub issue"
+headers = { Accept = "application/vnd.github+json" }
+body = '{"title": "{title}"}'
+auth = { kind = "bearer", secret = "env:GITHUB_TOKEN" }
+
+[requests.create-issue.params]
+repo = "every-lemon/tippletree"
+```
+
+```sh
+tipple http list
+tipple http show create-issue
+tipple http run create-issue -p title="Fix login"
+tipple http run create-issue -p title="Fix login" --json
+```
+
+`list` prints each request's method, URL, description, default parameters, and
+the file it came from; `show` prints one of them (`--json` for the full spec);
+`run` sends the request through the same client, auth, and redaction path as
+the `http_request` tool.
+
+`{name}` placeholders in the URL, body, headers, query, and form fields are
+filled from the request's `params` table, and `-p name=value` overrides or adds
+values per run. A placeholder with no value is an error naming the missing
+parameters, so a request never goes out with a literal `{title}` in it. Values
+that are not simple `{name}` tokens (for example `{a b}` or a lone `{`) are
+left untouched.
