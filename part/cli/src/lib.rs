@@ -10,8 +10,10 @@ pub mod init_commands;
 pub mod logging;
 pub mod man;
 pub mod mcp_commands;
+pub mod notify;
 pub mod run;
 pub mod safeguard_commands;
+pub mod swarm_commands;
 pub mod team_commands;
 
 use std::io::{self, IsTerminal, Write};
@@ -647,6 +649,11 @@ pub enum KeysAction {
         #[arg(help = "Key chord, e.g. ctrl+p or ctrl+shift+f")]
         chord: String,
     },
+    #[command(about = "List or apply a keybinding preset (vim, emacs, chrome, default)")]
+    Preset {
+        #[arg(help = "Preset name, or `list` (default)")]
+        name: Option<String>,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -1032,6 +1039,8 @@ pub enum Command {
     Git(GitArgs),
     #[command(about = "List, show, attach to, or kill background jobs")]
     Jobs(JobsArgs),
+    #[command(about = "Shared task board and merge queue for parallel agents")]
+    Swarm(SwarmArgs),
     #[command(about = "Inspect the safeguard policy, check text, and read its audit log")]
     Safeguard(SafeguardArgs),
     #[command(about = "List and inspect configured agent teams")]
@@ -1046,6 +1055,8 @@ pub enum Command {
     Serve(ServeArgs),
     #[command(about = "List or set TUI keybindings")]
     Keys(KeysArgs),
+    #[command(about = "Send a desktop terminal notification with an optional bell")]
+    Notify(NotifyArgs),
     #[command(about = "Generate shell completions")]
     Completions {
         #[arg(help = "Target shell")]
@@ -1053,6 +1064,20 @@ pub enum Command {
     },
     #[command(about = "Print or install man pages for tipple and its subcommands")]
     Man(ManArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct NotifyArgs {
+    #[arg(
+        long,
+        value_name = "TITLE",
+        help = "Notification title (default TippleTree)"
+    )]
+    pub title: Option<String>,
+    #[arg(help = "Notification body")]
+    pub message: Vec<String>,
+    #[arg(long, help = "Skip the terminal bell")]
+    pub no_bell: bool,
 }
 
 #[derive(Args, Debug)]
@@ -1114,6 +1139,79 @@ pub struct GitArgs {
         help = "Arguments passed to git"
     )]
     pub args: Vec<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct SwarmArgs {
+    #[command(subcommand)]
+    pub action: Option<SwarmAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum SwarmAction {
+    #[command(about = "Show the shared task board")]
+    Board {
+        #[arg(long, help = "Emit the board as JSON")]
+        json: bool,
+    },
+    #[command(about = "Add a task to the shared board")]
+    Add {
+        #[arg(help = "Task title")]
+        title: String,
+        #[arg(long, default_value = "", help = "Task description")]
+        description: String,
+        #[arg(long, help = "Agent claiming the task immediately")]
+        owner: Option<String>,
+        #[arg(long, help = "Branch the task is worked on")]
+        branch: Option<String>,
+    },
+    #[command(about = "Claim a board task")]
+    Claim {
+        #[arg(help = "Board task id")]
+        id: String,
+        #[arg(long, help = "Agent claiming the task")]
+        owner: String,
+        #[arg(long, help = "Reassign a task claimed by another agent")]
+        force: bool,
+    },
+    #[command(about = "Mark a board task done")]
+    Done {
+        #[arg(help = "Board task id")]
+        id: String,
+        #[arg(long, help = "Completion note")]
+        notes: Option<String>,
+    },
+    #[command(about = "Release a board task back to open")]
+    Release {
+        #[arg(help = "Board task id")]
+        id: String,
+    },
+    #[command(about = "Show the next open board task")]
+    Next,
+    #[command(about = "Show the merge queue")]
+    Queue {
+        #[arg(long, help = "Emit the queue as JSON")]
+        json: bool,
+    },
+    #[command(about = "Add a branch to the merge queue")]
+    Push {
+        #[arg(help = "Branch to merge")]
+        branch: String,
+        #[arg(long, help = "Board task the branch finishes")]
+        task: Option<String>,
+        #[arg(long, help = "Agent that produced the branch")]
+        owner: Option<String>,
+    },
+    #[command(about = "Merge queued branches into the current branch")]
+    Merge {
+        #[arg(long, help = "Merge at most one queued branch")]
+        once: bool,
+    },
+    #[command(about = "Cancel a queued branch")]
+    Cancel {
+        #[arg(help = "Queue item id")]
+        id: String,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -3918,6 +4016,43 @@ fn keys_command(args: KeysArgs) -> Output {
                 Err(err) => Output::error(format!("tipple keys: {err}")),
             }
         }
+        Some(KeysAction::Preset { name }) => {
+            let requested = name.unwrap_or_else(|| "list".to_string());
+            let requested = requested.trim().to_ascii_lowercase();
+            if requested == "list" {
+                let mut out = String::new();
+                for preset in tipple_tui::keymap::PRESETS {
+                    out.push_str(&format!("{:<8} {}\n", preset.name, preset.description));
+                }
+                return Output::ok(out.trim_end().to_string());
+            }
+            let mut config = match load_config() {
+                Ok(config) => config,
+                Err(output) => return output,
+            };
+            if requested != "default" && tipple_tui::keymap::preset(&requested).is_none() {
+                let names: Vec<&str> = tipple_tui::keymap::PRESETS
+                    .iter()
+                    .map(|preset| preset.name)
+                    .collect();
+                return Output::error(format!(
+                    "tipple keys: unknown preset `{requested}` (available: {}, default)",
+                    names.join(", ")
+                ));
+            }
+            config.keys.clear();
+            if requested != "default" {
+                config.keys.insert("preset".to_string(), requested.clone());
+            }
+            match tipple_config::save(&config) {
+                Ok(()) => Output::ok(if requested == "default" {
+                    "keybindings reset to defaults".to_string()
+                } else {
+                    format!("keybindings preset = {requested}")
+                }),
+                Err(err) => Output::error(format!("tipple keys: {err}")),
+            }
+        }
     }
 }
 
@@ -4523,6 +4658,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Git(args)) => git_command(args, cli.cwd.clone()),
         Some(Command::Jobs(args)) => jobs_command(args),
         Some(Command::Safeguard(args)) => safeguard_commands::safeguard_command(args),
+        Some(Command::Swarm(args)) => swarm_commands::swarm_command(args, cli.cwd.as_deref()),
         Some(Command::Team(args)) => team_commands::team_command(args),
         Some(Command::Env(args)) => env_commands::env_command(args),
         Some(Command::Attach(args)) => attach_commands::attach_command(args),
@@ -4537,6 +4673,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Config(args)) => config_command(args),
         Some(Command::Mcp(args)) => with_runtime(mcp_commands::mcp_command(args)),
         Some(Command::Agent(args)) => agent_commands::agent_command(args),
+        Some(Command::Notify(args)) => notify::notify_command(args),
         Some(Command::Doctor) => {
             let (report, code) = doctor::run();
             Output {
@@ -5139,6 +5276,18 @@ mod tests {
         let remapped = tipple_tui::keymap::Keymap::from_config(&overrides);
         let text = format_keys(&remapped);
         assert!(text.contains("ctrl+q"));
+    }
+
+    #[test]
+    fn keys_preset_list_shows_presets() {
+        let output = run(["tipple", "keys", "preset", "list"]);
+        assert_eq!(output.code, 0);
+        for preset in ["vim", "emacs", "chrome"] {
+            assert!(output.stdout.contains(preset), "missing {preset}");
+        }
+        let none = run(["tipple", "keys", "preset"]);
+        assert_eq!(none.code, 0);
+        assert!(none.stdout.contains("emacs"));
     }
 
     #[test]
