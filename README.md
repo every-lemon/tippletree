@@ -497,6 +497,7 @@ command reference, and the generated reference pages in sync.
 - [docs/bootstrap.md](docs/bootstrap.md) — the `toolchain_bootstrap` tool for installing missing toolchains
 | `tipple impact [files...] [--json]` | Map changed files to the tests likely to be affected via test naming conventions and the dependency graph (also the `test_impact` tool) |
 - [docs/safeguard.md](docs/safeguard.md) — the built-in Safeguard safety layer for offensive security requests
+- [docs/kernels.md](docs/kernels.md) — the `kernel` tool for persistent python, node, and ruby sessions
 - [docs/browser.md](docs/browser.md) — the `browser` tool for headless web app testing and screenshots
 - [docs/docs-lookup.md](docs/docs-lookup.md) — the `docs_lookup` tool for std, crate, and project documentation with citations
 - [docs/data.md](docs/data.md) — the `sql` and `csv` tools for database queries and CSV analysis

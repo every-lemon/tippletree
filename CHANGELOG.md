@@ -518,6 +518,12 @@ First release of TippleTree, a terminal coding agent.
 
 ### Core features
 
+- Persistent interpreter kernels: the `kernel` tool keeps long-lived `python`,
+  `node`, or `ruby` sessions so variables and imports persist across calls,
+  with per-call timeouts that stop a stuck session, `restart`, `list`, and
+  `close` actions, captured stdout/stderr and trailing expression values,
+  friendly errors when an interpreter is missing, and tests that skip when the
+  binary is not installed; documented in docs/kernels.md.
 - Subagent worker pool: `tipple_loop::WorkerPool` runs subagent workers with
   bounded parallelism, per-worker and total token budget caps, a structured
   `WorkerResult`/`PoolReport` schema, and a parent-side handle to cancel one
