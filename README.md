@@ -165,6 +165,11 @@ writes `config.toml` for you.
   ...) and roll back restored and removed files on demand; limits and
   auto-snapshot are configurable under `[tools.snapshot]`; see
   [docs/snapshots.md](docs/snapshots.md).
+- Tool output compression: tool results over `[tools.tool_output] max_chars`
+  (default 20,000) are saved to the state directory and replaced with a
+  head/tail summary that names the stored id; the `tool_output` tool pages,
+  greps, or lists those stored results so the full text stays addressable
+  without sitting in context; see [docs/tool-output.md](docs/tool-output.md).
 - Rust support: Cargo project/edition/target detection, JSON diagnostics
   after edits, Cargo build/check/test/clippy/fmt tasks, rustfmt/clippy
   auto-fix, and rust-analyzer diagnostics, hover, definition, and symbols.
