@@ -193,6 +193,38 @@ pub fn validate_config(
         }
     }
 
+    if let Some(provider) = config
+        .second_opinion
+        .provider
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        if !provider_known(providers, provider) {
+            issues.push(ConfigIssue::error(
+                "second_opinion.provider",
+                format!(
+                    "unknown provider `{provider}` (known: {})",
+                    providers.join(", ")
+                ),
+            ));
+        }
+    }
+
+    for severity in &config.second_opinion.blocking_severities {
+        if !matches!(
+            severity.trim().to_ascii_lowercase().as_str(),
+            "critical" | "high" | "medium" | "low" | "info"
+        ) {
+            issues.push(ConfigIssue::error(
+                "second_opinion.blocking_severities",
+                format!(
+                    "unknown severity `{severity}` (expected critical, high, medium, low, or info)"
+                ),
+            ));
+        }
+    }
+
     if !theme_known(themes, &config.general.theme) {
         issues.push(ConfigIssue::error(
             "general.theme",

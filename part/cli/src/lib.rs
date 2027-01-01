@@ -119,8 +119,18 @@ pub struct RunArgs {
     pub goal: Option<String>,
     #[arg(long = "image", value_name = "PATH", help = "Attach an image to the prompt (repeatable)")]
     pub images: Vec<PathBuf>,
+    #[arg(long = "override-second-opinion", value_name = "REASON", help = "Override blocking second-opinion findings with a logged reason")]
+    pub override_second_opinion: Option<String>,
     #[arg(long, help = "Open a pull request for the workspace changes after a successful run")]
     pub pr: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct ReviewArgs {
+    #[arg(long, help = "Run the second-opinion review gate on the working-tree diff")]
+    pub diff: bool,
+    #[arg(long, value_name = "REASON", help = "Override blocking findings with a logged reason")]
+    pub override_reason: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -605,6 +615,8 @@ pub enum Command {
     Themes(ThemesArgs),
     #[command(about = "Run git commands in the workspace")]
     Git(GitArgs),
+    #[command(about = "Run the second-opinion review gate on the working-tree diff")]
+    Review(ReviewArgs),
     #[command(about = "Start the JSON-RPC app-server on stdin/stdout")]
     Serve(ServeArgs),
     #[command(about = "List or set TUI keybindings")]
@@ -720,6 +732,7 @@ pub fn format_model_roles(
         ("coder", tipple_loop::ModelRole::Coder),
         ("summariser", tipple_loop::ModelRole::Summariser),
         ("subagent", tipple_loop::ModelRole::Subagent),
+        ("reviewer", tipple_loop::ModelRole::Reviewer),
     ];
     for (name, role) in roles {
         let routes = tipple_loop::resolve_role_routes(
@@ -739,6 +752,7 @@ pub fn format_model_roles(
             tipple_loop::ModelRole::Coder => config.roles.coder.model.is_some(),
             tipple_loop::ModelRole::Summariser => config.roles.summariser.model.is_some(),
             tipple_loop::ModelRole::Subagent => config.roles.subagent.model.is_some(),
+            tipple_loop::ModelRole::Reviewer => config.roles.reviewer.model.is_some(),
         };
         let origin = if configured {
             ""
@@ -1125,6 +1139,117 @@ fn git_command(args: GitArgs, cwd: Option<PathBuf>) -> Output {
     }
 }
 
+fn format_second_opinion_output(report: &tipple_loop::SecondOpinionReport) -> String {
+    let mut text = format!(
+        "second opinion ({}/{}): {}\n",
+        report.provider, report.model, report.summary
+    );
+    for finding in &report.findings {
+        let location = match (&finding.file, finding.line) {
+            (Some(file), Some(line)) => format!("{file}:{line}"),
+            (Some(file), None) => file.clone(),
+            _ => "change".to_string(),
+        };
+        text.push_str(&format!(
+            "  [{}] {} — {}\n",
+            finding.severity, location, finding.reason
+        ));
+    }
+    for warning in &report.warnings {
+        text.push_str(&format!("  warning: {warning}\n"));
+    }
+    if report.blocking {
+        text.push_str("blocking findings require resolution or an explicit override\n");
+    }
+    text
+}
+
+async fn review_command(args: ReviewArgs) -> Output {
+    if !args.diff {
+        return Output::error("tipple: review currently supports --diff".to_string());
+    }
+    let config = match load_config() {
+        Ok(config) => config,
+        Err(output) => return output,
+    };
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let diff = tipple_loop::collect_workspace_diff(&cwd);
+    if diff.trim().is_empty() {
+        return Output::ok("review: no working-tree changes\n".to_string());
+    }
+    let registry = tipple_provider::ProviderRegistry::from_config(&config);
+    let names = registry.names();
+    let writer_provider = select_provider(&config, &names, None);
+    let writer_model = select_model(&config, &writer_provider, None);
+    let mut providers = std::collections::BTreeMap::new();
+    for name in &names {
+        if let Ok(provider) = registry.resolve(name) {
+            providers.insert(name.to_ascii_lowercase(), provider);
+        }
+    }
+    let mut second = config.second_opinion.clone();
+    second.enabled = true;
+    second.trigger = "always".to_string();
+    let provider_names: std::collections::BTreeSet<String> =
+        providers.keys().cloned().collect();
+    let routes = tipple_loop::reviewer_routes(
+        &second,
+        &config.roles,
+        &config.general.fallback_models,
+        &writer_provider,
+        &writer_model,
+        &provider_names,
+    );
+    let outcome = tipple_loop::run_second_opinion(
+        &second,
+        "manual review --diff",
+        "working-tree changes",
+        &diff,
+        &routes,
+        &providers,
+    )
+    .await;
+    match outcome {
+        tipple_loop::SecondOpinionOutcome::Skipped => {
+            Output::ok("review: skipped (no reviewable diff)\n".to_string())
+        }
+        tipple_loop::SecondOpinionOutcome::Unavailable { warnings } => {
+            let mut text = String::new();
+            for warning in warnings {
+                text.push_str(&format!("warning: {warning}\n"));
+            }
+            Output {
+                stdout: text,
+                stderr: String::new(),
+                code: 0,
+            }
+        }
+        tipple_loop::SecondOpinionOutcome::Completed(report) => {
+            let mut text = format_second_opinion_output(&report);
+            if report.blocking {
+                if let Some(reason) = args.override_reason.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+                    match tipple_loop::log_override(&report, reason) {
+                        Ok(path) => text.push_str(&format!(
+                            "override logged to {}: {reason}\n",
+                            path.display()
+                        )),
+                        Err(err) => return Output::error(format!("tipple: cannot log override: {err}")),
+                    }
+                    Output::ok(text)
+                } else {
+                    Output {
+                        stdout: text,
+                        stderr: "tipple: blocking second-opinion findings; resolve them or pass --override-reason <reason>\n".to_string(),
+                        code: 1,
+                    }
+                }
+            } else {
+                Output::ok(text)
+            }
+        }
+    }
+}
+
 async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output {
     let config = match load_config() {
         Ok(config) => config,
@@ -1245,7 +1370,10 @@ async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output
         .unwrap_or_default();
     let tools = apply_agent_tools(tool_registry_in(&config, &cwd), &selection);
     let loop_config = apply_agent_instructions(
-        loop_config(&provider_name, &model, max_turns),
+        loop_config(&provider_name, &model, max_turns)
+            .with_model_roles(&config.roles)
+            .with_second_opinion_config(&config.second_opinion)
+            .with_fallback_models(config.general.fallback_models.clone()),
         &tools,
         &selection,
     );
@@ -1349,6 +1477,7 @@ async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output
             args.json,
             args.verbose,
             session,
+            args.override_second_opinion.clone(),
             &mut stdout,
             &mut stderr,
         )
@@ -2555,6 +2684,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Eval(args)) => with_runtime(eval_commands::eval_command(args, demo)),
         Some(Command::Themes(args)) => themes_command(args),
         Some(Command::Git(args)) => git_command(args, cli.cwd.clone()),
+        Some(Command::Review(args)) => with_runtime(review_command(args)),
         Some(Command::Pr(args)) => pr_command(args, cli.cwd.clone()),
         Some(Command::Serve(args)) => with_runtime(serve_command(args, agent, demo)),
         Some(Command::Keys(args)) => keys_command(args),

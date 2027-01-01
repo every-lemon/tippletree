@@ -9,6 +9,7 @@ pub enum ModelRole {
     Coder,
     Summariser,
     Subagent,
+    Reviewer,
 }
 
 impl ModelRole {
@@ -18,6 +19,7 @@ impl ModelRole {
             Self::Coder => "coder",
             Self::Summariser => "summariser",
             Self::Subagent => "subagent",
+            Self::Reviewer => "reviewer",
         }
     }
 }
@@ -69,6 +71,7 @@ fn role_config(roles: &ModelRolesConfig, role: ModelRole) -> &ModelRoleConfig {
         ModelRole::Coder => &roles.coder,
         ModelRole::Summariser => &roles.summariser,
         ModelRole::Subagent => &roles.subagent,
+        ModelRole::Reviewer => &roles.reviewer,
     }
 }
 
