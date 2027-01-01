@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use glob::{MatchOptions, Pattern};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt};
 
 pub(crate) enum BoundedLine {
@@ -107,6 +108,145 @@ pub fn walk_files(root: &Path) -> Vec<PathBuf> {
     files
 }
 
+struct IgnoreRule {
+    pattern: Pattern,
+    negated: bool,
+    dir_only: bool,
+    anchored: bool,
+}
+
+impl IgnoreRule {
+    fn matches(&self, relative: &Path, is_dir: bool) -> bool {
+        if self.dir_only && !is_dir {
+            return false;
+        }
+        if self.anchored {
+            return self
+                .pattern
+                .matches_path_with(relative, anchored_match_options());
+        }
+        let components: Vec<_> = relative.components().collect();
+        let checked = if is_dir {
+            &components[..]
+        } else {
+            &components[components.len().saturating_sub(1)..]
+        };
+        checked
+            .iter()
+            .any(|component| self.pattern.matches_path(Path::new(component.as_os_str())))
+    }
+}
+
+fn anchored_match_options() -> MatchOptions {
+    MatchOptions {
+        case_sensitive: true,
+        require_literal_separator: true,
+        require_literal_leading_dot: false,
+    }
+}
+
+fn load_ignore_rules(root: &Path) -> Vec<IgnoreRule> {
+    let Ok(text) = fs::read_to_string(root.join(".gitignore")) else {
+        return Vec::new();
+    };
+    let mut rules = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let (negated, rest) = match trimmed.strip_prefix('!') {
+            Some(rest) => (true, rest),
+            None => (false, trimmed),
+        };
+        let (dir_only, rest) = match rest.strip_suffix('/') {
+            Some(rest) => (true, rest),
+            None => (false, rest),
+        };
+        let (anchored, rest) = match rest.strip_prefix('/') {
+            Some(rest) => (true, rest),
+            None => (false, rest),
+        };
+        let anchored = anchored || rest.contains('/');
+        if rest.is_empty() {
+            continue;
+        }
+        let Ok(pattern) = Pattern::new(rest) else {
+            continue;
+        };
+        rules.push(IgnoreRule {
+            pattern,
+            negated,
+            dir_only,
+            anchored,
+        });
+    }
+    rules
+}
+
+pub fn walk_search_files(root: &Path) -> Vec<PathBuf> {
+    let rules = load_ignore_rules(root);
+    let mut files = Vec::new();
+    collect_search(root, root, &rules, &mut files);
+    files.sort();
+    files
+}
+
+fn is_ignored(rules: &[IgnoreRule], relative: &Path, is_dir: bool) -> bool {
+    let mut ignored = false;
+    for rule in rules {
+        if rule.matches(relative, is_dir) {
+            ignored = !rule.negated;
+        }
+    }
+    ignored
+}
+
+fn collect_search(root: &Path, current: &Path, rules: &[IgnoreRule], files: &mut Vec<PathBuf>) {
+    let entries = match fs::read_dir(current) {
+        Ok(entries) => entries,
+        Err(_) => return,
+    };
+    let mut children: Vec<(PathBuf, bool)> = Vec::new();
+    for entry in entries.flatten() {
+        let file_type = match entry.file_type() {
+            Ok(file_type) => file_type,
+            Err(_) => continue,
+        };
+        if file_type.is_symlink() {
+            continue;
+        }
+        let name = entry.file_name();
+        let path = entry.path();
+        let relative = match path.strip_prefix(root) {
+            Ok(relative) => relative.to_path_buf(),
+            Err(_) => continue,
+        };
+        if file_type.is_dir() {
+            let name = name.to_string_lossy();
+            if SKIPPED_DIRS.contains(&name.as_ref()) {
+                continue;
+            }
+            if is_ignored(rules, &relative, true) {
+                continue;
+            }
+            children.push((path, true));
+        } else if file_type.is_file() {
+            if is_ignored(rules, &relative, false) {
+                continue;
+            }
+            children.push((path, false));
+        }
+    }
+    for (path, is_dir) in children {
+        if is_dir {
+            collect_search(root, &path, rules, files);
+        } else if let Ok(relative) = path.strip_prefix(root) {
+            files.push(relative.to_path_buf());
+        }
+    }
+}
+
 fn collect(root: &Path, current: &Path, files: &mut Vec<PathBuf>) {
     let entries = match fs::read_dir(current) {
         Ok(entries) => entries,
@@ -175,5 +315,36 @@ mod tests {
         let diff = line_diff("a\nc\n", "a\nb\nc\n");
         assert!(diff.contains("+b"));
         assert!(!diff.contains("-a"));
+    }
+
+    #[test]
+    fn search_walk_respects_gitignore() {
+        let dir = std::env::temp_dir().join(format!("tipple-walk-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("secret")).unwrap();
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(
+            dir.join(".gitignore"),
+            "ignored.txt\nsecret/\n*.log\n!keep.log\n",
+        )
+        .unwrap();
+        fs::write(dir.join("ignored.txt"), "skip").unwrap();
+        fs::write(dir.join("secret/a.txt"), "skip").unwrap();
+        fs::write(dir.join("debug.log"), "skip").unwrap();
+        fs::write(dir.join("keep.log"), "keep").unwrap();
+        fs::write(dir.join("src/main.rs"), "keep").unwrap();
+        let files: Vec<String> = walk_search_files(&dir)
+            .into_iter()
+            .map(|path| path_to_display(&path))
+            .collect();
+        assert_eq!(
+            files,
+            vec![
+                ".gitignore".to_string(),
+                "keep.log".to_string(),
+                "src/main.rs".to_string()
+            ]
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 }
