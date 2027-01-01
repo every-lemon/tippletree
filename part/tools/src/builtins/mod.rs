@@ -1,5 +1,6 @@
 pub mod apply_patch;
 pub mod ast;
+pub mod bisect;
 pub mod commit;
 pub mod debug;
 pub mod diagnostics;
@@ -87,5 +88,6 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(debug::DebugStepTool::new(debug_manager.clone())),
         Arc::new(debug::DebugInspectTool::new(debug_manager.clone())),
         Arc::new(debug::DebugStopTool::new(debug_manager)),
+        Arc::new(bisect::BisectTool),
     ]
 }
