@@ -4,7 +4,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use flate2::read::GzDecoder;
-use tipple_config::{find_entry, MarketplaceEntry, MANIFEST_FILE};
+use tipple_config::{find_entry, find_manifest, MarketplaceEntry, MANIFEST_FILE};
 
 use crate::Output;
 
@@ -353,7 +353,7 @@ mod tests {
         (path, hash)
     }
 
-    fn entry(name: &str, version: &str, source: &str, sha256: &str) -> MarketplaceEntry {
+    fn sample_entry(name: &str, version: &str, source: &str, sha256: &str) -> MarketplaceEntry {
         MarketplaceEntry {
             name: name.to_string(),
             version: version.to_string(),
@@ -371,7 +371,7 @@ mod tests {
         let root = temp_root("verified");
         let config_dir = root.join("config");
         let (archive, hash) = write_archive(&root, "rust-review", "1.0.0", "rust-review-1.0.0");
-        let entry = entry(
+        let entry = sample_entry(
             "rust-review",
             "1.0.0",
             &archive.display().to_string(),
@@ -406,7 +406,7 @@ mod tests {
         let root = temp_root("mismatch");
         let config_dir = root.join("config");
         let (archive, _hash) = write_archive(&root, "rust-review", "1.0.0", "rust-review-1.0.0");
-        let entry = entry(
+        let entry = sample_entry(
             "rust-review",
             "1.0.0",
             &archive.display().to_string(),
@@ -424,7 +424,7 @@ mod tests {
         let root = temp_root("unverified");
         let config_dir = root.join("config");
         let (archive, _hash) = write_archive(&root, "rust-review", "1.0.0", "rust-review-1.0.0");
-        let entry = entry("rust-review", "1.0.0", &archive.display().to_string(), "");
+        let entry = sample_entry("rust-review", "1.0.0", &archive.display().to_string(), "");
         let error = install_entry(&config_dir, &entry, false).await.unwrap_err();
         assert!(error.contains("has no sha256"), "{error}");
         assert!(!config_dir.join("plugins").exists());
@@ -437,7 +437,7 @@ mod tests {
         let config_dir = root.join("config");
         let (archive, hash) = write_archive(&root, "rust-review", "1.0.0", "rust-review-1.0.0");
         let source = archive.display().to_string();
-        let wrong_version = entry("rust-review", "2.0.0", &source, &hash);
+        let wrong_version = sample_entry("rust-review", "2.0.0", &source, &hash);
         let error = install_entry(&config_dir, &wrong_version, false)
             .await
             .unwrap_err();
@@ -445,7 +445,7 @@ mod tests {
             error.contains("is version 1.0.0 but the index lists 2.0.0"),
             "{error}"
         );
-        let wrong_name = entry("other-plugin", "1.0.0", &source, &hash);
+        let wrong_name = sample_entry("other-plugin", "1.0.0", &source, &hash);
         let error = install_entry(&config_dir, &wrong_name, false)
             .await
             .unwrap_err();
@@ -453,7 +453,7 @@ mod tests {
             error.contains("marketplace artifact names plugin `rust-review`"),
             "{error}"
         );
-        let mut wrong_kind = entry("rust-review", "1.0.0", &source, &hash);
+        let mut wrong_kind = sample_entry("rust-review", "1.0.0", &source, &hash);
         wrong_kind.kind = "skill".to_string();
         let error = install_entry(&config_dir, &wrong_kind, false)
             .await
@@ -474,7 +474,7 @@ mod tests {
             manifest_text("dev-plugin", "0.1.0"),
         )
         .unwrap();
-        let entry = entry("dev-plugin", "0.1.0", &plugin_dir.display().to_string(), "");
+        let entry = sample_entry("dev-plugin", "0.1.0", &plugin_dir.display().to_string(), "");
         let outcome = install_entry(&config_dir, &entry, false).await.unwrap();
         assert_eq!(outcome.sha256, "local");
         assert!(format_install_outcome(&outcome).contains("(local source)"));
@@ -483,7 +483,7 @@ mod tests {
             .join("dev-plugin")
             .join(MANIFEST_FILE)
             .is_file());
-        let pinned = entry(
+        let pinned = sample_entry(
             "dev-plugin",
             "0.1.0",
             &plugin_dir.display().to_string(),
