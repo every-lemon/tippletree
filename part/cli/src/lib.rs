@@ -10,6 +10,7 @@ pub mod logging;
 pub mod mcp_commands;
 pub mod run;
 pub mod safeguard_commands;
+pub mod swarm_commands;
 
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -933,6 +934,8 @@ pub enum Command {
     Git(GitArgs),
     #[command(about = "List, show, attach to, or kill background jobs")]
     Jobs(JobsArgs),
+    #[command(about = "Shared task board and merge queue for parallel agents")]
+    Swarm(SwarmArgs),
     #[command(about = "Inspect the safeguard policy, check text, and read its audit log")]
     Safeguard(SafeguardArgs),
     #[command(about = "Attach to a running session from another terminal")]
@@ -977,6 +980,79 @@ pub struct GitArgs {
         help = "Arguments passed to git"
     )]
     pub args: Vec<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct SwarmArgs {
+    #[command(subcommand)]
+    pub action: Option<SwarmAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum SwarmAction {
+    #[command(about = "Show the shared task board")]
+    Board {
+        #[arg(long, help = "Emit the board as JSON")]
+        json: bool,
+    },
+    #[command(about = "Add a task to the shared board")]
+    Add {
+        #[arg(help = "Task title")]
+        title: String,
+        #[arg(long, default_value = "", help = "Task description")]
+        description: String,
+        #[arg(long, help = "Agent claiming the task immediately")]
+        owner: Option<String>,
+        #[arg(long, help = "Branch the task is worked on")]
+        branch: Option<String>,
+    },
+    #[command(about = "Claim a board task")]
+    Claim {
+        #[arg(help = "Board task id")]
+        id: String,
+        #[arg(long, help = "Agent claiming the task")]
+        owner: String,
+        #[arg(long, help = "Reassign a task claimed by another agent")]
+        force: bool,
+    },
+    #[command(about = "Mark a board task done")]
+    Done {
+        #[arg(help = "Board task id")]
+        id: String,
+        #[arg(long, help = "Completion note")]
+        notes: Option<String>,
+    },
+    #[command(about = "Release a board task back to open")]
+    Release {
+        #[arg(help = "Board task id")]
+        id: String,
+    },
+    #[command(about = "Show the next open board task")]
+    Next,
+    #[command(about = "Show the merge queue")]
+    Queue {
+        #[arg(long, help = "Emit the queue as JSON")]
+        json: bool,
+    },
+    #[command(about = "Add a branch to the merge queue")]
+    Push {
+        #[arg(help = "Branch to merge")]
+        branch: String,
+        #[arg(long, help = "Board task the branch finishes")]
+        task: Option<String>,
+        #[arg(long, help = "Agent that produced the branch")]
+        owner: Option<String>,
+    },
+    #[command(about = "Merge queued branches into the current branch")]
+    Merge {
+        #[arg(long, help = "Merge at most one queued branch")]
+        once: bool,
+    },
+    #[command(about = "Cancel a queued branch")]
+    Cancel {
+        #[arg(help = "Queue item id")]
+        id: String,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -3834,6 +3910,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Git(args)) => git_command(args, cli.cwd.clone()),
         Some(Command::Jobs(args)) => jobs_command(args),
         Some(Command::Safeguard(args)) => safeguard_commands::safeguard_command(args),
+        Some(Command::Swarm(args)) => swarm_commands::swarm_command(args, cli.cwd.as_deref()),
         Some(Command::Attach(args)) => attach_commands::attach_command(args),
         Some(Command::Review(args)) => with_runtime(review_command(args)),
         Some(Command::Pr(args)) => pr_command(args, cli.cwd.clone()),

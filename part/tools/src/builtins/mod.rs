@@ -17,6 +17,7 @@ pub mod read_image;
 pub mod rust;
 pub mod shell;
 pub mod snapshot;
+pub mod swarm;
 pub mod todo;
 pub mod web_fetch;
 pub mod web_search;
@@ -64,6 +65,8 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(git::GitWorktreeTool),
         Arc::new(git::GitPrTool),
         Arc::new(jobs::BackgroundJobsTool::new()),
+        Arc::new(swarm::SwarmBoardTool::new()),
+        Arc::new(swarm::SwarmQueueTool::new()),
         Arc::new(rust::RustProjectTool),
         Arc::new(rust::RustCheckTool),
         Arc::new(rust::CargoTaskTool),

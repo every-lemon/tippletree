@@ -21,6 +21,7 @@ serde_json = "1"
 tipple-config.workspace = true
 tipple-core.workspace = true
 tipple-jobs.workspace = true
+tipple-swarm.workspace = true
 tipple-loop.workspace = true
 tipple-provider.workspace = true
 tipple-safeguard.workspace = true
