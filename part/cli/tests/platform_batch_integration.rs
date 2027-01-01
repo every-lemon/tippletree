@@ -1,0 +1,292 @@
+use std::fs;
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+fn temp_root(label: &str) -> PathBuf {
+    let root = std::env::temp_dir().join(format!(
+        "tipple-batch-integration-{label}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(root.join("config")).unwrap();
+    fs::create_dir_all(root.join("state")).unwrap();
+    fs::create_dir_all(root.join("work")).unwrap();
+    root
+}
+
+fn run_tipple(root: &Path, args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_tipple"))
+        .args(args)
+        .current_dir(root.join("work"))
+        .env("HOME", root)
+        .env("XDG_CONFIG_HOME", root.join("config"))
+        .env("XDG_STATE_HOME", root.join("state"))
+        .env("TIPPLETREE_KEYCHAIN", "off")
+        .env_remove("TIPPLETREE_PROFILE")
+        .env_remove("TIPPLETREE_SECRETS_FILE")
+        .env_remove("TIPPLETREE_KEYCHAIN_PROGRAM")
+        .output()
+        .unwrap()
+}
+
+fn command_available(root: &Path, args: &[&str]) -> bool {
+    let mut all = args.to_vec();
+    all.push("--help");
+    run_tipple(root, &all).status.success()
+}
+
+fn stdout(output: &std::process::Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn stderr(output: &std::process::Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+fn write_config(root: &Path, text: &str) {
+    let path = root.join("config").join("tippletree").join("config.toml");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
+fn sha256_file(path: &Path) -> String {
+    let output = Command::new("sha256sum")
+        .arg(path)
+        .output()
+        .expect("sha256sum");
+    let text = String::from_utf8_lossy(&output.stdout);
+    text.split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn pack_plugin(source_dir: &Path, archive: &Path) {
+    let status = Command::new("tar")
+        .args(["-czf"])
+        .arg(archive)
+        .args(["-C"])
+        .arg(source_dir.parent().unwrap())
+        .arg(source_dir.file_name().unwrap())
+        .status()
+        .expect("tar");
+    assert!(
+        status.success(),
+        "tar failed creating {}",
+        archive.display()
+    );
+}
+
+#[test]
+fn plugin_marketplace_install_list_remove_and_bad_hash() {
+    let root = temp_root("marketplace");
+    if !command_available(&root, &["plugins", "search"]) {
+        eprintln!("skipping plugin marketplace test: `tipple plugins search` is not on main yet");
+        return;
+    }
+
+    let packages = root.join("packages");
+    let plugin_src = packages.join("rust-review");
+    fs::create_dir_all(&plugin_src).unwrap();
+    fs::write(
+        plugin_src.join(".tipple-plugin.toml"),
+        "name = \"rust-review\"\nversion = \"1.0.0\"\ndescription = \"Review Rust diffs\"\n",
+    )
+    .unwrap();
+    let archive = root.join("rust-review-1.0.0.tar.gz");
+    fs::create_dir_all(&packages).unwrap();
+    pack_plugin(&plugin_src, &archive);
+    let digest = sha256_file(&archive);
+    assert_eq!(digest.len(), 64);
+
+    let bad_archive = root.join("bad-plugin-1.0.0.tar.gz");
+    let bad_src = packages.join("bad-plugin");
+    fs::create_dir_all(&bad_src).unwrap();
+    fs::write(
+        bad_src.join(".tipple-plugin.toml"),
+        "name = \"bad-plugin\"\nversion = \"1.0.0\"\ndescription = \"Bad hash\"\n",
+    )
+    .unwrap();
+    pack_plugin(&bad_src, &bad_archive);
+
+    let index = root.join("index.json");
+    let index_body = serde_json::json!({
+        "version": 1,
+        "plugins": [
+            {
+                "name": "rust-review",
+                "kind": "plugin",
+                "version": "1.0.0",
+                "description": "Review Rust diffs",
+                "author": "every-lemon",
+                "source": format!("file://{}", archive.display()),
+                "sha256": digest,
+                "tags": ["rust", "review"]
+            },
+            {
+                "name": "bad-plugin",
+                "kind": "plugin",
+                "version": "1.0.0",
+                "description": "Bad hash",
+                "author": "every-lemon",
+                "source": format!("file://{}", bad_archive.display()),
+                "sha256": "0".repeat(64),
+                "tags": ["test"]
+            }
+        ]
+    });
+    fs::write(&index, serde_json::to_string_pretty(&index_body).unwrap()).unwrap();
+    write_config(
+        &root,
+        &format!("[marketplace]\nindex = \"{}\"\n", index.display()),
+    );
+
+    let search = run_tipple(&root, &["plugins", "search", "rust-review", "--json"]);
+    assert!(search.status.success(), "{}", stderr(&search));
+    let found = stdout(&search);
+    assert!(found.contains("rust-review"), "{found}");
+
+    let install = run_tipple(&root, &["plugins", "install", "rust-review"]);
+    assert!(install.status.success(), "{}", stderr(&install));
+    let plugin_dir = root
+        .join("config")
+        .join("tippletree")
+        .join("plugins")
+        .join("rust-review");
+    assert!(plugin_dir.is_dir(), "plugin was not installed");
+
+    let list = run_tipple(&root, &["plugins", "list"]);
+    assert!(list.status.success(), "{}", stderr(&list));
+    assert!(stdout(&list).contains("rust-review"), "{}", stdout(&list));
+
+    let bad = run_tipple(&root, &["plugins", "install", "bad-plugin"]);
+    assert!(!bad.status.success(), "bad-hash plugin install succeeded");
+    let bad_message = format!("{}{}", stdout(&bad), stderr(&bad)).to_lowercase();
+    assert!(
+        bad_message.contains("sha256") || bad_message.contains("hash"),
+        "{bad_message}"
+    );
+    assert!(
+        !root
+            .join("config")
+            .join("tippletree")
+            .join("plugins")
+            .join("bad-plugin")
+            .exists(),
+        "bad-hash plugin was installed"
+    );
+
+    let remove = run_tipple(&root, &["plugins", "remove", "rust-review"]);
+    assert!(remove.status.success(), "{}", stderr(&remove));
+    assert!(!plugin_dir.exists(), "plugin was not removed");
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+struct ServerGuard(Child);
+
+impl Drop for ServerGuard {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn free_port() -> u16 {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.local_addr().unwrap().port()
+}
+
+fn http_get(port: u16, path: &str) -> Option<String> {
+    let address = format!("127.0.0.1:{port}");
+    let mut stream =
+        TcpStream::connect_timeout(&address.parse().ok()?, Duration::from_millis(500)).ok()?;
+    stream
+        .set_read_timeout(Some(Duration::from_millis(2000)))
+        .ok()?;
+    let request =
+        format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
+    stream.write_all(request.as_bytes()).ok()?;
+    let mut response = String::new();
+    stream.read_to_string(&mut response).ok()?;
+    Some(response)
+}
+
+#[test]
+fn dashboard_serve_answers_and_rejects_wrong_token() {
+    let root = temp_root("dashboard");
+    if !command_available(&root, &["dashboard", "serve"]) {
+        eprintln!("skipping dashboard serve test: `tipple dashboard serve` is not on main yet");
+        return;
+    }
+    let port = free_port();
+    let child = Command::new(env!("CARGO_BIN_EXE_tipple"))
+        .args([
+            "dashboard",
+            "serve",
+            "--port",
+            &port.to_string(),
+            "--token",
+            "secret-token",
+            "--no-issues",
+        ])
+        .current_dir(root.join("work"))
+        .env("HOME", &root)
+        .env("XDG_CONFIG_HOME", root.join("config"))
+        .env("XDG_STATE_HOME", root.join("state"))
+        .env("TIPPLETREE_KEYCHAIN", "off")
+        .env_remove("TIPPLETREE_PROFILE")
+        .env_remove("TIPPLETREE_SECRETS_FILE")
+        .env_remove("TIPPLETREE_KEYCHAIN_PROGRAM")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn dashboard server");
+    let _guard = ServerGuard(child);
+
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut ready = false;
+    while Instant::now() < deadline {
+        if let Some(response) = http_get(port, "/healthz") {
+            ready = true;
+            assert!(
+                response.starts_with("HTTP/1.1 200") || response.starts_with("HTTP/1.0 200"),
+                "{response}"
+            );
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(
+        ready,
+        "dashboard server did not become ready on 127.0.0.1:{port}"
+    );
+
+    let denied = http_get(port, "/api/dashboard?token=wrong").unwrap_or_default();
+    assert!(
+        denied.starts_with("HTTP/1.1 401")
+            || denied.starts_with("HTTP/1.1 403")
+            || denied.starts_with("HTTP/1.0 401")
+            || denied.starts_with("HTTP/1.0 403"),
+        "{denied}"
+    );
+
+    let allowed = http_get(port, "/api/dashboard?token=secret-token").unwrap_or_default();
+    assert!(
+        allowed.starts_with("HTTP/1.1 200") || allowed.starts_with("HTTP/1.0 200"),
+        "{allowed}"
+    );
+    let body = allowed.split("\r\n\r\n").nth(1).unwrap_or_default();
+    let parsed: serde_json::Value = serde_json::from_str(body).unwrap_or_else(|_| {
+        panic!("dashboard API did not return JSON: {allowed}");
+    });
+    assert!(parsed.is_object(), "{parsed}");
+
+    let _ = fs::remove_dir_all(&root);
+}
