@@ -62,6 +62,7 @@ pub struct GeneralConfig {
     pub check_for_updates: bool,
     pub log_level: Option<String>,
     pub log_file: Option<String>,
+    pub editor: Option<String>,
 }
 
 impl Default for GeneralConfig {
@@ -74,6 +75,7 @@ impl Default for GeneralConfig {
             check_for_updates: true,
             log_level: None,
             log_file: None,
+            editor: None,
         }
     }
 }

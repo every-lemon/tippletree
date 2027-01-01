@@ -1405,6 +1405,31 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line<'static>> {
     let mut lines: Vec<Line<'static>> = Vec::new();
     match state.tab {
         SideTab::Files => {
+            if !state.touched_files.is_empty() {
+                lines.push(Line::from(Span::styled(
+                    "  touched this session",
+                    Style::default()
+                        .fg(theme.accent)
+                        .add_modifier(Modifier::BOLD),
+                )));
+                for (index, path) in state.touched_files.iter().enumerate() {
+                    let selected = index == state.touched_selected;
+                    let marker = if selected { " ▸ " } else { "   " };
+                    let style = if selected {
+                        Style::default()
+                            .fg(theme.selected_fg)
+                            .bg(theme.accent)
+                            .add_modifier(Modifier::BOLD)
+                    } else {
+                        Style::default().fg(theme.foreground)
+                    };
+                    lines.push(Line::from(Span::styled(
+                        format!("{marker}{path}"),
+                        style,
+                    )));
+                }
+                lines.push(Line::from(""));
+            }
             if state.files.is_empty() {
                 lines.push(Line::from(Span::styled(
                     "  no workspace files loaded",
