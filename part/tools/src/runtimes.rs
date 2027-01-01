@@ -449,7 +449,7 @@ mod tests {
 
     fn make_bin(dir: &Path) {
         let bin = dir.join("bin");
-        std::fs::create_dir_all(bin).unwrap();
+        std::fs::create_dir_all(&bin).unwrap();
         std::fs::write(bin.join("runtime"), "#!/bin/sh\n").unwrap();
     }
 
