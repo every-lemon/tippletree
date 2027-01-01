@@ -20,6 +20,7 @@ pub struct LoopConfig {
     pub context_window: Option<u32>,
     pub subagents_enabled: bool,
     pub subagent_max_turns: usize,
+    pub subagent_max_parallel: usize,
     pub subagent_models: BTreeMap<String, String>,
     pub subagent_type_max_turns: BTreeMap<String, usize>,
     pub hooks: tipple_config::HooksConfig,
@@ -47,6 +48,7 @@ impl LoopConfig {
             context_window: None,
             subagents_enabled: true,
             subagent_max_turns: 8,
+            subagent_max_parallel: 4,
             subagent_models: BTreeMap::new(),
             subagent_type_max_turns: BTreeMap::new(),
             hooks: tipple_config::HooksConfig::default(),
@@ -164,6 +166,7 @@ impl LoopConfig {
     pub fn with_subagent_config(mut self, subagents: &tipple_config::SubagentsConfig) -> Self {
         self.subagents_enabled = subagents.enabled;
         self.subagent_max_turns = subagents.max_turns.max(1);
+        self.subagent_max_parallel = subagents.max_parallel.max(1);
         self.subagent_models.clear();
         self.subagent_type_max_turns.clear();
         for (name, config) in &subagents.types {
@@ -185,6 +188,6 @@ pub fn default_system_prompt(tool_names: &[String]) -> String {
         tool_names.join(", ")
     };
     format!(
-        "You are Tippletree, a terminal coding agent. Use the available tools carefully: read, glob, and grep inspect the workspace; write, edit, and apply_patch modify it; todo tracks multi-step tasks; web_fetch reads public web pages; task delegates self-contained work to subagents. Tool calls may require user permission; if a tool is denied, report the reason instead of retrying the same call. Available tools: {tools}."
+        "You are Tippletree, a terminal coding agent. Use the available tools carefully: read, glob, and grep inspect the workspace; write, edit, and apply_patch modify it; todo tracks multi-step tasks; web_fetch reads public web pages; task and parallel_tasks delegate self-contained work to subagents. Tool calls may require user permission; if a tool is denied, report the reason instead of retrying the same call. Available tools: {tools}."
     )
 }
