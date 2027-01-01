@@ -99,6 +99,7 @@ impl Backend {
                         Effect::RemoveSessionGrant(entry) => {
                             CoreCommand::RemoveSessionGrant(entry)
                         }
+                        Effect::OpenFile { .. } => continue,
                     };
                     runtime.send(command);
                 }
@@ -178,8 +179,10 @@ pub fn refresh_usage(state: &mut TuiState) {
     }
 }
 
-pub fn drive(state: &mut TuiState, backend: &mut Backend, event: Event) {
+pub fn drive(state: &mut TuiState, backend: &mut Backend, event: Event) -> Vec<Effect> {
     let mut effects = state.apply(event);
+    state.refresh_file_links();
+    let returned = effects.clone();
     let refresh = effects.iter().any(|effect| *effect == Effect::RefreshUsage);
     effects.retain(|effect| *effect != Effect::RefreshUsage);
     backend.dispatch(effects);
@@ -189,6 +192,7 @@ pub fn drive(state: &mut TuiState, backend: &mut Backend, event: Event) {
     {
         refresh_usage(state);
     }
+    returned
 }
 
 pub fn osc_title_sequence(title: &str) -> String {
@@ -253,12 +257,58 @@ pub fn initial_theme() -> Option<String> {
 pub fn run() -> io::Result<()> {
     let mut guard = TerminalGuard::enter()?;
     let mut terminal = Terminal::new(CrosstermBackend::new(io::stdout()))?;
-    let result = event_loop(&mut terminal);
+    let result = event_loop(&mut terminal, &mut guard);
     guard.restore();
     result
 }
 
-fn event_loop(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> io::Result<()> {
+fn handle_open_effects(
+    effects: &[Effect],
+    state: &mut TuiState,
+    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    guard: &mut TerminalGuard,
+) -> io::Result<()> {
+    for effect in effects {
+        let Effect::OpenFile { path, line } = effect else {
+            continue;
+        };
+        let config = tipple_config::load().unwrap_or_default();
+        let editor = crate::fileopen::resolve_editor_from_env(config.general.editor.as_deref());
+        let reference = crate::fileopen::FileRef {
+            path: path.clone(),
+            line: *line,
+        };
+        let args = editor.for_file(&reference);
+        guard.restore();
+        let _ = stdout().flush();
+        let status = std::process::Command::new(&editor.program)
+            .args(&args)
+            .current_dir(&state.cwd)
+            .status();
+        guard.resume()?;
+        let _ = terminal.clear();
+        match status {
+            Ok(status) if !status.success() => {
+                state.apply(Event::App(AppEvent::Info(format!(
+                    "editor exited with status {status}"
+                ))));
+            }
+            Err(err) => {
+                state.apply(Event::App(AppEvent::Info(format!(
+                    "failed to launch {}: {err}",
+                    editor.program
+                ))));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn event_loop(
+    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    guard: &mut TerminalGuard,
+) -> io::Result<()> {
     let prefs = load_prefs();
     let mut state = TuiState::new();
     state.sidebar_width = prefs.sidebar_width;
@@ -328,6 +378,7 @@ fn event_loop(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> io::Resu
             dirty: context.dirty,
         }));
         state.memory_entries = crate::memory::load_entries(&state.cwd);
+        state.refresh_file_links();
     }
     let mut last = Instant::now();
     let mut last_title = String::new();
@@ -344,22 +395,28 @@ fn event_loop(terminal: &mut Terminal<CrosstermBackend<io::Stdout>>) -> io::Resu
         if ct_event::poll(timeout)? {
             match ct_event::read()? {
                 CtEvent::Key(key) if key.kind == KeyEventKind::Press => {
-                    drive(&mut state, &mut backend, Event::Key(key));
+                    let effects = drive(&mut state, &mut backend, Event::Key(key));
+                    handle_open_effects(&effects, &mut state, terminal, guard)?;
                 }
                 CtEvent::Mouse(mouse) => {
-                    drive(&mut state, &mut backend, Event::Mouse(mouse));
+                    let effects = drive(&mut state, &mut backend, Event::Mouse(mouse));
+                    handle_open_effects(&effects, &mut state, terminal, guard)?;
                 }
                 CtEvent::Resize(width, height) => {
-                    drive(&mut state, &mut backend, Event::Resize(width, height));
+                    let effects = drive(&mut state, &mut backend, Event::Resize(width, height));
+                    handle_open_effects(&effects, &mut state, terminal, guard)?;
                 }
                 CtEvent::Paste(text) => {
-                    drive(&mut state, &mut backend, Event::Paste(text));
+                    let effects = drive(&mut state, &mut backend, Event::Paste(text));
+                    handle_open_effects(&effects, &mut state, terminal, guard)?;
                 }
                 CtEvent::FocusGained => {
-                    drive(&mut state, &mut backend, Event::Focus(true));
+                    let effects = drive(&mut state, &mut backend, Event::Focus(true));
+                    handle_open_effects(&effects, &mut state, terminal, guard)?;
                 }
                 CtEvent::FocusLost => {
-                    drive(&mut state, &mut backend, Event::Focus(false));
+                    let effects = drive(&mut state, &mut backend, Event::Focus(false));
+                    handle_open_effects(&effects, &mut state, terminal, guard)?;
                 }
                 _ => {}
             }

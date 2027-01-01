@@ -49,6 +49,16 @@ impl TerminalGuard {
             self.active = false;
         }
     }
+
+    pub fn resume(&mut self) -> io::Result<()> {
+        if !self.active {
+            enable_raw_mode()?;
+            let mut out = stdout();
+            execute!(out, EnterAlternateScreen, EnableMouseCapture)?;
+            self.active = true;
+        }
+        Ok(())
+    }
 }
 
 impl Drop for TerminalGuard {
