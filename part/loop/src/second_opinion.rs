@@ -422,11 +422,182 @@ pub async fn run_second_opinion(
     SecondOpinionOutcome::Unavailable { warnings }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConsensusDecision {
+    pub approved: bool,
+    pub reason: String,
+    pub provider: String,
+    pub model: String,
+}
+
+fn strip_fenced(text: &str) -> &str {
+    let trimmed = text.trim();
+    if trimmed.starts_with("```") {
+        let without_open = trimmed
+            .split_once('\n')
+            .map(|(_, rest)| rest)
+            .unwrap_or(trimmed);
+        without_open
+            .rsplit_once("```")
+            .map(|(body, _)| body)
+            .unwrap_or(without_open)
+            .trim()
+    } else {
+        trimmed
+    }
+}
+
+pub fn parse_consensus_output(
+    text: &str,
+    provider: &str,
+    model: &str,
+) -> Result<ConsensusDecision, String> {
+    let unfenced = strip_fenced(text);
+    let json_text = match (unfenced.find('{'), unfenced.rfind('}')) {
+        (Some(start), Some(end)) if end > start => &unfenced[start..=end],
+        _ => unfenced,
+    };
+    let value: Value = serde_json::from_str(json_text)
+        .map_err(|err| format!("consensus reviewer returned invalid JSON: {err}"))?;
+    let approved = match value.get("approved") {
+        Some(Value::Bool(value)) => *value,
+        Some(Value::String(value)) => verdict_is_approved(value)?,
+        _ => match value.get("verdict").and_then(Value::as_str) {
+            Some(value) => verdict_is_approved(value)?,
+            None => return Err("consensus reviewer response is missing approved".to_string()),
+        },
+    };
+    let reason = value
+        .get("reason")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let reason = if reason.is_empty() {
+        if approved {
+            "approved by consensus reviewer".to_string()
+        } else {
+            "rejected by consensus reviewer".to_string()
+        }
+    } else {
+        reason
+    };
+    Ok(ConsensusDecision {
+        approved,
+        reason,
+        provider: provider.to_string(),
+        model: model.to_string(),
+    })
+}
+
+fn verdict_is_approved(value: &str) -> Result<bool, String> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "true" | "yes" | "approve" | "approved" => Ok(true),
+        "false" | "no" | "reject" | "rejected" => Ok(false),
+        other => Err(format!(
+            "consensus reviewer returned unknown verdict `{other}`"
+        )),
+    }
+}
+
+pub async fn review_consensus(
+    config: &SecondOpinionConfig,
+    tool: &str,
+    args: &Value,
+    routes: &[Route],
+    providers: &BTreeMap<String, Arc<dyn Provider>>,
+) -> Result<ConsensusDecision, String> {
+    if routes.is_empty() {
+        return Err("no different reviewer model route is configured".to_string());
+    }
+    let proposed = serde_json::to_string_pretty(args).unwrap_or_default();
+    let proposed: String = proposed.chars().take(24_000).collect();
+    let prompt = format!(
+        "Approve or reject this proposed code change before it is applied.\n\nTool: {tool}\nArguments:\n```json\n{proposed}\n```\nRespond with JSON only: {{\"approved\":true,\"reason\":\"one sentence\"}}"
+    );
+    let mut last_error = String::new();
+    for route in routes {
+        let wanted = route.provider.to_ascii_lowercase();
+        let Some(provider) = providers.get(&wanted).cloned() else {
+            last_error = format!(
+                "consensus reviewer provider {} is not available",
+                route.provider
+            );
+            continue;
+        };
+        let request = ChatRequest {
+            model: route.model.clone(),
+            messages: vec![Message::new(
+                ProviderRole::User,
+                vec![tipple_provider::Content::text(prompt.clone())],
+            )],
+            system: Some(
+                "You are a second-model reviewer. Approve only changes that are safe and correct. Output JSON only."
+                    .to_string(),
+            ),
+            tools: Vec::new(),
+            max_tokens: Some(400),
+            temperature: Some(0.0),
+            stop_sequences: Vec::new(),
+            thinking_budget_tokens: route.thinking_budget_tokens,
+        };
+        let timeout = Duration::from_secs(config.timeout_secs.max(1));
+        let collect = async {
+            let mut stream = provider
+                .stream_chat(request)
+                .await
+                .map_err(|err: ProviderError| err.to_string())?;
+            let mut text = String::new();
+            while let Some(event) = stream.next().await {
+                match event.map_err(|err| err.to_string())? {
+                    StreamEvent::TextDelta { text: delta } => text.push_str(&delta),
+                    StreamEvent::Done { .. } => break,
+                    _ => {}
+                }
+            }
+            Ok::<String, String>(text)
+        };
+        match tokio::time::timeout(timeout, collect).await {
+            Ok(Ok(text)) => match parse_consensus_output(&text, &route.provider, &route.model) {
+                Ok(decision) => return Ok(decision),
+                Err(err) => last_error = err,
+            },
+            Ok(Err(err)) => last_error = format!("reviewer {} failed: {err}", route.label()),
+            Err(_) => last_error = format!("reviewer {} timed out", route.label()),
+        }
+    }
+    Err(last_error)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::Mutex;
     use tipple_provider::{ModelInfo, TokenUsage};
+
+    #[test]
+    fn consensus_parses_approve_and_reject_responses() {
+        let approved = parse_consensus_output(
+            "```json\n{\"approved\":true,\"reason\":\"safe edit\"}\n```",
+            "mock",
+            "reviewer",
+        )
+        .unwrap();
+        assert!(approved.approved);
+        assert_eq!(approved.reason, "safe edit");
+        assert_eq!(approved.provider, "mock");
+        assert_eq!(approved.model, "reviewer");
+        let rejected = parse_consensus_output(
+            "{\"verdict\":\"reject\",\"reason\":\"drops the guard\"}",
+            "mock",
+            "reviewer",
+        )
+        .unwrap();
+        assert!(!rejected.approved);
+        assert_eq!(rejected.reason, "drops the guard");
+        assert!(parse_consensus_output("not json", "mock", "reviewer").is_err());
+        assert!(parse_consensus_output("{\"approved\":\"maybe\"}", "mock", "reviewer").is_err());
+    }
 
     struct ScriptedProvider {
         replies: Mutex<Vec<Result<Vec<StreamEvent>, ProviderError>>>,

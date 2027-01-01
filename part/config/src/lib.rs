@@ -617,6 +617,9 @@ pub struct SecondOpinionConfig {
     pub blocking_severities: Vec<String>,
     pub timeout_secs: u64,
     pub fallback: Vec<ModelRouteConfig>,
+    pub consensus: bool,
+    pub consensus_tools: Vec<String>,
+    pub block_on_unavailable: bool,
 }
 
 impl Default for SecondOpinionConfig {
@@ -630,6 +633,13 @@ impl Default for SecondOpinionConfig {
             blocking_severities: vec!["critical".to_string(), "high".to_string()],
             timeout_secs: 45,
             fallback: Vec::new(),
+            consensus: false,
+            consensus_tools: vec![
+                "write".to_string(),
+                "edit".to_string(),
+                "apply_patch".to_string(),
+            ],
+            block_on_unavailable: false,
         }
     }
 }

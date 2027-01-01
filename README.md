@@ -154,6 +154,10 @@ writes `config.toml` for you.
   creation, log/blame, and conflict resolution. The status bar shows the short
   workspace path, git branch with dirty count, agent mode, permission mode, and an
   undo hint when checkpoints exist.
+- Consensus edits: `[second_opinion] consensus = true` asks a different model
+  route to approve each `write`/`edit`/`apply_patch` tool call before it runs,
+  rejecting unsafe changes with the reviewer's reason (set `consensus_tools`
+  to change the gated tools or `block_on_unavailable` to fail closed).
 - Update notice: the TUI checks GitHub releases at most once a day (cached
   in the state dir, never blocking startup) and shows an `update available`
   hint in the status bar; turn it off with `[general] check_for_updates = false`.

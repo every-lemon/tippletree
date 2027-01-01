@@ -565,8 +565,15 @@ See [review.md](review.md) for controls.
 | `blocking_severities` | array | `["critical", "high"]` | severities that require resolution or a logged override |
 | `timeout_secs` | integer | `45` | per-route reviewer timeout before falling back |
 | `fallback` | array | `[]` | optional `[[second_opinion.fallback]]` routes with `model`/`provider` |
+| `consensus` | bool | `false` | require a second model to approve high-risk tool calls before they run |
+| `consensus_tools` | array | `["write", "edit", "apply_patch"]` | tools gated by consensus approval |
+| `block_on_unavailable` | bool | `false` | reject gated calls when no reviewer route is reachable instead of warning and allowing |
 
 Reviewer routes reuse `[roles.reviewer]` and `[general].fallback_models`.
+With `consensus = true`, each gated tool call is sent to a reviewer model with a
+different route before it executes; a rejection returns an error tool result to
+the agent instead of applying the change, and an unreachable reviewer warns and
+allows unless `block_on_unavailable = true`.
 See [review.md](review.md#second-opinion-review-gate) for controls.
 
 ### `[subagents]`
