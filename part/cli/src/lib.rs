@@ -2504,6 +2504,28 @@ pub struct WatchArgs {
     pub fix: Option<String>,
     #[arg(long, help = "Do not run the agent to fix failures")]
     pub no_agent: bool,
+    #[arg(long, help = "Watch workspace files and re-run the command on changes")]
+    pub rerun: bool,
+    #[arg(
+        long,
+        default_value_t = 300,
+        help = "Debounce window in milliseconds before rerunning"
+    )]
+    pub debounce_ms: u64,
+    #[arg(
+        long,
+        default_value_t = 250,
+        help = "Filesystem poll interval in milliseconds"
+    )]
+    pub poll_ms: u64,
+    #[arg(
+        long,
+        default_value_t = 0,
+        help = "Stop after this many runs (0 = unlimited)"
+    )]
+    pub max_runs: usize,
+    #[arg(long, help = "Clear the screen before each run")]
+    pub clear: bool,
 }
 
 #[derive(Args, Debug)]
