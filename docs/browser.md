@@ -40,8 +40,9 @@ creates one) and attaches to it.
 | `status` | none | current `location.href` and `document.title` |
 | `close` | none | shuts down the browser process and removes its temporary profile |
 
-`timeout_ms` bounds navigation and `wait_for` waits (default 15000, maximum
-120000). Navigation only accepts `http://`, `https://`, and `about:blank`;
+`timeout_ms` bounds navigation and `wait_for` waits and sets the deadline for
+each DevTools reply (default 15000, maximum 120000). Navigation only accepts
+`http://`, `https://`, and `about:blank`;
 `javascript:` and `file:` URLs are rejected. Screenshot paths go through the
 sandbox write check and parent directories are created. Tool output is capped
 at 20000 characters; the screenshot image is attached when it fits the 5 MiB
@@ -64,7 +65,8 @@ image limit.
 
 The tool speaks CDP over a minimal built-in WebSocket client: it performs the
 HTTP upgrade handshake, masks client frames, reassembles fragmented messages,
-answers ping frames, and rejects frames over 64 MiB. Each command waits for the
-matching `id` reply and ignores asynchronous protocol events. Errors from the
+answers ping frames, rejects frames over 64 MiB, and rejects a reassembled
+message past 64 MiB. Each command waits for the matching `id` reply within
+`timeout_ms` and ignores asynchronous protocol events. Errors from the
 browser (missing elements, script exceptions, failed commands) come back as
 tool errors without killing the session.

@@ -444,3 +444,130 @@ async fn run_worker(
     }
     result
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn specs() -> Vec<WorkerSpec> {
+        vec![
+            WorkerSpec::new("w2", "second")
+                .kind("explore")
+                .max_turns(3)
+                .budget_tokens(1000),
+            WorkerSpec::new("w1", "first"),
+        ]
+    }
+
+    #[test]
+    fn worker_spec_builders_and_serialization() {
+        let spec = WorkerSpec::new("w1", "do the thing");
+        assert_eq!(spec.id, "w1");
+        assert_eq!(spec.prompt, "do the thing");
+        assert_eq!(spec.kind, "general");
+        assert_eq!(spec.max_turns, None);
+        assert_eq!(spec.budget_tokens, None);
+        let encoded = serde_json::to_value(&spec).unwrap();
+        assert!(encoded.get("max_turns").is_none());
+        assert!(encoded.get("budget_tokens").is_none());
+        let full = spec.kind("review").max_turns(5).budget_tokens(2500);
+        assert_eq!(full.kind, "review");
+        assert_eq!(full.max_turns, Some(5));
+        assert_eq!(full.budget_tokens, Some(2500));
+        let encoded = serde_json::to_value(&full).unwrap();
+        assert_eq!(encoded["max_turns"], 5);
+        assert_eq!(encoded["budget_tokens"], 2500);
+        assert_eq!(
+            serde_json::to_string(&WorkerStatus::BudgetExhausted).unwrap(),
+            "\"budget_exhausted\""
+        );
+    }
+
+    #[test]
+    fn pool_budget_defaults_and_builders() {
+        let budget = PoolBudget::default();
+        assert_eq!(budget.max_parallel, 4);
+        assert_eq!(budget.per_worker_tokens, None);
+        assert_eq!(budget.total_tokens, None);
+        let budget = PoolBudget::new(0).per_worker_tokens(100).total_tokens(500);
+        assert_eq!(budget.max_parallel, 1);
+        assert_eq!(budget.per_worker_tokens, Some(100));
+        assert_eq!(budget.total_tokens, Some(500));
+    }
+
+    #[test]
+    fn handle_lists_workers_and_tracks_cancellation() {
+        let (pool, handle) = WorkerPool::new(specs(), PoolBudget::new(2));
+        assert_eq!(pool.budget().max_parallel, 2);
+        assert_eq!(
+            handle.worker_ids(),
+            vec!["w1".to_string(), "w2".to_string()]
+        );
+        assert!(!handle.cancel_worker("missing"));
+        assert!(!handle.is_cancelled("w1"));
+        assert!(handle.cancel_worker("w1"));
+        assert!(handle.is_cancelled("w1"));
+        assert!(!handle.is_cancelled("w2"));
+        handle.cancel_all();
+        assert!(handle.is_cancelled("w2"));
+        assert!(!handle.is_cancelled("missing"));
+    }
+
+    #[test]
+    fn handle_steers_known_workers_only_and_queues_in_order() {
+        let (_pool, handle) = WorkerPool::new(specs(), PoolBudget::new(1));
+        assert!(!handle.steer("missing", "hello"));
+        assert!(!handle.steer("w1", "   "));
+        assert!(handle.steer("w1", "step one"));
+        assert!(handle.steer("w1", "step two"));
+        assert!(handle.steer("w2", "other"));
+        assert_eq!(
+            handle.take_steer("w1"),
+            vec!["step one".to_string(), "step two".to_string()]
+        );
+        assert!(handle.take_steer("w1").is_empty());
+        assert_eq!(handle.take_steer("w2"), vec!["other".to_string()]);
+        assert!(handle.take_steer("missing").is_empty());
+    }
+
+    #[test]
+    fn cancellation_signals_are_scoped_per_worker() {
+        let (_pool, handle) = WorkerPool::new(specs(), PoolBudget::new(1));
+        let signal = handle.signal("w1");
+        assert!(!signal.is_cancelled());
+        handle.cancel_worker("w1");
+        assert!(signal.is_cancelled());
+        let other = handle.signal("w2");
+        assert!(!other.is_cancelled());
+        let missing = handle.signal("missing");
+        assert!(!missing.is_cancelled());
+    }
+
+    #[test]
+    fn pool_report_counts_completed_workers_and_finds_results() {
+        let mut report = PoolReport::default();
+        report.results.push(WorkerResult::blank(
+            &WorkerSpec::new("a", "p"),
+            WorkerStatus::Completed,
+        ));
+        report.results.push(WorkerResult::blank(
+            &WorkerSpec::new("b", "p"),
+            WorkerStatus::Failed,
+        ));
+        report.results.push(WorkerResult::blank(
+            &WorkerSpec::new("c", "p"),
+            WorkerStatus::Cancelled,
+        ));
+        assert_eq!(report.completed(), 1);
+        let failed = report.result("b").unwrap();
+        assert_eq!(failed.status, WorkerStatus::Failed);
+        assert_eq!(failed.error, None);
+        assert_eq!(failed.turns, 0);
+        assert_eq!(report.result("a").unwrap().final_text, "");
+        assert!(report.result("zzz").is_none());
+        let encoded = serde_json::to_value(&report).unwrap();
+        assert!(encoded.get("total_cost_usd").is_none());
+        assert_eq!(encoded["results"][0]["status"], "completed");
+        assert!(encoded["results"][0].get("cost_usd").is_none());
+    }
+}
