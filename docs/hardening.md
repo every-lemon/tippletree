@@ -21,6 +21,7 @@ Timing-sensitive integration tests repeat in a separate CI workflow so intermitt
 - The app-server accepts NDJSON lines and Content-Length frames up to 64 KiB per header line and 16 MiB per frame. Oversized input returns an `InvalidData` I/O error instead of allocating an unbounded buffer.
 - The provider event-stream decoder rejects frame declarations larger than 16 MiB, clears malformed buffers, and caps partial buffer accumulation.
 - The SSE parser caps a partial unterminated line buffer at 16 MiB and accumulated event data at 8 MiB, dropping oversized malformed events and recovering on the next frame.
+- The browser DevTools websocket caps a message assembled across continuation frames at 64 MiB and bounds every DevTools call by the tool's `timeout_ms`.
 - Tool output, file reads, image reads, update downloads, and provider response decoding keep their existing explicit input and output caps.
 
 ## Reviewed panic-capable sites

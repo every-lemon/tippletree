@@ -16,6 +16,7 @@ use tipple_sandbox::PathMode;
 
 const MAX_OUTPUT_CHARS: usize = 20_000;
 const MAX_FRAME_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_MESSAGE_BYTES: u64 = 64 * 1024 * 1024;
 const DEFAULT_TIMEOUT_MS: u64 = 15_000;
 const MAX_TIMEOUT_MS: u64 = 120_000;
 const DEFAULT_SCREENSHOT: &str = "screenshot.png";
@@ -59,6 +60,7 @@ struct BrowserSession {
     ws: WsClient,
     profile: Option<PathBuf>,
     next_id: u64,
+    call_timeout: Duration,
 }
 
 fn base64_encode(bytes: &[u8]) -> String {
@@ -225,6 +227,10 @@ impl WsClient {
     }
 
     async fn read_message(&mut self) -> Result<String, String> {
+        self.read_message_capped(MAX_MESSAGE_BYTES).await
+    }
+
+    async fn read_message_capped(&mut self, max_bytes: u64) -> Result<String, String> {
         let mut assembled = Vec::new();
         loop {
             let header = self.read_bytes(2).await?;
@@ -250,6 +256,9 @@ impl WsClient {
             }
             if length > MAX_FRAME_BYTES {
                 return Err("browser frame exceeds size limit".to_string());
+            }
+            if matches!(opcode, 0x0 | 0x1 | 0x2) && assembled.len() as u64 + length > max_bytes {
+                return Err("browser message exceeds size limit".to_string());
             }
             let mask = if masked {
                 Some(self.read_bytes(4).await?)
@@ -464,6 +473,7 @@ impl BrowserSession {
                 ws,
                 profile: Some(profile),
                 next_id: 0,
+                call_timeout: Duration::from_millis(DEFAULT_TIMEOUT_MS),
             });
         }
         Err(format!(
@@ -479,6 +489,7 @@ impl BrowserSession {
             ws,
             profile: None,
             next_id: 0,
+            call_timeout: Duration::from_millis(DEFAULT_TIMEOUT_MS),
         })
     }
 
@@ -487,8 +498,12 @@ impl BrowserSession {
         let id = self.next_id;
         let message = json!({"id": id, "method": method, "params": params});
         self.ws.send_text(&message.to_string()).await?;
+        let timeout = self.call_timeout;
+        let deadline = tokio::time::Instant::now() + timeout;
         loop {
-            let text = self.ws.read_message().await?;
+            let text = tokio::time::timeout_at(deadline, self.ws.read_message())
+                .await
+                .map_err(|_| format!("{method} timed out after {} ms", timeout.as_millis()))??;
             let value: Value = match serde_json::from_str(&text) {
                 Ok(value) => value,
                 Err(_) => continue,
@@ -705,6 +720,7 @@ impl Tool for BrowserTool {
                 "browser",
             ));
         };
+        session.call_timeout = Duration::from_millis(timeout_ms);
         let outcome: Result<
             (String, Vec<tipple_provider::ImageContent>, ToolKind, String),
             String,
@@ -1075,6 +1091,86 @@ mod tests {
         let mut session = BrowserSession::connect_existing(&url).await.unwrap();
         let value = session.evaluate("1 + 1").await.unwrap();
         assert_eq!(value, json!("ok"));
+        server.abort();
+    }
+
+    async fn accept_websocket(listener: TcpListener) -> tokio::net::TcpStream {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut buffer = Vec::new();
+        let mut chunk = [0u8; 1024];
+        loop {
+            let read = socket.read(&mut chunk).await.unwrap();
+            if read == 0 {
+                break;
+            }
+            buffer.extend_from_slice(&chunk[..read]);
+            if buffer.windows(4).any(|window| window == b"\r\n\r\n") {
+                break;
+            }
+        }
+        socket
+            .write_all(
+                b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: test\r\n\r\n",
+            )
+            .await
+            .unwrap();
+        socket
+    }
+
+    fn server_frame(fin: bool, opcode: u8, payload: &[u8]) -> Vec<u8> {
+        let mut frame = Vec::new();
+        frame.push((if fin { 0x80 } else { 0 }) | opcode);
+        frame.push(payload.len() as u8);
+        frame.extend_from_slice(payload);
+        frame
+    }
+
+    #[tokio::test]
+    async fn call_times_out_when_devtools_stops_answering() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let mut socket = accept_websocket(listener).await;
+            let mut request = [0u8; 1024];
+            let _ = socket.read(&mut request).await;
+            tokio::time::sleep(Duration::from_secs(30)).await;
+        });
+        let mut session = BrowserSession::connect_existing(&format!("ws://{addr}/devtools/page/1"))
+            .await
+            .unwrap();
+        session.call_timeout = Duration::from_millis(50);
+        let started = tokio::time::Instant::now();
+        let error = session.evaluate("1 + 1").await.unwrap_err();
+        assert!(error.contains("timed out after 50 ms"), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(5));
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn read_message_rejects_fragments_past_the_message_cap() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let mut socket = accept_websocket(listener).await;
+            socket
+                .write_all(&server_frame(false, 0x1, b"abcd"))
+                .await
+                .unwrap();
+            socket
+                .write_all(&server_frame(false, 0x0, b"efgh"))
+                .await
+                .unwrap();
+            socket
+                .write_all(&server_frame(true, 0x0, b"i"))
+                .await
+                .unwrap();
+            tokio::time::sleep(Duration::from_secs(30)).await;
+        });
+        let mut client = WsClient::connect(&format!("ws://{addr}/devtools/page/1"))
+            .await
+            .unwrap();
+        let error = client.read_message_capped(8).await.unwrap_err();
+        assert!(error.contains("message exceeds size limit"), "{error}");
         server.abort();
     }
 
