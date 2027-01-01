@@ -1988,6 +1988,8 @@ pub enum RemoteAction {
     Status {
         #[arg(long, help = "Workspace directory (defaults to the working directory)")]
         cwd: Option<PathBuf>,
+        #[arg(long, help = "Emit the status as JSON")]
+        json: bool,
     },
     #[command(about = "Run a shell command on the configured remote target")]
     Run {
@@ -1997,6 +1999,8 @@ pub enum RemoteAction {
         cwd: Option<PathBuf>,
         #[arg(long, help = "Timeout in milliseconds")]
         timeout_ms: Option<u64>,
+        #[arg(long, help = "Emit the run result as JSON")]
+        json: bool,
         #[arg(
             trailing_var_arg = true,
             allow_hyphen_values = true,
@@ -2008,6 +2012,8 @@ pub enum RemoteAction {
     Sync {
         #[arg(long, help = "Workspace directory (defaults to the working directory)")]
         cwd: Option<PathBuf>,
+        #[arg(long, help = "Emit the sync result as JSON")]
+        json: bool,
     },
 }
 
@@ -2550,6 +2556,8 @@ pub fn auth_status_rows(
             tipple_config::describe_reference(reference)
         } else if config_set {
             "config (plaintext; run `tipple auth migrate`)".to_string()
+        } else if matches!(*provider, "ollama" | "llamacpp") {
+            "not required (local server)".to_string()
         } else {
             "not set".to_string()
         };
@@ -7084,19 +7092,35 @@ async fn remote_command(args: RemoteArgs) -> Output {
     };
     let current = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     match args.action {
-        None | Some(RemoteAction::Status { cwd: None }) => {
+        None => {
             let status = tipple_tools::remote::status(&config.remote, &current);
             Output::ok(tipple_tools::remote::format_status(&status))
         }
-        Some(RemoteAction::Status { cwd: Some(dir) }) => {
+        Some(RemoteAction::Status { cwd: None, json }) => {
+            let status = tipple_tools::remote::status(&config.remote, &current);
+            if json {
+                Output::ok(remote_status_json(&status))
+            } else {
+                Output::ok(tipple_tools::remote::format_status(&status))
+            }
+        }
+        Some(RemoteAction::Status {
+            cwd: Some(dir),
+            json,
+        }) => {
             let root = resolve_cli_cwd(&dir);
             let status = tipple_tools::remote::status(&config.remote, &root);
-            Output::ok(tipple_tools::remote::format_status(&status))
+            if json {
+                Output::ok(remote_status_json(&status))
+            } else {
+                Output::ok(tipple_tools::remote::format_status(&status))
+            }
         }
         Some(RemoteAction::Run {
             target,
             cwd,
             timeout_ms,
+            json,
             command,
         }) => {
             let text = command.join(" ");
@@ -7119,31 +7143,77 @@ async fn remote_command(args: RemoteArgs) -> Output {
             .await
             {
                 Ok(run) => {
-                    let mut stdout = run.output;
-                    if !stdout.is_empty() && !stdout.ends_with('\n') {
-                        stdout.push('\n');
-                    }
-                    Output {
-                        stdout,
-                        stderr: String::new(),
-                        code: run.exit_code,
+                    if json {
+                        let value = serde_json::json!({
+                            "target": run.target,
+                            "output": run.output,
+                            "exit_code": run.exit_code,
+                            "timed_out": run.timed_out,
+                        });
+                        Output {
+                            stdout: format!(
+                                "{}\n",
+                                serde_json::to_string_pretty(&value).unwrap_or_default()
+                            ),
+                            stderr: String::new(),
+                            code: run.exit_code,
+                        }
+                    } else {
+                        let mut stdout = run.output;
+                        if !stdout.is_empty() && !stdout.ends_with('\n') {
+                            stdout.push('\n');
+                        }
+                        Output {
+                            stdout,
+                            stderr: String::new(),
+                            code: run.exit_code,
+                        }
                     }
                 }
                 Err(err) => Output::error(format!("tipple remote run: {err}")),
             }
         }
-        Some(RemoteAction::Sync { cwd }) => {
+        Some(RemoteAction::Sync { cwd, json }) => {
             let root = cwd
                 .as_deref()
                 .map(resolve_cli_cwd)
                 .unwrap_or_else(|| current.clone());
             let workspace = remote_workspace(&config, &root);
             match tipple_tools::remote::sync_workspace(&config.remote, &workspace, None).await {
-                Ok(report) => Output::ok(format!("{report}\n")),
+                Ok(report) => {
+                    if json {
+                        let value = serde_json::json!({
+                            "synced": true,
+                            "message": report,
+                        });
+                        Output::ok(serde_json::to_string_pretty(&value).unwrap_or_default())
+                    } else {
+                        Output::ok(format!("{report}\n"))
+                    }
+                }
                 Err(err) => Output::error(format!("tipple remote sync: {err}")),
             }
         }
     }
+}
+
+fn remote_status_json(status: &tipple_tools::remote::RemoteStatus) -> String {
+    let value = serde_json::json!({
+        "target": status.target,
+        "docker": status.docker_program,
+        "ssh": status.ssh_program,
+        "rsync": status.rsync_program,
+        "devcontainer_config": status
+            .devcontainer_config
+            .as_ref()
+            .map(|path| path.display().to_string()),
+        "devcontainer_image": status.devcontainer_image,
+        "docker_image": status.docker_image,
+        "docker_container": status.docker_container,
+        "ssh_destination": status.ssh_destination,
+        "workspace": status.workspace.display().to_string(),
+    });
+    serde_json::to_string_pretty(&value).unwrap_or_default()
 }
 
 fn resolve_cli_cwd(dir: &Path) -> PathBuf {
@@ -7996,6 +8066,8 @@ mod tests {
         assert!(find("anthropic").starts_with("config"));
         assert!(find("openai").starts_with("env (OPENAI_API_KEY)"));
         assert_eq!(find("groq"), "not set");
+        assert_eq!(find("ollama"), "not required (local server)");
+        assert_eq!(find("llamacpp"), "not required (local server)");
         let text = format_auth_status(&rows);
         assert!(text.contains("anthropic"));
     }
