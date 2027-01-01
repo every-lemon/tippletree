@@ -40,6 +40,7 @@ file by hand; rerun `tipple docs generate` after adding or changing a tool.
 | `git_worktree` | ask | List, create, or remove git worktrees |
 | `glob` | allow | Find files matching a glob pattern relative to the working directory |
 | `grep` | allow | Search files for a regular expression and return matching lines |
+| `http_request` | from config | Call an HTTP API: method, URL, query, headers, JSON/form/text body, secret-referenced auth, timeout and redirect control, with secret-redacted response output |
 | `issue_assign` | from config | Assign a GitHub issue to a user |
 | `issue_close` | from config | Close an issue on GitHub Issues or Linear |
 | `issue_comment` | from config | Add a comment to an issue on GitHub Issues or Linear |
