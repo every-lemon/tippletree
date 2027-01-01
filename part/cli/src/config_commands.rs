@@ -303,6 +303,50 @@ pub fn validate_config(
         ));
     }
 
+    let backend = config.semantic_search.backend.trim().to_ascii_lowercase();
+    if !matches!(backend.as_str(), "auto" | "fallback" | "ollama" | "openai") {
+        issues.push(ConfigIssue::error(
+            "semantic_search.backend",
+            format!(
+                "unknown backend `{}` (expected auto, fallback, ollama, or openai)",
+                config.semantic_search.backend
+            ),
+        ));
+    }
+    if config.semantic_search.chunk_lines < 5 {
+        issues.push(ConfigIssue::error(
+            "semantic_search.chunk_lines",
+            format!(
+                "must be at least 5, got {}",
+                config.semantic_search.chunk_lines
+            ),
+        ));
+    }
+    if config.semantic_search.max_file_bytes < 1024 {
+        issues.push(ConfigIssue::error(
+            "semantic_search.max_file_bytes",
+            format!(
+                "must be at least 1024, got {}",
+                config.semantic_search.max_file_bytes
+            ),
+        ));
+    }
+    if config.semantic_search.max_results == 0 {
+        issues.push(ConfigIssue::error(
+            "semantic_search.max_results",
+            "must be at least 1",
+        ));
+    }
+    if config.semantic_search.timeout_ms < 100 {
+        issues.push(ConfigIssue::error(
+            "semantic_search.timeout_ms",
+            format!(
+                "must be at least 100, got {}",
+                config.semantic_search.timeout_ms
+            ),
+        ));
+    }
+
     if let Some(editor) = &config.general.editor {
         match EditorCommand::from_setting(editor) {
             None => issues.push(ConfigIssue::error(
@@ -520,6 +564,45 @@ pub fn apply_config_set(
                 config.general.theme = theme.clone();
                 Ok(format!("general.theme = {theme}"))
             }
+        }
+        "semantic_search.backend" => {
+            let lowered = value.to_ascii_lowercase();
+            if !matches!(lowered.as_str(), "auto" | "fallback" | "ollama" | "openai") {
+                Err(format!(
+                    "semantic_search.backend: expected auto, fallback, ollama, or openai, got `{value}`"
+                ))
+            } else {
+                config.semantic_search.backend = lowered.clone();
+                Ok(format!("semantic_search.backend = {lowered}"))
+            }
+        }
+        "semantic_search.base_url" => {
+            if is_unset(value) {
+                config.semantic_search.base_url = None;
+                Ok("semantic_search.base_url = (unset)".to_string())
+            } else {
+                config.semantic_search.base_url = Some(value.to_string());
+                Ok(format!("semantic_search.base_url = {value}"))
+            }
+        }
+        "semantic_search.model" => {
+            if is_unset(value) {
+                config.semantic_search.model = None;
+                Ok("semantic_search.model = (unset)".to_string())
+            } else {
+                config.semantic_search.model = Some(value.to_string());
+                Ok(format!("semantic_search.model = {value}"))
+            }
+        }
+        "semantic_search.max_results" => {
+            let parsed = parse_usize(key, value, 1)?;
+            config.semantic_search.max_results = parsed;
+            Ok(format!("semantic_search.max_results = {parsed}"))
+        }
+        "semantic_search.chunk_lines" => {
+            let parsed = parse_usize(key, value, 5)?;
+            config.semantic_search.chunk_lines = parsed;
+            Ok(format!("semantic_search.chunk_lines = {parsed}"))
         }
         "general.editor" => {
             if is_unset(value) {

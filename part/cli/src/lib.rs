@@ -953,6 +953,8 @@ pub enum Command {
     Plugins(PluginsArgs),
     #[command(about = "List and run eval suites for regression testing")]
     Eval(EvalArgs),
+    #[command(about = "Search code semantically with a local index")]
+    Search(SearchArgs),
     #[command(about = "List built-in and custom themes")]
     Themes(ThemesArgs),
     #[command(about = "Run git commands in the workspace")]
@@ -976,6 +978,25 @@ pub enum Command {
         #[arg(help = "Target shell")]
         shell: Shell,
     },
+}
+
+#[derive(Args, Debug)]
+pub struct SearchArgs {
+    #[arg(help = "Query text")]
+    pub query: Vec<String>,
+    #[arg(
+        long,
+        help = "Use the local semantic index (embedding or offline token ranking)"
+    )]
+    pub semantic: bool,
+    #[arg(long, help = "Rebuild the semantic index from scratch")]
+    pub rebuild: bool,
+    #[arg(long, help = "Directory to search (defaults to the working directory)")]
+    pub cwd: Option<PathBuf>,
+    #[arg(long, help = "Maximum number of results")]
+    pub limit: Option<usize>,
+    #[arg(long, help = "Emit results as JSON")]
+    pub json: bool,
 }
 
 #[derive(Args, Debug)]
@@ -3907,6 +3928,113 @@ fn config_command(args: ConfigArgs) -> Output {
     }
 }
 
+pub fn format_semantic_results(
+    query: &str,
+    outcome: &tipple_tools::semantic::SemanticOutcome,
+) -> String {
+    let mut out = String::new();
+    out.push_str(&format!(
+        "semantic search \"{query}\" · ranking: {} · {} hit(s)\n",
+        outcome.ranking,
+        outcome.hits.len()
+    ));
+    for warning in &outcome.warnings {
+        out.push_str(&format!("warning: {warning}\n"));
+    }
+    for hit in &outcome.hits {
+        let symbol = hit
+            .symbol
+            .as_deref()
+            .map(|name| format!(" · {name}"))
+            .unwrap_or_default();
+        out.push_str(&format!(
+            "{}:{}-{}{} · score {:.2}\n",
+            hit.path, hit.start_line, hit.end_line, symbol, hit.score
+        ));
+        out.push_str(&format!("  {}\n", hit.snippet));
+        out.push_str(&format!("  why: {}\n", hit.reason));
+    }
+    if outcome.hits.is_empty() {
+        out.push_str("no semantic matches\n");
+    }
+    out
+}
+
+pub fn format_semantic_json(
+    query: &str,
+    outcome: &tipple_tools::semantic::SemanticOutcome,
+) -> String {
+    let hits: Vec<serde_json::Value> = outcome
+        .hits
+        .iter()
+        .map(|hit| {
+            serde_json::json!({
+                "path": hit.path,
+                "start_line": hit.start_line,
+                "end_line": hit.end_line,
+                "symbol": hit.symbol,
+                "score": hit.score,
+                "snippet": hit.snippet,
+                "reason": hit.reason,
+            })
+        })
+        .collect();
+    let value = serde_json::json!({
+        "query": query,
+        "ranking": outcome.ranking,
+        "backend": outcome.backend,
+        "hits": hits,
+        "warnings": outcome.warnings,
+        "stats": {
+            "files": outcome.stats.files_indexed + outcome.stats.files_reused,
+            "files_updated": outcome.stats.files_updated,
+            "files_reused": outcome.stats.files_reused,
+            "files_removed": outcome.stats.files_removed,
+            "files_skipped": outcome.stats.files_skipped,
+            "chunks": outcome.stats.chunks,
+            "chunks_embedded": outcome.stats.chunks_embedded,
+        },
+    });
+    serde_json::to_string_pretty(&value).unwrap_or_default()
+}
+
+fn search_command(args: SearchArgs) -> Output {
+    if !args.semantic {
+        return Output::error(
+            "tipple: pass --semantic to run semantic code search (`tipple search --semantic <query>`)"
+                .to_string(),
+        );
+    }
+    let query = args.query.join(" ");
+    if query.trim().is_empty() {
+        return Output::error("tipple: search query must not be empty".to_string());
+    }
+    let config = match load_config() {
+        Ok(config) => config,
+        Err(output) => return output,
+    };
+    let root = args.cwd.clone().unwrap_or_else(|| PathBuf::from("."));
+    let state_dir = tipple_config::paths().state_dir;
+    let progress = |message: &str| eprintln!("{message}");
+    let outcome = match tipple_tools::semantic::search(
+        &root,
+        &state_dir,
+        &config.semantic_search,
+        query.trim(),
+        args.limit,
+        args.rebuild,
+        Some(&progress),
+    ) {
+        Ok(outcome) => outcome,
+        Err(err) => return Output::error(format!("tipple search: {err}")),
+    };
+    if args.json {
+        Output::ok(format_semantic_json(query.trim(), &outcome))
+    } else {
+        Output::ok(format_semantic_results(query.trim(), &outcome))
+    }
+}
+
 fn editor_program_exists(program: &str) -> bool {
     if program.contains(std::path::MAIN_SEPARATOR) || program.contains('/') {
         return Path::new(program).is_file();
@@ -3972,6 +4100,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Bisect(args)) => with_runtime(bisect_command(args)),
         Some(Command::Skills(args)) => skills_command(args),
         Some(Command::Plugins(args)) => extension_commands::plugins_command(args),
+        Some(Command::Search(args)) => search_command(args),
         Some(Command::Eval(args)) => with_runtime(eval_commands::eval_command(args, demo)),
         Some(Command::Themes(args)) => themes_command(args),
         Some(Command::Git(args)) => git_command(args, cli.cwd.clone()),
