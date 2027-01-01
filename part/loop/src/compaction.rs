@@ -361,6 +361,9 @@ pub fn plan_budgeted_compaction(
             });
         }
         keep_start += 1;
+        while keep_start < messages.len() && messages[keep_start].role != Role::User {
+            keep_start += 1;
+        }
     }
 }
 
@@ -542,6 +545,30 @@ mod tests {
         assert_eq!(plan_compaction(&messages, 2), Some(2));
         assert_eq!(plan_compaction(&messages, 3), Some(0).filter(|_| false));
         assert_eq!(plan_compaction(&messages[..1], 1), None);
+    }
+
+    #[test]
+    fn budgeted_compaction_never_starts_kept_history_on_a_tool_result() {
+        let messages = vec![
+            Message::user("first request"),
+            Message::assistant("first answer"),
+            Message::user("second request"),
+            Message::new(
+                Role::Assistant,
+                vec![Content::tool_use(
+                    "call_1",
+                    "shell",
+                    json!({"command": "x".repeat(4000)}),
+                )],
+            ),
+            Message::new(
+                Role::Tool,
+                vec![Content::tool_result("call_1", "ok", false)],
+            ),
+        ];
+        let plan = plan_budgeted_compaction(&messages, 1000, 0.5, 1, None).unwrap();
+        assert_eq!(plan.keep_start, 2);
+        assert_eq!(messages[plan.keep_start].role, Role::User);
     }
 
     #[test]
