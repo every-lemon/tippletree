@@ -30,7 +30,7 @@ pub fn composer_height(state: &TuiState) -> u16 {
     } else {
         1
     };
-    (lines + chip + 2).clamp(3, 8)
+    (lines + chip + 3).clamp(4, 9)
 }
 
 pub fn layout(area: Rect, composer_height: u16, sidebar_open: bool, sidebar_width: u16) -> PaneRects {
@@ -1138,9 +1138,21 @@ fn draw_transcript(frame: &mut Frame, state: &mut TuiState, area: Rect) {
 
     if state.find.is_none() && !state.is_splash() {
         let viewport = inner.height as usize;
-        let (visible, hits, _total) = transcript_window(state, inner.width as usize, viewport);
+        let (visible, hits, total) = transcript_window(state, inner.width as usize, viewport);
         if !visible.is_empty() {
             frame.render_widget(Paragraph::new(visible), inner);
+        }
+        if total > viewport {
+            let max_scroll = total.saturating_sub(viewport);
+            let scroll = state.scroll_from_bottom.min(max_scroll);
+            frame.scrollbar(
+                Rect::new(inner.x + inner.width.saturating_sub(1), inner.y, 1, inner.height),
+                max_scroll.saturating_sub(scroll),
+                total,
+                viewport,
+                Style::default().fg(theme.muted),
+                Style::default().fg(theme.accent),
+            );
         }
         for (line_index, mut hit) in hits {
             hit.y = inner.y + line_index as u16;
@@ -1212,6 +1224,16 @@ fn draw_transcript(frame: &mut Frame, state: &mut TuiState, area: Rect) {
         let visible: Vec<Line> =
             lines[start.min(lines.len())..end.min(lines.len())].to_vec();
         frame.render_widget(Paragraph::new(visible), inner);
+    }
+    if total > viewport {
+        frame.scrollbar(
+            Rect::new(inner.x + inner.width.saturating_sub(1), inner.y, 1, inner.height),
+            start,
+            total,
+            viewport,
+            Style::default().fg(theme.muted),
+            Style::default().fg(theme.accent),
+        );
     }
 
     for (line_index, mut hit) in pending_hits {
@@ -1354,7 +1376,10 @@ fn draw_composer(frame: &mut Frame, state: &TuiState, area: Rect) {
         ));
         lines.push(Line::from(spans));
     }
-    let visible_rows = (inner.height as usize).saturating_sub(chip_rows).max(1);
+    let visible_rows = (inner.height as usize)
+        .saturating_sub(chip_rows)
+        .saturating_sub(1)
+        .max(1);
     let offset = if line_index >= visible_rows {
         line_index + 1 - visible_rows
     } else {
@@ -1375,6 +1400,20 @@ fn draw_composer(frame: &mut Frame, state: &TuiState, area: Rect) {
         }
         lines.push(Line::from(spans));
     }
+    let hint_y = inner.y + inner.height.saturating_sub(1);
+    let hint_area = Rect::new(inner.x, hint_y, inner.width, 1);
+    let hint = if state.is_streaming() {
+        " streaming · Esc interrupt · / commands · @ files · G follow "
+    } else {
+        " Enter send · Shift+Enter newline · ↑ history · / commands · @ files · Tab focus "
+    };
+    frame.render_widget(
+        Paragraph::new(Span::styled(
+            truncate_display(hint, inner.width as usize),
+            Style::default().fg(theme.muted),
+        )),
+        hint_area,
+    );
     frame.render_widget(Paragraph::new(lines), inner);
     if state.focus == Focus::Composer && state.cursor_visible() {
         let prefix_width = if line_index == 0 {
@@ -3847,13 +3886,25 @@ mod tests {
     }
 
     #[test]
+    fn composer_hint_row_and_scrollbar_render() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        let text = render(&mut state, 100, 30);
+        assert!(text.contains("Shift+Enter"));
+        state.apply(Event::App(AppEvent::MessageStarted(Role::User)));
+        state.apply(Event::App(AppEvent::Delta("line\n".repeat(80))));
+        let text = render(&mut state, 100, 20);
+        assert!(text.contains('█') || text.contains('░'));
+    }
+
+    #[test]
     fn composer_height_grows_with_input() {
         let mut state = TuiState::new();
-        assert_eq!(composer_height(&state), 3);
+        assert_eq!(composer_height(&state), 4);
         state.input = "a\nb\nc\nd".to_string();
-        assert_eq!(composer_height(&state), 6);
+        assert_eq!(composer_height(&state), 7);
         state.input = "x\n".repeat(20);
-        assert_eq!(composer_height(&state), 8);
+        assert_eq!(composer_height(&state), 9);
     }
 
     #[test]
