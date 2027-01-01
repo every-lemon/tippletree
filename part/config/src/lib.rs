@@ -1639,7 +1639,8 @@ mod tests {
             .permissions
             .insert("write".to_string(), Permission::Allow);
         config.policy.preset = PolicyPreset::Strict;
-        config.policy.apply(&mut config);
+        let policy = config.policy.clone();
+        policy.apply(&mut config);
         assert_eq!(config.safeguard.mode, "strict");
         assert!(!config.subagents.enabled);
         assert!(!config.auto_pr.enabled);
@@ -1654,7 +1655,8 @@ mod tests {
 
         let mut yolo = Config::default();
         yolo.policy.preset = PolicyPreset::Yolo;
-        yolo.policy.apply(&mut yolo);
+        let policy = yolo.policy.clone();
+        policy.apply(&mut yolo);
         assert_eq!(yolo.tools.default, Permission::Allow);
         assert_eq!(yolo.safeguard.mode, "standard");
         assert!(yolo.subagents.enabled);
