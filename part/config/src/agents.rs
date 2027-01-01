@@ -39,6 +39,7 @@ pub struct AgentDefinition {
     pub name: String,
     pub description: String,
     pub model: Option<String>,
+    pub provider: Option<String>,
     pub tools: Option<Vec<String>>,
     pub permissions: BTreeMap<String, Permission>,
     pub mode: AgentMode,
@@ -64,27 +65,27 @@ impl AgentLoadReport {
 
 #[derive(Debug, Clone)]
 pub struct AgentLoader {
-    home: PathBuf,
+    config_dir: PathBuf,
     cwd: PathBuf,
 }
 
 impl AgentLoader {
     pub fn new(home: impl Into<PathBuf>, cwd: impl Into<PathBuf>) -> Self {
         Self {
-            home: home.into(),
+            config_dir: home.into().join(".config").join("tippletree"),
             cwd: cwd.into(),
         }
     }
 
     pub fn from_env(cwd: impl Into<PathBuf>) -> Self {
-        let home = std::env::var_os("HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("."));
-        Self::new(home, cwd)
+        Self {
+            config_dir: crate::paths().config_dir,
+            cwd: cwd.into(),
+        }
     }
 
     pub fn global_dir(&self) -> PathBuf {
-        self.home.join(".config").join("tippletree").join("agents")
+        self.config_dir.join("agents")
     }
 
     pub fn project_dir(&self) -> PathBuf {
@@ -122,13 +123,25 @@ impl AgentLoader {
             .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("md"))
             .collect();
         paths.sort();
+        let mut local: BTreeMap<String, AgentDefinition> = BTreeMap::new();
         for path in paths {
             match load_agent_file(&path) {
                 Ok(agent) => {
-                    agents.insert(agent.name.clone(), agent);
+                    if local.contains_key(&agent.name) {
+                        warnings.push(format!(
+                            "{}: duplicate agent name `{}` ignored",
+                            path.display(),
+                            agent.name
+                        ));
+                    } else {
+                        local.insert(agent.name.clone(), agent);
+                    }
                 }
                 Err(message) => warnings.push(format!("{}: {message}", path.display())),
             }
+        }
+        for (name, agent) in local {
+            agents.insert(name, agent);
         }
     }
 }
@@ -185,6 +198,11 @@ pub fn parse_agent(text: &str, source: &Path) -> Result<AgentDefinition, String>
             .to_string(),
         model: front
             .scalar("model")
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string),
+        provider: front
+            .scalar("provider")
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .map(str::to_string),
@@ -260,7 +278,7 @@ mod tests {
         write_agent(
             &project,
             "reviewer.md",
-            "---\nname: reviewer\ndescription: project reviewer\nmodel: claude\ntools: [read, grep]\npermissions:\n  grep: deny\nmode: primary\n---\nproject prompt\n",
+            "---\nname: reviewer\ndescription: project reviewer\nmodel: claude\nprovider: anthropic\ntools: [read, grep]\npermissions:\n  grep: deny\nmode: primary\n---\nproject prompt\n",
         );
         let report = AgentLoader::new(&home, &cwd).load();
         assert!(report.warnings.is_empty());
@@ -268,6 +286,7 @@ mod tests {
         let reviewer = report.get("reviewer").unwrap();
         assert_eq!(reviewer.description, "project reviewer");
         assert_eq!(reviewer.model.as_deref(), Some("claude"));
+        assert_eq!(reviewer.provider.as_deref(), Some("anthropic"));
         assert_eq!(
             reviewer.tools.as_deref(),
             Some(&["read".to_string(), "grep".to_string()][..])
@@ -307,6 +326,23 @@ mod tests {
         assert!(report.warnings.iter().any(|warning| warning.contains("broken.md")));
         assert!(report.warnings.iter().any(|warning| warning.contains("badperm.md")));
         assert!(report.warnings.iter().any(|warning| warning.contains("badmode.md")));
+    }
+
+    #[test]
+    fn duplicate_agent_names_warn_and_keep_first() {
+        let root = TempDir::new("duplicates");
+        let home = root.path.join("home");
+        let cwd = root.path.join("project");
+        let project = cwd.join(".tippletree").join("agents");
+        write_agent(&project, "a.md", "---\nname: same\ndescription: first\n---\none\n");
+        write_agent(&project, "b.md", "---\nname: same\ndescription: second\n---\ntwo\n");
+        let report = AgentLoader::new(&home, &cwd).load();
+        assert_eq!(report.agents.len(), 1);
+        assert_eq!(report.agents[0].description, "first");
+        assert!(report
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("duplicate agent name `same`")));
     }
 
     #[test]

@@ -232,7 +232,13 @@ the new theme with `/theme <name>`, the command palette, the settings overlay,
 
 ## `tipple run`
 
-One-shot agent run; streams text to stdout until the turn ends.
+One-shot agent run; streams text to stdout until the turn ends. The prompt can
+also be a custom slash command: `tipple run /review src/main.rs` resolves a
+command template from the config or project `commands/` directory (see
+[agents.md](agents.md)).
+
+Custom agents and commands are listed with `tipple agent list` and
+`tipple agent show <name>`.
 
 | Flag | Meaning |
 | --- | --- |
@@ -286,12 +292,32 @@ Slash commands:
 | `/help` | show chat help |
 | `/quit` | exit chat |
 
+`/agent <name>` picks built-in `general`, `plan`, `explore` agents or any
+custom agent from the config or project `agents/` directory. Custom command
+templates (`commands/*.md`) also resolve as `/name args` and expand `$1` /
+`$ARGUMENTS`.
+
 Chat sessions persist in the state dir just like `tipple run` and the TUI.
 
 ```sh
 tipple chat
 tipple -i
 tipple chat --resume abc123
+```
+
+## `tipple agent`
+
+Manage user-defined agents (markdown files in the config or project `agents/`
+directory; see [agents.md](agents.md)).
+
+| Command | Meaning |
+| --- | --- |
+| `tipple agent list` | list built-in and user-defined agents with source and model/provider |
+| `tipple agent show <name>` | show one agent's metadata, tools, permissions, source, and prompt |
+
+```sh
+tipple agent list
+tipple agent show reviewer
 ```
 
 ## `tipple mcp`

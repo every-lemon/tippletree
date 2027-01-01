@@ -402,7 +402,7 @@ tools: [read, grep, glob]  # optional, agents only
 Read the diff and report concrete issues.
 ```
 
-- Agents live in `agents/<name>.md` and are selectable with `/agent <name>`
+- Agents live in `agents/<name>.md` and are selectable with `/agent <name>` or `tipple agent list`; see [agents.md](agents.md)
   or `tipple run --agent <name>`; a tool allowlist makes them read-only in
   practice.
 - Command templates live in `commands/<name>.md`; `/name args` expands
