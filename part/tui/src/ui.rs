@@ -3060,7 +3060,11 @@ fn draw_search_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
     let block = Block::bordered()
         .border_style(Style::default().fg(fade_color(theme.accent, progress)))
         .title(Span::styled(
-            if search.semantic { " Search workspace · semantic " } else { " Search workspace " },
+            if search.semantic {
+                " Search workspace · semantic "
+            } else {
+                " Search workspace "
+            },
             overlay_title_style(progress, theme.accent),
         ));
     let focus_style = |focused: bool| {
@@ -3117,7 +3121,11 @@ fn draw_search_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
     lines.push(Line::from(Span::styled(
         format!(
             " {}mode: {} [Enter toggles]",
-            if search.focus == SearchFocus::Mode { "▸" } else { " " },
+            if search.focus == SearchFocus::Mode {
+                "▸"
+            } else {
+                " "
+            },
             if search.semantic { "semantic" } else { "text" }
         ),
         focus_style(search.focus == SearchFocus::Mode),

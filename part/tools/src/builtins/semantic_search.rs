@@ -162,8 +162,16 @@ mod tests {
             .await
             .unwrap();
         assert!(!output.is_error);
-        assert!(output.content.contains("config.rs:1-3"), "{}", output.content);
-        assert!(output.content.contains("parse_config"), "{}", output.content);
+        assert!(
+            output.content.contains("config.rs:1-3"),
+            "{}",
+            output.content
+        );
+        assert!(
+            output.content.contains("parse_config"),
+            "{}",
+            output.content
+        );
         assert!(output.content.contains("why:"), "{}", output.content);
         assert_eq!(output.display.kind, ToolKind::Grep);
     }

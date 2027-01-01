@@ -126,7 +126,11 @@ fn semantic_search_cli_ranks_and_reports_progress() {
 
     let rebuilt = run_tipple(&root, &["search", "--semantic", "--rebuild", "widget"]);
     assert!(rebuilt.status.success(), "{}", stderr(&rebuilt));
-    assert!(stdout(&rebuilt).contains("src/render.rs"), "{}", stdout(&rebuilt));
+    assert!(
+        stdout(&rebuilt).contains("src/render.rs"),
+        "{}",
+        stdout(&rebuilt)
+    );
 }
 
 #[test]
@@ -178,5 +182,9 @@ fn semantic_search_requires_semantic_flag_and_query() {
     assert!(stderr(&plain).contains("--semantic"), "{}", stderr(&plain));
     let empty = run_tipple(&root, &["search", "--semantic"]);
     assert!(!empty.status.success());
-    assert!(stderr(&empty).contains("must not be empty"), "{}", stderr(&empty));
+    assert!(
+        stderr(&empty).contains("must not be empty"),
+        "{}",
+        stderr(&empty)
+    );
 }

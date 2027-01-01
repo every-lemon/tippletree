@@ -956,7 +956,10 @@ pub enum Command {
 pub struct SearchArgs {
     #[arg(help = "Query text")]
     pub query: Vec<String>,
-    #[arg(long, help = "Use the local semantic index (embedding or offline token ranking)")]
+    #[arg(
+        long,
+        help = "Use the local semantic index (embedding or offline token ranking)"
+    )]
     pub semantic: bool,
     #[arg(long, help = "Rebuild the semantic index from scratch")]
     pub rebuild: bool,
@@ -3783,7 +3786,10 @@ fn config_command(args: ConfigArgs) -> Output {
     }
 }
 
-pub fn format_semantic_results(query: &str, outcome: &tipple_tools::semantic::SemanticOutcome) -> String {
+pub fn format_semantic_results(
+    query: &str,
+    outcome: &tipple_tools::semantic::SemanticOutcome,
+) -> String {
     let mut out = String::new();
     out.push_str(&format!(
         "semantic search \"{query}\" · ranking: {} · {} hit(s)\n",
@@ -3812,7 +3818,10 @@ pub fn format_semantic_results(query: &str, outcome: &tipple_tools::semantic::Se
     out
 }
 
-pub fn format_semantic_json(query: &str, outcome: &tipple_tools::semantic::SemanticOutcome) -> String {
+pub fn format_semantic_json(
+    query: &str,
+    outcome: &tipple_tools::semantic::SemanticOutcome,
+) -> String {
     let hits: Vec<serde_json::Value> = outcome
         .hits
         .iter()

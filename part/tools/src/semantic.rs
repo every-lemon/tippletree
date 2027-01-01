@@ -31,15 +31,18 @@ const SKIPPED_DIRS: &[&str] = &[
 ];
 
 const STOPWORDS: &[&str] = &[
-    "the", "and", "for", "with", "this", "that", "from", "into", "are", "was", "were",
-    "have", "has", "not", "but", "its", "you", "your", "our", "let", "mut", "pub", "fn",
-    "struct", "impl", "enum", "trait", "return", "self", "true", "false", "none", "some",
-    "ok", "err", "use", "mod", "const", "static", "where", "impl", "async", "await",
+    "the", "and", "for", "with", "this", "that", "from", "into", "are", "was", "were", "have",
+    "has", "not", "but", "its", "you", "your", "our", "let", "mut", "pub", "fn", "struct", "impl",
+    "enum", "trait", "return", "self", "true", "false", "none", "some", "ok", "err", "use", "mod",
+    "const", "static", "where", "impl", "async", "await",
 ];
 
 #[derive(Debug)]
 pub enum SemanticError {
-    Io { path: PathBuf, source: std::io::Error },
+    Io {
+        path: PathBuf,
+        source: std::io::Error,
+    },
     Invalid(String),
     Request(String),
 }
@@ -47,9 +50,13 @@ pub enum SemanticError {
 impl fmt::Display for SemanticError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Io { path, source } => write!(f, "semantic index io error at {}: {source}", path.display()),
+            Self::Io { path, source } => {
+                write!(f, "semantic index io error at {}: {source}", path.display())
+            }
             Self::Invalid(message) => write!(f, "semantic search: {message}"),
-            Self::Request(message) => write!(f, "semantic search embedding request failed: {message}"),
+            Self::Request(message) => {
+                write!(f, "semantic search embedding request failed: {message}")
+            }
         }
     }
 }
@@ -175,7 +182,8 @@ fn save_index(state_dir: &Path, root: &Path, index: &SemanticIndex) -> Result<()
             source,
         })?;
     }
-    let contents = serde_json::to_string(index).map_err(|err| SemanticError::Invalid(err.to_string()))?;
+    let contents =
+        serde_json::to_string(index).map_err(|err| SemanticError::Invalid(err.to_string()))?;
     let temp = path.with_extension("json.tmp");
     fs::write(&temp, contents).map_err(|source| SemanticError::Io {
         path: temp.clone(),
@@ -234,7 +242,9 @@ fn walk_fallback(root: &Path, dir: &Path, out: &mut Vec<String>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
-    let mut children: Vec<PathBuf> = entries.filter_map(|entry| entry.ok().map(|e| e.path())).collect();
+    let mut children: Vec<PathBuf> = entries
+        .filter_map(|entry| entry.ok().map(|e| e.path()))
+        .collect();
     children.sort();
     for path in children {
         let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
@@ -276,17 +286,31 @@ fn modified_ms(meta: &fs::Metadata) -> u64 {
 
 fn symbol_at(line: &str) -> Option<String> {
     let trimmed = line.trim_start();
-    if trimmed.is_empty() || trimmed.starts_with("//") || trimmed.starts_with("/*") || trimmed.starts_with('*') {
+    if trimmed.is_empty()
+        || trimmed.starts_with("//")
+        || trimmed.starts_with("/*")
+        || trimmed.starts_with('*')
+    {
         return None;
     }
-    let ends_like_definition = trimmed.contains('(')
-        || trimmed.ends_with('{')
-        || trimmed.ends_with(':');
+    let ends_like_definition =
+        trimmed.contains('(') || trimmed.ends_with('{') || trimmed.ends_with(':');
     let mut tokens = trimmed.split_whitespace();
     let mut keyword = tokens.next()?;
     while matches!(
         keyword,
-        "pub" | "async" | "unsafe" | "static" | "export" | "default" | "declare" | "public" | "private" | "protected" | "override" | "extern"
+        "pub"
+            | "async"
+            | "unsafe"
+            | "static"
+            | "export"
+            | "default"
+            | "declare"
+            | "public"
+            | "private"
+            | "protected"
+            | "override"
+            | "extern"
     ) {
         keyword = tokens.next()?;
     }
@@ -296,7 +320,15 @@ fn symbol_at(line: &str) -> Option<String> {
     }
     let is_definition_keyword = matches!(
         keyword,
-        "fn" | "struct" | "enum" | "trait" | "impl" | "class" | "def" | "function" | "interface" | "func"
+        "fn" | "struct"
+            | "enum"
+            | "trait"
+            | "impl"
+            | "class"
+            | "def"
+            | "function"
+            | "interface"
+            | "func"
     );
     let is_value_keyword = matches!(keyword, "const" | "static" | "type" | "module" | "mod");
     if !is_definition_keyword && !is_value_keyword {
@@ -430,7 +462,11 @@ pub fn fallback_scores(query: &str, path: &str, symbol: Option<&str>, text: &str
         return (0.0, String::new());
     }
     let chunk_tokens = tokenize(text);
-    let symbol_tokens: BTreeSet<String> = symbol.map(tokenize).unwrap_or_default().into_iter().collect();
+    let symbol_tokens: BTreeSet<String> = symbol
+        .map(tokenize)
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
     let path_tokens: BTreeSet<String> = tokenize(path).into_iter().collect();
     let mut score = 0.0f32;
     let mut matched: Vec<String> = Vec::new();
@@ -535,12 +571,20 @@ fn resolve_backend(config: &SemanticSearchConfig) -> Result<Option<EmbedBackend>
                 return Ok(None);
             }
             let url = base_url.unwrap_or("http://127.0.0.1:11434");
-            let kind = if url.contains("/v1") { "openai" } else { "ollama" };
+            let kind = if url.contains("/v1") {
+                "openai"
+            } else {
+                "ollama"
+            };
             Ok(Some(EmbedBackend {
                 kind: kind.to_string(),
                 base_url: url.to_string(),
                 model: model
-                    .unwrap_or(if kind == "openai" { "local" } else { "nomic-embed-text" })
+                    .unwrap_or(if kind == "openai" {
+                        "local"
+                    } else {
+                        "nomic-embed-text"
+                    })
                     .to_string(),
             }))
         }
@@ -571,7 +615,10 @@ fn embed_texts(
                 .send()
                 .map_err(|err| err.to_string())?;
             if !response.status().is_success() {
-                return Err(format!("embeddings endpoint returned {}", response.status()));
+                return Err(format!(
+                    "embeddings endpoint returned {}",
+                    response.status()
+                ));
             }
             let value: serde_json::Value = response.json().map_err(|err| err.to_string())?;
             let data = value
@@ -613,7 +660,10 @@ fn embed_texts(
                     .send()
                     .map_err(|err| err.to_string())?;
                 if !response.status().is_success() {
-                    return Err(format!("embeddings endpoint returned {}", response.status()));
+                    return Err(format!(
+                        "embeddings endpoint returned {}",
+                        response.status()
+                    ));
                 }
                 let value: serde_json::Value = response.json().map_err(|err| err.to_string())?;
                 let vector = value
@@ -643,7 +693,9 @@ pub fn refresh_index(
     progress: Option<&dyn Fn(&str)>,
 ) -> Result<(SemanticIndex, RefreshStats), SemanticError> {
     let root = if root.is_file() {
-        root.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."))
+        root.parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."))
     } else {
         root.to_path_buf()
     };
@@ -791,7 +843,13 @@ pub fn refresh_index(
                 entry
                     .chunks
                     .iter()
-                    .filter(|chunk| chunk.embedding.as_ref().map(|v| v.is_empty()).unwrap_or(true))
+                    .filter(|chunk| {
+                        chunk
+                            .embedding
+                            .as_ref()
+                            .map(|v| v.is_empty())
+                            .unwrap_or(true)
+                    })
                     .count()
             })
             .sum();
@@ -846,11 +904,7 @@ pub fn refresh_index(
         }
     }
 
-    stats.chunks = index
-        .files
-        .values()
-        .map(|entry| entry.chunks.len())
-        .sum();
+    stats.chunks = index.files.values().map(|entry| entry.chunks.len()).sum();
     save_index(state_dir, &canonical, &index)?;
     if let Some(report) = progress {
         report(&format!(
@@ -892,7 +946,9 @@ pub fn search(
         return Err(SemanticError::Invalid("empty query".to_string()));
     }
     let root = if root.is_file() {
-        root.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."))
+        root.parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."))
     } else {
         root.to_path_buf()
     };
@@ -1058,7 +1114,11 @@ mod tests {
             .join("\n");
         let long = format!("fn huge() {{\n{body}\n}}\n");
         let long_chunks = chunk_content(&long, 10);
-        assert!(long_chunks.len() >= 3, "expected split chunks, got {}", long_chunks.len());
+        assert!(
+            long_chunks.len() >= 3,
+            "expected split chunks, got {}",
+            long_chunks.len()
+        );
         assert_eq!(long_chunks[0].start_line, 1);
         assert_eq!(long_chunks[0].end_line, 10);
         assert_eq!(long_chunks[1].start_line, 11);
@@ -1102,7 +1162,10 @@ mod tests {
         let (index, stats) = refresh_index(&repo, &state, &config, false, None).unwrap();
         assert_eq!(stats.files_updated, 1);
         assert_eq!(stats.files_reused, 1);
-        assert_eq!(index.files.get("lib.rs").map(|entry| entry.chunks.len()), Some(2));
+        assert_eq!(
+            index.files.get("lib.rs").map(|entry| entry.chunks.len()),
+            Some(2)
+        );
 
         fs::remove_file(repo.join("other.rs")).unwrap();
         let (_, stats) = refresh_index(&repo, &state, &config, false, None).unwrap();
@@ -1175,8 +1238,16 @@ mod tests {
         };
         let err = search(&repo, &state, &disabled, "anything", None, false, None).unwrap_err();
         assert!(err.to_string().contains("disabled"));
-        let err = search(&repo, &state, &SemanticSearchConfig::default(), "  ", None, false, None)
-            .unwrap_err();
+        let err = search(
+            &repo,
+            &state,
+            &SemanticSearchConfig::default(),
+            "  ",
+            None,
+            false,
+            None,
+        )
+        .unwrap_err();
         assert!(err.to_string().contains("empty query"));
         let bad = SemanticSearchConfig {
             backend: "mystery".to_string(),
@@ -1197,7 +1268,14 @@ mod tests {
                 guard.push(message.to_string());
             }
         };
-        refresh_index(&repo, &state, &SemanticSearchConfig::default(), false, Some(&collect)).unwrap();
+        refresh_index(
+            &repo,
+            &state,
+            &SemanticSearchConfig::default(),
+            false,
+            Some(&collect),
+        )
+        .unwrap();
         let lines = seen.into_inner().unwrap_or_default();
         assert!(lines.iter().any(|line| line.contains("checking")));
         assert!(lines.iter().any(|line| line.contains("ready")));

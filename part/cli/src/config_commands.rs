@@ -263,19 +263,28 @@ pub fn validate_config(
     if !matches!(backend.as_str(), "auto" | "fallback" | "ollama" | "openai") {
         issues.push(ConfigIssue::error(
             "semantic_search.backend",
-            format!("unknown backend `{}` (expected auto, fallback, ollama, or openai)", config.semantic_search.backend),
+            format!(
+                "unknown backend `{}` (expected auto, fallback, ollama, or openai)",
+                config.semantic_search.backend
+            ),
         ));
     }
     if config.semantic_search.chunk_lines < 5 {
         issues.push(ConfigIssue::error(
             "semantic_search.chunk_lines",
-            format!("must be at least 5, got {}", config.semantic_search.chunk_lines),
+            format!(
+                "must be at least 5, got {}",
+                config.semantic_search.chunk_lines
+            ),
         ));
     }
     if config.semantic_search.max_file_bytes < 1024 {
         issues.push(ConfigIssue::error(
             "semantic_search.max_file_bytes",
-            format!("must be at least 1024, got {}", config.semantic_search.max_file_bytes),
+            format!(
+                "must be at least 1024, got {}",
+                config.semantic_search.max_file_bytes
+            ),
         ));
     }
     if config.semantic_search.max_results == 0 {
@@ -287,7 +296,10 @@ pub fn validate_config(
     if config.semantic_search.timeout_ms < 100 {
         issues.push(ConfigIssue::error(
             "semantic_search.timeout_ms",
-            format!("must be at least 100, got {}", config.semantic_search.timeout_ms),
+            format!(
+                "must be at least 100, got {}",
+                config.semantic_search.timeout_ms
+            ),
         ));
     }
 
