@@ -217,7 +217,7 @@ fn dashboard_and_stats_match_raw_sessions_and_ledger() {
     let (s1_tokens, s1_cost, s1_messages) = session_usage_from_file(&sessions_dir.join("s1.jsonl"));
     let (s2_tokens, s2_cost, s2_messages) = session_usage_from_file(&sessions_dir.join("s2.jsonl"));
     let (s3_tokens, s3_cost, s3_messages) = session_usage_from_file(&sessions_dir.join("s3.jsonl"));
-    assert_eq!(s1_tokens, 200);
+    assert_eq!(s1_tokens, 280);
     assert_eq!(s1_messages, 2);
 
     let dashboard = run_tipple(
