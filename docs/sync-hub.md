@@ -33,3 +33,12 @@ guessed byte by byte. When no git
 the hub; a configured git remote always wins. See
 [commands.md](commands.md#tipple-sync) for the full sync surface and
 [configuration.md](configuration.md) for `[sync_server]`.
+
+## Org policy as code
+
+The hub also carries the org policy document, as the record `policy/org.toml`
+in the workspace. An admin writes `<config_dir>/policy/org.toml` and runs
+`tipple sync upload`; every other machine gets it with `tipple sync download`
+(or the two-way `tipple sync`), which writes it back to the same path. The
+format and the precedence it joins with (org < project < user) are described in
+[policy.md](policy.md#org-project-and-user-layers).
