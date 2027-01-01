@@ -2,6 +2,7 @@ pub mod agent_commands;
 pub mod attach_commands;
 pub mod chat;
 pub mod config_commands;
+pub mod docs_commands;
 pub mod doctor;
 pub mod env_commands;
 pub mod eval_commands;
@@ -1157,6 +1158,8 @@ pub enum Command {
     Serve(ServeArgs),
     #[command(about = "List or set TUI keybindings")]
     Keys(KeysArgs),
+    #[command(about = "Generate the reference docs and check them for drift")]
+    Docs(DocsArgs),
     #[command(about = "Send a desktop terminal notification with an optional bell")]
     Notify(NotifyArgs),
     #[command(about = "Generate shell completions")]
@@ -1180,6 +1183,40 @@ pub struct NotifyArgs {
     pub message: Vec<String>,
     #[arg(long, help = "Skip the terminal bell")]
     pub no_bell: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct DocsArgs {
+    #[command(subcommand)]
+    pub action: Option<DocsAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum DocsAction {
+    #[command(about = "Write the generated reference docs into the docs directory")]
+    Generate {
+        #[arg(
+            long,
+            default_value = "docs",
+            help = "Documentation directory to write into"
+        )]
+        dir: PathBuf,
+    },
+    #[command(
+        about = "Report stale reference docs, broken links, and undocumented or unknown commands"
+    )]
+    Check {
+        #[arg(
+            long,
+            default_value = "docs",
+            help = "Documentation directory to check"
+        )]
+        dir: PathBuf,
+        #[arg(long, help = "Emit the report as JSON")]
+        json: bool,
+    },
+    #[command(about = "List the generated reference documents")]
+    List,
 }
 
 #[derive(Args, Debug)]
@@ -4947,6 +4984,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Protect(args)) => protect_command(args, cli.cwd.clone()),
         Some(Command::Serve(args)) => with_runtime(serve_command(args, agent, demo)),
         Some(Command::Keys(args)) => keys_command(args),
+        Some(Command::Docs(args)) => docs_commands::docs_command(args),
         Some(Command::Update(args)) => with_runtime(update_command(args)),
         Some(Command::Config(args)) => config_command(args),
         Some(Command::Mcp(args)) => with_runtime(mcp_commands::mcp_command(args)),

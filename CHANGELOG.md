@@ -215,6 +215,14 @@ First release of TippleTree, a terminal coding agent.
   (`start`/`list`/`output`/`wait`/`kill`), a TUI Jobs side-panel tab
   (key `7`) with a running-jobs status-bar chip, and app-server
   `jobs/list`, `jobs/kill`, and `jobs/update` events.
+- Documentation generator and doc-drift check: `tipple docs generate` writes
+  `docs/reference/cli.md` from the clap command tree, `docs/reference/tools.md`
+  from the built-in tool registry, and `docs/reference/slash-commands.md` from
+  the TUI command table; `tipple docs check` (`--json`) reports stale or
+  missing reference docs, broken relative markdown links in `docs/` and
+  `README.md`, documented commands that do not exist, and commands that are
+  missing from `docs/commands.md`, exiting `1` on drift; `tipple docs list`
+  names the generated files.
 
 ### TUI
 
