@@ -4,6 +4,7 @@ pub mod edit;
 pub mod git;
 pub mod glob;
 pub mod grep;
+pub mod memory;
 pub mod read;
 pub mod read_image;
 pub mod shell;

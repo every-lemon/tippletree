@@ -122,6 +122,9 @@ impl ToolRegistry {
             diagnostics,
             registry.sandbox.clone(),
         )));
+        registry.register(Arc::new(crate::builtins::memory::MemoryTool::new(
+            tipple_config::MemoryStore::from_project_root(registry.sandbox.workspace_root()),
+        )));
         registry
     }
 
@@ -131,7 +134,8 @@ impl ToolRegistry {
     }
 
     pub fn from_config_in(config: &Config, workspace_root: impl Into<std::path::PathBuf>) -> Self {
-        let sandbox = Arc::new(Sandbox::from_config(config, workspace_root));
+        let workspace_root = workspace_root.into();
+        let sandbox = Arc::new(Sandbox::from_config(config, workspace_root.clone()));
         let mut registry = Self::with_sandbox(sandbox);
         let todo = registry.todo.clone();
         for tool in all_builtin_tools_with_todo(&todo) {
@@ -143,6 +147,9 @@ impl ToolRegistry {
         registry.register(Arc::new(crate::builtins::diagnostics::DiagnosticsTool::new(
             config.tools.diagnostics.clone(),
             registry.sandbox.clone(),
+        )));
+        registry.register(Arc::new(crate::builtins::memory::MemoryTool::new(
+            tipple_config::MemoryStore::from_project_root(&workspace_root),
         )));
         registry.auto_diagnostics = config.tools.diagnostics.auto_after_edit;
         let (tools, warnings) = crate::custom::load_custom_tools(config);
