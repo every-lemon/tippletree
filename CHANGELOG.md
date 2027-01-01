@@ -13,6 +13,14 @@ First release of TippleTree, a terminal coding agent.
 
 ### CLI
 
+- Dependency upgrades: `tipple upgrades` proposes cargo/npm/pip/go upgrades
+  grouped into safe and risky, with per-proposal changelog links and summaries
+  plus advisory summaries matched from the dependency audit, and `--apply`
+  updates each chosen package (`cargo update -p --precise`, `npm install`,
+  `pip install`, `go get`) before running the ecosystem test suite;
+  `--json`, `--all` for risky upgrades, `--package` filters, and `--timeout`;
+  documented in docs/upgrades.md.
+
 - Hub-backed `tipple sync`: with `[sync_server]` set and no `[sync] remote`, `tipple sync` (download then upload), `pull`, `push`, and `status` use the sync hub instead of a git remote, with `status` listing pending uploads and downloads; a configured git remote still wins.
 - Model routing policies: `[routing]` tiers select `model`, `provider`, `reasoning_effort`, and fallback chains by role (`[routing.role_tiers]`), per-tool override (`[routing.tool_tiers]`), role `tier`, or `routing.default_tier`; tier requirements (`max_input_cost_per_million`, `max_output_cost_per_million`, `min_context_window`, `require_tools`, `require_images`) skip unsupported routes with recorded reasons; `tipple models routes` / `tipple models --routes` prints the resolved chains and why each route was chosen.
 - Multi-repo orchestration: `tipple multi "<prompt>" [--repo <path>]... [--no-pr] [--json]` runs `tipple run` in every repository (from `[multi_repo] repos` or `--repo`), opens a pull request in each with `tipple pr`, and rewrites each body with a `### Linked pull requests` list naming the others through `gh pr edit`; `[multi_repo]` config holds `repos` and `base`.

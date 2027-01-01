@@ -1645,6 +1645,26 @@ pub struct DashboardArgs {
     pub html: bool,
 }
 
+#[derive(Args, Debug)]
+pub struct UpgradesArgs {
+    #[arg(long, help = "Emit upgrade proposals as JSON")]
+    pub json: bool,
+    #[arg(
+        long,
+        help = "Apply safe upgrades (or all with --all) and run project tests"
+    )]
+    pub apply: bool,
+    #[arg(long, help = "Include risky major upgrades when applying")]
+    pub all: bool,
+    #[arg(
+        long = "package",
+        help = "Only propose or apply this package (repeatable)"
+    )]
+    pub packages: Vec<String>,
+    #[arg(long, help = "Command timeout in milliseconds")]
+    pub timeout: Option<u64>,
+}
+
 #[derive(Subcommand, Debug)]
 pub enum MemoryAction {
     #[command(about = "Add a memory entry")]
@@ -1823,6 +1843,10 @@ pub enum Command {
         about = "Show several workspaces side by side: health, activity, spend, and sessions"
     )]
     Dashboard(DashboardArgs),
+    #[command(
+        about = "Propose dependency upgrades grouped into safe and risky, with changelog and advisory summaries, and apply them"
+    )]
+    Upgrades(UpgradesArgs),
     #[command(about = "Track time per session and task")]
     Worklog(WorklogArgs),
     #[command(about = "List, add, or remove persistent memory entries")]
@@ -7531,6 +7555,95 @@ async fn dashboard_command(args: DashboardArgs) -> Output {
     Output::ok(format!("{}\n", dashboard::format_dashboard(&value)))
 }
 
+fn filter_upgrades(value: serde_json::Value, packages: &[String]) -> serde_json::Value {
+    if packages.is_empty() {
+        return value;
+    }
+    let mut object = match value {
+        serde_json::Value::Object(object) => object,
+        other => return other,
+    };
+    for key in ["safe", "risky"] {
+        if let Some(items) = object
+            .get_mut(key)
+            .and_then(serde_json::Value::as_array_mut)
+        {
+            items.retain(|item| {
+                item.get("name")
+                    .and_then(serde_json::Value::as_str)
+                    .map(|name| {
+                        packages
+                            .iter()
+                            .any(|wanted| wanted == name || wanted.ends_with(&format!(":{name}")))
+                    })
+                    .unwrap_or(false)
+            });
+        }
+    }
+    let safe_count = object
+        .get("safe")
+        .and_then(serde_json::Value::as_array)
+        .map(|items| items.len())
+        .unwrap_or(0);
+    let risky_count = object
+        .get("risky")
+        .and_then(serde_json::Value::as_array)
+        .map(|items| items.len())
+        .unwrap_or(0);
+    object.insert("safe_count".to_string(), serde_json::json!(safe_count));
+    object.insert("risky_count".to_string(), serde_json::json!(risky_count));
+    serde_json::Value::Object(object)
+}
+
+async fn upgrades_command(args: UpgradesArgs) -> Output {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let timeout = args.timeout.unwrap_or(0);
+    if args.apply {
+        return match tipple_tools::upgrades::apply(&cwd, &args.packages, true, args.all, timeout)
+            .await
+        {
+            Ok(result) if args.json => match serde_json::to_string_pretty(&result) {
+                Ok(json) => Output::ok(format!("{json}\n")),
+                Err(err) => Output::error(format!("tipple upgrades: {err}")),
+            },
+            Ok(result) => {
+                let text = tipple_tools::upgrades::format_apply(&result);
+                let ok = result
+                    .get("ok")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false);
+                if ok {
+                    Output::ok(format!("{text}\n"))
+                } else {
+                    Output {
+                        stdout: text,
+                        stderr: String::new(),
+                        code: 1,
+                    }
+                }
+            }
+            Err(err) => Output::error(format!("tipple upgrades: {err}")),
+        };
+    }
+    match tipple_tools::upgrades::propose(&cwd, timeout).await {
+        Ok(result) => {
+            let result = filter_upgrades(result, &args.packages);
+            if args.json {
+                match serde_json::to_string_pretty(&result) {
+                    Ok(json) => Output::ok(format!("{json}\n")),
+                    Err(err) => Output::error(format!("tipple upgrades: {err}")),
+                }
+            } else {
+                Output::ok(format!(
+                    "{}\n",
+                    tipple_tools::upgrades::format_upgrades(&result)
+                ))
+            }
+        }
+        Err(err) => Output::error(format!("tipple upgrades: {err}")),
+    }
+}
+
 fn config_command(args: ConfigArgs) -> Output {
     let paths = tipple_config::paths();
     let exists = paths.config_file.is_file();
@@ -8032,6 +8145,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Audit(args)) => with_runtime(audit_command(args, cli.cwd.clone())),
         Some(Command::Health(args)) => with_runtime(health_command(args)),
         Some(Command::Dashboard(args)) => with_runtime(dashboard_command(args)),
+        Some(Command::Upgrades(args)) => with_runtime(upgrades_command(args)),
         Some(Command::Worklog(args)) => worklog_command(args),
         Some(Command::Memory(args)) => memory_command(args),
         Some(Command::Knowledge(args)) => knowledge_command(args),
@@ -9819,6 +9933,44 @@ mod tests {
                 assert!(!args.json);
             }
             _ => panic!("expected usage args"),
+        }
+    }
+
+    #[test]
+    fn upgrades_args_parse_apply_and_package_flags() {
+        let parsed = Cli::try_parse_from([
+            "tipple",
+            "upgrades",
+            "--apply",
+            "--all",
+            "--package",
+            "serde",
+            "--package",
+            "tokio",
+            "--timeout",
+            "60000",
+            "--json",
+        ])
+        .expect("upgrades");
+        match parsed.command {
+            Some(Command::Upgrades(args)) => {
+                assert!(args.apply);
+                assert!(args.all);
+                assert_eq!(args.packages, vec!["serde", "tokio"]);
+                assert_eq!(args.timeout, Some(60000));
+                assert!(args.json);
+            }
+            _ => panic!("expected upgrades args"),
+        }
+        let defaults = Cli::try_parse_from(["tipple", "upgrades"]).expect("upgrades default");
+        match defaults.command {
+            Some(Command::Upgrades(args)) => {
+                assert!(!args.apply);
+                assert!(!args.all);
+                assert!(args.packages.is_empty());
+                assert!(args.timeout.is_none());
+            }
+            _ => panic!("expected upgrades args"),
         }
     }
 
