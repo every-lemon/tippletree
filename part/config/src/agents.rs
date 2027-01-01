@@ -57,10 +57,7 @@ impl AgentDefinition {
         if let Some(tools) = &self.tools {
             return !tools.iter().any(|tool| is_write_tool(tool));
         }
-        matches!(
-            self.permissions.get("write"),
-            Some(Permission::Deny)
-        )
+        matches!(self.permissions.get("write"), Some(Permission::Deny))
     }
 }
 
@@ -721,8 +718,8 @@ mod tests {
         let names: Vec<&str> = agents.iter().map(|agent| agent.name.as_str()).collect();
         assert_eq!(names.len(), BUILTIN_AGENT_FILES.len());
         for expected in [
-            "general", "build", "plan", "explore", "debug", "review", "test", "docs",
-            "refactor", "git", "security", "explain", "perf", "migrate",
+            "general", "build", "plan", "explore", "debug", "review", "test", "docs", "refactor",
+            "git", "security", "explain", "perf", "migrate",
         ] {
             assert!(names.contains(&expected), "missing builtin {expected}");
         }
@@ -733,9 +730,16 @@ mod tests {
         for agent in &agents {
             assert!(agent.is_builtin(), "{} should be builtin", agent.name);
             assert!(agent.source == PathBuf::from("builtin"));
-            assert!(!agent.description.trim().is_empty(), "{} description", agent.name);
+            assert!(
+                !agent.description.trim().is_empty(),
+                "{} description",
+                agent.name
+            );
             assert!(!agent.prompt.trim().is_empty(), "{} prompt", agent.name);
-            assert!(matches!(agent.mode, AgentMode::Primary | AgentMode::Subagent));
+            assert!(matches!(
+                agent.mode,
+                AgentMode::Primary | AgentMode::Subagent
+            ));
             let tools = agent.tools.as_ref().expect("builtin tools allowlist");
             assert!(!tools.is_empty(), "{} tools", agent.name);
             for tool in tools {
@@ -782,8 +786,8 @@ mod tests {
     }
 
     fn review_is_loaded(report: &AgentLoadReport) -> bool {
-        report
-            .get("review")
-            .is_some_and(|agent| agent.is_builtin() && !agent.tools.as_ref().unwrap().contains(&"write".to_string()))
+        report.get("review").is_some_and(|agent| {
+            agent.is_builtin() && !agent.tools.as_ref().unwrap().contains(&"write".to_string())
+        })
     }
 }
