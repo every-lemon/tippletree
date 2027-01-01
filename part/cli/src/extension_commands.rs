@@ -153,7 +153,7 @@ fn plugin_remove(name: &str) -> Output {
     }
 }
 
-pub fn plugins_command(args: PluginsArgs) -> Output {
+pub async fn plugins_command(args: PluginsArgs) -> Output {
     match args.action.unwrap_or(PluginsAction::List) {
         PluginsAction::List => plugins_list(),
         PluginsAction::Add {
@@ -164,5 +164,13 @@ pub fn plugins_command(args: PluginsArgs) -> Output {
         PluginsAction::Remove { name } => plugin_remove(&name),
         PluginsAction::Enable { name } => plugin_enable(&name, true),
         PluginsAction::Disable { name } => plugin_enable(&name, false),
+        PluginsAction::Search { query, index, json } => {
+            crate::marketplace_commands::marketplace_search(
+                query.as_deref(),
+                index.as_deref(),
+                json,
+            )
+            .await
+        }
     }
 }

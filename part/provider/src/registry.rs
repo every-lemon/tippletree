@@ -394,6 +394,7 @@ mod tests {
             audit: Default::default(),
             remote: Default::default(),
             semantic_search: Default::default(),
+            marketplace: Default::default(),
             keys: Default::default(),
         };
         for (name, entry) in providers {

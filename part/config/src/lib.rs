@@ -80,6 +80,7 @@ fn unversioned_config() -> u32 {
 }
 
 pub mod knowledge;
+pub mod marketplace;
 pub mod memory;
 
 pub use custom_tools::{
@@ -89,6 +90,11 @@ pub use custom_tools::{
 pub use knowledge::{
     format_hits, IngestReport, KnowledgeEntry, KnowledgeError, KnowledgeHit, KnowledgePaths,
     KnowledgeScope, KnowledgeStore,
+};
+pub use marketplace::{
+    find_entry, is_remote_source, load_index_file, local_index_path, parse_index, search_index,
+    validate_entry, validate_index, MarketplaceConfig, MarketplaceEntry, MarketplaceIndex,
+    MARKETPLACE_INDEX_VERSION, MARKETPLACE_KINDS,
 };
 pub use memory::{MemoryEntry, MemoryError, MemoryPaths, MemoryResolver, MemoryScope, MemoryStore};
 
@@ -1519,6 +1525,7 @@ pub struct Config {
     pub audit: AuditLogConfig,
     pub remote: RemoteConfig,
     pub semantic_search: SemanticSearchConfig,
+    pub marketplace: MarketplaceConfig,
     pub secrets: SecretsConfig,
     pub lsp: LspConfig,
     #[serde(default)]
@@ -1567,6 +1574,7 @@ impl Default for Config {
             audit: AuditLogConfig::default(),
             remote: RemoteConfig::default(),
             semantic_search: SemanticSearchConfig::default(),
+            marketplace: MarketplaceConfig::default(),
             keys: BTreeMap::new(),
         }
     }

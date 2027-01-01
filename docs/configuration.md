@@ -648,6 +648,19 @@ the persistent shell session is bypassed for remote targets. SSH commands run
 `cd <remote_root>/<relative cwd> && bash -s` with the command on stdin; with
 `sync = true` the workspace is rsynced to `remote_root` first.
 
+### `[marketplace]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `index` | string | unset | marketplace index location: a local path, `file://` URL, or `https://` URL; `tipple plugins search` reads it, and `--index` overrides it per call |
+
+```toml
+[marketplace]
+index = "https://example.test/tippletree/index.json"
+```
+
+See [plugins.md](plugins.md) for the index format and search behaviour.
+
 ### `[local]`
 
 Settings for a local model server (Ollama or llama.cpp), including the GPU

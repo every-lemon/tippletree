@@ -143,6 +143,53 @@ precedence.
 source commit, the resolved skills directory, and the number of active hook
 entry points.
 
+## Marketplace
+
+`tipple plugins search [query]` browses a marketplace index without leaving
+the terminal. Point TippleTree at an index with `[marketplace] index` in
+`config.toml`, or pass `--index` on the command line; both accept a local
+path, a `file://` URL, or an `https://` URL.
+
+```toml
+[marketplace]
+index = "https://example.test/tippletree/index.json"
+```
+
+```sh
+tipple plugins search
+tipple plugins search rust
+tipple plugins search --index ./index.json --json
+```
+
+The index is a JSON document listing entries with a name, version, kind
+(`plugin`, `skill`, or `theme`), description, author, source URL, sha256, and
+tags:
+
+```json
+{
+  "version": 1,
+  "updated": "2027-01-01",
+  "plugins": [
+    {
+      "name": "rust-review",
+      "version": "1.0.0",
+      "kind": "plugin",
+      "description": "Review Rust diffs against project conventions",
+      "author": "every-lemon",
+      "source": "https://example.test/rust-review-1.0.0.tar.gz",
+      "sha256": "<64 hex characters>",
+      "tags": ["rust", "review"]
+    }
+  ]
+}
+```
+
+`search` matches the query against names, descriptions, authors, and tags,
+sorts by name, prints the source and the first 12 hash characters, and
+`--json` emits the matching entries as a JSON array. An unreachable or
+malformed index fails with the URL or path in the message and nothing is
+downloaded or written.
+
 ## Layout
 
 | Path | What it holds |
