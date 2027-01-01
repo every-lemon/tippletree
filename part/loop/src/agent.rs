@@ -1280,6 +1280,7 @@ impl AgentLoop {
             });
 
             let git_context = crate::git_context::snapshot(&self.cwd).await;
+            let turn_hook_context = std::mem::take(&mut hook_context);
             let memory_prompt = tipple_config::MemoryStore::from_project_root(&self.cwd)
                 .prompt_default()
                 .unwrap_or_default();
@@ -1323,7 +1324,7 @@ impl AgentLoop {
                     system.push_str(&checklist_prompt);
                 }
             }
-            for context_text in &hook_context {
+            for context_text in &turn_hook_context {
                 if let Some(system) = effective_system.as_mut() {
                     system.push_str("\n\nHook context:\n");
                     system.push_str(context_text);
@@ -3064,6 +3065,43 @@ mod tests {
             .messages
             .iter()
             .any(|message| message.role == Role::Tool));
+    }
+
+    #[tokio::test]
+    async fn hook_context_is_sent_once_per_turn_not_accumulated() {
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![
+                tool_events("call_1", "echo", json!({"text": "one"})),
+                tool_events("call_2", "echo", json!({"text": "two"})),
+                text_events("final"),
+            ],
+        ));
+        let registry = Arc::new(registry_with(&["echo"]));
+        let mut config = LoopConfig::new("claude-sonnet-4-5");
+        config.hooks = tipple_config::HooksConfig {
+            entries: vec![tipple_config::HookEntry {
+                event: tipple_config::HookEvent::PreToolUse,
+                matcher: "echo".to_string(),
+                command: "cat >/dev/null; echo '{\"context\":\"hook-context\"}'".to_string(),
+                timeout: 5_000,
+            }],
+        };
+        let agent = AgentLoop::new(provider.clone(), registry, config, ".");
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("go")], cancel);
+        let outcome = handle.await.unwrap();
+        let _ = drain(&mut rx);
+
+        assert_eq!(outcome.stop_reason, StopReason::EndTurn);
+        let requests = provider.requests();
+        assert_eq!(requests.len(), 3);
+        let first = requests[0].system.clone().unwrap_or_default();
+        assert_eq!(first.matches("hook-context").count(), 0);
+        let second = requests[1].system.clone().unwrap_or_default();
+        assert_eq!(second.matches("hook-context").count(), 1);
+        let third = requests[2].system.clone().unwrap_or_default();
+        assert_eq!(third.matches("hook-context").count(), 1);
     }
 
     #[tokio::test]

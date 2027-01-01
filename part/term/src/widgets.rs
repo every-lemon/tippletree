@@ -821,8 +821,22 @@ impl LineInput {
             fill_rect(buffer, area, self.style);
         }
         let mut column = 0usize;
+        let mut last_x: Option<usize> = None;
         for (index, ch) in self.chars.iter().enumerate() {
             let width = char_width(*ch);
+            if width == 0 {
+                if ch.is_control() {
+                    continue;
+                }
+                if let Some(x) = last_x {
+                    if let Some(mut cell) = buffer.cell(x, area.y as usize) {
+                        if cell.push_combining(*ch) {
+                            buffer.set(x, area.y as usize, cell);
+                        }
+                    }
+                }
+                continue;
+            }
             if column + width > area.width as usize {
                 break;
             }
@@ -832,11 +846,9 @@ impl LineInput {
             }
             let mut cell = Cell::new(*ch);
             cell = apply_style(cell, style);
-            buffer.set(
-                area.x.saturating_add(column as u16) as usize,
-                area.y as usize,
-                cell,
-            );
+            let x = area.x.saturating_add(column as u16) as usize;
+            buffer.set(x, area.y as usize, cell);
+            last_x = Some(x);
             column += width;
         }
         if self.cursor >= self.chars.len() && column < area.width as usize {
@@ -1000,8 +1012,23 @@ impl TextArea {
         }
         for (row, line) in self.lines.iter().take(area.height as usize).enumerate() {
             let mut column = 0usize;
+            let mut last_x: Option<usize> = None;
+            let y = area.y.saturating_add(row as u16) as usize;
             for (index, ch) in line.iter().enumerate() {
                 let width = char_width(*ch);
+                if width == 0 {
+                    if ch.is_control() {
+                        continue;
+                    }
+                    if let Some(x) = last_x {
+                        if let Some(mut cell) = buffer.cell(x, y) {
+                            if cell.push_combining(*ch) {
+                                buffer.set(x, y, cell);
+                            }
+                        }
+                    }
+                    continue;
+                }
                 if column + width > area.width as usize {
                     break;
                 }
@@ -1011,11 +1038,9 @@ impl TextArea {
                 }
                 let mut cell = Cell::new(*ch);
                 cell = apply_style(cell, style);
-                buffer.set(
-                    area.x.saturating_add(column as u16) as usize,
-                    area.y.saturating_add(row as u16) as usize,
-                    cell,
-                );
+                let x = area.x.saturating_add(column as u16) as usize;
+                buffer.set(x, y, cell);
+                last_x = Some(x);
                 column += width;
             }
             if row == self.cursor_row
@@ -1084,6 +1109,22 @@ mod tests {
             }
         }
         text.trim_end().to_string()
+    }
+
+    #[test]
+    fn line_input_and_text_area_keep_combining_marks() {
+        let mut input = Buffer::new(8, 1);
+        LineInput::with_text("cafe\u{0301} x").render(Rect::new(0, 0, 8, 1), &mut input);
+        let cell = input.cell(3, 0).unwrap();
+        assert_eq!(cell.ch, 'e');
+        assert_eq!(cell.combining(), &['\u{0301}']);
+        assert_eq!(row_text(&input, 0), "cafe\u{0301} x");
+        let mut area = Buffer::new(8, 1);
+        let mut text_area = TextArea::with_text("\u{0301}界\u{0301}");
+        text_area.render(Rect::new(0, 0, 8, 1), &mut area);
+        assert_eq!(row_text(&area, 0), "界\u{0301}");
+        assert_eq!(area.cell(0, 0).unwrap().ch, '界');
+        assert_eq!(area.cell(0, 0).unwrap().combining(), &['\u{0301}']);
     }
 
     #[test]

@@ -79,7 +79,7 @@ else:
             continue
         if target not in cross_jobs:
             failures.append(f"ci.yml: release target {target} has no cross-compile check")
-    for word in ("nightly", "per pull request"):
+    for word in ("nightly", "push to main"):
         if word not in documented:
             failures.append(f"docs/compatibility.md: OS table does not say `{word}`")
 

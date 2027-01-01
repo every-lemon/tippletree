@@ -446,9 +446,12 @@ three backups (`tippletree.log.1` … `.3`). Known provider API keys and
 never logged.
 
 On a panic, a report containing the panic message, source location, version,
-platform, and the tail of the log is written to
+platform, a backtrace, and the tail of the log is written to
 `<state dir>/logs/crash-<timestamp>.log`, and a short note with that path is
-printed. The TUI restores the terminal through its existing cleanup path.
+printed. The report is redacted before it is written: known secrets and
+`Bearer` tokens, credential-shaped tokens (`ghp_`, `sk-`, `AKIA`, `xoxb-`),
+`NAME=value` environment assignments, and absolute paths outside the
+workspace never reach the file. The TUI restores the terminal through its existing cleanup path.
 `tipple doctor` lists the log directory and the most recent crash file when
 one exists.
 
