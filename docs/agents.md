@@ -120,3 +120,7 @@ Commands work everywhere:
 Unknown command names and missing arguments report a clear usage error. Bad
 frontmatter, duplicate names within a directory, and unreadable files produce
 warnings with the file path and are skipped.
+
+Worked examples of agents, commands, skills, and snippets to copy into
+`.tippletree/` live under `examples/tippletree/`; see
+[examples.md](examples.md).
