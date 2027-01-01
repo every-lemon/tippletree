@@ -49,7 +49,6 @@ writes `config.toml` for you.
 | --- | --- |
 | `tipple init [path] [--global] [--force]` | Scaffold `.tippletree/` (agents, commands, skills, memory, env) and `TIPPLE.md`, or global config files |
 | `tipple env list\|show <name>\|run <name> [--dry-run]` | List, show, or run environment recipes from `.tippletree/env.md`; recipes are also listed in the agent system prompt |
-| `tipple container status\|run <command...>` | Show the repository container environment from `.tippletree/environment.toml` and run a command in a task container (`--json` output) |
 | `tipple db list\|introspect\|query\|migrate` | Database clients for SQLite and PostgreSQL: redacted connection list, tables/columns/indexes introspection, read-only query runner with row limits, and migration drafting with `--apply`; connections live under `[databases.<name>]` |
 | `tipple telemetry [summary [--json]\|clear]` | Show or clear local-only telemetry events under the state dir |
 | `tipple bug bundle [--out <path>]` | Write a redacted diagnostic archive (doctor report, redacted config, telemetry summary, newest log tail) |
@@ -118,7 +117,6 @@ writes `config.toml` for you.
 | `tipple search <query>` | Search code semantically over a lazy local chunk index with offline token ranking or local Ollama/llama.cpp embeddings (`--rebuild`, `--json`) |
 | `tipple doctor` | Diagnose config, providers, state dir, sandbox, update reachability, terminal |
 | `tipple remote status\|run\|sync\|copy` | Execute shell commands in Docker, a devcontainer, or over SSH (named `remote.ssh_profiles` host profiles), sync the workspace with rsync, or copy files with `scp` (`--json` output) |
-| `tipple remote status\|run\|sync` | Execute shell commands in Docker, a devcontainer, or over SSH, and sync the workspace with rsync (`--json` output) |
 | `tipple container status\|run` | Start a per-task container from the checked-in `.tippletree/environment.toml` (image, Dockerfile, existing container, or docker compose service), run the command inside it, and remove it on exit |
 | `[review]` mode | Hunk-by-hunk approve / reject / edit of pending file changes in the TUI and `tipple chat` |
 | `tipple hooks list` | Show configured lifecycle hooks (event, matcher, timeout, command) |
@@ -143,6 +141,15 @@ writes `config.toml` for you.
 | `tipple impact [files...] [--json]` | Map changed files to the tests likely to be affected via test naming conventions and the dependency graph (also the `test_impact` tool) |
 | `tipple hotspots [path] [--days N] [--limit N] [--json]` | Rank source files by churn times cyclomatic complexity from git history (also the `hotspots` tool) |
 | `tipple failure-log [file\|-] [--context N] [--top N] [--json]` | Parse a stack trace or CI log, resolve Rust/Python/JS/Go frames to source, rank the likely culprit, show surrounding code and the last commit that touched it |
+| `tipple replay <fixture> [--prompt <text>] [--json]` | Replay a recorded session fixture offline and print the transcript or JSON result |
+| `tipple snippets list\|show <name>` | List built-in and user-defined prompt snippets (`$ARGUMENTS` expansion, project snippets under `.tippletree/snippets/`) or show one snippet's prompt and source |
+| `tipple keys list\|set <action> <chord>\|preset [name]` | List TUI keybinding actions with chords, remap one action in config, or apply a `vim`, `emacs`, `chrome`, or `default` preset |
+| `tipple themes list` | List built-in and custom themes (`dark`, `light`, `high-contrast`, `forest`, `sunset`, or a custom theme) |
+| `tipple perf run\|sample\|list` | Time hot-path workloads in ns/iter with saved baselines and regression thresholds, profile the hottest functions, or list stored baselines |
+| `tipple code-search [query...] [--rebuild] [--limit N] [--json]` | Search the tree-sitter symbol and content index for a workspace, rebuilding it on demand |
+| `tipple codemod list\|run <recipe> [--apply]` | List built-in tree-sitter migration recipes or run one, printing a diff unless `--apply` is passed |
+| `tipple docs check\|generate\|list\|site` | Generate or check the reference docs for drift and broken links, list generated docs, or build a static HTML docs site |
+| `tipple notify <message>` | Send a desktop terminal notification with an optional bell |
 | `tipple update [--check]` | Check GitHub Releases, download with SHA256SUMS verification, stage, atomically apply, and verify health (restores backup on failure) |
 | `tipple completions <shell>` | Generate bash/zsh/fish completions |
 | `tipple man [command...] [--dir <path>] [--list]` | Print or install roff man pages for `tipple` and every subcommand |
