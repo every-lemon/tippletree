@@ -63,6 +63,7 @@ pub struct GeneralConfig {
     pub log_level: Option<String>,
     pub log_file: Option<String>,
     pub editor: Option<String>,
+    pub max_concurrent: usize,
 }
 
 impl Default for GeneralConfig {
@@ -76,6 +77,7 @@ impl Default for GeneralConfig {
             log_level: None,
             log_file: None,
             editor: None,
+            max_concurrent: 2,
         }
     }
 }
@@ -89,6 +91,7 @@ pub struct ProviderConfig {
     pub api: String,
     pub deployment: Option<String>,
     pub api_version: Option<String>,
+    pub max_concurrent: Option<usize>,
 }
 
 impl Default for ProviderConfig {
@@ -100,6 +103,7 @@ impl Default for ProviderConfig {
             api: "chat".to_string(),
             deployment: None,
             api_version: None,
+            max_concurrent: None,
         }
     }
 }
@@ -344,6 +348,17 @@ impl Default for Config {
             sessions: SessionsConfig::default(),
             budget: BudgetConfig::default(),
         }
+    }
+}
+
+impl Config {
+    pub fn max_concurrent_for(&self, provider: &str) -> usize {
+        self.providers
+            .get(provider)
+            .or_else(|| self.providers.get(&provider.to_lowercase()))
+            .and_then(|entry| entry.max_concurrent)
+            .unwrap_or(self.general.max_concurrent)
+            .max(1)
     }
 }
 
@@ -650,6 +665,24 @@ mod tests {
     }
 
     #[test]
+    fn provider_concurrency_limits_parse() {
+        let defaults = Config::default();
+        assert_eq!(defaults.general.max_concurrent, 2);
+        assert_eq!(defaults.max_concurrent_for("anthropic"), 2);
+        let dir = TempDir::new("concurrency-config");
+        let path = dir.path.join("config.toml");
+        fs::write(
+            &path,
+            "[general]\nmax_concurrent = 3\n[providers.anthropic]\nmax_concurrent = 5\n[providers.openai]\napi_key = \"sk\"\n",
+        )
+        .unwrap();
+        let loaded = load_from(&path).unwrap();
+        assert_eq!(loaded.max_concurrent_for("anthropic"), 5);
+        assert_eq!(loaded.max_concurrent_for("openai"), 3);
+        assert_eq!(loaded.max_concurrent_for("missing"), 3);
+    }
+
+    #[test]
     fn mcp_servers_parse() {
         let dir = TempDir::new("mcp");
         let path = dir.path.join("config.toml");
@@ -743,6 +776,7 @@ mod tests {
         config.providers.insert(
             "anthropic".to_string(),
             ProviderConfig {
+                max_concurrent: None,
                 api: "chat".to_string(),
                 deployment: None,
                 api_version: None,
@@ -836,6 +870,7 @@ mod tests {
         config.providers.insert(
             "anthropic".to_string(),
             ProviderConfig {
+                max_concurrent: None,
                 api: "chat".to_string(),
                 deployment: None,
                 api_version: None,
@@ -863,6 +898,7 @@ mod tests {
         config.providers.insert(
             "openai".to_string(),
             ProviderConfig {
+                max_concurrent: None,
                 api: "chat".to_string(),
                 deployment: None,
                 api_version: None,
@@ -888,6 +924,7 @@ mod tests {
         config.providers.insert(
             "gemini".to_string(),
             ProviderConfig {
+                max_concurrent: None,
                 api: "chat".to_string(),
                 deployment: None,
                 api_version: None,

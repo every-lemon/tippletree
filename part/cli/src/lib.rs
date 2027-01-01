@@ -1529,6 +1529,7 @@ mod tests {
         config.providers.insert(
             "anthropic".to_string(),
             ProviderConfig {
+                max_concurrent: None,
                 api: "chat".to_string(),
                 deployment: None,
                 api_version: None,
@@ -1617,6 +1618,7 @@ mod tests {
         config.providers.insert(
             "anthropic".to_string(),
             ProviderConfig {
+                max_concurrent: None,
                 api: "chat".to_string(),
                 deployment: None,
                 api_version: None,

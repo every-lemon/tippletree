@@ -208,6 +208,13 @@ pub struct ChatRequest {
     pub thinking_budget_tokens: Option<u32>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderWaitNotice {
+    pub provider: String,
+    pub reason: String,
+    pub delay_ms: u64,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum StreamEvent {
     TextDelta {

@@ -763,6 +763,18 @@ impl Server {
                     "costUsd": cost_usd
                 }));
             }
+            AgentEvent::ProviderWait {
+                provider,
+                reason,
+                delay_ms,
+            } => {
+                self.send_notification("provider/waiting", json!({
+                    "sessionId": session_id,
+                    "provider": provider,
+                    "reason": reason,
+                    "delayMs": delay_ms
+                }));
+            }
             AgentEvent::Error { message } => {
                 self.send_notification("turn/error", json!({
                     "sessionId": session_id,
