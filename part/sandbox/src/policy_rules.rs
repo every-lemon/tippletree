@@ -377,6 +377,12 @@ impl PolicyRuleSet {
             if let Some(denied) = evaluations.iter().find(|evaluation| evaluation.denied()) {
                 return Some(denied.clone());
             }
+            if let Some(ask) = evaluations
+                .iter()
+                .find(|evaluation| evaluation.decision == Some(PolicyDecision::Ask))
+            {
+                return Some(ask.clone());
+            }
             if evaluations.iter().all(|evaluation| evaluation.allowed()) {
                 return evaluations.into_iter().next();
             }
@@ -916,6 +922,24 @@ mod tests {
             &root(),
         );
         assert!(mixed.unwrap().denied());
+    }
+
+    #[test]
+    fn apply_patch_mixed_ask_and_allow_requires_confirmation() {
+        let rules = PolicyRuleSet::from_config(&[
+            config("write", "src/**", "allow"),
+            config("write", "certs/**", "ask"),
+        ])
+        .unwrap();
+        let evaluated = rules
+            .evaluate_tool(
+                "apply_patch",
+                &json!({"patch": "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-a\n+b\n--- a/certs/server.pem\n+++ b/certs/server.pem\n@@ -1 +1 @@\n-a\n+b\n"}),
+                &root(),
+            )
+            .unwrap();
+        assert_eq!(evaluated.decision, Some(PolicyDecision::Ask));
+        assert_eq!(evaluated.rule.unwrap().pattern, "certs/**");
     }
 
     #[test]

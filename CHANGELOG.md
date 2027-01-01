@@ -4,6 +4,7 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- Patch policy rules no longer skip an `ask` decision when a patch touches one allowed path and one path with an `ask` rule; the tool now requires confirmation as expected.
 - `tipple dashboard serve` now follows the workspace role model: when the
   configured workspace has a `members.toml`, the caller's role is resolved
   per request (`/api/whoami` reports user, role and whether they can act),
