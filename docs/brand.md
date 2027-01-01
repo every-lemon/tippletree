@@ -25,18 +25,18 @@
 | `assets/brand/tippletree-icon.svg` | Square icon-only mark: app icon, favicon, avatars, widgets |
 | `assets/brand/tippletree-mono.svg` | Monochrome horizontal lockup in Snow on transparent: dark terminals, dark UI |
 | `assets/brand/tippletree-terminal.txt` | Terminal mark in plain (no colour) and ANSI 24-bit colour variants |
-| `assets/brand/preview-*.png` | Rasterised previews of the above (`preview-brand-sheet.png` is the overview, `preview-candidates.png` the A/B/C concept sheet) |
 
 Every SVG is hand-written. The mark is flat filled shapes in two greens; the
 wordmark is live text in a system sans stack, so there are no embedded fonts,
-gradients, or rasters.
+gradients, or rasters. Preview renders are kept with the crew's review renders,
+not in this folder.
 
 ## Mark construction
 
 - Canopy: six plain circles (light bulbs) in a 1-2-3 cone — one top, two
   middle, three bottom — in Canopy Green. No necks, bases, rays, or outlines.
-- Trunk: one short rounded bar in Deep Canopy tucked beneath the bottom-centre
-  bulb.
+- Trunk (bark): one short rounded bar in Deep Canopy, held clear of the canopy
+  by a visible 14-unit gap so bark and leaves read as separate elements.
 - The silhouette is a tree of bulbs — the "tip tree". It stays legible at
   16 px and flattens to a single Snow colour in the monochrome variant.
 
@@ -50,19 +50,22 @@ Built with the logo-design discipline skill (brief → concepts → audit → te
 - **Geometry**: 4-unit grid. Bulbs are r = 28 (diameter 56) at centres
   (128,48), (94,103), (162,103), (60,158), (128,158), (196,158): 68-unit
   horizontal pitch (12-unit gaps) and 55-unit row pitch, leaving an 8.7-unit
-  diagonal gap between tiers. Trunk is a 20×64 rounded bar (r = 10) at y = 168.
+  diagonal gap between tiers. The trunk is a 20×32 rounded bar (r = 10) at
+  y = 200, ending at y = 232; the canopy's lowest edge is y = 186, so a
+  14-unit gap separates bark from leaves.
 - **Optical corrections**: the mark is lifted 2 units above geometric centre
   (top margin 20, bottom margin 24) so it sits evenly on a baseline; the row
   pitch was opened from 52 to 55 units so adjacent tiers keep a clear gap at
-  16 px instead of merging; the trunk starts 18 units behind the bottom-centre
-  bulb's centre line so it reads as one continuous trunk from the crown.
-- **One idea, two greys of green**: the canopy carries the colour; the trunk in
+  16 px instead of merging; the bark gap was tuned to 14 units (about 0.9 px
+  at 16 px) — the smallest gap that still reads as separation without leaving
+  the mark feeling like two unrelated parts.
+- **One idea, two greys of green**: the canopy carries the colour; the bark in
   Deep Canopy recedes so the bulbs stay the focus, and everything flattens to
   one colour for reversed/mono use.
 - **Tests**: skill `svg_audit.py` reported no issues (100/100, 1 colour, 0
-  gradients); 16 px pixel test checked on light and dark; concept sheet
-  `preview-candidates.png` shows the three built directions (A six-bulb cone,
-  B graded cone, C ten-bulb tipi) with A recommended.
+  gradients); 16 px pixel test checked on light and dark; the concept overview
+  sheet (kept with the crew's review renders) shows the three built directions
+  (A six-bulb cone, B graded cone, C ten-bulb tipi) with A recommended.
 - **Deliberate deviation**: the wordmark stays live `<text>` in a system sans
   stack because the owner asked for a system font stack and zero embedded
   fonts, rather than outlined letterforms.
@@ -100,18 +103,18 @@ not add new hues for brand assets.
   print. Below that, switch to the icon-only mark.
 - Minimum size for the icon: 16 px (favicon size; the bulb cone and trunk still
   read as a tree).
-- Minimum size for the terminal mark: 14 columns wide; the art is 14 columns by
-  7 rows and the TUI shows the text-only splash on narrower panes.
+- Minimum size for the terminal mark: 17 columns wide; the art is 17 columns by
+  8 rows and the TUI shows the text-only splash on narrower panes.
 
 ## Terminal art
 
 `assets/brand/tippletree-terminal.txt` holds two sections separated by a blank
 line:
 
-- `plain: bulb cone and trunk, no colour` — a seven-line block-art bulb tree,
-  safe on any terminal.
-- `ansi: 24-bit two greens` — the same seven lines in Canopy Green with the
-  trunk in Deep Canopy (`ESC[38;2;31;122;76m` / `ESC[38;2;20;82;59m`), ending
+- `plain: bulb canopy and bark, no colour` — an eight-line block-art bulb tree
+  with a blank row separating canopy from bark, safe on any terminal.
+- `ansi: 24-bit two greens` — the same eight lines in Canopy Green with the
+  bark in Deep Canopy (`ESC[38;2;31;122;76m` / `ESC[38;2;20;82;59m`), ending
   each row with `ESC[0m`.
 
 Print a section straight to a terminal:

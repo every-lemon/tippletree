@@ -9,6 +9,6 @@
     <circle cx="196" cy="158" r="28"/>
   </g>
   <g fill="#14523B">
-    <rect x="118" y="168" width="20" height="64" rx="10"/>
+    <rect x="118" y="200" width="20" height="32" rx="10"/>
   </g>
 </svg>
