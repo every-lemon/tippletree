@@ -157,7 +157,6 @@ name: general
 description: Full-tool coding agent (default)
 mode: primary
 role: coder
-tools: [shell, read, read_image, write, edit, apply_patch, glob, grep, todo, web_fetch, web_search, git_status, git_diff, git_log, git_blame, git_branch, git_stage, git_commit, git_pr, git_rebase, git_merge, git_sync, git_stash, git_reset, git_tag, git_remote, git_worktree, secret_scan, background_jobs, rust_project, rust_check, cargo_task, rust_fix, rust_lsp, lsp, snapshot, lint, coverage, ast_search, ast_edit, diagnostics, debug_launch, debug_breakpoint, debug_step, debug_inspect, debug_stop, memory]
 permissions:
   shell: ask
 ---
@@ -171,7 +170,6 @@ name: build
 description: Full-tool coding agent for implementation work
 mode: primary
 role: coder
-tools: [shell, read, read_image, write, edit, apply_patch, glob, grep, todo, web_fetch, web_search, git_status, git_diff, git_log, git_blame, git_branch, git_stage, git_commit, git_pr, git_rebase, git_merge, git_sync, git_stash, git_reset, git_tag, git_remote, git_worktree, secret_scan, background_jobs, rust_project, rust_check, cargo_task, rust_fix, rust_lsp, lsp, snapshot, lint, coverage, ast_search, ast_edit, diagnostics, debug_launch, debug_breakpoint, debug_step, debug_inspect, debug_stop, memory]
 permissions:
   shell: ask
 ---
@@ -219,7 +217,6 @@ name: debug
 description: Hypothesis-driven debugging with reproduction, bisect, and regression tests
 mode: primary
 role: coder
-tools: [shell, read, read_image, write, edit, apply_patch, glob, grep, todo, cargo_task, rust_check, diagnostics, debug_launch, debug_breakpoint, debug_step, debug_inspect, debug_stop, lsp, web_search]
 permissions:
   shell: ask
 ---
@@ -740,14 +737,15 @@ mod tests {
                 agent.mode,
                 AgentMode::Primary | AgentMode::Subagent
             ));
-            let tools = agent.tools.as_ref().expect("builtin tools allowlist");
-            assert!(!tools.is_empty(), "{} tools", agent.name);
-            for tool in tools {
-                assert!(
-                    BUILTIN_TOOL_NAMES.contains(&tool.as_str()),
-                    "{} has unknown tool {tool}",
-                    agent.name
-                );
+            if let Some(tools) = &agent.tools {
+                assert!(!tools.is_empty(), "{} tools", agent.name);
+                for tool in tools {
+                    assert!(
+                        BUILTIN_TOOL_NAMES.contains(&tool.as_str()),
+                        "{} has unknown tool {tool}",
+                        agent.name
+                    );
+                }
             }
         }
         let plan = agents.iter().find(|agent| agent.name == "plan").unwrap();

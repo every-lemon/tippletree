@@ -49,8 +49,8 @@ source as `builtin` (user agents show their file path):
 
 | Agent | Mode | Tools / posture | Purpose |
 | --- | --- | --- | --- |
-| `general` | primary | full toolset, ask before shell | default full-tool coding agent |
-| `build` | primary | full toolset, ask before shell | implementation work |
+| `general` | primary | all tools, ask before shell | default full-tool coding agent |
+| `build` | primary | all tools, ask before shell | implementation work |
 | `plan` | subagent | read-only, write/edit/apply_patch/shell deny | explores and writes a plan |
 | `explore` | subagent | read-only, write/edit/apply_patch/shell deny | codebase search and report |
 | `debug` | primary | debugger, cargo, shell ask | reproduce, bisect, instrument, fix, regression test |
