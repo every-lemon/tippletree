@@ -8,6 +8,16 @@ pub fn isolate_process_group(command: &mut Command) {
     let _ = command;
 }
 
+pub fn isolate_process_group_std(command: &mut std::process::Command) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    #[cfg(not(unix))]
+    let _ = command;
+}
+
 pub fn apply_start_limits(command: &mut Command, limits: &ResourceLimits) {
     #[cfg(unix)]
     {
