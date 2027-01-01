@@ -625,13 +625,13 @@ mod tests {
         ];
         for window in [64u32, 100, 200, 256, 500, 1_000, 10_000] {
             for threshold in [0.1f64, 0.25, 0.5, 0.9, 1.0] {
-                let Some(plan) =
-                    plan_budgeted_compaction(&messages, window, threshold, 1, None)
+                let Some(plan) = plan_budgeted_compaction(&messages, window, threshold, 1, None)
                 else {
                     continue;
                 };
                 let max_tokens = plan.budget_tokens.max(MIN_SUMMARY_TOKENS);
-                let summary = bounded_summary_message("summary", &plan.pinned, &plan.files, max_tokens);
+                let summary =
+                    bounded_summary_message("summary", &plan.pinned, &plan.files, max_tokens);
                 let text = summary.text();
                 assert!(
                     text.contains("Implement feature X with care"),
