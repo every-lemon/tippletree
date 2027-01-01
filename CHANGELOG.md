@@ -11,7 +11,7 @@ First release of TippleTree, a terminal coding agent.
   identifiers compare numerically (`rc.10` > `rc.2`), numeric identifiers rank
   below alphanumeric ones, and shorter lists rank lower when prefixes match;
   `Version::parse` rejects empty prerelease identifiers.
-
+- `install.sh` refuses an archive whose `tipple` entry is a symlink instead of installing the link target as the binary; a missing regular binary still reports "archive did not contain a tipple binary".
 - Worklog reads now skip a malformed or torn line in `entries.jsonl` instead
   of failing the whole read, matching the usage ledger and session store; the
   active timer still reports a corrupt state.

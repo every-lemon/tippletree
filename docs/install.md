@@ -32,7 +32,9 @@ curl -fsSL https://raw.githubusercontent.com/every-lemon/tippletree/main/scripts
 
 The script picks the archive for the machine it runs on from `uname`
 (Linux or macOS, x86_64 or aarch64), checks it against the published SHA256
-file, installs `tipple` into `~/.local/bin`, and links `tt` beside it.
+file, installs `tipple` into `~/.local/bin`, and links `tt` beside it. It
+refuses an archive whose `tipple` entry is a symlink or not a regular file,
+leaving the existing install untouched.
 
 Options:
 

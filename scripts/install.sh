@@ -130,6 +130,11 @@ fi
 
 tar -xzf "${WORK}/${ARCHIVE}" -C "$WORK"
 
+if [ -L "${WORK}/tipple" ]; then
+  echo "install.sh: refusing to install: the tipple entry in ${ARCHIVE} is a symlink, not a binary" >&2
+  exit 1
+fi
+
 if [ ! -f "${WORK}/tipple" ]; then
   echo "install.sh: archive did not contain a tipple binary" >&2
   exit 1
