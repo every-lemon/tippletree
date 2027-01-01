@@ -193,3 +193,60 @@ pub async fn plugins_command(args: PluginsArgs) -> Output {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tipple_config::PluginSummary;
+
+    fn plugin(name: &str, enabled: bool) -> PluginSummary {
+        PluginSummary {
+            name: name.to_string(),
+            version: "1.2.3".to_string(),
+            enabled,
+            source: "github:every-lemon/ext".to_string(),
+            commit: "0123456789abcdef0123".to_string(),
+            skills_dir: Some(PathBuf::from("/home/u/.tipple/plugins/ext/skills")),
+            hook_count: 2,
+            error: None,
+        }
+    }
+
+    #[test]
+    fn short_commit_keeps_at_most_twelve_characters() {
+        assert_eq!(short_commit("abc"), "abc");
+        assert_eq!(short_commit("0123456789abcdef0123"), "0123456789ab");
+        assert_eq!(short_commit(""), "");
+    }
+
+    #[test]
+    fn format_plugins_reports_empty_list() {
+        assert_eq!(format_plugins(&[]), "no plugins installed\n");
+    }
+
+    #[test]
+    fn format_plugins_prints_state_source_and_counts() {
+        let text = format_plugins(&[plugin("ext", true), plugin("off", false)]);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(
+            lines[0],
+            "ext  enabled  v1.2.3  github:every-lemon/ext at 0123456789ab  skills=/home/u/.tipple/plugins/ext/skills  hooks=2"
+        );
+        assert_eq!(
+            lines[1],
+            "off  disabled  v1.2.3  github:every-lemon/ext at 0123456789ab  skills=/home/u/.tipple/plugins/ext/skills  hooks=2"
+        );
+        assert_eq!(lines.len(), 2);
+    }
+
+    #[test]
+    fn format_plugins_shows_missing_skills_and_manifest_error() {
+        let mut broken = plugin("broken", true);
+        broken.skills_dir = None;
+        broken.error = Some("missing plugin.toml".to_string());
+        let text = format_plugins(&[broken]);
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(lines[0].contains("skills=none"));
+        assert_eq!(lines[1], "  manifest error: missing plugin.toml");
+    }
+}
