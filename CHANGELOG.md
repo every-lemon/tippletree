@@ -141,6 +141,11 @@ First release of TippleTree, a terminal coding agent.
 
 ### Core features
 
+- Persistent shell session: the `shell` tool keeps a long-lived bash process
+  per run so cwd, exported env, functions, aliases, and history persist
+  between calls; timeouts kill and reset the session, explicit `cwd` switches
+  and is remembered, stderr is merged into output, and `[tools.shell]
+  persistent = false` restores one-shot commands; documented in docs/shell.md.
 - Tree-sitter structural search and AST-aware editing: `ast_search` runs
   tree-sitter S-expression queries over Rust, TypeScript/JavaScript, Python,
   and Go files returning capture matches with file, line, column, and text;

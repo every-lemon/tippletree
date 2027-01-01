@@ -30,7 +30,7 @@ pub fn all_builtin_tools() -> Vec<Arc<dyn Tool>> {
 
 pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
     vec![
-        Arc::new(shell::ShellTool),
+        Arc::new(shell::ShellTool::new()),
         Arc::new(read::ReadTool),
         Arc::new(read_image::ReadImageTool),
         Arc::new(write::WriteTool),

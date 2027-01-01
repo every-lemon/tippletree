@@ -112,6 +112,10 @@ writes `config.toml` for you.
 - Default TippleTree brand theme (Canopy Green, Deep Canopy, Ink, Snow) with
   splash bulb light-up, streaming pulse, tool spinner, completion flourish,
   and reduced-motion controls.
+- Persistent shell session: the `shell` tool keeps one bash process so cwd,
+  env, aliases, and history persist between calls, with timeout reset and
+  `[tools.shell] persistent = false` for one-off commands; see
+  [docs/shell.md](docs/shell.md).
 - Structural search and AST edits: `ast_search` (tree-sitter queries across
   Rust, TypeScript/JavaScript, Python, and Go) and `ast_edit` (capture-based
   replacements and identifier renames with preview), see
