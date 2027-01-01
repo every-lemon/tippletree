@@ -66,6 +66,10 @@ The built-in `runtime_detect` tool (default permission `allow`) returns JSON:
 
 Pass `path` to inspect a workspace subdirectory.
 
+`HOME` decides where the version-manager directories are read from and the
+current process `PATH` is scanned for system binaries and used as the tail
+of `path_prepend`; a `path` outside the workspace is rejected.
+
 ## Wiring into commands
 
 `test_run`, `fix_build`, `package_add`, and `package_remove` call

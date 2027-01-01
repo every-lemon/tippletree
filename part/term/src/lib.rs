@@ -1,4 +1,5 @@
 pub mod buffer;
+pub mod graphics;
 pub mod input;
 pub mod layout;
 pub mod render;
@@ -7,6 +8,10 @@ pub mod terminal;
 pub mod widgets;
 
 pub use buffer::{char_width, Attrs, Buffer, Cell, Color, DirtyRegion};
+pub use graphics::{
+    decode_png, is_png, kitty_delete, kitty_place, png_dimensions, render_image, sixel_encode,
+    ImageProtocol, RgbImage, IMAGE_ID,
+};
 pub use input::{
     InputEvent, InputParser, KeyCode, KeyEvent, Modifiers, MouseButton, MouseEvent, MouseEventKind,
     ResizeEvent,

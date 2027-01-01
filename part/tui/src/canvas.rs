@@ -1,5 +1,7 @@
 use tipple_term::{Block as TermBlock, Cell, Scrollbar};
-pub use tipple_term::{Buffer, Color, Constraint, Layout, Line, Modifier, Rect, Span, Style};
+pub use tipple_term::{
+    Buffer, Color, Constraint, ImageProtocol, Layout, Line, Modifier, Rect, Span, Style,
+};
 
 #[derive(Default)]
 pub struct Block {

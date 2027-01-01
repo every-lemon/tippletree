@@ -43,10 +43,18 @@ fn validate_id(id: &str) -> Result<(), SessionError> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionBookmark {
+    pub message_index: usize,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionTodo {
     pub id: String,
     pub content: String,
     pub status: String,
+    #[serde(default)]
+    pub depends_on: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -200,6 +208,10 @@ pub struct SessionState {
     pub label: Option<String>,
     pub title: Option<String>,
     pub agent_mode: Option<String>,
+    pub tags: Vec<String>,
+    pub pinned: bool,
+    pub folder: Option<String>,
+    pub bookmarks: Vec<SessionBookmark>,
     pub messages: Vec<Message>,
     pub todos: Vec<SessionTodo>,
     pub usage: TokenUsage,
@@ -246,6 +258,9 @@ pub struct SessionSummary {
     pub origin_id: Option<String>,
     pub label: Option<String>,
     pub title: Option<String>,
+    pub tags: Vec<String>,
+    pub pinned: bool,
+    pub folder: Option<String>,
     pub message_count: usize,
 }
 
@@ -582,14 +597,18 @@ impl SessionStore {
                     origin_id: state.origin_id,
                     label: state.label,
                     title: state.title,
+                    tags: state.tags,
+                    pinned: state.pinned,
+                    folder: state.folder,
                     message_count: state.messages.len(),
                 });
             }
         }
         summaries.sort_by(|left, right| {
             right
-                .updated_at
-                .cmp(&left.updated_at)
+                .pinned
+                .cmp(&left.pinned)
+                .then_with(|| right.updated_at.cmp(&left.updated_at))
                 .then_with(|| left.id.cmp(&right.id))
         });
         Ok(summaries)
@@ -914,6 +933,10 @@ fn parse_state(id: &str, contents: &str) -> Result<SessionState, SessionError> {
     let mut cost_usd: Option<f64> = None;
     let mut title: Option<String> = None;
     let mut agent_mode: Option<String> = None;
+    let mut tags: Vec<String> = Vec::new();
+    let mut pinned = false;
+    let mut folder: Option<String> = None;
+    let mut bookmarks: Vec<SessionBookmark> = Vec::new();
     let mut todos: Vec<SessionTodo> = Vec::new();
     let mut updated_at = 0u64;
     for line in lines.iter() {
@@ -983,6 +1006,54 @@ fn parse_state(id: &str, contents: &str) -> Result<SessionState, SessionError> {
                         }
                     }
                 }
+                if name == "tags" {
+                    tags = data
+                        .get("tags")
+                        .and_then(Value::as_array)
+                        .map(|items| {
+                            items
+                                .iter()
+                                .filter_map(Value::as_str)
+                                .map(str::trim)
+                                .filter(|tag| !tag.is_empty())
+                                .map(str::to_string)
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                }
+                if name == "pinned" {
+                    if let Some(value) = data.get("pinned").and_then(Value::as_bool) {
+                        pinned = value;
+                    }
+                }
+                if name == "folder" {
+                    folder = data
+                        .get("folder")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|folder| !folder.is_empty())
+                        .map(str::to_string);
+                }
+                if name == "bookmark" {
+                    if let Some(index) = data.get("message_index").and_then(Value::as_u64) {
+                        let label = data
+                            .get("label")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .trim()
+                            .to_string();
+                        bookmarks.retain(|item| item.message_index != index as usize);
+                        bookmarks.push(SessionBookmark {
+                            message_index: index as usize,
+                            label,
+                        });
+                    }
+                }
+                if name == "bookmark_remove" {
+                    if let Some(index) = data.get("message_index").and_then(Value::as_u64) {
+                        bookmarks.retain(|item| item.message_index != index as usize);
+                    }
+                }
             }
             Ok(RawLine::Todos { ts, items }) => {
                 updated_at = updated_at.max(ts);
@@ -1010,6 +1081,10 @@ fn parse_state(id: &str, contents: &str) -> Result<SessionState, SessionError> {
         label: meta.label,
         title,
         agent_mode,
+        tags,
+        pinned,
+        folder,
+        bookmarks,
         messages,
         todos,
         usage,
@@ -1304,6 +1379,49 @@ impl Session {
 
     pub fn title(&self) -> Result<Option<String>, SessionError> {
         Ok(self.state()?.title)
+    }
+
+    pub fn set_tags(&self, tags: &[String]) -> Result<(), SessionError> {
+        let mut clean: Vec<String> = Vec::new();
+        for tag in tags {
+            let tag = tag.trim().trim_start_matches('#').to_string();
+            if !tag.is_empty() && !clean.iter().any(|existing| existing == &tag) {
+                clean.push(tag);
+            }
+        }
+        self.append_event(&SessionEvent::custom(
+            "tags",
+            serde_json::json!({"tags": clean}),
+        ))
+    }
+
+    pub fn set_pinned(&self, pinned: bool) -> Result<(), SessionError> {
+        self.append_event(&SessionEvent::custom(
+            "pinned",
+            serde_json::json!({"pinned": pinned}),
+        ))
+    }
+
+    pub fn set_folder(&self, folder: Option<&str>) -> Result<(), SessionError> {
+        let folder = folder.map(str::trim).filter(|value| !value.is_empty());
+        self.append_event(&SessionEvent::custom(
+            "folder",
+            serde_json::json!({"folder": folder}),
+        ))
+    }
+
+    pub fn add_bookmark(&self, message_index: usize, label: &str) -> Result<(), SessionError> {
+        self.append_event(&SessionEvent::custom(
+            "bookmark",
+            serde_json::json!({"message_index": message_index, "label": label.trim()}),
+        ))
+    }
+
+    pub fn remove_bookmark(&self, message_index: usize) -> Result<(), SessionError> {
+        self.append_event(&SessionEvent::custom(
+            "bookmark_remove",
+            serde_json::json!({"message_index": message_index}),
+        ))
     }
 
     pub fn store(&self) -> &SessionStore {
@@ -1697,11 +1815,13 @@ mod tests {
                     id: "1".to_string(),
                     content: "write tests".to_string(),
                     status: "in_progress".to_string(),
+                    depends_on: Vec::new(),
                 },
                 SessionTodo {
                     id: "2".to_string(),
                     content: "ship".to_string(),
                     status: "pending".to_string(),
+                    depends_on: Vec::new(),
                 },
             ])
             .unwrap();
@@ -1771,6 +1891,49 @@ mod tests {
         assert_eq!(session.truncate_messages(5).unwrap(), 0);
         assert_eq!(session.truncate_messages(0).unwrap(), 1);
         assert!(store.load(&id).unwrap().messages.is_empty());
+    }
+
+    #[test]
+    fn tags_pins_folders_and_bookmarks_persist() {
+        let dir = TestDir::new("metadata");
+        let store = SessionStore::new(&dir.path);
+        let first = store.create("/repo", "model").unwrap();
+        let first_id = first.id().to_string();
+        first
+            .set_tags(&[
+                "#bug".to_string(),
+                "bug".to_string(),
+                "".to_string(),
+                "ui".to_string(),
+            ])
+            .unwrap();
+        first.set_pinned(true).unwrap();
+        first.set_folder(Some("release")).unwrap();
+        first.add_bookmark(2, "reply two").unwrap();
+        first.add_bookmark(0, "first").unwrap();
+        let second = store.create("/repo", "model").unwrap();
+        second.set_tags(&["ui".to_string()]).unwrap();
+        let state = store.load(&first_id).unwrap();
+        assert_eq!(state.tags, vec!["bug".to_string(), "ui".to_string()]);
+        assert!(state.pinned);
+        assert_eq!(state.folder.as_deref(), Some("release"));
+        assert_eq!(state.bookmarks.len(), 2);
+        assert_eq!(state.bookmarks[1].message_index, 0);
+        let summaries = store.list().unwrap();
+        assert_eq!(summaries[0].id, first_id);
+        assert!(summaries[0].pinned);
+        assert_eq!(summaries[0].folder.as_deref(), Some("release"));
+        assert_eq!(summaries[0].tags, vec!["bug".to_string(), "ui".to_string()]);
+        first.remove_bookmark(2).unwrap();
+        first.set_folder(None).unwrap();
+        first.set_pinned(false).unwrap();
+        first.set_tags(&[]).unwrap();
+        let state = store.load(&first_id).unwrap();
+        assert_eq!(state.bookmarks.len(), 1);
+        assert_eq!(state.bookmarks[0].message_index, 0);
+        assert!(state.folder.is_none());
+        assert!(!state.pinned);
+        assert!(state.tags.is_empty());
     }
 
     #[test]

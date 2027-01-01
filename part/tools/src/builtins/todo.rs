@@ -41,6 +41,81 @@ pub struct TodoItem {
     pub id: String,
     pub content: String,
     pub status: TodoStatus,
+    #[serde(default)]
+    pub depends_on: Vec<String>,
+}
+
+pub fn validate_dependencies(items: &[TodoItem]) -> Result<(), String> {
+    let ids: std::collections::BTreeSet<&str> = items.iter().map(|item| item.id.as_str()).collect();
+    for item in items {
+        for dependency in &item.depends_on {
+            if dependency == &item.id {
+                return Err(format!("todo {} depends on itself", item.id));
+            }
+            if !ids.contains(dependency.as_str()) {
+                return Err(format!(
+                    "todo {} depends on unknown id {dependency}",
+                    item.id
+                ));
+            }
+        }
+    }
+    dependency_order(items).map(|_| ())
+}
+
+pub fn dependency_order(items: &[TodoItem]) -> Result<Vec<String>, String> {
+    let mut done: Vec<String> = Vec::new();
+    let mut ordered: Vec<String> = Vec::new();
+    while ordered.len() < items.len() {
+        let mut progressed = false;
+        for item in items {
+            if ordered.contains(&item.id) {
+                continue;
+            }
+            if item.depends_on.iter().all(|dep| done.contains(dep)) {
+                ordered.push(item.id.clone());
+                done.push(item.id.clone());
+                progressed = true;
+            }
+        }
+        if !progressed {
+            let cycle: Vec<String> = items
+                .iter()
+                .filter(|item| !ordered.contains(&item.id))
+                .map(|item| item.id.clone())
+                .collect();
+            return Err(format!("dependency cycle involving {}", cycle.join(", ")));
+        }
+    }
+    Ok(ordered)
+}
+
+pub fn blocked_by<'a>(item: &TodoItem, items: &'a [TodoItem]) -> Vec<&'a TodoItem> {
+    item.depends_on
+        .iter()
+        .filter_map(|dependency| {
+            items.iter().find(|candidate| {
+                &candidate.id == dependency && candidate.status != TodoStatus::Completed
+            })
+        })
+        .collect()
+}
+
+pub fn ready_items(items: &[TodoItem]) -> Vec<&TodoItem> {
+    items
+        .iter()
+        .filter(|item| item.status != TodoStatus::Completed && blocked_by(item, items).is_empty())
+        .collect()
+}
+
+pub fn ordered_items(items: &[TodoItem]) -> Vec<TodoItem> {
+    match dependency_order(items) {
+        Ok(order) => order
+            .iter()
+            .filter_map(|id| items.iter().find(|item| &item.id == id).cloned())
+            .collect(),
+        Err(_) => items.to_vec(),
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -81,11 +156,49 @@ impl TodoTool {
 }
 
 fn format_items(items: &[TodoItem]) -> String {
-    items
+    ordered_items(items)
         .iter()
-        .map(|item| format!("{} [{}] {}", item.id, item.status.as_str(), item.content))
+        .map(|item| {
+            let deps = if item.depends_on.is_empty() {
+                String::new()
+            } else {
+                format!(" (depends on: {})", item.depends_on.join(", "))
+            };
+            format!(
+                "{} [{}] {}{}",
+                item.id,
+                item.status.as_str(),
+                item.content,
+                deps
+            )
+        })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+pub fn format_plan(items: &[TodoItem]) -> String {
+    let mut out = format_items(items);
+    let ready = ready_items(items);
+    if !ready.is_empty() {
+        let ready_ids: Vec<&str> = ready.iter().map(|item| item.id.as_str()).collect();
+        out.push_str(&format!("\nReady: {}", ready_ids.join(", ")));
+    }
+    for item in items {
+        if item.status == TodoStatus::Completed {
+            continue;
+        }
+        let blockers = blocked_by(item, items);
+        if blockers.is_empty() {
+            continue;
+        }
+        let blocked_ids: Vec<&str> = blockers.iter().map(|dep| dep.id.as_str()).collect();
+        out.push_str(&format!(
+            "\nBlocked: {} (waiting on {})",
+            item.id,
+            blocked_ids.join(", ")
+        ));
+    }
+    out
 }
 
 #[async_trait::async_trait]
@@ -95,7 +208,7 @@ impl Tool for TodoTool {
     }
 
     fn description(&self) -> &str {
-        "Replace the agent's structured task list with items that have id, content, and status (pending, in_progress, completed)"
+        "Replace the agent's structured task list with items that have id, content, status (pending, in_progress, completed), and optional depends_on ids; items are returned in dependency order with the ready and blocked tasks marked"
     }
 
     fn input_schema(&self) -> Value {
@@ -113,6 +226,11 @@ impl Tool for TodoTool {
                                 "type": "string",
                                 "enum": ["pending", "in_progress", "completed"],
                                 "default": "pending"
+                            },
+                            "depends_on": {
+                                "type": "array",
+                                "items": {"type": "string"},
+                                "description": "Ids of todos that must be completed first"
                             }
                         },
                         "required": ["content"]
@@ -157,14 +275,29 @@ impl Tool for TodoTool {
                     .ok_or_else(|| ToolError::InvalidArgs(format!("invalid status: {text}")))?,
                 None => TodoStatus::Pending,
             };
+            let depends_on: Vec<String> = raw
+                .get("depends_on")
+                .and_then(Value::as_array)
+                .map(|values| {
+                    values
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty())
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
             items.push(TodoItem {
                 id,
                 content: content.to_string(),
                 status,
+                depends_on,
             });
         }
+        validate_dependencies(&items).map_err(ToolError::InvalidArgs)?;
         self.list.replace(items.clone());
-        let content = format_items(&items);
+        let content = format_plan(&items);
         let preview = content.chars().take(300).collect::<String>();
         Ok(ToolOutput::new(
             content,
@@ -205,5 +338,49 @@ mod tests {
             .await;
         assert!(error.is_err());
         assert_eq!(list.items().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn orders_dependent_todos_and_rejects_cycles() {
+        let list = TodoList::new();
+        let tool = TodoTool::new(list.clone());
+        let ctx = ToolContext::new(".");
+        let output = tool
+            .execute(
+                json!({"todos": [
+                    {"id": "tests", "content": "write tests", "depends_on": ["impl"]},
+                    {"id": "impl", "content": "implement it"}
+                ]}),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        let impl_pos = output.content.find("impl [pending]").unwrap();
+        let tests_pos = output.content.find("tests [pending]").unwrap();
+        assert!(impl_pos < tests_pos);
+        assert!(output
+            .content
+            .contains("tests [pending] write tests (depends on: impl)"));
+        assert!(output.content.contains("Ready: impl"));
+        assert!(output.content.contains("Blocked: tests (waiting on impl)"));
+        let cycle = tool
+            .execute(
+                json!({"todos": [
+                    {"id": "a", "content": "first", "depends_on": ["b"]},
+                    {"id": "b", "content": "second", "depends_on": ["a"]}
+                ]}),
+                &ctx,
+            )
+            .await;
+        assert!(cycle.is_err());
+        let unknown = tool
+            .execute(
+                json!({"todos": [{"id": "a", "content": "first", "depends_on": ["nope"]}]}),
+                &ctx,
+            )
+            .await;
+        assert!(unknown.is_err());
+        assert_eq!(list.items().len(), 2);
+        assert_eq!(list.items()[0].id, "tests");
     }
 }
