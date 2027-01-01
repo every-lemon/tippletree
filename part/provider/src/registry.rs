@@ -358,8 +358,10 @@ mod tests {
             config_version: tipple_config::CONFIG_VERSION,
             general: GeneralConfig::default(),
             providers: BTreeMap::new(),
+            databases: Default::default(),
             local: Default::default(),
             secrets: Default::default(),
+            lsp: Default::default(),
             tools: ToolsConfig::default(),
             mcp: Default::default(),
             compaction: Default::default(),
@@ -393,6 +395,7 @@ mod tests {
             audit: Default::default(),
             remote: Default::default(),
             semantic_search: Default::default(),
+            marketplace: Default::default(),
             keys: Default::default(),
         };
         for (name, entry) in providers {

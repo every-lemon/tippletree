@@ -8,6 +8,7 @@ pub mod event;
 pub mod git_context;
 pub mod handoff;
 pub mod hooks;
+pub mod ladder;
 pub mod long_session;
 pub mod pool;
 pub mod routing;
@@ -27,6 +28,10 @@ pub use event::{AgentEvent, PermissionRequest};
 pub use handoff::{build_handoff_note, handoff_text, HandoffReason};
 pub use hooks::{
     matcher_matches, HookEngine, HookOutcome, HookReport, HookStatus, MAX_HOOK_OUTPUT_BYTES,
+};
+pub use ladder::{
+    classify_provider_failure, classify_tool_failure, FailureClass, FailureLadder, LadderRecord,
+    LadderStep,
 };
 pub use long_session::{
     load_state as load_long_session_state, now_ms, run_long_session, state_path as long_state_path,
