@@ -14,6 +14,11 @@ First release of TippleTree, a terminal coding agent.
 - Offline mode: `--offline`, `TIPPLETREE_OFFLINE=1`, or `[general] offline = true` refuses network tools (`web_search`, `web_fetch`, issue tracker), disables update checks, and allows only local model providers (`ollama` or a localhost `base_url`); `tipple config set general.offline true` edits the setting.
 - Update channels: `[general] update_channel = "stable" | "beta" | "nightly"` (edited with `tipple config set general.update_channel`) and `tipple update --channel <name>` select which GitHub releases the updater and TUI update notice consider; `stable` accepts published releases only, `beta` adds `-beta`/`-rc` pre-releases, and `nightly` accepts nightly pre-releases too.
 
+- `tipple stats [--days N] [--json]` cost analytics over the usage ledger:
+  spend, input/output and cache tokens, requests, distinct sessions, cost and
+  token averages, the peak day, a daily spend series with bars, and model and
+  provider shares for the rolling window (default 30 days).
+
 - Commit style learning: `tipple commit-style [--limit n] [--suggest path...] [--write] [--json]`
   analyses non-merge history for conventional commits, house prefixes (`Added
   for`, `Changed for`, `Edited for`), subject length, capitalisation,

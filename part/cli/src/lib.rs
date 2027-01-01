@@ -1010,6 +1010,18 @@ pub struct UsageArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct StatsArgs {
+    #[arg(
+        long,
+        default_value_t = 30,
+        help = "Days to include in the spend and token analytics"
+    )]
+    pub days: u64,
+    #[arg(long, help = "Emit the analytics as JSON")]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
 pub struct AuditArgs {
     #[arg(long, help = "Emit the audit result as JSON")]
     pub json: bool,
@@ -1158,6 +1170,8 @@ pub enum Command {
     Protect(ProtectArgs),
     #[command(about = "Show usage totals by day, model, and provider")]
     Usage(UsageArgs),
+    #[command(about = "Show cost analytics: spend, tokens, and models over time")]
+    Stats(StatsArgs),
     #[command(
         about = "Audit dependencies for known vulnerabilities (cargo audit, npm audit, pip-audit)"
     )]
@@ -4669,6 +4683,22 @@ fn usage_command(args: UsageArgs) -> Output {
     }
 }
 
+fn stats_command(args: StatsArgs) -> Output {
+    let days = args.days.max(1) as usize;
+    let view = match tipple_tui::stats::load_default(days) {
+        Ok(view) => view,
+        Err(err) => return Output::error(format!("tipple: stats: {err}")),
+    };
+    if args.json {
+        match serde_json::to_string_pretty(&tipple_tui::stats::stats_json(&view)) {
+            Ok(json) => Output::ok(format!("{json}\n")),
+            Err(err) => Output::error(format!("tipple: stats: {err}")),
+        }
+    } else {
+        Output::ok(format!("{}\n", tipple_tui::stats::format_stats(&view)))
+    }
+}
+
 async fn audit_command(args: AuditArgs, cwd: Option<PathBuf>) -> Output {
     let directory =
         cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
@@ -5023,6 +5053,7 @@ pub fn execute(cli: Cli) -> Output {
         },
 
         Some(Command::Usage(args)) => usage_command(args),
+        Some(Command::Stats(args)) => stats_command(args),
         Some(Command::Audit(args)) => with_runtime(audit_command(args, cli.cwd.clone())),
         Some(Command::Worklog(args)) => worklog_command(args),
         Some(Command::Memory(args)) => memory_command(args),
@@ -6321,6 +6352,27 @@ mod tests {
         assert!(json.contains("\"session_id\": \"abc123\""));
         assert!(json.contains("\"score\": 1.5"));
     }
+    #[test]
+    fn stats_args_parse_days_and_json_flag() {
+        let parsed =
+            Cli::try_parse_from(["tipple", "stats", "--days", "14", "--json"]).expect("stats");
+        match parsed.command {
+            Some(Command::Stats(args)) => {
+                assert_eq!(args.days, 14);
+                assert!(args.json);
+            }
+            _ => panic!("expected stats args"),
+        }
+        let defaults = Cli::try_parse_from(["tipple", "stats"]).expect("stats default");
+        match defaults.command {
+            Some(Command::Stats(args)) => {
+                assert_eq!(args.days, 30);
+                assert!(!args.json);
+            }
+            _ => panic!("expected stats args"),
+        }
+    }
+
     #[test]
     fn usage_args_parse_days_and_json_flag() {
         let parsed =
