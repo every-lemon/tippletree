@@ -4,6 +4,10 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- Memory writes keep hand-written content: lines in `memory.md` that are not
+  `- ` bullets (headings, notes) are preserved on the next add or remove
+  instead of being dropped by the rewrite.
+
 - Policy presets no longer overwrite an explicit `[tools] default`: a
   `strict` preset leaves a user-set `allow` or `deny` default intact, and a
   `yolo` preset only raises the untouched default to `allow`, matching the
