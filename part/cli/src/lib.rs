@@ -8261,24 +8261,28 @@ async fn upgrades_command(args: UpgradesArgs) -> Output {
         return match tipple_tools::upgrades::apply(&cwd, &args.packages, true, args.all, timeout)
             .await
         {
-            Ok(result) if args.json => match serde_json::to_string_pretty(&result) {
-                Ok(json) => Output::ok(format!("{json}\n")),
-                Err(err) => Output::error(format!("tipple upgrades: {err}")),
-            },
             Ok(result) => {
-                let text = tipple_tools::upgrades::format_apply(&result);
                 let ok = result
                     .get("ok")
                     .and_then(serde_json::Value::as_bool)
                     .unwrap_or(false);
-                if ok {
-                    Output::ok(format!("{text}\n"))
+                let rendered = if args.json {
+                    serde_json::to_string_pretty(&result)
+                        .map(|json| format!("{json}\n"))
+                        .map_err(|err| format!("tipple upgrades: {err}"))
                 } else {
-                    Output {
-                        stdout: text,
+                    Ok(format!(
+                        "{}\n",
+                        tipple_tools::upgrades::format_apply(&result)
+                    ))
+                };
+                match rendered {
+                    Ok(stdout) => Output {
+                        stdout,
                         stderr: String::new(),
-                        code: 1,
-                    }
+                        code: if ok { 0 } else { 1 },
+                    },
+                    Err(err) => Output::error(err),
                 }
             }
             Err(err) => Output::error(format!("tipple upgrades: {err}")),
