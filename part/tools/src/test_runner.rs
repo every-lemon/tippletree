@@ -615,7 +615,7 @@ fn parse_any(output: &str) -> ParsedTests {
     parse_pytest(output)
 }
 
-async fn run_process(
+pub async fn run_command(
     command: &TestCommand,
     cwd: &Path,
     timeout_ms: u64,
@@ -666,7 +666,7 @@ pub async fn run_tests(
     let (command, kind) = detect_test_command(cwd, filter, override_command).ok_or_else(|| {
         "no test runner detected (looked for Cargo.toml, go.mod, package.json, and Python test files)".to_string()
     })?;
-    let (ok, output) = run_process(&command, cwd, timeout_ms).await?;
+    let (ok, output) = run_command(&command, cwd, timeout_ms).await?;
     let parsed = match kind {
         TestKind::Cargo => {
             let parsed = parse_cargo_tests(&output);

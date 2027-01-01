@@ -9,6 +9,7 @@ pub mod commit;
 pub mod commit_style;
 pub mod custom;
 pub mod dap;
+pub mod fix_loop;
 pub mod git_ops;
 pub mod issues;
 pub mod last_error;

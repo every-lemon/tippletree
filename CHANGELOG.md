@@ -218,6 +218,11 @@ First release of TippleTree, a terminal coding agent.
   files; deny-listed hosts are blocked; decisions are written to the audit
   log; `tipple safeguard egress check <command>` / `--url` and richer TUI and
   app-server confirmation payloads.
+- Fix-the-build loop: the `fix_build` tool runs the detected build check
+  (cargo check, go build, tsc, ruff, npm run build), runs the project's
+  auto-fixer between attempts (cargo fix, gofmt, eslint --fix, ruff
+  --fix), and stops on a clean build, a repeated error signature, or the
+  attempt cap with a per-step log and the remaining error lines.
 - Test runner integration: the `test_run` tool detects cargo test, go test,
   vitest, jest, npm test, and pytest, forwards name filters and command
   overrides, and returns structured results with pass/fail/ignored counts
