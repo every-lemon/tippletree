@@ -471,7 +471,11 @@ pub fn host_of_url(url: &str) -> Option<String> {
         authority.split(':').next().unwrap_or(authority).to_string()
     };
     let host = host.trim().to_ascii_lowercase();
-    if host.is_empty() || !host.contains('.') && host != "localhost" {
+    if host.is_empty() {
+        return None;
+    }
+    let bracketed_ipv6 = host.starts_with('[') && host.ends_with(']') && host.len() > 2;
+    if !bracketed_ipv6 && !host.contains('.') && host != "localhost" {
         return None;
     }
     Some(host)
@@ -479,12 +483,15 @@ pub fn host_of_url(url: &str) -> Option<String> {
 
 fn host_from_authority(authority: &str) -> Option<String> {
     let host = authority.rsplit('@').next().unwrap_or(authority);
-    let host = host
-        .split(':')
-        .next()
-        .unwrap_or(host)
-        .trim()
-        .to_ascii_lowercase();
+    let host = if host.starts_with('[') {
+        host.split(']')
+            .next()
+            .map(|value| format!("{value}]"))
+            .unwrap_or_else(|| host.to_string())
+    } else {
+        host.split(':').next().unwrap_or(host).to_string()
+    };
+    let host = host.trim().to_ascii_lowercase();
     if host.is_empty() {
         None
     } else {
@@ -1691,6 +1698,33 @@ mod tests {
         );
         assert_eq!(host_of_url("https://intranet/a"), None);
         assert_eq!(host_of_url(""), None);
+    }
+
+    #[test]
+    fn bracketed_ipv6_hosts_are_extracted_and_policy_checked() {
+        assert_eq!(
+            host_of_url("https://[::1]:8080/x").as_deref(),
+            Some("[::1]")
+        );
+        assert_eq!(
+            host_of_url("http://[fd00::1]/").as_deref(),
+            Some("[fd00::1]")
+        );
+        assert_eq!(
+            host_of_url("https://user@[2001:db8::1]:443/a?b=c").as_deref(),
+            Some("[2001:db8::1]")
+        );
+        let pol = policy();
+        let outcome = check_url(&pol, "web_fetch", "https://[::1]:8080/x").unwrap();
+        assert_eq!(outcome.rule, "egress.unknown_host");
+        let denied = policy_with("standard", &["[::1]"], 65_536);
+        let outcome = check_url(&denied, "web_fetch", "https://[::1]:8080/x").unwrap();
+        assert_eq!(outcome.rule, "egress.denied_host");
+        assert!(matches!(outcome.decision, Decision::Block(_)));
+        assert_eq!(
+            host_from_authority("user@[fd00::1]:22").as_deref(),
+            Some("[fd00::1]")
+        );
     }
 
     #[test]
