@@ -9163,7 +9163,6 @@ where
             if cli.safe {
                 std::env::set_var(tipple_config::SAFE_MODE_ENV, "1");
             }
-            setup_logging(cli.log_level.as_deref());
             if let Some(theme) = &cli.theme {
                 if let Err(output) = apply_theme_override(theme) {
                     return output;
@@ -9175,6 +9174,7 @@ where
                 && io::stdout().is_terminal()
                 && io::stdin().is_terminal()
             {
+                setup_logging(cli.log_level.as_deref());
                 if let Err(output) = enter_workspace(&cli.cwd) {
                     return output;
                 }
