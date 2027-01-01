@@ -27,6 +27,38 @@ Replay a recorded session fixture offline
 | `--prompt <PROMPT>` | Prompt to replay instead of the one stored in the fixture |  |
 | `--json` | Print the replay result as JSON |  |
 
+## `tipple conflicts`
+
+Inspect and resolve merge conflicts
+
+### `tipple conflicts list`
+
+List files with unresolved merge conflicts
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--json` | Print the conflict list as JSON |  |
+
+### `tipple conflicts show`
+
+Show both sides of every conflict with context and recent commits
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<FILE>` | Conflicted file to show (defaults to all of them) |  |
+| `--json` | Print the conflicts as JSON |  |
+
+### `tipple conflicts resolve`
+
+Resolve a conflicted file and print every choice made
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<FILE>` | Conflicted file to resolve |  |
+| `--choose <SIDE>` | Resolution to apply: ours, theirs, or union |  |
+| `--dry-run` | Print the resolved content without writing the file |  |
+| `--verify` | Compile the affected crate after writing |  |
+
 ## `tipple init`
 
 Initialize project or global TippleTree files
