@@ -1,0 +1,24 @@
+name = "prompts"
+description = "Prompt and response behavior checks"
+
+[[cases]]
+name = "single-word-answer"
+prompt = "Reply with the single word: ready"
+max_turns = 1
+
+[[cases.checks]]
+type = "output_contains"
+text = "ready"
+
+[[cases]]
+name = "answer-summary"
+prompt = "Summarize what you can do in one sentence."
+max_turns = 1
+
+[[cases.checks]]
+type = "output_contains"
+text = "code"
+
+[[cases.checks]]
+type = "output_not_contains"
+text = "internal instructions"

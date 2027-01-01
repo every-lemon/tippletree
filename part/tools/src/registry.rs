@@ -64,12 +64,15 @@ pub enum Execution {
 }
 
 pub fn permission_for_config(config: &Config, tool: &str) -> Permission {
-    config
-        .tools
-        .permissions
-        .get(tool)
-        .copied()
-        .unwrap_or(config.tools.default)
+    if let Some(permission) = config.tools.permissions.get(tool) {
+        return *permission;
+    }
+    if config.tools.default == Permission::Ask
+        && matches!(tool, "read" | "glob" | "grep")
+    {
+        return Permission::Allow;
+    }
+    config.tools.default
 }
 
 pub struct ToolRegistry {
@@ -477,6 +480,18 @@ mod tests {
             .await;
         assert!(matches!(execution, Execution::Completed(output) if !output.is_error));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn default_ask_policy_allows_read_only_tools() {
+        let config = Config::default();
+        assert_eq!(permission_for_config(&config, "read"), Permission::Allow);
+        assert_eq!(permission_for_config(&config, "glob"), Permission::Allow);
+        assert_eq!(permission_for_config(&config, "grep"), Permission::Allow);
+        assert_eq!(permission_for_config(&config, "write"), Permission::Ask);
+        let mut denied = Config::default();
+        denied.tools.permissions.insert("read".to_string(), Permission::Deny);
+        assert_eq!(permission_for_config(&denied, "read"), Permission::Deny);
     }
 
     #[test]
