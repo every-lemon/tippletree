@@ -384,6 +384,7 @@ mod tests {
             sessions: Default::default(),
             sync: Default::default(),
             workspace: Default::default(),
+            multi_repo: Default::default(),
             budget: Default::default(),
             roles: Default::default(),
             policy: Default::default(),

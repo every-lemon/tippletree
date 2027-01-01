@@ -1418,6 +1418,26 @@ chunked by Markdown headings and tagged `doc`. Project knowledge lives in
 
 All subcommands accept `--json`. The agent also has a `knowledge` tool with
 `add`, `search`, `list`, `remove`, and `ingest` actions.
+## `tipple multi`
+
+Send one prompt to several repositories and open a pull request in each, with
+the pull requests linked to one another.
+
+| Flag | Meaning |
+| --- | --- |
+| `--repo <path>` | repository directory (repeatable; defaults to `[multi_repo] repos`) |
+| `--no-pr` | run the prompt without opening pull requests |
+| `--json` | emit per-repository outcomes (`repo`, `run_exit`, `pr_url`, `error`) |
+
+```sh
+tipple multi "rename the retry flag to attempts" --repo ../api --repo ../web
+```
+
+Each repository runs `tipple run` in its own directory, then `tipple pr` opens
+a pull request titled from the prompt with the prompt in its body. Once every
+repository has a pull request, each body gets a `### Linked pull requests`
+list naming the others, updated through `gh pr edit`. A repository whose run
+exits non-zero is reported and skipped for pull request creation.
 ## `tipple tools`
 
 Define custom tools in TOML without touching Rust or `config.toml`. A tool file
