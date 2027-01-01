@@ -438,8 +438,8 @@ fn undo_lists_and_reverts_the_latest_checkpoint() {
 fn skills_list_and_show_work_from_project_and_user_dirs() {
     let workspace = Workspace::new("skills");
     let user_skill = workspace
-        .root
-        .join(".config/tippletree/skills/deploy");
+        .config_dir()
+        .join("tippletree/skills/deploy");
     std::fs::create_dir_all(&user_skill).unwrap();
     std::fs::write(
         user_skill.join("SKILL.md"),

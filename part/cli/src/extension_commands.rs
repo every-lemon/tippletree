@@ -1,0 +1,168 @@
+use std::fmt::Write as _;
+use std::path::PathBuf;
+
+use crate::{Output, PluginsAction, PluginsArgs, SkillsAction};
+
+fn config_dir() -> PathBuf {
+    tipple_config::paths().config_dir
+}
+
+fn short_commit(commit: &str) -> String {
+    commit.chars().take(12).collect()
+}
+
+pub fn skills_action(action: SkillsAction) -> Option<Output> {
+    match action {
+        SkillsAction::List => None,
+        SkillsAction::Show { name } => {
+            let _ = name;
+            None
+        }
+        SkillsAction::Add {
+            url,
+            git_ref,
+            force,
+        } => Some(add_skills(&url, git_ref.as_deref(), force)),
+        SkillsAction::Remove { name } => Some(remove_skill(&name)),
+        SkillsAction::Update { name } => Some(update_skills(name.as_deref())),
+    }
+}
+
+fn add_skills(url: &str, git_ref: Option<&str>, force: bool) -> Output {
+    match tipple_config::install_skill_repo(&config_dir(), url, git_ref, force) {
+        Ok(outcomes) => {
+            let mut out = String::new();
+            for outcome in outcomes {
+                let _ = writeln!(
+                    out,
+                    "installed skill {} at {} ({})",
+                    outcome.name,
+                    short_commit(&outcome.commit),
+                    outcome.installed_dir.display()
+                );
+            }
+            Output::ok(out)
+        }
+        Err(err) => Output::error(format!("tipple skills: {err}")),
+    }
+}
+
+fn remove_skill(name: &str) -> Output {
+    match tipple_config::remove_skill(&config_dir(), name) {
+        Ok(message) => Output::ok(format!("{message}\n")),
+        Err(err) => Output::error(format!("tipple skills: {err}")),
+    }
+}
+
+fn update_skills(name: Option<&str>) -> Output {
+    let results = tipple_config::update_skill(&config_dir(), name);
+    if results.is_empty() {
+        return Output::ok("no installed skills to update\n".to_string());
+    }
+    let mut out = String::new();
+    let mut failed = false;
+    for result in results {
+        match result {
+            Ok(outcome) => {
+                let _ = writeln!(
+                    out,
+                    "updated skill {} to {}",
+                    outcome.name,
+                    short_commit(&outcome.commit)
+                );
+            }
+            Err(err) => {
+                failed = true;
+                let _ = writeln!(out, "failed: {err}");
+            }
+        }
+    }
+    if failed {
+        Output {
+            stdout: String::new(),
+            stderr: format!("tipple skills: {out}"),
+            code: 1,
+        }
+    } else {
+        Output::ok(out)
+    }
+}
+
+pub fn format_plugins(plugins: &[tipple_config::PluginSummary]) -> String {
+    if plugins.is_empty() {
+        return "no plugins installed\n".to_string();
+    }
+    let mut out = String::new();
+    for plugin in plugins {
+        let state = if plugin.enabled {
+            "enabled"
+        } else {
+            "disabled"
+        };
+        let skills = plugin
+            .skills_dir
+            .as_ref()
+            .map(|dir| dir.display().to_string())
+            .unwrap_or_else(|| "none".to_string());
+        let _ = writeln!(
+            out,
+            "{}  {}  v{}  {} at {}  skills={}  hooks={}",
+            plugin.name,
+            state,
+            plugin.version,
+            plugin.source,
+            short_commit(&plugin.commit),
+            skills,
+            plugin.hook_count
+        );
+        if let Some(error) = &plugin.error {
+            let _ = writeln!(out, "  manifest error: {error}");
+        }
+    }
+    out
+}
+
+fn add_plugin(url: &str, git_ref: Option<&str>, force: bool) -> Output {
+    match tipple_config::install_plugin_repo(&config_dir(), url, git_ref, force) {
+        Ok(outcome) => Output::ok(format!(
+            "installed plugin {} v{} at {} ({})\n",
+            outcome.name,
+            outcome.version,
+            short_commit(&outcome.commit),
+            outcome.installed_dir.display()
+        )),
+        Err(err) => Output::error(format!("tipple plugins: {err}")),
+    }
+}
+
+fn plugins_list() -> Output {
+    Output::ok(format_plugins(&tipple_config::list_plugins(&config_dir())))
+}
+
+fn plugin_enable(name: &str, enable: bool) -> Output {
+    match tipple_config::set_plugin_enabled(&config_dir(), name, enable) {
+        Ok(message) => Output::ok(format!("{message}\n")),
+        Err(err) => Output::error(format!("tipple plugins: {err}")),
+    }
+}
+
+fn plugin_remove(name: &str) -> Output {
+    match tipple_config::remove_plugin(&config_dir(), name) {
+        Ok(message) => Output::ok(format!("{message}\n")),
+        Err(err) => Output::error(format!("tipple plugins: {err}")),
+    }
+}
+
+pub fn plugins_command(args: PluginsArgs) -> Output {
+    match args.action.unwrap_or(PluginsAction::List) {
+        PluginsAction::List => plugins_list(),
+        PluginsAction::Add {
+            url,
+            git_ref,
+            force,
+        } => add_plugin(&url, git_ref.as_deref(), force),
+        PluginsAction::Remove { name } => plugin_remove(&name),
+        PluginsAction::Enable { name } => plugin_enable(&name, true),
+        PluginsAction::Disable { name } => plugin_enable(&name, false),
+    }
+}

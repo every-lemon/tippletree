@@ -1,0 +1,135 @@
+# Plugins and skill installs
+
+TippleTree can install skills and plugins from any git repository. Both are
+copied into the user config directory with the fetched commit recorded, so
+installed content keeps working offline and `tipple skills update` /
+`tipple plugins update` can re-pin it later.
+
+## Installing skills
+
+```sh
+tipple skills add https://github.com/acme/tipple-skills
+tipple skills add https://github.com/acme/tipple-skills --ref v1.2.0
+tipple skills list
+tipple skills update            # refresh every installed skill
+tipple skills update deploy     # refresh one skill
+tipple skills remove deploy
+```
+
+`tipple skills add` shallow-clones the repository and looks for skills in
+this order:
+
+1. a `SKILL.md` at the repository root (a single-skill repository), or
+2. `skills/<name>/SKILL.md` folders under a top-level `skills/` directory.
+
+Every `SKILL.md` is validated with the same frontmatter rules as local
+skills: a valid `name` (letters, digits, `-`, `_`), a `description`, and a
+non-empty body. An invalid file aborts the whole install before anything is
+written. Installed skills land in
+`$XDG_CONFIG_HOME/tippletree/skills/<name>/` with `.git` and symlinks
+skipped. Re-adding a skill that TippleTree installed replaces it; replacing
+a hand-written skill in that folder requires `--force`.
+
+Each install is recorded in `$XDG_CONFIG_HOME/tippletree/installed.json`:
+
+```json
+{
+  "skills": {
+    "deploy": {
+      "source": "https://github.com/acme/tipple-skills",
+      "commit": "9f1c2b0e5b7a4c6d8e0f1a2b3c4d5e6f7a8b9c0d",
+      "git_ref": null
+    }
+  },
+  "plugins": {}
+}
+```
+
+`tipple skills remove <name>` deletes the folder from the config skills
+directory and drops its record. Project skills in `.tippletree/skills/` are
+not touched and still win over installed skills with the same name.
+
+Errors are explicit and offline friendly: a missing `git` binary, an
+unreachable host, or an unknown ref prints the reason and exits 1 without
+changing installed files.
+
+## Plugin manifest
+
+A plugin is a git repository with a `.tipple-plugin.toml` at its root:
+
+```toml
+name = "deploy-kit"
+version = "0.3.0"
+description = "Deploy helpers for the team"
+skills = "skills"
+
+[[hooks]]
+event = "agent_stop"
+command = "hooks/stop.sh"
+args = ["--notify"]
+matcher = ""
+timeout = 10000
+```
+
+| Field | Meaning |
+| --- | --- |
+| `name` | plugin name (letters, digits, `-`, `_`), also the folder under `plugins/` |
+| `version` | free-form version string shown by `tipple plugins list` |
+| `description` | optional summary |
+| `skills` | optional relative directory holding `<skill>/SKILL.md` folders |
+| `hooks` | optional list of hook entry points |
+
+Manifest paths must be relative and stay inside the plugin directory; `..`,
+absolute paths, and unknown hook events fail validation at install time.
+
+Each `[[hooks]]` entry names an `event` from the hook event list
+(`session_start`, `user_prompt_submit`, `pre_tool_use`, `post_tool_use`,
+`permission_decision`, `agent_stop`), a `command` path relative to the
+plugin root (run directly, with `args` appended), an optional `matcher`, and
+a `timeout` in milliseconds. Plugin hooks run through the same hook engine
+as `[[hooks.entries]]` in `config.toml`, so exit-code semantics, JSON stdin
+payloads, output caps, and sandboxing all apply. Hook entries whose script
+does not exist are skipped.
+
+## Managing plugins
+
+```sh
+tipple plugins add https://github.com/acme/deploy-kit
+tipple plugins add ./local/plugin --ref main
+tipple plugins list
+tipple plugins disable deploy-kit
+tipple plugins enable deploy-kit
+tipple plugins remove deploy-kit
+```
+
+Plugins are copied to `$XDG_CONFIG_HOME/tippletree/plugins/<name>/` and
+recorded in `installed.json` with an `enabled` flag (new installs are
+enabled). Disabling a plugin keeps its files and record but stops
+contributing skills and hooks; enabling restores both. Plugin skills load
+between global skills and project skills, so project definitions still take
+precedence.
+
+`tipple plugins list` prints one line per plugin with state, version,
+source commit, the resolved skills directory, and the number of active hook
+entry points.
+
+## Layout
+
+| Path | What it holds |
+| --- | --- |
+| `$XDG_CONFIG_HOME/tippletree/skills/<name>/SKILL.md` | installed and hand-written user skills |
+| `$XDG_CONFIG_HOME/tippletree/plugins/<name>/` | installed plugin checkouts |
+| `$XDG_CONFIG_HOME/tippletree/installed.json` | install registry (sources, commits, enabled flags) |
+
+## Safety
+
+- Extension names are restricted to letters, digits, `-`, and `_`; names
+  containing path separators or `..` are rejected on install, update, and
+  remove.
+- The repository is cloned into a temporary directory under the system temp
+  folder and deleted after copying. Only regular files and directories are
+  copied; `.git` folders and symlinks are skipped.
+- Manifest `skills` and hook `command` paths are resolved relative to the
+  plugin root and rejected if they escape it.
+- Hook entry points are quoted as absolute paths, so a plugin hook runs the
+  file from its own installed folder regardless of the workspace directory.

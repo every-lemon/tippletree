@@ -11,7 +11,9 @@ every section has defaults, so an empty file behaves like no file at all.
 | `$XDG_CONFIG_HOME/tippletree/tui.toml` | TUI preferences (written by the settings overlay) |
 | `$XDG_CONFIG_HOME/tippletree/agents/*.md` | global custom agents |
 | `$XDG_CONFIG_HOME/tippletree/commands/*.md` | global command templates (`/name`) |
-| `$XDG_CONFIG_HOME/tippletree/skills/<name>/SKILL.md` | global skills |
+| `$XDG_CONFIG_HOME/tippletree/skills/<name>/SKILL.md` | global skills (hand-written or installed with `tipple skills add`) |
+| `$XDG_CONFIG_HOME/tippletree/plugins/<name>/` | installed plugins with a `.tipple-plugin.toml` manifest |
+| `$XDG_CONFIG_HOME/tippletree/installed.json` | install registry recording skill/plugin sources, pinned commits, and enabled flags |
 | `$XDG_STATE_HOME/tippletree/sessions/<id>.jsonl` (default `~/.local/state/tippletree/`) | session transcripts |
 | `$XDG_STATE_HOME/tippletree/checkpoints/<session>.json` | file checkpoints for `/undo` |
 | `$XDG_STATE_HOME/tippletree/update/` | staged self-update downloads |

@@ -1653,7 +1653,11 @@ async fn run_worker(
         });
     }
     worker.emit(AppEvent::TemplatesLoaded(worker.template_commands()));
-    worker.emit(AppEvent::HooksLoaded(worker.config.hooks.entries.len()));
+    let plugin_hook_count =
+        tipple_config::plugin_hooks(&tipple_config::paths().config_dir).len();
+    worker.emit(AppEvent::HooksLoaded(
+        worker.config.hooks.entries.len() + plugin_hook_count,
+    ));
     for warning in std::mem::take(&mut worker.agent_warnings) {
         worker.emit(AppEvent::TurnError(format!("agent file: {warning}")));
     }

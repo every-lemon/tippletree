@@ -42,14 +42,15 @@ impl SkillLoadReport {
 
 #[derive(Debug, Clone)]
 pub struct SkillLoader {
-    home: PathBuf,
+    config_dir: PathBuf,
     cwd: PathBuf,
 }
 
 impl SkillLoader {
     pub fn new(home: impl Into<PathBuf>, cwd: impl Into<PathBuf>) -> Self {
+        let config_dir = home.into().join(".config").join("tippletree");
         Self {
-            home: home.into(),
+            config_dir,
             cwd: cwd.into(),
         }
     }
@@ -58,11 +59,32 @@ impl SkillLoader {
         let home = std::env::var_os("HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("."));
-        Self::new(home, cwd)
+        let base = std::env::var_os("XDG_CONFIG_HOME")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(".config"));
+        Self {
+            config_dir: base.join("tippletree"),
+            cwd: cwd.into(),
+        }
+    }
+
+    pub fn from_config_dir(
+        config_dir: impl Into<PathBuf>,
+        cwd: impl Into<PathBuf>,
+    ) -> Self {
+        Self {
+            config_dir: config_dir.into(),
+            cwd: cwd.into(),
+        }
+    }
+
+    pub fn config_dir(&self) -> &Path {
+        &self.config_dir
     }
 
     pub fn global_dir(&self) -> PathBuf {
-        self.home.join(".config").join("tippletree").join("skills")
+        self.config_dir.join("skills")
     }
 
     pub fn project_dir(&self) -> PathBuf {
@@ -73,10 +95,45 @@ impl SkillLoader {
         let mut warnings = Vec::new();
         let mut skills: BTreeMap<String, SkillDefinition> = BTreeMap::new();
         self.load_dir(&self.global_dir(), &mut skills, &mut warnings);
+        self.load_plugin_skills(&mut skills, &mut warnings);
         self.load_dir(&self.project_dir(), &mut skills, &mut warnings);
         SkillLoadReport {
             skills: skills.into_values().collect(),
             warnings,
+        }
+    }
+
+    fn load_plugin_skills(
+        &self,
+        skills: &mut BTreeMap<String, SkillDefinition>,
+        warnings: &mut Vec<String>,
+    ) {
+        let config_dir = self.config_dir.clone();
+        let registry = crate::plugins::InstallRegistry::load(&config_dir);
+        for (name, record) in &registry.plugins {
+            if !record.enabled {
+                continue;
+            }
+            let plugin_dir = config_dir.join(crate::plugins::PLUGINS_DIR).join(name);
+            let manifest = match crate::plugins::PluginManifest::load(&plugin_dir) {
+                Ok(manifest) => manifest,
+                Err(message) => {
+                    warnings.push(format!("plugin {name}: {message}"));
+                    continue;
+                }
+            };
+            if manifest.name != *name {
+                warnings.push(format!(
+                    "plugin {name}: manifest name `{}` does not match its folder",
+                    manifest.name
+                ));
+                continue;
+            }
+            match manifest.skills_dir(&plugin_dir) {
+                Some(Ok(dir)) => self.load_dir(&dir, skills, warnings),
+                Some(Err(message)) => warnings.push(format!("plugin {name}: {message}")),
+                None => {}
+            }
         }
     }
 

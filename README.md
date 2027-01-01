@@ -64,7 +64,8 @@ writes `config.toml` for you.
 | `tipple hooks list` | Show configured lifecycle hooks (event, matcher, timeout, command) |
 | `tipple hooks test <event> [--tool <name>]` | Run matching hooks against a sample payload and print results |
 | `tipple undo [--list|--all] [--session <id>]` | List or revert file checkpoints from write/edit tools |
-| `tipple skills [show <name>]` | List loaded skills (name, description, path, project/user) or print one's instructions |
+| `tipple skills [list\|show <name>\|add <git-url>\|remove <name>\|update [name]]` | List, show, install, update, or remove skills; installs pin the fetched commit in the config skills directory |
+| `tipple plugins list\|add\|remove\|enable\|disable` | Manage `.tipple-plugin.toml` plugins that contribute skills dirs and hook entry points |
 | `tipple agent list\|show <name>` | List built-in and user-defined agents (config/project `agents/*.md`) or show one agent's metadata and prompt |
 | `tipple update [--check]` | Check GitHub Releases, download with SHA256SUMS verification, stage, atomically apply, and verify health (restores backup on failure) |
 | `tipple completions <shell>` | Generate bash/zsh/fish completions |
@@ -191,6 +192,7 @@ markdown answer.
 ## Documentation
 
 - [docs/commands.md](docs/commands.md) — every CLI command and flag with examples
+- [docs/plugins.md](docs/plugins.md) — skill installs and the plugin manifest format
 - [docs/configuration.md](docs/configuration.md) — full config.toml, tui.toml, and state layout reference
 - [docs/brand.md](docs/brand.md) — naming rules, logo files, palette, and the terminal mark
 - [CHANGELOG.md](CHANGELOG.md) — what shipped in 0.0.1
