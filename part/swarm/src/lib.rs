@@ -45,17 +45,56 @@ fn swarm_root() -> PathBuf {
 
 struct LockGuard {
     path: PathBuf,
+    token: String,
 }
 
 impl Drop for LockGuard {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
+        if let Ok(existing) = fs::read_to_string(&self.path) {
+            if existing.trim() == self.token {
+                let _ = fs::remove_file(&self.path);
+            }
+        }
+    }
+}
+
+const LOCK_TIMEOUT: Duration = Duration::from_secs(5);
+
+fn lock_token() -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    format!("{}-{nanos}", std::process::id())
+}
+
+fn lock_owner_alive(path: &Path) -> bool {
+    let Ok(content) = fs::read_to_string(path) else {
+        return true;
+    };
+    let Some(pid) = content
+        .trim()
+        .split('-')
+        .next()
+        .and_then(|value| value.parse::<u32>().ok())
+    else {
+        return true;
+    };
+    #[cfg(target_os = "linux")]
+    {
+        Path::new(&format!("/proc/{pid}")).exists()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = pid;
+        true
     }
 }
 
 fn acquire_lock(root: &Path) -> Result<LockGuard, SwarmError> {
     fs::create_dir_all(root).map_err(|err| SwarmError::Io(err.to_string()))?;
     let path = root.join(".lock");
+    let token = lock_token();
     let started = std::time::Instant::now();
     loop {
         match fs::OpenOptions::new()
@@ -64,11 +103,17 @@ fn acquire_lock(root: &Path) -> Result<LockGuard, SwarmError> {
             .open(&path)
         {
             Ok(mut file) => {
-                let _ = writeln!(file, "{}", std::process::id());
-                return Ok(LockGuard { path });
+                let _ = writeln!(file, "{token}");
+                return Ok(LockGuard { path, token });
             }
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
-                if started.elapsed() > Duration::from_secs(5) {
+                if started.elapsed() > LOCK_TIMEOUT {
+                    if lock_owner_alive(&path) {
+                        return Err(SwarmError::Conflict(format!(
+                            "swarm store is locked by another writer ({})",
+                            path.display()
+                        )));
+                    }
                     let _ = fs::remove_file(&path);
                     continue;
                 }
@@ -483,6 +528,49 @@ mod tests {
     }
 
     #[test]
+    fn lock_is_not_stolen_from_a_live_owner() {
+        let root = temp_root("live-lock");
+        let path = root.join(".lock");
+        fs::write(&path, format!("{}-0\n", std::process::id())).unwrap();
+        let result = acquire_lock(&root);
+        assert!(
+            matches!(result, Err(SwarmError::Conflict(_))),
+            "a live lock must not be stolen"
+        );
+        assert!(path.exists(), "the live lock file must stay in place");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn lock_reclaims_a_dead_owners_lock_and_releases_its_own() {
+        let root = temp_root("stale-lock");
+        let path = root.join(".lock");
+        fs::write(&path, "4294967295-0\n").unwrap();
+        let guard = acquire_lock(&root).expect("a dead owner's lock is reclaimed");
+        let held = fs::read_to_string(&path).unwrap();
+        assert_ne!(held.trim(), "4294967295-0");
+        drop(guard);
+        assert!(!path.exists(), "the guard removes its own lock on drop");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn guard_leaves_another_owners_lock_alone() {
+        let root = temp_root("other-lock");
+        let path = root.join(".lock");
+        fs::write(&path, "other-owner\n").unwrap();
+        drop(LockGuard {
+            path: path.clone(),
+            token: "mine-1".to_string(),
+        });
+        assert!(
+            path.exists(),
+            "dropping a guard must not delete a lock it does not own"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn board_add_claim_complete_and_persist() {
         let root = temp_root("board");
         let board = SwarmBoard::new(&root);
@@ -693,6 +781,83 @@ mod tests {
         queue_ids.dedup();
         assert_eq!(queue_ids.len(), 4);
         assert_eq!(queue.list().unwrap().len(), 4);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn error_display_matches_its_message() {
+        let messages = ["io failed", "missing task", "already claimed", "bad input"];
+        let errors = [
+            SwarmError::Io(messages[0].to_string()),
+            SwarmError::NotFound(messages[1].to_string()),
+            SwarmError::Conflict(messages[2].to_string()),
+            SwarmError::Invalid(messages[3].to_string()),
+        ];
+        for (error, message) in errors.iter().zip(messages) {
+            assert_eq!(error.to_string(), message);
+            let as_std: &dyn std::error::Error = error;
+            assert_eq!(as_std.to_string(), message);
+        }
+    }
+
+    #[test]
+    fn done_tasks_can_be_reclaimed_and_notes_survive_blank_updates() {
+        let root = temp_root("done");
+        let board = SwarmBoard::new(&root);
+        assert_eq!(board.root(), root.as_path());
+        let task = board.add("audit crate", "check swarm", None, None).unwrap();
+        let fetched = board.get("  T-1  ").unwrap().unwrap();
+        assert_eq!(fetched.title, "audit crate");
+        assert_eq!(fetched.description, "check swarm");
+        assert_eq!(fetched.notes, "");
+        assert_eq!(board.next_open().unwrap().unwrap().id, "T-1");
+
+        let completed = board.complete(&task.id, Some("  first pass  ")).unwrap();
+        assert_eq!(completed.notes, "first pass");
+        board.complete(&task.id, Some("   ")).unwrap();
+        assert_eq!(board.get(&task.id).unwrap().unwrap().notes, "first pass");
+        assert!(board.next_open().unwrap().is_none());
+
+        let taken = board.claim(&task.id, "alice", false).unwrap();
+        assert_eq!(taken.owner.as_deref(), Some("alice"));
+        assert_eq!(taken.status, TaskStatus::Claimed);
+        let same_owner = board.claim(&task.id, "alice", false).unwrap();
+        assert_eq!(same_owner.owner.as_deref(), Some("alice"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn queue_next_skips_finished_items_and_keeps_enqueue_order() {
+        let root = temp_root("order");
+        let queue = MergeQueue::new(&root);
+        assert_eq!(queue.root(), root.as_path());
+        queue.enqueue("agent/a", None, None).unwrap();
+        queue.enqueue("agent/b", None, None).unwrap();
+        queue.enqueue("agent/c", None, None).unwrap();
+        assert_eq!(queue.next().unwrap().unwrap().id, "Q-1");
+
+        queue.complete("Q-2").unwrap();
+        assert_eq!(queue.next().unwrap().unwrap().id, "Q-1");
+        queue.cancel("Q-1").unwrap();
+        let remaining = queue.next().unwrap().unwrap();
+        assert_eq!(remaining.id, "Q-3");
+        assert_eq!(remaining.branch, "agent/c");
+        assert!(remaining.task_id.is_none());
+        assert!(remaining.owner.is_none());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn from_env_reads_the_swarm_dir_override() {
+        let root = temp_root("env");
+        let previous = std::env::var("TIPPLE_SWARM_DIR").ok();
+        std::env::set_var("TIPPLE_SWARM_DIR", &root);
+        assert_eq!(SwarmBoard::from_env().root(), root.as_path());
+        assert_eq!(MergeQueue::from_env().root(), root.as_path());
+        match previous {
+            Some(value) => std::env::set_var("TIPPLE_SWARM_DIR", value),
+            None => std::env::remove_var("TIPPLE_SWARM_DIR"),
+        }
         let _ = fs::remove_dir_all(&root);
     }
 }

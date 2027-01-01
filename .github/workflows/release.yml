@@ -125,6 +125,9 @@ jobs:
           cp LICENSE README.md CHANGELOG.md dist/
           cp -R docs dist/docs
           chmod +x dist/tipple
+          for required in dist/man/tipple.1 dist/completions/tipple.bash dist/completions/_tipple dist/completions/tipple.fish dist/completions/_tipple.ps1 dist/completions/tipple.elv dist/docs/install.md dist/CHANGELOG.md; do
+            [ -e "$required" ] || { echo "missing $required in dist" >&2; exit 1; }
+          done
           tar -czf "${{ matrix.archive }}" -C dist tipple LICENSE README.md CHANGELOG.md docs man completions
           if command -v sha256sum >/dev/null 2>&1; then
             sha256sum "${{ matrix.archive }}" > "${{ matrix.archive }}.sha256"
@@ -142,6 +145,9 @@ jobs:
           Copy-Item "target/${{ matrix.target }}/release/tipple.exe" "dist/tipple.exe"
           Copy-Item LICENSE, README.md, CHANGELOG.md "dist/"
           Copy-Item -Recurse docs "dist/docs"
+          foreach ($required in "dist/tipple.exe", "dist/LICENSE", "dist/README.md", "dist/CHANGELOG.md", "dist/docs/install.md", "dist/man/tipple.1", "dist/completions/tipple.bash") {
+            if (-not (Test-Path $required)) { throw "missing $required in dist" }
+          }
           Compress-Archive -Path dist/tipple.exe, dist/LICENSE, dist/README.md, dist/CHANGELOG.md, dist/docs, dist/man, dist/completions -DestinationPath "${{ matrix.archive }}" -Force
           $hash = (Get-FileHash "${{ matrix.archive }}" -Algorithm SHA256).Hash.ToLower()
           Set-Content -Path "${{ matrix.archive }}.sha256" -Value "$hash  ${{ matrix.archive }}" -Encoding ascii
@@ -162,6 +168,8 @@ jobs:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -174,12 +182,32 @@ jobs:
           cat *.sha256 > SHA256SUMS
           cat SHA256SUMS
 
+      - name: Collect changelog notes
+        run: |
+          set -euo pipefail
+          awk -v tag="${GITHUB_REF_NAME}" '
+            BEGIN { version = tag; sub(/^v/, "", version) }
+            /^## / {
+              heading = $0; sub(/^## /, "", heading)
+              split(heading, parts, " ")
+              if (parts[1] == version) { found = 1; print; next }
+              if (found) exit
+            }
+            found { print }
+          ' CHANGELOG.md > notes.md
+          if [ -s notes.md ]; then echo "notes from CHANGELOG.md"; else echo "no changelog section for ${GITHUB_REF_NAME}"; fi
+
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
-          gh release view "$TAG" >/dev/null 2>&1 || \
-            gh release create "$TAG" --title "TippleTree ${TAG}" --generate-notes
-          gh release upload "$TAG" dist/* --clobber
+          if [ -s notes.md ]; then
+            gh release view "$TAG" >/dev/null 2>&1 || \
+              gh release create "$TAG" --title "TippleTree ${TAG}" --notes-file notes.md
+          else
+            gh release view "$TAG" >/dev/null 2>&1 || \
+              gh release create "$TAG" --title "TippleTree ${TAG}" --generate-notes
+          fi
+          gh release upload "$TAG" dist/*.tar.gz dist/*.zip dist/*.sha256 dist/SHA256SUMS --clobber

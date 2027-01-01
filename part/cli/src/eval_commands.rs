@@ -14,9 +14,10 @@ use tipple_provider::Provider;
 use crate::run::{apply_agent_instructions, loop_config, tool_registry_in};
 use crate::{EvalAction, EvalArgs, Output};
 
-const BUILTIN_SUITES: [(&str, &str); 3] = [
+const BUILTIN_SUITES: [(&str, &str); 4] = [
     ("core", include_str!("../evals/core.toml")),
     ("demo", include_str!("../evals/demo.toml")),
+    ("golden", include_str!("../evals/golden.toml")),
     ("prompts", include_str!("../evals/prompts.toml")),
 ];
 
@@ -353,6 +354,10 @@ fn evaluate_check(check: &EvalCheck, workspace: &Path, output: &str) -> CheckRes
             child
                 .arg("-c")
                 .arg(command)
+                .env(
+                    "TIPPLETREE_EVAL_BIN",
+                    std::env::current_exe().unwrap_or_else(|_| PathBuf::from("tipple")),
+                )
                 .current_dir(workspace)
                 .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::piped())
@@ -957,6 +962,7 @@ mod tests {
         let builtins: Vec<String> = builtin_suites().into_iter().map(|(name, _)| name).collect();
         assert!(builtins.contains(&"core".to_string()));
         assert!(builtins.contains(&"demo".to_string()));
+        assert!(builtins.contains(&"golden".to_string()));
         assert!(builtins.contains(&"prompts".to_string()));
         for (_, text) in builtin_suites() {
             parse_suite(&text, "builtin").unwrap();

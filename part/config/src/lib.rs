@@ -11,6 +11,7 @@ pub mod commands;
 pub mod context;
 pub mod custom_tools;
 pub mod env_recipe;
+pub mod environment;
 pub mod frontmatter;
 pub mod hooks;
 pub mod import;
@@ -34,6 +35,11 @@ pub use context::{ConfigLoader, ContextBundle, ContextDocument, ContextLoader, C
 pub use env_recipe::{
     parse_env_recipes, EnvRecipe, EnvRecipes, ENV_RECIPE_DIR, ENV_RECIPE_FILE, MAX_RECIPES,
 };
+pub use environment::{
+    discover_environment, find_environment_file, load_environment_file, parse_environment,
+    EnvironmentFile, EnvironmentSpec, DEFAULT_TIMEOUT_MS, DEFAULT_WORKDIR, ENVIRONMENT_DIR,
+    ENVIRONMENT_FILE, MIN_TIMEOUT_MS,
+};
 pub use hooks::{HookEntry, HookEvent, HooksConfig, HOOK_EVENTS};
 pub use install::{
     find_manifest, install_plugin_repo, install_plugin_tree, install_skill_repo, list_plugins,
@@ -41,9 +47,9 @@ pub use install::{
     InstalledSkillOutcome, PluginSummary,
 };
 pub use plugins::{
-    effective_hooks, plugin_hooks, plugin_tool_specs, InstallRegistry, InstalledPlugin,
-    InstalledSkill, PluginHook, PluginManifest, PluginTool, PluginToolSpec, MANIFEST_FILE,
-    PLUGINS_DIR, REGISTRY_FILE, SKILLS_DIR,
+    effective_hooks, plugin_hooks, plugin_tool_specs, safe_relative_path, validate_extension_name,
+    InstallRegistry, InstalledPlugin, InstalledSkill, PluginHook, PluginManifest, PluginTool,
+    PluginToolSpec, MANIFEST_FILE, PLUGINS_DIR, REGISTRY_FILE, SKILLS_DIR,
 };
 pub use profiles::{
     apply_profile, clear_project_profile, find_project_profile, list_profiles, load_detailed_from,
@@ -1513,6 +1519,8 @@ pub struct RemoteConfig {
     pub workspace: Option<String>,
     pub docker: DockerRemoteConfig,
     pub ssh: SshRemoteConfig,
+    pub ssh_profile: Option<String>,
+    pub ssh_profiles: BTreeMap<String, SshRemoteConfig>,
 }
 
 impl Default for RemoteConfig {
@@ -1522,6 +1530,36 @@ impl Default for RemoteConfig {
             workspace: None,
             docker: DockerRemoteConfig::default(),
             ssh: SshRemoteConfig::default(),
+            ssh_profile: None,
+            ssh_profiles: BTreeMap::new(),
+        }
+    }
+}
+
+impl RemoteConfig {
+    pub fn active_ssh(&self) -> Result<SshRemoteConfig, String> {
+        let name = self
+            .ssh_profile
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty());
+        match name {
+            Some(name) => self.ssh_profiles.get(name).cloned().ok_or_else(|| {
+                let available = self
+                    .ssh_profiles
+                    .keys()
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                if available.is_empty() {
+                    format!(
+                        "remote.ssh_profile `{name}` is not defined (no profiles under remote.ssh_profiles)"
+                    )
+                } else {
+                    format!("remote.ssh_profile `{name}` is not defined (available: {available})")
+                }
+            }),
+            None => Ok(self.ssh.clone()),
         }
     }
 }
@@ -2782,6 +2820,27 @@ tier = "quality"
             remote.ssh.options,
             vec!["-o".to_string(), "BatchMode=yes".to_string()]
         );
+    }
+
+    #[test]
+    fn ssh_profiles_resolve_and_report_missing_names() {
+        let config = crate::parse(
+            "[remote]\ntarget = \"ssh\"\nssh_profile = \"proxmox\"\n[remote.ssh_profiles.proxmox]\nhost = \"10.0.0.5\"\nuser = \"root\"\nremote_root = \"/opt/app\"\n[remote.ssh_profiles.laptop]\nhost = \"laptop.local\"\n",
+            Path::new("config.toml"),
+        )
+        .unwrap();
+        let active = config.remote.active_ssh().unwrap();
+        assert_eq!(active.host.as_deref(), Some("10.0.0.5"));
+        assert_eq!(active.user.as_deref(), Some("root"));
+        assert_eq!(active.remote_root, "/opt/app");
+        let mut broken = config.remote.clone();
+        broken.ssh_profile = Some("missing".to_string());
+        let message = broken.active_ssh().unwrap_err();
+        assert!(
+            message.contains("remote.ssh_profile `missing`"),
+            "{message}"
+        );
+        assert!(message.contains("available: laptop, proxmox"), "{message}");
     }
 
     #[test]
