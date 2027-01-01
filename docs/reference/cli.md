@@ -1370,6 +1370,30 @@ Install a plugin from the marketplace index
 | `--force` | Replace an existing plugin with the same name |  |
 | `--json` | Print the installed plugin as JSON |  |
 
+## `tipple mock`
+
+Serve canned HTTP responses from a route table
+
+### `tipple mock check`
+
+Validate a mock route table
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<ROUTES>` | Route table file (defaults to .tippletree/mock-routes.toml) |  |
+| `--json` | Print the routes as JSON |  |
+
+### `tipple mock serve`
+
+Serve the routes over HTTP until interrupted
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<ROUTES>` | Route table file (defaults to .tippletree/mock-routes.toml) |  |
+| `--host <HOST>` | Address to bind | `127.0.0.1` |
+| `--port <PORT>` | Port to bind (0 picks a free port) | `8080` |
+| `--quiet` | Do not log requests |  |
+
 ## `tipple eval`
 
 List and run eval suites for regression testing
