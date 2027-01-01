@@ -3239,12 +3239,13 @@ mod tests {
 
     #[tokio::test]
     async fn reports_provider_stream_errors() {
+        let stream_error = vec![Ok(StreamEvent::Error {
+            message: "boom".to_string(),
+            retryable: true,
+        })];
         let provider = Arc::new(MockProvider::new(
             "anthropic",
-            vec![vec![Ok(StreamEvent::Error {
-                message: "boom".to_string(),
-                retryable: true,
-            })]],
+            vec![stream_error.clone(), stream_error.clone(), stream_error],
         ));
         let agent = AgentLoop::new(
             provider,
