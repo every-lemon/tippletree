@@ -247,8 +247,7 @@ fn evaluate(
             }
         }
     }
-    let repo_file = !transfer.publish && transfer.files.iter().any(|file| is_in_cwd(cwd, file))
-        || transfer.publish;
+    let repo_file = transfer.publish || transfer.files.iter().any(|file| is_in_cwd(cwd, file));
     let host = transfer.host.clone();
     let host_allowed = host
         .as_deref()

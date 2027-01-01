@@ -179,7 +179,7 @@ pub fn parse_env_recipes(content: &str) -> EnvRecipes {
     }
 }
 
-fn finish_recipe(mut recipe: EnvRecipe, description_lines: &mut Vec<String>) -> EnvRecipe {
+fn finish_recipe(mut recipe: EnvRecipe, description_lines: &mut [String]) -> EnvRecipe {
     let description = description_lines.join(" ").trim().to_string();
     recipe.description = description.chars().take(MAX_DESCRIPTION_CHARS).collect();
     recipe
