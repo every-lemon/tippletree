@@ -5,7 +5,14 @@
 First release of TippleTree, a terminal coding agent.
 
 ### CLI
+- Consensus edits: `[second_opinion] consensus = true` gates `write`, `edit`, and `apply_patch` (configurable via `consensus_tools`) on approval from a different reviewer model route before the tool runs, returning the rejection reason to the agent; `block_on_unavailable` controls fail-closed behavior when no reviewer route is reachable.
+- Offline mode: `--offline`, `TIPPLETREE_OFFLINE=1`, or `[general] offline = true` refuses network tools (`web_search`, `web_fetch`, issue tracker), disables update checks, and allows only local model providers (`ollama` or a localhost `base_url`); `tipple config set general.offline true` edits the setting.
 
+- Environment recipes: `.tippletree/env.md` markdown recipes (level-2 headings
+  with fenced shell steps and descriptions) load from the workspace or nearest
+  ancestor, are listed compactly in the agent system prompt, and are exposed
+  through `tipple env list|show <name>|run <name> [--dry-run]`; `tipple init`
+  creates a template env file; documented in docs/env.md.
 - `tipple commit` with a built-in secret scan: blocks commits when the staged
   diff contains AWS keys, GitHub/Slack/Stripe/OpenAI/Anthropic/Google/npm
   tokens, JWTs, private key blocks, or high-entropy `password`/`token`/`secret`
@@ -16,6 +23,7 @@ First release of TippleTree, a terminal coding agent.
   `commit/scanned` and `commit/finished` notifications; `[commit]` config
   (`scan_secrets`, `allow_secrets`, `stage_all`, `sign`).
 - OS keychain for API keys and config profiles: `tipple auth set` stores keys in libsecret (`secret-tool`) or the macOS Keychain with a `0600` `secrets.toml` fallback, `auth status|remove|migrate` report and manage sources, and plaintext keys move out of `config.toml`; named profiles (`profiles/<name>.toml` overlays) switch per project via `.tippletree/profile`, `--profile`, or `general.profile` with `tipple config profile list|show|create|use|off|set|delete`; TUI, chat, and `tipple serve` hot-reload config edits with validation, keeping the last good config and reporting invalid edits (`config/reloaded` / `config/error`).
+- Semantic code search: `semantic_search` tool, `tipple search --semantic <query>` (`--rebuild`, `--json`), and a semantic mode toggle in the TUI search overlay; symbol-aware code chunking, a lazy incremental index under the state directory keyed by canonical repo (gitignored, binary, symlink, and oversized files skipped), optional local embeddings via Ollama/llama.cpp with a deterministic offline token/symbol ranking fallback, and `[semantic_search]` config.
 - Role-based model routing (`[roles]`): planner, coder, summariser, and subagent defaults plus per-tool overrides, provider/model/reasoning route selection, ordered fallback chains with short backoff for rate limits/5xx/timeouts/context overflow, non-fallback auth reporting, cost-aware summariser defaults, `tipple models roles`, and role details in `tipple config show`.
 - `tipple run` one-shot agent runs with `--model`, `--provider`, `--cwd`,
   `--max-turns`, `--resume`, `--agent`, `--demo`, and `--json` event output,
@@ -66,6 +74,14 @@ First release of TippleTree, a terminal coding agent.
   `tipple sessions reindex`, `tipple doctor` index reporting, TUI picker
   results that jump to the matching turn, `sessions export` (JSON or
   markdown), `sessions import`, and `sessions prune --older-than <days>`.
+- Transcript diffing: `tipple sessions diff <left> <right>` compares two runs
+  of the same task step by step (text, tool calls, tool results, optional
+  thinking blocks) with aligned `same`/`changed`/`removed`/`added` entries,
+  per-side message/step/turn/token/cost headers, `--only-changes`,
+  `--include-thinking`, `--ignore-whitespace`, `--max-chars`, `--json`, and
+  `-o file`; app-server `session/diff` exposes the same diff (`left`, `right`,
+  `summary`, `entries`, plus `onlyChanges`, `includeThinking`,
+  `ignoreWhitespace`) with a `sessionDiff` capability.
 - `tipple skills [show <name>]` and `tipple hooks list`.
 - Skills and plugins install: `tipple skills add <git-url> [--ref] [--force]` clones skills into the config skills directory with the commit pinned in `installed.json`, validates `SKILL.md` frontmatter, and pairs with `tipple skills list|remove|update`; `tipple plugins add|list|remove|enable|disable` manages `.tipple-plugin.toml` plugins (name, version, skills dir, optional hook entry points) whose enabled skills load through the skill loader and whose hooks merge into the hook engine. Safe relative-path validation, symlink skipping, and offline-friendly git errors; documented in docs/plugins.md.
 - Eval harness (`tipple eval suites`, `tipple eval run <suite>`): TOML suites with seeded workspaces, per-case prompts, `file_exists`/`file_contains`/`file_not_contains`/`file_equals`/`output_contains`/`output_not_contains`/`command` checks, isolated temp workspaces, per-case duration/turns/tokens/cost output, `--filter`, `--json`, and embedded built-in `core` and `prompts` suites; project suites load from `.tippletree/evals/*.toml`; documented in docs/evals.md.
@@ -123,6 +139,12 @@ First release of TippleTree, a terminal coding agent.
   files; deny-listed hosts are blocked; decisions are written to the audit
   log; `tipple safeguard egress check <command>` / `--url` and richer TUI and
   app-server confirmation payloads.
+- Package manager tools: `package_projects` detects manifests, package
+  managers, lockfiles, and declared dependencies across cargo, npm, pnpm,
+  yarn, uv, and pip; `package_add` and `package_remove` run the project's
+  own manager behind an ask-permission confirmation, support dry-run
+  planning, snapshot the manifest and lockfile and roll back on failure,
+  report changed and created files, and keep `requirements.txt` in step.
 - Background jobs: shell commands that outlive a turn and a restart, with a
   file-per-job registry under `<state dir>/jobs/` (id, command, cwd, pid,
   start/end time, status, exit code, output log), `tipple jobs
@@ -170,8 +192,11 @@ First release of TippleTree, a terminal coding agent.
 - Update notice: a daily GitHub release check cached in the state dir and
   a status bar hint when a newer version is available (disable with
   `[general] check_for_updates = false`).
-- Budget notices: an 80% warning notice with a tinted status-bar cost, and
-  a stop notice naming the cap and how to raise it when a budget is hit.
+- Budget guardrails: configurable `[budget] warn_at` alert thresholds
+  (default `[0.8]`, edited with `tipple config set budget.warn_at
+  0.5,0.8,0.95`) each fire a warning notice once per session with a tinted
+  status-bar cost, plus a stop notice naming the cap and how to raise it
+  when a session or daily budget is hit.
 - `/usage` command and Usage side-panel tab wired to the usage ledger, with
   today, last seven days, by-model, and by-provider totals and bar charts.
 - Command palette (`Ctrl+P` or leader `Ctrl+X` then `p`): fuzzy search across

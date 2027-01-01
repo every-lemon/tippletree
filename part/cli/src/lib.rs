@@ -3,6 +3,7 @@ pub mod attach_commands;
 pub mod chat;
 pub mod config_commands;
 pub mod doctor;
+pub mod env_commands;
 pub mod eval_commands;
 pub mod extension_commands;
 pub mod init_commands;
@@ -75,6 +76,12 @@ pub struct Cli {
         help = "Use a named config profile for this run (overrides project and config selection; `none` disables)"
     )]
     pub profile: Option<String>,
+    #[arg(
+        long,
+        global = true,
+        help = "Offline mode: refuse network calls and allow only local model providers"
+    )]
+    pub offline: bool,
     #[command(subcommand)]
     pub command: Option<Command>,
 }
@@ -451,6 +458,29 @@ pub enum SessionsAction {
     Prune {
         #[arg(long, help = "Remove sessions not updated in this many days")]
         older_than: u64,
+    },
+    #[command(about = "Compare the transcripts of two sessions")]
+    Diff {
+        #[arg(help = "Session id of the baseline run")]
+        left: String,
+        #[arg(help = "Session id of the candidate run")]
+        right: String,
+        #[arg(long, help = "Emit the diff as JSON")]
+        json: bool,
+        #[arg(long, help = "Only show entries that differ between the runs")]
+        only_changes: bool,
+        #[arg(long, help = "Include reasoning blocks when comparing")]
+        include_thinking: bool,
+        #[arg(long, help = "Ignore whitespace differences in text")]
+        ignore_whitespace: bool,
+        #[arg(
+            long,
+            default_value = "500",
+            help = "Truncate each displayed side to this many characters (0 for no limit)"
+        )]
+        max_chars: usize,
+        #[arg(short, long, help = "Write the diff to a file instead of stdout")]
+        output: Option<PathBuf>,
     },
 }
 
@@ -953,6 +983,8 @@ pub enum Command {
     Plugins(PluginsArgs),
     #[command(about = "List and run eval suites for regression testing")]
     Eval(EvalArgs),
+    #[command(about = "Search code semantically with a local index")]
+    Search(SearchArgs),
     #[command(about = "List built-in and custom themes")]
     Themes(ThemesArgs),
     #[command(about = "Run git commands in the workspace")]
@@ -961,6 +993,8 @@ pub enum Command {
     Jobs(JobsArgs),
     #[command(about = "Inspect the safeguard policy, check text, and read its audit log")]
     Safeguard(SafeguardArgs),
+    #[command(about = "List, show, or run environment recipes from .tippletree/env.md")]
+    Env(EnvArgs),
     #[command(about = "Attach to a running session from another terminal")]
     Attach(AttachArgs),
     #[command(about = "Run the second-opinion review gate on the working-tree diff")]
@@ -990,6 +1024,25 @@ pub struct NotifyArgs {
     pub message: Vec<String>,
     #[arg(long, help = "Skip the terminal bell")]
     pub no_bell: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct SearchArgs {
+    #[arg(help = "Query text")]
+    pub query: Vec<String>,
+    #[arg(
+        long,
+        help = "Use the local semantic index (embedding or offline token ranking)"
+    )]
+    pub semantic: bool,
+    #[arg(long, help = "Rebuild the semantic index from scratch")]
+    pub rebuild: bool,
+    #[arg(long, help = "Directory to search (defaults to the working directory)")]
+    pub cwd: Option<PathBuf>,
+    #[arg(long, help = "Maximum number of results")]
+    pub limit: Option<usize>,
+    #[arg(long, help = "Emit results as JSON")]
+    pub json: bool,
 }
 
 #[derive(Args, Debug)]
@@ -1072,6 +1125,30 @@ pub enum EgressAction {
         url: Option<String>,
         #[arg(long, help = "Emit the decision as JSON")]
         json: bool,
+    },
+}
+
+#[derive(Args, Debug)]
+pub struct EnvArgs {
+    #[command(subcommand)]
+    pub action: Option<EnvAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum EnvAction {
+    #[command(about = "List environment recipes from .tippletree/env.md")]
+    List,
+    #[command(about = "Show one environment recipe")]
+    Show {
+        #[arg(help = "Recipe name")]
+        name: String,
+    },
+    #[command(about = "Run one environment recipe in the workspace")]
+    Run {
+        #[arg(help = "Recipe name")]
+        name: String,
+        #[arg(long, help = "Print the commands without running them")]
+        dry_run: bool,
     },
 }
 
@@ -2668,6 +2745,11 @@ fn update_error_notice(err: &tipple_updater::UpdateError) -> Option<String> {
 }
 
 async fn update_command(args: UpdateArgs) -> Output {
+    if tipple_config::offline_mode(&tipple_config::load().unwrap_or_default()) {
+        return Output::error(
+            "tipple update: offline mode is enabled; network access is disabled".to_string(),
+        );
+    }
     let client = tipple_updater::GitHubClient::new();
     let installed = match std::env::current_exe() {
         Ok(path) => path,
@@ -2751,6 +2833,112 @@ pub fn format_sessions(summaries: &[tipple_session::SessionSummary]) -> String {
         ));
     }
     out
+}
+
+pub fn format_transcript_diff(
+    diff: &tipple_session::TranscriptDiff,
+    only_changes: bool,
+    max_chars: usize,
+) -> String {
+    let mut out = String::new();
+    out.push_str(&format!("diff {} -> {}\n", diff.left.id, diff.right.id));
+    out.push_str(&format_transcript_side("left ", &diff.left));
+    out.push_str(&format_transcript_side("right", &diff.right));
+    out.push_str(&format!(
+        "steps: {} identical, {} changed, {} removed, {} added\n",
+        diff.same, diff.changed, diff.removed, diff.added
+    ));
+    if diff.identical() {
+        out.push_str("transcripts are identical\n");
+        return out;
+    }
+    for entry in &diff.entries {
+        if only_changes && entry.op == tipple_session::DiffOp::Same {
+            continue;
+        }
+        let left = entry
+            .left
+            .as_deref()
+            .map(|text| truncate_display(text, max_chars));
+        let right = entry
+            .right
+            .as_deref()
+            .map(|text| truncate_display(text, max_chars));
+        match entry.op {
+            tipple_session::DiffOp::Same => {
+                out.push_str(&format!(
+                    "  {} {}: {}\n",
+                    entry.role,
+                    entry.kind,
+                    left.unwrap_or_default()
+                ));
+            }
+            tipple_session::DiffOp::Changed => {
+                out.push_str(&format!(
+                    "- {} {}: {}\n+ {} {}: {}\n",
+                    entry.role,
+                    entry.kind,
+                    left.unwrap_or_default(),
+                    entry.role,
+                    entry.kind,
+                    right.unwrap_or_default()
+                ));
+            }
+            tipple_session::DiffOp::Removed => {
+                out.push_str(&format!(
+                    "- {} {}: {}\n",
+                    entry.role,
+                    entry.kind,
+                    left.unwrap_or_default()
+                ));
+            }
+            tipple_session::DiffOp::Added => {
+                out.push_str(&format!(
+                    "+ {} {}: {}\n",
+                    entry.role,
+                    entry.kind,
+                    right.unwrap_or_default()
+                ));
+            }
+        }
+    }
+    out
+}
+
+fn format_transcript_side(label: &str, side: &tipple_session::TranscriptSide) -> String {
+    let title = side
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|title| !title.is_empty())
+        .unwrap_or("untitled");
+    let cost = side
+        .cost_usd
+        .map(|cost| format!("  ${cost:.4}"))
+        .unwrap_or_default();
+    format!(
+        "{label} {}  {title}  {}  {} msgs  {} steps  {} turns  {}/{} tokens{cost}\n",
+        side.id,
+        side.model,
+        side.messages,
+        side.steps,
+        side.turns,
+        side.usage.input_tokens,
+        side.usage.output_tokens
+    )
+}
+
+fn truncate_display(text: &str, max_chars: usize) -> String {
+    let compact = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if max_chars == 0 {
+        return compact;
+    }
+    if compact.chars().count() <= max_chars {
+        return compact;
+    }
+    let mut truncated: String = compact.chars().take(max_chars).collect();
+    truncated.push('…');
+    truncated
 }
 
 pub fn format_hooks(entries: &[tipple_config::HookEntry]) -> String {
@@ -3045,6 +3233,44 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                 )),
                 Err(err) => Output::error(format!("tipple sessions: {err}")),
             },
+            SessionsAction::Diff {
+                left,
+                right,
+                json,
+                only_changes,
+                include_thinking,
+                ignore_whitespace,
+                max_chars,
+                output,
+            } => {
+                let left_state = match store.load(&left) {
+                    Ok(state) => state,
+                    Err(err) => return Output::error(format!("tipple sessions: {err}")),
+                };
+                let right_state = match store.load(&right) {
+                    Ok(state) => state,
+                    Err(err) => return Output::error(format!("tipple sessions: {err}")),
+                };
+                let options = tipple_session::DiffOptions {
+                    include_thinking,
+                    ignore_whitespace,
+                };
+                let diff = tipple_session::diff_transcripts(&left_state, &right_state, &options);
+                let contents = if json {
+                    serde_json::to_string_pretty(&diff).unwrap_or_else(|_| "{}".to_string())
+                } else {
+                    format_transcript_diff(&diff, only_changes, max_chars)
+                };
+                match output {
+                    Some(path) => {
+                        if let Err(err) = std::fs::write(&path, &contents) {
+                            return Output::error(format!("tipple sessions: {err}"));
+                        }
+                        Output::ok(format!("wrote diff to {}\n", path.display()))
+                    }
+                    None => Output::ok(format!("{contents}\n")),
+                }
+            }
         };
     }
     if let Some(query) = &args.search {
@@ -3897,6 +4123,113 @@ fn config_command(args: ConfigArgs) -> Output {
     }
 }
 
+pub fn format_semantic_results(
+    query: &str,
+    outcome: &tipple_tools::semantic::SemanticOutcome,
+) -> String {
+    let mut out = String::new();
+    out.push_str(&format!(
+        "semantic search \"{query}\" · ranking: {} · {} hit(s)\n",
+        outcome.ranking,
+        outcome.hits.len()
+    ));
+    for warning in &outcome.warnings {
+        out.push_str(&format!("warning: {warning}\n"));
+    }
+    for hit in &outcome.hits {
+        let symbol = hit
+            .symbol
+            .as_deref()
+            .map(|name| format!(" · {name}"))
+            .unwrap_or_default();
+        out.push_str(&format!(
+            "{}:{}-{}{} · score {:.2}\n",
+            hit.path, hit.start_line, hit.end_line, symbol, hit.score
+        ));
+        out.push_str(&format!("  {}\n", hit.snippet));
+        out.push_str(&format!("  why: {}\n", hit.reason));
+    }
+    if outcome.hits.is_empty() {
+        out.push_str("no semantic matches\n");
+    }
+    out
+}
+
+pub fn format_semantic_json(
+    query: &str,
+    outcome: &tipple_tools::semantic::SemanticOutcome,
+) -> String {
+    let hits: Vec<serde_json::Value> = outcome
+        .hits
+        .iter()
+        .map(|hit| {
+            serde_json::json!({
+                "path": hit.path,
+                "start_line": hit.start_line,
+                "end_line": hit.end_line,
+                "symbol": hit.symbol,
+                "score": hit.score,
+                "snippet": hit.snippet,
+                "reason": hit.reason,
+            })
+        })
+        .collect();
+    let value = serde_json::json!({
+        "query": query,
+        "ranking": outcome.ranking,
+        "backend": outcome.backend,
+        "hits": hits,
+        "warnings": outcome.warnings,
+        "stats": {
+            "files": outcome.stats.files_indexed + outcome.stats.files_reused,
+            "files_updated": outcome.stats.files_updated,
+            "files_reused": outcome.stats.files_reused,
+            "files_removed": outcome.stats.files_removed,
+            "files_skipped": outcome.stats.files_skipped,
+            "chunks": outcome.stats.chunks,
+            "chunks_embedded": outcome.stats.chunks_embedded,
+        },
+    });
+    serde_json::to_string_pretty(&value).unwrap_or_default()
+}
+
+fn search_command(args: SearchArgs) -> Output {
+    if !args.semantic {
+        return Output::error(
+            "tipple: pass --semantic to run semantic code search (`tipple search --semantic <query>`)"
+                .to_string(),
+        );
+    }
+    let query = args.query.join(" ");
+    if query.trim().is_empty() {
+        return Output::error("tipple: search query must not be empty".to_string());
+    }
+    let config = match load_config() {
+        Ok(config) => config,
+        Err(output) => return output,
+    };
+    let root = args.cwd.clone().unwrap_or_else(|| PathBuf::from("."));
+    let state_dir = tipple_config::paths().state_dir;
+    let progress = |message: &str| eprintln!("{message}");
+    let outcome = match tipple_tools::semantic::search(
+        &root,
+        &state_dir,
+        &config.semantic_search,
+        query.trim(),
+        args.limit,
+        args.rebuild,
+        Some(&progress),
+    ) {
+        Ok(outcome) => outcome,
+        Err(err) => return Output::error(format!("tipple search: {err}")),
+    };
+    if args.json {
+        Output::ok(format_semantic_json(query.trim(), &outcome))
+    } else {
+        Output::ok(format_semantic_results(query.trim(), &outcome))
+    }
+}
+
 fn editor_program_exists(program: &str) -> bool {
     if program.contains(std::path::MAIN_SEPARATOR) || program.contains('/') {
         return Path::new(program).is_file();
@@ -3922,6 +4255,9 @@ pub fn execute(cli: Cli) -> Output {
     }
     if let Some(profile) = &cli.profile {
         std::env::set_var(tipple_config::profiles::PROFILE_ENV, profile);
+    }
+    if cli.offline {
+        std::env::set_var("TIPPLETREE_OFFLINE", "1");
     }
     let agent = cli.agent.clone();
     let demo = cli.demo || tipple_tui::demo::demo_enabled();
@@ -3962,11 +4298,13 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Bisect(args)) => with_runtime(bisect_command(args)),
         Some(Command::Skills(args)) => skills_command(args),
         Some(Command::Plugins(args)) => extension_commands::plugins_command(args),
+        Some(Command::Search(args)) => search_command(args),
         Some(Command::Eval(args)) => with_runtime(eval_commands::eval_command(args, demo)),
         Some(Command::Themes(args)) => themes_command(args),
         Some(Command::Git(args)) => git_command(args, cli.cwd.clone()),
         Some(Command::Jobs(args)) => jobs_command(args),
         Some(Command::Safeguard(args)) => safeguard_commands::safeguard_command(args),
+        Some(Command::Env(args)) => env_commands::env_command(args),
         Some(Command::Attach(args)) => attach_commands::attach_command(args),
         Some(Command::Review(args)) => with_runtime(review_command(args)),
         Some(Command::Pr(args)) => pr_command(args, cli.cwd.clone()),
@@ -5008,6 +5346,101 @@ mod tests {
     }
 
     #[test]
+    fn sessions_diff_subcommand_parses_and_formats() {
+        match Cli::try_parse_from([
+            "tipple",
+            "sessions",
+            "diff",
+            "abc",
+            "def",
+            "--json",
+            "--only-changes",
+            "--include-thinking",
+            "--ignore-whitespace",
+            "--max-chars",
+            "80",
+            "-o",
+            "diff.json",
+        ])
+        .expect("parse diff")
+        .command
+        {
+            Some(Command::Sessions(args)) => match args.action {
+                Some(SessionsAction::Diff {
+                    left,
+                    right,
+                    json,
+                    only_changes,
+                    include_thinking,
+                    ignore_whitespace,
+                    max_chars,
+                    output,
+                }) => {
+                    assert_eq!(left, "abc");
+                    assert_eq!(right, "def");
+                    assert!(json);
+                    assert!(only_changes);
+                    assert!(include_thinking);
+                    assert!(ignore_whitespace);
+                    assert_eq!(max_chars, 80);
+                    assert_eq!(output.unwrap().to_string_lossy(), "diff.json");
+                }
+                _ => panic!("expected diff"),
+            },
+            _ => panic!("expected sessions"),
+        }
+        let side = tipple_session::TranscriptSide {
+            id: "abc".to_string(),
+            title: Some("fix tests".to_string()),
+            model: "mock-model".to_string(),
+            cwd: "/work".to_string(),
+            messages: 2,
+            steps: 3,
+            turns: 1,
+            usage: Default::default(),
+            cost_usd: Some(0.001),
+        };
+        let diff = tipple_session::TranscriptDiff {
+            left: side.clone(),
+            right: tipple_session::TranscriptSide {
+                id: "def".to_string(),
+                ..side
+            },
+            entries: vec![
+                tipple_session::DiffEntry {
+                    op: tipple_session::DiffOp::Same,
+                    left_index: Some(0),
+                    right_index: Some(0),
+                    role: "user".to_string(),
+                    kind: "text".to_string(),
+                    left: Some("fix the tests".to_string()),
+                    right: Some("fix the tests".to_string()),
+                },
+                tipple_session::DiffEntry {
+                    op: tipple_session::DiffOp::Changed,
+                    left_index: Some(1),
+                    right_index: Some(1),
+                    role: "assistant".to_string(),
+                    kind: "text".to_string(),
+                    left: Some("left answer".to_string()),
+                    right: Some("right answer".to_string()),
+                },
+            ],
+            same: 1,
+            changed: 1,
+            removed: 0,
+            added: 0,
+        };
+        let rendered = format_transcript_diff(&diff, false, 0);
+        assert!(rendered.contains("  user text: fix the tests"));
+        assert!(rendered.contains("- assistant text: left answer"));
+        assert!(rendered.contains("+ assistant text: right answer"));
+        assert!(rendered.contains("1 identical, 1 changed, 0 removed, 0 added"));
+        let changes_only = format_transcript_diff(&diff, true, 0);
+        assert!(!changes_only.contains("fix the tests"));
+    }
+
+    #[test]
     fn session_search_results_format_with_snippets() {
         let results = vec![tipple_session::SessionSearchResult {
             session_id: "abc123".to_string(),
@@ -5257,6 +5690,39 @@ mod tests {
                 assert_eq!(args.args, vec!["status".to_string(), "--short".to_string()])
             }
             _ => panic!("expected git command"),
+        }
+    }
+
+    #[test]
+    fn env_command_parses_list_show_and_run() {
+        let cli = Cli::try_parse_from(["tipple", "env"]).unwrap();
+        match cli.command {
+            Some(Command::Env(args)) => assert!(args.action.is_none()),
+            _ => panic!("expected env command"),
+        }
+        let cli = Cli::try_parse_from(["tipple", "env", "list"]).unwrap();
+        match cli.command {
+            Some(Command::Env(args)) => assert!(matches!(args.action, Some(EnvAction::List))),
+            _ => panic!("expected env command"),
+        }
+        let cli = Cli::try_parse_from(["tipple", "env", "show", "test"]).unwrap();
+        match cli.command {
+            Some(Command::Env(args)) => match args.action {
+                Some(EnvAction::Show { name }) => assert_eq!(name, "test"),
+                _ => panic!("expected env show"),
+            },
+            _ => panic!("expected env command"),
+        }
+        let cli = Cli::try_parse_from(["tipple", "env", "run", "test", "--dry-run"]).unwrap();
+        match cli.command {
+            Some(Command::Env(args)) => match args.action {
+                Some(EnvAction::Run { name, dry_run }) => {
+                    assert_eq!(name, "test");
+                    assert!(dry_run);
+                }
+                _ => panic!("expected env run"),
+            },
+            _ => panic!("expected env command"),
         }
     }
 }

@@ -44,7 +44,8 @@ writes `config.toml` for you.
 
 | Command | What it does |
 | --- | --- |
-| `tipple init [path] [--global] [--force]` | Scaffold `.tippletree/` (agents, commands, skills, memory) and `TIPPLE.md`, or global config files |
+| `tipple init [path] [--global] [--force]` | Scaffold `.tippletree/` (agents, commands, skills, memory, env) and `TIPPLE.md`, or global config files |
+| `tipple env list\|show <name>\|run <name> [--dry-run]` | List, show, or run environment recipes from `.tippletree/env.md`; recipes are also listed in the agent system prompt |
 | `tipple [--theme <name>] [--cwd <path>]` | Launch the interactive TUI (alternate screen, mouse, themes); `--theme` or `TIPPLE_TREE_THEME` picks `dark`, `light`, `high-contrast`, `forest`, `sunset`, or a custom theme, and `--cwd` starts in a workspace |
 | `tipple run [prompt]` | One-shot agent run; flags `--model`, `--provider`, `--cwd`, `--max-turns`, `--subagent <agent>`, `--image <path>` (repeatable), `--resume <session>`, `--agent <name>`, `--demo`, `--json`, `--override-second-opinion <reason>` |
 | `tipple run --resume <id>` (no prompt) | Crash recovery: resume an interrupted turn from its last persisted message, repairing orphaned tool calls |
@@ -64,10 +65,12 @@ writes `config.toml` for you.
 | `tipple issue list\|show\|create\|comment\|close\|label\|assign` | GitHub Issues (authenticated `gh` or REST token) and Linear (GraphQL API key) tracking: list/search, read with comments, create, comment, label, assign, close; also agent tools (`issue_list`, `issue_show`, `issue_create`, `issue_comment`, `issue_close`, `issue_label`, `issue_assign`), chat/TUI `/issue <n>`, and app-server `issue/*` with `issue/*` notifications |
 | `tipple commit` | Secret scan plus commit: scans staged changes for keys, tokens, private keys, and high-entropy credentials and blocks on matches (`-m <message>`, `--all`, `--scan-only`, `--allow-secrets`, `--sign`, `--json`); also chat/TUI `/commit`, agent tools `secret_scan` and `git_commit`, and app-server `commit/scan`, `commit/create` |
 | `tipple sessions export\|import\|prune` | Export a session (`--format json\|md`, `-o file`), import a JSON export, or prune sessions older than `--older-than <days>` |
+| `tipple sessions diff <left> <right>` | Compare two sessions step by step (text, tool calls, tool results) with `changed`/`removed`/`added` entries, per-side token/cost headers, `--only-changes`, `--ignore-whitespace`, `--include-thinking`, `--max-chars`, `--json`, `-o file`; also app-server `session/diff` |
 | `tipple sessions list --live` / `tipple attach <id>` | List sessions hosted by running servers and attach to one from another terminal over the web bridge (live transcript/events, prompts into the same session, `/detach` leaves it running) |
 | `tipple usage [--days N] [--json]` | Show spend totals by day, model, and provider from the usage ledger |
 | `tipple memory [add "<text>" [--project]] [remove <index-or-text>]` | List, add, or remove persistent global/project memory entries |
 | `tipple config [show\|validate\|migrate\|set <key> <value>\|profile ...]` | Print config path/defaults, show redacted TOML, validate values, migrate/back up config, set a scalar key, or manage named profiles per project |
+| `tipple search --semantic <query>` | Search code semantically over a lazy local chunk index with offline token ranking or local Ollama/llama.cpp embeddings (`--rebuild`, `--json`) |
 | `tipple doctor` | Diagnose config, providers, state dir, sandbox, update reachability, terminal |
 | `[review]` mode | Hunk-by-hunk approve / reject / edit of pending file changes in the TUI and `tipple chat` |
 | `tipple hooks list` | Show configured lifecycle hooks (event, matcher, timeout, command) |
@@ -143,6 +146,11 @@ writes `config.toml` for you.
   `coverage` (cargo llvm-cov, go cover, jest, pytest-cov) tools with structured
   results and auto-detection, optional `[tools.lint] auto_after_edit` appending
   lint issues to edit results; see [docs/quality.md](docs/quality.md).
+- Package manager tools: `package_projects` (manifest, manager, lockfile
+  and dependency detection), `package_add`, and `package_remove` for cargo,
+  npm, pnpm, yarn, uv, and pip with dry-run planning, ask-permission
+  confirmation, manifest and lockfile snapshots with rollback on failure,
+  and `requirements.txt` upkeep; see [docs/packages.md](docs/packages.md).
 - Snapshot sandbox: `tipple snapshot` and the `snapshot` tool fork the workspace
   tree before risky shell commands (`rm`, `git reset`, `git clean`, installs,
   ...) and roll back restored and removed files on demand; limits and
@@ -164,14 +172,23 @@ writes `config.toml` for you.
   creation, log/blame, and conflict resolution. The status bar shows the short
   workspace path, git branch with dirty count, agent mode, permission mode, and an
   undo hint when checkpoints exist.
+- Consensus edits: `[second_opinion] consensus = true` asks a different model
+  route to approve each `write`/`edit`/`apply_patch` tool call before it runs,
+  rejecting unsafe changes with the reviewer's reason (set `consensus_tools`
+  to change the gated tools or `block_on_unavailable` to fail closed).
 - Update notice: the TUI checks GitHub releases at most once a day (cached
   in the state dir, never blocking startup) and shows an `update available`
   hint in the status bar; turn it off with `[general] check_for_updates = false`.
 - Usage and budgets: `/usage` opens the Usage side panel (today, last seven
   days, by model, by provider, with bar charts) from the real usage ledger;
-  `[budget] session_usd` / `daily_usd` caps show a warning notice at 80% and
-  stop the turn at the cap. `tipple usage` prints the same breakdown and
-  `tipple doctor` lists configured caps.
+  `[budget] session_usd` / `daily_usd` caps raise warning notices at each
+  `budget.warn_at` threshold (default 80%) and stop the turn at the cap.
+  `tipple usage` prints the same breakdown and `tipple doctor` lists
+  configured caps.
+- Offline mode: `--offline`, `TIPPLETREE_OFFLINE=1`, or `[general] offline = true`
+  blocks network tools (`web_search`, `web_fetch`, issue trackers), skips
+  update checks, and registers only local model providers (`ollama` or a
+  localhost `base_url`).
 - `/undo` reverts the latest file checkpoint; `/checkpoints` lists them
   (time, tool, path) and lets you pick one to revert to.
 - Skills: `/skill <name>` runs a loaded skill (fuzzy picker when the name is
@@ -252,7 +269,9 @@ markdown answer.
 - [docs/configuration.md](docs/configuration.md) — full config.toml, tui.toml, and state layout reference
 - [docs/brand.md](docs/brand.md) — naming rules, logo files, palette, and the terminal mark
 - [docs/jobs.md](docs/jobs.md) — background jobs: tool, CLI, TUI panel, and app-server events
+- [docs/packages.md](docs/packages.md) — package manager tools for cargo, npm/pnpm/yarn, and pip/uv
 - [docs/safeguard.md](docs/safeguard.md) — the built-in Safeguard safety layer for offensive security requests
+- [docs/env.md](docs/env.md) — environment recipes in `.tippletree/env.md` and `tipple env`
 - [CHANGELOG.md](CHANGELOG.md) — what shipped in 0.0.1
 - [docs/install.md](docs/install.md), [docs/architecture.md](docs/architecture.md),
   [docs/security.md](docs/security.md), [docs/tui-design.md](docs/tui-design.md)

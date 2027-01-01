@@ -14,6 +14,7 @@ flags work before or after the subcommand.
 | `--theme <name>` | TUI colour theme: `dark`, `light`, `high-contrast`, `forest`, `sunset`, or any theme listed by `tipple themes list` |
 | `--log-level <level>` | enable file logging (`error`, `warn`, `info`, `debug`, or `off`) to `<state dir>/logs/tippletree.log`; off by default |
 | `--profile <name>` | apply a named config profile for this run (`none` disables profiles) |
+| `--offline` | refuse network calls and allow only local model providers (`TIPPLETREE_OFFLINE=1` or `[general] offline = true` also enable it) |
 | `-h`, `--help` | print help |
 
 `tipple` with no subcommand launches the interactive TUI when stdin/stdout
@@ -649,6 +650,33 @@ tipple auth remove anthropic
 Keys are resolved from `<PROVIDER>_API_KEY`, then the OS keychain (or
 `~/.config/tippletree/secrets.toml` fallback), then plaintext config.toml.
 
+## `tipple search --semantic <query>`
+
+Rank code chunks by meaning. The first query for a workspace builds the
+chunk index lazily (a progress line is printed to stderr) and stores it under
+`$XDG_STATE_HOME/tippletree/semantic/`; later queries refresh only changed
+files. Files ignored by `.gitignore`, binaries, symlinks, and files larger
+than `semantic_search.max_file_bytes` are skipped. With a local embedding
+backend configured (`ollama` or `openai`-compatible llama.cpp) results use
+cosine similarity; otherwise a deterministic token/symbol/path overlap
+ranking runs offline. Each hit shows `path:start-end`, the symbol, a snippet,
+and why it matched.
+
+```sh
+tipple search --semantic "parse the config file"
+tipple search --semantic --rebuild --json "session persistence"
+tipple search --semantic --cwd /repo --limit 5 "retry backoff"
+```
+
+Flags: `--semantic` (required), `--rebuild` (ignore the cached index),
+`--cwd <dir>` (workspace to index, defaults to the current directory),
+`--limit <n>`, and `--json`.
+
+The same search is available to the agent as the `semantic_search` tool
+(`query`, optional `path`, `limit`, `rebuild`) and in the TUI workspace search
+overlay (`Ctrl+Shift+F`): cycle fields with `Tab` to `mode` and press `Enter`
+to switch between text and semantic search.
+
 ## `tipple sessions`
 
 Without options, lists saved sessions (title, id, model, message count,
@@ -719,6 +747,32 @@ files; `tipple doctor` reports the current index size and points here.
 | `--format <json\|md>` | output format, default `md` |
 | `-o`, `--output <file>` | write to a file instead of stdout |
 
+### `tipple sessions diff <left> <right>`
+
+Compare the transcripts of two saved sessions, such as two runs of the same
+task. Each transcript is flattened into steps (text, tool calls, tool results,
+and image references; reasoning blocks only with `--include-thinking`) and
+aligned with a longest-common-subsequence diff. A changed step pairs with a
+step of the same role and kind into a `changed` entry; unpaired steps show as
+`removed` or `added`. The output starts with per-side headers (id, title,
+model, message/step/turn counts, tokens, cost) and a count of identical,
+changed, removed, and added steps, followed by `-`/`+` diff lines.
+
+| Flag | Meaning |
+| --- | --- |
+| `--json` | emit the full diff as JSON (`left`, `right`, `entries`, counts) |
+| `--only-changes` | hide identical steps in text output |
+| `--include-thinking` | also compare reasoning/thinking blocks |
+| `--ignore-whitespace` | collapse whitespace before comparing text |
+| `--max-chars <n>` | truncate each displayed side to N characters (default 500, `0` for no limit) |
+| `-o`, `--output <file>` | write the diff to a file instead of stdout |
+
+```sh
+tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1
+tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1 --only-changes --ignore-whitespace
+tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1 --json -o diff.json
+```
+
 ### `tipple sessions import <file>`
 
 Import a session previously exported as JSON; prints the new session id.
@@ -734,6 +788,7 @@ tipple sessions search "render cache" --since 7
 tipple sessions reindex
 tipple sessions export 1a2cd91e9c3f34405 --format md -o session.md
 tipple sessions export 1a2cd91e9c3f34405 --format json -o dump.json
+tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1 --only-changes
 tipple sessions import dump.json
 tipple sessions prune --older-than 30
 ```
@@ -945,6 +1000,7 @@ defaults (theme, default provider/model, tool permissions, providers).
 | `tipple config profile off [--global]` | clear the project or global profile selection |
 | `tipple config profile set <name> <key> <value>` | validate and set a scalar key inside a profile |
 | `tipple config profile delete <name>` | delete a saved profile |
+| `tipple search --semantic <query>` | search code semantically with the local chunk index; `--rebuild`, `--cwd`, `--limit`, `--json` |
 
 ```sh
 tipple config validate
@@ -965,6 +1021,21 @@ Invalid edits keep the previous config and report the error.
 
 See [configuration.md](configuration.md) for the full list of settable keys
 and validation rules.
+
+## `tipple env`
+
+List, show, or run environment recipes from `.tippletree/env.md`.
+
+```sh
+tipple env list
+tipple env show test
+tipple env run test
+tipple env run test --dry-run
+```
+
+`run` executes each recipe step with `bash -lc` in the workspace, printing
+output and stopping at the first failing step. `--dry-run` only prints the
+commands. See [env.md](env.md) for the file format.
 
 ## `tipple update [--check]`
 

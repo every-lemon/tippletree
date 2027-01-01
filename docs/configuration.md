@@ -21,12 +21,14 @@ every section has defaults, so an empty file behaves like no file at all.
 | `$XDG_STATE_HOME/tippletree/checkpoints/<session>.json` | file checkpoints for `/undo` |
 | `$XDG_STATE_HOME/tippletree/update/` | staged self-update downloads |
 | `$XDG_STATE_HOME/tippletree/update-check.json` | last TUI update-check result (`checked_at`, `latest`) |
+| `$XDG_STATE_HOME/tippletree/semantic/<repo-hash>/index.json` | semantic search chunk index for a workspace (built lazily on first query) |
 | `$XDG_STATE_HOME/tippletree/usage/ledger.jsonl` | usage ledger with one record per model turn (provider, model, tokens, cost) |
 | `$XDG_STATE_HOME/tippletree/jobs/` | background job records and output logs (override with `TIPPLE_JOBS_DIR`) |
 | `$XDG_STATE_HOME/tippletree/safeguard/audit.jsonl` | Safeguard audit log of blocks, confirmations, and overrides (override with `TIPPLE_SAFEGUARD_LOG`) |
 | `$XDG_STATE_HOME/tippletree/workspaces.json` | recent workspaces for the `/cwd` picker |
 | `$XDG_CONFIG_HOME/tippletree/memory.md` | global persistent memory entries (one `- entry` per line) |
 | `.tippletree/memory.md` in the workspace | project-scoped persistent memory entries |
+| `.tippletree/env.md` in the workspace or an ancestor | environment recipes listed in the system prompt and runnable with `tipple env` |
 | `.tippletree/agents/`, `.tippletree/commands/`, `.tippletree/skills/` in the workspace | project-scoped definitions (project wins over global on name clashes) |
 | `TIPPLE.md` in the workspace or any ancestor, plus `~/.config/tippletree/TIPPLE.md` | context appended to the system prompt (legacy `TIPPLETREE.md` and `AGENTS.md` fallbacks are still read when `TIPPLE.md` is absent) |
 
@@ -74,10 +76,12 @@ validates the value before saving:
 | `general.theme` (alias `tui.theme`) | built-in or custom theme name |
 | `general.editor` | editor command, e.g. `"code --wait"` |
 | `general.check_for_updates` | `true` or `false` |
+| `general.offline` | `true` or `false` |
 | `general.max_concurrent` | integer at least 1 |
 | `general.log_level` | `error`, `warn`, `info`, `debug`, or `off` |
 | `general.log_file` | log file path |
 | `budget.session_usd`, `budget.daily_usd` | positive amount (`none`/`unset` clears) |
+| `budget.warn_at` | comma-separated fractions between 0 and 1 (`none` restores `0.8`) |
 | `compaction.enabled`, `compaction.threshold`, `compaction.keep_recent_turns` | bool, 0–1 number, integer |
 | `subagents.enabled`, `subagents.max_turns`, `subagents.max_parallel`, `subagents.timeout_secs` | bool and positive integers |
 | `sessions.auto_prune_days` | positive integer (`none`/`unset` clears) |
@@ -169,6 +173,48 @@ the active profile:
 - invalid TOML or a broken profile leaves the previous config in place and
   reports the error once, so a half-written edit never breaks a live session.
 
+### `[semantic_search]`
+
+`semantic_search` backs the `semantic_search` tool, `tipple search --semantic`,
+and the TUI search panel's semantic mode. Code files are split into
+symbol-sized chunks (functions, structs, impls, classes, plus fixed line
+windows when no symbol is found), stored in a local index under the state
+directory (`$XDG_STATE_HOME/tippletree/semantic/<repo-hash>/index.json`), and
+refreshed incrementally on the first query: unchanged files are reused,
+edited files are re-chunked, deleted files are dropped, and gitignored,
+binary, symlink, and oversized files are skipped. The index is never built at
+startup.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `enabled` | bool | `true` | turn semantic search on or off |
+| `backend` | string | `"auto"` | `auto`, `fallback`, `ollama`, or `openai` (OpenAI-compatible embeddings, including llama.cpp server) |
+| `base_url` | string | unset | embedding endpoint: `http://127.0.0.1:11434` for Ollama, `http://127.0.0.1:8080/v1` for OpenAI-compatible |
+| `model` | string | unset | embedding model (`nomic-embed-text` for Ollama, `local` for OpenAI-compatible) |
+| `max_file_bytes` | integer | `262144` | skip files larger than this |
+| `chunk_lines` | integer | `40` | maximum lines per chunk (minimum 5) |
+| `max_results` | integer | `10` | default number of hits returned |
+| `timeout_ms` | integer | `15000` | embedding request timeout |
+
+With `backend = "auto"` (the default), embeddings are used only when
+`base_url` or `model` is configured; otherwise TippleTree uses the
+deterministic offline ranking (token overlap, symbol and path matches), so
+search works with no network and no model. When an embedding backend is
+configured but unreachable, refresh records a warning, keeps the chunks, and
+queries fall back to the offline ranking.
+
+```toml
+[semantic_search]
+backend = "ollama"
+base_url = "http://127.0.0.1:11434"
+model = "nomic-embed-text"
+chunk_lines = 40
+max_results = 10
+```
+
+Indexes are tied to the canonical workspace path; separate checkouts get
+separate indexes, and each refresh records the current git `HEAD`.
+
 ### `[general]`
 
 | Key | Type | Default | Meaning |
@@ -182,6 +228,7 @@ the active profile:
 | `log_file` | string | `<state dir>/logs/tippletree.log` | log file path (relative paths resolve from the working directory) |
 | `editor` | string | `$EDITOR`, else `nvim`/`vim`/`nano`/`vi` | editor command used by `/open`, `o`/`Enter` on transcript file references, and the Files panel touched list; e.g. `"code --wait"` |
 | `max_concurrent` | integer | `2` | global default concurrent request limit per provider |
+| `offline` | bool | `false` | offline mode: refuse network tools and update checks, and allow only local model providers (`ollama` or a localhost base URL); `TIPPLETREE_OFFLINE=1` or `--offline` also enables it |
 
 ```toml
 [general]
@@ -191,6 +238,7 @@ default_model = "claude-sonnet-4-5"
 fallback_models = ["claude-haiku-4-5"]
 check_for_updates = true
 max_concurrent = 2
+offline = false
 ```
 
 The TUI asks the GitHub releases API for the latest tag at most once a day,
@@ -198,6 +246,13 @@ caches the answer in the state directory (never blocking startup), and shows
 `update available: vX.Y.Z — run tipple update` in the status bar when a newer
 release exists. Offline checks fail silently and are retried the next day.
 Set `check_for_updates = false` to turn the check off.
+
+With `offline = true` (or `--offline` / `TIPPLETREE_OFFLINE=1`), TippleTree
+does not call the network: `web_search`, `web_fetch`, and issue-tracker tools
+return an offline error, `tipple update` refuses to run, and only local model
+providers are registered (`ollama` and providers whose `base_url` host is
+`localhost` or `127.0.0.1`). Remote providers fail with an offline-mode
+message naming the blocked provider.
 
 ### `[roles]`
 
@@ -577,8 +632,15 @@ See [review.md](review.md) for controls.
 | `blocking_severities` | array | `["critical", "high"]` | severities that require resolution or a logged override |
 | `timeout_secs` | integer | `45` | per-route reviewer timeout before falling back |
 | `fallback` | array | `[]` | optional `[[second_opinion.fallback]]` routes with `model`/`provider` |
+| `consensus` | bool | `false` | require a second model to approve high-risk tool calls before they run |
+| `consensus_tools` | array | `["write", "edit", "apply_patch"]` | tools gated by consensus approval |
+| `block_on_unavailable` | bool | `false` | reject gated calls when no reviewer route is reachable instead of warning and allowing |
 
 Reviewer routes reuse `[roles.reviewer]` and `[general].fallback_models`.
+With `consensus = true`, each gated tool call is sent to a reviewer model with a
+different route before it executes; a rejection returns an error tool result to
+the agent instead of applying the change, and an unreachable reviewer warns and
+allows unless `block_on_unavailable = true`.
 See [review.md](review.md#second-opinion-review-gate) for controls.
 
 ### `[subagents]`
@@ -757,16 +819,20 @@ sign = false
 | --- | --- | --- | --- |
 | `session_usd` | float | unset | per-session spend cap in USD; turns stop once the cap is reached |
 | `daily_usd` | float | unset | per-day spend cap in USD across all sessions |
+| `warn_at` | array of floats | `[0.8]` | cap fractions that trigger threshold alerts, each at most once per session (e.g. `[0.5, 0.8, 0.95]`) |
 
 ```toml
 [budget]
 session_usd = 2.0
 daily_usd = 10.0
+warn_at = [0.5, 0.8, 0.95]
 ```
 
-At 80% of a configured cap the TUI prints a warning notice and tints the
-status-bar cost; at the cap the running turn stops with a notice naming the
-cap. Raise `[budget] session_usd` or `daily_usd` in `config.toml` to lift it.
+Each time spend crosses a `warn_at` fraction of a configured cap the TUI
+prints a warning notice and tints the status-bar cost; at the cap the running
+turn stops with a notice naming the cap. Raise `[budget] session_usd` or
+`daily_usd` in `config.toml` to lift it. `tipple config set budget.warn_at
+0.5,0.8,0.95` edits the thresholds (`none` restores the default `[0.8]`).
 The TUI `/usage` panel and `tipple usage` read the ledger to report totals
 for today, the last days, and by model and provider.
 

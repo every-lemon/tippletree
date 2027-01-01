@@ -522,7 +522,7 @@ fn event_loop(terminal: &mut TermBackend, guard: &mut TerminalGuard) -> io::Resu
             format!("keybinding warning: {warning}"),
         ));
     }
-    if update_config.general.check_for_updates {
+    if update_config.general.check_for_updates && !tipple_config::offline_mode(&update_config) {
         let state_dir = tipple_config::paths().state_dir;
         let current = tipple_core::VERSION;
         let now = crate::update::now_millis();
@@ -672,13 +672,18 @@ fn event_loop(terminal: &mut TermBackend, guard: &mut TerminalGuard) -> io::Resu
         if let Some(request) = state.take_search_request() {
             let tx = search_tx.clone();
             std::thread::spawn(move || {
-                let output = crate::search::search_workspace(
-                    std::path::Path::new(&request.cwd),
-                    &request.query,
-                    &request.include_glob,
-                    request.case_sensitive,
-                    request.limit,
-                );
+                let cwd = std::path::Path::new(&request.cwd);
+                let output = if request.semantic {
+                    crate::search::search_semantic(cwd, &request.query, request.limit)
+                } else {
+                    crate::search::search_workspace(
+                        cwd,
+                        &request.query,
+                        &request.include_glob,
+                        request.case_sensitive,
+                        request.limit,
+                    )
+                };
                 let _ = tx.send(AppEvent::SearchResults {
                     seq: request.seq,
                     output,

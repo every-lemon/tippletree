@@ -219,3 +219,38 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 }
+
+pub fn search_semantic(cwd: &Path, query: &str, limit: usize) -> SearchOutput {
+    let config = tipple_config::load()
+        .map(|config| config.semantic_search)
+        .unwrap_or_default();
+    let state_dir = tipple_config::paths().state_dir;
+    match tipple_tools::semantic::search(
+        cwd,
+        &state_dir,
+        &config,
+        query,
+        Some(limit.clamp(1, 50)),
+        false,
+        None,
+    ) {
+        Ok(outcome) => SearchOutput {
+            matches: outcome
+                .hits
+                .iter()
+                .map(|hit| SearchMatch {
+                    path: hit.path.clone(),
+                    line: hit.start_line,
+                    text: format!("{}  · {}", hit.snippet, hit.reason),
+                })
+                .collect(),
+            truncated: false,
+            error: None,
+        },
+        Err(err) => SearchOutput {
+            matches: Vec::new(),
+            truncated: false,
+            error: Some(err.to_string()),
+        },
+    }
+}

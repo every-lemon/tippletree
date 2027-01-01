@@ -772,6 +772,7 @@ pub enum SearchFocus {
     Query,
     Glob,
     Case,
+    Mode,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -779,6 +780,7 @@ pub struct WorkspaceSearch {
     pub query: String,
     pub include_glob: String,
     pub case_sensitive: bool,
+    pub semantic: bool,
     pub focus: SearchFocus,
     pub matches: Vec<SearchMatch>,
     pub groups: Vec<SearchGroup>,
@@ -798,6 +800,7 @@ impl WorkspaceSearch {
             query,
             include_glob: String::new(),
             case_sensitive: false,
+            semantic: false,
             focus: SearchFocus::Query,
             matches: Vec::new(),
             groups: Vec::new(),
@@ -846,6 +849,7 @@ pub struct SearchRequest {
     pub query: String,
     pub include_glob: String,
     pub case_sensitive: bool,
+    pub semantic: bool,
     pub limit: usize,
 }
 
@@ -4198,6 +4202,7 @@ impl TuiState {
             query: search.query.clone(),
             include_glob: search.include_glob.clone(),
             case_sensitive: search.case_sensitive,
+            semantic: search.semantic,
             limit: crate::search::MAX_SEARCH_RESULTS,
         })
     }
@@ -4215,7 +4220,8 @@ impl TuiState {
                 search.focus = match search.focus {
                     SearchFocus::Query => SearchFocus::Glob,
                     SearchFocus::Glob => SearchFocus::Case,
-                    SearchFocus::Case => SearchFocus::Query,
+                    SearchFocus::Case => SearchFocus::Mode,
+                    SearchFocus::Mode => SearchFocus::Query,
                 };
                 return Vec::new();
             }
@@ -4230,6 +4236,14 @@ impl TuiState {
                 return Vec::new();
             }
             KeyCode::Enter => {
+                if search.focus == SearchFocus::Mode {
+                    search.semantic = !search.semantic;
+                    let now = self.elapsed_ms;
+                    if let Some(search) = self.workspace_search.as_mut() {
+                        search.mark_dirty(now);
+                    }
+                    return Vec::new();
+                }
                 if search.focus == SearchFocus::Case {
                     search.case_sensitive = !search.case_sensitive;
                     let now = self.elapsed_ms;
@@ -4263,7 +4277,7 @@ impl TuiState {
                 let changed = match search.focus {
                     SearchFocus::Query => search.query.pop().is_some(),
                     SearchFocus::Glob => search.include_glob.pop().is_some(),
-                    SearchFocus::Case => false,
+                    SearchFocus::Case | SearchFocus::Mode => false,
                 };
                 if changed {
                     let now = self.elapsed_ms;
@@ -4289,6 +4303,14 @@ impl TuiState {
                     SearchFocus::Case => {
                         if ch == 'c' || ch == 'C' {
                             search.case_sensitive = !search.case_sensitive;
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    SearchFocus::Mode => {
+                        if ch == 's' || ch == 'S' || ch == ' ' {
+                            search.semantic = !search.semantic;
                             true
                         } else {
                             false
