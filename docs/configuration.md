@@ -41,6 +41,8 @@ update staging. No XDG or home-directory paths are used.
 | `default_model` | string | unset | model used when `--model` is not passed |
 | `fallback_models` | array of strings | `[]` | models tried in order when the primary model errors |
 | `check_for_updates` | bool | `true` | check GitHub releases for a newer version on TUI start (cached daily, shown in the status bar) |
+| `log_level` | string | unset (off) | optional file logging level: `error`, `warn`, `info`, `debug`, or `off` |
+| `log_file` | string | `<state dir>/logs/tippletree.log` | log file path (relative paths resolve from the working directory) |
 
 ```toml
 [general]
@@ -56,6 +58,23 @@ caches the answer in the state directory (never blocking startup), and shows
 `update available: vX.Y.Z — run tipple update` in the status bar when a newer
 release exists. Offline checks fail silently and are retried the next day.
 Set `check_for_updates = false` to turn the check off.
+
+### Logging and crash reports
+
+File logging is off unless `--log-level <error|warn|info|debug>` is passed or
+`[general] log_level` is set. Lines are appended to
+`<state dir>/logs/tippletree.log` (or `[general] log_file`) as
+`timestamp LEVEL target: message` records. The log rotates at 5 MB, keeping
+three backups (`tippletree.log.1` … `.3`). Known provider API keys and
+`Bearer` tokens are scrubbed from log text before writing, and headers are
+never logged.
+
+On a panic, a report containing the panic message, source location, version,
+platform, and the tail of the log is written to
+`<state dir>/logs/crash-<timestamp>.log`, and a short note with that path is
+printed. The TUI restores the terminal through its existing cleanup path.
+`tipple doctor` lists the log directory and the most recent crash file when
+one exists.
 
 ### Custom themes
 

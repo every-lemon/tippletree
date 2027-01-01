@@ -13,6 +13,7 @@ fn main() {
             _ => {}
         }
     }
+    tipple_cli::logging::install_panic_hook();
     let output = tipple_cli::run(std::env::args_os());
     let mut stdout = std::io::stdout().lock();
     let mut stderr = std::io::stderr().lock();
