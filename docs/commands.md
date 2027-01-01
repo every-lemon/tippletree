@@ -807,6 +807,26 @@ tipple sessions import dump.json
 tipple sessions prune --older-than 30
 ```
 
+## `tipple worklog`
+
+Track time per session and task; entries are stored under the state
+directory's `worklog/` folder. See [docs/worklog.md](worklog.md).
+
+| Command | Meaning |
+| --- | --- |
+| `tipple worklog [status]` | show the running timer |
+| `tipple worklog start <task> [--session <id>]` | start a timer |
+| `tipple worklog stop` | stop the timer and record the entry |
+| `tipple worklog add <task> --minutes <n> [--session <id>] [--note <text>]` | log a completed entry |
+| `tipple worklog list [--session <id>] [--task <text>] [--since <days>] [--json]` | list entries |
+| `tipple worklog summary [--session <id>] [--task <text>] [--since <days>] [--json]` | totals by task and session |
+
+```sh
+tipple worklog start "issue triage bot" --session 1a2cd91e9c3f34405
+tipple worklog stop
+tipple worklog summary --since 7
+```
+
 ## `tipple memory`
 
 Manage persistent memory entries that are injected into every prompt. Global

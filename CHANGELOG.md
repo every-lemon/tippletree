@@ -57,6 +57,10 @@ First release of TippleTree, a terminal coding agent.
 - OS keychain for API keys and config profiles: `tipple auth set` stores keys in libsecret (`secret-tool`) or the macOS Keychain with a `0600` `secrets.toml` fallback, `auth status|remove|migrate` report and manage sources, and plaintext keys move out of `config.toml`; named profiles (`profiles/<name>.toml` overlays) switch per project via `.tippletree/profile`, `--profile`, or `general.profile` with `tipple config profile list|show|create|use|off|set|delete`; TUI, chat, and `tipple serve` hot-reload config edits with validation, keeping the last good config and reporting invalid edits (`config/reloaded` / `config/error`).
 - Semantic code search: `semantic_search` tool, `tipple search --semantic <query>` (`--rebuild`, `--json`), and a semantic mode toggle in the TUI search overlay; symbol-aware code chunking, a lazy incremental index under the state directory keyed by canonical repo (gitignored, binary, symlink, and oversized files skipped), optional local embeddings via Ollama/llama.cpp with a deterministic offline token/symbol ranking fallback, and `[semantic_search]` config.
 - Role-based model routing (`[roles]`): planner, coder, summariser, and subagent defaults plus per-tool overrides, provider/model/reasoning route selection, ordered fallback chains with short backoff for rate limits/5xx/timeouts/context overflow, non-fallback auth reporting, cost-aware summariser defaults, `tipple models roles`, and role details in `tipple config show`.
+- Worklog and time tracking: `tipple worklog start|stop|add|list|summary|status`
+  records time per task and session in `<state dir>/worklog/` (one active timer,
+  manual minute entries with notes, filters by session, task, and days, and
+  totals grouped by task and session, with `--json` output).
 - `tipple run` one-shot agent runs with `--model`, `--provider`, `--cwd`,
   `--max-turns`, `--resume`, `--agent`, `--demo`, and `--json` event output,
   streaming text, tool activity, and per-run token usage.

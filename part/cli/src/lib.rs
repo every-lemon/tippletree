@@ -943,6 +943,57 @@ pub struct AuditArgs {
     pub fix: bool,
     #[arg(long, help = "Override the dependency audit command")]
     pub command: Option<String>,
+pub struct WorklogArgs {
+    #[command(subcommand)]
+    pub action: Option<WorklogAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum WorklogAction {
+    #[command(about = "Start a timer for a task")]
+    Start {
+        #[arg(help = "Task description")]
+        task: String,
+        #[arg(long, help = "Session id to attribute time to")]
+        session: Option<String>,
+    },
+    #[command(about = "Stop the running timer and record the entry")]
+    Stop,
+    #[command(about = "Log a completed entry without a timer")]
+    Add {
+        #[arg(help = "Task description")]
+        task: String,
+        #[arg(long, help = "Duration in minutes")]
+        minutes: f64,
+        #[arg(long, help = "Session id to attribute time to")]
+        session: Option<String>,
+        #[arg(long, help = "Optional note")]
+        note: Option<String>,
+    },
+    #[command(about = "List worklog entries")]
+    List {
+        #[arg(long, help = "Only entries for this session")]
+        session: Option<String>,
+        #[arg(long, help = "Only entries whose task contains this text")]
+        task: Option<String>,
+        #[arg(long, help = "Only entries ended within the last N days")]
+        since: Option<u64>,
+        #[arg(long, help = "Emit entries as JSON")]
+        json: bool,
+    },
+    #[command(about = "Show totals by task and session")]
+    Summary {
+        #[arg(long, help = "Only entries for this session")]
+        session: Option<String>,
+        #[arg(long, help = "Only entries whose task contains this text")]
+        task: Option<String>,
+        #[arg(long, help = "Only entries ended within the last N days")]
+        since: Option<u64>,
+        #[arg(long, help = "Emit the summary as JSON")]
+        json: bool,
+    },
+    #[command(about = "Show the running timer")]
+    Status,
 }
 
 #[derive(Subcommand, Debug)]
@@ -1005,6 +1056,8 @@ pub enum Command {
         about = "Audit dependencies for known vulnerabilities (cargo audit, npm audit, pip-audit)"
     )]
     Audit(AuditArgs),
+    #[command(about = "Track time per session and task")]
+    Worklog(WorklogArgs),
     #[command(about = "List, add, or remove persistent memory entries")]
     Memory(MemoryArgs),
     #[command(about = "Check for and apply updates")]
@@ -4277,6 +4330,110 @@ pub fn format_usage_json(view: &tipple_tui::usage::UsageView, days: u64) -> Stri
     serde_json::to_string_pretty(&usage_json_value(view, days)).unwrap_or_default()
 }
 
+fn worklog_filter(session: Option<String>, task: Option<String>, since: Option<u64>) -> tipple_session::WorklogFilter {
+    let since_ms = since.map(|days| {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_millis() as u64)
+            .unwrap_or(0);
+        now.saturating_sub(days.saturating_mul(86_400_000))
+    });
+    tipple_session::WorklogFilter {
+        session_id: session,
+        task,
+        since: since_ms,
+    }
+}
+
+fn worklog_command(args: WorklogArgs) -> Output {
+    let store = tipple_session::WorklogStore::default_store();
+    match args.action {
+        None | Some(WorklogAction::Status) => match store.active() {
+            Ok(Some(timer)) => Output::ok(format!(
+                "running: {} (since {}, session={})\n",
+                timer.task,
+                tipple_session::format_timestamp(timer.started_at),
+                timer.session_id.as_deref().unwrap_or("unassigned")
+            )),
+            Ok(None) => Output::ok("no timer running\n".to_string()),
+            Err(err) => Output::error(format!("tipple worklog: {err}")),
+        },
+        Some(WorklogAction::Start { task, session }) => {
+            match store.start(&task, session.as_deref()) {
+                Ok(timer) => Output::ok(format!(
+                    "started timer for {} at {}\n",
+                    timer.task,
+                    tipple_session::format_timestamp(timer.started_at)
+                )),
+                Err(err) => Output::error(format!("tipple worklog: {err}")),
+            }
+        }
+        Some(WorklogAction::Stop) => match store.stop() {
+            Ok(entry) => Output::ok(format!(
+                "{}\n",
+                tipple_session::format_entry_line(&entry)
+            )),
+            Err(err) => Output::error(format!("tipple worklog: {err}")),
+        },
+        Some(WorklogAction::Add {
+            task,
+            minutes,
+            session,
+            note,
+        }) => {
+            if !minutes.is_finite() || minutes <= 0.0 {
+                return Output::error("tipple worklog: minutes must be positive".to_string());
+            }
+            let duration_ms = (minutes * 60_000.0).round() as u64;
+            match store.add(&task, session.as_deref(), duration_ms, note.as_deref()) {
+                Ok(entry) => Output::ok(format!(
+                    "{}\n",
+                    tipple_session::format_entry_line(&entry)
+                )),
+                Err(err) => Output::error(format!("tipple worklog: {err}")),
+            }
+        }
+        Some(WorklogAction::List {
+            session,
+            task,
+            since,
+            json,
+        }) => {
+            let filter = worklog_filter(session, task, since);
+            match store.filter(&filter) {
+                Ok(entries) if json => match serde_json::to_string_pretty(&entries) {
+                    Ok(json) => Output::ok(format!("{json}\n")),
+                    Err(err) => Output::error(format!("tipple worklog: {err}")),
+                },
+                Ok(entries) => Output::ok(tipple_session::format_entries(&entries)),
+                Err(err) => Output::error(format!("tipple worklog: {err}")),
+            }
+        }
+        Some(WorklogAction::Summary {
+            session,
+            task,
+            since,
+            json,
+        }) => {
+            let filter = worklog_filter(session, task, since);
+            match store.filter(&filter) {
+                Ok(entries) => {
+                    let summary = store.summary(&entries);
+                    if json {
+                        match serde_json::to_string_pretty(&summary) {
+                            Ok(json) => Output::ok(format!("{json}\n")),
+                            Err(err) => Output::error(format!("tipple worklog: {err}")),
+                        }
+                    } else {
+                        Output::ok(tipple_session::format_summary(&summary))
+                    }
+                }
+                Err(err) => Output::error(format!("tipple worklog: {err}")),
+            }
+        }
+    }
+}
+
 fn usage_command(args: UsageArgs) -> Output {
     let days = args.days.max(1) as usize;
     let view = match tipple_tui::usage::load_default(days) {
@@ -4645,6 +4802,7 @@ pub fn execute(cli: Cli) -> Output {
 
         Some(Command::Usage(args)) => usage_command(args),
         Some(Command::Audit(args)) => with_runtime(audit_command(args, cli.cwd.clone())),
+        Some(Command::Worklog(args)) => worklog_command(args),
         Some(Command::Memory(args)) => memory_command(args),
         Some(Command::Hooks(args)) => with_runtime(hooks_command(args)),
         Some(Command::Undo(args)) => undo_command(args),
