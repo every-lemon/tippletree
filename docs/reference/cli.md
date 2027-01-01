@@ -814,6 +814,15 @@ Report stale reference docs, broken links, and undocumented or unknown commands
 
 List the generated reference documents
 
+### `tipple docs site`
+
+Build a static HTML docs site from the markdown docs
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--dir <DIR>` | Documentation directory to read | `docs` |
+| `--out <OUT>` | Directory to write the HTML site into | `site` |
+
 ## `tipple completions`
 
 Generate shell completions

@@ -1030,11 +1030,20 @@ existing or exist without being documented in `docs/commands.md`; it exits `1`
 when anything drifted, `0` when clean, and `--json` prints the findings as
 JSON. `tipple docs` (or `tipple docs list`) names the generated files.
 
+`tipple docs site` builds a static HTML site from the markdown docs: one page
+per `docs/**/*.md` file plus `README.md` as `index.html`, with a sidebar
+navigation, a shared `style.css`, and a `search-index.json` listing each page's
+title and headings. Relative `.md` links are rewritten to the matching `.html`
+pages. `--dir` picks the docs directory (default `docs`) and `--out` the output
+directory (default `site`).
+
 ```sh
 tipple docs generate
 tipple docs check
 tipple docs check --json
 tipple docs generate --dir site/docs
+tipple docs site
+tipple docs site --out public
 ```
 
 ## Related docs

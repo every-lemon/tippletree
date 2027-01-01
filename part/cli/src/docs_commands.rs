@@ -535,6 +535,7 @@ pub fn docs_command(args: DocsArgs) -> Output {
         None | Some(DocsAction::List) => list_docs(),
         Some(DocsAction::Generate { dir }) => generate_docs(&dir),
         Some(DocsAction::Check { dir, json }) => check_command(&dir, json),
+        Some(DocsAction::Site { dir, out }) => crate::docs_site::site_command(&dir, &out),
     }
 }
 
