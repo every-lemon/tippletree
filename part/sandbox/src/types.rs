@@ -183,7 +183,9 @@ fn is_private_host(host: &str) -> bool {
     }
     if let Ok(ipv6) = host.parse::<std::net::Ipv6Addr>() {
         if let Some(ipv4) = ipv6.to_ipv4() {
-            return is_private_ipv4(ipv4);
+            if is_private_ipv4(ipv4) {
+                return true;
+            }
         }
         return ipv6.is_loopback()
             || ipv6.is_unspecified()
