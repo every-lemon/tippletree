@@ -1,0 +1,27 @@
+# Sync hub
+
+Instead of a git remote, one machine can act as the sync hub for the others and
+serve a token-authenticated workspace record store over HTTP.
+
+```sh
+tipple sync serve --port 8787 --token "$TIPPLETREE_SYNC_TOKEN" --storage ~/.tippletree/hub
+tipple sync connect http://hub.local:8787 "$TIPPLETREE_SYNC_TOKEN"
+tipple sync upload
+tipple sync download
+tipple sync records
+```
+
+| Command | Meaning |
+| --- | --- |
+| `tipple sync serve --port <p> --token <t> [--storage <dir>]` | serve the hub on `127.0.0.1:<port>`; the token can come from `--token` or `TIPPLETREE_SYNC_TOKEN` |
+| `tipple sync connect <url> <token> [--workspace <name>]` | point this machine at a hub and store it in `[sync_server]` |
+| `tipple sync upload` | send local settings and session records to the hub |
+| `tipple sync download` | apply hub records locally, reporting conflicts |
+| `tipple sync records [--json]` | list every record stored in the workspace with version, update time, and hash |
+| `tipple sync conflicts [--json]` | list the hub's conflict history (last 200 lost updates) |
+
+The hub exposes `GET /v1/health`, `GET /v1/records`, `PUT /v1/records/<key>`,
+and `GET /v1/conflicts`. When no git `[sync] remote` is configured, `tipple
+sync`, `pull`, `push`, and `status` use the hub; a configured git remote always
+wins. See [commands.md](commands.md#tipple-sync) for the full sync surface and
+[configuration.md](configuration.md) for `[sync_server]`.
