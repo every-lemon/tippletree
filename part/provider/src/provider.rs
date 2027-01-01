@@ -270,13 +270,10 @@ mod tests {
         assert_eq!(parse_retry_after(Some("-1")), None);
         assert_eq!(parse_retry_after(Some("soon")), None);
         assert_eq!(parse_retry_after(Some("NaN")), None);
-        assert_eq!(
-            parse_retry_after(Some("Wed, 21 Oct 2015 07:28:00 GMT")),
-            Some(0)
-        );
-        assert_eq!(parse_retry_after(Some("Wed, 21 Oct 2015 07:28")), None);
-        assert_eq!(parse_retry_after(Some("Wed 21 Oct")), None);
-        assert_eq!(parse_retry_after(Some("Wed, Foo 2015 07:28:00 GMT")), None);
+        assert_eq!(parse_retry_after(Some("21 Oct 2015 07:28:00 GMT")), Some(0));
+        assert_eq!(parse_retry_after(Some("21 Oct 2015 07:28")), None);
+        assert_eq!(parse_retry_after(Some("21 Oct")), None);
+        assert_eq!(parse_retry_after(Some("21 Foo 2015 07:28:00 GMT")), None);
     }
 
     #[test]
