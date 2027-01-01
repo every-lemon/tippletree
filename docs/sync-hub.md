@@ -20,6 +20,10 @@ tipple sync records
 | `tipple sync --json records` | list every record stored in the workspace with version, update time, and hash (`--json` is a `tipple sync` flag and goes before the subcommand) |
 | `tipple sync --json conflicts` | list the hub's conflict history (last 200 lost updates) |
 
+Downloaded records, conflict copies, and the sync state file are written to a
+temp file beside the target and renamed into place, so an interrupted download
+leaves the previous file intact instead of a truncated one.
+
 The hub exposes `GET /v1/health`, `GET /v1/records?workspace=<name>`,
 `GET /v1/conflicts?workspace=<name>`, and `PUT /v1/records?workspace=<name>`
 with a JSON body carrying `path`, `content`, and `base_version`, and checks

@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 use tipple_config::Paths;
@@ -639,7 +640,7 @@ fn hub_download(paths: &Paths, config: &tipple_config::Config) -> Output {
             } else {
                 if let Some(target) = local_target(&ctx.paths, &record.path) {
                     let conflict_path = conflict_target(&target);
-                    if let Err(err) = fs::write(&conflict_path, record.content.as_bytes()) {
+                    if let Err(err) = write_atomic(&conflict_path, record.content.as_bytes()) {
                         return Output::error(format!(
                             "tipple sync download: {}: {err}",
                             conflict_path.display()
@@ -670,7 +671,7 @@ fn hub_download(paths: &Paths, config: &tipple_config::Config) -> Output {
                             ));
                         }
                     }
-                    if let Err(err) = fs::write(&project_file, record.content.as_bytes()) {
+                    if let Err(err) = write_atomic(&project_file, record.content.as_bytes()) {
                         return Output::error(format!(
                             "tipple sync download: {}: {err}",
                             project_file.display()
@@ -682,7 +683,7 @@ fn hub_download(paths: &Paths, config: &tipple_config::Config) -> Output {
                     pulled.push(project_rel.clone());
                 } else {
                     let conflict_path = conflict_target(&project_file);
-                    if let Err(err) = fs::write(&conflict_path, record.content.as_bytes()) {
+                    if let Err(err) = write_atomic(&conflict_path, record.content.as_bytes()) {
                         return Output::error(format!(
                             "tipple sync download: {}: {err}",
                             conflict_path.display()
@@ -751,12 +752,33 @@ fn load_state(path: &Path) -> SyncState {
         .unwrap_or_default()
 }
 
-fn save_state(path: &Path, state: &SyncState) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|err| format!("{}: {err}", parent.display()))?;
+static TMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| format!("{}: no parent directory", path.display()))?;
+    fs::create_dir_all(parent).map_err(|err| format!("{}: {err}", parent.display()))?;
+    let name = path
+        .file_name()
+        .map(|value| value.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".to_string());
+    let counter = TMP_FILE_COUNTER.fetch_add(1, Ordering::SeqCst);
+    let tmp = parent.join(format!(".{name}.{}.{counter}.tmp", std::process::id()));
+    if let Err(err) = fs::write(&tmp, bytes) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("{}: {err}", tmp.display()));
     }
+    if let Err(err) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("{}: {err}", path.display()));
+    }
+    Ok(())
+}
+
+fn save_state(path: &Path, state: &SyncState) -> Result<(), String> {
     let text = serde_json::to_string_pretty(state).map_err(|err| err.to_string())?;
-    fs::write(path, text).map_err(|err| format!("{}: {err}", path.display()))
+    write_atomic(path, text.as_bytes())
 }
 
 fn hash_bytes(bytes: &[u8]) -> String {
@@ -896,12 +918,7 @@ fn reconcile(ctx: &SyncContext, dir: &Path, direction: Direction) -> Result<Sync
                         .ok_or_else(|| format!("missing remote file {rel}"))?;
                     if let Some(target) = local_target(&ctx.paths, &rel) {
                         let conflict_path = conflict_target(&target);
-                        if let Some(parent) = conflict_path.parent() {
-                            fs::create_dir_all(parent)
-                                .map_err(|err| format!("{}: {err}", parent.display()))?;
-                        }
-                        fs::write(&conflict_path, bytes)
-                            .map_err(|err| format!("{}: {err}", conflict_path.display()))?;
+                        write_atomic(&conflict_path, bytes)?;
                     }
                 }
                 if direction.allows_up() {
@@ -933,26 +950,20 @@ fn conflict_target(target: &Path) -> PathBuf {
 
 fn write_repo_file(dir: &Path, rel: &str, bytes: &[u8]) -> Result<(), String> {
     let target = safe_join(dir, rel)?;
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent).map_err(|err| format!("{}: {err}", parent.display()))?;
-    }
-    fs::write(&target, bytes).map_err(|err| format!("{}: {err}", target.display()))
+    write_atomic(&target, bytes)
 }
 
 fn write_local_file(ctx: &SyncContext, rel: &str, bytes: &[u8]) -> Result<(), String> {
     let Some(target) = local_target(&ctx.paths, rel) else {
         return Ok(());
     };
-    if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent).map_err(|err| format!("{}: {err}", parent.display()))?;
-    }
     if rel == "settings/config.toml" {
         let local_text = fs::read_to_string(&target).unwrap_or_default();
         let remote_text = String::from_utf8_lossy(bytes).into_owned();
         let merged = merge_config_text(&local_text, &remote_text)?;
-        return fs::write(&target, merged).map_err(|err| format!("{}: {err}", target.display()));
+        return write_atomic(&target, merged.as_bytes());
     }
-    fs::write(&target, bytes).map_err(|err| format!("{}: {err}", target.display()))
+    write_atomic(&target, bytes)
 }
 
 fn safe_join(root: &Path, rel: &str) -> Result<PathBuf, String> {
@@ -1243,7 +1254,6 @@ fn commit_and_push(dir: &Path, branch: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicU64, Ordering};
 
     static COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -1254,6 +1264,23 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         root
+    }
+
+    #[test]
+    fn write_atomic_replaces_a_file_without_leaving_temp_files() {
+        let root = temp_root("atomic");
+        let target = root.join("nested").join("config.toml");
+        write_atomic(&target, b"first\n").unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), "first\n");
+        write_atomic(&target, b"second\n").unwrap();
+        assert_eq!(fs::read_to_string(&target).unwrap(), "second\n");
+        let leftovers: Vec<String> = fs::read_dir(target.parent().unwrap())
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name != "config.toml")
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
     }
 
     fn fake_paths(root: &Path) -> Paths {

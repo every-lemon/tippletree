@@ -9,7 +9,7 @@ First release of TippleTree, a terminal coding agent.
   are reclaimed) and replace the file through a temp-file rename, so
   concurrent `memory` tool writes no longer drop each other's entries and a
   reader never sees a half-written `memory.md`.
-
+- Sync downloads write atomically: downloaded records, conflict copies, and the sync state file go to a temp file in the same directory and are renamed into place, so an interrupted download cannot leave a truncated settings, session, or state file.
 - Faster prompt-injection scanning: `normalize` and `has_hidden_characters`
   take an ASCII fast path, so `tipple perf run` measures `injection_scan` at
   248 us/iter instead of 284 us/iter (-12.7%) with identical findings.
