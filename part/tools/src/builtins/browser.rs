@@ -1079,19 +1079,31 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn click_requires_selector_and_reports_missing_browser() {
+    async fn validates_actions_before_connecting_and_reports_missing_browser() {
         let root = temp_dir("click");
         let tool = BrowserTool::new();
         let ctx = ToolContext::new(&root);
-        let missing = tool
+        let missing_selector = tool
+            .execute(json!({"action": "click"}), &ctx)
+            .await
+            .unwrap();
+        assert!(missing_selector.is_error);
+        assert!(missing_selector.content.contains("missing selector"));
+        let unknown = tool
+            .execute(json!({"action": "scroll"}), &ctx)
+            .await
+            .unwrap();
+        assert!(unknown.is_error);
+        assert!(unknown.content.contains("unknown action: scroll"));
+        let unreachable = tool
             .execute(
-                json!({"action": "click", "connect": "ws://127.0.0.1:1/devtools/page/1"}),
+                json!({"action": "status", "connect": "ws://127.0.0.1:1/devtools/page/1"}),
                 &ctx,
             )
             .await
             .unwrap();
-        assert!(missing.is_error);
-        assert!(missing.content.contains("browser connection failed"));
+        assert!(unreachable.is_error);
+        assert!(unreachable.content.contains("browser connection failed"));
         let closed = tool
             .execute(json!({"action": "close"}), &ctx)
             .await
