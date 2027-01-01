@@ -95,6 +95,7 @@ First release of TippleTree, a terminal coding agent.
   the related docs pages, and `tipple init` prints where to find them.
 
 ### CLI
+- Session file schema version: the session header line now records a `version` (current 2), and files written before the field existed load as version 1, exposed as `SessionState.schema_version`; documented in docs/configuration.md.
 - Anthropic export keeps thinking signatures: `tipple sessions export --format anthropic` now writes the `signature` of each thinking block, so re-importing the export restores the block the Anthropic API expects instead of a signature-less copy.
 - `grep` and `glob` honor the workspace `.gitignore`: ignored files and directories are skipped, with `!` negation rules re-including earlier matches, so search tools no longer return build output and generated directories outside the fixed skip list.
 - SSH remote runs keep the remote error message and exit code when the connection fails before reading the command from stdin: a broken stdin pipe no longer turns `Permission denied (publickey).` or an unreachable-host error into `Broken pipe`.
