@@ -4,12 +4,14 @@ use std::path::PathBuf;
 use serde::Deserialize;
 
 use crate::version::Version;
-use crate::UpdateError;
+use crate::{UpdateChannel, UpdateError};
 
 pub const REPO: &str = "every-lemon/tippletree";
 pub const USER_AGENT: &str = "tipple-updater";
 pub const LATEST_RELEASE_URL: &str =
     "https://api.github.com/repos/every-lemon/tippletree/releases/latest";
+pub const RELEASES_URL: &str =
+    "https://api.github.com/repos/every-lemon/tippletree/releases?per_page=30";
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct ReleaseAsset {
@@ -26,6 +28,26 @@ pub struct Release {
     pub html_url: String,
     #[serde(default)]
     pub body: String,
+    #[serde(default)]
+    pub prerelease: bool,
+    #[serde(default)]
+    pub draft: bool,
+}
+
+impl UpdateChannel {
+    pub fn accepts(&self, release: &Release) -> bool {
+        if release.draft {
+            return false;
+        }
+        let tag = release.tag_name.to_ascii_lowercase();
+        let suffix = tag.split_once('-').map(|(_, suffix)| suffix.to_string());
+        let prerelease = release.prerelease || suffix.is_some();
+        match self {
+            Self::Stable => !prerelease,
+            Self::Beta => prerelease && !tag.contains("nightly") && !tag.contains("alpha"),
+            Self::Nightly => true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -144,6 +166,19 @@ pub fn evaluate_release(
 #[async_trait::async_trait]
 pub trait ReleaseClient {
     async fn latest_release(&self) -> Result<Release, UpdateError>;
+
+    async fn latest_release_for(
+        &self,
+        channel: UpdateChannel,
+    ) -> Result<Option<Release>, UpdateError> {
+        let release = self.latest_release().await?;
+        if channel.accepts(&release) {
+            Ok(Some(release))
+        } else {
+            Ok(None)
+        }
+    }
+
     async fn download(&self, url: &str) -> Result<Vec<u8>, UpdateError>;
 }
 
@@ -202,6 +237,49 @@ impl ReleaseClient for GitHubClient {
             .json::<Release>()
             .await
             .map_err(|err| UpdateError::Parse(err.to_string()))
+    }
+
+    async fn latest_release_for(
+        &self,
+        channel: UpdateChannel,
+    ) -> Result<Option<Release>, UpdateError> {
+        if channel == UpdateChannel::Stable {
+            return self.latest_release().await.map(Some);
+        }
+        let response = self
+            .request(RELEASES_URL)
+            .send()
+            .await
+            .map_err(|err| UpdateError::Network(err.to_string()))?;
+        let status = response.status();
+        if !status.is_success() {
+            let body = response.text().await.unwrap_or_default();
+            return Err(UpdateError::Http {
+                status: status.as_u16(),
+                message: body.chars().take(200).collect(),
+            });
+        }
+        let releases = response
+            .json::<Vec<Release>>()
+            .await
+            .map_err(|err| UpdateError::Parse(err.to_string()))?;
+        let mut best: Option<(Version, Release)> = None;
+        for release in releases {
+            if !channel.accepts(&release) {
+                continue;
+            }
+            let Some(version) = Version::parse(&release.tag_name) else {
+                continue;
+            };
+            if best
+                .as_ref()
+                .map(|(current, _)| version > *current)
+                .unwrap_or(true)
+            {
+                best = Some((version, release));
+            }
+        }
+        Ok(best.map(|(_, release)| release))
     }
 
     async fn download(&self, url: &str) -> Result<Vec<u8>, UpdateError> {
@@ -274,12 +352,29 @@ fn sample_release(tag: &str) -> Release {
         ],
         html_url: "https://example.test/release".to_string(),
         body: String::new(),
+        prerelease: tag.contains('-'),
+        draft: false,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn channels_filter_release_tags() {
+        assert!(UpdateChannel::Stable.accepts(&sample_release("v0.0.2")));
+        assert!(!UpdateChannel::Stable.accepts(&sample_release("v0.0.2-beta.1")));
+        assert!(UpdateChannel::Beta.accepts(&sample_release("v0.0.2-beta.1")));
+        assert!(!UpdateChannel::Beta.accepts(&sample_release("v0.0.2-nightly.1")));
+        assert!(UpdateChannel::Nightly.accepts(&sample_release("v0.0.2-nightly.1")));
+        let mut draft = sample_release("v0.0.2");
+        draft.draft = true;
+        assert!(!UpdateChannel::Nightly.accepts(&draft));
+        assert_eq!(UpdateChannel::parse("Stable"), Some(UpdateChannel::Stable));
+        assert_eq!(UpdateChannel::parse("nightly").unwrap().as_str(), "nightly");
+        assert!(UpdateChannel::parse("hourly").is_none());
+    }
 
     #[test]
     fn prefers_raw_binary_over_archive() {
@@ -292,6 +387,8 @@ mod tests {
             ],
             html_url: String::new(),
             body: String::new(),
+            prerelease: false,
+            draft: false,
         };
         assert_eq!(
             select_binary_asset(&release.assets).unwrap().name,

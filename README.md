@@ -214,6 +214,9 @@ writes `config.toml` for you.
   blocks network tools (`web_search`, `web_fetch`, issue trackers), skips
   update checks, and registers only local model providers (`ollama` or a
   localhost `base_url`).
+- Update channels: `[general] update_channel` and `tipple update --channel`
+  choose `stable`, `beta` (pre-releases), or `nightly` (all published releases)
+  for both the updater and the TUI update notice.
 - `/undo` reverts the latest file checkpoint; `/checkpoints` lists them
   (time, tool, path) and lets you pick one to revert to.
 - Skills: `/skill <name>` runs a loaded skill (fuzzy picker when the name is

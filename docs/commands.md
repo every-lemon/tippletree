@@ -1132,8 +1132,13 @@ binary fails verification the previous binary is restored.
 versions plus the release asset without downloading anything. Already-latest,
 no-release, and offline outcomes are reported cleanly without crashing.
 
+`--channel stable|beta|nightly` selects the release channel for this run and
+overrides `[general] update_channel` (`beta` accepts pre-releases and `rc`
+builds, `nightly` accepts nightly pre-releases too).
+
 ```sh
 tipple update --check
+tipple update --channel beta
 tipple update
 ```
 
