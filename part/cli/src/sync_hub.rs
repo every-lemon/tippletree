@@ -787,11 +787,12 @@ mod tests {
             .put("team", "settings/memory.md", "- from main", None, 100)
             .unwrap();
         let spawned = handle.join().unwrap();
-        let stored = [other, spawned]
+        let outcomes = [other, spawned];
+        let stored = outcomes
             .iter()
             .filter(|outcome| matches!(outcome, PutOutcome::Stored(_)))
             .count();
-        let conflicted = [other, spawned]
+        let conflicted = outcomes
             .iter()
             .filter(|outcome| matches!(outcome, PutOutcome::Conflict(_)))
             .count();
