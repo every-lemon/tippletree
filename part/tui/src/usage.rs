@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use tipple_session::{UsageLedger, UsageSummary, UsageTotals};
+use tipple_session::{SessionUsage, UsageLedger, UsageSummary, UsageTotals};
 
 pub const DEFAULT_DAYS: usize = 7;
 
@@ -34,12 +34,48 @@ pub struct UsageDayView {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UsageTurnView {
+    pub turn: usize,
+    pub requests: u64,
+    pub tokens: u64,
+    pub cost_micros: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UsageSessionView {
+    pub session: String,
+    pub totals: UsageTotalsView,
+    pub turns: Vec<UsageTurnView>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UsageView {
     pub total: UsageTotalsView,
     pub today: UsageTotalsView,
     pub last_days: Vec<UsageDayView>,
     pub by_model: Vec<(String, UsageTotalsView)>,
     pub by_provider: Vec<(String, UsageTotalsView)>,
+    pub session: Option<UsageSessionView>,
+}
+
+fn session_view(session: &SessionUsage) -> UsageSessionView {
+    UsageSessionView {
+        session: session.session.clone(),
+        totals: UsageTotalsView::from_totals(&session.totals),
+        turns: session
+            .turns
+            .iter()
+            .map(|turn| UsageTurnView {
+                turn: turn.turn,
+                requests: turn.requests,
+                tokens: turn.input_tokens
+                    + turn.output_tokens
+                    + turn.cache_creation_input_tokens
+                    + turn.cache_read_input_tokens,
+                cost_micros: micros(turn.cost_usd),
+            })
+            .collect(),
+    }
 }
 
 pub fn micros(cost_usd: f64) -> u64 {
@@ -119,6 +155,7 @@ pub fn from_summary(summary: &UsageSummary) -> UsageView {
         last_days,
         by_model: sorted_groups(&summary.by_model),
         by_provider: sorted_groups(&summary.by_provider),
+        session: summary.session.as_ref().map(session_view),
     }
 }
 
@@ -163,6 +200,27 @@ pub fn summary_lines(view: &UsageView, days: usize, bar_width: usize) -> Vec<Str
             cost_text(day.totals.cost_micros),
             day.totals.requests
         ));
+    }
+    lines.push(String::new());
+    match &view.session {
+        Some(session) => {
+            lines.push(format!(
+                "Session    {}  {} requests  {} turns",
+                cost_text(session.totals.cost_micros),
+                session.totals.requests,
+                session.turns.len()
+            ));
+            for turn in &session.turns {
+                lines.push(format!(
+                    "  turn {:<3} {}  {} req  {} tokens",
+                    turn.turn,
+                    cost_text(turn.cost_micros),
+                    turn.requests,
+                    turn.tokens
+                ));
+            }
+        }
+        None => lines.push("Session    (none)".to_string()),
     }
     lines.push(String::new());
     lines.push("By model".to_string());
@@ -227,6 +285,7 @@ mod tests {
         by_provider.insert("openai".to_string(), totals(0.25, 40, 10, 1));
         UsageSummary {
             total: totals(1.75, 140, 60, 3),
+            session: None,
             by_day,
             by_model,
             by_provider,
@@ -291,11 +350,59 @@ mod tests {
         assert!(text.contains("Total      $1.7500  3 requests  200 tokens"));
     }
 
+    fn sample_summary_with_session() -> UsageSummary {
+        let mut summary = sample_summary();
+        summary.session = Some(SessionUsage {
+            session: "s-1".to_string(),
+            totals: totals(0.75, 140, 60, 3),
+            turns: vec![
+                tipple_session::TurnUsage {
+                    turn: 1,
+                    requests: 2,
+                    input_tokens: 100,
+                    output_tokens: 40,
+                    cache_creation_input_tokens: 0,
+                    cache_read_input_tokens: 0,
+                    cost_usd: 0.5,
+                },
+                tipple_session::TurnUsage {
+                    turn: 2,
+                    requests: 1,
+                    input_tokens: 40,
+                    output_tokens: 20,
+                    cache_creation_input_tokens: 0,
+                    cache_read_input_tokens: 0,
+                    cost_usd: 0.25,
+                },
+            ],
+        });
+        summary
+    }
+
+    #[test]
+    fn session_section_reports_running_cost_and_per_turn_cost() {
+        let view = from_summary(&sample_summary_with_session());
+        let session = view.session.as_ref().expect("session view");
+        assert_eq!(session.session, "s-1");
+        assert_eq!(session.totals.cost_micros, 750_000);
+        assert_eq!(session.totals.requests, 3);
+        assert_eq!(session.turns.len(), 2);
+        assert_eq!(session.turns[0].turn, 1);
+        assert_eq!(session.turns[0].requests, 2);
+        assert_eq!(session.turns[0].tokens, 140);
+        assert_eq!(session.turns[0].cost_micros, 500_000);
+        let text = summary_lines(&view, 7, 8).join("\n");
+        assert!(text.contains("Session    $0.7500  3 requests  2 turns"));
+        assert!(text.contains("turn 1   $0.5000  2 req  140 tokens"));
+        assert!(text.contains("turn 2   $0.2500  1 req  60 tokens"));
+    }
+
     #[test]
     fn empty_groups_render_a_placeholder() {
         let view = UsageView::default();
         let text = summary_lines(&view, 7, 8).join("\n");
         assert!(text.contains("(none)"));
         assert!(text.contains("Today      $0.0000  0 requests  0 tokens"));
+        assert!(text.contains("Session    (none)"));
     }
 }
