@@ -619,15 +619,19 @@ impl AgentLoop {
             .clone()
             .map(UsageLedger::new)
             .unwrap_or_else(UsageLedger::default_state);
-        let budget =
-            if self.config.budget.session_usd.is_none() && self.config.budget.daily_usd.is_none() {
-                tipple_config::load()
-                    .map(|config| config.budget)
-                    .unwrap_or_default()
-            } else {
-                self.config.budget.clone()
-            };
-        let mut budget_warned = false;
+        let budget = if self.config.budget.session_usd.is_none()
+            && self.config.budget.daily_usd.is_none()
+            && self.config.budget.warn_at == vec![0.8]
+        {
+            tipple_config::load()
+                .map(|config| config.budget)
+                .unwrap_or_default()
+        } else {
+            self.config.budget.clone()
+        };
+        let mut budget_warned: Vec<(String, f64)> = Vec::new();
+        let mut warn_thresholds = budget.warn_at.clone();
+        warn_thresholds.sort_by(f64::total_cmp);
         let checkpoint_store = self
             .config
             .checkpoint_dir
@@ -1328,14 +1332,21 @@ impl AgentLoop {
                     });
                 }
                 let session_spent = if has_cost { total_cost } else { 0.0 };
-                let mut warning: Option<(String, f64, f64)> = None;
+                let mut warnings: Vec<(String, f64, f64)> = Vec::new();
                 let mut exceeded: Option<(String, f64, f64)> = None;
                 if let Some(cap) = budget.session_usd {
                     if cap > 0.0 {
                         if session_spent >= cap {
                             exceeded = Some(("session".to_string(), session_spent, cap));
-                        } else if !budget_warned && session_spent >= cap * 0.8 {
-                            warning = Some(("session".to_string(), session_spent, cap));
+                        } else {
+                            for threshold in &warn_thresholds {
+                                let key = ("session".to_string(), *threshold);
+                                if session_spent >= cap * threshold && !budget_warned.contains(&key)
+                                {
+                                    warnings.push(("session".to_string(), session_spent, cap));
+                                    budget_warned.push(key);
+                                }
+                            }
                         }
                     }
                 }
@@ -1345,21 +1356,26 @@ impl AgentLoop {
                             let daily_spent = ledger.today_cost(record_time).unwrap_or(0.0);
                             if daily_spent >= cap {
                                 exceeded = Some(("daily".to_string(), daily_spent, cap));
-                            } else if !budget_warned && daily_spent >= cap * 0.8 {
-                                warning = Some(("daily".to_string(), daily_spent, cap));
+                            } else {
+                                for threshold in &warn_thresholds {
+                                    let key = ("daily".to_string(), *threshold);
+                                    if daily_spent >= cap * threshold
+                                        && !budget_warned.contains(&key)
+                                    {
+                                        warnings.push(("daily".to_string(), daily_spent, cap));
+                                        budget_warned.push(key);
+                                    }
+                                }
                             }
                         }
                     }
                 }
-                if let Some((scope, spent_usd, cap_usd)) = warning {
-                    if !budget_warned {
-                        budget_warned = true;
-                        let _ = sink.send(AgentEvent::BudgetWarning {
-                            scope,
-                            spent_usd,
-                            cap_usd,
-                        });
-                    }
+                for (scope, spent_usd, cap_usd) in warnings {
+                    let _ = sink.send(AgentEvent::BudgetWarning {
+                        scope,
+                        spent_usd,
+                        cap_usd,
+                    });
                 }
                 if let Some((scope, spent_usd, cap_usd)) = exceeded {
                     let _ = sink.send(AgentEvent::BudgetExceeded {
@@ -3582,6 +3598,7 @@ mod tests {
         let warning_budget = tipple_config::BudgetConfig {
             session_usd: Some(1.2),
             daily_usd: None,
+            warn_at: vec![0.25, 0.8],
         };
         let config = LoopConfig::new("model")
             .with_ledger_path(&warning_ledger)
@@ -3593,10 +3610,16 @@ mod tests {
         let outcome = handle.await.unwrap();
         let events = drain(&mut rx);
         assert_eq!(outcome.stop_reason, StopReason::EndTurn);
-        assert!(events.iter().any(|event| matches!(
-            event,
-            AgentEvent::BudgetWarning { scope, .. } if scope == "session"
-        )));
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| matches!(
+                    event,
+                    AgentEvent::BudgetWarning { scope, .. } if scope == "session"
+                ))
+                .count(),
+            2
+        );
         assert!(!events
             .iter()
             .any(|event| matches!(event, AgentEvent::BudgetExceeded { .. })));
@@ -3606,6 +3629,7 @@ mod tests {
         let stop_budget = tipple_config::BudgetConfig {
             session_usd: Some(0.5),
             daily_usd: None,
+            warn_at: vec![0.8],
         };
         let config = LoopConfig::new("model")
             .with_ledger_path(&stop_ledger)

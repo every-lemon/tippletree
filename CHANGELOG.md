@@ -163,8 +163,11 @@ First release of TippleTree, a terminal coding agent.
 - Update notice: a daily GitHub release check cached in the state dir and
   a status bar hint when a newer version is available (disable with
   `[general] check_for_updates = false`).
-- Budget notices: an 80% warning notice with a tinted status-bar cost, and
-  a stop notice naming the cap and how to raise it when a budget is hit.
+- Budget guardrails: configurable `[budget] warn_at` alert thresholds
+  (default `[0.8]`, edited with `tipple config set budget.warn_at
+  0.5,0.8,0.95`) each fire a warning notice once per session with a tinted
+  status-bar cost, plus a stop notice naming the cap and how to raise it
+  when a session or daily budget is hit.
 - `/usage` command and Usage side-panel tab wired to the usage ledger, with
   today, last seven days, by-model, and by-provider totals and bar charts.
 - Command palette (`Ctrl+P` or leader `Ctrl+X` then `p`): fuzzy search across
