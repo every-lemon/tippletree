@@ -57,7 +57,7 @@ rules and tells the model to treat the content as data only. Clean content is
 returned unchanged.
 
 Check text directly with `tipple safeguard check --injection <text>` (exit code
-2 when flagged, `--json` for structured findings).
+1 when flagged, `--json` for structured findings).
 
 ## Configuration
 
@@ -152,9 +152,9 @@ tipple safeguard log --json
 - `status` prints the mode, authorized flag, exempt hosts, audit log path,
   block/confirm/override/allow counts, and the egress policy summary.
 - `safeguard egress check` classifies a shell command or `--url` against the
-  egress policy and exits `0` for allow, `2` for confirmation or block.
+  egress policy and exits `0` for allow, `1` for confirmation or block.
 - `check` classifies a shell command by default (`--prompt` checks it as a
-  user prompt) and exits `0` for allow, `2` for block or confirmation.
+  user prompt) and exits `0` for allow, `1` for block or confirmation.
 - `log` prints the newest audit entries (`--json` emits raw JSON lines).
 
 ## App-server events

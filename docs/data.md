@@ -113,9 +113,16 @@ tipple db migrate app --schema schema.sql --apply
   `PRAGMA table_info`, and `PRAGMA index_list`; PostgreSQL reads
   `information_schema` and `pg_indexes`.
 - `query` defaults to read-only: non-read statements are refused unless
-  `--write` is passed on a connection with `read_only = false`. Rows are capped
-  with `--max-rows` (default 200, maximum 5000) and reported as truncated when
-  more were available; `--format` accepts `table`, `json`, or `csv`.
+  `--write` is passed on a connection with `read_only = false`. The guard only
+  accepts `SELECT`, `VALUES`, `SHOW`, `DESCRIBE`, `EXPLAIN`, read-only `PRAGMA`
+  lookups, and `WITH` queries without modifying keywords; `PRAGMA` assignments,
+  `ATTACH`/`DETACH`, transaction statements, and multi-statement input are
+  rejected. SQLite additionally opens the file in read-only mode with
+  `PRAGMA query_only = ON`, and PostgreSQL sessions run with
+  `default_transaction_read_only = on`. Rows are capped with `--max-rows`
+  (default 200, maximum 5000) and reported as truncated when more were
+  available; `--format` accepts `table`, `json`, or `csv`; `--timeout-ms`
+  (default 30000, maximum 300000) cancels a query that runs too long.
 - `migrate` reads a desired schema file and diffs it against the live schema,
   drafting `CREATE TABLE`, `CREATE INDEX`, and `ALTER TABLE ... ADD COLUMN`
   statements. Columns and tables that exist only in the database are listed as

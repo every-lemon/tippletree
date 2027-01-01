@@ -5,7 +5,7 @@ use tipple_config::Config;
 use tipple_tools::builtins::csv::render_table;
 use tipple_tools::db::{
     apply_statements, draft_migration, introspect, query, ColumnSchema, DatabaseConnection,
-    QueryResult, Schema, TableSchema, DEFAULT_TIMEOUT_MS, MAX_MAX_ROWS,
+    QueryResult, Schema, TableSchema, DEFAULT_TIMEOUT_MS, MAX_MAX_ROWS, MAX_TIMEOUT_MS,
 };
 
 use crate::{DbAction, DbArgs, Output};
@@ -36,13 +36,15 @@ async fn run(action: DbAction) -> Output {
             max_rows,
             format,
             write,
+            timeout_ms,
         } => {
             let connection = match resolve(&target, &config, &cwd) {
                 Ok(connection) => connection,
                 Err(err) => return Output::error(format!("tipple db: {err}")),
             };
             let max_rows = max_rows.clamp(1, MAX_MAX_ROWS);
-            match query(&connection, &sql, max_rows, write, DEFAULT_TIMEOUT_MS).await {
+            let timeout_ms = timeout_ms.clamp(1, MAX_TIMEOUT_MS);
+            match query(&connection, &sql, max_rows, write, timeout_ms).await {
                 Ok(result) => match format_result(&result, &format) {
                     Ok(rendered) => {
                         Output::ok(format_query(&connection, &result, &rendered, max_rows))

@@ -257,7 +257,21 @@ pub fn plan_release(dir: &Path, options: &ReleaseOptions) -> Result<ReleasePlan,
         Some(version) if !version.is_empty() => normalize_version(version)?,
         _ => bump_version(&current, options.bump.unwrap_or(VersionBump::Patch))?,
     };
+    if let (Some(current_parsed), Some(next_parsed)) =
+        (parse_version(&current), parse_version(&next))
+    {
+        if next_parsed <= current_parsed {
+            return Err(format!(
+                "next version {next} must be greater than the current version {current}"
+            ));
+        }
+    }
     let tag = format!("{}{}", options.tag_prefix, next);
+    if tag_exists(dir, &tag)? {
+        return Err(format!(
+            "tag {tag} already exists; choose a new version or delete the tag first"
+        ));
+    }
     let date = options
         .date
         .as_deref()
@@ -279,6 +293,12 @@ pub fn plan_release(dir: &Path, options: &ReleaseOptions) -> Result<ReleasePlan,
         file: options.changelog_file.clone(),
     };
     let section = changelog::build_changelog(dir, &changelog_options)?;
+    if section.commits.is_empty() {
+        return Err(format!(
+            "no commits in range {}; nothing to release",
+            section.range
+        ));
+    }
     let notes = render_release_notes(
         &next,
         &date,
@@ -305,6 +325,11 @@ pub fn plan_release(dir: &Path, options: &ReleaseOptions) -> Result<ReleasePlan,
         notes,
         files,
     })
+}
+
+fn tag_exists(dir: &Path, tag: &str) -> Result<bool, String> {
+    let reference = format!("refs/tags/{tag}");
+    Ok(git_ops::run_git(dir, &["rev-parse", "--verify", "--quiet", &reference]).is_ok())
 }
 
 fn latest_tag(dir: &Path) -> Result<Option<String>, String> {
@@ -593,6 +618,60 @@ mod tests {
         assert_eq!(log.trim(), "Release v0.0.2");
         let status = git_ops::run_git(&dir, &["status", "--porcelain"]).unwrap();
         assert!(status.trim().is_empty());
+    }
+
+    #[test]
+    fn rejects_empty_range_existing_tag_and_downgrades() {
+        let dir = temp_dir("release-preflight");
+        init_repo(&dir);
+        std::fs::write(dir.join("Cargo.toml"), MANIFEST).unwrap();
+        std::fs::write(
+            dir.join("CHANGELOG.md"),
+            "# Changelog\n\n## 0.0.1\n\nFirst release.\n",
+        )
+        .unwrap();
+        git(&dir, &["add", "-A"]);
+        git(&dir, &["commit", "-q", "-m", "Added for initial release"]);
+        git(&dir, &["tag", "v0.0.1"]);
+
+        let empty = ReleaseOptions {
+            bump: Some(VersionBump::Patch),
+            from: Some("v0.0.1".into()),
+            ..ReleaseOptions::default()
+        };
+        let error = plan_release(&dir, &empty).unwrap_err();
+        assert!(error.contains("no commits"), "{error}");
+        let error = apply_release(&dir, &empty).unwrap_err();
+        assert!(error.contains("no commits"), "{error}");
+        let manifest = std::fs::read_to_string(dir.join("Cargo.toml")).unwrap();
+        assert!(manifest.contains("version = \"0.0.1\""));
+        let tags = git_ops::run_git(&dir, &["tag", "--list"]).unwrap();
+        assert_eq!(tags.trim(), "v0.0.1");
+
+        commit(&dir, "a.txt", "Added for next feature");
+        git(&dir, &["tag", "v0.2.0"]);
+        let existing_tag = ReleaseOptions {
+            version: Some("0.2.0".into()),
+            from: Some("v0.0.1".into()),
+            ..ReleaseOptions::default()
+        };
+        let error = plan_release(&dir, &existing_tag).unwrap_err();
+        assert!(error.contains("already exists"), "{error}");
+
+        let downgrade = ReleaseOptions {
+            version: Some("0.0.0".into()),
+            from: Some("v0.0.1".into()),
+            ..ReleaseOptions::default()
+        };
+        let error = plan_release(&dir, &downgrade).unwrap_err();
+        assert!(error.contains("greater than"), "{error}");
+
+        let no_op = ReleaseOptions {
+            version: Some("0.0.1".into()),
+            from: Some("v0.0.1".into()),
+            ..ReleaseOptions::default()
+        };
+        assert!(plan_release(&dir, &no_op).is_err());
     }
 
     #[test]

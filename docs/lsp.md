@@ -46,19 +46,31 @@ to the agent interactively:
 {"action": "hover", "path": "main.py", "line": 12, "character": 4}
 {"action": "definition", "path": "main.go", "line": 30, "character": 8}
 {"action": "symbols", "path": "src/app.ts"}
+{"action": "references", "path": "src/app.ts", "line": 4, "character": 6}
+{"action": "rename", "path": "src/app.ts", "line": 4, "character": 6, "new_name": "total"}
 ```
 
-- `action`: `diagnostics`, `hover`, `definition`, or `symbols`.
+- `action`: `diagnostics`, `hover`, `definition`, `symbols`, `references`, or `rename`.
 - `path`: workspace-relative file path for single-file actions.
 - `files`: workspace-relative file paths for batch `diagnostics`; files are
   grouped per language and checked on one server per language.
-- `line`: 1-based line number for `hover` and `definition`.
+- `line`: 1-based line number for `hover`, `definition`, `references`, and `rename`.
 - `character`: 0-based character column.
+- `new_name`: replacement identifier for `rename`.
+- `apply`: apply the rename's workspace edits in place (default `true`); `false`
+  returns the raw `WorkspaceEdit`.
 
 `diagnostics` returns the detected server, counts, and one entry per
 diagnostic with `file`, `language`, `server`, `level`, `message`, `code`,
 `source`, and 1-based `line` plus `character`. `hover`, `definition`, and
 `symbols` return the server's raw LSP result.
+
+`references` returns `server`, `language`, `count`, and a `locations` list with
+workspace-relative `file`, 1-based `line`, and `character`. `rename` asks the
+server for a `WorkspaceEdit`, rejects any edit path outside the workspace or
+blocked by the sandbox write policy, applies every file's text edits in
+descending position order, and reports `applied`, `total_edits`, and the edited
+files with their edit counts.
 
 The existing `rust_lsp` tool shares the same client and remains available
 for rust-analyzer diagnostics, hover, definition, and document symbols.
