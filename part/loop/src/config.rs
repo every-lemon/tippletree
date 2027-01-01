@@ -27,6 +27,7 @@ pub struct LoopConfig {
     pub hooks: tipple_config::HooksConfig,
     pub fallback_models: Vec<String>,
     pub roles: Option<tipple_config::ModelRolesConfig>,
+    pub second_opinion: tipple_config::SecondOpinionConfig,
     pub role: Option<String>,
     pub role_tool: Option<String>,
     pub checkpoint_dir: Option<std::path::PathBuf>,
@@ -60,6 +61,7 @@ impl LoopConfig {
             hooks: tipple_config::HooksConfig::default(),
             fallback_models: Vec::new(),
             roles: None,
+            second_opinion: tipple_config::SecondOpinionConfig::default(),
             role: None,
             role_tool: None,
             checkpoint_dir: None,
@@ -166,6 +168,14 @@ impl LoopConfig {
 
     pub fn with_model_roles(mut self, roles: &tipple_config::ModelRolesConfig) -> Self {
         self.roles = Some(roles.clone());
+        self
+    }
+
+    pub fn with_second_opinion_config(
+        mut self,
+        config: &tipple_config::SecondOpinionConfig,
+    ) -> Self {
+        self.second_opinion = config.clone();
         self
     }
 

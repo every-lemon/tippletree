@@ -480,6 +480,34 @@ impl Default for ReviewConfig {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SecondOpinionConfig {
+    pub enabled: bool,
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    pub trigger: String,
+    pub min_diff_lines: usize,
+    pub blocking_severities: Vec<String>,
+    pub timeout_secs: u64,
+    pub fallback: Vec<ModelRouteConfig>,
+}
+
+impl Default for SecondOpinionConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            provider: None,
+            model: None,
+            trigger: "always".to_string(),
+            min_diff_lines: 40,
+            blocking_severities: vec!["critical".to_string(), "high".to_string()],
+            timeout_secs: 45,
+            fallback: Vec::new(),
+        }
+    }
+}
+
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -509,6 +537,7 @@ pub struct ModelRolesConfig {
     #[serde(alias = "summarizer")]
     pub summariser: ModelRoleConfig,
     pub subagent: ModelRoleConfig,
+    pub reviewer: ModelRoleConfig,
     pub tools: BTreeMap<String, ModelRoleConfig>,
 }
 
@@ -522,6 +551,7 @@ impl Default for ModelRolesConfig {
             coder: ModelRoleConfig::default(),
             summariser: ModelRoleConfig::default(),
             subagent: ModelRoleConfig::default(),
+            reviewer: ModelRoleConfig::default(),
             tools: BTreeMap::new(),
         }
     }
@@ -540,6 +570,7 @@ pub struct Config {
     pub subagents: SubagentsConfig,
     pub hooks: HooksConfig,
     pub review: ReviewConfig,
+    pub second_opinion: SecondOpinionConfig,
     pub long_session: LongSessionConfig,
     pub sessions: SessionsConfig,
     pub auto_pr: AutoPrConfig,
@@ -561,6 +592,7 @@ impl Default for Config {
             subagents: SubagentsConfig::default(),
             hooks: HooksConfig::default(),
             review: ReviewConfig::default(),
+            second_opinion: SecondOpinionConfig::default(),
             long_session: LongSessionConfig::default(),
             sessions: SessionsConfig::default(),
             auto_pr: AutoPrConfig::default(),

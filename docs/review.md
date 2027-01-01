@@ -30,3 +30,52 @@ gate.
 The tool result reported back to the model records how many hunks were
 applied, and a rejected change is returned as a tool error without touching
 the file.
+
+## Second-opinion review gate
+
+The second-opinion gate sends the working-tree diff, task prompt, and a short
+author summary to a different model route before a turn is considered done or
+before a commit/PR, and returns structured findings with severity, file/line,
+and reason. Enable it in `config.toml`:
+
+```toml
+[second_opinion]
+enabled = true
+provider = "anthropic"
+model = "claude-sonnet-4-5"
+trigger = "always"          # always | diff_threshold | commit_or_pr
+min_diff_lines = 40
+blocking_severities = ["critical", "high"]
+timeout_secs = 45
+fallback = []               # optional [[second_opinion.fallback]] routes
+```
+
+- The reviewer route is built through the same role routing/fallback chain as
+  the rest of Tippletree (`[roles.reviewer]` and
+  `[general].fallback_models`), and the writer's own provider/model is
+  skipped so the reviewer uses a different route. If no different route is
+  available, or every reviewer route times out/fails, the gate degrades to a
+  warning and never hard-fails the turn.
+- `trigger = "diff_threshold"` only runs once the diff has at least
+  `min_diff_lines` lines. `commit_or_pr` runs when the task asks to commit,
+  push, or open a PR. `always` reviews every non-empty diff.
+- Findings are appended to the TUI/chat transcript and exposed as
+  `second_opinion/started`, `second_opinion/report`, and
+  `second_opinion/warning` events in the app-server/web UI. Blocking
+  severities open a TUI/web dialog where the reviewer's findings must be
+  acknowledged as resolved or explicitly overridden with a logged reason.
+- In `tipple run`, blocking findings exit non-zero unless
+  `--override-second-opinion "<reason>"` is passed (the override reason is
+  logged to stderr).
+- Run the gate manually against the working tree with
+  `tipple review --diff`; blocking findings exit non-zero unless
+  `--override-reason "<reason>"` is passed.
+- Off by default. With `enabled = false` no reviewer call is made.
+
+Example output:
+
+```text
+second opinion (anthropic/claude-sonnet-4-5): Found a parser edge case
+  [high] src/parser.rs:42 — drops the final token when input ends with a comma
+blocking findings require resolution or an explicit override
+```
