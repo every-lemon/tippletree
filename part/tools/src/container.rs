@@ -335,6 +335,7 @@ fn mount_and_env_args(spec: &EnvironmentSpec, workspace: &Path, workdir: &str) -
     args
 }
 
+#[derive(Debug)]
 pub struct TaskContainer {
     program: String,
     name: String,

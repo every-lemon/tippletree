@@ -694,6 +694,8 @@ impl PolicyPreset {
 pub struct PolicyConfig {
     pub preset: PolicyPreset,
     pub rules: Vec<PolicyRuleConfig>,
+    pub shell_allowlist_mode: bool,
+    pub shell_allowlist: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -2414,6 +2416,23 @@ mod tests {
         assert_eq!(parsed.audit.path.as_deref(), Some("/tmp/audit.jsonl"));
         assert_eq!(PolicyPreset::parse("YOLO"), Some(PolicyPreset::Yolo));
         assert_eq!(PolicyPreset::parse("bogus"), None);
+    }
+
+    #[test]
+    fn shell_allowlist_config_parses() {
+        let defaults = Config::default();
+        assert!(!defaults.policy.shell_allowlist_mode);
+        assert!(defaults.policy.shell_allowlist.is_empty());
+        let parsed = parse(
+            "[policy]\nshell_allowlist_mode = true\nshell_allowlist = [\"cargo test\", \"git status\"]\n",
+            std::path::Path::new("test.toml"),
+        )
+        .unwrap();
+        assert!(parsed.policy.shell_allowlist_mode);
+        assert_eq!(
+            parsed.policy.shell_allowlist,
+            vec!["cargo test".to_string(), "git status".to_string()]
+        );
     }
 
     #[test]

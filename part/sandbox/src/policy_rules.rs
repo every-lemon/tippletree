@@ -32,16 +32,40 @@ impl PolicyAction {
     pub fn for_tool(tool: &str) -> Option<Self> {
         match tool {
             "read" | "grep" | "glob" | "ls" => Some(Self::Read),
-            "write" | "edit" | "apply_patch" | "patch" | "notebook" => Some(Self::Write),
+            "write" | "edit" | "apply_patch" | "patch" | "notebook" | "ast_edit" => {
+                Some(Self::Write)
+            }
             "shell" | "background_jobs" => Some(Self::Exec),
             _ => None,
         }
     }
 }
 
+fn tool_action(tool: &str, args: &Value) -> Option<PolicyAction> {
+    match tool {
+        "notebook" => {
+            let action = args.get("action").and_then(Value::as_str).unwrap_or("read");
+            if action == "read" {
+                Some(PolicyAction::Read)
+            } else {
+                Some(PolicyAction::Write)
+            }
+        }
+        "ast_edit" => {
+            if args.get("write").and_then(Value::as_bool).unwrap_or(true) {
+                Some(PolicyAction::Write)
+            } else {
+                Some(PolicyAction::Read)
+            }
+        }
+        other => PolicyAction::for_tool(other),
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PolicyDecision {
     Allow,
+    Ask,
     Deny,
 }
 
@@ -49,6 +73,7 @@ impl PolicyDecision {
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
             "allow" => Some(Self::Allow),
+            "ask" => Some(Self::Ask),
             "deny" => Some(Self::Deny),
             _ => None,
         }
@@ -57,6 +82,7 @@ impl PolicyDecision {
     pub fn label(&self) -> &'static str {
         match self {
             Self::Allow => "allow",
+            Self::Ask => "ask",
             Self::Deny => "deny",
         }
     }
@@ -79,8 +105,12 @@ impl PolicyRule {
                 config.action
             )
         })?;
-        let decision = PolicyDecision::parse(&config.decision)
-            .ok_or_else(|| format!("unknown decision `{}` (use allow or deny)", config.decision))?;
+        let decision = PolicyDecision::parse(&config.decision).ok_or_else(|| {
+            format!(
+                "unknown decision `{}` (use allow, ask, or deny)",
+                config.decision
+            )
+        })?;
         let pattern = config.pattern.trim().to_string();
         if pattern.is_empty() {
             return Err("rule pattern must not be empty".to_string());
@@ -176,13 +206,13 @@ impl PolicyRuleSet {
         let deny = matched
             .iter()
             .find(|rule| rule.decision == PolicyDecision::Deny);
+        let ask = matched
+            .iter()
+            .find(|rule| rule.decision == PolicyDecision::Ask);
         let allow = matched
             .iter()
             .find(|rule| rule.decision == PolicyDecision::Allow);
-        let chosen = match deny.or(allow) {
-            Some(rule) => Some((*rule).clone()),
-            None => None,
-        };
+        let chosen: Option<PolicyRule> = deny.or(ask).or(allow).map(|rule| (**rule).clone());
         let decision = chosen.as_ref().map(|rule| rule.decision);
         let explanation = explain(&action, &candidates, chosen.as_ref());
         PolicyEvaluation {
@@ -199,7 +229,7 @@ impl PolicyRuleSet {
         if self.rules.is_empty() {
             return None;
         }
-        let action = PolicyAction::for_tool(tool)?;
+        let action = tool_action(tool, args)?;
         if tool == "apply_patch" || tool == "patch" {
             let patch = args.get("patch").and_then(Value::as_str)?;
             let paths = patch_paths(patch);
@@ -295,7 +325,7 @@ fn explain(action: &PolicyAction, candidates: &Candidates, chosen: Option<&Polic
             if let Some(reason) = &rule.reason {
                 text.push_str(&format!(" — {reason}"));
             }
-            if rule.decision == PolicyDecision::Allow {
+            if rule.decision != PolicyDecision::Deny {
                 text.push_str(" (no deny rule matched)");
             }
             text
@@ -342,6 +372,12 @@ fn tool_target(tool: &str, args: &Value) -> Option<String> {
         "read" | "write" | "edit" | "grep" | "glob" | "ls" | "notebook" => {
             args.get("path").and_then(Value::as_str).map(str::to_string)
         }
+        "ast_edit" => Some(
+            args.get("path")
+                .and_then(Value::as_str)
+                .unwrap_or(".")
+                .to_string(),
+        ),
         _ => None,
     }
 }
@@ -523,6 +559,60 @@ mod tests {
             )
             .unwrap();
         assert!(notebook_allowed.allowed());
+    }
+
+    #[test]
+    fn ast_edit_and_notebook_map_to_read_or_write_targets() {
+        let rules = PolicyRuleSet::from_config(&[
+            config("write", "secrets/**", "deny"),
+            config("read", "secrets/**", "deny"),
+        ])
+        .unwrap();
+        let executed = rules
+            .evaluate_tool(
+                "notebook",
+                &json!({"path": "secrets/work.ipynb", "action": "execute"}),
+                &root(),
+            )
+            .unwrap();
+        assert!(executed.denied());
+        assert_eq!(executed.action, PolicyAction::Write);
+        let read = rules
+            .evaluate_tool(
+                "notebook",
+                &json!({"path": "secrets/work.ipynb", "action": "read"}),
+                &root(),
+            )
+            .unwrap();
+        assert!(read.denied());
+        assert_eq!(read.action, PolicyAction::Read);
+
+        let renamed = rules
+            .evaluate_tool(
+                "ast_edit",
+                &json!({"action": "rename", "path": "secrets/lib.rs", "from": "a", "to": "b"}),
+                &root(),
+            )
+            .unwrap();
+        assert!(renamed.denied());
+        assert_eq!(renamed.action, PolicyAction::Write);
+        let preview = rules
+            .evaluate_tool(
+                "ast_edit",
+                &json!({"action": "rename", "path": "secrets/lib.rs", "write": false}),
+                &root(),
+            )
+            .unwrap();
+        assert!(preview.denied());
+        assert_eq!(preview.action, PolicyAction::Read);
+        let no_path = rules
+            .evaluate_tool(
+                "ast_edit",
+                &json!({"action": "rename", "write": true}),
+                &root(),
+            )
+            .unwrap();
+        assert!(no_path.target.is_empty());
     }
 
     #[test]
