@@ -1795,6 +1795,27 @@ tipple rewind --turn 2 --no-files
 the last `n` user turns from the transcript before the new prompt, without
 touching workspace files.
 
+## `tipple policy check`
+
+Dry-run the `[[policy.rules]]` allow/deny globs from `[policy]` for one action
+and target, and print the decision, the matched rule, and its reason.
+
+```sh
+tipple policy check write certs/server.pem
+tipple policy check exec "git push origin main"
+tipple policy check read src/lib.rs --json
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `<action>` | `read`, `write`, or `exec` |
+| `<target>` | workspace path for `read`/`write`, command string for `exec` |
+| `--cwd <dir>` | workspace directory used to normalize paths (defaults to cwd) |
+| `--json` | emit the evaluation as JSON |
+
+See [policy.md](policy.md#permission-rules-as-code) for the rule fields and
+precedence.
+
 ## `tipple undo-tree`
 
 Every agent turn captures the workspace, so you can list turns, diff them, and

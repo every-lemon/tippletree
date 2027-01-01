@@ -1363,6 +1363,30 @@ pub enum UndoTreeAction {
 }
 
 #[derive(Args, Debug)]
+pub struct PolicyCheckArgs {
+    #[command(subcommand)]
+    pub action: PolicyCheckAction,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum PolicyCheckAction {
+    #[command(about = "Evaluate the configured policy rules for one action and target")]
+    Check {
+        #[arg(help = "Action to evaluate: read, write, or exec")]
+        action: String,
+        #[arg(help = "Path for read/write, or the command string for exec")]
+        target: String,
+        #[arg(
+            long,
+            help = "Workspace directory for path normalization (defaults to cwd)"
+        )]
+        cwd: Option<String>,
+        #[arg(long, help = "Emit JSON instead of text")]
+        json: bool,
+    },
+}
+
+#[derive(Args, Debug)]
 pub struct BisectArgs {
     #[arg(
         long,
@@ -1847,6 +1871,11 @@ pub enum Command {
     Hooks(HooksArgs),
     #[command(about = "List or revert file checkpoints")]
     Undo(UndoArgs),
+    #[command(
+        name = "policy",
+        about = "Dry-run the [policy] permission rules for an action and target"
+    )]
+    Policy(PolicyCheckArgs),
     #[command(
         name = "undo-tree",
         about = "List, diff, and restore workspace files to any earlier turn"
@@ -6321,6 +6350,67 @@ fn undo_command(args: UndoArgs) -> Output {
     }
 }
 
+fn policy_command(args: PolicyCheckArgs) -> Output {
+    let config = load_config().unwrap_or_default();
+    let rules = match tipple_sandbox::PolicyRuleSet::from_config(&config.policy.rules) {
+        Ok(rules) => rules,
+        Err(err) => return Output::error(format!("tipple policy: {err}")),
+    };
+    match args.action {
+        PolicyCheckAction::Check {
+            action,
+            target,
+            cwd,
+            json,
+        } => {
+            let Some(parsed) = tipple_sandbox::PolicyAction::parse(&action) else {
+                return Output::error(format!(
+                    "tipple policy: unknown action `{action}` (use read, write, or exec)"
+                ));
+            };
+            let workspace = cwd
+                .map(PathBuf::from)
+                .or_else(|| std::env::current_dir().ok())
+                .unwrap_or_else(|| PathBuf::from("."));
+            let evaluation = rules.evaluate(parsed, &target, &workspace);
+            if json {
+                let body = serde_json::json!({
+                    "action": evaluation.action.label(),
+                    "target": evaluation.target,
+                    "decision": evaluation.decision.map(|decision| decision.label()),
+                    "rule": evaluation.rule.as_ref().map(|rule| rule.label()),
+                    "pattern": evaluation.rule.as_ref().map(|rule| rule.pattern.clone()),
+                    "reason": evaluation.rule.as_ref().and_then(|rule| rule.reason.clone()),
+                    "matching": evaluation.matching,
+                    "explanation": evaluation.explanation,
+                });
+                return Output::ok(format!("{body}\n"));
+            }
+            let mut out = format!(
+                "decision: {}\n",
+                evaluation
+                    .decision
+                    .map(|decision| decision.label())
+                    .unwrap_or("no rule matched")
+            );
+            if let Some(rule) = &evaluation.rule {
+                out.push_str(&format!(
+                    "rule: {} ({} {})\n",
+                    rule.label(),
+                    rule.action.label(),
+                    rule.pattern
+                ));
+                if let Some(reason) = &rule.reason {
+                    out.push_str(&format!("reason: {reason}\n"));
+                }
+            }
+            out.push_str(&format!("target: {}\n", evaluation.target));
+            out.push_str(&format!("{}\n", evaluation.explanation));
+            Output::ok(out)
+        }
+    }
+}
+
 fn format_undo_tree_turns(snapshots: &[tipple_tools::TurnSnapshot]) -> String {
     if snapshots.is_empty() {
         return "no turns captured for this session\n".to_string();
@@ -7940,6 +8030,7 @@ fn command_label(command: Option<&Command>) -> &'static str {
         Some(Command::Doctor) => "doctor",
         Some(Command::Hooks(_)) => "hooks",
         Some(Command::Undo(_)) => "undo",
+        Some(Command::Policy(_)) => "policy",
         Some(Command::UndoTree(_)) => "undo-tree",
         Some(Command::Snapshot(_)) => "snapshot",
         Some(Command::Bisect(_)) => "bisect",
@@ -8037,6 +8128,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Knowledge(args)) => knowledge_command(args),
         Some(Command::Hooks(args)) => with_runtime(hooks_command(args)),
         Some(Command::Undo(args)) => undo_command(args),
+        Some(Command::Policy(args)) => policy_command(args),
         Some(Command::UndoTree(args)) => undo_tree_command(args),
         Some(Command::Rewind(args)) => rewind_command(args),
         Some(Command::Snapshot(args)) => snapshot_command(args),
