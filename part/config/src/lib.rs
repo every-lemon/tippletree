@@ -1033,6 +1033,123 @@ impl Default for SecondOpinionConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct ReviewBotConfig {
+    pub name: String,
+    pub focus: String,
+    pub prompt: Option<String>,
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    pub timeout_secs: Option<u64>,
+}
+
+impl Default for ReviewBotConfig {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            focus: String::new(),
+            prompt: None,
+            provider: None,
+            model: None,
+            timeout_secs: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReviewBotsConfig {
+    pub timeout_secs: u64,
+    pub blocking_severities: Vec<String>,
+    pub bots: Vec<ReviewBotConfig>,
+}
+
+impl Default for ReviewBotsConfig {
+    fn default() -> Self {
+        Self {
+            timeout_secs: 60,
+            blocking_severities: vec!["critical".to_string(), "high".to_string()],
+            bots: Vec::new(),
+        }
+    }
+}
+
+impl ReviewBotsConfig {
+    pub fn default_bots() -> Vec<ReviewBotConfig> {
+        vec![
+            ReviewBotConfig {
+                name: "correctness".to_string(),
+                focus: "correctness".to_string(),
+                prompt: Some(
+                    "Look for logic errors, broken edge cases, incorrect error handling, and places the change misses its stated goal."
+                        .to_string(),
+                ),
+                ..ReviewBotConfig::default()
+            },
+            ReviewBotConfig {
+                name: "security".to_string(),
+                focus: "security".to_string(),
+                prompt: Some(
+                    "Look for injection, unsafe input handling, secret exposure, path traversal, and permission mistakes."
+                        .to_string(),
+                ),
+                ..ReviewBotConfig::default()
+            },
+            ReviewBotConfig {
+                name: "tests".to_string(),
+                focus: "tests".to_string(),
+                prompt: Some(
+                    "Look for missing or weak tests, untested branches, and assertions that would not catch the bug."
+                        .to_string(),
+                ),
+                ..ReviewBotConfig::default()
+            },
+            ReviewBotConfig {
+                name: "performance".to_string(),
+                focus: "performance".to_string(),
+                prompt: Some(
+                    "Look for wasteful work on hot paths, unbounded memory or time growth, and needless I/O."
+                        .to_string(),
+                ),
+                ..ReviewBotConfig::default()
+            },
+            ReviewBotConfig {
+                name: "docs".to_string(),
+                focus: "docs".to_string(),
+                prompt: Some(
+                    "Look for stale or missing documentation, comments that contradict the code, and user-facing text that no longer matches behavior."
+                        .to_string(),
+                ),
+                ..ReviewBotConfig::default()
+            },
+        ]
+    }
+
+    pub fn available(&self) -> Vec<ReviewBotConfig> {
+        if self.bots.is_empty() {
+            Self::default_bots()
+        } else {
+            self.bots.clone()
+        }
+    }
+
+    pub fn selected(&self, names: &[String]) -> Vec<ReviewBotConfig> {
+        let available = self.available();
+        if names.is_empty() {
+            return available;
+        }
+        available
+            .into_iter()
+            .filter(|bot| {
+                names
+                    .iter()
+                    .any(|name| name.trim().eq_ignore_ascii_case(bot.name.trim()))
+            })
+            .collect()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PrReviewConfig {
     pub enabled: bool,
     pub max_comments: usize,
@@ -1521,6 +1638,7 @@ pub struct Config {
     pub telemetry: TelemetryConfig,
     pub safe_mode: SafeModeConfig,
     pub second_opinion: SecondOpinionConfig,
+    pub review_bots: ReviewBotsConfig,
     pub long_session: LongSessionConfig,
     pub sessions: SessionsConfig,
     pub sync: SyncConfig,
@@ -1571,6 +1689,7 @@ impl Default for Config {
             telemetry: TelemetryConfig::default(),
             safe_mode: SafeModeConfig::default(),
             second_opinion: SecondOpinionConfig::default(),
+            review_bots: ReviewBotsConfig::default(),
             long_session: LongSessionConfig::default(),
             sessions: SessionsConfig::default(),
             sync: SyncConfig::default(),

@@ -381,6 +381,25 @@ pub struct ReviewArgs {
         help = "Override blocking findings with a logged reason"
     )]
     pub override_reason: Option<String>,
+    #[arg(
+        long,
+        help = "Run the multi-bot review fan-out over the working-tree diff"
+    )]
+    pub bots: bool,
+    #[arg(
+        long,
+        value_name = "NAME",
+        help = "Limit the fan-out to the named review bots (repeatable)"
+    )]
+    pub bot: Vec<String>,
+    #[arg(long, help = "Print the merged review bot report as JSON")]
+    pub json: bool,
+    #[arg(
+        long,
+        value_name = "NUMBER",
+        help = "Post the merged findings as inline comments on a pull request"
+    )]
+    pub pr: Option<u64>,
 }
 
 #[derive(Args, Debug)]
@@ -4463,8 +4482,11 @@ fn format_second_opinion_output(report: &tipple_loop::SecondOpinionReport) -> St
 }
 
 async fn review_command(args: ReviewArgs) -> Output {
+    if args.bots {
+        return review_bots_command(args).await;
+    }
     if !args.diff {
-        return Output::error("tipple: review currently supports --diff".to_string());
+        return Output::error("tipple: review supports --diff or --bots".to_string());
     }
     let config = match load_config() {
         Ok(config) => config,
@@ -4556,6 +4578,149 @@ async fn review_command(args: ReviewArgs) -> Output {
             }
         }
     }
+}
+
+async fn review_bots_command(args: ReviewArgs) -> Output {
+    let config = match load_config() {
+        Ok(config) => config,
+        Err(output) => return output,
+    };
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let diff = tipple_loop::collect_workspace_diff(&cwd);
+    if diff.trim().is_empty() {
+        return Output::ok("review: no working-tree changes\n".to_string());
+    }
+    let bots = config.review_bots.selected(&args.bot);
+    if bots.is_empty() {
+        return Output::error(format!(
+            "tipple: no review bot matches {}",
+            args.bot.join(", ")
+        ));
+    }
+    let registry = tipple_provider::ProviderRegistry::from_config(&config);
+    let names = registry.names();
+    let default_provider = select_provider(&config, &names, None);
+    let default_model = select_model(&config, &default_provider, None);
+    let mut providers = std::collections::BTreeMap::new();
+    for name in &names {
+        if let Ok(provider) = registry.resolve(name) {
+            providers.insert(name.to_ascii_lowercase(), provider);
+        }
+    }
+    let report = tipple_loop::run_review_bots(
+        &bots,
+        &diff,
+        &providers,
+        &default_provider,
+        &default_model,
+        config.review_bots.timeout_secs,
+        &config.review_bots.blocking_severities,
+    )
+    .await;
+    let mut text = if args.json {
+        format!(
+            "{}\n",
+            serde_json::to_string_pretty(&tipple_loop::review_bots_value(&report))
+                .unwrap_or_else(|_| "{}".to_string())
+        )
+    } else {
+        tipple_loop::format_review_bots_report(&report)
+    };
+    if let Some(pr) = args.pr {
+        match post_review_bot_comments(&cwd, pr, &report.findings) {
+            Ok(posted) => text.push_str(&format!(
+                "posted {posted} inline comment(s) on pull request #{pr}\n"
+            )),
+            Err(err) => {
+                text.push_str(&format!("warning: {err}\n"));
+                return Output {
+                    stdout: text,
+                    stderr: String::new(),
+                    code: 1,
+                };
+            }
+        }
+    }
+    Output::ok(text)
+}
+
+fn post_review_bot_comments(
+    cwd: &Path,
+    pr: u64,
+    findings: &[tipple_loop::MergedFinding],
+) -> Result<usize, String> {
+    let inline: Vec<&tipple_loop::MergedFinding> = findings
+        .iter()
+        .filter(|finding| finding.file.is_some() && finding.line.is_some())
+        .collect();
+    if inline.is_empty() {
+        return Ok(0);
+    }
+    let repo = tipple_tools::pr_review::repo_from_remote(cwd)
+        .ok_or_else(|| "cannot determine repository from git remote".to_string())?;
+    let pr_number = pr.to_string();
+    let head = gh_stdout(&[
+        "pr",
+        "view",
+        &pr_number,
+        "--repo",
+        &repo,
+        "--json",
+        "headRefOid",
+        "--jq",
+        ".headRefOid",
+    ])?;
+    let endpoint = format!("repos/{repo}/pulls/{pr}/comments");
+    let mut posted = 0usize;
+    for finding in inline {
+        let file = finding.file.clone().unwrap_or_default();
+        let line = finding.line.unwrap_or(1).to_string();
+        let body = format!(
+            "**{}** ({})\n\n{}",
+            finding.severity,
+            finding.bots.join(", "),
+            finding.reason
+        );
+        let body_arg = format!("body={body}");
+        let commit_arg = format!("commit_id={head}");
+        let path_arg = format!("path={file}");
+        let line_arg = format!("line={line}");
+        let output = std::process::Command::new("gh")
+            .args([
+                "api",
+                &endpoint,
+                "-f",
+                &body_arg,
+                "-f",
+                &commit_arg,
+                "-f",
+                &path_arg,
+                "-F",
+                &line_arg,
+                "-f",
+                "side=RIGHT",
+            ])
+            .output()
+            .map_err(|err| format!("cannot run gh: {err}"))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            return Err(format!("gh api failed: {stderr}"));
+        }
+        posted += 1;
+    }
+    Ok(posted)
+}
+
+fn gh_stdout(args: &[&str]) -> Result<String, String> {
+    let output = std::process::Command::new("gh")
+        .args(args)
+        .output()
+        .map_err(|err| format!("cannot run gh: {err}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(format!("gh {} failed: {stderr}", args.join(" ")));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
 async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output {
