@@ -1864,6 +1864,7 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line> {
                         .fg(theme.accent)
                         .add_modifier(Modifier::BOLD),
                 )));
+                let avail = width.saturating_sub(5).max(4);
                 for (index, path) in state.touched_files.iter().enumerate() {
                     let selected = index == state.touched_selected;
                     let marker = if selected { " ▸ " } else { "   " };
@@ -1875,7 +1876,16 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line> {
                     } else {
                         Style::default().fg(theme.foreground)
                     };
-                    lines.push(Line::from(Span::styled(format!("{marker}{path}"), style)));
+                    for (line_index, chunk) in wrap_text(path, avail).into_iter().enumerate() {
+                        if line_index == 0 {
+                            lines.push(Line::from(Span::styled(format!("{marker}{chunk}"), style)));
+                        } else {
+                            lines.push(Line::from(Span::styled(
+                                format!("   ↳ {chunk}"),
+                                Style::default().fg(theme.foreground),
+                            )));
+                        }
+                    }
                 }
                 lines.push(Line::from(""));
             }
@@ -1900,14 +1910,18 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line> {
                     'D' => Style::default().fg(theme.error),
                     _ => Style::default().fg(theme.muted),
                 };
-                for (index, chunk) in wrap_text(&entry.path, width.max(4)).into_iter().enumerate() {
+                let avail = width.saturating_sub(5).max(4);
+                for (index, chunk) in wrap_text(&entry.path, avail).into_iter().enumerate() {
                     if index == 0 {
                         lines.push(Line::from(vec![
                             Span::styled(format!(" {mark} "), mark_style),
                             Span::styled(chunk, Style::default().fg(theme.foreground)),
                         ]));
                     } else {
-                        lines.push(Line::from(format!("   {chunk}")));
+                        lines.push(Line::from(Span::styled(
+                            format!("   ↳ {chunk}"),
+                            Style::default().fg(theme.foreground),
+                        )));
                     }
                 }
             }
@@ -5363,6 +5377,25 @@ mod tests {
         assert!(text.contains("src/lib.rs"));
         assert!(text.contains("staged diff"));
         assert!(text.contains("added staged line"));
+    }
+
+    #[test]
+    fn files_panel_indents_wrapped_paths() {
+        let mut state = TuiState::new();
+        state.sidebar_open = true;
+        state.tab = SideTab::Files;
+        state.apply(Event::App(AppEvent::FilesUpdated(vec![FileEntry {
+            path: "assets/demo/100-sessions-spawn-demo-with-a-very-long-name.gif".to_string(),
+            status: Some('M'),
+        }])));
+        let text = render(&mut state, 80, 30);
+        assert!(text.contains("↳"), "text: {text}");
+        assert!(text.contains("assets/demo/"));
+        for line in text.lines() {
+            if let Some(rest) = line.split("↳ ").nth(1) {
+                assert!(!rest.trim().is_empty());
+            }
+        }
     }
 
     #[test]

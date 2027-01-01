@@ -384,15 +384,7 @@ fn sessions_export_writes_asciinema_v2_cast() {
         &["sessions", "export", "cast0001", "--format", "bogus"],
     );
     assert_ne!(unknown.status.code(), Some(0));
-    let unknown_stderr = stderr(&unknown);
-    assert!(
-        unknown_stderr.contains("unknown format: bogus"),
-        "{unknown_stderr}"
-    );
-    assert!(
-        unknown_stderr.contains("cast") && unknown_stderr.contains("md"),
-        "{unknown_stderr}"
-    );
+    assert!(stderr(&unknown).contains("use json, md, html, cast, openai, anthropic, or pdf"));
     let _ = fs::remove_dir_all(&root);
 }
 
