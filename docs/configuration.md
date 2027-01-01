@@ -1027,6 +1027,21 @@ desktop client shows the resolution; the approval link and the phone page are
 served by the same `--web` server, so the phone must be able to reach
 `public_url`. Push delivery uses the `curl` binary.
 
+### `[changelog]`
+
+Changelog generation for `tipple changelog`.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `file` | string | `"CHANGELOG.md"` | changelog file `tipple changelog --write` prepends to |
+| `repo_url` | string | unset | base repository URL used to link `(#123)` pull request numbers |
+
+```toml
+[changelog]
+file = "CHANGELOG.md"
+repo_url = "https://github.com/every-lemon/tippletree"
+```
+
 ### `[budget]`
 
 | Key | Type | Default | Meaning |

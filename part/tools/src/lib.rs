@@ -3,6 +3,7 @@ pub mod audit;
 pub mod auto_pr;
 pub mod bisect;
 pub mod builtins;
+pub mod changelog;
 pub mod checkpoint;
 pub mod ci_watch;
 pub mod commit;
@@ -44,6 +45,10 @@ pub use auto_pr::{
 pub use builtins::todo::{TodoItem, TodoList, TodoStatus};
 pub use builtins::web_search::{WebSearchResult, WebSearchTool};
 pub use builtins::{all_builtin_tools, all_builtin_tools_with_todo};
+pub use changelog::{
+    build_changelog, classify_subject, collect_commits, insert_section, render_section,
+    write_changelog, ChangeKind, ChangelogCommit, ChangelogOptions, ChangelogSection,
+};
 pub use checkpoint::{CheckpointError, CheckpointRecord, CheckpointStore};
 pub use ci_watch::{
     format_ci_report, watch_loop, watch_once, CiCheck, CiWatchOptions, CiWatchReport,
