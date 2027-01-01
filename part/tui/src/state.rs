@@ -4288,6 +4288,8 @@ impl TuiState {
             if self.is_streaming() && !self.ctrl_c_pending {
                 self.ctrl_c_pending = true;
                 self.status = Status::Idle;
+                self.approval = None;
+                self.approval_queue.clear();
                 if let Some(message) = self.messages.last_mut() {
                     message.streaming = false;
                 }
@@ -6193,15 +6195,23 @@ impl TuiState {
             }
             KeyCode::Enter => {
                 if let Some((name, _)) = matches.get(self.palette_index()) {
-                    if is_builtin_command(name) {
-                        let input = self.input.trim().to_string();
-                        return self.execute_command(&input);
-                    }
                     let input = self.input.trim().to_string();
+                    let command_line = if input
+                        .split_once(char::is_whitespace)
+                        .map(|(_, args)| !args.trim().is_empty())
+                        .unwrap_or(false)
+                    {
+                        input
+                    } else {
+                        name.clone()
+                    };
+                    if is_builtin_command(name) {
+                        return self.execute_command(&command_line);
+                    }
                     self.input.clear();
                     self.cursor = 0;
                     self.palette_selected = 0;
-                    return vec![Effect::SubmitTemplate(input)];
+                    return vec![Effect::SubmitTemplate(command_line)];
                 }
                 let input = self.input.trim().to_string();
                 if input
@@ -7554,6 +7564,18 @@ mod tests {
         assert_eq!(state.palette_matches()[0].0, "/help");
         state.apply(key(KeyCode::Tab));
         assert_eq!(state.input, "/help");
+    }
+
+    #[test]
+    fn palette_enter_runs_selected_partial_command() {
+        let mut state = TuiState::new();
+        typed(&mut state, "/he");
+        assert!(state.palette_active());
+        assert_eq!(state.palette_matches()[0].0, "/help");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(effects.is_empty());
+        assert!(state.help_open);
+        assert!(state.input.is_empty());
     }
 
     #[test]
@@ -10267,6 +10289,25 @@ mod tests {
             }]
         ));
         assert!(state.approval.is_none());
+    }
+
+    #[test]
+    fn ctrl_c_cancels_turn_and_clears_queued_approvals() {
+        let mut state = TuiState::new();
+        for id in [1, 2] {
+            state.apply(Event::App(AppEvent::PermissionRequested {
+                request_id: id,
+                tool: "shell".to_string(),
+                input: r#"{"command":"cargo test"}"#.to_string(),
+            }));
+        }
+        assert!(state.approval.is_some());
+        assert_eq!(state.approval_queue.len(), 1);
+        let effects = state.apply(ctrl('c'));
+        assert_eq!(effects, vec![Effect::Interrupt]);
+        assert!(state.approval.is_none());
+        assert!(state.approval_queue.is_empty());
+        assert!(!state.is_streaming());
     }
 
     #[test]

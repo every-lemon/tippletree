@@ -1,5 +1,4 @@
 use std::fs;
-use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -51,16 +50,16 @@ fn run_shell(cwd: &Path, command: &str, timeout_secs: u64) -> CommandOutcome {
             }
         }
     };
-    let mut child = match Command::new("sh")
+    let mut command_builder = Command::new("sh");
+    command_builder
         .arg("-c")
         .arg(command)
         .current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::from(file))
-        .stderr(Stdio::from(stderr_file))
-        .process_group(0)
-        .spawn()
-    {
+        .stderr(Stdio::from(stderr_file));
+    tipple_sandbox::isolate_std_process_group(&mut command_builder);
+    let mut child = match command_builder.spawn() {
         Ok(child) => child,
         Err(err) => {
             let _ = fs::remove_file(&log_path);
@@ -122,7 +121,9 @@ fn read_output_tail(path: &Path) -> String {
         return String::new();
     };
     if metadata.len() <= OUTPUT_TAIL_BYTES {
-        return fs::read_to_string(path).unwrap_or_default();
+        return fs::read(path)
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+            .unwrap_or_default();
     }
     let Ok(mut file) = fs::File::open(path) else {
         return String::new();
@@ -522,6 +523,19 @@ mod tests {
         assert!(tail.len() <= OUTPUT_TAIL_BYTES as usize);
         assert!(tail.contains("2047"), "tail lost the final line");
         assert!(!tail.contains("0000 "), "tail read the whole log");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn output_tail_keeps_text_with_invalid_utf8() {
+        let root = temp_root("utf8");
+        let path = root.join("binary.log");
+        let mut bytes = b"failure: \xff\xfe raw bytes\n".to_vec();
+        bytes.extend_from_slice(b"last line\n");
+        fs::write(&path, bytes).unwrap();
+        let tail = read_output_tail(&path);
+        assert!(tail.contains("failure:"), "output was dropped: {tail:?}");
+        assert!(tail.contains("last line"), "output was dropped: {tail:?}");
         let _ = fs::remove_dir_all(&root);
     }
 
