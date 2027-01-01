@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
@@ -30,6 +31,16 @@ impl Default for ShellTool {
     fn default() -> Self {
         Self::new()
     }
+}
+
+fn record_failure(cwd: &Path, command: &str, exit_code: i32, output: &str) {
+    if exit_code == 0 {
+        return;
+    }
+    let state_dir = tipple_config::paths().state_dir;
+    let error =
+        crate::last_error::LastError::new(command, exit_code, output, cwd.display().to_string());
+    let _ = crate::last_error::record_last_error(&state_dir, &error);
 }
 
 #[async_trait::async_trait]
@@ -154,6 +165,7 @@ impl Tool for ShellTool {
                     if content.is_empty() {
                         content = format!("exited with status {}", result.exit_code);
                     }
+                    record_failure(&cwd, command, result.exit_code, &content);
                     let preview = first_lines(&content, 12);
                     return Ok(ToolOutput {
                         content,
@@ -241,6 +253,9 @@ impl Tool for ShellTool {
         let mut content = truncate_output(&content, MAX_OUTPUT_CHARS);
         if content.is_empty() {
             content = format!("exited with status {exit_code}");
+        }
+        if is_error {
+            record_failure(&cwd, command, exit_code, &content);
         }
         let preview = first_lines(&content, 12);
         Ok(ToolOutput {

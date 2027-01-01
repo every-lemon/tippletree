@@ -459,7 +459,9 @@ copying it into another machine's user themes folder or into
 
 One table per provider. Known providers: `anthropic`, `openai`,
 `openrouter`, `groq`, `deepseek`, `xai`, `mistral`, `together`, `gemini`,
-`azure`, `ollama`, `bedrock`, `copilot`, `vertex`.
+`azure`, `ollama`, `llamacpp`, `bedrock`, `copilot`, `vertex`. `ollama` and `llamacpp`
+are local server runtimes and need no API key; see
+[local-models.md](local-models.md).
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -529,6 +531,39 @@ The `devcontainer` target discovers `.devcontainer/devcontainer.json` (or
 the persistent shell session is bypassed for remote targets. SSH commands run
 `cd <remote_root>/<relative cwd> && bash -s` with the command on stdin; with
 `sync = true` the workspace is rsynced to `remote_root` first.
+
+### `[local]`
+
+Settings for a local model server (Ollama or llama.cpp), including the GPU
+offload flags `tipple local launch` passes to `llama-server`.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `runtime` | `"auto"` \| `"ollama"` \| `"llamacpp"` | `"auto"` | local runtime to target; `auto` resolves to `llamacpp` when `model_path` is set or the endpoint uses port 8080 |
+| `base_url` | string | runtime default | server root (`http://localhost:11434` or `http://localhost:8080`); also seeds the matching provider endpoint |
+| `model` | string | unset | model id for `tipple local status`, `tipple local use`, and the llama.cpp `--alias` |
+| `model_path` | string | unset | GGUF file for llama.cpp; required before `tipple local launch` |
+| `binary` | string | `llama-server` / `ollama` | executable `tipple local launch` runs |
+| `gpu_layers` | integer | server default | llama.cpp `-ngl`; `-1` offloads every layer to the GPU |
+| `ctx_size` | integer | server default | llama.cpp `--ctx-size` context length |
+| `threads` | integer | server default | llama.cpp `-t` CPU threads |
+| `flash_attn` | bool | `false` | add `--flash-attn` to the llama.cpp command |
+| `extra_args` | array of strings | `[]` | extra server arguments appended verbatim |
+
+```toml
+[local]
+runtime = "llamacpp"
+model = "qwen2.5-coder"
+model_path = "/models/qwen2.5-coder-7b-q4_k_m.gguf"
+gpu_layers = -1
+ctx_size = 32768
+threads = 8
+flash_attn = true
+```
+
+`tipple config validate` reports an unknown runtime, a `gpu_layers` below `-1`,
+and zero `ctx_size` or `threads` as errors, and warns when `gpu_layers` is set
+on the Ollama runtime, which picks GPU layers itself.
 
 ### `[tools]`
 

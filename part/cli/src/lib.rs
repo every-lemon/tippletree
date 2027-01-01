@@ -7,7 +7,9 @@ pub mod doctor;
 pub mod env_commands;
 pub mod eval_commands;
 pub mod extension_commands;
+pub mod fix_last_commands;
 pub mod init_commands;
+pub mod local_commands;
 pub mod logging;
 pub mod man;
 pub mod mcp_commands;
@@ -182,6 +184,38 @@ pub struct RunArgs {
         help = "Open a pull request for the workspace changes after a successful run"
     )]
     pub pr: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct FixLastArgs {
+    #[arg(
+        long,
+        help = "Print the recorded failure and prompt without calling a model"
+    )]
+    pub dry_run: bool,
+    #[arg(
+        long,
+        help = "Run the suggested corrected command in the recorded directory"
+    )]
+    pub run: bool,
+    #[arg(long, help = "Emit the explanation and suggestion as JSON")]
+    pub json: bool,
+    #[arg(short, long, help = "Model to use")]
+    pub model: Option<String>,
+    #[arg(long, help = "Provider to use")]
+    pub provider: Option<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct RecordLastArgs {
+    #[arg(long, help = "Exit status of the failed command")]
+    pub exit_code: i32,
+    #[arg(long, help = "Captured output of the failed command")]
+    pub output: Option<String>,
+    #[arg(long, help = "Directory the command ran in")]
+    pub cwd: Option<String>,
+    #[arg(last = true, help = "Failed command and its arguments, after --")]
+    pub command: Vec<String>,
 }
 
 #[derive(Args, Debug)]
@@ -1074,6 +1108,28 @@ pub struct InitArgs {
     pub force: bool,
 }
 
+#[derive(Args, Debug)]
+pub struct LocalArgs {
+    #[command(subcommand)]
+    pub action: Option<LocalAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum LocalAction {
+    #[command(about = "Probe the local model server and show GPU offload settings")]
+    Status {
+        #[arg(long, help = "Print the status as JSON")]
+        json: bool,
+    },
+    #[command(about = "Start the local server with the configured GPU offload flags")]
+    Launch {
+        #[arg(long, help = "Print the server command without starting it")]
+        dry_run: bool,
+    },
+    #[command(about = "Point the default provider and model at the local server")]
+    Use,
+}
+
 #[derive(Subcommand, Debug)]
 pub enum Command {
     #[command(about = "Initialize project or global TippleTree files")]
@@ -1116,6 +1172,8 @@ pub enum Command {
     Config(ConfigArgs),
     #[command(about = "List, add, remove, or test MCP servers")]
     Mcp(McpArgs),
+    #[command(about = "Inspect or launch a local Ollama or llama.cpp model server")]
+    Local(LocalArgs),
     #[command(about = "List or show built-in and user-defined agents")]
     Agent(AgentArgs),
     #[command(about = "Diagnose the installation and environment")]
@@ -1156,6 +1214,15 @@ pub enum Command {
     Attach(AttachArgs),
     #[command(about = "Run the second-opinion review gate on the working-tree diff")]
     Review(ReviewArgs),
+    #[command(about = "Explain the last failed shell command and propose a corrected command")]
+    FixLast(FixLastArgs),
+    #[command(about = "Record a failed shell command for `tipple fix-last`")]
+    RecordLast(RecordLastArgs),
+    #[command(about = "Print the shell hook that records failed commands for `tipple fix-last`")]
+    ShellHook {
+        #[arg(help = "Shell to print the hook for: bash, zsh, or fish")]
+        shell: String,
+    },
     #[command(about = "Start the JSON-RPC app-server on stdin/stdout")]
     Serve(ServeArgs),
     #[command(about = "List or set TUI keybindings")]
@@ -5111,6 +5178,11 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Env(args)) => env_commands::env_command(args),
         Some(Command::Attach(args)) => attach_commands::attach_command(args),
         Some(Command::Review(args)) => with_runtime(review_command(args)),
+        Some(Command::FixLast(args)) => {
+            with_runtime(fix_last_commands::fix_last_command(args, demo))
+        }
+        Some(Command::RecordLast(args)) => fix_last_commands::record_last_command(args),
+        Some(Command::ShellHook { shell }) => fix_last_commands::shell_hook_command(&shell),
         Some(Command::Pr(args)) => pr_command(args, cli.cwd.clone()),
         Some(Command::Ci(args)) => ci_command(args, cli.cwd.clone()),
         Some(Command::Issue(args)) => with_runtime(issue_command(args, cli.cwd.clone())),
@@ -5123,6 +5195,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Update(args)) => with_runtime(update_command(args)),
         Some(Command::Config(args)) => config_command(args),
         Some(Command::Mcp(args)) => with_runtime(mcp_commands::mcp_command(args)),
+        Some(Command::Local(args)) => with_runtime(local_commands::local_command(args)),
         Some(Command::Agent(args)) => agent_commands::agent_command(args),
         Some(Command::Notify(args)) => notify::notify_command(args),
         Some(Command::Doctor) => {

@@ -173,6 +173,52 @@ pub fn validate_config(
         }
     }
 
+    if !matches!(
+        config.local.runtime.trim().to_ascii_lowercase().as_str(),
+        "" | "auto" | "ollama" | "llamacpp" | "llama-cpp" | "llama.cpp" | "llama-server" | "llama"
+    ) {
+        issues.push(ConfigIssue::error(
+            "local.runtime",
+            format!(
+                "unknown local runtime `{}` (use ollama or llamacpp)",
+                config.local.runtime
+            ),
+        ));
+    }
+    if let Some(layers) = config.local.gpu_layers {
+        if layers < -1 {
+            issues.push(ConfigIssue::error(
+                "local.gpu_layers",
+                format!("gpu layers must be -1 (all layers) or a non-negative count, got {layers}"),
+            ));
+        }
+    }
+    if let Some(ctx) = config.local.ctx_size {
+        if ctx == 0 {
+            issues.push(ConfigIssue::error(
+                "local.ctx_size",
+                "context size must be greater than 0",
+            ));
+        }
+    }
+    if let Some(threads) = config.local.threads {
+        if threads == 0 {
+            issues.push(ConfigIssue::error(
+                "local.threads",
+                "thread count must be greater than 0",
+            ));
+        }
+    }
+    if config.local.gpu_layers.is_some()
+        && tipple_provider::local::resolve_runtime(config)
+            == tipple_provider::local::LocalRuntime::Ollama
+    {
+        issues.push(ConfigIssue::warning(
+            "local.gpu_layers",
+            "gpu layers apply to the llamacpp runtime; Ollama selects GPU layers itself",
+        ));
+    }
+
     if let Some(provider) = config
         .general
         .default_provider
