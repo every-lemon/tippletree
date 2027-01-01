@@ -108,7 +108,7 @@ writes `config.toml` for you.
 | `tipple memory [add "<text>" [--project]] [remove <index-or-text>]` | List, add, or remove persistent global/project memory entries |
 | `tipple knowledge [add \"<text>\" [--tag t] [--source s]] [search \"<query>\"] [remove <id-or-text>] [ingest [--path dir]]` | Durable project knowledge entries plus search and doc ingestion (`knowledge` agent tool, `--json` output) |
 | `tipple config [show\|validate\|migrate\|set <key> <value>\|profile ...]` | Print config path/defaults, show redacted TOML, validate values, migrate/back up config, set a scalar key, or manage named profiles per project |
-| `tipple search --semantic <query>` | Search code semantically over a lazy local chunk index with offline token ranking or local Ollama/llama.cpp embeddings (`--rebuild`, `--json`) |
+| `tipple search <query>` | Search code semantically over a lazy local chunk index with offline token ranking or local Ollama/llama.cpp embeddings (`--rebuild`, `--json`) |
 | `tipple doctor` | Diagnose config, providers, state dir, sandbox, update reachability, terminal |
 | `tipple remote status\|run\|sync` | Execute shell commands in Docker, a devcontainer, or over SSH, and sync the workspace with rsync (`--json` output) |
 | `[review]` mode | Hunk-by-hunk approve / reject / edit of pending file changes in the TUI and `tipple chat` |
@@ -117,6 +117,7 @@ writes `config.toml` for you.
 | `tipple undo [--list|--all] [--session <id>]` | List or revert file checkpoints from write/edit tools |
 | `tipple bisect --test <cmd>` | Auto-bisect git history in throwaway worktrees to find the breaking commit, with culprit diff and revert hint |
 | `tipple rewind [--list] [--turn <n>] [--no-files] [--session <id>]` | List session turns or rewind the workspace and transcript to the end of an earlier turn |
+| `tipple undo-tree list\|diff\|restore\|capture` | Per-turn workspace snapshots: list turns, diff a turn or one file, and restore one file or the whole tree to an earlier turn with a conflict report instead of a silent overwrite |
 | `tipple snapshot list\|create\|restore\|delete` | Snapshot the workspace tree and roll back risky shell commands; the loop snapshots automatically before destructive shell commands |
 | `tipple skills [list\|show <name>\|add <git-url>\|remove <name>\|update [name]]` | List, show, install, update, or remove skills; installs pin the fetched commit in the config skills directory |
 | `tipple plugins list\|add\|remove\|enable\|disable` | Manage `.tipple-plugin.toml` plugins that contribute skills dirs, hook entry points, and sandboxed WASM `[[tools]]` |

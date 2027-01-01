@@ -222,7 +222,7 @@ the active profile:
 
 ### `[semantic_search]`
 
-`semantic_search` backs the `semantic_search` tool, `tipple search --semantic`,
+`semantic_search` backs the `semantic_search` tool, `tipple search`,
 and the TUI search panel's semantic mode. Code files are split into
 symbol-sized chunks (functions, structs, impls, classes, plus fixed line
 windows when no symbol is found), stored in a local index under the state
@@ -1298,11 +1298,13 @@ Points this machine at a shared team workspace folder (`tipple workspace`).
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `path` | string | unset | folder holding `workspace.toml`, `memory.md`, `permissions.toml`, and `sessions/` |
+| `path` | string | unset | folder holding `workspace.toml`, `memory.md`, `permissions.toml`, `members.toml`, and `sessions/` |
+| `user` | string | unset | member name used when checking workspace roles (falls back to `TIPPLE_WORKSPACE_USER`, then `$USER`) |
 
 ```toml
 [workspace]
 path = "/shared/team-workspace"
+user = "alice"
 ```
 
 `tipple workspace init <name>` writes this key for you; the default location

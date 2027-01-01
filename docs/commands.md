@@ -1145,7 +1145,7 @@ targets. Each subcommand accepts `--json`: status emits the fields above, run
 emits `target`, `output`, `exit_code`, and `timed_out`, and sync emits
 `synced` with the sync report.
 
-## `tipple search --semantic <query>`
+## `tipple search <query>`
 
 Rank code chunks by meaning. The first query for a workspace builds the
 chunk index lazily (a progress line is printed to stderr) and stores it under
@@ -1158,12 +1158,13 @@ ranking runs offline. Each hit shows `path:start-end`, the symbol, a snippet,
 and why it matched.
 
 ```sh
-tipple search --semantic "parse the config file"
-tipple search --semantic --rebuild --json "session persistence"
-tipple search --semantic --cwd /repo --limit 5 "retry backoff"
+tipple search "parse the config file"
+tipple search --rebuild --json "session persistence"
+tipple search --cwd /repo --limit 5 "retry backoff"
 ```
 
-Flags: `--semantic` (required), `--rebuild` (ignore the cached index),
+Flags: `--semantic` (accepted for compatibility; semantic search is the only
+mode), `--rebuild` (ignore the cached index),
 `--cwd <dir>` (workspace to index, defaults to the current directory),
 `--limit <n>`, and `--json`.
 
@@ -1538,19 +1539,41 @@ share work into it or apply what others shared.
 | `tipple workspace sessions [--import]` | list shared sessions, or import them into the local session store |
 | `tipple workspace memory [--add "<text>"]` | list shared memory entries, or add one |
 | `tipple workspace permissions [<tool> <allow\|ask\|deny>]` | show the shared tool permissions, or set one |
+| `tipple workspace members [add <name> <role> \| set <name> <role> \| remove <name>]` | list workspace members and their roles, or manage them |
 | `tipple workspace apply` | import new shared sessions, merge shared memory into global memory, and apply shared permissions |
 
 The folder holds `workspace.toml` (name and description), `memory.md` (one
 `- entry` per line), `permissions.toml` (`default` and a `[permissions]` table
-of tool to `allow`, `ask`, or `deny`), and `sessions/` with JSONL transcripts.
+of tool to `allow`, `ask`, or `deny`), `members.toml` (`[[members]]` with
+`name` and `role`), and `sessions/` with JSONL transcripts.
 
 ```sh
 tipple workspace init acme
+tipple workspace members add bob editor
 tipple workspace share 1a2cd91e9c3f34405
 tipple workspace memory --add "run cargo fmt before pushing"
 tipple workspace permissions write allow
 tipple workspace apply
 ```
+
+### Workspace roles
+
+Every workspace action resolves the acting user and checks their role.
+`tipple workspace init` records the initializing user as `owner` in
+`members.toml`; a workspace without `members.toml` entries still acts as
+single-user with the current user as owner. Outside that case only listed
+members can use the workspace.
+
+| Role | Allowed |
+| --- | --- |
+| `owner` | everything, including `permissions <tool> <level>` and `members add\|set\|remove` |
+| `editor` | read the workspace, `share`, and `memory --add` |
+| `viewer` | read only: `status`, `sessions`, `memory`, `permissions`, `members`, and `apply` |
+
+The acting user comes from `TIPPLE_WORKSPACE_USER`, then `[workspace] user`
+in `config.toml`, then `$USER`. A denied action exits non-zero and names the
+user's role and the role the action requires. The last owner cannot be removed
+or demoted.
 
 `apply` copies shared sessions that are not present locally and rebuilds the
 session search index, adds shared memory entries to
@@ -1590,6 +1613,11 @@ sides changed the same file, the local copy wins and the remote version is
 kept beside it as `<name>.sync-conflict`. Credentials are never written into
 the sync repository; pulling `config.toml` merges remote settings over the
 local file and leaves the local keys intact.
+
+When no `[sync] remote` is configured but a sync hub is (`tipple sync connect`),
+`tipple sync` / `pull` / `push` / `status` use the hub instead of a git remote:
+`tipple sync` downloads then uploads, and `status` reports pending uploads and
+downloads against the hub. A configured git remote always wins.
 
 ### Sync hub: `tipple sync serve`, `connect`, `upload`, `download`
 
@@ -1818,6 +1846,32 @@ tipple rewind --turn 2 --no-files
 the last `n` user turns from the transcript before the new prompt, without
 touching workspace files.
 
+## `tipple undo-tree`
+
+Every agent turn captures the workspace, so you can list turns, diff them, and
+restore a single file or the whole tree to an earlier turn.
+
+| Subcommand | Meaning |
+| --- | --- |
+| `list [--json]` | list captured turns (turn, time, file count, label) |
+| `diff --turn <n> [--path <file>] [--json]` | list the files a turn changed, or show a line diff for one file |
+| `restore --turn <n> [--path <file>] [--force] [--cwd <dir>] [--json]` | restore one file or the whole tree to that turn |
+| `capture [<label>] [--cwd <dir>]` | capture the workspace as a new turn by hand |
+
+Restores stop with a conflict report and a non-zero exit code when a file
+changed on disk after the last recorded turn; `--force` overwrites. A
+successful restore records a fresh turn, so repeating the same restore is a
+no-op.
+
+```sh
+tipple undo-tree list
+tipple undo-tree diff --turn 3 --path src/lib.rs
+tipple undo-tree restore --turn 2
+tipple undo-tree restore --turn 2 --path src/lib.rs --force
+```
+
+See [undo-tree.md](undo-tree.md) for capture rules and conflict handling.
+
 ## `tipple snapshot`
 
 Capture the workspace tree and roll it back later; the agent loop also takes
@@ -1909,7 +1963,7 @@ defaults (theme, default provider/model, tool permissions, providers).
 | `tipple config profile set <name> <key> <value>` | validate and set a scalar key inside a profile |
 | `tipple config profile delete <name>` | delete a saved profile |
 | `tipple remote status\|run\|sync` | show the remote target and tool availability, run a command in Docker/devcontainer/SSH, or sync the workspace over SSH |
-| `tipple search --semantic <query>` | search code semantically with the local chunk index; `--rebuild`, `--cwd`, `--limit`, `--json` |
+| `tipple search <query>` | search code semantically with the local chunk index; `--rebuild`, `--cwd`, `--limit`, `--json` |
 
 ```sh
 tipple config validate

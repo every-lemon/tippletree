@@ -50,6 +50,7 @@ pub mod test_runner;
 pub mod test_selection;
 pub mod triage;
 pub mod types;
+pub mod undo_tree;
 pub mod util;
 pub mod wasm_plugin;
 
@@ -155,6 +156,10 @@ pub use triage::{
 };
 pub use types::{
     ToolContext, ToolDefinition, ToolDisplay, ToolError, ToolKind, ToolOutput, ToolSource,
+};
+pub use undo_tree::{
+    ChangeStatus, FileChange, RestoreConflict, TurnFile, TurnRestoreReport, TurnSnapshot, UndoTree,
+    UndoTreeError,
 };
 
 #[cfg(test)]

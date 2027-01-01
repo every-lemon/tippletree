@@ -1688,6 +1688,7 @@ mod tests {
         ));
     }
 
+    #[test]
     fn git_slash_commands_stage_commit_and_create_branch() {
         let (mut runtime, dir) = test_runtime("unused");
         let repo = dir.join("repo");

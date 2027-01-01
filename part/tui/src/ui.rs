@@ -2179,21 +2179,11 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line> {
                         Style::default().fg(color),
                     ),
                 ]));
-                for (index, chunk) in wrap_text(&job.command, width.saturating_sub(4).max(4))
-                    .into_iter()
-                    .enumerate()
-                {
-                    if index == 0 {
-                        lines.push(Line::from(Span::styled(
-                            format!("   {chunk}"),
-                            Style::default().fg(theme.muted),
-                        )));
-                    } else {
-                        lines.push(Line::from(Span::styled(
-                            format!("   {chunk}"),
-                            Style::default().fg(theme.muted),
-                        )));
-                    }
+                for chunk in wrap_text(&job.command, width.saturating_sub(4).max(4)) {
+                    lines.push(Line::from(Span::styled(
+                        format!("   {chunk}"),
+                        Style::default().fg(theme.muted),
+                    )));
                 }
             }
             if let Some(output) = &state.jobs_output {

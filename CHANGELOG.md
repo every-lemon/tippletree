@@ -14,6 +14,7 @@ First release of TippleTree, a terminal coding agent.
 ### CLI
 
 - Test selection and coverage loop: `tipple test affected` maps changed files to the test targets that cover them (cargo packages and matching integration test targets for Rust, module-named test files for JS/TS, Python, and Go, manifests and changed test files themselves) and runs only those, falling back to the full suite when a changed code file has no matching target; `tipple test loop` runs a coverage-guided loop that reports uncovered line ranges in the files just edited, asks the `testgen` agent to close them, and stops on target reached, failing tests, no coverage progress, or the iteration limit.
+- Hub-backed `tipple sync`: with `[sync_server]` set and no `[sync] remote`, `tipple sync` (download then upload), `pull`, `push`, and `status` use the sync hub instead of a git remote, with `status` listing pending uploads and downloads; a configured git remote still wins.
 - Model routing policies: `[routing]` tiers select `model`, `provider`, `reasoning_effort`, and fallback chains by role (`[routing.role_tiers]`), per-tool override (`[routing.tool_tiers]`), role `tier`, or `routing.default_tier`; tier requirements (`max_input_cost_per_million`, `max_output_cost_per_million`, `min_context_window`, `require_tools`, `require_images`) skip unsupported routes with recorded reasons; `tipple models routes` / `tipple models --routes` prints the resolved chains and why each route was chosen.
 - Multi-repo orchestration: `tipple multi "<prompt>" [--repo <path>]... [--no-pr] [--json]` runs `tipple run` in every repository (from `[multi_repo] repos` or `--repo`), opens a pull request in each with `tipple pr`, and rewrites each body with a `### Linked pull requests` list naming the others through `gh pr edit`; `[multi_repo]` config holds `repos` and `base`.
 - Sync hub: `tipple sync serve --port 8787 --token <token> [--storage <dir>]` serves a per-workspace record store over HTTP (`GET /v1/health`, `GET /v1/records?workspace=`, `PUT /v1/records?workspace=` with `base_version` version checks that answer 409 with the current record on a stale version, bearer-token auth with 401 otherwise), `tipple sync connect <url> <token> [--workspace <name>]` stores the hub in `[sync_server]`, and `tipple sync upload` / `tipple sync download` push local settings and sessions to the hub or apply hub records locally, keeping the local copy and writing `<name>.sync-conflict` when both sides changed.
@@ -518,6 +519,11 @@ First release of TippleTree, a terminal coding agent.
 
 ### Core features
 
+- Subagent worker pool: `tipple_loop::WorkerPool` runs subagent workers with
+  bounded parallelism, per-worker and total token budget caps, a structured
+  `WorkerResult`/`PoolReport` schema, and a parent-side handle to cancel one
+  worker, cancel all, or steer a worker with follow-up rounds; documented in
+  docs/subagents.md.
 - Hotspot analysis: the `hotspots` tool and `tipple hotspots [path] [--days N] [--limit N] [--json]`
   CLI rank source files by git churn times cyclomatic complexity computed from
   tree-sitter branch nodes for Rust, TypeScript/JavaScript, Python, and Go;
@@ -664,3 +670,9 @@ First release of TippleTree, a terminal coding agent.
   resolve workspace file dependencies (Rust `use`/`mod`, relative TS imports,
   Python imports, Go package imports), and rank files by PageRank centrality
   over the dependency graph; documented in docs/repo-map.md.
+- Hardening check coverage: `scripts/check-core-panics.py` now takes its crate
+  list from the workspace manifest instead of a fixed list (covering
+  `part/swarm` and any future crate) and stops the production scan only at a
+  `mod tests` item, so test-only helpers or literals mentioning `#[cfg(test)]`
+  no longer hide production lines below them; documented in
+  docs/hardening.md.
