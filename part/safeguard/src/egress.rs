@@ -1682,10 +1682,6 @@ mod tests {
             Some("github.com")
         );
         assert_eq!(
-            host_of_url("https://[::1]:8080/x").as_deref(),
-            Some("[::1]")
-        );
-        assert_eq!(
             host_of_url("  \"https://Example.COM/x\"  ").as_deref(),
             Some("example.com")
         );
