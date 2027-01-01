@@ -51,6 +51,15 @@ model behaving well.
 - **Compaction.** History is compacted to a summary when it approaches the
   context window; summarization failures keep the original history intact.
 
+## Safe mode
+
+Safe mode is the strict profile for untrusted repositories: network tools and
+network shell commands are denied, package installs are blocked, and writes
+stay inside the workspace (`allow_path` exceptions do not widen writes). It is
+enabled by `--safe`, `[safe_mode] enabled = true`, `TIPPLE_SAFE_MODE=1`, or a
+`.tippletree/safe-mode` marker file in the repository. Subagents inherit it.
+See [safe-mode.md](safe-mode.md).
+
 ## Blocked
 
 - Path traversal (`..`, absolute paths) and symlink escapes for file tools.
