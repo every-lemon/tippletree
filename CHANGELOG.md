@@ -663,3 +663,9 @@ First release of TippleTree, a terminal coding agent.
   resolve workspace file dependencies (Rust `use`/`mod`, relative TS imports,
   Python imports, Go package imports), and rank files by PageRank centrality
   over the dependency graph; documented in docs/repo-map.md.
+- Hardening check coverage: `scripts/check-core-panics.py` now takes its crate
+  list from the workspace manifest instead of a fixed list (covering
+  `part/swarm` and any future crate) and stops the production scan only at a
+  `mod tests` item, so test-only helpers or literals mentioning `#[cfg(test)]`
+  no longer hide production lines below them; documented in
+  docs/hardening.md.
