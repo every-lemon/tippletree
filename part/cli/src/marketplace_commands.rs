@@ -198,11 +198,9 @@ mod tests {
         let source = path.display().to_string();
         let output = marketplace_verify(Some(&source), Some(&public_key), true).await;
         assert_eq!(output.code, 0, "{}", output.stderr);
-        assert!(
-            output.stdout.contains("\"verified\": true"),
-            "{}",
-            output.stdout
-        );
+        let body: serde_json::Value = serde_json::from_str(&output.stdout).unwrap();
+        assert_eq!(body["verified"], true);
+        assert_eq!(body["entries"], 1);
 
         let mut tampered = index.clone();
         tampered.plugins[0].version = "9.9.9".to_string();
