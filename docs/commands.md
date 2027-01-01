@@ -1827,9 +1827,9 @@ as the record `projects/<project>/memory.md` where `<project>` is the
 repository directory name in kebab-case, so the same project shares its memory
 across machines without mixing it with another project's.
 
-Hub listing commands: `tipple sync records [--json]` prints every record stored
+Hub listing commands: `tipple sync --json records` prints every record stored
 in the workspace with its version, update time, and hash, and
-`tipple sync conflicts [--json]` prints the hub's conflict history — every
+`tipple sync --json conflicts` prints the hub's conflict history — every
 `PUT` that lost to a newer version, with the base and hub versions it saw
 (the hub keeps the last 200). Both read `GET /v1/records` and
 `GET /v1/conflicts`.
