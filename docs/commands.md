@@ -1037,9 +1037,9 @@ tool automatically when `remote.target` is not `local`.
 
 | Command | What it does |
 | --- | --- |
-| `tipple remote status` | print the configured target, workspace, docker/ssh/rsync availability, and detected devcontainer |
-| `tipple remote run [--target <t>] [--cwd <dir>] [--timeout-ms <n>] <command...>` | run one command on the target (`local`, `docker`, `devcontainer`, or `ssh`); exits with the command's exit code |
-| `tipple remote sync` | rsync the workspace to `remote.ssh.remote_root` over SSH |
+| `tipple remote status [--cwd <dir>] [--json]` | print the configured target, workspace, docker/ssh/rsync availability, and detected devcontainer |
+| `tipple remote run [--target <t>] [--cwd <dir>] [--timeout-ms <n>] [--json] <command...>` | run one command on the target (`local`, `docker`, `devcontainer`, or `ssh`); exits with the command's exit code |
+| `tipple remote sync [--cwd <dir>] [--json]` | rsync the workspace to `remote.ssh.remote_root` over SSH |
 
 ```sh
 tipple remote status
@@ -1055,7 +1055,9 @@ Docker and devcontainer targets mount the host workspace at
 container instead. SSH targets run `cd <remote_root>/<relative cwd> && bash -s`
 with the command on stdin; set `remote.ssh.sync = true` to rsync first.
 Commands are one-shot, so the persistent shell session is not used for remote
-targets.
+targets. Each subcommand accepts `--json`: status emits the fields above, run
+emits `target`, `output`, `exit_code`, and `timed_out`, and sync emits
+`synced` with the sync report.
 
 ## `tipple search --semantic <query>`
 
@@ -1496,8 +1498,8 @@ recorded in `installed.json`.
 | --- | --- |
 | `tipple plugins list` | List installed plugins with state, version, source commit, skills directory, and hook count |
 | `tipple plugins add <git-url> [--ref <ref>] [--force]` | Clone and validate a plugin manifest, then install it enabled |
-| `tipple plugins enable <name>` | Enable a plugin's skills and hooks |
-| `tipple plugins disable <name>` | Keep the files but stop contributing skills and hooks |
+| `tipple plugins enable <name>` | Enable a plugin's skills, hooks, and WASM tools |
+| `tipple plugins disable <name>` | Keep the files but stop contributing skills, hooks, and WASM tools |
 | `tipple plugins remove <name>` | Delete the plugin folder and its record |
 
 Enabled plugin skills load between global skills and project skills, and
@@ -1613,12 +1615,19 @@ is appended to the session.
 | `--no-files` | rewind the conversation only and leave workspace files untouched |
 | `--session <id>` | target a specific session (defaults to the most recent) |
 
+Without `--turn` the command only lists the turns, the same as `--list`;
+`--list` takes precedence when both flags are given.
+
 ```sh
 tipple rewind --list
 tipple rewind --turn 2
 tipple rewind --turn 0 --session 1a2cd91e9c3f34405
-tipple rewind --turn 1 --list
+tipple rewind --turn 2 --no-files
 ```
+
+`tipple run --resume <id> --rewind <n>` is the run-time equivalent: it drops
+the last `n` user turns from the transcript before the new prompt, without
+touching workspace files.
 
 ## `tipple snapshot`
 

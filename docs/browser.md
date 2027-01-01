@@ -1,0 +1,70 @@
+# Browser automation
+
+The `browser` tool drives a headless Chromium/Chrome browser over the Chrome
+DevTools Protocol (CDP) for web app testing and screenshots. A session starts
+on the first action and stays alive across tool calls until `close`.
+
+## Starting a browser
+
+With no `connect` parameter, the tool launches a headless browser with an
+isolated temporary profile:
+
+```
+--headless=new --disable-gpu --no-first-run --no-default-browser-check
+--disable-dev-shm-usage --no-sandbox --remote-debugging-port=0
+--user-data-dir=<temp profile> about:blank
+```
+
+It looks for `TIPPLETREE_BROWSER` first, then tries `chromium`,
+`chromium-browser`, `google-chrome`, `google-chrome-stable`, `chrome`,
+`microsoft-edge`, and `brave-browser`. The browser must be installed locally;
+if none is found the tool reports which attempts failed.
+
+To drive an already running browser, pass `connect` with a DevTools page
+WebSocket URL (`ws://host:port/devtools/page/...`) or an HTTP endpoint such as
+`http://127.0.0.1:9222`; the tool reads `/json/list` for a page target (or
+creates one) and attaches to it.
+
+## Actions
+
+| Action | Parameters | Result |
+| --- | --- | --- |
+| `navigate` | `url` | navigates, waits for `document.readyState === "complete"`, returns the final URL and title |
+| `click` | `selector` | scrolls the element into view and clicks it |
+| `type` | `selector`, `text` | focuses the input or textarea, sets the value through the native setter, and fires `input` and `change` events |
+| `evaluate` | `script` | evaluates a JavaScript expression with `awaitPromise`, returning the value as text or pretty JSON |
+| `text` | optional `selector` | returns `innerText` of the element, or of `document.body` |
+| `wait_for` | `selector` | polls until the selector matches, then reports `found` |
+| `screenshot` | optional `path`, `full_page` | captures a PNG (default `screenshot.png`), saves it, and attaches it as an image result |
+| `viewport` | `width`, `height` | sets the device metrics override (1 to 10000) |
+| `status` | none | current `location.href` and `document.title` |
+| `close` | none | shuts down the browser process and removes its temporary profile |
+
+`timeout_ms` bounds navigation and `wait_for` waits (default 15000, maximum
+120000). Navigation only accepts `http://`, `https://`, and `about:blank`;
+`javascript:` and `file:` URLs are rejected. Screenshot paths go through the
+sandbox write check and parent directories are created. Tool output is capped
+at 20000 characters; the screenshot image is attached when it fits the 5 MiB
+image limit.
+
+## Examples
+
+```json
+{"action": "navigate", "url": "http://127.0.0.1:3000"}
+{"action": "viewport", "width": 1280, "height": 800}
+{"action": "type", "selector": "#email", "text": "ada@example.com"}
+{"action": "click", "selector": "button[type=submit]"}
+{"action": "wait_for", "selector": ".dashboard"}
+{"action": "text", "selector": "main"}
+{"action": "screenshot", "path": "artifacts/dashboard.png", "full_page": true}
+{"action": "close"}
+```
+
+## Protocol notes
+
+The tool speaks CDP over a minimal built-in WebSocket client: it performs the
+HTTP upgrade handshake, masks client frames, reassembles fragmented messages,
+answers ping frames, and rejects frames over 64 MiB. Each command waits for the
+matching `id` reply and ignores asynchronous protocol events. Errors from the
+browser (missing elements, script exceptions, failed commands) come back as
+tool errors without killing the session.

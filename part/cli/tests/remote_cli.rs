@@ -234,3 +234,54 @@ fn remote_config_errors_and_validation_are_clear() {
         stderr(&empty)
     );
 }
+
+#[test]
+fn remote_cli_json_outputs_and_failure_paths() {
+    let root = temp_root("json");
+    fake_programs(&root);
+    write_config(
+        &root,
+        "[remote]\ntarget = \"docker\"\n\n[remote.docker]\nimage = \"ubuntu:24.04\"\n",
+    );
+    let status = run_tipple(&root, &["remote", "status", "--json"]);
+    assert!(status.status.success(), "{}", stderr(&status));
+    let parsed: serde_json::Value = serde_json::from_str(&stdout(&status)).unwrap();
+    assert_eq!(parsed["target"], "docker");
+    assert_eq!(parsed["docker_image"], "ubuntu:24.04");
+    assert!(parsed["docker"].as_str().is_some(), "{parsed}");
+    assert!(parsed["workspace"].as_str().is_some(), "{parsed}");
+
+    let run = run_tipple(&root, &["remote", "run", "--json", "echo", "hi"]);
+    assert!(run.status.success(), "{}", stderr(&run));
+    let parsed: serde_json::Value = serde_json::from_str(&stdout(&run)).unwrap();
+    assert_eq!(parsed["target"], "docker");
+    assert_eq!(parsed["exit_code"], 0);
+    assert_eq!(parsed["timed_out"], false);
+    assert!(
+        parsed["output"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("fake-docker-output"),
+        "{parsed}"
+    );
+
+    let bad_target = run_tipple(
+        &root,
+        &["remote", "run", "--json", "--target", "bogus", "echo", "hi"],
+    );
+    assert!(!bad_target.status.success());
+    assert!(
+        stderr(&bad_target).contains("unknown target"),
+        "{}",
+        stderr(&bad_target)
+    );
+    assert!(stdout(&bad_target).is_empty());
+
+    let empty = run_tipple(&root, &["remote", "run", "--json"]);
+    assert!(!empty.status.success());
+    assert!(
+        stderr(&empty).contains("must not be empty"),
+        "{}",
+        stderr(&empty)
+    );
+}
