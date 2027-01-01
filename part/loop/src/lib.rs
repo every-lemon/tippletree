@@ -34,8 +34,8 @@ pub use long_session::{
 pub use routing::{reasoning_budget, resolve_role_routes, ModelRole, Route};
 pub use second_opinion::{
     append_override, collect_workspace_diff, log_override, override_log_path, reviewer_routes,
-    run_second_opinion, should_run, SecondOpinionFinding, SecondOpinionOutcome,
-    SecondOpinionOverrideRecord, SecondOpinionReport,
+    run_second_opinion, run_second_opinion_with_checklist, should_run, SecondOpinionFinding,
+    SecondOpinionOutcome, SecondOpinionOverrideRecord, SecondOpinionReport,
 };
 pub use skills::{register_skill_tool, SkillTool};
 pub use subagent::{ParallelTasksTool, SubagentTool, SubagentType};
