@@ -247,3 +247,186 @@ impl fmt::Display for ToolError {
 }
 
 impl std::error::Error for ToolError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn scratch_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("tipple-types-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("create scratch dir");
+        dir
+    }
+
+    #[test]
+    fn tool_kind_serializes_in_snake_case() {
+        assert_eq!(
+            serde_json::to_string(&ToolKind::Shell).expect("encode kind"),
+            "\"shell\""
+        );
+        assert_eq!(
+            serde_json::to_string(&ToolKind::Other).expect("encode kind"),
+            "\"other\""
+        );
+        assert_eq!(
+            serde_json::from_str::<ToolKind>("\"grep\"").expect("decode kind"),
+            ToolKind::Grep
+        );
+    }
+
+    #[test]
+    fn tool_display_builders_set_every_field() {
+        let display = ToolDisplay::new(ToolKind::Read, "read src/lib.rs")
+            .with_preview("12 lines")
+            .with_diff("-old\n+new")
+            .with_checkpoint(7)
+            .with_source(ToolSource::Mcp);
+        assert_eq!(display.kind, ToolKind::Read);
+        assert_eq!(display.title, "read src/lib.rs");
+        assert_eq!(display.preview.as_deref(), Some("12 lines"));
+        assert_eq!(display.diff.as_deref(), Some("-old\n+new"));
+        assert_eq!(display.checkpoint_id, Some(7));
+        assert_eq!(display.source, ToolSource::Mcp);
+    }
+
+    #[test]
+    fn tool_display_defaults_to_builtin_source_and_round_trips() {
+        let display = ToolDisplay::new(ToolKind::Write, "write out.txt");
+        assert_eq!(display.source, ToolSource::Builtin);
+        assert!(display.preview.is_none());
+        assert!(display.diff.is_none());
+        assert!(display.checkpoint_id.is_none());
+        let encoded = serde_json::to_string(&display).expect("encode display");
+        assert_eq!(
+            serde_json::from_str::<ToolDisplay>(&encoded).expect("decode display"),
+            display
+        );
+        let legacy: ToolDisplay =
+            serde_json::from_str(r#"{"kind":"shell","title":"run cargo"}"#).expect("decode legacy");
+        assert_eq!(legacy.source, ToolSource::Builtin);
+        assert!(legacy.preview.is_none());
+    }
+
+    #[test]
+    fn tool_source_defaults_to_builtin() {
+        assert_eq!(ToolSource::default(), ToolSource::Builtin);
+        assert_eq!(
+            serde_json::to_string(&ToolSource::Subagent).expect("encode source"),
+            "\"subagent\""
+        );
+    }
+
+    #[test]
+    fn tool_output_new_is_a_success_and_error_carries_the_message() {
+        let output = ToolOutput::new("hello", ToolDisplay::new(ToolKind::Other, "noop"));
+        assert!(!output.is_error);
+        assert!(output.images.is_empty());
+        assert!(output.usage.is_none());
+        assert!(output.cost_usd.is_none());
+
+        let failure = ToolOutput::error(ToolKind::Shell, "run cargo test", "exit code 1");
+        assert!(failure.is_error);
+        assert_eq!(failure.content, "exit code 1");
+        assert_eq!(failure.display.kind, ToolKind::Shell);
+        assert_eq!(failure.display.title, "run cargo test");
+        assert_eq!(failure.display.preview.as_deref(), Some("exit code 1"));
+    }
+
+    #[test]
+    fn tool_output_round_trips_through_json() {
+        let output = ToolOutput::new(
+            "done",
+            ToolDisplay::new(ToolKind::Grep, "grep fn").with_preview("3 matches"),
+        );
+        let encoded = serde_json::to_string(&output).expect("encode output");
+        assert_eq!(
+            serde_json::from_str::<ToolOutput>(&encoded).expect("decode output"),
+            output
+        );
+    }
+
+    #[test]
+    fn tool_error_messages_name_the_variant() {
+        assert_eq!(
+            ToolError::InvalidArgs("bad path".into()).to_string(),
+            "invalid arguments: bad path"
+        );
+        assert_eq!(
+            ToolError::Io("closed".into()).to_string(),
+            "io error: closed"
+        );
+        assert_eq!(
+            ToolError::NotFound("missing".into()).to_string(),
+            "not found: missing"
+        );
+        assert_eq!(
+            ToolError::Timeout("60s".into()).to_string(),
+            "timed out: 60s"
+        );
+        assert_eq!(
+            ToolError::Denied("outside workspace".into()).to_string(),
+            "permission denied: outside workspace"
+        );
+        assert_eq!(ToolError::Other("boom".into()).to_string(), "boom");
+    }
+
+    #[test]
+    fn context_resolves_relative_and_absolute_paths() {
+        let ctx = ToolContext::new("/tmp/tipple-cwd");
+        assert_eq!(
+            ctx.resolve("src/lib.rs"),
+            PathBuf::from("/tmp/tipple-cwd/src/lib.rs")
+        );
+        assert_eq!(ctx.resolve("/etc/hosts"), PathBuf::from("/etc/hosts"));
+        assert!(ctx.sandbox.is_none());
+        assert!(!ctx.offline);
+        assert_eq!(
+            ctx.check_path("notes.txt", PathMode::Read)
+                .expect("resolve without sandbox"),
+            PathBuf::from("/tmp/tipple-cwd/notes.txt")
+        );
+        assert!(ctx.with_offline(true).offline);
+    }
+
+    #[test]
+    fn check_path_with_a_sandbox_blocks_escapes() {
+        let dir = scratch_dir("sandbox");
+        let sandbox = Arc::new(Sandbox::new(dir.clone()));
+        let ctx = ToolContext::new(dir.clone()).with_sandbox(sandbox);
+        let inside = ctx
+            .check_path("notes.txt", PathMode::Read)
+            .expect("path inside workspace");
+        assert!(inside.ends_with("notes.txt"));
+        assert!(matches!(
+            ctx.check_path("/etc/hosts", PathMode::Read),
+            Err(ToolError::Denied(_))
+        ));
+        assert!(matches!(
+            ctx.check_path("   ", PathMode::Read),
+            Err(ToolError::InvalidArgs(_))
+        ));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ensure_fresh_detects_content_changes_after_a_read() {
+        let dir = scratch_dir("fresh");
+        let file = dir.join("example.txt");
+        fs::write(&file, "one").expect("write scratch file");
+        let ctx = ToolContext::new(dir.clone());
+        assert!(ctx.ensure_fresh(&file).is_ok());
+        ctx.record_content(&file, "one");
+        assert!(ctx.ensure_fresh(&file).is_ok());
+        fs::write(&file, "two").expect("rewrite scratch file");
+        let stale = ctx.ensure_fresh(&file).expect_err("content changed");
+        assert!(stale.contains("re-read"), "{stale}");
+        ctx.record_content(&file, "two");
+        assert!(ctx.ensure_fresh(&file).is_ok());
+        ctx.forget_content(&file);
+        fs::write(&file, "three").expect("rewrite scratch file");
+        assert!(ctx.ensure_fresh(&file).is_ok());
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

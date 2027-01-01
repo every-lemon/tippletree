@@ -8,8 +8,9 @@ until the first tag ships; the tag is what makes a release.
 
 ### 1. Before tagging
 
-- `origin/main` is green: the `fmt, clippy, test, hardening` job passed
-  (`gh pr checks`).
+- `origin/main` is green: the required `fmt, clippy, test, hardening` job
+  passed (`gh pr checks`), and the nightly cross-platform run (all four
+  targets) is clean.
 - The version under `[workspace.package]` in `Cargo.toml` is the one being
   released.
 - `CHANGELOG.md` has a curated section for that version and covers every
@@ -50,13 +51,17 @@ for the same version).
 
 ### 3. Tag and push
 
+`tipple release --version 0.0.1 --apply` bumps `[workspace.package]` in
+`Cargo.toml`, writes the changelog section, commits `Release v0.0.1`, and
+creates the `v0.0.1` tag. Push both:
+
 ```sh
-git tag -a v0.0.1 -m "TippleTree 0.0.1"
-git push origin v0.0.1
+git push origin main v0.0.1
 ```
 
-The manifest version is not bumped by tagging: a release is the tag plus the
-workflow run it starts.
+Tagging by hand works too (`git tag -a v0.0.1 -m "TippleTree 0.0.1"`, then
+`git push origin v0.0.1`); a release is the tag plus the workflow run it
+starts, and the manifest version must already be the one being released.
 
 ### 4. Watch the release workflow
 
@@ -80,8 +85,10 @@ Pushing a `v*` tag starts `.github/workflows/release.yml`:
 
    Each job also writes `<archive>.sha256` beside the archive.
 3. **publish** merges the artifacts, combines every `.sha256` into
-   `SHA256SUMS`, creates the GitHub release if it does not exist yet, and
-   uploads all archives, checksum files, and `SHA256SUMS` to the tag.
+   `SHA256SUMS`, creates the GitHub release if it does not exist yet with the
+   `## <version>` section of `CHANGELOG.md` as its body (falling back to
+   GitHub's generated notes when there is no such section), and uploads all
+   archives, checksum files, and `SHA256SUMS` to the tag.
 
 Watch it with `gh run watch` (or the Actions tab) and confirm the publish
 job finished. A manual run from the Actions tab (`workflow_dispatch`) builds
@@ -89,10 +96,12 @@ and uploads artifacts but skips publishing.
 
 ### 5. Verify the published release
 
-Point the notes at the curated ones (the workflow creates the release with
-GitHub's generated notes):
+The release body should be the curated changelog section; check it, and
+overwrite it from the assistant's notes file only when you want something
+different:
 
 ```sh
+gh release view v0.0.1 --json body --jq .body | head -20
 gh release edit v0.0.1 --notes-file dist/release-notes.md
 ```
 

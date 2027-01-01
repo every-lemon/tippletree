@@ -2,8 +2,8 @@
 
 TippleTree ships a generic Language Server Protocol client that speaks to
 language servers for TypeScript/JavaScript, Python, Go, and Rust. It handles
-the `initialize` handshake, `textDocument/didOpen` and
-`textDocument/didChange`, collects `textDocument/publishDiagnostics`, and
+the `initialize` handshake, `textDocument/didOpen`, `textDocument/didChange`,
+and `textDocument/didClose`, collects `textDocument/publishDiagnostics`, and
 answers server-to-client requests such as `workspace/configuration`.
 
 ## Supported servers
@@ -56,7 +56,8 @@ to the agent interactively:
 - `path`: workspace-relative file path for single-file actions.
 - `files`: workspace-relative file paths for batch `diagnostics`; files are
   grouped per language and checked on one server per language.
-- `line`: 1-based line number for `hover`, `definition`, `references`, and `rename`.
+- `line`: 1-based line number for `hover`, `definition`, `references`, and `rename`;
+  `code_action` also accepts it (defaults to line 1, column 0).
 - `character`: 0-based character column.
 - `new_name`: replacement identifier for `rename`.
 - `apply`: apply the workspace edits in place for `rename`/`code_action` (default `true`); `false` returns the raw edits.
@@ -67,8 +68,9 @@ diagnostic with `file`, `language`, `server`, `level`, `message`, `code`,
 `source`, and 1-based `line` plus `character`. `hover`, `definition`, and
 `symbols` return the server's raw LSP result.
 
-`references` returns `server`, `language`, `count`, and a `locations` list with
-workspace-relative `file`, 1-based `line`, and `character`. `rename` asks the
+`references` asks the server with `includeDeclaration: true` and returns
+`server`, `language`, `count`, and a `locations` list with workspace-relative
+`file`, 1-based `line`, and `character`. `rename` asks the
 server for a `WorkspaceEdit`, rejects any edit path outside the workspace or
 blocked by the sandbox write policy, applies every file's text edits in
 descending position order, and reports `applied`, `total_edits`, and the edited
@@ -130,5 +132,7 @@ overrides the 30 second request timeout.
 Each tool call starts a fresh server process and shuts it down afterwards, so
 no background processes linger between calls. Diagnostics wait up to 15
 seconds for `publishDiagnostics`; requests time out after 30 seconds unless
-`[lsp] timeout_secs` overrides it. Large projects may need a warmed server
-before first diagnostics arrive.
+`[lsp] timeout_secs` overrides it. `[lsp] diagnostics_timeout_secs` is
+accepted in config but currently reserved: diagnostics always use the 15
+second wait. Large projects may need a warmed server before first diagnostics
+arrive.

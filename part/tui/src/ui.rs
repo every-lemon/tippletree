@@ -29,6 +29,23 @@ pub fn composer_height(state: &TuiState) -> u16 {
     (lines + chip + 3).clamp(4, 9)
 }
 
+fn composer_height_for(state: &TuiState, area_width: u16) -> u16 {
+    let inner_width = area_width.saturating_sub(2) as usize;
+    let rows = composer_layout(&state.input, state.cursor, inner_width)
+        .0
+        .len()
+        .max(1) as u16;
+    let chip =
+        if crate::mentions::image_attachment_paths(&state.input, std::path::Path::new(&state.cwd))
+            .is_empty()
+        {
+            0
+        } else {
+            1
+        };
+    (rows + chip + 3).clamp(4, 9)
+}
+
 pub fn layout(
     area: Rect,
     composer_height: u16,
@@ -87,7 +104,7 @@ pub fn draw(frame: &mut Frame, state: &mut TuiState) {
     }
     let rects = layout(
         area,
-        composer_height(state),
+        composer_height_for(state, area.width),
         state.sidebar_open,
         state.sidebar_width,
     );
@@ -1375,7 +1392,7 @@ fn draw_transcript(frame: &mut Frame, state: &mut TuiState, area: Rect) {
             " Find: {}▊  {}/{}  n/N next/prev · Esc close ",
             find.query, position, count
         );
-        let width = (bar.chars().count() as u16).min(inner.width);
+        let width = (display_width(&bar) as u16).min(inner.width);
         let bar_area = Rect::new(inner.x, inner.y + inner.height - 1, width, 1);
         frame.render_widget(Clear, bar_area);
         frame.render_widget(
@@ -5408,6 +5425,17 @@ mod tests {
     }
 
     #[test]
+    fn composer_height_grows_for_wrapped_rows() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.input = "a".repeat(100);
+        state.cursor = state.input.chars().count();
+        assert_eq!(composer_height(&state), 4);
+        assert_eq!(composer_height_for(&state, 40), 6);
+        assert_eq!(composer_height_for(&state, 120), 4);
+    }
+
+    #[test]
     fn code_highlighting_styles_keywords_strings_and_comments() {
         let theme = crate::theme::theme_by_name("dark");
         let spans = highlight_code("let x = \"hi\"; // note", &theme);
@@ -5493,6 +5521,19 @@ mod tests {
         assert!(text.contains("Find: needle"));
         assert!(text.contains("1/2"));
         assert_eq!(state.find_matches.len(), 2);
+    }
+
+    #[test]
+    fn find_bar_sizes_itself_by_display_width() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.find = Some(crate::state::FindState {
+            query: "界界界".to_string(),
+            index: 0,
+            active: true,
+        });
+        let text = render(&mut state, 60, 20);
+        assert!(text.contains("Esc close"), "{text}");
     }
 
     #[test]
@@ -6512,6 +6553,9 @@ mod tests {
             tool: "read".to_string(),
             input: r#"{"path":"src/lib.rs"}"#.to_string(),
         }));
+        let text = render(&mut state, 140, 36);
+        assert!(text.contains("shell"));
+        state.apply(pressed(crossterm::event::KeyCode::Char('y')));
         let text = render(&mut state, 140, 36);
         assert!(text.contains("read"));
         assert!(text.contains("path: src/lib.rs"));

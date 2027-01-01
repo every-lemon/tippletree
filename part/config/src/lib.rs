@@ -11,6 +11,7 @@ pub mod commands;
 pub mod context;
 pub mod custom_tools;
 pub mod env_recipe;
+pub mod environment;
 pub mod frontmatter;
 pub mod hooks;
 pub mod import;
@@ -33,6 +34,11 @@ pub use commands::{
 pub use context::{ConfigLoader, ContextBundle, ContextDocument, ContextLoader, ContextScope};
 pub use env_recipe::{
     parse_env_recipes, EnvRecipe, EnvRecipes, ENV_RECIPE_DIR, ENV_RECIPE_FILE, MAX_RECIPES,
+};
+pub use environment::{
+    discover_environment, find_environment_file, load_environment_file, parse_environment,
+    EnvironmentFile, EnvironmentSpec, DEFAULT_TIMEOUT_MS, DEFAULT_WORKDIR, ENVIRONMENT_DIR,
+    ENVIRONMENT_FILE, MIN_TIMEOUT_MS,
 };
 pub use hooks::{HookEntry, HookEvent, HooksConfig, HOOK_EVENTS};
 pub use install::{
@@ -1513,6 +1519,8 @@ pub struct RemoteConfig {
     pub workspace: Option<String>,
     pub docker: DockerRemoteConfig,
     pub ssh: SshRemoteConfig,
+    pub ssh_profile: Option<String>,
+    pub ssh_profiles: BTreeMap<String, SshRemoteConfig>,
 }
 
 impl Default for RemoteConfig {
@@ -1522,6 +1530,36 @@ impl Default for RemoteConfig {
             workspace: None,
             docker: DockerRemoteConfig::default(),
             ssh: SshRemoteConfig::default(),
+            ssh_profile: None,
+            ssh_profiles: BTreeMap::new(),
+        }
+    }
+}
+
+impl RemoteConfig {
+    pub fn active_ssh(&self) -> Result<SshRemoteConfig, String> {
+        let name = self
+            .ssh_profile
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty());
+        match name {
+            Some(name) => self.ssh_profiles.get(name).cloned().ok_or_else(|| {
+                let available = self
+                    .ssh_profiles
+                    .keys()
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                if available.is_empty() {
+                    format!(
+                        "remote.ssh_profile `{name}` is not defined (no profiles under remote.ssh_profiles)"
+                    )
+                } else {
+                    format!("remote.ssh_profile `{name}` is not defined (available: {available})")
+                }
+            }),
+            None => Ok(self.ssh.clone()),
         }
     }
 }
@@ -1614,6 +1652,7 @@ pub struct LspServerConfig {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct LspConfig {
+    #[serde(alias = "server")]
     pub servers: Vec<LspServerConfig>,
     pub timeout_secs: Option<u64>,
     pub diagnostics_timeout_secs: Option<u64>,
@@ -2785,6 +2824,27 @@ tier = "quality"
     }
 
     #[test]
+    fn ssh_profiles_resolve_and_report_missing_names() {
+        let config = crate::parse(
+            "[remote]\ntarget = \"ssh\"\nssh_profile = \"proxmox\"\n[remote.ssh_profiles.proxmox]\nhost = \"10.0.0.5\"\nuser = \"root\"\nremote_root = \"/opt/app\"\n[remote.ssh_profiles.laptop]\nhost = \"laptop.local\"\n",
+            Path::new("config.toml"),
+        )
+        .unwrap();
+        let active = config.remote.active_ssh().unwrap();
+        assert_eq!(active.host.as_deref(), Some("10.0.0.5"));
+        assert_eq!(active.user.as_deref(), Some("root"));
+        assert_eq!(active.remote_root, "/opt/app");
+        let mut broken = config.remote.clone();
+        broken.ssh_profile = Some("missing".to_string());
+        let message = broken.active_ssh().unwrap_err();
+        assert!(
+            message.contains("remote.ssh_profile `missing`"),
+            "{message}"
+        );
+        assert!(message.contains("available: laptop, proxmox"), "{message}");
+    }
+
+    #[test]
     fn semantic_search_config_parses() {
         let defaults = Config::default().semantic_search;
         assert!(defaults.enabled);
@@ -2804,6 +2864,40 @@ tier = "quality"
         assert_eq!(semantic.max_results, 6);
         assert_eq!(semantic.max_file_bytes, 4096);
         assert_eq!(semantic.timeout_ms, 2500);
+    }
+
+    #[test]
+    fn example_config_covers_every_section() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples")
+            .join("config.toml");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let rendered = toml::to_string(&Config::default()).unwrap();
+        let value: toml::Value = toml::from_str(&rendered).unwrap();
+        for key in value.as_table().unwrap().keys() {
+            let present = text.contains(&format!("[{key}]"))
+                || text.contains(&format!("[{key}."))
+                || text.contains(&format!("[[{key}]]"))
+                || text.contains(&format!("[[{key}."))
+                || text.contains(&format!("{key} ="))
+                || text.contains(&format!("# {key} ="));
+            assert!(
+                present,
+                "examples/config.toml is missing a section for `{key}`"
+            );
+        }
+    }
+
+    #[test]
+    fn lsp_server_alias_parses() {
+        let config = crate::parse(
+            "[[lsp.server]]\ncommand = \"ruby-lsp\"\nextensions = [\"rb\"]\n",
+            Path::new("config.toml"),
+        )
+        .unwrap();
+        assert_eq!(config.lsp.servers.len(), 1);
+        assert_eq!(config.lsp.servers[0].command, "ruby-lsp");
+        assert_eq!(config.lsp.servers[0].extensions, vec!["rb".to_string()]);
     }
 
     #[test]

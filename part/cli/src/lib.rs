@@ -6,8 +6,10 @@ pub mod audit_commands;
 pub mod bench_commands;
 pub mod chat;
 pub mod checklist_commands;
+pub mod codemod_commands;
 pub mod config_commands;
 pub mod conflict_commands;
+pub mod container_commands;
 pub mod dashboard;
 pub mod dashboard_serve;
 pub mod db_commands;
@@ -2337,6 +2339,10 @@ pub enum Command {
     Team(TeamArgs),
     #[command(about = "List, show, or run environment recipes from .tippletree/env.md")]
     Env(EnvArgs),
+    #[command(
+        about = "Inspect the per-repository container environment and run commands inside it"
+    )]
+    Container(ContainerArgs),
     #[command(about = "Inspect or clear local telemetry events")]
     Telemetry(TelemetryArgs),
     #[command(about = "Create a redacted diagnostic bug bundle")]
@@ -2376,6 +2382,8 @@ pub enum Command {
     Artifacts(artifact_commands::ArtifactsArgs),
     #[command(about = "Generate the reference docs and check them for drift")]
     Docs(DocsArgs),
+    #[command(about = "List and run tree-sitter migration recipes")]
+    Codemod(codemod_commands::CodemodArgs),
     #[command(about = "Send a desktop terminal notification with an optional bell")]
     Notify(NotifyArgs),
     #[command(about = "Sync settings and sessions across machines through a git remote")]
@@ -2719,6 +2727,21 @@ pub enum RemoteAction {
         #[arg(long, help = "Emit the sync result as JSON")]
         json: bool,
     },
+    #[command(about = "Copy files to or from the SSH host with scp")]
+    Copy {
+        #[arg(long, help = "Workspace directory (defaults to the working directory)")]
+        cwd: Option<PathBuf>,
+        #[arg(long, help = "Timeout in milliseconds")]
+        timeout_ms: Option<u64>,
+        #[arg(long, help = "Copy from the remote host to the local path")]
+        from: bool,
+        #[arg(long, help = "Emit the copy result as JSON")]
+        json: bool,
+        #[arg(help = "Source path (remote path with --from)")]
+        source: String,
+        #[arg(help = "Destination path (local path with --from)")]
+        destination: String,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -2952,6 +2975,38 @@ pub enum EgressAction {
 }
 
 #[derive(Args, Debug)]
+pub struct ContainerArgs {
+    #[command(subcommand)]
+    pub action: Option<ContainerAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ContainerAction {
+    #[command(about = "Show the repository container environment and runtime availability")]
+    Status {
+        #[arg(long, help = "Workspace directory (defaults to the working directory)")]
+        cwd: Option<PathBuf>,
+        #[arg(long, help = "Emit the status as JSON")]
+        json: bool,
+    },
+    #[command(about = "Run a command inside a task container for this repository")]
+    Run {
+        #[arg(long, help = "Workspace directory (defaults to the working directory)")]
+        cwd: Option<PathBuf>,
+        #[arg(long, help = "Timeout in milliseconds")]
+        timeout_ms: Option<u64>,
+        #[arg(long, help = "Emit the run result as JSON")]
+        json: bool,
+        #[arg(
+            trailing_var_arg = true,
+            allow_hyphen_values = true,
+            help = "Command to run"
+        )]
+        command: Vec<String>,
+    },
+}
+
+#[derive(Args, Debug)]
 pub struct EnvArgs {
     #[command(subcommand)]
     pub action: Option<EnvAction>,
@@ -3092,6 +3147,15 @@ pub enum JobsAction {
     Kill {
         #[arg(help = "Job id")]
         id: String,
+    },
+    #[command(about = "Wait for running jobs to finish and report each completion")]
+    Watch {
+        #[arg(long, default_value_t = 1000, help = "Poll interval in milliseconds")]
+        interval_ms: u64,
+        #[arg(long, help = "Emit a terminal notification for each finished job")]
+        notify: bool,
+        #[arg(long, help = "Report current state and return without waiting")]
+        once: bool,
     },
 }
 
@@ -3834,6 +3898,106 @@ fn jobs_command(args: JobsArgs) -> Output {
             }
             Err(err) => Output::error(format!("tipple jobs: {err}")),
         },
+        JobsAction::Watch {
+            interval_ms,
+            notify,
+            once,
+        } => jobs_watch(&registry, interval_ms, notify, once),
+    }
+}
+
+#[derive(Default)]
+struct JobWatchState {
+    running: std::collections::BTreeSet<String>,
+    reported: std::collections::BTreeSet<String>,
+}
+
+impl JobWatchState {
+    fn observe(&mut self, records: &[tipple_jobs::JobRecord]) -> Vec<(String, bool)> {
+        let mut finished = Vec::new();
+        for record in records {
+            if record.status.is_running() {
+                self.running.insert(record.id.clone());
+                continue;
+            }
+            if self.running.contains(&record.id) && self.reported.insert(record.id.clone()) {
+                let status = match record.exit_code {
+                    Some(code) => format!("{} (code {code})", record.status.label()),
+                    None => record.status.label().to_string(),
+                };
+                let failed = record.exit_code.map(|code| code != 0).unwrap_or(false);
+                finished.push((
+                    format!("job {} {status} · {}", record.id, record.command),
+                    failed,
+                ));
+            }
+        }
+        finished
+    }
+}
+
+fn jobs_watch(
+    registry: &tipple_jobs::JobRegistry,
+    interval_ms: u64,
+    notify: bool,
+    once: bool,
+) -> Output {
+    let mut state = JobWatchState::default();
+    let mut out = String::new();
+    let mut code = 0;
+    let mut announced = false;
+    loop {
+        let records = match registry.list() {
+            Ok(records) => records,
+            Err(err) => return Output::error(format!("tipple jobs: {err}")),
+        };
+        if once {
+            for record in &records {
+                state.running.insert(record.id.clone());
+            }
+        }
+        for (line, failed) in state.observe(&records) {
+            out.push_str(&line);
+            out.push('\n');
+            if failed {
+                code = 1;
+            }
+            if notify {
+                out.push_str(&crate::notify::push_notification(
+                    "TippleTree job",
+                    &line,
+                    true,
+                ));
+            }
+        }
+        let running: Vec<&tipple_jobs::JobRecord> = records
+            .iter()
+            .filter(|record| record.status.is_running())
+            .collect();
+        if running.is_empty() {
+            if out.is_empty() && !once {
+                out.push_str("no running background jobs\n");
+            }
+            break;
+        }
+        if once {
+            break;
+        }
+        if !announced {
+            let ids: Vec<String> = running.iter().map(|record| record.id.clone()).collect();
+            out.push_str(&format!(
+                "waiting for {} job(s): {}\n",
+                ids.len(),
+                ids.join(", ")
+            ));
+            announced = true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(interval_ms.max(50)));
+    }
+    Output {
+        stdout: out,
+        stderr: String::new(),
+        code,
     }
 }
 
@@ -7060,7 +7224,9 @@ fn policy_command(args: PolicyCheckArgs) -> Output {
                 .map(PathBuf::from)
                 .or_else(|| std::env::current_dir().ok())
                 .unwrap_or_else(|| PathBuf::from("."));
-            let mut evaluation = rules.evaluate(parsed, &target, &workspace);
+            let home = std::env::var_os("HOME").map(PathBuf::from);
+            let mut evaluation =
+                rules.evaluate_with_home(parsed, &target, &workspace, home.as_deref());
             if parsed == tipple_sandbox::PolicyAction::Exec
                 && evaluation.decision.is_none()
                 && config.policy.shell_allowlist_mode
@@ -8152,21 +8318,24 @@ fn worklog_command(args: WorklogArgs) -> Output {
     }
 }
 
+const MAX_ANALYTICS_DAYS: u64 = 3650;
+
 fn usage_command(args: UsageArgs) -> Output {
-    let days = args.days.max(1) as usize;
+    let window = args.days.clamp(1, MAX_ANALYTICS_DAYS);
+    let days = window as usize;
     let view = match tipple_tui::usage::load_default(days) {
         Ok(view) => view,
         Err(err) => return Output::error(format!("tipple: usage: {err}")),
     };
     if args.json {
-        Output::ok(format_usage_json(&view, args.days.max(1)))
+        Output::ok(format_usage_json(&view, window))
     } else {
         Output::ok(format_usage_report(&view, days))
     }
 }
 
 fn stats_command(args: StatsArgs) -> Output {
-    let days = args.days.max(1) as usize;
+    let days = args.days.clamp(1, MAX_ANALYTICS_DAYS) as usize;
     let view = match tipple_tui::stats::load_default(days) {
         Ok(view) => view,
         Err(err) => return Output::error(format!("tipple: stats: {err}")),
@@ -8701,6 +8870,79 @@ async fn remote_command(args: RemoteArgs) -> Output {
                 Err(err) => Output::error(format!("tipple remote sync: {err}")),
             }
         }
+        Some(RemoteAction::Copy {
+            cwd,
+            timeout_ms,
+            from,
+            json,
+            source,
+            destination,
+        }) => {
+            let base = cwd
+                .as_deref()
+                .map(resolve_cli_cwd)
+                .unwrap_or_else(|| current.clone());
+            let resolve_local = |path: &str| {
+                let candidate = PathBuf::from(path);
+                if candidate.is_absolute() {
+                    candidate
+                } else {
+                    base.join(candidate)
+                }
+            };
+            let result = if from {
+                let local_path = resolve_local(&destination);
+                tipple_tools::remote::copy_from_remote(
+                    &config.remote,
+                    &source,
+                    &local_path,
+                    timeout_ms,
+                )
+                .await
+            } else {
+                let local_path = resolve_local(&source);
+                tipple_tools::remote::copy_to_remote(
+                    &config.remote,
+                    &local_path,
+                    &destination,
+                    timeout_ms,
+                )
+                .await
+            };
+            match result {
+                Ok(run) => {
+                    if json {
+                        let value = serde_json::json!({
+                            "direction": if from { "remote-to-local" } else { "local-to-remote" },
+                            "source": source,
+                            "destination": destination,
+                            "output": run.output,
+                            "exit_code": run.exit_code,
+                            "timed_out": run.timed_out,
+                        });
+                        Output {
+                            stdout: format!(
+                                "{}\n",
+                                serde_json::to_string_pretty(&value).unwrap_or_default()
+                            ),
+                            stderr: String::new(),
+                            code: run.exit_code,
+                        }
+                    } else {
+                        let mut stdout = run.output;
+                        if !stdout.is_empty() && !stdout.ends_with('\n') {
+                            stdout.push('\n');
+                        }
+                        Output {
+                            stdout,
+                            stderr: String::new(),
+                            code: run.exit_code,
+                        }
+                    }
+                }
+                Err(err) => Output::error(format!("tipple remote copy: {err}")),
+            }
+        }
     }
 }
 
@@ -8710,6 +8952,8 @@ fn remote_status_json(status: &tipple_tools::remote::RemoteStatus) -> String {
         "docker": status.docker_program,
         "ssh": status.ssh_program,
         "rsync": status.rsync_program,
+        "ssh_profile": status.ssh_profile,
+        "ssh_error": status.ssh_error,
         "devcontainer_config": status
             .devcontainer_config
             .as_ref()
@@ -8934,6 +9178,7 @@ fn command_label(command: Option<&Command>) -> &'static str {
         Some(Command::Jobs(_)) => "jobs",
         Some(Command::Safeguard(_)) => "safeguard",
         Some(Command::Env(_)) => "env",
+        Some(Command::Container(_)) => "container",
         Some(Command::Telemetry(_)) => "telemetry",
         Some(Command::Bug(_)) => "bug",
         Some(Command::Attach(_)) => "attach",
@@ -8954,6 +9199,7 @@ fn command_label(command: Option<&Command>) -> &'static str {
         Some(Command::RecordLast(_)) => "record-last",
         Some(Command::ShellHook { .. }) => "shell-hook",
         Some(Command::Docs(_)) => "docs",
+        Some(Command::Codemod(_)) => "codemod",
         Some(Command::Artifacts(_)) => "artifacts",
         Some(Command::Notify(_)) => "notify",
         Some(Command::FailureLog(_)) => "failure-log",
@@ -9057,6 +9303,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Swarm(args)) => swarm_commands::swarm_command(args, cli.cwd.as_deref()),
         Some(Command::Team(args)) => team_commands::team_command(args),
         Some(Command::Env(args)) => env_commands::env_command(args),
+        Some(Command::Container(args)) => with_runtime(container_commands::container_command(args)),
         Some(Command::Telemetry(args)) => telemetry_commands::telemetry_command(args),
         Some(Command::Bug(args)) => telemetry_commands::bug_command(args),
         Some(Command::Attach(args)) => attach_commands::attach_command(args),
@@ -9088,6 +9335,7 @@ pub fn execute(cli: Cli) -> Output {
             artifact_commands::artifacts_command(args, cli.cwd.clone())
         }
         Some(Command::Docs(args)) => docs_commands::docs_command(args),
+        Some(Command::Codemod(args)) => codemod_commands::codemod_command(args),
         Some(Command::Sync(args)) => sync_commands::sync_command(args),
         Some(Command::Workspace(args)) => workspace_commands::workspace_command(args),
         Some(Command::Tools(args)) => tools_commands::tools_command(args),
@@ -9204,6 +9452,39 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn job_watch_reports_each_finished_job_once() {
+        let mut state = JobWatchState::default();
+        let running = tipple_jobs::JobRecord {
+            id: "job-a".to_string(),
+            command: "sleep 1".to_string(),
+            cwd: "/tmp".to_string(),
+            pid: 1,
+            started_at_ms: 0,
+            ended_at_ms: None,
+            status: tipple_jobs::JobStatus::Running,
+            exit_code: None,
+            log_path: "/tmp/job-a.log".to_string(),
+        };
+        assert!(state.observe(&[running.clone()]).is_empty());
+        let mut done = running.clone();
+        done.status = tipple_jobs::JobStatus::Exited;
+        done.exit_code = Some(0);
+        let finished = state.observe(&[done.clone()]);
+        assert_eq!(finished.len(), 1);
+        assert_eq!(finished[0].0, "job job-a exited (code 0) · sleep 1");
+        assert!(!finished[0].1);
+        assert!(state.observe(&[done]).is_empty());
+        let mut failed = running;
+        failed.id = "job-b".to_string();
+        state.observe(&[failed.clone()]);
+        failed.status = tipple_jobs::JobStatus::Exited;
+        failed.exit_code = Some(2);
+        let failed_lines = state.observe(&[failed]);
+        assert_eq!(failed_lines.len(), 1);
+        assert!(failed_lines[0].1);
+    }
     use tipple_config::ProviderConfig;
     use tipple_provider::ModelInfo;
 

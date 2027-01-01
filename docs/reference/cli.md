@@ -1399,6 +1399,19 @@ Sync the workspace to the SSH remote root with rsync
 | `--cwd <CWD>` | Workspace directory (defaults to the working directory) |  |
 | `--json` | Emit the sync result as JSON |  |
 
+### `tipple remote copy`
+
+Copy files to or from the SSH host with scp
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--cwd <CWD>` | Workspace directory (defaults to the working directory) |  |
+| `--timeout-ms <TIMEOUT_MS>` | Timeout in milliseconds |  |
+| `--from` | Copy from the remote host to the local path |  |
+| `--json` | Emit the copy result as JSON |  |
+| `<SOURCE>` | Source path (remote path with --from) |  |
+| `<DESTINATION>` | Destination path (local path with --from) |  |
+
 ## `tipple bench`
 
 Benchmark models on your repo's eval tasks and pick a route per role
@@ -1547,6 +1560,16 @@ Stop a running background job
 | Flag | Description | Default |
 | --- | --- | --- |
 | `<ID>` | Job id |  |
+
+### `tipple jobs watch`
+
+Wait for running jobs to finish and report each completion
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--interval-ms <INTERVAL_MS>` | Poll interval in milliseconds | `1000` |
+| `--notify` | Emit a terminal notification for each finished job |  |
+| `--once` | Report current state and return without waiting |  |
 
 ## `tipple map`
 
@@ -1791,6 +1814,30 @@ Run one environment recipe in the workspace
 | --- | --- | --- |
 | `<NAME>` | Recipe name |  |
 | `--dry-run` | Print the commands without running them |  |
+
+## `tipple container`
+
+Inspect the per-repository container environment and run commands inside it
+
+### `tipple container status`
+
+Show the repository container environment and runtime availability
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--cwd <CWD>` | Workspace directory (defaults to the working directory) |  |
+| `--json` | Emit the status as JSON |  |
+
+### `tipple container run`
+
+Run a command inside a task container for this repository
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--cwd <CWD>` | Workspace directory (defaults to the working directory) |  |
+| `--timeout-ms <TIMEOUT_MS>` | Timeout in milliseconds |  |
+| `--json` | Emit the run result as JSON |  |
+| `<COMMAND>` | Command to run |  |
 
 ## `tipple telemetry`
 
@@ -2084,6 +2131,31 @@ Build a static HTML docs site from the markdown docs
 | --- | --- | --- |
 | `--dir <DIR>` | Documentation directory to read | `docs` |
 | `--out <OUT>` | Directory to write the HTML site into | `site` |
+
+## `tipple codemod`
+
+List and run tree-sitter migration recipes
+
+### `tipple codemod list`
+
+List the built-in migration recipes
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--json` | Print recipes as JSON |  |
+
+### `tipple codemod run`
+
+Run a migration recipe, printing a diff unless --apply is passed
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<RECIPE>` | Recipe id to run |  |
+| `--dir <DIR>` | Directory to rewrite | `.` |
+| `--glob <GLOB>` | Only consider files matching this glob |  |
+| `--arg <KEY=VALUE>` | Recipe argument such as from=old_name or to=new_name |  |
+| `--apply` | Write the rewritten files instead of only showing a diff |  |
+| `--json` | Print the result as JSON |  |
 
 ## `tipple notify`
 

@@ -11,6 +11,7 @@ type SharedWriter = Arc<Mutex<Box<dyn Write + Send>>>;
 
 const RPC_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_RPC_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+const MAX_SSE_LINE_BYTES: usize = 16 * 1024 * 1024;
 
 pub fn attach_command(args: AttachArgs) -> Output {
     let sessions = tipple_server::live::list();
@@ -105,13 +106,7 @@ fn http_rpc_with_timeout(
     timeout: Duration,
 ) -> Result<Value, String> {
     let addr = split_addr(url)?;
-    let target = addr
-        .to_socket_addrs()
-        .map_err(|err| format!("resolve {addr}: {err}"))?
-        .next()
-        .ok_or_else(|| format!("cannot resolve {addr}"))?;
-    let mut stream = TcpStream::connect_timeout(&target, timeout)
-        .map_err(|err| format!("connect {addr}: {err}"))?;
+    let mut stream = connect_stream(&addr, timeout)?;
     stream
         .set_read_timeout(Some(timeout))
         .map_err(|err| err.to_string())?;
@@ -173,19 +168,76 @@ fn http_rpc_with_timeout(
     Ok(value.get("result").cloned().unwrap_or(Value::Null))
 }
 
+fn connect_stream(addr: &str, timeout: Duration) -> Result<TcpStream, String> {
+    let target = addr
+        .to_socket_addrs()
+        .map_err(|err| format!("resolve {addr}: {err}"))?
+        .next()
+        .ok_or_else(|| format!("cannot resolve {addr}"))?;
+    TcpStream::connect_timeout(&target, timeout).map_err(|err| format!("connect {addr}: {err}"))
+}
+
+fn read_sse_line<R: BufRead>(reader: &mut R, max: usize) -> Result<Option<Vec<u8>>, String> {
+    let mut line = Vec::new();
+    loop {
+        let (consumed, newline) = {
+            let available = match reader.fill_buf() {
+                Ok([]) => {
+                    return if line.is_empty() {
+                        Ok(None)
+                    } else {
+                        Ok(Some(line))
+                    };
+                }
+                Ok(buffer) => buffer,
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(err) => return Err(format!("read SSE stream: {err}")),
+            };
+            let newline = available.iter().position(|byte| *byte == b'\n');
+            let take = newline.unwrap_or(available.len());
+            if line.len() + take > max {
+                return Err(format!("SSE line exceeded {max} bytes"));
+            }
+            line.extend_from_slice(&available[..take]);
+            (
+                newline.map_or(available.len(), |pos| pos + 1),
+                newline.is_some(),
+            )
+        };
+        reader.consume(consumed);
+        if newline {
+            if line.last() == Some(&b'\r') {
+                line.pop();
+            }
+            return Ok(Some(line));
+        }
+    }
+}
+
 fn spawn_sse(url: String, token: String, out: SharedWriter) -> Option<std::thread::JoinHandle<()>> {
     let addr = split_addr(&url).ok()?;
-    let mut stream = TcpStream::connect(&addr).ok()?;
+    let mut stream = connect_stream(&addr, RPC_TIMEOUT).ok()?;
+    let _ = stream.set_read_timeout(Some(RPC_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(RPC_TIMEOUT));
     let request = format!(
         "GET /api/events?token={token} HTTP/1.1\r\nHost: {addr}\r\nAccept: text/event-stream\r\nConnection: keep-alive\r\n\r\n"
     );
     stream.write_all(request.as_bytes()).ok()?;
     Some(std::thread::spawn(move || {
-        let reader = BufReader::new(stream);
-        for line in reader.lines() {
-            let Ok(line) = line else {
-                break;
+        let mut reader = BufReader::new(stream);
+        loop {
+            let line = match read_sse_line(&mut reader, MAX_SSE_LINE_BYTES) {
+                Ok(Some(line)) => line,
+                Ok(None) => break,
+                Err(error) => {
+                    if let Ok(mut writer) = out.lock() {
+                        let _ = writeln!(writer, "\nerror: {error}");
+                        let _ = writer.flush();
+                    }
+                    break;
+                }
             };
+            let line = String::from_utf8_lossy(&line);
             let Some(data) = line.strip_prefix("data: ") else {
                 continue;
             };
@@ -515,6 +567,33 @@ mod tests {
         );
         let _ = stream.write_all(response.as_bytes());
         let _ = stream.flush();
+    }
+
+    #[test]
+    fn sse_line_reader_caps_oversized_lines_and_splits_complete_lines() {
+        let mut oversized = BufReader::new(Cursor::new(vec![b'a'; 64]));
+        let error = read_sse_line(&mut oversized, 32).unwrap_err();
+        assert!(error.contains("exceeded"), "{error}");
+        let mut reader = BufReader::new(Cursor::new(b"data: one\r\ndata: two\n".to_vec()));
+        assert_eq!(
+            read_sse_line(&mut reader, 64).unwrap().unwrap(),
+            b"data: one"
+        );
+        assert_eq!(
+            read_sse_line(&mut reader, 64).unwrap().unwrap(),
+            b"data: two"
+        );
+        assert!(read_sse_line(&mut reader, 64).unwrap().is_none());
+    }
+
+    #[test]
+    fn spawn_sse_returns_none_when_connect_fails() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        drop(listener);
+        let buffer = Arc::new(StdMutex::new(Vec::new()));
+        let out: SharedWriter = Arc::new(Mutex::new(Box::new(SharedBuffer(buffer))));
+        assert!(spawn_sse(format!("http://{addr}"), "token".to_string(), out).is_none());
     }
 
     #[test]

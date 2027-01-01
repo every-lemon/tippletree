@@ -585,8 +585,8 @@ async fn run_program(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .process_group(0);
+        .kill_on_drop(true);
+    tipple_sandbox::isolate_process_group(&mut command);
     let child = command.spawn().map_err(|err| {
         if err.kind() == std::io::ErrorKind::NotFound {
             format!("`{program}` is not installed or not on PATH")

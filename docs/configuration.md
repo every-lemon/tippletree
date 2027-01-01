@@ -32,6 +32,7 @@ every section has defaults, so an empty file behaves like no file at all.
 | `.tippletree/knowledge.json` in the workspace | project knowledge entries and ingested doc chunks |
 | `.tippletree/safe-mode` in the workspace or an ancestor | enable safe mode for every run in that repository (empty marker file) |
 | `.tippletree/env.md` in the workspace or an ancestor | environment recipes listed in the system prompt and runnable with `tipple env` |
+| `.tippletree/environment.toml` in the workspace or an ancestor | container sandbox for this repository: `shell` runs inside a task container started from this file and `tipple container status\|run` inspects and drives it |
 | `$XDG_STATE_HOME/tippletree/telemetry/events.jsonl` | local telemetry events (JSON lines; no prompts or secrets) |
 | `$XDG_STATE_HOME/tippletree/bug-bundle.tar.gz` | default output of `tipple bug bundle` |
 | `.tippletree/agents/`, `.tippletree/commands/`, `.tippletree/skills/` in the workspace | project-scoped definitions (project wins over global on name clashes) |
@@ -651,6 +652,8 @@ with the working directory mapped below the mount or remote root.
 | `remote.ssh.options` | array | `[]` | extra `ssh` options such as `["-o", "StrictHostKeyChecking=accept-new"]` |
 | `remote.ssh.sync` | bool | `false` | run `rsync -az --delete` before each SSH command |
 | `remote.ssh.timeout_ms` | integer | `120000` | SSH/sync timeout |
+| `remote.ssh_profile` | string | unset | name of a profile under `remote.ssh_profiles` that replaces `remote.ssh` |
+| `remote.ssh_profiles` | table | `{}` | named SSH host profiles (`[remote.ssh_profiles.<name>]` uses the same keys as `remote.ssh`) |
 
 ```toml
 [remote]
@@ -666,6 +669,17 @@ remote_root = "/srv/app"
 sync = true
 ```
 
+SSH connections default to `-o BatchMode=yes` and
+`-o StrictHostKeyChecking=accept-new` so a new host answers host-key
+verification automatically and never blocks on a password prompt; supply your
+own `BatchMode` or `StrictHostKeyChecking` entry in `remote.ssh.options` to
+override either. `remote.ssh_profile` selects one of the named
+`[remote.ssh_profiles.<name>]` entries as the active SSH host configuration
+(`remote.ssh` remains the configuration when no profile is selected), and a
+missing profile is reported with the available names. `tipple remote copy`
+moves files in either direction with `scp -r` using the same profile, options,
+and timeout.
+
 The `devcontainer` target discovers `.devcontainer/devcontainer.json` (or
 `.devcontainer.json`), honouring `image`, `build.dockerfile`/`build.context`
 (image built once as `tippletree-devcontainer-<hash>`), `workspaceFolder`,
@@ -674,6 +688,43 @@ the persistent shell session is bypassed for remote targets. SSH commands run
 `cd <remote_root>/<relative cwd> && bash -s` with the command on stdin; with
 `sync = true` the workspace is rsynced to `remote_root` first.
 
+### `.tippletree/environment.toml`
+
+A checked-in per-repository container environment. When the file is present
+anywhere in the workspace ancestry and `remote.target` is `local`, the `shell`
+tool starts one container for the task (`docker run -d --rm ... sleep infinity`
+or `docker compose run -d ... sleep infinity`) with the repository root mounted
+at `workdir`, executes every command through `docker exec`, and removes the
+container when the task ends. Commands time out after `timeout_ms` (124 on
+timeout). `tipple container status` and `tipple container run` use the same
+lifecycle for one-off commands.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `image` | string | unset | image for the task container |
+| `dockerfile` | string | unset | Dockerfile built once as `tippletree-env-<hash>` and used as the image |
+| `compose` | string | unset | docker compose file for the task container (requires `service`) |
+| `service` | string | unset | compose service to run |
+| `container` | string | unset | existing container to `docker exec` into (no start or cleanup) |
+| `workdir` | string | `"/workspace"` | absolute mount point and working directory inside the container |
+| `env` | table | `{}` | extra `-e KEY=VALUE` environment variables |
+| `mounts` | array | `[]` | extra `-v` mount arguments |
+| `network` | string | unset | `--network` value such as `none` or `bridge` |
+| `extra_args` | array | `[]` | extra arguments passed to the runtime before the image or service |
+| `timeout_ms` | integer | `120000` | start, build, and command timeout in milliseconds |
+
+```toml
+image = "rust:1.93"
+workdir = "/workspace"
+
+[env]
+RUST_BACKTRACE = "1"
+```
+
+Exactly one of `image`, `dockerfile`, `compose`, or `container` must be set;
+unknown keys and invalid combinations are reported with the file path and
+field name, and a missing Docker runtime or unreachable daemon produces a clean
+error instead of falling back to the host shell.
 ### `[marketplace]`
 
 | Key | Type | Default | Meaning |
@@ -1413,9 +1464,10 @@ sessions = true
 ```
 
 The synced copy of `config.toml` never carries credentials: `api_key`,
-`bearer_token`, `github_token`, `linear_api_key`, and MCP `env`/`headers`
-values are written as `<redacted>`. Pulling merges the remote settings into the
-local file and keeps the local secrets, and `secrets.toml` is never synced.
+`bearer_token`, `github_token`, `linear_api_key`, `sync_server.token`, and MCP
+`env`/`headers` values are written as `<redacted>`. Pulling merges the remote
+settings into the local file and keeps the local secrets, and `secrets.toml` is
+never synced.
 
 ## `tui.toml`
 

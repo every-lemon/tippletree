@@ -7,63 +7,17 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 use tipple_config::{Config, McpServerConfig};
-use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{broadcast, oneshot, Mutex};
 
 use crate::registry::{McpConnection, Tool, ToolRegistry};
 use crate::types::{ToolContext, ToolDisplay, ToolError, ToolKind, ToolOutput, ToolSource};
-use crate::util::first_lines;
+use crate::util::{first_lines, read_line_bounded, BoundedLine};
 
 pub const DEFAULT_PROTOCOL_VERSION: &str = "2025-06-18";
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 pub const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
-
-enum BoundedLine {
-    Line(String),
-    Skipped,
-    Eof,
-}
-
-async fn read_line_bounded<R: AsyncBufRead + Unpin>(
-    reader: &mut R,
-    max_bytes: usize,
-) -> std::io::Result<BoundedLine> {
-    let mut buffer: Vec<u8> = Vec::new();
-    let mut oversized = false;
-    loop {
-        let available = reader.fill_buf().await?;
-        if available.is_empty() {
-            if oversized || buffer.is_empty() {
-                return Ok(BoundedLine::Eof);
-            }
-            return Ok(BoundedLine::Line(
-                String::from_utf8_lossy(&buffer).into_owned(),
-            ));
-        }
-        if let Some(position) = available.iter().position(|byte| *byte == b'\n') {
-            if !oversized && buffer.len() + position <= max_bytes {
-                buffer.extend_from_slice(&available[..position]);
-                reader.consume(position + 1);
-                return Ok(BoundedLine::Line(
-                    String::from_utf8_lossy(&buffer).into_owned(),
-                ));
-            }
-            reader.consume(position + 1);
-            return Ok(BoundedLine::Skipped);
-        }
-        if !oversized {
-            if buffer.len() + available.len() > max_bytes {
-                oversized = true;
-                buffer.clear();
-            } else {
-                buffer.extend_from_slice(available);
-            }
-        }
-        let consumed = available.len();
-        reader.consume(consumed);
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum McpError {
@@ -1044,5 +998,301 @@ mod tests {
         let input = format!("{}\n{}\n", "a".repeat(64), "b".repeat(65));
         let lines = collect(input.as_bytes(), 64).await;
         assert_eq!(lines, vec!["a".repeat(64), "<skipped>".to_string()]);
+    }
+
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::AtomicUsize;
+
+    static DIRS: AtomicUsize = AtomicUsize::new(0);
+
+    struct TempDir {
+        path: PathBuf,
+    }
+
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            let id = DIRS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let path = std::env::temp_dir()
+                .join(format!("tipple-mcp-{label}-{}-{id}", std::process::id()));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).unwrap();
+            Self { path }
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+
+    fn fake_server(dir: &Path) -> PathBuf {
+        let path = dir.join("fake_mcp.py");
+        let script = r##"import json, sys
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    if "id" not in msg:
+        continue
+    method = msg.get("method", "")
+    msg_id = msg["id"]
+    params = msg.get("params") or {}
+    if method == "initialize":
+        result = {"protocolVersion": "2025-03-26", "capabilities": {}}
+    elif method == "tools/list":
+        if params.get("cursor") == "page-2":
+            result = {"tools": [{"name": "second", "description": "Second tool", "inputSchema": {"type": "object"}}]}
+        else:
+            result = {"tools": [{"name": "first", "description": "First tool", "inputSchema": {"type": "object", "properties": {"value": {"type": "string"}}}}], "nextCursor": "page-2"}
+    elif method == "tools/call":
+        args = params.get("arguments") or {}
+        result = {"content": [{"type": "text", "text": "ran " + str(args.get("value", ""))}, {"type": "image"}], "isError": bool(args.get("fail"))}
+    elif method == "resources/list":
+        result = {"resources": [{"uri": "mem://doc", "name": "Doc", "description": "A doc", "mimeType": "text/plain"}]}
+    elif method == "resources/read":
+        result = {"contents": [{"text": "resource body", "mimeType": "text/plain"}, {"blob": "QUJD"}]}
+    elif method == "prompts/list":
+        result = {"prompts": [{"name": "review", "description": "Review prompt", "arguments": [{"name": "topic", "description": "What to review", "required": True}]}]}
+    elif method == "prompts/get":
+        result = {"description": "Review", "messages": [{"role": "user", "content": {"text": "please review"}}]}
+    elif method == "emit":
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/progress", "params": {"progress": 1}}) + "\n")
+        result = {"emitted": True}
+    elif method == "explode":
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": msg_id, "error": {"code": -32000, "message": "boom"}}) + "\n")
+        sys.stdout.flush()
+        continue
+    elif method == "slow":
+        continue
+    else:
+        result = {}
+    sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": msg_id, "result": result}) + "\n")
+    sys.stdout.flush()
+"##;
+        fs::write(&path, script).unwrap();
+        path
+    }
+
+    async fn connect_fake(dir: &TempDir) -> Arc<McpClient> {
+        let script = fake_server(&dir.path);
+        let config = McpServerConfig {
+            command: "python3".to_string(),
+            args: vec![script.display().to_string()],
+            ..McpServerConfig::default()
+        };
+        McpClient::connect("fake", &config, Duration::from_secs(10))
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn client_round_trips_tools_resources_and_prompts() {
+        let dir = TempDir::new("fake");
+        let client = connect_fake(&dir).await;
+        assert_eq!(client.name(), "fake");
+        assert_eq!(client.protocol_version(), "2025-03-26");
+        assert!(client.is_alive());
+
+        let tools = client.list_tools().await.unwrap();
+        assert_eq!(tools.len(), 2);
+        assert_eq!(tools[0].name, "first");
+        assert_eq!(tools[0].description, "First tool");
+        assert_eq!(
+            tools[0].input_schema["properties"]["value"]["type"],
+            "string"
+        );
+        assert_eq!(tools[1].name, "second");
+        assert_eq!(tools[1].input_schema, json!({"type": "object"}));
+
+        let call = client
+            .call_tool("first", json!({"value": "x"}), Duration::from_secs(5))
+            .await
+            .unwrap();
+        assert_eq!(call.content, "ran x\n[image content]");
+        assert!(!call.is_error);
+        let failing = client
+            .call_tool(
+                "first",
+                json!({"value": "y", "fail": true}),
+                Duration::from_secs(5),
+            )
+            .await
+            .unwrap();
+        assert!(failing.is_error);
+        assert_eq!(failing.content, "ran y\n[image content]");
+
+        let resources = client.list_resources().await.unwrap();
+        assert_eq!(resources.len(), 1);
+        assert_eq!(resources[0].uri, "mem://doc");
+        assert_eq!(resources[0].name, "Doc");
+        assert_eq!(resources[0].description, "A doc");
+        assert_eq!(resources[0].mime_type.as_deref(), Some("text/plain"));
+
+        let content = client.read_resource("mem://doc").await.unwrap();
+        assert_eq!(content.uri, "mem://doc");
+        assert_eq!(content.mime_type.as_deref(), Some("text/plain"));
+        assert_eq!(
+            content.text,
+            "resource body\n[binary resource: 4 base64 chars]"
+        );
+
+        let prompts = client.list_prompts().await.unwrap();
+        assert_eq!(prompts.len(), 1);
+        assert_eq!(prompts[0].name, "review");
+        assert_eq!(prompts[0].description, "Review prompt");
+        assert_eq!(prompts[0].arguments.len(), 1);
+        assert_eq!(prompts[0].arguments[0].name, "topic");
+        assert_eq!(prompts[0].arguments[0].description, "What to review");
+        assert!(prompts[0].arguments[0].required);
+
+        let prompt = client
+            .get_prompt("review", json!({"topic": "x"}))
+            .await
+            .unwrap();
+        assert_eq!(prompt.description.as_deref(), Some("Review"));
+        assert_eq!(prompt.messages, "user: please review");
+
+        let mut notifications = client.subscribe();
+        client.request("emit", json!({})).await.unwrap();
+        let note = notifications.recv().await.unwrap();
+        assert_eq!(note["method"], "notifications/progress");
+        assert_eq!(note["params"]["progress"], 1);
+
+        client.shutdown().await;
+        assert!(!client.is_alive());
+    }
+
+    #[tokio::test]
+    async fn client_reports_rpc_errors_timeouts_and_closed_transport() {
+        let dir = TempDir::new("rpcerr");
+        let client = connect_fake(&dir).await;
+        let error = client.request("explode", json!({})).await.unwrap_err();
+        assert_eq!(
+            error,
+            McpError::Rpc {
+                code: -32000,
+                message: "boom".to_string()
+            }
+        );
+        let error = client
+            .request_with_timeout("slow", json!({}), Duration::from_millis(200))
+            .await
+            .unwrap_err();
+        assert_eq!(error, McpError::Timeout);
+        client.shutdown().await;
+        assert_eq!(
+            client.request("tools/list", json!({})).await.unwrap_err(),
+            McpError::Closed
+        );
+        assert_eq!(
+            client
+                .notify("notifications/cancelled", None)
+                .await
+                .unwrap_err(),
+            McpError::Closed
+        );
+    }
+
+    #[tokio::test]
+    async fn connect_rejects_empty_command_http_url_and_missing_binary() {
+        let config = McpServerConfig {
+            command: "  ".to_string(),
+            ..McpServerConfig::default()
+        };
+        let error = McpClient::connect("empty", &config, Duration::from_secs(1))
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(error, McpError::Spawn("command is empty".to_string()));
+        let config = McpServerConfig {
+            transport: "http".to_string(),
+            url: "  ".to_string(),
+            ..McpServerConfig::default()
+        };
+        let error = McpClient::connect("empty-http", &config, Duration::from_secs(1))
+            .await
+            .err()
+            .unwrap();
+        assert_eq!(
+            error,
+            McpError::Spawn("http MCP server url is empty".to_string())
+        );
+        let config = McpServerConfig {
+            command: "tipple-definitely-missing-binary".to_string(),
+            ..McpServerConfig::default()
+        };
+        let error = McpClient::connect("missing", &config, Duration::from_secs(1))
+            .await
+            .err()
+            .unwrap();
+        assert!(matches!(error, McpError::Spawn(_)), "{error:?}");
+    }
+
+    #[tokio::test]
+    async fn bounded_line_reader_splits_lines_across_buffer_boundaries() {
+        let input = b"alpha\nbeta";
+        let mut reader = BufReader::with_capacity(3, &input[..]);
+        assert!(matches!(
+            read_line_bounded(&mut reader, 64).await.unwrap(),
+            BoundedLine::Line(line) if line == "alpha"
+        ));
+        assert!(matches!(
+            read_line_bounded(&mut reader, 64).await.unwrap(),
+            BoundedLine::Line(line) if line == "beta"
+        ));
+        assert!(matches!(
+            read_line_bounded(&mut reader, 64).await.unwrap(),
+            BoundedLine::Eof
+        ));
+    }
+
+    #[test]
+    fn sse_parser_selects_matching_ids_and_falls_back() {
+        let body = "event: message\ndata: {\"id\":7,\"result\":{\"ok\":true}}\n\n";
+        assert_eq!(
+            parse_sse_value(body, Some(7)).unwrap()["result"]["ok"],
+            true
+        );
+        assert_eq!(parse_sse_value(body, Some(99)).unwrap()["id"], 7);
+        let multi = "data: not json\ndata: {\"id\":1,\"result\":\"first\"}\ndata: {\"id\":2,\"result\":\"second\"}\ndata: [DONE]\n";
+        let selected = parse_sse_value(multi, Some(2)).unwrap();
+        assert_eq!(selected["result"], "second");
+        let fallback = parse_sse_value(multi, Some(9)).unwrap();
+        assert_eq!(fallback["result"], "first");
+        assert_eq!(
+            parse_sse_value("data: \n\ndata: [DONE]\n", None).unwrap_err(),
+            McpError::Protocol("no JSON-RPC response in SSE stream".to_string())
+        );
+        let compact = "data:{\"id\":3}";
+        assert_eq!(parse_sse_value(compact, Some(3)).unwrap()["id"], 3);
+    }
+
+    #[test]
+    fn mcp_error_display_describes_each_variant() {
+        assert_eq!(
+            McpError::Spawn("s".to_string()).to_string(),
+            "failed to spawn MCP server: s"
+        );
+        assert_eq!(
+            McpError::Io("i".to_string()).to_string(),
+            "MCP transport error: i"
+        );
+        assert_eq!(
+            McpError::Protocol("p".to_string()).to_string(),
+            "MCP protocol error: p"
+        );
+        assert_eq!(
+            McpError::Rpc {
+                code: -1,
+                message: "m".to_string(),
+            }
+            .to_string(),
+            "MCP error -1: m"
+        );
+        assert_eq!(McpError::Timeout.to_string(), "MCP request timed out");
+        assert_eq!(McpError::Closed.to_string(), "MCP server connection closed");
     }
 }

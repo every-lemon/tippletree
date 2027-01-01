@@ -52,6 +52,9 @@
 # [keys]
 # anthropic = "sk-ant-..."
 
+# [marketplace]                 # plugin marketplace index (`tipple plugins search`)
+# index = "https://example.test/tippletree/index.json"
+
 # [secrets]
 # provider = "auto"             # auto | onepassword | bitwarden
 # [secrets.refs]
@@ -68,6 +71,15 @@
 # threads = 8
 # flash_attn = false
 # extra_args = []
+
+# [lsp]                        # language server mappings for the lsp tool
+# timeout_secs = 30
+# diagnostics_timeout_secs = 15
+# [[lsp.server]]              # alias for [[lsp.servers]]; matched in order
+# command = "ruby-lsp"
+# args = []
+# extensions = ["rb", "rake"]
+# env = { NODE_ENV = "development" }
 
 # [tools]
 # default = "ask"               # allow | ask | deny
@@ -188,6 +200,17 @@
 # command = "/home/me/.config/tippletree/hooks/deny-secrets.sh"
 # timeout = 2000
 
+# [review_bots]                 # multi-bot review fan-out (`tipple review --bots`)
+# timeout_secs = 60
+# blocking_severities = ["critical", "high"]
+# [[review_bots.bots]]
+# name = "correctness"
+# focus = "logic and edge cases"
+# prompt = "Look for incorrect behavior and missing cases."
+# provider = "anthropic"
+# model = "claude-sonnet-4-5"
+# timeout_secs = 60
+
 # [review]                      # hunk-by-hunk review gate for write and edit
 # enabled = false
 # auto_approve = false
@@ -241,6 +264,19 @@
 
 # [sessions]
 # auto_prune_days = 30
+
+# [sync_server]                # sync hub written by `tipple sync connect`
+# url = "http://hub.local:8787"
+# token = "..."
+# workspace = "default"
+
+# [workspace]                  # shared team workspace (`tipple workspace`)
+# path = "/shared/team-workspace"
+# user = "alice"
+
+# [multi_repo]                 # repositories used by `tipple multi`
+# repos = ["../api", "../web"]
+# base = "main"
 
 # [sync]
 # remote = "origin"
@@ -352,6 +388,26 @@
 # provider = "anthropic"
 # [roles.tools.task]
 # model = "claude-haiku-4-5"
+
+# [routing]                    # cost/quality tiers layered on roles
+# enabled = true
+# default_tier = "quality"
+# [routing.tiers.quality]
+# model = "claude-sonnet-4-5"
+# provider = "anthropic"
+# reasoning_effort = "high"
+# max_input_cost_per_million = 5.0
+# max_output_cost_per_million = 25.0
+# require_tools = true
+# require_images = false
+# min_context_window = 200000
+# [[routing.tiers.quality.fallback]]
+# provider = "openai"
+# model = "gpt-4.1"
+# [routing.role_tiers]
+# planner = "quality"
+# [routing.tool_tiers]
+# task = "quality"
 
 # [policy]
 # preset = "balanced"           # strict | balanced | yolo

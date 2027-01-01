@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>TippleTree browser QA fixture</title>
+<style>
+  body { margin: 0; font-family: system-ui, sans-serif; background: #0d1f1a; color: #eaf4ee; }
+  main { max-width: 640px; margin: 48px auto; padding: 32px; border: 1px solid #1f7a4c; border-radius: 12px; background: #10261f; }
+  h1 { margin-top: 0; color: #6fcf97; }
+  label { display: block; margin: 16px 0 6px; color: #8fbfa5; }
+  input { width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 8px; border: 1px solid #2e6b4f; background: #0d1f1a; color: #eaf4ee; font-size: 15px; }
+  button { margin-top: 14px; padding: 10px 16px; border-radius: 8px; border: 0; background: #1f7a4c; color: #eaf4ee; font-size: 15px; cursor: pointer; }
+  button.secondary { background: #234136; }
+  #output { margin-top: 18px; font-size: 18px; min-height: 24px; }
+  ul { padding-left: 20px; }
+  li { margin: 4px 0; }
+  .done { color: #8fd6ac; }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="heading">TippleTree QA fixture</h1>
+  <p>Drive this page through the <code>browser</code> tool: type a name, click Greet, add list items, assert text.</p>
+  <label for="name">Name</label>
+  <input id="name" placeholder="Type a name" />
+  <button id="greet">Greet</button>
+  <div id="output"></div>
+  <h2>Queue</h2>
+  <ul id="items"><li>alpha</li><li>beta</li></ul>
+  <button id="add" class="secondary">Add item</button>
+</main>
+<script>
+  const output = document.getElementById('output');
+  let added = 0;
+  document.getElementById('greet').addEventListener('click', () => {
+    const name = document.getElementById('name').value.trim();
+    output.textContent = name ? 'Hello ' + name : 'Hello stranger';
+    output.className = 'done';
+  });
+  document.getElementById('add').addEventListener('click', () => {
+    added += 1;
+    const item = document.createElement('li');
+    item.textContent = 'added-' + added;
+    document.getElementById('items').appendChild(item);
+  });
+</script>
+</body>
+</html>

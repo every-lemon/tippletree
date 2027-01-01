@@ -85,17 +85,48 @@ decision = "deny"
 
 | Field | Meaning |
 | --- | --- |
-| `action` | `read` (read, grep, glob, ls, notebook reads, ast_edit previews), `write` (write, edit, apply_patch, patch, notebook writes and execute, ast_edit writes), or `exec` (shell, background_jobs) |
+| `action` | `read` (read, grep, glob, ls, notebook reads, ast_edit previews, read-only git tools), `write` (write, edit, apply_patch, patch, notebook writes and execute, ast_edit writes, and the path arguments of git tools), or `exec` (shell, background_jobs, and the git tools matched by their equivalent `git …` command) |
 | `pattern` | glob over the target: a workspace-relative path for `read`/`write`, or the command string for `exec` |
 | `decision` | `allow`, `ask`, or `deny` |
 | `name` | optional rule label used in messages and the dry run |
 | `reason` | optional explanation printed with the decision |
 
-Rules are evaluated for every read, write, and exec tool call. A matching
-`deny` rule always wins over a matching `allow` rule; when no rule matches, the
-normal permission defaults apply. Paths are normalized against the workspace
-root (so `./src/../src/lib.rs` and `/abs/path/to/workspace/src/lib.rs` both
-match `src/**`). Invalid rules are reported by `tipple config validate`.
+Git tools are covered too: the mutating ones (`git_stage`, `git_commit`,
+`git_reset`, `git_stash`, `git_tag`, `git_branch`, `git_remote`, `git_sync`,
+`git_merge`, `git_rebase`, `git_worktree`, `git_pr`, `git_cherry_pick`,
+`git_stack`) are matched against `exec` rules by the equivalent command, such
+as `git push`, `git add -- <paths>`, or `git reset --hard <ref>`, and their
+path arguments are checked against `write` rules; `git_status`, `git_diff`,
+`git_log`, and `git_blame` use `read` rules. A `deny` on either the command or
+a path blocks the call.
+
+Rules are evaluated for every read, write, and exec tool call. Precedence is
+`deny` over `ask` over `allow`; when no rule matches, the normal permission
+defaults apply. Paths are normalized against the workspace root (so
+`./src/../src/lib.rs` and `/abs/path/to/workspace/src/lib.rs` both match
+`src/**`). Invalid rules are reported by `tipple config validate`.
+
+For `exec`, an `allow` rule only covers a plain command: when the command
+contains shell operators (`&&`, `||`, `;`, `|`, `>`/`<`, backticks, or `$(…)`)
+the allow rule is skipped unless the pattern itself names an operator. So
+`cargo test*` allows `cargo test --all` but not `cargo test && rm -rf /`, and an
+explicit pattern such as `cargo test && *` covers the chained form. `deny`
+rules still match the whole command string.
+
+An `exec` allow rule also inspects path-like arguments in the command. If any path matches a `read` or `write` deny rule, the shell call is denied. Paths that expand outside the workspace through `$HOME`, `${HOME}`, or `~`, and paths with unresolved variable expansions, ask for approval instead of running under an exec allow rule.
+
+Rules are evaluated for every read, write, and exec tool call. Git tools are
+mapped to their equivalent command and paths: `git_sync` (`push`/`pull`/`fetch`),
+`git_commit`, `git_merge`, `git_rebase`, `git_stash`, `git_tag`, `git_branch`,
+`git_remote`, `git_worktree`, `git_reset`, and `git_stage` are checked against
+`exec` rules with targets like `git push` or `git commit`, and the `paths` of
+`git_stage` / `git_reset` are checked against `write` rules; read-only git
+tools (`git_status`, `git_diff`, `git_log`, `git_blame`) map to `read` rules
+against the workspace root. A matching `deny` rule always wins over a matching
+`allow` rule; when no rule matches, the normal permission defaults apply.
+Paths are normalized against the workspace root (so `./src/../src/lib.rs` and
+`/abs/path/to/workspace/src/lib.rs` both match `src/**`). Invalid rules are
+reported by `tipple config validate`.
 
 Dry-run an action against the configured rules:
 

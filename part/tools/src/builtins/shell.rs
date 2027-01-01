@@ -6,11 +6,12 @@ use std::time::Duration;
 use serde_json::{json, Value};
 use tokio::sync::Mutex;
 
+use crate::container::TaskContainer;
 use crate::registry::Tool;
 use crate::shell_session::ShellSession;
 use crate::types::{ToolContext, ToolDisplay, ToolError, ToolKind, ToolOutput};
 use crate::util::{first_lines, truncate_output};
-use tipple_sandbox::{apply_limits, kill_process_group, PathMode};
+use tipple_sandbox::{kill_process_group, PathMode};
 
 pub const DEFAULT_TIMEOUT_MS: u64 = 120_000;
 const MAX_OUTPUT_CHARS: usize = 100_000;
@@ -37,13 +38,65 @@ fn with_triage(mut output: ToolOutput, command: &str, exit_code: i32) -> ToolOut
 
 pub struct ShellTool {
     session: Arc<Mutex<Option<ShellSession>>>,
+    container: Arc<Mutex<Option<TaskContainer>>>,
 }
 
 impl ShellTool {
     pub fn new() -> Self {
         Self {
             session: Arc::new(Mutex::new(None)),
+            container: Arc::new(Mutex::new(None)),
         }
+    }
+}
+
+impl ShellTool {
+    async fn run_in_container(
+        &self,
+        file: tipple_config::EnvironmentFile,
+        cwd: &Path,
+        command: &str,
+        timeout_ms: u64,
+    ) -> ToolOutput {
+        let mut guard = self.container.lock().await;
+        let needs_start = match guard.as_ref() {
+            Some(existing) => existing.workspace() != file.root,
+            None => true,
+        };
+        if needs_start {
+            *guard = None;
+            match TaskContainer::start(&file, cwd, "shell").await {
+                Ok(container) => *guard = Some(container),
+                Err(err) => {
+                    return ToolOutput::error(ToolKind::Shell, "shell", err.to_string());
+                }
+            }
+        }
+        let run = match guard.as_ref() {
+            Some(container) => container.exec(command, Some(cwd), Some(timeout_ms)).await,
+            None => return ToolOutput::error(ToolKind::Shell, "shell", "container unavailable"),
+        };
+        let run = match run {
+            Ok(run) => run,
+            Err(err) => return ToolOutput::error(ToolKind::Shell, "shell", err.to_string()),
+        };
+        let mut content = truncate_output(&run.output, MAX_OUTPUT_CHARS);
+        if content.is_empty() {
+            content = format!("exited with status {}", run.exit_code);
+        }
+        if run.exit_code != 0 && !run.timed_out {
+            record_failure(cwd, command, run.exit_code, &content);
+        }
+        let preview = first_lines(&content, 12);
+        let output = ToolOutput {
+            content,
+            is_error: run.exit_code != 0 || run.timed_out,
+            display: ToolDisplay::new(ToolKind::Shell, command.to_string()).with_preview(preview),
+            images: Vec::new(),
+            usage: None,
+            cost_usd: None,
+        };
+        with_triage(output, command, run.exit_code)
     }
 }
 
@@ -145,6 +198,19 @@ impl Tool for ShellTool {
                 Err(err) => Ok(ToolOutput::error(ToolKind::Shell, "shell", err.to_string())),
             };
         }
+        match tipple_config::discover_environment(&cwd) {
+            Ok(Some(file)) => {
+                return Ok(self.run_in_container(file, &cwd, command, timeout_ms).await);
+            }
+            Ok(None) => {}
+            Err(err) => {
+                return Ok(ToolOutput::error(
+                    ToolKind::Shell,
+                    "shell",
+                    format!("container sandbox: {err}"),
+                ));
+            }
+        }
         let persistent = loaded_config.tools.shell.persistent;
         if persistent {
             let mut guard = self.session.lock().await;
@@ -216,36 +282,37 @@ impl Tool for ShellTool {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .process_group(0);
+            .kill_on_drop(true);
+        tipple_sandbox::isolate_process_group(&mut command_builder);
         if let Some(sandbox) = &ctx.sandbox {
             command_builder.env_clear();
             for (key, value) in sandbox.scrubbed_env() {
                 command_builder.env(key, value);
             }
             let limits = *sandbox.limits();
-            if !limits.is_empty() {
-                unsafe {
-                    command_builder.pre_exec(move || {
-                        apply_limits(&limits);
-                        Ok(())
-                    });
-                }
-            }
+            tipple_sandbox::apply_start_limits(&mut command_builder, &limits);
         }
 
         let child = command_builder
             .spawn()
             .map_err(|err| ToolError::Io(err.to_string()))?;
         let process_id = child.id();
+        let mut process_group = ProcessGroup::new(process_id);
 
         let output =
             match tokio::time::timeout(Duration::from_millis(timeout_ms), child.wait_with_output())
                 .await
             {
-                Ok(Ok(output)) => output,
-                Ok(Err(err)) => return Err(ToolError::Io(err.to_string())),
+                Ok(Ok(output)) => {
+                    process_group.disarm();
+                    output
+                }
+                Ok(Err(err)) => {
+                    process_group.disarm();
+                    return Err(ToolError::Io(err.to_string()));
+                }
                 Err(_) => {
+                    process_group.disarm();
                     if let Some(pid) = process_id {
                         kill_process_group(pid);
                     }
@@ -292,9 +359,59 @@ impl Tool for ShellTool {
     }
 }
 
+struct ProcessGroup {
+    pid: Option<u32>,
+}
+
+impl ProcessGroup {
+    fn new(pid: Option<u32>) -> Self {
+        Self { pid }
+    }
+
+    fn disarm(&mut self) {
+        self.pid = None;
+    }
+}
+
+impl Drop for ProcessGroup {
+    fn drop(&mut self) {
+        if let Some(pid) = self.pid.take() {
+            kill_process_group(pid);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn process_group_guard_kills_children_when_dropped() {
+        use std::os::unix::process::CommandExt;
+        let mut command = std::process::Command::new("bash");
+        command
+            .arg("-c")
+            .arg("sleep 30 & wait")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        command.process_group(0);
+        let mut child = command.spawn().unwrap();
+        let pid = child.id();
+        {
+            let _group = ProcessGroup::new(Some(pid));
+        }
+        for _ in 0..100 {
+            if let Some(status) = child.try_wait().unwrap() {
+                assert!(!status.success());
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let _ = child.kill();
+        panic!("process group {pid} survived the guard drop");
+    }
 
     #[tokio::test]
     async fn persistent_shell_keeps_state_between_tool_calls() {

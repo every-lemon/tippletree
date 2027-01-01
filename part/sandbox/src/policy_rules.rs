@@ -197,11 +197,119 @@ impl PolicyRuleSet {
     }
 
     pub fn evaluate(&self, action: PolicyAction, target: &str, root: &Path) -> PolicyEvaluation {
+        self.evaluate_with_home(action, target, root, default_home().as_deref())
+    }
+
+    pub fn evaluate_with_home(
+        &self,
+        action: PolicyAction,
+        target: &str,
+        root: &Path,
+        home: Option<&Path>,
+    ) -> PolicyEvaluation {
+        if action == PolicyAction::Exec {
+            if let Some(denied) = self.exec_path_denial(target, root, home) {
+                return denied;
+            }
+        }
+        let mut evaluation = self.evaluate_rules(action, target, root);
+        if action == PolicyAction::Exec && evaluation.allowed() {
+            if let Some(reason) = self.exec_path_risks(target, root, home) {
+                evaluation.decision = Some(PolicyDecision::Ask);
+                evaluation.rule = None;
+                evaluation.explanation = format!("ask exec `{}`: {reason}", evaluation.target);
+            }
+        }
+        evaluation
+    }
+
+    fn exec_path_denial(
+        &self,
+        command: &str,
+        root: &Path,
+        home: Option<&Path>,
+    ) -> Option<PolicyEvaluation> {
+        for raw in command_paths(command) {
+            let Some(expanded) = expand_path_token(&raw, home) else {
+                continue;
+            };
+            for action in [PolicyAction::Read, PolicyAction::Write] {
+                let resolution = self.evaluate_rules(action, &expanded.to_string_lossy(), root);
+                if !resolution.denied() {
+                    continue;
+                }
+                let rule = resolution.rule.clone();
+                let rule_label = rule.as_ref().map(|rule| rule.label()).unwrap_or_default();
+                let rule_pattern = rule
+                    .as_ref()
+                    .map(|rule| rule.pattern.clone())
+                    .unwrap_or_default();
+                let path_action = action.label();
+                let explanation = format!(
+                    "deny exec `{}`: path `{raw}` is denied by {path_action} rule `{rule_label}` ({rule_pattern})",
+                    command.trim()
+                );
+                return Some(PolicyEvaluation {
+                    action: PolicyAction::Exec,
+                    target: command.trim().to_string(),
+                    decision: Some(PolicyDecision::Deny),
+                    rule,
+                    matching: resolution.matching,
+                    explanation,
+                });
+            }
+        }
+        None
+    }
+
+    fn exec_path_risks(&self, command: &str, root: &Path, home: Option<&Path>) -> Option<String> {
+        for raw in command_paths(command) {
+            let Some(expanded) = expand_path_token(&raw, home) else {
+                return Some(format!(
+                    "path `{raw}` uses an unresolved variable expansion"
+                ));
+            };
+            let resolved = if expanded.is_absolute() {
+                normalize_lexical(&expanded)
+            } else {
+                normalize_lexical(&root.join(&expanded))
+            };
+            let read = self.evaluate_rules(PolicyAction::Read, &resolved.to_string_lossy(), root);
+            let write = self.evaluate_rules(PolicyAction::Write, &resolved.to_string_lossy(), root);
+            if read.denied() || write.denied() {
+                continue;
+            }
+            if resolved.starts_with(root) {
+                continue;
+            }
+            if read.allowed() || write.allowed() {
+                continue;
+            }
+            return Some(format!(
+                "path `{raw}` resolves outside the workspace without a path allow rule"
+            ));
+        }
+        None
+    }
+
+    fn evaluate_rules(&self, action: PolicyAction, target: &str, root: &Path) -> PolicyEvaluation {
         let candidates = target_candidates(action, target, root);
+        let chained = action == PolicyAction::Exec && has_shell_operator(target);
         let matched: Vec<&PolicyRule> = self
             .rules
             .iter()
-            .filter(|rule| rule.action == action && matches_any(&rule.pattern, &candidates))
+            .filter(|rule| {
+                if rule.action != action || !matches_any(&rule.pattern, &candidates) {
+                    return false;
+                }
+                if chained
+                    && rule.decision == PolicyDecision::Allow
+                    && !has_shell_operator(&rule.pattern)
+                {
+                    return false;
+                }
+                true
+            })
             .collect();
         let deny = matched
             .iter()
@@ -226,7 +334,32 @@ impl PolicyRuleSet {
     }
 
     pub fn evaluate_tool(&self, tool: &str, args: &Value, root: &Path) -> Option<PolicyEvaluation> {
+        self.evaluate_tool_with_home(tool, args, root, default_home().as_deref())
+    }
+
+    pub fn evaluate_tool_with_home(
+        &self,
+        tool: &str,
+        args: &Value,
+        root: &Path,
+        home: Option<&Path>,
+    ) -> Option<PolicyEvaluation> {
         if self.rules.is_empty() {
+            return None;
+        }
+        if let Some(evaluations) = self.evaluate_git_tool(tool, args, root) {
+            if let Some(denied) = evaluations.iter().find(|evaluation| evaluation.denied()) {
+                return Some(denied.clone());
+            }
+            if let Some(ask) = evaluations
+                .iter()
+                .find(|evaluation| evaluation.decision == Some(PolicyDecision::Ask))
+            {
+                return Some(ask.clone());
+            }
+            if evaluations.iter().all(|evaluation| evaluation.allowed()) {
+                return evaluations.into_iter().next();
+            }
             return None;
         }
         let action = tool_action(tool, args)?;
@@ -249,8 +382,192 @@ impl PolicyRuleSet {
             return None;
         }
         let target = tool_target(tool, args)?;
-        Some(self.evaluate(action, &target, root))
+        Some(self.evaluate_with_home(action, &target, root, home))
     }
+
+    fn evaluate_git_tool(
+        &self,
+        tool: &str,
+        args: &Value,
+        root: &Path,
+    ) -> Option<Vec<PolicyEvaluation>> {
+        if !tool.starts_with("git_") {
+            return None;
+        }
+        if matches!(tool, "git_status" | "git_diff" | "git_log" | "git_blame") {
+            return Some(vec![self.evaluate(PolicyAction::Read, ".", root)]);
+        }
+        let mut evaluations = Vec::new();
+        for command in git_exec_targets(tool, args) {
+            evaluations.push(self.evaluate(PolicyAction::Exec, &command, root));
+        }
+        for path in git_write_paths(tool, args) {
+            evaluations.push(self.evaluate(PolicyAction::Write, &path, root));
+        }
+        if evaluations.is_empty() {
+            return None;
+        }
+        Some(evaluations)
+    }
+}
+
+fn string_arg<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
+    args.get(key).and_then(Value::as_str)
+}
+
+fn git_exec_targets(tool: &str, args: &Value) -> Vec<String> {
+    let action = string_arg(args, "action").unwrap_or("");
+    let command = match tool {
+        "git_sync" => match action {
+            "fetch" => "git fetch",
+            "pull" => "git pull",
+            "push" => "git push",
+            _ => return Vec::new(),
+        },
+        "git_merge" => match action {
+            "abort" => "git merge --abort",
+            "status" => "git merge --status",
+            _ => "git merge",
+        },
+        "git_rebase" => match action {
+            "continue" => "git rebase --continue",
+            "abort" => "git rebase --abort",
+            "status" => "git rebase --status",
+            _ => "git rebase",
+        },
+        "git_stage" => match action {
+            "unstage" => "git restore --staged",
+            _ => "git add",
+        },
+        "git_commit" => {
+            if args.get("amend").and_then(Value::as_bool).unwrap_or(false) {
+                "git commit --amend"
+            } else {
+                "git commit"
+            }
+        }
+        "git_reset" => match action {
+            "restore-staged" => "git restore --staged",
+            "restore-worktree" => "git restore",
+            _ => "git reset",
+        },
+        "git_stash" => match action {
+            "list" => "git stash list",
+            "pop" => "git stash pop",
+            "apply" => "git stash apply",
+            "drop" => "git stash drop",
+            "clear" => "git stash clear",
+            _ => "git stash push",
+        },
+        "git_tag" => match action {
+            "list" => "git tag",
+            "delete" => "git tag -d",
+            _ => "git tag",
+        },
+        "git_branch" => match action {
+            "switch" => "git checkout",
+            "delete" => "git branch -d",
+            "rename" => "git branch -m",
+            _ => "git branch",
+        },
+        "git_remote" => match action {
+            "add" => "git remote add",
+            "remove" => "git remote remove",
+            "rename" => "git remote rename",
+            _ => "git remote",
+        },
+        "git_worktree" => match action {
+            "add" => "git worktree add",
+            "remove" => "git worktree remove",
+            _ => "git worktree list",
+        },
+        "git_pr" => "gh pr create",
+        "git_cherry_pick" => "git cherry-pick",
+        "git_stack" => "git stack",
+        _ => return Vec::new(),
+    };
+    vec![command.to_string()]
+}
+
+fn git_write_paths(tool: &str, args: &Value) -> Vec<String> {
+    if !matches!(tool, "git_stage" | "git_reset") {
+        return Vec::new();
+    }
+    args.get("paths")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn default_home() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(PathBuf::from)
+}
+
+fn command_paths(command: &str) -> Vec<String> {
+    let mut paths: Vec<String> = Vec::new();
+    for raw in command.split_whitespace() {
+        let token = raw.trim_matches(|character: char| {
+            matches!(
+                character,
+                '"' | '\'' | ',' | ';' | '(' | ')' | '[' | ']' | '{' | '}'
+            )
+        });
+        let token = token.trim_start_matches(['>', '<']);
+        if token.is_empty() {
+            continue;
+        }
+        let mut variants = vec![token.to_string()];
+        if let Some((_, value)) = token.split_once('=') {
+            variants.push(value.to_string());
+        }
+        for candidate in variants {
+            if candidate.is_empty()
+                || candidate.starts_with('-')
+                || candidate.contains("://")
+                || !(candidate.starts_with('~')
+                    || candidate.starts_with('$')
+                    || candidate.contains('/'))
+            {
+                continue;
+            }
+            if !paths.contains(&candidate) {
+                paths.push(candidate);
+            }
+        }
+    }
+    paths
+}
+
+fn expand_path_token(raw: &str, home: Option<&Path>) -> Option<PathBuf> {
+    let mut value = raw.trim().to_string();
+    if value.is_empty() || value.contains('`') || value.contains("$(") {
+        return None;
+    }
+    if value == "~" || value.starts_with("~/") {
+        let home = home?;
+        let rest = &value[1..];
+        let rest = rest.strip_prefix('/').unwrap_or(rest);
+        value = if rest.is_empty() {
+            home.to_string_lossy().to_string()
+        } else {
+            home.join(rest).to_string_lossy().to_string()
+        };
+    }
+    if value.contains("$HOME") || value.contains("${HOME}") {
+        let home = home?;
+        let home = home.to_string_lossy().to_string();
+        value = value.replace("${HOME}", &home).replace("$HOME", &home);
+    }
+    if value.contains('$') {
+        return None;
+    }
+    Some(PathBuf::from(value))
 }
 
 struct Candidates {
@@ -291,10 +608,55 @@ fn target_candidates(action: PolicyAction, target: &str, root: &Path) -> Candida
     if !values.contains(&trimmed.to_string()) {
         values.push(trimmed.to_string());
     }
+    if let Some(canonical) = resolve_symlinks(&joined) {
+        let canonical_root =
+            std::fs::canonicalize(root).unwrap_or_else(|_| normalize_lexical(root));
+        let canonical_relative = canonical
+            .strip_prefix(&canonical_root)
+            .map(|path| path.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_else(|_| canonical.to_string_lossy().replace('\\', "/"));
+        if !canonical_relative.is_empty() && !values.contains(&canonical_relative) {
+            values.push(canonical_relative);
+        }
+        let canonical_absolute = canonical.to_string_lossy().replace('\\', "/");
+        if !values.contains(&canonical_absolute) {
+            values.push(canonical_absolute);
+        }
+    }
     Candidates {
         primary: relative,
         values,
     }
+}
+
+fn resolve_symlinks(path: &Path) -> Option<PathBuf> {
+    if let Ok(canonical) = std::fs::canonicalize(path) {
+        return Some(canonical);
+    }
+    let mut suffix: Vec<std::ffi::OsString> = Vec::new();
+    let mut current = path;
+    while let Some(parent) = current.parent() {
+        if let Some(name) = current.file_name() {
+            suffix.push(name.to_os_string());
+        }
+        if let Ok(canonical) = std::fs::canonicalize(parent) {
+            let mut base = canonical;
+            for part in suffix.iter().rev() {
+                base.push(part);
+            }
+            return Some(normalize_lexical(&base));
+        }
+        current = parent;
+    }
+    None
+}
+
+const SHELL_OPERATORS: [&str; 9] = ["&&", "||", ";", "|", "`", "$(", ">", "<", "\n"];
+
+fn has_shell_operator(command: &str) -> bool {
+    SHELL_OPERATORS
+        .iter()
+        .any(|operator| command.contains(operator))
 }
 
 fn matches_any(pattern: &str, candidates: &Candidates) -> bool {
@@ -413,6 +775,46 @@ mod tests {
 
     fn root() -> PathBuf {
         PathBuf::from("/workspace/project")
+    }
+
+    #[test]
+    fn git_tools_are_checked_against_exec_and_write_rules() {
+        let rules = PolicyRuleSet::from_config(&[
+            config("exec", "git push*", "deny"),
+            config("exec", "git commit*", "allow"),
+            config("write", "secrets/**", "deny"),
+            config("read", "*", "allow"),
+        ])
+        .unwrap();
+        let push = rules
+            .evaluate_tool("git_sync", &json!({"action": "push"}), &root())
+            .unwrap();
+        assert!(push.denied(), "{}", push.explanation);
+        assert_eq!(push.action, PolicyAction::Exec);
+        let fetch = rules.evaluate_tool("git_sync", &json!({"action": "fetch"}), &root());
+        assert!(fetch.map(|evaluation| !evaluation.denied()).unwrap_or(true));
+
+        let staged = rules
+            .evaluate_tool(
+                "git_stage",
+                &json!({"action": "stage", "paths": ["secrets/token.txt", "src/lib.rs"]}),
+                &root(),
+            )
+            .unwrap();
+        assert!(staged.denied(), "{}", staged.explanation);
+        assert_eq!(staged.action, PolicyAction::Write);
+
+        let commit = rules
+            .evaluate_tool("git_commit", &json!({"message": "x"}), &root())
+            .unwrap();
+        assert!(commit.allowed());
+        assert_eq!(commit.action, PolicyAction::Exec);
+
+        let status = rules
+            .evaluate_tool("git_status", &json!({}), &root())
+            .unwrap();
+        assert!(status.allowed());
+        assert_eq!(status.action, PolicyAction::Read);
     }
 
     #[test]
@@ -562,6 +964,38 @@ mod tests {
     }
 
     #[test]
+    fn exec_allow_rules_skip_chained_commands_unless_the_pattern_covers_them() {
+        let rules = PolicyRuleSet::from_config(&[config("exec", "cargo test*", "allow")]).unwrap();
+        assert!(rules
+            .evaluate(PolicyAction::Exec, "cargo test --all", &root())
+            .allowed());
+        for command in [
+            "cargo test && rm -rf /",
+            "cargo test; cat ~/.ssh/id_rsa",
+            "cargo test | sh",
+            "cargo test $(whoami)",
+            "cargo test `id`",
+            "cargo test > /tmp/out",
+        ] {
+            let evaluation = rules.evaluate(PolicyAction::Exec, command, &root());
+            assert_eq!(evaluation.decision, None, "{command} matched an allow rule");
+        }
+        let explicit =
+            PolicyRuleSet::from_config(&[config("exec", "cargo test && *", "allow")]).unwrap();
+        assert!(explicit
+            .evaluate(PolicyAction::Exec, "cargo test && cargo build", &root())
+            .allowed());
+        let denied = PolicyRuleSet::from_config(&[
+            config("exec", "cargo test*", "allow"),
+            config("exec", "*", "deny"),
+        ])
+        .unwrap();
+        assert!(denied
+            .evaluate(PolicyAction::Exec, "cargo test && rm -rf /", &root())
+            .denied());
+    }
+
+    #[test]
     fn ast_edit_and_notebook_map_to_read_or_write_targets() {
         let rules = PolicyRuleSet::from_config(&[
             config("write", "secrets/**", "deny"),
@@ -615,6 +1049,37 @@ mod tests {
         assert!(no_path.target.is_empty());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_targets_are_matched_by_their_real_path() {
+        use std::os::unix::fs::symlink;
+        let base = std::env::temp_dir().join(format!(
+            "tipple-policy-symlink-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(base.join("secrets")).unwrap();
+        std::fs::create_dir_all(base.join("docs")).unwrap();
+        std::fs::write(base.join("secrets/token.txt"), "secret").unwrap();
+        std::fs::write(base.join("docs/readme.md"), "hello").unwrap();
+        symlink("../secrets/token.txt", base.join("docs/note.md")).unwrap();
+        symlink("readme.md", base.join("docs/alias.md")).unwrap();
+        let rules = PolicyRuleSet::from_config(&[config("write", "secrets/**", "deny")]).unwrap();
+        let denied = rules.evaluate(PolicyAction::Write, "docs/note.md", &base);
+        assert!(denied.denied(), "{}", denied.explanation);
+        assert_eq!(denied.target, "docs/note.md");
+        let allowed = rules.evaluate(PolicyAction::Write, "docs/alias.md", &base);
+        assert_eq!(allowed.decision, None);
+        let absolute = format!("{}/docs/note.md", base.display());
+        assert!(rules
+            .evaluate(PolicyAction::Write, &absolute, &base)
+            .denied());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     #[test]
     fn invalid_rule_configs_are_rejected_with_the_index() {
         let err = PolicyRuleSet::from_config(&[config("write", "src/**", "maybe")]).unwrap_err();
@@ -624,5 +1089,89 @@ mod tests {
         assert!(err.contains("unknown action"), "{err}");
         let err = PolicyRuleSet::from_config(&[config("read", "   ", "allow")]).unwrap_err();
         assert!(err.contains("must not be empty"), "{err}");
+    }
+
+    #[test]
+    fn exec_allow_rules_respect_read_and_write_path_denies() {
+        let rules = PolicyRuleSet::from_config(&[
+            config("exec", "cat *", "allow"),
+            config("read", "secrets/**", "deny"),
+            config("write", "protected/**", "deny"),
+        ])
+        .unwrap();
+        let home = PathBuf::from("/home/ada");
+        let denied = rules.evaluate_with_home(
+            PolicyAction::Exec,
+            "cat secrets/key.txt",
+            &root(),
+            Some(&home),
+        );
+        assert!(denied.denied());
+        assert!(denied.explanation.contains("secrets/key.txt"));
+        assert!(denied.explanation.contains("read rule"));
+        let write_denied = rules.evaluate_with_home(
+            PolicyAction::Exec,
+            "cat protected/data.txt",
+            &root(),
+            Some(&home),
+        );
+        assert!(write_denied.denied());
+        let allowed =
+            rules.evaluate_with_home(PolicyAction::Exec, "cat src/lib.rs", &root(), Some(&home));
+        assert!(allowed.allowed());
+    }
+
+    #[test]
+    fn exec_allow_rules_do_not_cover_home_or_expanded_secret_paths() {
+        let rules = PolicyRuleSet::from_config(&[
+            config("exec", "cat *", "allow"),
+            config("read", "**/.ssh/**", "deny"),
+        ])
+        .unwrap();
+        let home = PathBuf::from("/home/ada");
+        for command in [
+            "cat $HOME/.ssh/id_rsa",
+            "cat ${HOME}/.ssh/id_rsa",
+            "cat ~/.ssh/id_rsa",
+        ] {
+            let evaluation =
+                rules.evaluate_with_home(PolicyAction::Exec, command, &root(), Some(&home));
+            assert!(evaluation.denied(), "{command}: {}", evaluation.explanation);
+        }
+        let unruled = PolicyRuleSet::from_config(&[config("exec", "cat *", "allow")]).unwrap();
+        let outside = unruled.evaluate_with_home(
+            PolicyAction::Exec,
+            "cat $HOME/notes.txt",
+            &root(),
+            Some(&home),
+        );
+        assert_eq!(outside.decision, Some(PolicyDecision::Ask));
+        assert!(outside.explanation.contains("outside the workspace"));
+        let unknown = unruled.evaluate_with_home(
+            PolicyAction::Exec,
+            "cat $SECRET_PATH/notes.txt",
+            &root(),
+            Some(&home),
+        );
+        assert_eq!(unknown.decision, Some(PolicyDecision::Ask));
+        assert!(unknown.explanation.contains("unresolved variable"));
+        let spaced = unruled.evaluate_with_home(
+            PolicyAction::Exec,
+            "cat --file=/etc/hosts",
+            &root(),
+            Some(&home),
+        );
+        assert_eq!(spaced.decision, Some(PolicyDecision::Ask));
+    }
+
+    #[test]
+    fn path_deny_rules_apply_to_shell_commands_even_without_exec_rules() {
+        let rules = PolicyRuleSet::from_config(&[config("read", "secrets/**", "deny")]).unwrap();
+        let evaluation =
+            rules.evaluate_with_home(PolicyAction::Exec, "cat secrets/token.txt", &root(), None);
+        assert!(evaluation.denied());
+        assert!(evaluation.explanation.contains("read rule"));
+        let safe = rules.evaluate_with_home(PolicyAction::Exec, "cat src/main.rs", &root(), None);
+        assert_eq!(safe.decision, None);
     }
 }
