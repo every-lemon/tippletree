@@ -161,7 +161,7 @@ async fn fans_out_to_every_bot_and_merges_findings() {
     let prompts = correctness.prompts();
     assert_eq!(prompts.len(), 1);
     assert!(prompts[0].contains("correctness review bot"));
-    assert!(prompts[0].contains("logic errors"));
+    assert!(prompts[0].contains("Focus only on correctness issues."));
     assert!(prompts[0].contains("src/lib.rs"));
     let text = format_report(&report);
     assert!(text.contains("review bots (2):"));
