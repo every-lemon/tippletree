@@ -359,6 +359,7 @@ mod tests {
             general: GeneralConfig::default(),
             providers: BTreeMap::new(),
             local: Default::default(),
+            secrets: Default::default(),
             tools: ToolsConfig::default(),
             mcp: Default::default(),
             compaction: Default::default(),

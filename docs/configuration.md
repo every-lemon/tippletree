@@ -130,7 +130,8 @@ Keys resolve in this order:
 
 1. `<PROVIDER>_API_KEY` environment variable
 2. the active secret store (OS keychain, else `secrets.toml`)
-3. `providers.<name>.api_key` in `config.toml` (legacy plaintext)
+3. a `[secrets] refs` entry read from 1Password or Bitwarden
+4. `providers.<name>.api_key` in `config.toml` (legacy plaintext)
 
 `tipple auth status` shows the resolved source for every provider plus the
 backend in use. `tipple auth remove <provider>` deletes the stored key and any
@@ -138,6 +139,33 @@ plaintext copy in `config.toml`. `TIPPLETREE_KEYCHAIN=off` (also `file` or
 `false`) forces the secure file fallback; `TIPPLETREE_KEYCHAIN_PROGRAM` points
 the keychain backend at a specific helper binary; `TIPPLETREE_SECRETS_FILE`
 relocates the fallback file.
+
+### `[secrets]`
+
+Keep provider keys in 1Password or Bitwarden instead of `config.toml`. Each
+provider points at a reference; the value is read through the vendor CLI when
+the provider resolves a key, and nothing is cached to disk.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `provider` | `"auto"` \| `"onepassword"` \| `"bitwarden"` \| `"off"` | `"auto"` | which manager may be used; `auto` follows the reference prefix, `off` disables lookups |
+| `refs` | table of provider → reference | `{}` | `op://vault/item/field` for 1Password, `bw:<item>` (password) or `bw:<item>:<field>` for Bitwarden |
+
+```toml
+[secrets]
+provider = "auto"
+
+[secrets.refs]
+anthropic = "op://Private/Anthropic/credential"
+openai = "bw:openai-api-key"
+```
+
+1Password references run `op read <reference>`, which uses the signed-in `op`
+session or `OP_SERVICE_ACCOUNT_TOKEN`. Bitwarden references run
+`bw get password <item>` (or `bw get <field> <item>`), which needs an unlocked
+session in `BW_SESSION`. `tipple config validate` reports an unknown
+`secrets.provider` and any reference that is not an `op://` or `bw:` form.
+See [secrets.md](secrets.md) for the lookup order and CLI setup.
 
 ### Config profiles
 

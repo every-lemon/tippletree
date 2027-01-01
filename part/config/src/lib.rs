@@ -17,6 +17,7 @@ pub mod install;
 pub mod plugins;
 pub mod profiles;
 pub mod reload;
+pub mod secret_manager;
 pub mod secrets;
 pub mod skills;
 pub mod telemetry;
@@ -47,6 +48,11 @@ pub use profiles::{
     SAFE_MODE_MARKER,
 };
 pub use reload::{ConfigWatcher, ReloadOutcome};
+pub use secret_manager::{
+    describe_reference, lookup_secret_manager, lookup_secret_manager_with, manager_allowed,
+    parse_reference, run_program, secret_manager_installed, SecretManager, SecretQuery,
+    SecretsConfig,
+};
 pub use secrets::{
     default_store, default_store_for, delete_api_key, lookup_api_key, lookup_api_key_in,
     secret_account, store_api_key, FileStore, KeychainStore, SecretBackendKind, SecretError,
@@ -1314,6 +1320,7 @@ pub struct Config {
     pub audit: AuditLogConfig,
     pub remote: RemoteConfig,
     pub semantic_search: SemanticSearchConfig,
+    pub secrets: SecretsConfig,
     #[serde(default)]
     pub keys: BTreeMap<String, String>,
 }
@@ -1325,6 +1332,7 @@ impl Default for Config {
             general: GeneralConfig::default(),
             providers: BTreeMap::new(),
             local: LocalConfig::default(),
+            secrets: SecretsConfig::default(),
             tools: ToolsConfig::default(),
             mcp: McpConfig::default(),
             compaction: CompactionConfig::default(),
@@ -1638,7 +1646,14 @@ pub fn resolve_api_key_with_store(
     store: &dyn SecretStore,
 ) -> Option<String> {
     resolve_api_key_with(config, provider, lookup, &|provider| {
-        lookup_api_key_in(store, provider).ok().flatten()
+        lookup_api_key_in(store, provider)
+            .ok()
+            .flatten()
+            .or_else(|| {
+                lookup_secret_manager(&config.secrets, provider)
+                    .ok()
+                    .flatten()
+            })
     })
 }
 
