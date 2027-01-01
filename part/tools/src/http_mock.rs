@@ -38,6 +38,29 @@ pub struct MockRouteTable {
     pub route: Vec<MockRoute>,
 }
 
+pub fn validate_routes(routes: &[MockRoute]) -> Result<(), String> {
+    for route in routes {
+        let path = route.path.trim();
+        if path.is_empty() {
+            return Err("mock route has an empty path".to_string());
+        }
+        if !path.starts_with('/') {
+            return Err(format!("mock route path `{path}` must start with `/`"));
+        }
+        if path.contains('?') {
+            return Err(format!(
+                "mock route path `{path}` must not contain a query string (queries are ignored when matching)"
+            ));
+        }
+        if let Err(err) = glob::Pattern::new(path) {
+            return Err(format!(
+                "mock route path `{path}` is not a valid pattern: {err}"
+            ));
+        }
+    }
+    Ok(())
+}
+
 impl MockRouteTable {
     pub fn parse(text: &str) -> Result<Vec<MockRoute>, String> {
         let table: MockRouteTable =
@@ -45,6 +68,7 @@ impl MockRouteTable {
         if table.route.is_empty() {
             return Err("mock route file has no [[route]] entries".to_string());
         }
+        validate_routes(&table.route)?;
         Ok(table.route)
     }
 }
@@ -72,6 +96,7 @@ impl MockServer {
     }
 
     pub fn start_on(addr: &str, routes: Vec<MockRoute>) -> Result<Self, String> {
+        validate_routes(&routes)?;
         let listener = TcpListener::bind(addr)
             .map_err(|err| format!("cannot bind mock server on {addr}: {err}"))?;
         let local = listener
@@ -296,6 +321,34 @@ mod tests {
             headers: BTreeMap::from([("Content-Type".to_string(), "application/json".to_string())]),
             body: body.to_string(),
         }
+    }
+
+    #[test]
+    fn route_table_rejects_paths_that_can_never_match() {
+        let missing_slash = MockRouteTable::parse("[[route]]\npath = \"users\"\n").unwrap_err();
+        assert!(
+            missing_slash.contains("must start with `/`"),
+            "{missing_slash}"
+        );
+        let with_query =
+            MockRouteTable::parse("[[route]]\npath = \"/users?page=1\"\n").unwrap_err();
+        assert!(with_query.contains("query string"), "{with_query}");
+        let bad_pattern = MockRouteTable::parse("[[route]]\npath = \"/users/[\"\n").unwrap_err();
+        assert!(bad_pattern.contains("not a valid pattern"), "{bad_pattern}");
+        let empty = MockRouteTable::parse("[[route]]\npath = \"\"\n").unwrap_err();
+        assert!(empty.contains("empty path"), "{empty}");
+    }
+
+    #[test]
+    fn server_start_rejects_invalid_routes() {
+        let err = match MockServer::start(vec![MockRoute {
+            path: "users".to_string(),
+            ..MockRoute::default()
+        }]) {
+            Ok(_) => panic!("an invalid route should not start a server"),
+            Err(err) => err,
+        };
+        assert!(err.contains("must start with `/`"), "{err}");
     }
 
     #[test]

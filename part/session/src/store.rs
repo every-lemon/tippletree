@@ -171,6 +171,8 @@ pub(crate) enum RawLine {
         origin_id: Option<String>,
         #[serde(default)]
         label: Option<String>,
+        #[serde(default)]
+        version: Option<u32>,
     },
     Message {
         ts: u64,
@@ -226,8 +228,11 @@ struct SummaryLine<'a> {
     message: serde::de::IgnoredAny,
 }
 
+pub const SESSION_SCHEMA_VERSION: u32 = 2;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct SessionState {
+    pub schema_version: u32,
     pub id: String,
     pub created_at: u64,
     pub updated_at: u64,
@@ -417,6 +422,7 @@ impl SessionStore {
             title: None,
             origin_id: None,
             label: None,
+            version: Some(SESSION_SCHEMA_VERSION),
         };
         let mut line =
             serde_json::to_string(&header).map_err(|err| SessionError::Parse(err.to_string()))?;
@@ -492,6 +498,7 @@ impl SessionStore {
             title: Some(label_text.clone()),
             origin_id: Some(id.to_string()),
             label: Some(label_text.clone()),
+            version: Some(SESSION_SCHEMA_VERSION),
         };
         let mut line =
             serde_json::to_string(&header).map_err(|err| SessionError::Parse(err.to_string()))?;
@@ -1096,6 +1103,7 @@ fn parse_state(id: &str, contents: &str) -> Result<SessionState, SessionError> {
     let mut bookmarks: Vec<SessionBookmark> = Vec::new();
     let mut todos: Vec<SessionTodo> = Vec::new();
     let mut updated_at = 0u64;
+    let mut schema_version = 1u32;
     for line in lines.iter() {
         match serde_json::from_str::<RawLine>(line) {
             Ok(RawLine::Meta {
@@ -1107,8 +1115,10 @@ fn parse_state(id: &str, contents: &str) -> Result<SessionState, SessionError> {
                 title: header_title,
                 origin_id: header_origin,
                 label: header_label,
+                version: header_version,
             }) => {
                 if meta.is_none() {
+                    schema_version = header_version.unwrap_or(1);
                     meta = Some(SessionMeta {
                         id: line_id,
                         created_at,
@@ -1228,6 +1238,7 @@ fn parse_state(id: &str, contents: &str) -> Result<SessionState, SessionError> {
     let meta =
         meta.ok_or_else(|| SessionError::Parse(format!("session {id} is missing metadata")))?;
     Ok(SessionState {
+        schema_version,
         id: id.to_string(),
         created_at: meta.created_at,
         updated_at,
@@ -2501,6 +2512,37 @@ mod fork_tests {
         assert!(!store.session_path("copy-of-session").exists());
         assert!(store.load(&original).is_ok());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn new_sessions_write_the_schema_version() {
+        let dir = TestDir::new("schema-version");
+        let store = SessionStore::new(&dir.path);
+        let session = store.create("/workspace/demo", "mock-model").unwrap();
+        let contents = fs::read_to_string(store.session_path(session.id())).unwrap();
+        let header: serde_json::Value =
+            serde_json::from_str(contents.lines().next().unwrap()).unwrap();
+        assert_eq!(header["version"], SESSION_SCHEMA_VERSION);
+        let state = store.load(session.id()).unwrap();
+        assert_eq!(state.schema_version, SESSION_SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn older_files_without_a_version_load_as_schema_v1() {
+        let dir = TestDir::new("schema-v1");
+        let store = SessionStore::new(&dir.path);
+        let id = "1a2cd91e9c3f34405";
+        let path = store.session_path(id);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let fixture = format!(
+            "{{\"type\":\"meta\",\"id\":\"{id}\",\"created_at\":1000,\"cwd\":\"/workspace/old\",\"model\":\"old-model\"}}\n{{\"type\":\"message\",\"ts\":2000,\"message\":{}}}\n",
+            serde_json::to_string(&Message::user("old prompt")).unwrap()
+        );
+        fs::write(&path, fixture).unwrap();
+        let state = store.load(id).unwrap();
+        assert_eq!(state.schema_version, 1);
+        assert_eq!(state.model, "old-model");
+        assert_eq!(state.messages.len(), 1);
     }
 
     struct JsonlRng(u64);
