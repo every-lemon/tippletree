@@ -775,7 +775,6 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     static DIRS: AtomicUsize = AtomicUsize::new(0);
-    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     fn git(dir: &Path, args: &[&str]) {
         let output = Command::new("git")
@@ -897,7 +896,7 @@ mod tests {
     #[test]
     fn dry_run_groups_actionable_comments_and_filters_bots_and_resolved() {
         let fixture = Fixture::new();
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        let _guard = crate::TEST_ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
         fixture.set_env();
         let options = PrReviewOptions {
             repo: Some("acme/demo".to_string()),
@@ -938,7 +937,7 @@ mod tests {
     #[test]
     fn applies_suggestion_replies_resolves_and_requests_review() {
         let fixture = Fixture::new();
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        let _guard = crate::TEST_ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
         fixture.set_env();
         let options = PrReviewOptions {
             auto_apply: true,
@@ -979,7 +978,7 @@ mod tests {
     fn refuses_to_apply_when_current_branch_differs_from_pr_head() {
         let fixture = Fixture::new();
         git(&fixture.repo, &["checkout", "-q", "main"]);
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        let _guard = crate::TEST_ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
         fixture.set_env();
         let options = PrReviewOptions {
             auto_apply: true,

@@ -748,7 +748,6 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     static DIRS: AtomicUsize = AtomicUsize::new(0);
-    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     fn git(dir: &Path, args: &[&str]) {
         let output = Command::new("git")
@@ -865,7 +864,7 @@ mod tests {
 
     #[test]
     fn reports_success_when_all_checks_pass() {
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        let _guard = crate::TEST_ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
         let fixture = Fixture::new(OK_CHECKS);
         let mut events: Vec<String> = Vec::new();
         let report = watch_loop(&fixture.repo, 5, &options(None, 3), &mut |name, _| {
@@ -883,7 +882,7 @@ mod tests {
 
     #[test]
     fn failure_then_fix_commits_pushes_and_turns_green() {
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        let _guard = crate::TEST_ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
         let fixture = Fixture::new(FAIL_CHECKS);
         fs::write(
             fixture.repo.join("fix.sh"),
@@ -927,7 +926,7 @@ mod tests {
 
     #[test]
     fn stops_after_max_attempts_when_checks_keep_failing() {
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        let _guard = crate::TEST_ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
         let fixture = Fixture::new(FAIL_CHECKS);
         fs::write(
             fixture.repo.join("fix.sh"),
@@ -955,7 +954,7 @@ mod tests {
 
     #[test]
     fn reports_plainly_when_the_repo_has_no_checks() {
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        let _guard = crate::TEST_ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
         let fixture = Fixture::new(NO_CHECKS);
         let mut statuses = 0;
         let report = watch_loop(&fixture.repo, 5, &options(None, 3), &mut |name, _| {
@@ -975,7 +974,7 @@ mod tests {
 
     #[test]
     fn no_fix_mode_reports_failure_without_attempting() {
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        let _guard = crate::TEST_ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
         let fixture = Fixture::new(FAIL_CHECKS);
         let mut opts = options(Some("sh fix.sh".to_string()), 3);
         opts.fix = false;
