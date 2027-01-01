@@ -7,12 +7,17 @@ First release of TippleTree, a terminal coding agent.
 - Faster prompt-injection scanning: `normalize` and `has_hidden_characters`
   take an ASCII fast path, so `tipple perf run` measures `injection_scan` at
   248 us/iter instead of 284 us/iter (-12.7%) with identical findings.
+- `[[lsp.server]]` config entries are now honoured: the documented alias maps
+  to `lsp.servers` instead of being silently ignored, and examples/config.toml
+  covers every current config section (review_bots, routing, lsp, marketplace,
+  workspace, multi_repo, sync_server) with a test that keeps it complete.
 
 - Policy rules for git tools: git tools now map to policy actions, with
   `git_sync`/`git_commit`/`git_merge`/`git_rebase`/`git_stash`/`git_tag`/
   `git_branch`/`git_remote`/`git_worktree`/`git_reset`/`git_stage` checked as
   their equivalent commands, `git_stage` and `git_reset` paths checked against
   write rules, and read-only git tools mapped to read rules.
+- Settings sync redacts the hub token: the synced copy of `config.toml` writes `[sync_server] token` as `<redacted>` alongside the provider keys and MCP values, and a pull never overwrites the local hub token with the placeholder.
 - Safe mode end-to-end coverage: a CLI test runs the demo provider in safe mode against a temp repo, asserting network commands, package installs, and out-of-workspace writes are denied while in-workspace write/edit/read succeed; sandbox denials now surface the specific safe-mode reason instead of a generic failure.
 - LSP refactor tools: the `lsp` tool gains `references` (normalized locations), `rename` (workspace edit application with workspace-scope and sandbox write checks, optional `new_name`/`apply`), and `code_action` (list actions at the cursor and apply one by title or index, resolving `codeAction/resolve` when the server defers the edit); documented in docs/lsp.md.
 - Exec allow rules now respect path rules: shell commands whose path arguments match a read or write deny rule are denied, and paths outside the workspace (`$HOME`, `${HOME}`, `~`) or with unresolved variable expansions ask instead of running under an allow rule.
@@ -48,6 +53,8 @@ First release of TippleTree, a terminal coding agent.
   the related docs pages, and `tipple init` prints where to find them.
 
 ### CLI
+- Container sandbox commands scrub the environment: `docker info`, `docker run`/`exec`/`rm`/`build`, and container cleanup spawn with the same blocked-variable filter as the `shell` and `remote` tools, so provider keys and tokens are not inherited by the docker CLI.
+- Policy docs: docs/policy.md now lists the git tools under the read, write, and exec actions and describes how their equivalent commands and path arguments are matched.
 - SSH remote profiles and file copy: `[remote.ssh_profiles.<name>]` hosts selected by `remote.ssh_profile`, `tipple remote copy [--from] <source> <destination>` over `scp -r` with the active profile, and default `BatchMode=yes` plus `StrictHostKeyChecking=accept-new` connection options unless the user supplies their own.
 - Container sandbox per task: `.tippletree/environment.toml` defines a per-repository container (image, Dockerfile build, existing container, or docker compose service) with a workspace bind mount, env, mounts, network, and timeout; the `shell` tool runs commands in a task container started on first use and removed on drop, and `tipple container status|run [--cwd <dir>] [--timeout-ms <n>] [--json]` inspects the environment and runs one command inside it with a clean error when Docker or its daemon is unavailable.
 - Remote targets scrub the environment: `tipple remote` runners (`local`, `docker`, `devcontainer`, `ssh`) and `rsync` sync spawn their child processes with the same blocked-variable filter as the `shell` tool, so provider keys and tokens are not inherited.
@@ -64,6 +71,7 @@ First release of TippleTree, a terminal coding agent.
 - Context compaction v2: budget-aware compaction enforces `threshold × context window`, trims kept recent turns until the compacted transcript fits, carries pinned task/open-file/decision facts plus per-file memory snippets verbatim into the summary, and adds `/compact preview` in the TUI and chat to show kept, summarized, dropped, and pinned content before it runs.
 - Plugin marketplace index: `[marketplace] index` (local path, `file://`, or `https://`) plus `tipple plugins search [query] [--index <src>] [--json]` reads a JSON index of plugins, skills, and themes (name, version, kind, description, author, source, sha256, tags), validates it (version, duplicate names, sha256 shape, kind), and searches names, descriptions, authors, and tags; unreachable or malformed indexes fail with the source named and nothing is written. `tipple plugins install <name> [--index <src>] [--force] [--json]` installs an index entry: it fetches the `.tar.gz`/`.tgz` archive (or reads a local directory source), verifies the bytes against the entry's sha256 before anything is written, unpacks into a staging directory rejecting absolute or `..` paths, requires `.tipple-plugin.toml` at the root or in a single top-level directory whose name and version match the index, and records the install in `installed.json`. `tipple plugins update [name] [--index <src>] [--json]` reinstalls each installed plugin whose marketplace entry has a newer version, comparing versions by numeric segments, and reports updated, up to date, ahead of index, not in index, or a failure reason without touching the installed files on a failed update. `tipple plugins validate <dir> [--json]` checks a plugin directory before publishing (manifest, skills directory, hook scripts, WASM modules, and warnings for an empty description or an empty plugin), and `tipple plugins pack <dir> [--output <file>] [--json]` writes a reproducible `.tar.gz` whose entries sit under `<name>-<version>/`, prints its sha256, and emits a ready-to-paste index entry.
 
+- Background job completion notifications: `tipple jobs watch [--once] [--notify] [--interval-ms N]` waits for running jobs and prints one line per completion (exit 1 when a job failed) while `--notify` sends OSC 777, a bell, and `TIPPLETREE_NOTIFY_COMMAND` for each finished job; the TUI sends the same job-completion notice once per job when the window is unfocused, and jobs stay reconciled from disk across restarts (finished jobs keep their exit code, dead pids without an exit file become `lost`, log tails stay readable).
 - Test selection and coverage loop: `tipple test affected` maps changed files to the test targets that cover them (cargo packages and matching integration test targets for Rust, module-named test files for JS/TS, Python, and Go, manifests and changed test files themselves) and runs only those, falling back to the full suite when a changed code file has no matching target; `tipple test loop` runs a coverage-guided loop that reports uncovered line ranges in the files just edited, asks the `testgen` agent to close them, and stops on target reached, failing tests, no coverage progress, or the iteration limit.
 - Dependency upgrades: `tipple upgrades` proposes cargo/npm/pip/go upgrades
   grouped into safe and risky, with per-proposal changelog links and summaries
@@ -510,6 +518,7 @@ First release of TippleTree, a terminal coding agent.
 
 ### TUI
 
+- Concurrent tool approval requests are queued instead of overwriting the approval overlay; answering one shows the next pending request in turn.
 - Notifications and sound: the TUI sends an OSC 777 desktop notification and
   rings the terminal bell when a long turn finishes or a tool approval is
   requested while the terminal is unfocused; `tui.toml` gains `notify_sound`
@@ -593,6 +602,7 @@ First release of TippleTree, a terminal coding agent.
 
 ### Core features
 
+- Docs truth sweep for the tooling guides: `docs/packages.md`, `docs/testing.md`, `docs/fix-build.md`, `docs/runtimes.md`, and `docs/bootstrap.md` were checked line by line against `part/tools/src/{packages,test_runner,fix_loop,runtimes,bootstrap}.rs` and matched (constants, option names, detection markers, error strings, default permissions); `docs/smoke.md` was missing the `tipple completions <shell>` step that `scripts/smoke.sh` runs for bash, zsh, fish, powershell, and elvish, and now lists it.
 - Tool argument validation: every tool call is checked against the tool's JSON schema before permissions are resolved or the tool runs, rejecting missing required arguments, wrong types, values outside an enum, unknown arguments, strings over 1 MiB, and over-deep nesting with an `invalid arguments for <tool>` error; covered by a table-driven test over every built-in tool in `part/tools/tests/input_validation.rs`.
 - Semantic code search: the `code_search` tool and `tipple code-search` CLI
   build a cached tree-sitter symbol index (Rust, TypeScript/JavaScript, Python,

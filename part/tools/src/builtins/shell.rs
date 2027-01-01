@@ -297,14 +297,22 @@ impl Tool for ShellTool {
             .spawn()
             .map_err(|err| ToolError::Io(err.to_string()))?;
         let process_id = child.id();
+        let mut process_group = ProcessGroup::new(process_id);
 
         let output =
             match tokio::time::timeout(Duration::from_millis(timeout_ms), child.wait_with_output())
                 .await
             {
-                Ok(Ok(output)) => output,
-                Ok(Err(err)) => return Err(ToolError::Io(err.to_string())),
+                Ok(Ok(output)) => {
+                    process_group.disarm();
+                    output
+                }
+                Ok(Err(err)) => {
+                    process_group.disarm();
+                    return Err(ToolError::Io(err.to_string()));
+                }
                 Err(_) => {
+                    process_group.disarm();
                     if let Some(pid) = process_id {
                         kill_process_group(pid);
                     }
@@ -351,9 +359,59 @@ impl Tool for ShellTool {
     }
 }
 
+struct ProcessGroup {
+    pid: Option<u32>,
+}
+
+impl ProcessGroup {
+    fn new(pid: Option<u32>) -> Self {
+        Self { pid }
+    }
+
+    fn disarm(&mut self) {
+        self.pid = None;
+    }
+}
+
+impl Drop for ProcessGroup {
+    fn drop(&mut self) {
+        if let Some(pid) = self.pid.take() {
+            kill_process_group(pid);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn process_group_guard_kills_children_when_dropped() {
+        use std::os::unix::process::CommandExt;
+        let mut command = std::process::Command::new("bash");
+        command
+            .arg("-c")
+            .arg("sleep 30 & wait")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        command.process_group(0);
+        let mut child = command.spawn().unwrap();
+        let pid = child.id();
+        {
+            let _group = ProcessGroup::new(Some(pid));
+        }
+        for _ in 0..100 {
+            if let Some(status) = child.try_wait().unwrap() {
+                assert!(!status.success());
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let _ = child.kill();
+        panic!("process group {pid} survived the guard drop");
+    }
 
     #[tokio::test]
     async fn persistent_shell_keeps_state_between_tool_calls() {

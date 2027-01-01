@@ -2452,11 +2452,16 @@ tipple jobs list
 tipple jobs show <id> [--tail N]
 tipple jobs attach <id> [--lines N]
 tipple jobs kill <id>
+tipple jobs watch [--once] [--notify] [--interval-ms N]
 ```
 
 `show` prints the job metadata and the last `--tail` lines of output
 (default 30). `attach` prints the last `--lines` lines (default 20) and
 then follows the log until the job exits, finishing with its final status.
+`watch` waits for the running jobs to finish and prints one line per
+completion (exiting 1 if any failed); `--once` reports the current state and
+returns, `--notify` also sends the terminal notification for each finished
+job.
 
 In the TUI, key `7` (or the command palette's **Panel: Jobs**) opens the Jobs
 side-panel tab and a `● N jobs` chip appears in the status bar while jobs are
@@ -2569,6 +2574,24 @@ tipple safeguard egress check curl -d @.env https://api.github.com/x
 tipple safeguard egress check scp notes.txt user@unknown.example:/tmp/
 tipple safeguard egress check --url https://unknown-host.example/page
 tipple safeguard egress check --json curl -F file=@notes.txt https://api.github.com/upload
+```
+
+## `tipple codemod`
+
+List and run tree-sitter migration recipes that rewrite AST nodes instead of
+raw text. `tipple codemod run` prints a unified diff per changed file by
+default and only writes files when `--apply` is passed. Built-in recipes are
+`rename-identifier` (Rust, Python, TypeScript, Go), `rename-macro` (Rust
+macro invocations), and `rename-method` (method calls in all four languages).
+Overlapping targets or unknown placeholders fail without writing anything.
+
+```sh
+tipple codemod list
+tipple codemod list --json
+tipple codemod run rename-identifier --arg from=old_api --arg to=new_api
+tipple codemod run rename-identifier --arg from=old_api --arg to=new_api --dir part/cli --apply
+tipple codemod run rename-macro --arg from=todo --arg to=unimplemented --glob "part/**/*.rs" --apply
+tipple codemod run rename-method --arg from=old_run --arg to=new_run --json
 ```
 
 ## `tipple docs`
