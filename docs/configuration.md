@@ -1009,6 +1009,26 @@ keywords = ["crash", "panic", "regression"]
 `[issues.triage]` drives `tipple issue triage` and the `issue_triage` tool:
 rule-based labels, duplicate matches, least-loaded assignment, and a proposed
 plan (dry run unless `--apply`). See [docs/triage.md](triage.md).
+### `[issue_pr]`
+
+Issue-to-PR pipeline behaviour for `tipple ship`.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `plan` | bool | `true` | run a planning stage before implementing |
+| `test_command` | string | unset | command run before opening the PR; a failure stops the pipeline |
+| `draft` | bool | `false` | open the pull request as a draft |
+| `labels` | list | `[]` | labels applied to the pull request |
+| `branch_prefix` | string | `"tipple/"` | branch prefix for the PR branch |
+
+```toml
+[issue_pr]
+plan = true
+test_command = "cargo test --workspace"
+draft = false
+labels = []
+branch_prefix = "tipple/"
+```
 
 ### `[commit]`
 

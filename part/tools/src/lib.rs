@@ -16,6 +16,7 @@ pub mod failure_triage;
 pub mod fix_loop;
 pub mod git_ops;
 pub mod health;
+pub mod issue_pr;
 pub mod issues;
 pub mod last_error;
 pub mod lsp_support;
@@ -75,6 +76,11 @@ pub use git_ops::{
     run_git, stash_list, status, suggest_commit_message, worktrees, GitBlameLine, GitBranchInfo,
     GitConflictReport, GitRemoteInfo, GitStashEntry, GitStatusEntry, GitStatusReport,
     GitWorktreeInfo,
+};
+pub use issue_pr::{
+    build_implementation_prompt, build_plan_prompt, build_pr_body, build_pr_title, choose_issue,
+    format_test_outcome, issue_reference, parse_plan, run_test_command, IssuePlan, IssuePrOptions,
+    TestOutcome,
 };
 pub use issues::{
     assign_issue, close_issue, comment_issue, create_issue, format_issue_detail, format_issue_list,

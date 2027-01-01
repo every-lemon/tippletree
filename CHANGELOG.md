@@ -133,6 +133,16 @@ First release of TippleTree, a terminal coding agent.
   [--alias <server>] [--env KEY=VALUE]...` adds an entry to `[mcp]`, refusing
   with the missing variable names when a token is absent and substituting
   `${VAR}` placeholders in arguments, URLs, and headers.
+- Issue-to-PR pipeline: `tipple ship <issue>` reads an issue (or picks the
+  next open one with `--pick` and `--label`), runs a planning stage whose
+  numbered steps become the change list, implements the plan with the agent,
+  runs `--test-command` before opening anything, and opens a pull request
+  through the auto-PR flow with a title from the issue, a Summary / Changes /
+  Verification body, and `Closes #<number>`; a failing test command stops the
+  pipeline with the tail of its output and leaves no pull request; `--plan-only`,
+  `--no-plan`, `--draft`, `--no-pr`, `--provider`, `--model`, `--max-turns`,
+  `--json`; `[issue_pr]` config (`plan`, `test_command`, `draft`, `labels`,
+  `branch_prefix`).
 - `tipple commit` with a built-in secret scan: blocks commits when the staged
   diff contains AWS keys, GitHub/Slack/Stripe/OpenAI/Anthropic/Google/npm
   tokens, JWTs, private key blocks, or high-entropy `password`/`token`/`secret`

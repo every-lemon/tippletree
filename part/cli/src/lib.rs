@@ -388,6 +388,34 @@ pub enum IssueAction {
 }
 
 #[derive(Args, Debug)]
+pub struct ShipArgs {
+    #[arg(help = "Issue number or identifier (omit with --pick)")]
+    pub issue: Option<String>,
+    #[arg(long, help = "Pick the next open issue instead of naming one")]
+    pub pick: bool,
+    #[arg(long, help = "Restrict --pick to issues with this label")]
+    pub label: Option<String>,
+    #[arg(short, long, help = "Plan the work only and stop")]
+    pub plan_only: bool,
+    #[arg(long, help = "Skip the planning stage")]
+    pub no_plan: bool,
+    #[arg(long, help = "Test command to run before opening the pull request")]
+    pub test_command: Option<String>,
+    #[arg(long, help = "Open the pull request as a draft")]
+    pub draft: bool,
+    #[arg(long, help = "Implement and test without opening a pull request")]
+    pub no_pr: bool,
+    #[arg(long, help = "Provider to run the agent with")]
+    pub provider: Option<String>,
+    #[arg(long, help = "Model to run the agent with")]
+    pub model: Option<String>,
+    #[arg(long, help = "Turns allowed per agent stage")]
+    pub max_turns: Option<usize>,
+    #[arg(long, help = "Emit the ship report as JSON")]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
 pub struct CommitArgs {
     #[arg(short, long, help = "Commit message (generated when omitted)")]
     pub message: Option<String>,
@@ -1523,6 +1551,8 @@ pub enum Command {
     Ci(CiArgs),
     #[command(about = "List, show, create, comment, label, assign, or close issues")]
     Issue(IssueArgs),
+    #[command(about = "Pick an issue, plan it, implement it, test it, and open a pull request")]
+    Ship(ShipArgs),
     #[command(about = "Scan staged changes for secrets, then commit")]
     Commit(CommitArgs),
     #[command(about = "Show or configure commit signing (SSH or GPG)")]
@@ -2964,6 +2994,169 @@ async fn issue_command(args: IssueArgs, cwd: Option<PathBuf>) -> Output {
                 Err(err) => Output::error(format!("tipple issue: {err}")),
             }
         }
+    }
+}
+
+async fn ship_command(args: ShipArgs, cwd: Option<PathBuf>) -> Output {
+    let directory =
+        cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let config = match load_config() {
+        Ok(config) => config,
+        Err(output) => return output,
+    };
+    let issue_options = tipple_tools::IssueTrackerOptions::from_config(&config.issues);
+    let mut pipeline = tipple_tools::IssuePrOptions::from_config(&config.issue_pr);
+    if let Some(command) = &args.test_command {
+        pipeline.test_command = Some(command.clone());
+    }
+    if args.draft {
+        pipeline.draft = true;
+    }
+    if args.no_plan {
+        pipeline.plan = false;
+    }
+    let issue_id = if args.pick {
+        match tipple_tools::list_issues(&directory, None, &issue_options).await {
+            Ok(issues) => match tipple_tools::choose_issue(&issues, args.label.as_deref()) {
+                Some(issue) => match &issue.number {
+                    Some(number) => number.to_string(),
+                    None => issue.id.clone(),
+                },
+                None => {
+                    return Output::error("tipple ship: no open issues to pick from".to_string())
+                }
+            },
+            Err(err) => return Output::error(format!("tipple ship: {err}")),
+        }
+    } else {
+        match args.issue.clone() {
+            Some(id) => id,
+            None => {
+                return Output::error("tipple ship: pass an issue number or --pick".to_string())
+            }
+        }
+    };
+    let detail = match tipple_tools::get_issue(&directory, &issue_id, &issue_options).await {
+        Ok(detail) => detail,
+        Err(err) => return Output::error(format!("tipple ship: {err}")),
+    };
+    let registry = tipple_provider::ProviderRegistry::from_config(&config);
+    let available = registry.names();
+    let provider_name = select_provider(&config, &available, args.provider.as_deref());
+    let provider = match registry.resolve(&provider_name) {
+        Ok(provider) => provider,
+        Err(err) => return friendly_error_output(&err.to_string(), Some(&provider_name), false),
+    };
+    let model = args
+        .model
+        .clone()
+        .unwrap_or_else(|| select_model(&config, &provider_name, None));
+    let tools = tool_registry_in(&config, &directory);
+    let max_turns = args.max_turns.unwrap_or(30);
+    let loop_config = run::loop_config(&provider_name, &model, max_turns);
+    let reference = tipple_tools::issue_reference(&detail.issue);
+    let mut plan_text = String::new();
+    if pipeline.plan {
+        let mut plan_out: Vec<u8> = Vec::new();
+        let mut plan_err: Vec<u8> = Vec::new();
+        let plan_prompt = tipple_tools::build_plan_prompt(&detail);
+        let code = run::stream_agent(
+            provider.clone(),
+            tools.clone(),
+            loop_config.clone(),
+            directory.clone(),
+            plan_prompt,
+            false,
+            &mut plan_out,
+            &mut plan_err,
+        )
+        .await;
+        if code != 0 {
+            return Output::error(format!(
+                "tipple ship: planning {reference} failed\n{}",
+                String::from_utf8_lossy(&plan_err).trim_end()
+            ));
+        }
+        plan_text = String::from_utf8_lossy(&plan_out).into_owned();
+    }
+    let plan = tipple_tools::parse_plan(&detail, &plan_text);
+    if args.plan_only {
+        return Output::ok(format!("{}\n", plan_text.trim()));
+    }
+    let mut impl_out: Vec<u8> = Vec::new();
+    let mut impl_err: Vec<u8> = Vec::new();
+    let implementation_prompt = tipple_tools::build_implementation_prompt(&detail, &plan_text);
+    let code = run::stream_agent(
+        provider.clone(),
+        tools.clone(),
+        loop_config.clone(),
+        directory.clone(),
+        implementation_prompt,
+        false,
+        &mut impl_out,
+        &mut impl_err,
+    )
+    .await;
+    if code != 0 {
+        return Output::error(format!(
+            "tipple ship: implementing {reference} failed\n{}",
+            String::from_utf8_lossy(&impl_err).trim_end()
+        ));
+    }
+    let test = match pipeline.test_command.clone() {
+        Some(command) if !command.trim().is_empty() => {
+            let outcome = tipple_tools::run_test_command(&directory, &command);
+            if !outcome.success {
+                return Output::error(format!(
+                    "tipple ship: tests failed for {reference}, no pull request opened\n{}",
+                    tipple_tools::format_test_outcome(&outcome)
+                ));
+            }
+            Some(outcome)
+        }
+        _ => None,
+    };
+    let mut report = String::new();
+    report.push_str(&format!("{reference}: {}\n", detail.issue.title));
+    if !plan.steps.is_empty() {
+        report.push_str(&format!("plan: {}\n", plan.steps.join("; ")));
+    }
+    if let Some(outcome) = &test {
+        report.push_str(&format!(
+            "tests: {} (exit {})\n",
+            if outcome.success { "passed" } else { "failed" },
+            outcome.code.unwrap_or(-1)
+        ));
+    }
+    if args.no_pr {
+        report.push_str("no pull request opened (--no-pr)\n");
+        return Output::ok(report);
+    }
+    let title = tipple_tools::build_pr_title(&detail.issue);
+    let body = tipple_tools::build_pr_body(&detail, &plan, test.as_ref());
+    let pr_options = tipple_tools::AutoPrOptions {
+        branch_prefix: pipeline.branch_prefix.clone(),
+        draft: pipeline.draft,
+        labels: pipeline.labels.clone(),
+        title: Some(title.clone()),
+        body: Some(body),
+        issue: detail.issue.number.map(|number| number.to_string()),
+        commit_message: Some(title),
+        ..tipple_tools::AutoPrOptions::default()
+    };
+    match tipple_tools::create_auto_pr(&directory, &pr_options) {
+        Ok(outcome) => {
+            report.push_str(&tipple_tools::format_report(&outcome));
+            if args.json {
+                match serde_json::to_string_pretty(&outcome) {
+                    Ok(json) => Output::ok(format!("{json}\n")),
+                    Err(err) => Output::error(format!("tipple ship: {err}")),
+                }
+            } else {
+                Output::ok(report)
+            }
+        }
+        Err(err) => Output::error(format!("tipple ship: {err}")),
     }
 }
 
@@ -6695,6 +6888,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Pr(args)) => pr_command(args, cli.cwd.clone()),
         Some(Command::Ci(args)) => ci_command(args, cli.cwd.clone()),
         Some(Command::Issue(args)) => with_runtime(issue_command(args, cli.cwd.clone())),
+        Some(Command::Ship(args)) => with_runtime(ship_command(args, cli.cwd.clone())),
         Some(Command::Commit(args)) => commit_command(args, cli.cwd.clone()),
         Some(Command::Signing(args)) => signing_command(args, cli.cwd.clone()),
         Some(Command::Protect(args)) => protect_command(args, cli.cwd.clone()),
@@ -7886,6 +8080,47 @@ mod tests {
                 assert!(!args.write);
             }
             _ => panic!("expected changelog"),
+        }
+    }
+
+    #[test]
+    fn ship_commands_parse() {
+        match Cli::try_parse_from([
+            "tipple",
+            "ship",
+            "42",
+            "--test-command",
+            "cargo test -p tipple-core",
+            "--draft",
+            "--json",
+        ])
+        .expect("parse ship")
+        .command
+        {
+            Some(Command::Ship(args)) => {
+                assert_eq!(args.issue.as_deref(), Some("42"));
+                assert_eq!(
+                    args.test_command.as_deref(),
+                    Some("cargo test -p tipple-core")
+                );
+                assert!(args.draft);
+                assert!(args.json);
+                assert!(!args.pick);
+                assert!(!args.no_pr);
+            }
+            _ => panic!("expected ship"),
+        }
+        match Cli::try_parse_from(["tipple", "ship", "--pick", "--label", "bug", "--plan-only"])
+            .expect("parse ship pick")
+            .command
+        {
+            Some(Command::Ship(args)) => {
+                assert!(args.pick);
+                assert_eq!(args.label.as_deref(), Some("bug"));
+                assert!(args.plan_only);
+                assert!(args.issue.is_none());
+            }
+            _ => panic!("expected ship"),
         }
     }
 
