@@ -157,15 +157,16 @@ impl CheckpointStore {
                 }
             }
         }
-        if failure.is_some() || restored > 0 {
+        if let Some(err) = failure {
             let unprocessed = reverted.len().saturating_sub(restored);
-            kept.extend(reverted.into_iter().take(unprocessed));
+            kept.extend(reverted.iter().take(unprocessed).cloned());
+            self.save(session, &kept)?;
+            return Err(err);
+        }
+        if restored > 0 {
             self.save(session, &kept)?;
         }
-        match failure {
-            Some(err) => Err(err),
-            None => Ok(reverted),
-        }
+        Ok(reverted)
     }
 
     fn save(&self, session: &str, records: &[CheckpointRecord]) -> Result<(), CheckpointError> {
