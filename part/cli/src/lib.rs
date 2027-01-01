@@ -964,12 +964,22 @@ pub struct DocsArgs {
 pub enum DocsAction {
     #[command(about = "Write the generated reference docs into the docs directory")]
     Generate {
-        #[arg(long, default_value = "docs", help = "Documentation directory to write into")]
+        #[arg(
+            long,
+            default_value = "docs",
+            help = "Documentation directory to write into"
+        )]
         dir: PathBuf,
     },
-    #[command(about = "Report stale reference docs, broken links, and undocumented or unknown commands")]
+    #[command(
+        about = "Report stale reference docs, broken links, and undocumented or unknown commands"
+    )]
     Check {
-        #[arg(long, default_value = "docs", help = "Documentation directory to check")]
+        #[arg(
+            long,
+            default_value = "docs",
+            help = "Documentation directory to check"
+        )]
         dir: PathBuf,
         #[arg(long, help = "Emit the report as JSON")]
         json: bool,
@@ -980,7 +990,11 @@ pub enum DocsAction {
     Site {
         #[arg(long, default_value = "docs", help = "Documentation directory to read")]
         dir: PathBuf,
-        #[arg(long, default_value = "site", help = "Directory to write the HTML site into")]
+        #[arg(
+            long,
+            default_value = "site",
+            help = "Directory to write the HTML site into"
+        )]
         out: PathBuf,
     },
 }
