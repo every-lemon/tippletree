@@ -21,6 +21,7 @@ pub mod local_commands;
 pub mod logging;
 pub mod man;
 pub mod marketplace_commands;
+pub mod marketplace_install;
 pub mod mcp_commands;
 pub mod multi_commands;
 pub mod notify;
@@ -1071,6 +1072,20 @@ pub enum PluginsAction {
         )]
         index: Option<String>,
         #[arg(long, help = "Print the matching entries as JSON")]
+        json: bool,
+    },
+    #[command(about = "Install a plugin from the marketplace index")]
+    Install {
+        #[arg(help = "Marketplace entry name")]
+        name: String,
+        #[arg(
+            long,
+            help = "Marketplace index path or URL (overrides [marketplace] index)"
+        )]
+        index: Option<String>,
+        #[arg(long, help = "Replace an existing plugin with the same name")]
+        force: bool,
+        #[arg(long, help = "Print the installed plugin as JSON")]
         json: bool,
     },
 }

@@ -20,6 +20,27 @@ pub async fn fetch_text(url: &str, timeout_secs: u64) -> Result<String, String> 
         .map_err(|err| format!("cannot read response from {url}: {err}"))
 }
 
+pub async fn fetch_bytes(url: &str, timeout_secs: u64) -> Result<Vec<u8>, String> {
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(timeout_secs.max(1)))
+        .build()
+        .map_err(|err| format!("cannot build http client: {err}"))?;
+    let response = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|err| format!("cannot reach {url}: {err}"))?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(format!("{url} returned HTTP {}", status.as_u16()));
+    }
+    response
+        .bytes()
+        .await
+        .map(|bytes| bytes.to_vec())
+        .map_err(|err| format!("cannot read response from {url}: {err}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

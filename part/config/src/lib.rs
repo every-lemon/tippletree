@@ -36,8 +36,9 @@ pub use env_recipe::{
 };
 pub use hooks::{HookEntry, HookEvent, HooksConfig, HOOK_EVENTS};
 pub use install::{
-    install_plugin_repo, install_skill_repo, list_plugins, remove_plugin, remove_skill,
-    set_plugin_enabled, update_skill, InstalledPluginOutcome, InstalledSkillOutcome, PluginSummary,
+    find_manifest, install_plugin_repo, install_plugin_tree, install_skill_repo, list_plugins,
+    remove_plugin, remove_skill, set_plugin_enabled, update_skill, InstalledPluginOutcome,
+    InstalledSkillOutcome, PluginSummary,
 };
 pub use plugins::{
     effective_hooks, plugin_hooks, plugin_tool_specs, InstallRegistry, InstalledPlugin,

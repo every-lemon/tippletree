@@ -172,5 +172,14 @@ pub async fn plugins_command(args: PluginsArgs) -> Output {
             )
             .await
         }
+        PluginsAction::Install {
+            name,
+            index,
+            force,
+            json,
+        } => {
+            crate::marketplace_install::marketplace_install(&name, index.as_deref(), force, json)
+                .await
+        }
     }
 }

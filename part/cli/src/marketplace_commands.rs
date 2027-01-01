@@ -58,15 +58,21 @@ pub fn format_marketplace_entries(entries: &[&MarketplaceEntry], query: Option<&
     out
 }
 
-pub async fn marketplace_search(query: Option<&str>, index: Option<&str>, json: bool) -> Output {
+pub async fn configured_index(index: Option<&str>) -> Result<MarketplaceIndex, String> {
     let source = match index {
         Some(index) => index.to_string(),
-        None => match tipple_config::load() {
-            Ok(config) => config.marketplace.index.clone().unwrap_or_default(),
-            Err(err) => return Output::error(format!("tipple plugins: {err}")),
-        },
+        None => tipple_config::load()
+            .map_err(|err| format!("{err}"))?
+            .marketplace
+            .index
+            .clone()
+            .unwrap_or_default(),
     };
-    let index = match load_index_from(&source).await {
+    load_index_from(&source).await
+}
+
+pub async fn marketplace_search(query: Option<&str>, index: Option<&str>, json: bool) -> Output {
+    let index = match configured_index(index).await {
         Ok(index) => index,
         Err(err) => return Output::error(format!("tipple plugins: {err}")),
     };

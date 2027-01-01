@@ -190,6 +190,39 @@ sorts by name, prints the source and the first 12 hash characters, and
 malformed index fails with the URL or path in the message and nothing is
 downloaded or written.
 
+### Installing from the index
+
+`tipple plugins install <name>` installs a marketplace entry into
+`$XDG_CONFIG_HOME/tippletree/plugins/<name>/` and records it in
+`installed.json`, the same way `tipple plugins add <url>` records a git
+install.
+
+```sh
+tipple plugins install rust-review
+tipple plugins install rust-review --force
+tipple plugins install rust-review --index ./index.json --json
+```
+
+The artifact named by the index entry must be a `.tar.gz`/`.tgz` archive
+(local path, `file://`, or `https://`) or a local directory. Every archive
+install is verified before anything is written:
+
+- the downloaded bytes are hashed and must match the entry's `sha256`; a
+  mismatch or a missing `sha256` fails the install and leaves the existing
+  plugin untouched;
+- archives are unpacked in a temporary directory, and entries with absolute
+  paths or `..` components are rejected;
+- the archive must hold `.tipple-plugin.toml` at its root or inside a single
+  top-level directory, and the manifest name and version must match the index
+  entry;
+- `kind` must be `plugin`; skill and theme entries are listed by `search` but
+  cannot be installed with this command yet.
+
+A local directory source is accepted for development and is recorded as
+`local` instead of a hash; an entry that pins a `sha256` cannot point at a
+directory. Plugins are installed enabled; use `tipple plugins disable <name>`
+to turn one off.
+
 ## Layout
 
 | Path | What it holds |
