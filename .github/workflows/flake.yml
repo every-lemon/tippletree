@@ -2,7 +2,7 @@ name: Flake hunt
 
 on:
   schedule:
-    - cron: "23 */6 * * *"
+    - cron: "23 4 * * *"
   workflow_dispatch:
     inputs:
       rounds:
