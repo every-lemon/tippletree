@@ -4,6 +4,10 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- Faster prompt-injection scanning: `normalize` and `has_hidden_characters`
+  take an ASCII fast path, so `tipple perf run` measures `injection_scan` at
+  248 us/iter instead of 284 us/iter (-12.7%) with identical findings.
+
 - Policy rules for git tools: git tools now map to policy actions, with
   `git_sync`/`git_commit`/`git_merge`/`git_rebase`/`git_stash`/`git_tag`/
   `git_branch`/`git_remote`/`git_worktree`/`git_reset`/`git_stage` checked as
