@@ -77,6 +77,7 @@ First release of TippleTree, a terminal coding agent.
   the related docs pages, and `tipple init` prints where to find them.
 
 ### CLI
+- SSH remote runs keep the remote error message and exit code when the connection fails before reading the command from stdin: a broken stdin pipe no longer turns `Permission denied (publickey).` or an unreachable-host error into `Broken pipe`.
 - MCP stdio servers run with a scrubbed environment: the host environment is filtered through the same blocked-variable rules as the shell and hook spawners, and explicit `[mcp.<name>.env]` entries are still applied on top.
 - Shell allowlist rejects file redirections: a segment carrying `>`, `>>`, or `<` now asks instead of matching an allowlisted prefix, while descriptor duplications such as `2>&1` keep matching.
 - Policy rules resolve symlinks before matching: `[policy]` write/read rules now also test the canonical path of a target, so a symlink inside the workspace that points into a denied directory (`secrets/**`) no longer bypasses the rule.
