@@ -3,7 +3,7 @@ use std::path::Path;
 use glob::Pattern;
 use tipple_config::{profiles, Config, Permission, CONFIG_VERSION};
 use tipple_tui::fileopen::EditorCommand;
-use tipple_tui::keymap::{Chord, Keymap, ACTIONS};
+use tipple_tui::keymap::{preset, Chord, Keymap, ACTIONS, PRESETS};
 
 use crate::{Output, ProfileAction};
 
@@ -232,8 +232,28 @@ pub fn validate_config(
     }
 
     let mut bound_chords: Vec<(String, String)> = Vec::new();
+    if let Some(name) = config.keys.get("preset") {
+        match preset(name) {
+            Some(found) => {
+                for (action, text) in found.bindings {
+                    if !config.keys.contains_key(*action) {
+                        if let Ok(chord) = Chord::parse(text) {
+                            bound_chords.push(((*action).to_string(), chord.display()));
+                        }
+                    }
+                }
+            }
+            None => issues.push(ConfigIssue::warning(
+                "keys.preset",
+                format!("unknown keybinding preset `{name}`; using defaults"),
+            )),
+        }
+    }
     for (action, text) in &config.keys {
         let key = format!("keys.{action}");
+        if action == "preset" {
+            continue;
+        }
         if !ACTIONS.iter().any(|spec| spec.name == action) {
             issues.push(ConfigIssue::warning(
                 key,
@@ -1022,6 +1042,18 @@ pub fn apply_config_set(
         _ => {
             if let Some(action) = key.strip_prefix("keys.") {
                 let action = action.trim();
+                if action == "preset" {
+                    let requested = value.trim().to_ascii_lowercase();
+                    if requested != "default" && preset(&requested).is_none() {
+                        let names: Vec<&str> = PRESETS.iter().map(|preset| preset.name).collect();
+                        return Err(format!(
+                            "keys.preset: unknown preset `{value}` (available: {}, default)",
+                            names.join(", ")
+                        ));
+                    }
+                    config.keys.insert("preset".to_string(), requested.clone());
+                    return Ok(format!("keys.preset = {requested}"));
+                }
                 let spec = ACTIONS
                     .iter()
                     .find(|spec| spec.name == action)
@@ -1253,6 +1285,30 @@ mod tests {
 
     fn providers_ok(_: &str) -> bool {
         true
+    }
+
+    #[test]
+    fn set_accepts_keybinding_presets() {
+        let mut config = Config::default();
+        apply_config_set(&mut config, "keys.preset", "vim", THEMES, known_providers()).unwrap();
+        assert_eq!(config.keys.get("preset").map(String::as_str), Some("vim"));
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        assert!(issues.iter().all(|issue| issue.key != "keys.preset"));
+        let err = apply_config_set(
+            &mut config,
+            "keys.preset",
+            "nope",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap_err();
+        assert!(err.contains("unknown preset"));
+        let mut bad = Config::default();
+        bad.keys.insert("preset".to_string(), "nope".to_string());
+        let issues = validate_config(&bad, THEMES, known_providers(), &providers_ok);
+        assert!(issues
+            .iter()
+            .any(|issue| issue.key == "keys.preset" && issue.message.contains("unknown")));
     }
 
     #[test]
