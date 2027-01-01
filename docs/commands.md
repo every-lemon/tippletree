@@ -35,6 +35,27 @@ tipple init --global
 tipple init --force
 ```
 
+## `tipple migrate`
+
+Import instruction files and settings from Claude Code (`CLAUDE.md`,
+`.claude/CLAUDE.md`), Cursor (`.cursorrules`, `.cursor/rules/*.mdc`),
+`AGENTS.md`, GitHub Copilot (`.github/copilot-instructions.md`), and Codex
+(`.codex/config.toml`) into `TIPPLE.md` and `config.toml`. Dry run by default;
+see [docs/migrate.md](migrate.md).
+
+| Flag | Meaning |
+| --- | --- |
+| `--apply` | write `TIPPLE.md` and `config.toml` |
+| `--global` | import from the home directory into the global config directory |
+| `--force` | overwrite existing sections and config values |
+| `--json` | emit the report as JSON |
+
+```sh
+tipple migrate
+tipple migrate --apply
+tipple migrate --global --apply
+```
+
 ## `tipple` (interactive TUI)
 
 ```sh

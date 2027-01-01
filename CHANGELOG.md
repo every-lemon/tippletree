@@ -121,6 +121,12 @@ First release of TippleTree, a terminal coding agent.
   records time per task and session in `<state dir>/worklog/` (one active timer,
   manual minute entries with notes, filters by session, task, and days, and
   totals grouped by task and session, with `--json` output).
+- Config migration: `tipple migrate [--global] [--apply] [--force] [--json]`
+  imports `CLAUDE.md`, `.claude/CLAUDE.md`, `.cursorrules`,
+  `.cursor/rules/*.mdc`, `AGENTS.md`, `.github/copilot-instructions.md`, and
+  Codex `.codex/config.toml` (`model`, `model_provider`, `mcp_servers`) into
+  `TIPPLE.md` and `config.toml`, skipping content that is already present and
+  reporting unmapped keys.
 - `tipple run` one-shot agent runs with `--model`, `--provider`, `--cwd`,
   `--max-turns`, `--resume`, `--agent`, `--demo`, and `--json` event output,
   streaming text, tool activity, and per-run token usage.
