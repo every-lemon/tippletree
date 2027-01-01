@@ -766,6 +766,9 @@ mod tests {
         config.providers.insert(
             "bedrock".to_string(),
             tipple_config::ProviderConfig {
+                project: None,
+                location: None,
+                credentials: None,
                 max_concurrent: None,
                 api: "chat".to_string(),
                 deployment: None,

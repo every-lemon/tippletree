@@ -1649,6 +1649,7 @@ dependencies = [
  "futures-util",
  "hmac",
  "reqwest",
+ "ring",
  "serde",
  "serde_json",
  "sha2",
