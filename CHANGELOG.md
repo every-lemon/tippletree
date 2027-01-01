@@ -68,6 +68,11 @@ First release of TippleTree, a terminal coding agent.
   `request` plus `params`, and `tipple http list|show|run` lists, shows, and
   sends them with `--param name=value` overrides, showing sensitive header
   values as `***` in `show` output.
+- Local HTTP mock server: `tipple http mock routes.toml [--port N]` serves
+  canned responses from `[[route]]` entries (method, path glob, status,
+  headers, body) on `127.0.0.1`, returning `404` for unmatched requests, with
+  the same server available as `tipple_tools::http_mock::MockServer` for tests
+  that record each request they receive.
 
 - Crash reports carry a redacted backtrace: the panic hook captures a backtrace into the `crash-<timestamp>.log` report, and the report is scrubbed before writing — known provider keys and `Bearer` tokens, `ghp_`/`sk-`/`AKIA`/`xoxb-`-shaped tokens, `NAME=value` environment assignments (value replaced with `[REDACTED]`), and absolute paths outside the current workspace (replaced with `[path]`), including the message printed on stderr.
 - Background job restart recovery: a job record keeps the wrapper's process start time (`/proc/<pid>/stat` on Linux), so after a restart a recycled pid is no longer mistaken for the job — `tipple jobs list` and `get` reconcile it to `lost` instead of reporting it `running` forever; records without the field keep the old pid-only check.

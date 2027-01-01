@@ -1519,6 +1519,15 @@ pub enum HttpAction {
         )]
         params: Vec<String>,
     },
+    #[command(about = "Serve canned responses from a route table for offline runs")]
+    Mock {
+        #[arg(
+            help = "TOML file of [[route]] entries with method, path, status, headers, and body"
+        )]
+        routes: std::path::PathBuf,
+        #[arg(long, help = "Port to bind on 127.0.0.1 (default: an ephemeral port)")]
+        port: Option<u16>,
+    },
 }
 
 #[derive(Subcommand, Debug)]
