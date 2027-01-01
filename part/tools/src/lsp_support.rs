@@ -402,15 +402,24 @@ impl LspClient {
     async fn send(&mut self, value: &Value) -> Result<(), String> {
         let body = serde_json::to_vec(value).map_err(|err| err.to_string())?;
         let header = format!("Content-Length: {}\r\n\r\n", body.len());
-        self.stdin
-            .write_all(header.as_bytes())
-            .await
-            .map_err(|err| err.to_string())?;
-        self.stdin
-            .write_all(&body)
-            .await
-            .map_err(|err| err.to_string())?;
-        self.stdin.flush().await.map_err(|err| err.to_string())
+        let mut frame = Vec::with_capacity(header.len() + body.len());
+        frame.extend_from_slice(header.as_bytes());
+        frame.extend_from_slice(&body);
+        let timeout = self.timeout;
+        tokio::time::timeout(timeout, async {
+            self.stdin
+                .write_all(&frame)
+                .await
+                .map_err(|err| err.to_string())?;
+            self.stdin.flush().await.map_err(|err| err.to_string())
+        })
+        .await
+        .map_err(|_| {
+            format!(
+                "language server write timed out after {} ms",
+                timeout.as_millis()
+            )
+        })?
     }
 
     pub async fn notify(&mut self, method: &str, params: Value) -> Result<(), String> {
@@ -1377,6 +1386,8 @@ while True:
     elif method == "textDocument/didOpen":
         doc = msg["params"]["textDocument"]
         docs[doc["uri"]] = doc["text"]
+        if doc["text"].startswith("WEDGE"):
+            time.sleep(20)
         publish(doc["uri"])
     elif method == "textDocument/didChange":
         uri = msg["params"]["textDocument"]["uri"]
@@ -1490,6 +1501,42 @@ while True:
         assert!(
             elapsed < Duration::from_secs(3),
             "chatty notifications stretched the deadline to {elapsed:?}"
+        );
+        client.stop().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn stalled_stdin_write_times_out_instead_of_hanging() {
+        if find_executable("python3").is_none() {
+            return;
+        }
+        let dir = temp_dir("lsp-stdin");
+        let script = dir.join("mock_lsp.py");
+        std::fs::write(&script, MOCK_SERVER).unwrap();
+        let doc = dir.join("wedge.ts");
+        let huge = format!("WEDGE\n// {}", "x".repeat(4 * 1024 * 1024));
+        std::fs::write(&doc, &huge).unwrap();
+        let spec = ServerSpec {
+            language: Language::TypeScript,
+            command: "python3".to_string(),
+            args: vec!["-u".to_string(), script.display().to_string()],
+            env: Vec::new(),
+        };
+        let mut client = LspClient::start_with(&dir, spec).await.unwrap();
+        client.set_timeout(Duration::from_millis(300));
+        let started = std::time::Instant::now();
+        let opened = client.open_document(&doc, &huge).await;
+        let elapsed = started.elapsed();
+        assert!(
+            opened.is_err(),
+            "a wedged server must not accept the document"
+        );
+        let message = opened.unwrap_err();
+        assert!(message.contains("timed out"), "{message}");
+        assert!(
+            elapsed < Duration::from_secs(5),
+            "stalled write took {elapsed:?}"
         );
         client.stop().await;
         let _ = std::fs::remove_dir_all(&dir);
