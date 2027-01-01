@@ -21,6 +21,7 @@ pub mod lsp;
 pub mod memory;
 pub mod notebook;
 pub mod packages;
+pub mod plan;
 pub mod quality;
 pub mod read;
 pub mod read_image;
@@ -62,6 +63,7 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(semantic_search::SemanticSearchTool),
         Arc::new(apply_patch::ApplyPatchTool),
         Arc::new(todo::TodoTool::new(todo_list.clone())),
+        Arc::new(plan::PlanTool::new(todo_list.clone())),
         Arc::new(web_fetch::WebFetchTool),
         Arc::new(web_search::WebSearchTool::new(Default::default())),
         Arc::new(git::GitStatusTool),

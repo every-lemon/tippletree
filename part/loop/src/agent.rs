@@ -741,6 +741,7 @@ impl AgentLoop {
                                 content: todo.content.clone(),
                                 status: tipple_tools::TodoStatus::parse(&todo.status)
                                     .unwrap_or_default(),
+                                depends_on: todo.depends_on.clone(),
                             })
                             .collect();
                         self.tools.todo_list().replace(restored.clone());
@@ -1034,6 +1035,7 @@ impl AgentLoop {
                             id: item.id.clone(),
                             content: item.content.clone(),
                             status: item.status.as_str().to_string(),
+                            depends_on: item.depends_on.clone(),
                         })
                         .collect();
                     if let Err(err) = session.set_todos(&records) {

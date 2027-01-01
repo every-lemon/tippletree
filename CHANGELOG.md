@@ -451,6 +451,13 @@ First release of TippleTree, a terminal coding agent.
   bound attempts with `--max-steps` and per-commit `--timeout-ms`, and return
   the culprit commit, patch excerpt, command steps, and `git revert` hint;
   documented in docs/bisect.md.
+- Todo graph and planning mode: `todo` items take an optional `depends_on`
+  list, the tool returns tasks in dependency order with `Ready:` and
+  `Blocked: ... (waiting on ...)` markers, and cycles, self-dependencies, and
+  unknown ids are rejected; the new `plan` tool creates a dependency-ordered
+  plan (`create`), lists unblocked work (`next`), or shows the graph (`show`),
+  and task dependencies persist in the session `todos` event; documented in
+  docs/planning.md.
 - Handoff notes: when a run stops at `max_turns` or a provider error switches
   the loop to a fallback model, the loop appends a short system note (reason,
   original goal, last tool result or assistant step, open todos) to the
