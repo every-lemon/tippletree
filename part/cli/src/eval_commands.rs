@@ -417,9 +417,7 @@ fn run_with_timeout(
             }
             Ok(None) => {
                 if start.elapsed() >= limit {
-                    if let Some(pid) = child.id() {
-                        tipple_sandbox::kill_process_group(pid);
-                    }
+                    tipple_sandbox::kill_process_group(child.id());
                     let _ = child.kill();
                     let _ = child.wait();
                     return Ok(None);
