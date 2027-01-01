@@ -521,7 +521,7 @@ First release of TippleTree, a terminal coding agent.
 
 ### TUI
 
-- Concurrent tool approval requests are queued instead of overwriting the approval overlay; answering one shows the next pending request in turn.
+- Concurrent tool approval requests are queued instead of overwriting the approval overlay; answering one shows the next pending request in turn, and Ctrl+C cancels the turn and clears queued prompts.
 - Notifications and sound: the TUI sends an OSC 777 desktop notification and
   rings the terminal bell when a long turn finishes or a tool approval is
   requested while the terminal is unfocused; `tui.toml` gains `notify_sound`
