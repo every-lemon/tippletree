@@ -280,6 +280,10 @@ writes `config.toml` for you.
   automatic server detection, initialize/didOpen/didChange handling,
   diagnostics for edited files appended to edit results, hover, definition,
   and document symbols; see [docs/lsp.md](docs/lsp.md).
+- Browser automation: `browser` drives a headless Chromium/Chrome session
+  over the DevTools protocol — navigate, click, type, evaluate, read text, wait
+  for selectors, set the viewport, and capture screenshots; see
+  [docs/browser.md](docs/browser.md).
 - Documentation lookup: `docs_lookup` fetches and cites Rust std pages, crate
   docs on docs.rs, and the project's own markdown docs; see
   [docs/docs-lookup.md](docs/docs-lookup.md).
@@ -440,6 +444,7 @@ markdown answer.
 - [docs/bootstrap.md](docs/bootstrap.md) — the `toolchain_bootstrap` tool for installing missing toolchains
 | `tipple impact [files...] [--json]` | Map changed files to the tests likely to be affected via test naming conventions and the dependency graph (also the `test_impact` tool) |
 - [docs/safeguard.md](docs/safeguard.md) — the built-in Safeguard safety layer for offensive security requests
+- [docs/browser.md](docs/browser.md) — the `browser` tool for headless web app testing and screenshots
 - [docs/docs-lookup.md](docs/docs-lookup.md) — the `docs_lookup` tool for std, crate, and project documentation with citations
 - [docs/data.md](docs/data.md) — the `sql` and `csv` tools for database queries and CSV analysis
 - [docs/notebook.md](docs/notebook.md) — the `notebook` tool for reading and executing Jupyter cells

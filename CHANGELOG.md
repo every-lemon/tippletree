@@ -500,6 +500,12 @@ First release of TippleTree, a terminal coding agent.
 
 ### Core features
 
+- Browser automation: the `browser` tool drives a headless Chromium/Chrome
+  session over the DevTools protocol with a built-in WebSocket client,
+  supporting navigate, click, type, evaluate, text extraction, selector waits,
+  viewport sizing, and screenshots (saved to disk and attached as images), plus
+  attaching to an existing DevTools endpoint via `connect`; documented in
+  docs/browser.md.
 - Documentation lookup: the `docs_lookup` tool resolves Rust standard library
   items on doc.rust-lang.org (with prelude-name shortcuts and struct/enum/
   trait/fn/macro candidate probing), crate items on docs.rs (version and crate
