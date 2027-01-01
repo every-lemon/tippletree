@@ -411,6 +411,80 @@ pub struct RewindPicker {
     pub selected: usize,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionTab {
+    pub id: u64,
+    pub session_id: String,
+    pub title: Option<String>,
+    pub messages: Vec<Message>,
+    pub input: String,
+    pub cursor: usize,
+    pub scroll_from_bottom: usize,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cost_micros: u64,
+    pub had_user_message: bool,
+    pub todos: Vec<TodoItem>,
+    pub streaming: bool,
+}
+
+impl SessionTab {
+    pub fn empty(id: u64) -> Self {
+        Self {
+            id,
+            session_id: String::new(),
+            title: None,
+            messages: Vec::new(),
+            input: String::new(),
+            cursor: 0,
+            scroll_from_bottom: 0,
+            input_tokens: 0,
+            output_tokens: 0,
+            cost_micros: 0,
+            had_user_message: false,
+            todos: Vec::new(),
+            streaming: false,
+        }
+    }
+
+    pub fn label(&self) -> String {
+        if let Some(title) = self
+            .title
+            .as_deref()
+            .map(str::trim)
+            .filter(|title| !title.is_empty())
+        {
+            return title.chars().take(18).collect();
+        }
+        if let Some(prompt) = self
+            .messages
+            .iter()
+            .find(|message| message.role == Role::User)
+            .map(|message| message.text())
+        {
+            let snippet: String = prompt
+                .lines()
+                .find(|line| !line.trim().is_empty())
+                .unwrap_or("")
+                .trim()
+                .chars()
+                .take(16)
+                .collect();
+            if !snippet.is_empty() {
+                return snippet;
+            }
+        }
+        if !self.input.trim().is_empty() {
+            return self.input.trim().chars().take(16).collect();
+        }
+        if self.session_id.is_empty() {
+            "new".to_string()
+        } else {
+            self.session_id.chars().take(8).collect()
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SearchFocus {
     Query,
@@ -749,6 +823,10 @@ pub struct TuiState {
     pub rewind_picker: Option<RewindPicker>,
     pub rewind_confirm: Option<RewindConfirm>,
     pub edit_rewind: Option<usize>,
+    pub session_tabs: Vec<SessionTab>,
+    pub active_tab: usize,
+    pub next_tab_id: u64,
+    pub tab_close_confirm: bool,
     pub workspace_search: Option<WorkspaceSearch>,
     pub file_links: Vec<FileRef>,
     pub selected_file: usize,
@@ -874,6 +952,10 @@ impl TuiState {
             rewind_picker: None,
             rewind_confirm: None,
             edit_rewind: None,
+            session_tabs: vec![SessionTab::empty(1)],
+            active_tab: 0,
+            next_tab_id: 2,
+            tab_close_confirm: false,
             workspace_search: None,
             file_links: Vec::new(),
             selected_file: 0,
@@ -2068,6 +2150,9 @@ impl TuiState {
             }
             AppEvent::SessionChanged { id } => {
                 self.session_id = id;
+                if let Some(tab) = self.session_tabs.get_mut(self.active_tab) {
+                    tab.session_id = self.session_id.clone();
+                }
             }
             AppEvent::SessionsLoaded(entries) => {
                 self.sessions = entries;
@@ -2083,6 +2168,9 @@ impl TuiState {
                 cost_micros,
             } => {
                 self.session_id = id;
+                if let Some(tab) = self.session_tabs.get_mut(self.active_tab) {
+                    tab.session_id = self.session_id.clone();
+                }
                 self.messages.clear();
                 self.had_user_message = !messages.is_empty();
                 for entry in messages {
@@ -2498,6 +2586,199 @@ impl TuiState {
         }
     }
 
+    fn save_active_tab(&mut self) {
+        let title = self.session_title();
+        let streaming = self.is_streaming();
+        let Some(tab) = self.session_tabs.get_mut(self.active_tab) else {
+            return;
+        };
+        tab.session_id = self.session_id.clone();
+        tab.title = title;
+        tab.messages = self.messages.clone();
+        tab.input = self.input.clone();
+        tab.cursor = self.cursor;
+        tab.scroll_from_bottom = self.scroll_from_bottom;
+        tab.input_tokens = self.input_tokens;
+        tab.output_tokens = self.output_tokens;
+        tab.cost_micros = self.cost_micros;
+        tab.had_user_message = self.had_user_message;
+        tab.todos = self.todos.clone();
+        tab.streaming = streaming;
+    }
+
+    fn load_active_tab(&mut self, index: usize) {
+        let Some(tab) = self.session_tabs.get(index).cloned() else {
+            return;
+        };
+        self.active_tab = index;
+        self.session_id = tab.session_id;
+        self.messages = tab.messages;
+        self.input = tab.input;
+        self.cursor = tab.cursor;
+        self.scroll_from_bottom = tab.scroll_from_bottom;
+        self.input_tokens = tab.input_tokens;
+        self.output_tokens = tab.output_tokens;
+        self.cost_micros = tab.cost_micros;
+        self.had_user_message = tab.had_user_message;
+        self.todos = tab.todos;
+        self.status = if tab.streaming {
+            Status::Streaming
+        } else {
+            Status::Idle
+        };
+        self.history_pos = None;
+        self.approval = None;
+        self.find = None;
+        self.visual = None;
+        self.rewind_picker = None;
+        self.rewind_confirm = None;
+        self.tab_close_confirm = false;
+        self.message_cache.clear();
+        self.message_cache_key = None;
+        self.file_links.clear();
+        self.selected_file = 0;
+    }
+
+    pub fn open_new_tab(&mut self) -> Vec<Effect> {
+        if self.is_streaming() {
+            self.info = Some("cannot open a new tab while a turn is streaming".to_string());
+            return Vec::new();
+        }
+        self.save_active_tab();
+        let tab = SessionTab::empty(self.next_tab_id);
+        self.next_tab_id += 1;
+        self.session_tabs.push(tab);
+        let index = self.session_tabs.len() - 1;
+        self.active_tab = index;
+        self.session_id.clear();
+        self.messages.clear();
+        self.input.clear();
+        self.cursor = 0;
+        self.scroll_from_bottom = 0;
+        self.input_tokens = 0;
+        self.output_tokens = 0;
+        self.cost_micros = 0;
+        self.had_user_message = false;
+        self.todos.clear();
+        self.status = Status::Idle;
+        self.approval = None;
+        self.find = None;
+        self.visual = None;
+        self.rewind_picker = None;
+        self.rewind_confirm = None;
+        self.tab_close_confirm = false;
+        self.message_cache.clear();
+        self.message_cache_key = None;
+        self.file_links.clear();
+        self.selected_file = 0;
+        self.history_pos = None;
+        self.info = Some(format!("tab {} opened", self.session_tabs.len()));
+        vec![Effect::NewSession]
+    }
+
+    pub fn switch_tab(&mut self, index: usize) -> Vec<Effect> {
+        if index >= self.session_tabs.len() || index == self.active_tab {
+            return Vec::new();
+        }
+        if self.is_streaming() {
+            self.info = Some("cannot switch tabs while a turn is streaming".to_string());
+            return Vec::new();
+        }
+        self.save_active_tab();
+        self.load_active_tab(index);
+        let session_id = self.session_id.clone();
+        if session_id.is_empty() {
+            vec![Effect::NewSession]
+        } else {
+            vec![Effect::ResumeSession(session_id)]
+        }
+    }
+
+    fn cycle_tab(&mut self, delta: isize) -> Vec<Effect> {
+        let len = self.session_tabs.len() as isize;
+        if len <= 1 {
+            return Vec::new();
+        }
+        let next = ((self.active_tab as isize + delta) % len + len) % len;
+        self.switch_tab(next as usize)
+    }
+
+    pub fn request_close_tab(&mut self) -> Vec<Effect> {
+        if self.is_streaming() {
+            self.tab_close_confirm = true;
+            self.info = Some("turn is streaming: press y to close and cancel, Esc to keep".to_string());
+            return Vec::new();
+        }
+        self.close_active_tab(false)
+    }
+
+    pub fn close_active_tab(&mut self, cancel_streaming: bool) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        if self.is_streaming() && cancel_streaming {
+            if let Some(message) = self.messages.last_mut() {
+                message.streaming = false;
+            }
+            self.status = Status::Idle;
+            effects.push(Effect::Interrupt);
+        }
+        self.tab_close_confirm = false;
+        if self.session_tabs.len() <= 1 {
+            self.session_tabs.clear();
+            let tab = SessionTab::empty(self.next_tab_id);
+            self.next_tab_id += 1;
+            self.session_tabs.push(tab);
+            self.active_tab = 0;
+            self.session_id.clear();
+            self.messages.clear();
+            self.input.clear();
+            self.cursor = 0;
+            self.scroll_from_bottom = 0;
+            self.input_tokens = 0;
+            self.output_tokens = 0;
+            self.cost_micros = 0;
+            self.had_user_message = false;
+            self.todos.clear();
+            self.status = Status::Idle;
+            self.info = Some("tab closed; started a fresh session".to_string());
+            effects.push(Effect::NewSession);
+            return effects;
+        }
+        let removed_session = self.session_id.clone();
+        let _ = removed_session;
+        self.session_tabs.remove(self.active_tab);
+        let next = self.active_tab.min(self.session_tabs.len() - 1);
+        self.active_tab = next;
+        self.load_active_tab(next);
+        let session_id = self.session_id.clone();
+        if session_id.is_empty() {
+            effects.push(Effect::NewSession);
+        } else {
+            effects.push(Effect::ResumeSession(session_id));
+        }
+        effects
+    }
+
+    pub fn tab_labels(&self) -> Vec<(String, bool, bool)> {
+        let mut out = Vec::new();
+        for (index, tab) in self.session_tabs.iter().enumerate() {
+            let active = index == self.active_tab;
+            let streaming = if active { self.is_streaming() } else { tab.streaming };
+            let label = if active {
+                let title = self.session_title();
+                let mut view = tab.clone();
+                view.title = title;
+                view.messages = self.messages.clone();
+                view.input = self.input.clone();
+                view.session_id = self.session_id.clone();
+                view.label()
+            } else {
+                tab.label()
+            };
+            out.push((label, active, streaming));
+        }
+        out
+    }
+
     fn handle_key(&mut self, key: KeyEvent) -> Vec<Effect> {
         if key.modifiers.contains(KeyModifiers::CONTROL)
             && matches!(key.code, KeyCode::Char('c'))
@@ -2512,6 +2793,40 @@ impl TuiState {
             }
             self.quit = true;
             return vec![Effect::Quit];
+        }
+        if key.modifiers.contains(KeyModifiers::CONTROL)
+            && matches!(key.code, KeyCode::Char('t') | KeyCode::Char('T'))
+        {
+            return self.open_new_tab();
+        }
+        if self.tab_close_confirm {
+            return match key.code {
+                KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => self.close_active_tab(true),
+                KeyCode::Esc | KeyCode::Char('n') | KeyCode::Char('N') => {
+                    self.tab_close_confirm = false;
+                    self.info = None;
+                    Vec::new()
+                }
+                _ => Vec::new(),
+            };
+        }
+        if key.modifiers.contains(KeyModifiers::CONTROL)
+            && matches!(key.code, KeyCode::Char('w') | KeyCode::Char('W'))
+        {
+            return self.request_close_tab();
+        }
+        if key.modifiers.contains(KeyModifiers::ALT) {
+            if let KeyCode::Char(digit) = key.code {
+                if let Some(index) = digit.to_digit(10).filter(|value| *value >= 1) {
+                    return self.switch_tab(index as usize - 1);
+                }
+            }
+        }
+        if key.modifiers.contains(KeyModifiers::CONTROL)
+            && matches!(key.code, KeyCode::Tab | KeyCode::BackTab)
+        {
+            let delta: isize = if matches!(key.code, KeyCode::BackTab) { -1 } else { 1 };
+            return self.cycle_tab(delta);
         }
         if key.modifiers.contains(KeyModifiers::CONTROL)
             && matches!(key.code, KeyCode::Char('p') | KeyCode::Char('P'))
@@ -4536,13 +4851,13 @@ mod tests {
     }
 
     #[test]
-    fn ctrl_w_deletes_previous_word() {
+    fn ctrl_w_closes_current_tab_instead_of_editing() {
         let mut state = TuiState::new();
         typed(&mut state, "fix the build");
-        state.apply(ctrl('w'));
-        assert_eq!(state.input, "fix the ");
-        state.apply(ctrl('w'));
-        assert_eq!(state.input, "fix ");
+        let effects = state.apply(ctrl('w'));
+        assert_eq!(effects, vec![Effect::NewSession]);
+        assert_eq!(state.session_tabs.len(), 1);
+        assert_eq!(state.input, "");
     }
 
     #[test]
@@ -6842,6 +7157,97 @@ mod tests {
         });
         assert_eq!(search.matches.len(), 1);
         assert_eq!(search.matches[0].path, "new.rs");
+    }
+
+    fn ctrl_key(ch: char) -> Event {
+        Event::Key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::CONTROL))
+    }
+
+    fn alt_digit(ch: char) -> Event {
+        Event::Key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::ALT))
+    }
+
+    #[test]
+    fn tabs_preserve_transcripts_drafts_and_scroll() {
+        let mut state = TuiState::new();
+        state.session_id = "abc".to_string();
+        state.messages.push(Message::new(Role::User, "one"));
+        state.input = "draft one".to_string();
+        state.cursor = 8;
+        state.scroll_from_bottom = 5;
+        state.apply(ctrl_key('t'));
+        assert_eq!(state.session_tabs.len(), 2);
+        assert_eq!(state.active_tab, 1);
+        assert!(state.messages.is_empty());
+        assert_eq!(state.input, "");
+        state.input = "draft two".to_string();
+        state.cursor = 9;
+        state.scroll_from_bottom = 2;
+        let effects = state.apply(alt_digit('1'));
+        assert_eq!(effects, vec![Effect::ResumeSession("abc".to_string())]);
+        assert_eq!(state.active_tab, 0);
+        assert_eq!(state.input, "draft one");
+        assert_eq!(state.cursor, 8);
+        assert_eq!(state.scroll_from_bottom, 5);
+        assert_eq!(state.messages[0].text(), "one");
+        let effects = state.apply(alt_digit('2'));
+        assert_eq!(effects, vec![Effect::NewSession]);
+        assert_eq!(state.active_tab, 1);
+        assert_eq!(state.input, "draft two");
+        assert_eq!(state.cursor, 9);
+        assert_eq!(state.scroll_from_bottom, 2);
+        let labels = state.tab_labels();
+        assert_eq!(labels.len(), 2);
+        assert!(labels[1].1);
+    }
+
+    #[test]
+    fn close_tab_flows_and_streaming_confirmation() {
+        let mut state = TuiState::new();
+        state.session_id = "abc".to_string();
+        state.input = "keep me".to_string();
+        state.apply(ctrl_key('t'));
+        assert_eq!(state.session_tabs.len(), 2);
+        let effects = state.apply(ctrl_key('w'));
+        assert_eq!(effects, vec![Effect::ResumeSession("abc".to_string())]);
+        assert_eq!(state.session_tabs.len(), 1);
+        assert_eq!(state.input, "keep me");
+
+        state.session_id = "stream".to_string();
+        state.apply(ctrl_key('t'));
+        typed(&mut state, "hi");
+        state.apply(key(KeyCode::Enter));
+        assert!(state.is_streaming());
+        let effects = state.apply(ctrl_key('w'));
+        assert!(effects.is_empty());
+        assert!(state.tab_close_confirm);
+        assert_eq!(state.session_tabs.len(), 2);
+        let effects = state.apply(key(KeyCode::Esc));
+        assert!(effects.is_empty());
+        assert!(!state.tab_close_confirm);
+        assert_eq!(state.session_tabs.len(), 2);
+        state.apply(ctrl_key('w'));
+        let effects = state.apply(key(KeyCode::Char('y')));
+        assert!(effects.iter().any(|effect| matches!(effect, Effect::Interrupt)));
+        assert_eq!(state.session_tabs.len(), 1);
+        assert!(state.tab_close_confirm == false || state.status == Status::Idle);
+    }
+
+    #[test]
+    fn switching_is_blocked_while_streaming_and_cycles_with_ctrl_tab() {
+        let mut state = TuiState::new();
+        state.session_id = "one".to_string();
+        state.apply(ctrl_key('t'));
+        state.session_id = "two".to_string();
+        let ctrl_tab = Event::Key(KeyEvent::new(KeyCode::Tab, KeyModifiers::CONTROL));
+        let effects = state.apply(ctrl_tab);
+        assert_eq!(effects, vec![Effect::ResumeSession("one".to_string())]);
+        assert_eq!(state.active_tab, 0);
+        state.status = Status::Streaming;
+        let effects = state.apply(alt_digit('2'));
+        assert!(effects.is_empty());
+        assert_eq!(state.active_tab, 0);
+        assert!(state.info.as_deref().unwrap_or("").contains("cannot switch tabs"));
     }
 
 }
