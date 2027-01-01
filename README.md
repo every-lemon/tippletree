@@ -270,6 +270,9 @@ writes `config.toml` for you.
   classification line, and the `triage_failure` tool classifies build, test,
   permission, dependency, network, timeout, runtime, and not-found failures
   with next-step hints.
+- Capability probing: the `probe_capabilities` tool reports a model's context
+  window, max output tokens, tool-calling support, image input support, and
+  pricing from the curated catalog without a network call.
 - Update notice: the TUI checks GitHub releases at most once a day (cached
   in the state dir, never blocking startup) and shows an `update available`
   hint in the status bar; turn it off with `[general] check_for_updates = false`.

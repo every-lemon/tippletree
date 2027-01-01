@@ -3,6 +3,7 @@ pub mod ast;
 pub mod bisect;
 pub mod bootstrap;
 pub mod build_fix;
+pub mod capability;
 pub mod commit;
 pub mod csv;
 pub mod debug;
@@ -72,6 +73,7 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(git::GitStageTool),
         Arc::new(git::GitCommitTool),
         Arc::new(commit::SecretScanTool),
+        Arc::new(capability::ProbeCapabilitiesTool),
         Arc::new(git::GitStashTool),
         Arc::new(git::GitResetTool),
         Arc::new(git::GitTagTool),

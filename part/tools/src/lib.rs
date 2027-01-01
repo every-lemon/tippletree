@@ -4,6 +4,7 @@ pub mod auto_pr;
 pub mod bisect;
 pub mod bootstrap;
 pub mod builtins;
+pub mod capability;
 pub mod changelog;
 pub mod checkpoint;
 pub mod ci_watch;
