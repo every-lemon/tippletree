@@ -33,6 +33,8 @@ Commands:
   /signing [status|setup ssh|setup gpg <key>] commit signing configuration
   /protect [branch]  check GitHub branch protection for a branch
   /audit [--fix] [command] audit dependencies for known vulnerabilities (cargo audit, npm audit, pip-audit)
+  /snippet <name> expand a saved prompt snippet
+  /snippets       list prompt snippets
   /sessions       list saved sessions
   /subagents      list child sessions spawned from this session
   /resume <id>    continue a saved session
@@ -57,6 +59,7 @@ pub enum ChatCommand {
     Model(Option<String>),
     Agent(Option<String>),
     Compact,
+    CompactPreview,
     Git(Option<String>),
     Pr(Option<String>),
     Ci(Option<String>),
@@ -68,6 +71,7 @@ pub enum ChatCommand {
     Audit(Option<String>),
     Sessions,
     Subagents,
+    Snippet(Option<String>),
     Resume(Option<String>),
     New,
     Fork(Option<String>),
@@ -97,7 +101,10 @@ pub fn parse_chat_input(input: &str) -> ChatCommand {
     match name.as_str() {
         "model" => ChatCommand::Model(arg),
         "agent" => ChatCommand::Agent(arg),
-        "compact" => ChatCommand::Compact,
+        "compact" => match arg.as_deref() {
+            Some("preview") => ChatCommand::CompactPreview,
+            _ => ChatCommand::Compact,
+        },
         "git" => ChatCommand::Git(arg),
         "pr" => ChatCommand::Pr(arg),
         "ci" => ChatCommand::Ci(arg),
@@ -109,6 +116,7 @@ pub fn parse_chat_input(input: &str) -> ChatCommand {
         "audit" => ChatCommand::Audit(arg),
         "sessions" => ChatCommand::Sessions,
         "subagent" | "subagents" => ChatCommand::Subagents,
+        "snippet" | "snippets" => ChatCommand::Snippet(arg),
         "resume" => ChatCommand::Resume(arg),
         "new" => ChatCommand::New,
         "fork" => ChatCommand::Fork(arg),
@@ -428,6 +436,24 @@ impl ChatRuntime {
             .await;
     }
 
+    async fn compact_preview(&mut self, out: &mut dyn Write, _err: &mut dyn Write) {
+        let (loop_config, tools) = self.build_loop();
+        let mut agent = AgentLoop::new(self.provider.clone(), tools, loop_config, self.cwd.clone())
+            .with_mcp_config(self.config.clone());
+        if let Some(session) = &self.session {
+            agent = agent.with_session(session.clone());
+        }
+        match agent.compaction_preview(&self.history) {
+            Some(preview) => {
+                let text = tipple_loop::format_preview(&preview, &self.history);
+                let _ = write!(out, "{text}");
+            }
+            None => {
+                let _ = writeln!(out, "(nothing to compact)");
+            }
+        }
+    }
+
     async fn compact(&mut self, out: &mut dyn Write, err: &mut dyn Write) {
         let (loop_config, tools) = self.build_loop();
         let mut agent = AgentLoop::new(self.provider.clone(), tools, loop_config, self.cwd.clone())
@@ -479,7 +505,7 @@ impl ChatRuntime {
             Ok(state) => match self.store.open(id) {
                 Ok(session) => {
                     self.session = Some(Arc::new(session));
-                    self.history = state.messages;
+                    self.history = repaired_history(state.messages);
                     if !state.model.trim().is_empty() {
                         self.model = state.model.clone();
                     }
@@ -734,6 +760,37 @@ impl ChatRuntime {
                 self.run_turn(text, out, err, false).await;
                 true
             }
+            ChatCommand::Snippet(raw) => {
+                let raw = raw.unwrap_or_default();
+                let mut parts = raw.splitn(2, char::is_whitespace);
+                let name = parts.next().unwrap_or("").trim();
+                let args = parts.next().unwrap_or("").trim();
+                let cwd = self.cwd.clone();
+                let report = tipple_config::SnippetLoader::from_env(&cwd).load();
+                if name.is_empty() {
+                    let mut listing = String::new();
+                    for snippet in &report.snippets {
+                        listing.push_str(&format!("{}\t{}\n", snippet.name, snippet.description));
+                    }
+                    let _ = write!(out, "{listing}");
+                    return true;
+                }
+                match report.get(name) {
+                    Some(snippet) => {
+                        let prompt = tipple_config::expand_snippet(snippet, args);
+                        self.run_turn(prompt, out, err, false).await;
+                    }
+                    None => {
+                        let _ = writeln!(
+                            err,
+                            "no snippet named `{}` (available: {})",
+                            name,
+                            report.names().join(", ")
+                        );
+                    }
+                }
+                true
+            }
             ChatCommand::Model(Some(name)) => {
                 self.model = name.trim().to_string();
                 let _ = writeln!(out, "model set to {}", self.model);
@@ -756,6 +813,10 @@ impl ChatRuntime {
             }
             ChatCommand::Agent(None) => {
                 let _ = writeln!(out, "agent: {}", self.agent.name);
+                true
+            }
+            ChatCommand::CompactPreview => {
+                self.compact_preview(out, err).await;
                 true
             }
             ChatCommand::Compact => {
@@ -1352,6 +1413,11 @@ pub fn default_max_turns(max_turns: Option<usize>) -> usize {
     max_turns.unwrap_or(DEFAULT_MAX_TURNS)
 }
 
+fn repaired_history(mut messages: Vec<Message>) -> Vec<Message> {
+    tipple_session::repair_interrupted(&mut messages);
+    messages
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1479,6 +1545,15 @@ mod tests {
             ChatCommand::Agent(Some("plan".to_string()))
         );
         assert_eq!(parse_chat_input("/compact"), ChatCommand::Compact);
+        assert_eq!(
+            parse_chat_input("/compact preview"),
+            ChatCommand::CompactPreview
+        );
+        assert_eq!(
+            parse_chat_input("/snippet tests src/lib.rs"),
+            ChatCommand::Snippet(Some("tests src/lib.rs".to_string()))
+        );
+        assert_eq!(parse_chat_input("/snippets"), ChatCommand::Snippet(None));
         assert_eq!(parse_chat_input("/sessions"), ChatCommand::Sessions);
         assert_eq!(parse_chat_input("/subagents"), ChatCommand::Subagents);
         assert_eq!(parse_chat_input("/subagent"), ChatCommand::Subagents);
@@ -1648,6 +1723,7 @@ mod tests {
         ));
     }
 
+    #[test]
     fn git_slash_commands_stage_commit_and_create_branch() {
         let (mut runtime, dir) = test_runtime("unused");
         let repo = dir.join("repo");
@@ -1748,5 +1824,59 @@ mod tests {
         assert_eq!(runtime2.session.as_ref().unwrap().id(), old_id);
         assert_eq!(runtime2.history.len(), 2);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn surface_qa_chat_commands_run_without_panicking() {
+        let (mut runtime, dir) = test_runtime("qa reply");
+        let id = runtime.session.as_ref().unwrap().id().to_string();
+        let script = format!(
+            "/help\n/model\n/agent\n/agent plan\n/agent general\n/compact\n/commit-style\n/sessions\n/subagent\n/snippet\n/snippet explain what is this\n/fork qa-fork\n/forks\n/new\n/resume {id}\n/quit\n"
+        );
+        let mut input = Cursor::new(script.into_bytes());
+        let mut out: Vec<u8> = Vec::new();
+        let mut err: Vec<u8> = Vec::new();
+        let code = block_on(run_chat_loop(
+            &mut runtime,
+            &mut input,
+            &mut out,
+            &mut err,
+            false,
+        ));
+        assert_eq!(code, 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resumed_history_repairs_dangling_tool_calls() {
+        let dangling = vec![
+            Message::user("list files"),
+            Message::new(
+                tipple_provider::Role::Assistant,
+                vec![tipple_provider::Content::tool_use(
+                    "call_1",
+                    "shell",
+                    serde_json::json!({"command": "ls"}),
+                )],
+            ),
+        ];
+        let repaired = repaired_history(dangling);
+        assert_eq!(repaired.len(), 3);
+        let last = repaired.last().unwrap();
+        assert_eq!(last.role, tipple_provider::Role::Tool);
+        match &last.content[0] {
+            tipple_provider::Content::ToolResult {
+                tool_use_id,
+                is_error,
+                content,
+                ..
+            } => {
+                assert_eq!(tool_use_id, "call_1");
+                assert!(*is_error);
+                assert!(content.contains("interrupted"));
+            }
+            other => panic!("unexpected block: {other:?}"),
+        }
+        assert_eq!(repaired_history(repaired).len(), 3);
     }
 }

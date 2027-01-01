@@ -1,4 +1,4 @@
-use std::io::Read;
+use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 
 use flate2::read::GzDecoder;
@@ -65,6 +65,7 @@ pub fn stage(
     binary_bytes: &[u8],
     checksums_text: &str,
 ) -> Result<StagingPaths, UpdateError> {
+    cleanup_staging(fs, dir);
     let paths = staging_paths(dir);
     fs.create_dir_all(&paths.dir)?;
     fs.write(&paths.checksums, checksums_text.as_bytes())?;
@@ -84,11 +85,21 @@ pub fn read_manifest(fs: &dyn FileSystem, dir: &Path) -> Result<StagingManifest,
 
 pub fn is_archive(asset_name: &str) -> bool {
     let lower = asset_name.to_ascii_lowercase();
-    lower.ends_with(".tar.gz") || lower.ends_with(".tgz")
+    lower.ends_with(".tar.gz") || lower.ends_with(".tgz") || lower.ends_with(".zip")
 }
 
+fn is_binary_name(name: &str) -> bool {
+    name == "tipple" || name == "tipple.exe"
+}
+
+const MAX_ARCHIVE_BYTES: u64 = 256 * 1024 * 1024;
+
 pub fn extract_binary(asset_name: &str, bytes: &[u8]) -> Result<Vec<u8>, UpdateError> {
-    if !is_archive(asset_name) {
+    let lower = asset_name.to_ascii_lowercase();
+    if lower.ends_with(".zip") {
+        return extract_zip_binary(asset_name, bytes);
+    }
+    if !lower.ends_with(".tar.gz") && !lower.ends_with(".tgz") {
         return Ok(bytes.to_vec());
     }
     let decoder = GzDecoder::new(bytes);
@@ -107,13 +118,61 @@ pub fn extract_binary(asset_name: &str, bytes: &[u8]) -> Result<Vec<u8>, UpdateE
             .file_name()
             .and_then(|name| name.to_str())
             .unwrap_or("");
-        if name == "tipple" {
+        if is_binary_name(name) {
+            if !entry.header().entry_type().is_file() {
+                continue;
+            }
+            if entry.size() > MAX_ARCHIVE_BYTES {
+                return Err(UpdateError::Parse(format!(
+                    "archive entry exceeds the {MAX_ARCHIVE_BYTES} byte limit"
+                )));
+            }
             let mut content = Vec::new();
             entry
                 .read_to_end(&mut content)
                 .map_err(|err| UpdateError::Parse(format!("read archive entry: {err}")))?;
             return Ok(content);
         }
+    }
+    Err(UpdateError::MissingAsset(format!(
+        "archive {asset_name} does not contain a tipple binary"
+    )))
+}
+
+fn extract_zip_binary(asset_name: &str, bytes: &[u8]) -> Result<Vec<u8>, UpdateError> {
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes))
+        .map_err(|err| UpdateError::Parse(format!("bad zip archive: {err}")))?;
+    for index in 0..archive.len() {
+        let mut file = archive
+            .by_index(index)
+            .map_err(|err| UpdateError::Parse(format!("bad zip entry: {err}")))?;
+        if file.is_dir() {
+            continue;
+        }
+        let name = file
+            .enclosed_name()
+            .and_then(|path| path.file_name().map(|name| name.to_owned()))
+            .and_then(|name| name.into_string().ok())
+            .unwrap_or_default();
+        if !is_binary_name(&name) {
+            continue;
+        }
+        if file
+            .unix_mode()
+            .map(|mode| mode & 0o170000 == 0o120000)
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        if file.size() > MAX_ARCHIVE_BYTES {
+            return Err(UpdateError::Parse(format!(
+                "archive entry exceeds the {MAX_ARCHIVE_BYTES} byte limit"
+            )));
+        }
+        let mut content = Vec::new();
+        file.read_to_end(&mut content)
+            .map_err(|err| UpdateError::Parse(format!("read zip entry: {err}")))?;
+        return Ok(content);
     }
     Err(UpdateError::MissingAsset(format!(
         "archive {asset_name} does not contain a tipple binary"
@@ -162,6 +221,78 @@ mod tests {
         assert!(matches!(err, UpdateError::MissingAsset(_)));
         assert!(!is_archive("tipple-linux-x86_64"));
         assert!(is_archive("tipple-linux-x86_64.TAR.GZ"));
+        assert!(is_archive("tipple-windows-x86_64.zip"));
+    }
+
+    #[test]
+    fn extract_binary_from_windows_zip() {
+        let archive = test_zip(&[
+            ("LICENSE", b"mit"),
+            ("tipple.exe", b"windows-payload"),
+            ("README.md", b"docs"),
+        ]);
+        let extracted = extract_binary("tipple-windows-x86_64.zip", &archive).unwrap();
+        assert_eq!(extracted, b"windows-payload");
+        let missing = test_zip(&[("README.md", b"docs")]);
+        let err = extract_binary("tipple-windows-x86_64.zip", &missing).unwrap_err();
+        assert!(matches!(err, UpdateError::MissingAsset(_)));
+        let corrupt = extract_binary("tipple-windows-x86_64.zip", b"not a zip").unwrap_err();
+        assert!(matches!(corrupt, UpdateError::Parse(_)));
+    }
+
+    fn test_zip(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        use std::io::Write;
+        use zip::write::SimpleFileOptions;
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let options =
+            SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        for (name, content) in entries {
+            writer.start_file(*name, options).unwrap();
+            writer.write_all(content).unwrap();
+        }
+        writer.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn extract_binary_skips_entries_that_are_not_regular_files() {
+        let only_link = test_symlink_archive(None);
+        let err = extract_binary("tipple-linux-x86_64.tar.gz", &only_link).unwrap_err();
+        assert!(matches!(err, UpdateError::MissingAsset(_)), "{err}");
+        let link_then_file = test_symlink_archive(Some(b"binary-payload"));
+        let extracted = extract_binary("tipple-linux-x86_64.tar.gz", &link_then_file).unwrap();
+        assert_eq!(extracted, b"binary-payload");
+    }
+
+    #[test]
+    fn extract_binary_rejects_an_oversized_entry() {
+        let archive = oversized_archive();
+        let err = extract_binary("tipple-linux-x86_64.tar.gz", &archive).unwrap_err();
+        assert!(err.to_string().contains("exceeds"), "{err}");
+    }
+
+    fn test_symlink_archive(file: Option<&[u8]>) -> Vec<u8> {
+        use flate2::write::GzEncoder;
+        use flate2::Compression;
+        let mut builder = tar::Builder::new(Vec::new());
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(tar::EntryType::Symlink);
+        header.set_size(0);
+        header.set_mode(0o777);
+        header.set_path("tipple").unwrap();
+        header.set_link_name("elsewhere").unwrap();
+        header.set_cksum();
+        builder.append(&header, std::io::empty()).unwrap();
+        if let Some(content) = file {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(content.len() as u64);
+            header.set_mode(0o755);
+            header.set_cksum();
+            builder.append_data(&mut header, "tipple", content).unwrap();
+        }
+        let tar_bytes = builder.into_inner().unwrap();
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        std::io::Write::write_all(&mut encoder, &tar_bytes).unwrap();
+        encoder.finish().unwrap()
     }
 
     fn test_archive(entries: &[(&str, &[u8])]) -> Vec<u8> {
@@ -176,6 +307,58 @@ mod tests {
             builder.append_data(&mut header, *name, *content).unwrap();
         }
         let tar_bytes = builder.into_inner().unwrap();
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        std::io::Write::write_all(&mut encoder, &tar_bytes).unwrap();
+        encoder.finish().unwrap()
+    }
+
+    #[test]
+    fn extract_binary_skips_non_file_entries() {
+        let symlink_only = symlink_archive(&[]);
+        let err = extract_binary("tipple-linux-x86_64.tar.gz", &symlink_only).unwrap_err();
+        assert!(matches!(err, UpdateError::MissingAsset(_)));
+        let with_binary = symlink_archive(&[("tipple", b"binary-payload")]);
+        let extracted = extract_binary("tipple-linux-x86_64.tar.gz", &with_binary).unwrap();
+        assert_eq!(extracted, b"binary-payload");
+    }
+
+    fn symlink_archive(entries: &[(&str, &[u8])]) -> Vec<u8> {
+        use flate2::write::GzEncoder;
+        use flate2::Compression;
+        let mut builder = tar::Builder::new(Vec::new());
+        let mut link = tar::Header::new_gnu();
+        link.set_entry_type(tar::EntryType::Symlink);
+        link.set_size(0);
+        link.set_mode(0o777);
+        link.set_link_name("/bin/sh").unwrap();
+        link.set_cksum();
+        builder
+            .append_data(&mut link, "tipple", std::io::empty())
+            .unwrap();
+        for (name, content) in entries {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(content.len() as u64);
+            header.set_mode(0o755);
+            header.set_cksum();
+            builder.append_data(&mut header, *name, *content).unwrap();
+        }
+        let tar_bytes = builder.into_inner().unwrap();
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        std::io::Write::write_all(&mut encoder, &tar_bytes).unwrap();
+        encoder.finish().unwrap()
+    }
+
+    fn oversized_archive() -> Vec<u8> {
+        use flate2::write::GzEncoder;
+        use flate2::Compression;
+        let mut header = tar::Header::new_gnu();
+        header.set_size(MAX_ARCHIVE_BYTES + 1);
+        header.set_mode(0o755);
+        header.set_entry_type(tar::EntryType::Regular);
+        header.set_path("tipple").unwrap();
+        header.set_cksum();
+        let mut tar_bytes = header.as_bytes().to_vec();
+        tar_bytes.extend_from_slice(&[0u8; 1024]);
         let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
         std::io::Write::write_all(&mut encoder, &tar_bytes).unwrap();
         encoder.finish().unwrap()
@@ -203,5 +386,27 @@ mod tests {
         assert_eq!(loaded, manifest);
         cleanup_staging(&fs, &dir);
         assert!(!paths.dir.exists());
+    }
+
+    #[test]
+    fn stage_clears_an_abandoned_staging_directory() {
+        let dir = std::env::temp_dir().join(format!("tipple-staging-stale-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("tipple.staged"), b"stale-binary").unwrap();
+        std::fs::write(dir.join("manifest.json"), b"{\"stale\":true}").unwrap();
+        std::fs::write(dir.join("stray.txt"), b"junk").unwrap();
+        let fs = RealFs;
+        let manifest = StagingManifest {
+            version: "0.0.3".to_string(),
+            tag: "v0.0.3".to_string(),
+            asset_name: "tipple-linux-x86_64.tar.gz".to_string(),
+            sha256: sha256_hex(b"fresh-binary"),
+        };
+        let paths = stage(&fs, &dir, &manifest, b"fresh-binary", "checksums").unwrap();
+        assert_eq!(std::fs::read(&paths.binary).unwrap(), b"fresh-binary");
+        assert_eq!(read_manifest(&fs, &dir).unwrap(), manifest);
+        assert!(!dir.join("stray.txt").exists());
+        cleanup_staging(&fs, &dir);
     }
 }

@@ -5,7 +5,7 @@ file by hand; rerun `tipple docs generate` after adding or changing a slash comm
 
 | Command | Description |
 | --- | --- |
-| `/agent` | Switch agent mode (general, plan, explore) |
+| `/agent` | Switch agent mode (general, plan, explore, testgen) |
 | `/usage` | Show usage totals from the ledger |
 | `/cwd` | Switch workspace directory |
 | `/memory` | Show, add, or remove saved memory entries |
@@ -24,10 +24,11 @@ file by hand; rerun `tipple docs generate` after adding or changing a slash comm
 | `/issue` | Load a tracker issue into context |
 | `/commit` | Scan staged changes for secrets and commit |
 | `/audit` | Audit dependencies for known vulnerabilities |
-| `/compact` | Compact the conversation now |
+| `/compact` | Compact the conversation now (`preview` shows the summary plan first) |
 | `/model` | Switch the active model |
 | `/sessions` | New fetch, resume, or delete sessions |
 | `/new` | Start a new session |
+| `/fork` | Fork the current session into a new branch |
 | `/settings` | Open the settings overlay |
 | `/find` | Search the transcript |
 | `/edit` | Edit and resend the last user message |
@@ -35,8 +36,14 @@ file by hand; rerun `tipple docs generate` after adding or changing a slash comm
 | `/search` | Search workspace file contents |
 | `/rewind` | Rewind to an earlier user message |
 | `/theme` | Pick a theme by name, edit one with `editor`, or cycle with no name |
+| `/images` | Preview the attached PNG inline with kitty or sixel |
+| `/language` | Show or set the interface language (en, es, de, fr) |
+| `/screen-reader` | Toggle screen reader mode (high contrast, reduced motion, announcements) |
 | `/mouse` | Toggle mouse capture |
 | `/animations` | Toggle reduced motion |
 | `/clear` | Clear the transcript |
 | `/help` | Show keys and commands |
 | `/quit` | Exit TippleTree |
+| `/stack` | Stacked branches: create, restack, submit, list |
+| `/cherry-pick` | Cherry-pick commits onto the current branch |
+| `/bisect` | Bisect history with a test command to find the culprit |

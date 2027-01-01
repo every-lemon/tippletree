@@ -10,6 +10,7 @@ pub struct DoctorStatus {
     pub config_portable: bool,
     pub config_exists: bool,
     pub config_error: Option<String>,
+    pub config_issues: Vec<String>,
     pub providers: Vec<(String, String)>,
     pub tools_default: String,
     pub budget_session: Option<f64>,
@@ -29,7 +30,7 @@ pub struct DoctorStatus {
 
 impl DoctorStatus {
     pub fn healthy(&self) -> bool {
-        self.config_error.is_none() && self.state_writable
+        self.config_error.is_none() && self.config_issues.is_empty() && self.state_writable
     }
 }
 
@@ -60,6 +61,9 @@ pub fn format_doctor(status: &DoctorStatus) -> String {
             if status.config_portable { "yes" } else { "no" },
             if status.config_exists { "yes" } else { "no" }
         )),
+    }
+    for issue in &status.config_issues {
+        out.push_str(&format!("[fail] config check: {issue}\n"));
     }
     for (provider, source) in &status.providers {
         let flag = if source == "not set" {
@@ -170,12 +174,31 @@ fn check_update_reachable() -> Option<bool> {
     Some(false)
 }
 
+fn config_error_lines(config: &tipple_config::Config) -> Vec<String> {
+    let themes = tipple_tui::theme::theme_names();
+    crate::config_commands::validate_config(
+        config,
+        &themes,
+        known_providers(),
+        &crate::editor_program_exists,
+    )
+    .into_iter()
+    .filter(|issue| issue.severity == crate::config_commands::Severity::Error)
+    .map(|issue| issue.line())
+    .collect()
+}
+
 pub fn collect_doctor() -> DoctorStatus {
     let paths = tipple_config::paths();
     let config_exists = paths.config_file.is_file();
     let (config, config_error) = match tipple_config::load_from(&paths.config_file) {
         Ok(config) => (config, None),
         Err(err) => (tipple_config::Config::default(), Some(err.to_string())),
+    };
+    let config_issues = if config_error.is_none() {
+        config_error_lines(&config)
+    } else {
+        Vec::new()
     };
     let providers = known_providers()
         .iter()
@@ -214,6 +237,7 @@ pub fn collect_doctor() -> DoctorStatus {
         config_portable: paths.portable,
         config_exists,
         config_error,
+        config_issues,
         providers,
         tools_default: permission_label(config.tools.default).to_string(),
         budget_session: config.budget.session_usd,
@@ -253,6 +277,7 @@ mod tests {
             config_portable: false,
             config_exists: true,
             config_error: None,
+            config_issues: Vec::new(),
             providers: vec![
                 ("anthropic".to_string(), "config".to_string()),
                 ("openai".to_string(), "not set".to_string()),
@@ -313,6 +338,53 @@ mod tests {
         let report = format_doctor(&status);
         assert!(report.contains("[fail] config"));
         assert!(report.contains("parse error"));
+    }
+
+    #[test]
+    fn config_validation_errors_mark_unhealthy() {
+        let mut status = sample_status();
+        status.config_issues = vec![
+            "error: budget.session_usd: budget amount must be a positive finite number, got -5"
+                .to_string(),
+        ];
+        assert!(!status.healthy());
+        let report = format_doctor(&status);
+        assert!(report.contains("[fail] config check: error: budget.session_usd"));
+        assert!(report.contains("result: problems found"));
+    }
+
+    #[test]
+    fn invalid_budget_and_provider_values_are_caught_by_the_doctor() {
+        let mut config = tipple_config::Config::default();
+        config.budget.session_usd = Some(-5.0);
+        config.budget.warn_at = vec![1.5];
+        config.providers.insert(
+            "not-a-provider".to_string(),
+            tipple_config::ProviderConfig::default(),
+        );
+        let issues = config_error_lines(&config);
+        assert!(
+            issues
+                .iter()
+                .any(|line| line.contains("budget.session_usd")),
+            "{issues:?}"
+        );
+        assert!(
+            issues.iter().any(|line| line.contains("budget.warn_at[0]")),
+            "{issues:?}"
+        );
+        assert!(
+            issues
+                .iter()
+                .any(|line| line.contains("providers.not-a-provider")),
+            "{issues:?}"
+        );
+        assert!(
+            !config_error_lines(&tipple_config::Config::default())
+                .iter()
+                .any(|line| line.contains("budget.") || line.contains("providers.")),
+            "default config must not report budget or provider errors"
+        );
     }
 
     #[test]

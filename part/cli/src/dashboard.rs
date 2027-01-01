@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
+use tipple_session::ledger::day_index;
 use tipple_session::{SessionStore, SessionSummary, UsageLedger};
 use tipple_tools::health::{self, HealthOptions};
 
@@ -64,19 +65,41 @@ fn session_row(summary: &SessionSummary, usage: Option<&(f64, u64, u64)>) -> Val
     })
 }
 
-pub async fn collect(paths: &[PathBuf], options: &DashboardOptions) -> Value {
-    let now_ms = now_millis();
-    let window_start = now_ms.saturating_sub(options.days.max(1) * 86_400_000);
-    let health_options = HealthOptions {
-        days: options.days,
-        limit: options.limit,
-        skip_issues: options.skip_issues,
-        ..HealthOptions::default()
-    };
-    let entries = UsageLedger::default_state().entries().unwrap_or_default();
+pub fn collect_sessions(
+    limit: usize,
+    days: u64,
+) -> (
+    Vec<SessionSummary>,
+    BTreeMap<String, (f64, u64, u64)>,
+    Vec<Value>,
+) {
+    collect_sessions_from(
+        &SessionStore::default_store(),
+        &UsageLedger::default_state(),
+        limit,
+        days,
+        now_millis(),
+    )
+}
+
+pub fn collect_sessions_from(
+    store: &SessionStore,
+    ledger: &UsageLedger,
+    limit: usize,
+    days: u64,
+    now_ms: u64,
+) -> (
+    Vec<SessionSummary>,
+    BTreeMap<String, (f64, u64, u64)>,
+    Vec<Value>,
+) {
+    let today = day_index(now_ms);
+    let first = today - (days.max(1) as i64 - 1);
+    let entries = ledger.entries().unwrap_or_default();
     let mut usage_by_session: BTreeMap<String, (f64, u64, u64)> = BTreeMap::new();
     for record in &entries {
-        if record.timestamp < window_start {
+        let index = day_index(record.timestamp);
+        if index < first || index > today {
             continue;
         }
         let Some(session) = &record.session else {
@@ -92,13 +115,31 @@ pub async fn collect(paths: &[PathBuf], options: &DashboardOptions) -> Value {
         entry.1 += record.input_tokens as u64 + record.output_tokens as u64;
         entry.2 += 1;
     }
-    let mut summaries = SessionStore::default_store().list().unwrap_or_default();
-    summaries.sort_by(|left, right| right.updated_at.cmp(&left.updated_at));
-    let session_rows: Vec<Value> = summaries
+    let mut summaries = store.list().unwrap_or_default();
+    summaries.sort_by(|left, right| {
+        right
+            .updated_at
+            .cmp(&left.updated_at)
+            .then_with(|| left.id.cmp(&right.id))
+    });
+    let rows: Vec<Value> = summaries
         .iter()
-        .take(options.session_limit.max(1))
+        .take(limit.max(1))
         .map(|summary| session_row(summary, usage_by_session.get(&summary.id)))
         .collect();
+    (summaries, usage_by_session, rows)
+}
+
+pub async fn collect(paths: &[PathBuf], options: &DashboardOptions) -> Value {
+    let now_ms = now_millis();
+    let health_options = HealthOptions {
+        days: options.days,
+        limit: options.limit,
+        skip_issues: options.skip_issues,
+        ..HealthOptions::default()
+    };
+    let (summaries, usage_by_session, session_rows) =
+        collect_sessions(options.session_limit, options.days);
     let mut reports = Vec::new();
     for path in paths {
         let workspace = canonical_string(path);
@@ -410,5 +451,133 @@ mod tests {
         assert!(html.contains("<!doctype html>"));
         assert!(html.contains("Recent sessions"));
         assert!(html.contains("Fix parser"));
+    }
+
+    fn fixture_root(label: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "tipple-dashboard-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(root.join("sessions")).unwrap();
+        root
+    }
+
+    fn write_session(root: &PathBuf, id: &str, cwd: &str, title: &str, events: &[String]) {
+        let mut body = format!(
+            r#"{{"type":"meta","id":"{id}","created_at":{}, "cwd":"{cwd}","model":"claude","title":"{title}"}}"#,
+            "1700000000000"
+        );
+        for event in events {
+            body.push('\n');
+            body.push_str(event);
+        }
+        std::fs::write(
+            root.join("sessions").join(format!("{id}.jsonl")),
+            body + "\n",
+        )
+        .unwrap();
+    }
+
+    fn message_event(ts: u64) -> String {
+        format!(
+            r#"{{"type":"message","ts":{ts},"message":{{"role":"user","content":[{{"type":"text","text":"hi"}}]}}}}"#
+        )
+    }
+
+    fn usage_event(ts: u64, input: u32, output: u32, cache_read: u32, cost: f64) -> String {
+        format!(
+            r#"{{"type":"usage","ts":{ts},"usage":{{"input_tokens":{input},"output_tokens":{output},"cache_creation_input_tokens":0,"cache_read_input_tokens":{cache_read}}},"cost_usd":{cost}}}"#
+        )
+    }
+
+    fn ledger_record(ts: u64, session: &str, input: u32, output: u32, cost: f64) -> Value {
+        json!({
+            "timestamp": ts,
+            "session": session,
+            "provider": "anthropic",
+            "model": "claude",
+            "input_tokens": input,
+            "output_tokens": output,
+            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": 0,
+            "cost_usd": cost,
+        })
+    }
+
+    #[test]
+    fn session_totals_match_raw_session_usage_and_day_window() {
+        let root = fixture_root("sessions");
+        let day = 86_400_000u64;
+        let today = 20_000u64;
+        let now_ms = today * day + 43_200_000;
+        let first_in_window = (today - 29) * day + 1_000;
+        let just_outside = (today - 30) * day + day - 1_000;
+        let future = (today + 1) * day;
+
+        write_session(
+            &root,
+            "s1",
+            "/work/repo",
+            "Fix parser",
+            &[
+                message_event(first_in_window),
+                message_event(first_in_window + 1),
+                usage_event(first_in_window + 2, 100, 50, 20, 0.001),
+                usage_event(first_in_window + 3, 150, 80, 40, 0.0015),
+            ],
+        );
+        write_session(
+            &root,
+            "s2",
+            "/work/repo",
+            "Newer",
+            &[
+                message_event(first_in_window + 10),
+                usage_event(first_in_window + 11, 10, 5, 0, 0.0002),
+            ],
+        );
+
+        let ledger = UsageLedger::new(root.join("ledger.jsonl"));
+        for record in [
+            ledger_record(first_in_window + 2, "s1", 100, 50, 0.001),
+            ledger_record(first_in_window + 3, "s1", 50, 30, 0.0005),
+            ledger_record(first_in_window + 11, "s2", 10, 5, 0.0002),
+            ledger_record(just_outside, "s1", 900, 900, 9.0),
+            ledger_record(future, "s1", 800, 800, 8.0),
+        ] {
+            ledger
+                .record(&serde_json::from_value(record).unwrap())
+                .unwrap();
+        }
+
+        let store = SessionStore::new(root.join("sessions"));
+        let (summaries, usage, rows) = collect_sessions_from(&store, &ledger, 2, 30, now_ms);
+        assert_eq!(summaries.len(), 2);
+        assert_eq!(summaries[0].id, "s2");
+        assert_eq!(summaries[1].id, "s1");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["id"], "s2");
+        assert_eq!(rows[1]["id"], "s1");
+
+        let (cost, tokens, requests) = usage.get("s1").cloned().unwrap_or_default();
+        assert!((cost - 0.0015).abs() < 1e-9, "cost: {cost}");
+        assert_eq!(tokens, 230);
+        assert_eq!(requests, 2);
+        assert_eq!(rows[1]["tokens"], 230);
+        assert_eq!(rows[1]["messages"], 2);
+
+        let (cost, tokens, requests) = usage.get("s2").cloned().unwrap_or_default();
+        assert!((cost - 0.0002).abs() < 1e-9, "cost: {cost}");
+        assert_eq!(tokens, 15);
+        assert_eq!(requests, 1);
+
+        let (_, _, all_rows) = collect_sessions_from(&store, &ledger, 10, 30, now_ms);
+        assert_eq!(all_rows.len(), 2);
+        assert_eq!(all_rows[1]["cost_usd"], rows[1]["cost_usd"]);
+        std::fs::remove_dir_all(&root).ok();
     }
 }

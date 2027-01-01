@@ -229,17 +229,27 @@ fn severity_is_blocking(severity: &str, blocking: &[String]) -> bool {
         .any(|candidate| candidate.trim().eq_ignore_ascii_case(&value))
 }
 
-fn build_prompt(task_prompt: &str, summary: &str, diff: &str) -> String {
+fn build_prompt(task_prompt: &str, summary: &str, diff: &str, checklist: Option<&str>) -> String {
     let diff: String = diff.chars().take(24_000).collect();
+    let checklist_section = checklist
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(|value| {
+            format!(
+                "\n\nChecklist the change must satisfy:\n{value}\nWhen a checklist item is not satisfied, add a finding with severity \"high\" whose reason starts with the item id, for example \"R2: missing tests for the new path\"."
+            )
+        })
+        .unwrap_or_default();
     format!(
-        "You are the second-opinion reviewer. Review this change for correctness, missed requirements, and risky changes. Do not edit files.\n\nTask prompt:\n{}\n\nAuthor summary:\n{}\n\nDiff:\n```diff\n{}\n```\n\nRespond with JSON only, exactly this shape:\n{{\"summary\":\"one sentence overall verdict\",\"findings\":[{{\"severity\":\"critical|high|medium|low\",\"file\":\"path or null\",\"line\":0,\"reason\":\"what is wrong and why\"}}]}}\nUse an empty findings array when the change is sound.",
+        "You are the second-opinion reviewer. Review this change for correctness, missed requirements, and risky changes. Do not edit files.\n\nTask prompt:\n{}\n\nAuthor summary:\n{}\n\nDiff:\n```diff\n{}\n```{}\n\nRespond with JSON only, exactly this shape:\n{{\"summary\":\"one sentence overall verdict\",\"findings\":[{{\"severity\":\"critical|high|medium|low\",\"file\":\"path or null\",\"line\":0,\"reason\":\"what is wrong and why\"}}]}}\nUse an empty findings array when the change is sound.",
         task_prompt.trim(),
         summary.trim(),
-        diff
+        diff,
+        checklist_section
     )
 }
 
-fn parse_reviewer_output(
+pub(crate) fn parse_reviewer_output(
     text: &str,
     provider: &str,
     model: &str,
@@ -321,7 +331,7 @@ fn parse_reviewer_output(
     })
 }
 
-async fn review_on_route(
+pub(crate) async fn review_on_route(
     route: &Route,
     provider: Arc<dyn Provider>,
     prompt: &str,
@@ -374,6 +384,19 @@ pub async fn run_second_opinion(
     routes: &[Route],
     providers: &BTreeMap<String, Arc<dyn Provider>>,
 ) -> SecondOpinionOutcome {
+    run_second_opinion_with_checklist(config, task_prompt, summary, diff, None, routes, providers)
+        .await
+}
+
+pub async fn run_second_opinion_with_checklist(
+    config: &SecondOpinionConfig,
+    task_prompt: &str,
+    summary: &str,
+    diff: &str,
+    checklist: Option<&str>,
+    routes: &[Route],
+    providers: &BTreeMap<String, Arc<dyn Provider>>,
+) -> SecondOpinionOutcome {
     if !should_run(config, task_prompt, summary, diff) {
         return SecondOpinionOutcome::Skipped;
     }
@@ -382,7 +405,7 @@ pub async fn run_second_opinion(
             warnings: vec!["no different reviewer model route is configured".to_string()],
         };
     }
-    let prompt = build_prompt(task_prompt, summary, diff);
+    let prompt = build_prompt(task_prompt, summary, diff, checklist);
     let mut warnings = Vec::new();
     for (index, route) in routes.iter().enumerate() {
         let wanted = route.provider.to_ascii_lowercase();
@@ -597,6 +620,39 @@ mod tests {
         assert_eq!(rejected.reason, "drops the guard");
         assert!(parse_consensus_output("not json", "mock", "reviewer").is_err());
         assert!(parse_consensus_output("{\"approved\":\"maybe\"}", "mock", "reviewer").is_err());
+    }
+
+    #[tokio::test]
+    async fn consensus_review_fails_open_when_no_routes_and_rejects_with_provider() {
+        let empty: BTreeMap<String, Arc<dyn Provider>> = BTreeMap::new();
+        assert!(review_consensus(
+            &config(),
+            "write",
+            &serde_json::json!({"path": "a.txt", "content": "x"}),
+            &[],
+            &empty,
+        )
+        .await
+        .is_err());
+
+        let provider = Arc::new(ScriptedProvider::new(vec![Ok(reply(
+            "{\"approved\":false,\"reason\":\"drops the guard\"}",
+        ))]));
+        let mut providers: BTreeMap<String, Arc<dyn Provider>> = BTreeMap::new();
+        providers.insert("mock".to_string(), provider);
+        let decision = review_consensus(
+            &config(),
+            "edit",
+            &serde_json::json!({"path": "src/lib.rs"}),
+            &routes(),
+            &providers,
+        )
+        .await
+        .unwrap();
+        assert!(!decision.approved);
+        assert_eq!(decision.reason, "drops the guard");
+        assert_eq!(decision.provider, "mock");
+        assert_eq!(decision.model, "reviewer-1");
     }
 
     struct ScriptedProvider {

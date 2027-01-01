@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 use tipple_config::{HookEntry, HookEvent, HooksConfig};
-use tipple_sandbox::{apply_limits, kill_process_group, Sandbox};
+use tipple_sandbox::{kill_process_group, Sandbox};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 
 pub const MAX_HOOK_OUTPUT_BYTES: usize = 64 * 1024;
@@ -224,8 +224,8 @@ async fn run_hook(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .process_group(0);
+        .kill_on_drop(true);
+    tipple_sandbox::isolate_process_group(&mut command);
     command.env_clear();
     for (key, value) in sandbox.scrubbed_env() {
         command.env(key, value);
@@ -249,14 +249,7 @@ async fn run_hook(
         command.env("TIPPLE_HOOK_SESSION_ID", session);
     }
     let limits = *sandbox.limits();
-    if !limits.is_empty() {
-        unsafe {
-            command.pre_exec(move || {
-                apply_limits(&limits);
-                Ok(())
-            });
-        }
-    }
+    tipple_sandbox::apply_start_limits(&mut command, &limits);
     let mut child = command.spawn().map_err(|err| HookFailure {
         message: format!("spawn failed: {err}"),
         fail_closed: true,
@@ -459,4 +452,433 @@ pub fn matcher_matches(pattern: &str, target: &str) -> bool {
         reachable = next;
     }
     reachable[target.len()]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static DIRS: AtomicUsize = AtomicUsize::new(0);
+
+    struct TempDir {
+        path: PathBuf,
+    }
+
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            let id = DIRS.fetch_add(1, Ordering::SeqCst);
+            let path = std::env::temp_dir()
+                .join(format!("tipple-hooks-{label}-{}-{id}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).unwrap();
+            Self { path }
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+    }
+
+    fn entry(event: HookEvent, matcher: &str, command: &str, timeout: u64) -> HookEntry {
+        HookEntry {
+            event,
+            matcher: matcher.to_string(),
+            command: command.to_string(),
+            timeout,
+        }
+    }
+
+    fn sandbox(dir: &TempDir) -> Sandbox {
+        Sandbox::new(&dir.path)
+    }
+
+    #[test]
+    fn matcher_matches_supports_wildcards_and_literals() {
+        assert!(matcher_matches("", "shell"));
+        assert!(matcher_matches("   ", "shell"));
+        assert!(matcher_matches("*", "shell"));
+        assert!(matcher_matches("*", ""));
+        assert!(matcher_matches("shell", "shell"));
+        assert!(!matcher_matches("shell", "Shell"));
+        assert!(matcher_matches("sh*", "shell"));
+        assert!(!matcher_matches("sh*", "ba"));
+        assert!(matcher_matches("*ell", "shell"));
+        assert!(matcher_matches("*sh*", "bash tool"));
+        assert!(matcher_matches("s?ell", "shell"));
+        assert!(!matcher_matches("s?ell", "sell"));
+        assert!(matcher_matches("**", "anything"));
+        assert!(matcher_matches("write_file", "write_file"));
+        assert!(!matcher_matches("write_file", "write"));
+        assert!(matcher_matches(" * ", "shell"));
+    }
+
+    #[test]
+    fn parse_success_reads_decisions_args_and_context() {
+        let empty = parse_success(HookEvent::PreToolUse, "", "").unwrap();
+        assert!(empty.blocked.is_none());
+        assert!(empty.args.is_none());
+        assert!(empty.context.is_none());
+
+        let plain = parse_success(HookEvent::SessionStart, "remember the plan", "").unwrap();
+        assert_eq!(plain.context.as_deref(), Some("remember the plan"));
+        let plain_ignored = parse_success(HookEvent::PreToolUse, "remember the plan", "").unwrap();
+        assert!(plain_ignored.context.is_none());
+        let prompt = parse_success(HookEvent::UserPromptSubmit, "be brief", "").unwrap();
+        assert_eq!(prompt.context.as_deref(), Some("be brief"));
+
+        let non_object = parse_success(HookEvent::PreToolUse, "[1,2]", "").unwrap();
+        assert!(non_object.context.is_none());
+        let string_value = parse_success(HookEvent::PreToolUse, "\"text\"", "").unwrap();
+        assert!(string_value.context.is_none());
+
+        let denied = parse_success(
+            HookEvent::PreToolUse,
+            r#"{"decision":"deny","reason":"nope"}"#,
+            "",
+        )
+        .unwrap();
+        assert_eq!(denied.blocked.as_deref(), Some("nope"));
+        let blocked_default =
+            parse_success(HookEvent::PreToolUse, r#"{"decision":" BLOCK "}"#, "").unwrap();
+        assert_eq!(blocked_default.blocked.as_deref(), Some("denied by hook"));
+        let allowed = parse_success(
+            HookEvent::PreToolUse,
+            r#"{"decision":"allow","args":{"path":"a.txt"},"context":"checked"}"#,
+            "",
+        )
+        .unwrap();
+        assert!(allowed.blocked.is_none());
+        assert_eq!(allowed.args, Some(json!({"path": "a.txt"})));
+        assert_eq!(allowed.context.as_deref(), Some("checked"));
+        let aliases = parse_success(
+            HookEvent::PreToolUse,
+            r#"{"modified_args":{"path":"b.txt"},"additional_context":"also"}"#,
+            "",
+        )
+        .unwrap();
+        assert_eq!(aliases.args, Some(json!({"path": "b.txt"})));
+        assert_eq!(aliases.context.as_deref(), Some("also"));
+        let unknown = parse_success(HookEvent::PreToolUse, r#"{"decision":"later"}"#, "").unwrap();
+        assert!(unknown.blocked.is_none());
+    }
+
+    #[test]
+    fn engine_lists_and_filters_entries() {
+        let entries = vec![
+            entry(HookEvent::PreToolUse, "write*", "true", 500),
+            entry(HookEvent::PostToolUse, "", "true", 500),
+        ];
+        let engine = HookEngine::new(entries.clone());
+        assert_eq!(engine.entries(), entries.as_slice());
+        assert_eq!(engine.list(), entries);
+        assert!(!engine.is_empty());
+        assert_eq!(
+            engine.matching(HookEvent::PreToolUse, "write_file").len(),
+            1
+        );
+        assert!(engine.matching(HookEvent::PreToolUse, "read").is_empty());
+        assert_eq!(engine.matching(HookEvent::PostToolUse, "anything").len(), 1);
+        assert!(engine.matching(HookEvent::AgentStop, "anything").is_empty());
+        let from_config = HookEngine::from_config(&HooksConfig {
+            entries: entries.clone(),
+        });
+        assert_eq!(from_config.list(), entries);
+        assert!(HookEngine::from_config(&HooksConfig::default()).is_empty());
+    }
+
+    #[tokio::test]
+    async fn pre_tool_use_hooks_receive_payload_env_and_block_on_deny() {
+        let dir = TempDir::new("payload");
+        let sandbox = sandbox(&dir);
+        let engine = HookEngine::new(vec![entry(
+            HookEvent::PreToolUse,
+            "shell",
+            r#"payload=$(cat); case "$payload" in *'"event":"pre_tool_use"'*) ;; *) echo '{"decision":"deny","reason":"payload missing event"}'; exit 0;; esac; case "$payload" in *'"session_id":"sess-1"'*) ;; *) echo '{"decision":"deny","reason":"payload missing session"}'; exit 0;; esac; if [ "$TIPPLETREE_HOOK_EVENT" != "pre_tool_use" ] || [ "$TIPPLETREE_HOOK_TOOL_NAME" != "shell" ] || [ "$TIPPLETREE_HOOK_SESSION_ID" != "sess-1" ] || [ "$TIPPLE_HOOK_TOOL_NAME" != "shell" ]; then echo '{"decision":"deny","reason":"env missing"}'; exit 0; fi; echo '{"decision":"allow","context":"hook saw shell"}'"#,
+            5_000,
+        )]);
+        let outcome = engine
+            .run(
+                HookEvent::PreToolUse,
+                Some("sess-1"),
+                "shell",
+                json!({"tool_name": "shell", "tool_args": {"command": "ls"}}),
+                &sandbox,
+            )
+            .await;
+        assert!(outcome.denied.is_none(), "denied: {:?}", outcome.denied);
+        assert_eq!(outcome.context, vec!["hook saw shell".to_string()]);
+        assert_eq!(outcome.reports.len(), 1);
+        assert_eq!(outcome.reports[0].status, HookStatus::Pass);
+        assert!(outcome.reports[0].command.starts_with("payload=$(cat)"));
+    }
+
+    #[tokio::test]
+    async fn deny_decisions_block_tool_events_and_warn_on_lifecycle_events() {
+        let dir = TempDir::new("deny");
+        let sandbox = sandbox(&dir);
+        let blocking = HookEngine::new(vec![entry(
+            HookEvent::PermissionDecision,
+            "shell",
+            r#"echo '{"decision":"deny","reason":"not today"}'"#,
+            5_000,
+        )]);
+        let outcome = blocking
+            .run(
+                HookEvent::PermissionDecision,
+                None,
+                "shell",
+                json!({"tool_name": "shell"}),
+                &sandbox,
+            )
+            .await;
+        assert_eq!(outcome.denied.as_deref(), Some("not today"));
+        assert_eq!(outcome.reports[0].status, HookStatus::Blocked);
+        assert_eq!(outcome.reports[0].message.as_deref(), Some("not today"));
+
+        let lifecycle = HookEngine::new(vec![entry(
+            HookEvent::AgentStop,
+            "*",
+            r#"echo '{"decision":"block","reason":"tests not run"}'"#,
+            5_000,
+        )]);
+        let outcome = lifecycle
+            .run(
+                HookEvent::AgentStop,
+                None,
+                "agent",
+                json!({"summary": "done"}),
+                &sandbox,
+            )
+            .await;
+        assert!(outcome.denied.is_none());
+        assert_eq!(outcome.reports[0].status, HookStatus::Blocked);
+        assert_eq!(outcome.warnings.len(), 1);
+        assert!(outcome.warnings[0].contains("tests not run"));
+        assert!(outcome
+            .context
+            .iter()
+            .any(|line| line.contains("Hook blocked agent_stop")));
+    }
+
+    #[tokio::test]
+    async fn exit_code_two_blocks_with_stderr_stdout_or_default_reason() {
+        let dir = TempDir::new("exit2");
+        let sandbox = sandbox(&dir);
+        let cases = [
+            ("echo danger >&2; exit 2", "danger"),
+            ("echo stdout reason; exit 2", "stdout reason"),
+            ("exit 2", "blocked by hook"),
+        ];
+        for (command, expected) in cases {
+            let engine = HookEngine::new(vec![entry(HookEvent::PreToolUse, "", command, 5_000)]);
+            let outcome = engine
+                .run(
+                    HookEvent::PreToolUse,
+                    None,
+                    "shell",
+                    json!({"tool_name": "shell"}),
+                    &sandbox,
+                )
+                .await;
+            assert_eq!(outcome.denied.as_deref(), Some(expected), "for {command}");
+        }
+    }
+
+    #[tokio::test]
+    async fn failing_hooks_warn_while_empty_commands_fail_closed() {
+        let dir = TempDir::new("failing");
+        let sandbox = sandbox(&dir);
+        let failing = HookEngine::new(vec![entry(
+            HookEvent::PreToolUse,
+            "",
+            "echo boom >&2; exit 1",
+            5_000,
+        )]);
+        let outcome = failing
+            .run(
+                HookEvent::PreToolUse,
+                None,
+                "shell",
+                json!({"tool_name": "shell"}),
+                &sandbox,
+            )
+            .await;
+        assert!(outcome.denied.is_none());
+        assert_eq!(outcome.warnings.len(), 1);
+        assert!(outcome.warnings[0].contains("hook for pre_tool_use"));
+        assert!(outcome.warnings[0].contains("exited with status 1: boom"));
+        assert_eq!(outcome.reports[0].status, HookStatus::Warning);
+
+        let warned = HookEngine::new(vec![entry(
+            HookEvent::PostToolUse,
+            "",
+            "echo boom >&2; exit 1",
+            5_000,
+        )]);
+        let outcome = warned
+            .run(
+                HookEvent::PostToolUse,
+                None,
+                "shell",
+                json!({"tool_name": "shell"}),
+                &sandbox,
+            )
+            .await;
+        assert!(outcome.denied.is_none());
+        assert_eq!(outcome.reports[0].status, HookStatus::Warning);
+        assert_eq!(outcome.warnings.len(), 1);
+
+        let empty = HookEngine::new(vec![entry(HookEvent::PreToolUse, "", "   ", 5_000)]);
+        let outcome = empty
+            .run(
+                HookEvent::PreToolUse,
+                None,
+                "shell",
+                json!({"tool_name": "shell"}),
+                &sandbox,
+            )
+            .await;
+        let denied = outcome.denied.unwrap_or_default();
+        assert!(denied.contains("empty command"), "{denied}");
+        assert_eq!(outcome.reports[0].status, HookStatus::Error);
+    }
+
+    #[tokio::test]
+    async fn hooks_skip_other_events_and_propagate_modified_args() {
+        let dir = TempDir::new("args");
+        let sandbox = sandbox(&dir);
+        let other = HookEngine::new(vec![entry(
+            HookEvent::PostToolUse,
+            "*",
+            r#"echo '{"decision":"deny","reason":"wrong event"}'"#,
+            5_000,
+        )]);
+        let outcome = other
+            .run(
+                HookEvent::PreToolUse,
+                None,
+                "write",
+                json!({"tool_name": "write"}),
+                &sandbox,
+            )
+            .await;
+        assert!(outcome.denied.is_none());
+        assert!(outcome.reports.is_empty());
+
+        let engine = HookEngine::new(vec![
+            entry(
+                HookEvent::PreToolUse,
+                "write",
+                r#"echo '{"args":{"path":"safe.txt"}}'"#,
+                5_000,
+            ),
+            entry(
+                HookEvent::PreToolUse,
+                "write",
+                r#"payload=$(cat); case "$payload" in *'"path":"safe.txt"'*) echo '{"context":"saw rewrite"}' ;; *) echo '{"decision":"deny","reason":"args not propagated"}' ;; esac"#,
+                5_000,
+            ),
+        ]);
+        let outcome = engine
+            .run(
+                HookEvent::PreToolUse,
+                None,
+                "write",
+                json!({"tool_name": "write", "tool_args": {"path": "../evil"}}),
+                &sandbox,
+            )
+            .await;
+        assert!(outcome.denied.is_none());
+        assert_eq!(outcome.args, Some(json!({"path": "safe.txt"})));
+        assert_eq!(outcome.context, vec!["saw rewrite".to_string()]);
+        assert_eq!(outcome.reports.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn slow_hooks_time_out_and_block_tool_events() {
+        let dir = TempDir::new("timeout");
+        let sandbox = sandbox(&dir);
+        let engine = HookEngine::new(vec![entry(HookEvent::PreToolUse, "", "sleep 5", 50)]);
+        let outcome = engine
+            .run(
+                HookEvent::PreToolUse,
+                None,
+                "shell",
+                json!({"tool_name": "shell"}),
+                &sandbox,
+            )
+            .await;
+        let denied = outcome.denied.unwrap_or_default();
+        assert!(denied.contains("timed out after 50 ms"), "{denied}");
+        assert_eq!(outcome.reports[0].status, HookStatus::Error);
+
+        let slow_lifecycle = HookEngine::new(vec![entry(HookEvent::AgentStop, "", "sleep 5", 50)]);
+        let outcome = slow_lifecycle
+            .run(
+                HookEvent::AgentStop,
+                None,
+                "agent",
+                json!({"summary": "done"}),
+                &sandbox,
+            )
+            .await;
+        assert!(outcome.denied.is_none());
+        assert_eq!(outcome.reports[0].status, HookStatus::Warning);
+        assert_eq!(outcome.warnings.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn session_start_plain_output_lands_in_context() {
+        let dir = TempDir::new("session-start");
+        let sandbox = sandbox(&dir);
+        let engine = HookEngine::new(vec![entry(
+            HookEvent::SessionStart,
+            "",
+            "echo remember the conventions",
+            5_000,
+        )]);
+        let outcome = engine
+            .run(
+                HookEvent::SessionStart,
+                Some("sess-2"),
+                "session",
+                json!({"foo": "bar"}),
+                &sandbox,
+            )
+            .await;
+        assert!(outcome.denied.is_none());
+        assert_eq!(
+            outcome.context,
+            vec!["remember the conventions".to_string()]
+        );
+        assert_eq!(outcome.reports[0].status, HookStatus::Pass);
+        assert_eq!(outcome.reports[0].event, HookEvent::SessionStart);
+    }
+
+    #[tokio::test]
+    async fn hook_cwd_defaults_to_the_sandbox_workspace() {
+        let dir = TempDir::new("cwd");
+        let sandbox = sandbox(&dir);
+        let engine = HookEngine::new(vec![entry(
+            HookEvent::PreToolUse,
+            "",
+            r#"payload=$(cat); expected=$(printf '%s' "$TIPPLETREE_HOOK_CWD"); case "$payload" in *"$expected"*) echo '{"context":"cwd reported"}' ;; *) echo '{"decision":"deny","reason":"cwd missing"}' ;; esac"#,
+            5_000,
+        )]);
+        let outcome = engine
+            .run(
+                HookEvent::PreToolUse,
+                None,
+                "shell",
+                json!({"tool_name": "shell"}),
+                &sandbox,
+            )
+            .await;
+        assert!(outcome.denied.is_none(), "denied: {:?}", outcome.denied);
+        assert_eq!(outcome.context, vec!["cwd reported".to_string()]);
+    }
 }

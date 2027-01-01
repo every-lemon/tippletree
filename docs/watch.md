@@ -19,6 +19,9 @@ Each attempt:
    one is given.
 4. The command runs again.
 
+Each attempt captures its output to a log file and only the last 256 KiB of that
+log is read back, so a chatty command cannot grow memory without bound.
+
 Watch stops early in three cases: a fix command that fails, unchanged failure
 output after a fix (no progress), and the attempt cap. It exits non-zero
 whenever the command is not green at the end, and its transcript lists each
@@ -32,6 +35,32 @@ attempt, the exit code, and the fix step.
 | `--timeout-secs <S>` | `600` | per-attempt (and fix-command) timeout |
 | `--fix <CMD>` | unset | shell command used to fix failures instead of the agent |
 | `--no-agent` | off | never invoke the agent; only `--fix` can repair failures |
+| `--rerun` | off | change-driven mode: rerun the command whenever workspace files change |
+| `--debounce-ms <MS>` | `300` | debounce window for bursts of file changes |
+| `--poll-ms <MS>` | `250` | filesystem poll interval |
+| `--max-runs <N>` | `0` | stop after N runs (0 = watch until interrupted) |
+| `--clear` | off | clear the screen before each run |
 
 Use `--fix` for deterministic repairs such as `cargo fmt` or
 `cargo clippy --fix`; leave it off to let the agent edit the code.
+
+## Change-driven reruns
+
+With `--rerun`, watch ignores the fix loop and instead reruns the command when
+workspace files change:
+
+```sh
+tipple watch --rerun cargo test -p tipple-loop
+tipple watch --rerun --debounce-ms 400 --clear cargo check --workspace
+tipple watch --rerun --max-runs 3 cargo test
+```
+
+The watcher polls the workspace (skipping `target/`, `.git/`, `node_modules/`,
+`.tippletree/`, `dist/`, `build/`, and `.next/`, and ignoring symlinked
+directories so links out of the tree do not pull extra files in), waits for a
+burst of changes to settle for `--debounce-ms`, and then runs the command once. Changes that
+land while a run is in progress coalesce into a single follow-up run. Each run
+prints `watch: change in <files> · run N: <command>`, a `watch: run N pass` or
+`watch: run N fail (exit <code>) in <ms>ms` summary, and the last lines of
+output. `--max-runs` and `--clear` bound and annotate the loop for scripts and
+CI.

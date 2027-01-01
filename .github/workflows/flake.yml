@@ -1,0 +1,53 @@
+name: Flake hunt
+
+on:
+  schedule:
+    - cron: "23 4 * * *"
+  workflow_dispatch:
+    inputs:
+      rounds:
+        description: Repeat count for each target
+        default: "5"
+
+concurrency:
+  group: flake-hunt
+  cancel-in-progress: true
+
+jobs:
+  flake:
+    name: repeated flaky-prone tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: always
+      FLAKE_ROUNDS: ${{ github.event.inputs.rounds || '5' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.93.1
+      - name: Cache cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+      - name: Build CLI test targets
+        run: cargo test -p tipple-cli --no-run
+      - name: Repeat timing-sensitive suites
+        run: |
+          set -euo pipefail
+          for round in $(seq 1 "$FLAKE_ROUNDS"); do
+            echo "::group::round $round"
+            scripts/flake-hunt.sh 1 -- cargo test -p tipple-cli --lib
+            scripts/flake-hunt.sh 1 -- cargo test -p tipple-cli \
+              --test pty \
+              --test platform_cli \
+              --test platform_batch_integration \
+              --test surface_extras_cli \
+              --test experience_e2e_cli \
+              --test serve \
+              --test approvals_cli
+            echo "::endgroup::"
+          done

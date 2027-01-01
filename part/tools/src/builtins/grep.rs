@@ -1,4 +1,5 @@
 use std::fs;
+use std::path::{Path, PathBuf};
 
 use glob::Pattern;
 use regex::Regex;
@@ -6,7 +7,7 @@ use serde_json::{json, Value};
 
 use crate::registry::Tool;
 use crate::types::{ToolContext, ToolDisplay, ToolError, ToolKind, ToolOutput};
-use crate::util::{first_lines, path_to_display, walk_files};
+use crate::util::{first_lines, path_to_display, walk_search_files};
 use tipple_config::Permission;
 use tipple_sandbox::PathMode;
 
@@ -60,14 +61,23 @@ impl Tool for GrepTool {
             .unwrap_or_else(|| ctx.cwd.to_string_lossy().to_string());
         let target = ctx.check_path(&target_text, PathMode::Read)?;
 
-        let mut files = if target.is_file() {
-            vec![target.clone()]
+        let single_file = target.is_file();
+        let mut files: Vec<PathBuf> = if single_file {
+            vec![target
+                .strip_prefix(&ctx.cwd)
+                .map(Path::to_path_buf)
+                .unwrap_or_else(|_| {
+                    target
+                        .file_name()
+                        .map(PathBuf::from)
+                        .unwrap_or_else(|| target.clone())
+                })]
         } else {
-            walk_files(&target).into_iter().collect()
+            walk_search_files(&target)
         };
 
         let mut matches = Vec::new();
-        let base = if target.is_file() {
+        let base = if single_file {
             target
                 .parent()
                 .map(|parent| parent.to_path_buf())
@@ -77,7 +87,7 @@ impl Tool for GrepTool {
         };
         files.sort();
         for relative in files {
-            let full_path = if target.is_file() {
+            let full_path = if single_file {
                 target.clone()
             } else {
                 target.join(&relative)
@@ -137,6 +147,39 @@ mod tests {
         assert!(output.content.contains("a.txt:2:needle one"));
         assert!(output.content.contains("b.md:1:needle two"));
         assert_eq!(output.display.kind, ToolKind::Grep);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn explicit_file_target_uses_relative_display_and_glob_filter() {
+        let dir = std::env::temp_dir().join(format!("tipple-grep-file-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.txt");
+        fs::write(&file, "alpha\nneedle one\n").unwrap();
+        let ctx = ToolContext::new(&dir);
+        let tool = GrepTool;
+        let output = tool
+            .execute(
+                json!({"pattern": "needle", "path": file.display().to_string(), "glob": "*.txt"}),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert!(
+            output.content.contains("a.txt:2:needle one"),
+            "{}",
+            output.content
+        );
+        assert!(!output.content.contains(&dir.display().to_string()));
+        let skipped = tool
+            .execute(
+                json!({"pattern": "needle", "path": file.display().to_string(), "glob": "*.rs"}),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert!(skipped.content.is_empty(), "{}", skipped.content);
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -106,10 +106,11 @@ impl Tool for ToolOutputTool {
     }
 
     async fn execute(&self, input: Value, _ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
-        let action = input
-            .get("action")
-            .and_then(Value::as_str)
-            .unwrap_or("read");
+        let action = match input.get("action").and_then(Value::as_str) {
+            Some(action) => action,
+            None if input.get("grep").is_some() => "grep",
+            None => "read",
+        };
         let display = ToolDisplay::new(ToolKind::Read, format!("tool_output {action}"));
         if action == "list" {
             let stored = self.store.list();
@@ -146,6 +147,7 @@ impl Tool for ToolOutputTool {
             "grep" => {
                 let pattern = input
                     .get("pattern")
+                    .or_else(|| input.get("grep"))
                     .and_then(Value::as_str)
                     .ok_or_else(|| ToolError::InvalidArgs("missing pattern".to_string()))?;
                 let max_matches = input
@@ -215,6 +217,12 @@ mod tests {
             .await
             .unwrap();
         assert!(found.content.contains("250: output line 250 needle"));
+        let hinted = tool
+            .execute(json!({"id": saved.id, "grep": "needle"}), &ctx)
+            .await
+            .unwrap();
+        assert!(hinted.content.contains("250: output line 250 needle"));
+        assert!(!hinted.content.contains("1: output line 1"));
         let listed = tool.execute(json!({"action": "list"}), &ctx).await.unwrap();
         assert!(listed.content.contains(&saved.id));
         let missing = tool.execute(json!({"id": "out-missing"}), &ctx).await;

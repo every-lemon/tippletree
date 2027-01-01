@@ -1,0 +1,30 @@
+ ✻ TippleTree │ ●1 Show me the session commands.       [Ctrl+T] tab [Ctrl+W] close [Ctrl+B] sidebar
+┌ Transcript ──────────────────────────────────────────────────────────────────────────────────────┐
+│you ▸ Show me the session commands.                                                               │
+│tipple ▸ Start typing a command in the prompt to filter the list.                                 │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+┌ Commands ────────────────────────────────────────────────────┐                                   │
+│  /sessions   New fetch, resume, or delete sessions           │                                   │
+│▸ /settings   Open the settings overlay                       │                                   │
+│  /search     Search workspace file contents                  │                                   │
+└──────────────────────────────────────────────────────────────┘───────────────────────────────────┘
+┌ Prompt ──────────────────────────────────────────────────────────────────────────────────────────┐
+│▸ /se                                                                                             │
+│ Enter send · Shift+Enter newline · ↑ history · / commands · @ files · Tab focus                  │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+ ○ idle  anthropic/claude-sonnet general auto s:new tippletree main ±2     15.2k/200.0k ctx  $0.0186

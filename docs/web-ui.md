@@ -29,7 +29,7 @@ it from the address bar, and keeps all API and event calls authenticated.
 | `--port <port>` | `8787` | Listen port; `0` chooses a free port |
 | `--token <token>` | generated | Fixed access token instead of a per-process random token |
 | `--model`, `--provider`, `--agent` | config defaults | Defaults for new sessions |
-| `--cwd` | current directory | Workspace root used by new sessions |
+| `--cwd <dir>` (global) | current directory | Workspace root used by new sessions; pass before `serve` (`tipple --cwd /repo serve --web`) |
 
 `tipple serve` without `--web` keeps the existing stdin/stdout JSON-RPC
 transport for editors and IDEs.
@@ -83,13 +83,34 @@ messages on the same stdio/duplex framing and exposes:
 | `POST /api/review` | required | Answer a `review/request` with hunk choices |
 | `POST /api/second_opinion` | required | Answer a `second_opinion/request` with `resolved` or an override reason |
 | `POST /api/prompt` | required | Convenience prompt submission through `session/prompt` |
-| `GET /api/status` | required | Server version, default model/provider, and active jobs |
+| `GET /api/status` | required | Server version, default model/provider, active jobs, and task counts |
+| `POST /tasks` | required | Queue a headless task with `{"prompt", "cwd"}`; returns `202` with a `queued` task record |
+| `GET /tasks` | required | List queued and finished headless tasks |
+| `GET /tasks/<id>` | required | Read one task: `status`, `sessionId`, `result`, or `error` |
+| `DELETE /tasks/<id>` | required | Cancel a queued task (`409` once it is running or finished) |
+| `GET /tasks/<id>/events` | required | SSE stream of that task's session events, with `Last-Event-ID` replay |
 
 Tokens are accepted from `Authorization: Bearer <token>`,
 `X-Tipple-Token`, the `token` query parameter (used by `EventSource`), or the
 `tipple_token` cookie. API calls without a valid token receive `401`. Model
 output, tool output, paths, and diffs are written with DOM text nodes; the
 client never injects model output through `innerHTML`.
+
+### Headless tasks
+
+`POST /tasks` turns `tipple serve --web` into a small HTTP job service for
+callers without a browser. Tasks run FIFO with one concurrent worker: each
+creates a fresh session and sends its `prompt` through the app-server, updating
+the record from `queued` to `running` to `completed` or `failed`. Prompts over
+64 KiB are rejected with `413`, and up to 32 tasks may wait in the queue before
+`POST /tasks` returns `429`. `DELETE /tasks/<id>` cancels a task that is still
+`queued` (marked `canceled`, and skipped by the worker); running or finished
+tasks return `409`. Clients can poll `GET /tasks/<id>` or follow
+`GET /tasks/<id>/events`, which filters the shared event stream to the task's
+session and replays missed events from `Last-Event-ID`. `GET /api/status`
+reports `tasks` counts by state. The server binds to `127.0.0.1` by default and
+every `/tasks` route requires a bearer token, so exposing it beyond localhost
+follows the same rules as the UI.
 
 ## Approval forwarding to a phone
 

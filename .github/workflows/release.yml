@@ -13,8 +13,51 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  assets:
+    name: man pages and completions
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: release-assets-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            release-assets-
+
+      - name: Build tipple
+        run: cargo build --release --locked -p tipple-cli
+
+      - name: Generate man pages and completions
+        run: |
+          set -euo pipefail
+          mkdir -p dist/man dist/completions
+          ./target/release/tipple man --dir dist/man > /dev/null
+          ./target/release/tipple completions bash > dist/completions/tipple.bash
+          ./target/release/tipple completions zsh > dist/completions/_tipple
+          ./target/release/tipple completions fish > dist/completions/tipple.fish
+          ./target/release/tipple completions powershell > dist/completions/_tipple.ps1
+          ./target/release/tipple completions elvish > dist/completions/tipple.elv
+          echo "man pages: $(ls dist/man | wc -l)"
+          ls dist/completions
+
+      - name: Upload man pages and completions
+        uses: actions/upload-artifact@v4
+        with:
+          name: assets
+          path: dist
+          if-no-files-found: error
+
   build:
     name: ${{ matrix.name }}
+    needs: assets
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
@@ -49,6 +92,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Download man pages and completions
+        uses: actions/download-artifact@v4
+        with:
+          name: assets
+          path: dist
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
@@ -73,9 +122,13 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           cp "target/${{ matrix.target }}/release/tipple" dist/tipple
-          cp LICENSE README.md dist/
+          cp LICENSE README.md CHANGELOG.md dist/
+          cp -R docs dist/docs
           chmod +x dist/tipple
-          tar -czf "${{ matrix.archive }}" -C dist tipple LICENSE README.md
+          for required in dist/man/tipple.1 dist/completions/tipple.bash dist/completions/_tipple dist/completions/tipple.fish dist/completions/_tipple.ps1 dist/completions/tipple.elv dist/docs/install.md dist/CHANGELOG.md; do
+            [ -e "$required" ] || { echo "missing $required in dist" >&2; exit 1; }
+          done
+          tar -czf "${{ matrix.archive }}" -C dist tipple LICENSE README.md CHANGELOG.md docs man completions
           if command -v sha256sum >/dev/null 2>&1; then
             sha256sum "${{ matrix.archive }}" > "${{ matrix.archive }}.sha256"
           else
@@ -90,10 +143,14 @@ jobs:
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item "target/${{ matrix.target }}/release/tipple.exe" "dist/tipple.exe"
-          Copy-Item LICENSE, README.md "dist/"
-          Compress-Archive -Path dist/tipple.exe, dist/LICENSE, dist/README.md -DestinationPath "${{ matrix.archive }}" -Force
+          Copy-Item LICENSE, README.md, CHANGELOG.md "dist/"
+          Copy-Item -Recurse docs "dist/docs"
+          foreach ($required in "dist/tipple.exe", "dist/LICENSE", "dist/README.md", "dist/CHANGELOG.md", "dist/docs/install.md", "dist/man/tipple.1", "dist/completions/tipple.bash") {
+            if (-not (Test-Path $required)) { throw "missing $required in dist" }
+          }
+          Compress-Archive -Path dist/tipple.exe, dist/LICENSE, dist/README.md, dist/CHANGELOG.md, dist/docs, dist/man, dist/completions -DestinationPath "${{ matrix.archive }}" -Force
           $hash = (Get-FileHash "${{ matrix.archive }}" -Algorithm SHA256).Hash.ToLower()
-          Set-Content -Path "${{ matrix.archive }}.sha256" -Value "$hash  ${{ matrix.archive }}" -Encoding ascii
+          [System.IO.File]::WriteAllText("${{ matrix.archive }}.sha256", "$hash  ${{ matrix.archive }}`n", [System.Text.Encoding]::ASCII)
           Get-Content "${{ matrix.archive }}.sha256"
 
       - name: Upload archive
@@ -111,6 +168,11 @@ jobs:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the tag matches the manifest version
+        run: bash scripts/check-release-version.sh "${GITHUB_REF_NAME}" Cargo.toml
+
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -119,9 +181,19 @@ jobs:
       - name: Combine checksums
         run: |
           set -euo pipefail
-          cd dist
-          cat *.sha256 > SHA256SUMS
-          cat SHA256SUMS
+          bash scripts/combine-checksums.sh dist
+          ( cd dist && sha256sum -c SHA256SUMS >/dev/null )
+          cat dist/SHA256SUMS
+
+      - name: Collect changelog notes
+        run: |
+          set -euo pipefail
+          if scripts/release-notes.sh "${GITHUB_REF_NAME}" CHANGELOG.md > notes.md; then
+            echo "notes from CHANGELOG.md"
+          else
+            rm -f notes.md
+            echo "no changelog section for ${GITHUB_REF_NAME}"
+          fi
 
       - name: Publish GitHub release
         env:
@@ -129,6 +201,11 @@ jobs:
         run: |
           set -euo pipefail
           TAG="${GITHUB_REF_NAME}"
-          gh release view "$TAG" >/dev/null 2>&1 || \
-            gh release create "$TAG" --title "TippleTree ${TAG}" --generate-notes
-          gh release upload "$TAG" dist/* --clobber
+          if [ -s notes.md ]; then
+            gh release view "$TAG" >/dev/null 2>&1 || \
+              gh release create "$TAG" --title "TippleTree ${TAG}" --notes-file notes.md
+          else
+            gh release view "$TAG" >/dev/null 2>&1 || \
+              gh release create "$TAG" --title "TippleTree ${TAG}" --generate-notes
+          fi
+          gh release upload "$TAG" dist/*.tar.gz dist/*.zip dist/*.sha256 dist/SHA256SUMS --clobber

@@ -273,10 +273,11 @@ impl KeychainStore {
             })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let mut child = command.spawn().map_err(|err| SecretError::Command {
-            program: self.binary.display().to_string(),
-            message: err.to_string(),
-        })?;
+        let mut child =
+            spawn_with_busy_retry(&mut command).map_err(|err| SecretError::Command {
+                program: self.binary.display().to_string(),
+                message: err.to_string(),
+            })?;
         if let Some(value) = input {
             if let Some(mut stdin) = child.stdin.take() {
                 stdin
@@ -294,6 +295,26 @@ impl KeychainStore {
                 message: err.to_string(),
             })
     }
+}
+
+const BUSY_SPAWN_ATTEMPTS: u32 = 20;
+
+fn spawn_with_busy_retry(command: &mut Command) -> std::io::Result<std::process::Child> {
+    let mut attempt = 0;
+    loop {
+        match command.spawn() {
+            Ok(child) => return Ok(child),
+            Err(err) if is_executable_busy(&err) && attempt < BUSY_SPAWN_ATTEMPTS => {
+                attempt += 1;
+                std::thread::sleep(std::time::Duration::from_millis(5 * u64::from(attempt)));
+            }
+            Err(err) => return Err(err),
+        }
+    }
+}
+
+fn is_executable_busy(err: &std::io::Error) -> bool {
+    err.raw_os_error() == Some(26) || err.kind() == std::io::ErrorKind::ExecutableFileBusy
 }
 
 impl SecretStore for KeychainStore {
@@ -523,5 +544,171 @@ mod tests {
         assert_eq!(lookup_api_key_in(&store, "empty").unwrap(), None);
         assert_eq!(lookup_api_key_in(&store, "").unwrap(), None);
         let _ = fs::remove_dir_all(path.parent().unwrap_or(Path::new("/")));
+    }
+
+    #[test]
+    fn secret_account_normalizes_provider_names() {
+        assert_eq!(secret_account(" Anthropic "), "anthropic");
+        assert_eq!(secret_account("OpenAI"), "openai");
+        assert_eq!(secret_account(""), "");
+        assert_eq!(secret_account("   "), "");
+    }
+
+    #[test]
+    fn secrets_path_uses_config_dir_without_override() {
+        let paths = Paths::resolve(Path::new("/usr/bin/tipple"), &|_: &str| -> Option<String> {
+            None
+        });
+        if std::env::var(SECRETS_FILE_ENV).is_err() {
+            assert_eq!(secrets_path(&paths), paths.config_dir.join(SECRETS_FILE));
+        }
+        assert!(paths.config_dir.ends_with("tippletree") || paths.portable);
+    }
+
+    #[test]
+    fn file_store_reports_parse_and_io_errors() {
+        let path = temp_path("errors");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "not = valid = toml").unwrap();
+        let store = FileStore::new(path.clone());
+        let error = store.get("anthropic").unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("secret store parse error"), "{message}");
+        assert!(message.contains("secrets.toml"), "{message}");
+        assert!(store.set("anthropic", "sk-ant").is_err());
+
+        let root = temp_path("blocked");
+        let root_dir = root.parent().unwrap().to_path_buf();
+        fs::create_dir_all(&root_dir).unwrap();
+        let blocker = root_dir.join("blocker");
+        fs::write(&blocker, "file").unwrap();
+        let blocked = FileStore::new(blocker.join("secrets.toml"));
+        let error = blocked.set("anthropic", "sk-ant").unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("secret store io error"), "{message}");
+        let _ = fs::remove_dir_all(&root_dir);
+    }
+
+    #[test]
+    fn file_store_describes_its_backend_and_path() {
+        let path = temp_path("describe");
+        let store = FileStore::new(path.clone());
+        let description = store.describe();
+        assert!(description.starts_with("secure file "), "{description}");
+        assert!(description.contains("secrets.toml"));
+        assert_eq!(SecretBackendKind::File.label(), "file");
+        assert_eq!(SecretBackendKind::Keychain.label(), "keychain");
+    }
+
+    #[cfg(unix)]
+    fn fake_script(dir: &Path, name: &str, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        fs::create_dir_all(dir).unwrap();
+        let path = dir.join(name);
+        fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn secret_tool_keychain_round_trips_through_the_program() {
+        let root = temp_path("secrettool").parent().unwrap().to_path_buf();
+        let backing = root.join("value.txt");
+        let script = fake_script(
+            &root,
+            "secret-tool",
+            &format!(
+                "case \"$1\" in\n  lookup) cat \"{backing}\" 2>/dev/null || exit 1 ;;\n  store) cat > \"{backing}\" ;;\n  clear) test -f \"{backing}\" && rm -f \"{backing}\" ;;\n  *) exit 9 ;;\nesac",
+                backing = backing.display()
+            ),
+        );
+        let store = KeychainStore {
+            program: KeychainProgram::SecretTool,
+            binary: script,
+        };
+        assert_eq!(store.kind(), SecretBackendKind::Keychain);
+        assert!(store.describe().contains("libsecret"));
+        assert_eq!(store.get("anthropic").unwrap(), None);
+        store.set("anthropic", "sk-ant").unwrap();
+        assert_eq!(fs::read_to_string(&backing).unwrap(), "sk-ant");
+        assert_eq!(store.get("anthropic").unwrap().as_deref(), Some("sk-ant"));
+        assert!(store.remove("anthropic").unwrap());
+        assert_eq!(store.get("anthropic").unwrap(), None);
+        assert!(!store.remove("anthropic").unwrap());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn security_keychain_round_trips_and_reports_failures() {
+        let root = temp_path("security").parent().unwrap().to_path_buf();
+        let backing = root.join("value.txt");
+        let script = fake_script(
+            &root,
+            "security",
+            &format!(
+                "case \"$1\" in\n  find-generic-password) cat \"{backing}\" 2>/dev/null || exit 1 ;;\n  add-generic-password) printf '%s' \"$7\" > \"{backing}\" ;;\n  delete-generic-password) rm -f \"{backing}\" ;;\n  *) exit 9 ;;\nesac",
+                backing = backing.display()
+            ),
+        );
+        let store = KeychainStore {
+            program: KeychainProgram::Security,
+            binary: script,
+        };
+        assert!(store.describe().contains("macOS Keychain"));
+        assert_eq!(store.get("openai").unwrap(), None);
+        store.set("openai", "sk-openai").unwrap();
+        assert_eq!(store.get("openai").unwrap().as_deref(), Some("sk-openai"));
+        assert!(store.remove("openai").unwrap());
+        assert_eq!(store.get("openai").unwrap(), None);
+
+        let failing = fake_script(
+            &root,
+            "failing-secret-tool",
+            "cat >/dev/null; echo \"access denied\" >&2; exit 1",
+        );
+        let store = KeychainStore {
+            program: KeychainProgram::SecretTool,
+            binary: failing,
+        };
+        let error = store.set("anthropic", "sk-ant").unwrap_err();
+        let message = error.to_string();
+        assert!(message.contains("keychain command"), "{message}");
+        assert!(message.contains("access denied"), "{message}");
+        assert_eq!(store.get("anthropic").unwrap(), None);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn store_api_key_rejects_empty_provider_and_key() {
+        let error = store_api_key("   ", "sk-ant").unwrap_err();
+        assert!(error
+            .to_string()
+            .contains("provider name must not be empty"));
+        let error = store_api_key("anthropic", "   ").unwrap_err();
+        assert!(error.to_string().contains("API key must not be empty"));
+    }
+
+    #[test]
+    fn busy_executable_errors_are_retried() {
+        assert!(is_executable_busy(&std::io::Error::from_raw_os_error(26)));
+        assert!(is_executable_busy(&std::io::Error::new(
+            std::io::ErrorKind::ExecutableFileBusy,
+            "text file busy"
+        )));
+        assert!(!is_executable_busy(&std::io::Error::from_raw_os_error(2)));
+        assert!(!is_executable_busy(&std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "denied"
+        )));
+    }
+
+    #[test]
+    fn spawn_retry_surfaces_a_missing_binary_immediately() {
+        let mut command = Command::new("/nonexistent/tipple-missing-keychain-helper");
+        let err = spawn_with_busy_retry(&mut command).expect_err("missing binary");
+        assert!(!is_executable_busy(&err));
+        assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
     }
 }

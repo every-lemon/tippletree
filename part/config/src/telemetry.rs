@@ -211,6 +211,60 @@ mod tests {
     }
 
     #[test]
+    fn accessors_and_from_env_default_path() {
+        let telemetry = Telemetry::with_path("/tmp/events.jsonl");
+        assert!(telemetry.enabled());
+        assert_eq!(telemetry.path(), Path::new("/tmp/events.jsonl"));
+        let from_env = Telemetry::from_env();
+        assert!(from_env.path().ends_with("telemetry/events.jsonl"));
+    }
+
+    #[test]
+    fn clear_is_idempotent_and_malformed_lines_are_skipped() {
+        let path = temp_path("malformed");
+        let _ = fs::remove_file(&path);
+        let telemetry = Telemetry::with_path(&path);
+        telemetry.clear().unwrap();
+        telemetry.clear().unwrap();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(
+            &path,
+            "{\"ts\":1,\"kind\":\"tool\",\"name\":\"shell\"}\nnot json\n\n{\"ts\":2,\"kind\":\"tool\",\"name\":\"read\"}\n",
+        )
+        .unwrap();
+        let events = telemetry.events();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].kind, "tool");
+        assert_eq!(events[1].name, "read");
+    }
+
+    #[test]
+    fn records_trim_names_and_rotate_oversized_logs() {
+        let path = temp_path("rotate");
+        let _ = fs::remove_file(&path);
+        let telemetry = Telemetry::with_path(&path);
+        telemetry.record("  command  ", "  run  ", None);
+        let events = telemetry.events();
+        assert_eq!(events[0].kind, "command");
+        assert_eq!(events[0].name, "run");
+        let mut content = String::new();
+        for index in 0..7_000 {
+            content.push_str(&format!(
+                "{{\"ts\":{index},\"kind\":\"tool\",\"name\":\"n{index}\",\"fields\":\"{}\"}}\n",
+                "x".repeat(300)
+            ));
+        }
+        fs::write(&path, content).unwrap();
+        assert!(fs::metadata(&path).unwrap().len() > MAX_TELEMETRY_EVENTS as u64 * 200);
+        telemetry.record("tool", "after", None);
+        let events = telemetry.events();
+        assert!(events.len() < 7_001);
+        assert_eq!(events.last().unwrap().name, "after");
+        telemetry.clear().unwrap();
+        telemetry.clear().unwrap();
+    }
+
+    #[test]
     fn disabled_telemetry_drops_events() {
         let path = temp_path("disabled");
         let _ = fs::remove_file(&path);

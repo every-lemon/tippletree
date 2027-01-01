@@ -8,18 +8,19 @@ use crate::registry::Tool;
 use crate::types::{ToolContext, ToolDisplay, ToolError, ToolKind, ToolOutput};
 use crate::util::first_lines;
 
-struct PatchFile {
-    old_path: Option<String>,
-    new_path: Option<String>,
-    hunks: Vec<Hunk>,
+pub(crate) struct PatchFile {
+    pub(crate) old_path: Option<String>,
+    pub(crate) new_path: Option<String>,
+    pub(crate) hunks: Vec<Hunk>,
 }
 
-struct Hunk {
-    old_start: usize,
-    lines: Vec<HunkLine>,
+pub(crate) struct Hunk {
+    pub(crate) old_start: usize,
+    pub(crate) lines: Vec<HunkLine>,
+    pub(crate) no_trailing_newline: bool,
 }
 
-enum HunkLine {
+pub(crate) enum HunkLine {
     Context(String),
     Remove(String),
     Add(String),
@@ -76,7 +77,7 @@ fn parse_range(raw: &str) -> Result<(usize, usize), String> {
     Ok((start, count))
 }
 
-fn parse_patch(text: &str) -> Result<Vec<PatchFile>, String> {
+pub(crate) fn parse_patch(text: &str) -> Result<Vec<PatchFile>, String> {
     let raw_lines: Vec<&str> = text.lines().collect();
     let mut files = Vec::new();
     let mut index = 0usize;
@@ -86,8 +87,8 @@ fn parse_patch(text: &str) -> Result<Vec<PatchFile>, String> {
             index += 1;
             continue;
         }
-        if line.starts_with("--- ") {
-            let old_path = parse_patch_path(&line[4..]);
+        if let Some(rest) = line.strip_prefix("--- ") {
+            let old_path = parse_patch_path(rest);
             index += 1;
             if index >= raw_lines.len() || !raw_lines[index].starts_with("+++ ") {
                 return Err("expected +++ header".to_string());
@@ -100,41 +101,59 @@ fn parse_patch(text: &str) -> Result<Vec<PatchFile>, String> {
                     parse_hunk_header(raw_lines[index])?;
                 index += 1;
                 let mut lines = Vec::new();
+                let mut old_seen = 0usize;
+                let mut new_seen = 0usize;
+                let mut no_trailing_newline = false;
+                let mut last_new_side = false;
                 while index < raw_lines.len() {
                     let hunk_line = raw_lines[index];
-                    if hunk_line.starts_with("@@ ")
-                        || hunk_line.starts_with("--- ")
-                        || hunk_line.starts_with("diff --git ")
-                    {
+                    let counts_done = old_seen >= old_count && new_seen >= new_count;
+                    if hunk_line.starts_with("@@ ") || hunk_line.starts_with("diff --git ") {
                         break;
+                    }
+                    if counts_done && !hunk_line.starts_with('\\') {
+                        break;
+                    }
+                    if hunk_line.starts_with('\\') {
+                        if last_new_side {
+                            no_trailing_newline = true;
+                        }
+                        index += 1;
+                        continue;
                     }
                     if let Some(rest) = hunk_line.strip_prefix('+') {
                         lines.push(HunkLine::Add(rest.to_string()));
+                        new_seen += 1;
+                        last_new_side = true;
                     } else if let Some(rest) = hunk_line.strip_prefix('-') {
                         lines.push(HunkLine::Remove(rest.to_string()));
+                        old_seen += 1;
+                        last_new_side = false;
                     } else if let Some(rest) = hunk_line.strip_prefix(' ') {
                         lines.push(HunkLine::Context(rest.to_string()));
+                        old_seen += 1;
+                        new_seen += 1;
+                        last_new_side = true;
                     } else if hunk_line.is_empty() {
                         lines.push(HunkLine::Context(String::new()));
+                        old_seen += 1;
+                        new_seen += 1;
+                        last_new_side = true;
                     } else {
                         return Err(format!("invalid hunk line: {hunk_line}"));
                     }
                     index += 1;
                 }
-                let old_actual = lines
-                    .iter()
-                    .filter(|line| matches!(line, HunkLine::Context(_) | HunkLine::Remove(_)))
-                    .count();
-                let new_actual = lines
-                    .iter()
-                    .filter(|line| matches!(line, HunkLine::Context(_) | HunkLine::Add(_)))
-                    .count();
-                if old_actual != old_count || new_actual != new_count {
+                if old_seen != old_count || new_seen != new_count {
                     return Err(format!(
                         "hunk line counts do not match header (-{old_count} +{new_count})"
                     ));
                 }
-                hunks.push(Hunk { old_start, lines });
+                hunks.push(Hunk {
+                    old_start,
+                    lines,
+                    no_trailing_newline,
+                });
             }
             if hunks.is_empty() && old_path.is_some() && new_path.is_some() {
                 return Err("file section has no hunks".to_string());
@@ -156,12 +175,12 @@ fn parse_patch(text: &str) -> Result<Vec<PatchFile>, String> {
     Ok(files)
 }
 
-fn apply_hunks(
+pub(crate) fn apply_hunks(
     content: &str,
     hunks: &[Hunk],
     force_trailing_newline: bool,
 ) -> Result<String, String> {
-    let had_trailing = content.ends_with('\n') || content.is_empty() || force_trailing_newline;
+    let mut had_trailing = content.ends_with('\n') || content.is_empty() || force_trailing_newline;
     let mut lines: Vec<String> = if content.is_empty() {
         Vec::new()
     } else {
@@ -210,7 +229,13 @@ fn apply_hunks(
                 .find(|start| lines[*start..*start + expected.len()] == expected[..])
         };
         let start = position.ok_or_else(|| "hunk context not found".to_string())?;
+        let ends_at_eof = start + expected.len() == lines.len();
         lines.splice(start..start + expected.len(), replacement);
+        if hunk.no_trailing_newline {
+            had_trailing = false;
+        } else if ends_at_eof && matches!(hunk.lines.last(), Some(HunkLine::Add(_))) {
+            had_trailing = true;
+        }
     }
     let mut result = lines.join("\n");
     if had_trailing && !result.is_empty() {
@@ -379,6 +404,22 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn removes_lines_that_start_with_double_dash() {
+        let dir = temp_dir("dashes");
+        let file = dir.join("notes.md");
+        fs::write(&file, "intro\n-- a comment\n---\noutro\n").unwrap();
+        let tool = ApplyPatchTool;
+        let ctx = ToolContext::new(&dir);
+        let patch =
+            "--- a/notes.md\n+++ b/notes.md\n@@ -1,4 +1,2 @@\n intro\n--- a comment\n----\n outro\n";
+        let output = tool.execute(json!({"patch": patch}), &ctx).await.unwrap();
+        assert!(!output.is_error);
+        assert!(output.content.contains("updated notes.md"));
+        assert_eq!(fs::read_to_string(&file).unwrap(), "intro\noutro\n");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
     async fn rejects_malformed_and_escaping_patches() {
         let dir = temp_dir("reject");
         let workspace = dir.join("workspace");
@@ -401,6 +442,31 @@ mod tests {
 
         let escaping_via_patch = tool.execute(json!({"patch": "not a patch"}), &ctx).await;
         assert!(escaping_via_patch.is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn applies_patches_without_trailing_newlines() {
+        let dir = temp_dir("no-newline");
+        fs::write(dir.join("existing.txt"), "alpha\nbeta").unwrap();
+        let tool = ApplyPatchTool;
+        let ctx = ToolContext::new(&dir);
+        let add = "--- /dev/null\n+++ b/fresh.txt\n@@ -0,0 +1,1 @@\n+one line\n\\ No newline at end of file\n";
+        let output = tool.execute(json!({"patch": add}), &ctx).await.unwrap();
+        assert!(!output.is_error);
+        assert_eq!(
+            fs::read_to_string(dir.join("fresh.txt")).unwrap(),
+            "one line"
+        );
+
+        let update =
+            "--- a/existing.txt\n+++ b/existing.txt\n@@ -1,2 +1,2 @@\n-alpha\n+ALPHA\n beta\n\\ No newline at end of file\n";
+        let output = tool.execute(json!({"patch": update}), &ctx).await.unwrap();
+        assert!(!output.is_error);
+        assert_eq!(
+            fs::read_to_string(dir.join("existing.txt")).unwrap(),
+            "ALPHA\nbeta"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -432,5 +498,93 @@ mod tests {
         assert!(!forced.is_error);
         assert_eq!(fs::read_to_string(&file).unwrap(), "changed\nworld\n");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    struct PropertyRng(u64);
+
+    impl PropertyRng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        fn below(&mut self, limit: usize) -> usize {
+            (self.next() % limit as u64) as usize
+        }
+
+        fn text(&mut self, alphabet: &[char], longest: usize) -> String {
+            let length = self.below(longest);
+            (0..length)
+                .map(|_| alphabet[self.below(alphabet.len())])
+                .collect()
+        }
+    }
+
+    #[test]
+    fn property_well_formed_patches_parse_to_their_single_change() {
+        let alphabet: Vec<char> = "ab c-\t@\\+é~[]".chars().collect();
+        let mut rng = PropertyRng(0x1234_5678_9abc_def0);
+        for _ in 0..300 {
+            let old = rng.text(&alphabet, 12);
+            let new = rng.text(&alphabet, 12);
+            let start = rng.below(400);
+            let patch = format!(
+                "--- a/docs/a.txt\n+++ b/docs/a.txt\n@@ -{start},1 +{start},1 @@\n-{old}\n+{new}\n"
+            );
+            let files = parse_patch(&patch).expect("well formed patch parses");
+            assert_eq!(files.len(), 1);
+            assert_eq!(files[0].old_path.as_deref(), Some("docs/a.txt"));
+            assert_eq!(files[0].new_path.as_deref(), Some("docs/a.txt"));
+            assert_eq!(files[0].hunks.len(), 1);
+            let hunk = &files[0].hunks[0];
+            assert_eq!(hunk.old_start, start);
+            assert!(!hunk.no_trailing_newline);
+            assert_eq!(hunk.lines.len(), 2);
+            match (&hunk.lines[0], &hunk.lines[1]) {
+                (HunkLine::Remove(removed), HunkLine::Add(added)) => {
+                    assert_eq!(removed, &old);
+                    assert_eq!(added, &new);
+                }
+                _ => panic!("unexpected hunk shape"),
+            }
+        }
+    }
+
+    #[test]
+    fn property_arbitrary_patch_like_text_never_panics() {
+        let prefixes = [
+            "",
+            " ",
+            "+",
+            "-",
+            "@@ ",
+            "--- ",
+            "+++ ",
+            "\\",
+            "diff --git ",
+        ];
+        let alphabet: Vec<char> = "ab12 ,;+-@~[]\\é".chars().collect();
+        let mut rng = PropertyRng(0xdead_beef_cafe_0001);
+        for _ in 0..300 {
+            let line_count = rng.below(10) + 1;
+            let mut text = String::new();
+            for _ in 0..line_count {
+                let prefix = prefixes[rng.below(prefixes.len())];
+                text.push_str(prefix);
+                text.push_str(&rng.text(&alphabet, 10));
+                text.push('\n');
+            }
+            if let Ok(files) = parse_patch(&text) {
+                assert!(!files.is_empty());
+                for file in &files {
+                    assert!(file.old_path.is_some() || file.new_path.is_some());
+                    for hunk in &file.hunks {
+                        assert!(!hunk.lines.is_empty());
+                    }
+                }
+            }
+        }
     }
 }

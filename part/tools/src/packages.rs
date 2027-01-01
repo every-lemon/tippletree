@@ -489,7 +489,7 @@ fn parse_pyproject_dependencies(content: &str) -> Vec<Dependency> {
                 section: "dependencies".to_string(),
             });
         }
-        if trimmed.contains(']') {
+        if trimmed.ends_with(']') {
             in_deps = false;
         }
     }
@@ -585,8 +585,8 @@ async fn run_program(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .process_group(0);
+        .kill_on_drop(true);
+    tipple_sandbox::isolate_process_group(&mut command);
     let child = command.spawn().map_err(|err| {
         if err.kind() == std::io::ErrorKind::NotFound {
             format!("`{program}` is not installed or not on PATH")
@@ -842,6 +842,22 @@ mod tests {
     }
 
     #[test]
+    fn pyproject_dependencies_keep_entries_after_extras() {
+        let content = r#"[project]
+name = "demo"
+dependencies = [
+    "pydantic[email]>=2.0",
+    "requests>=2.31",
+]
+"#;
+        let deps = parse_pyproject_dependencies(content);
+        let names: Vec<&str> = deps.iter().map(|dep| dep.name.as_str()).collect();
+        assert_eq!(names, vec!["pydantic", "requests"]);
+        assert_eq!(deps[0].spec, "[email]>=2.0");
+        assert_eq!(deps[1].spec, ">=2.31");
+    }
+
+    #[test]
     fn updates_requirements_lines() {
         let added = requirements_add("requests==2.31.0\n", "httpx>=0.27").unwrap();
         assert!(added.contains("httpx>=0.27"));
@@ -875,8 +891,8 @@ mod tests {
         assert_eq!(pip[0].spec, "==2.31.0");
     }
 
-    #[tokio::test]
-    async fn rolls_back_manifest_and_lockfile_when_install_fails() {
+    #[test]
+    fn rolls_back_manifest_and_lockfile_when_install_fails() {
         let root = temp_dir("rollback");
         std::fs::write(root.join("Cargo.toml"), "[package]\nname = \"demo\"\n").unwrap();
         std::fs::write(root.join("Cargo.lock"), "version = 3\n").unwrap();
@@ -894,6 +910,10 @@ mod tests {
             std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
         let _guard = crate::TEST_ENV_LOCK.lock().unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
         let previous = std::env::var("PATH").unwrap_or_default();
         std::env::set_var("PATH", format!("{}:{previous}", bin.display()));
         let project = PackageProject {
@@ -903,16 +923,16 @@ mod tests {
             manifest: "Cargo.toml".to_string(),
             lockfile: Some("Cargo.lock".to_string()),
         };
-        let report = run_change(
-            &root,
-            &project,
-            PackageAction::Add,
-            "serde",
-            false,
-            Some(10_000),
-        )
-        .await
-        .unwrap();
+        let report = rt
+            .block_on(run_change(
+                &root,
+                &project,
+                PackageAction::Add,
+                "serde",
+                false,
+                Some(10_000),
+            ))
+            .unwrap();
         std::env::set_var("PATH", previous);
         assert!(!report.success);
         assert_eq!(report.exit_code, 1);
@@ -929,8 +949,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    #[tokio::test]
-    async fn reports_changed_and_created_lockfile_on_success() {
+    #[test]
+    fn reports_changed_and_created_lockfile_on_success() {
         let root = temp_dir("success");
         std::fs::write(root.join("Cargo.toml"), "[package]\nname = \"demo\"\n").unwrap();
         let bin = root.join("bin");
@@ -947,6 +967,10 @@ mod tests {
             std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
         let _guard = crate::TEST_ENV_LOCK.lock().unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
         let previous = std::env::var("PATH").unwrap_or_default();
         std::env::set_var("PATH", format!("{}:{previous}", bin.display()));
         let project = PackageProject {
@@ -956,16 +980,16 @@ mod tests {
             manifest: "Cargo.toml".to_string(),
             lockfile: None,
         };
-        let report = run_change(
-            &root,
-            &project,
-            PackageAction::Add,
-            "serde",
-            false,
-            Some(10_000),
-        )
-        .await
-        .unwrap();
+        let report = rt
+            .block_on(run_change(
+                &root,
+                &project,
+                PackageAction::Add,
+                "serde",
+                false,
+                Some(10_000),
+            ))
+            .unwrap();
         std::env::set_var("PATH", previous);
         assert!(report.success);
         assert!(report.changed_files.contains(&"Cargo.toml".to_string()));
@@ -975,8 +999,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    #[tokio::test]
-    async fn updates_requirements_file_for_pip_add() {
+    #[test]
+    fn updates_requirements_file_for_pip_add() {
         let root = temp_dir("pip");
         std::fs::write(root.join("requirements.txt"), "requests==2.31.0\n").unwrap();
         let bin = root.join("bin");
@@ -989,6 +1013,10 @@ mod tests {
             std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
         let _guard = crate::TEST_ENV_LOCK.lock().unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
         let previous = std::env::var("PATH").unwrap_or_default();
         std::env::set_var("PATH", format!("{}:{previous}", bin.display()));
         let project = PackageProject {
@@ -998,32 +1026,32 @@ mod tests {
             manifest: "requirements.txt".to_string(),
             lockfile: None,
         };
-        let report = run_change(
-            &root,
-            &project,
-            PackageAction::Add,
-            "httpx==0.27.0",
-            false,
-            Some(10_000),
-        )
-        .await
-        .unwrap();
+        let report = rt
+            .block_on(run_change(
+                &root,
+                &project,
+                PackageAction::Add,
+                "httpx==0.27.0",
+                false,
+                Some(10_000),
+            ))
+            .unwrap();
         assert!(report.success);
         let content = std::fs::read_to_string(root.join("requirements.txt")).unwrap();
         assert!(content.contains("httpx==0.27.0"));
         assert!(report
             .changed_files
             .contains(&"requirements.txt".to_string()));
-        let removed = run_change(
-            &root,
-            &project,
-            PackageAction::Remove,
-            "httpx",
-            false,
-            Some(10_000),
-        )
-        .await
-        .unwrap();
+        let removed = rt
+            .block_on(run_change(
+                &root,
+                &project,
+                PackageAction::Remove,
+                "httpx",
+                false,
+                Some(10_000),
+            ))
+            .unwrap();
         std::env::set_var("PATH", previous);
         assert!(removed.success);
         let content = std::fs::read_to_string(root.join("requirements.txt")).unwrap();

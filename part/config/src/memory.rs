@@ -1,6 +1,8 @@
 use std::fmt;
 use std::fs;
+use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant, SystemTime};
 
 pub const MAX_MEMORY_ENTRIES: usize = 256;
 pub const MAX_MEMORY_ENTRY_CHARS: usize = 500;
@@ -122,6 +124,7 @@ impl MemoryStore {
                 "entry exceeds {MAX_MEMORY_ENTRY_CHARS} characters"
             )));
         }
+        let _lock = ScopeLock::acquire(self.path_for(scope))?;
         let mut entries = self.read_scope(scope)?;
         if let Some(existing) = entries.iter().find(|entry| entry.text == normalized) {
             return Ok(existing.clone());
@@ -140,6 +143,51 @@ impl MemoryStore {
         })
     }
 
+    pub fn add_many(
+        &self,
+        scope: MemoryScope,
+        texts: &[String],
+    ) -> Result<Vec<Result<MemoryEntry, MemoryError>>, MemoryError> {
+        let _lock = ScopeLock::acquire(self.path_for(scope))?;
+        let mut entries = self.read_scope(scope)?;
+        let mut results = Vec::with_capacity(texts.len());
+        let mut changed = false;
+        for text in texts {
+            let normalized = normalize_entry(text);
+            if normalized.is_empty() {
+                results.push(Err(MemoryError::Invalid("entry is empty".to_string())));
+                continue;
+            }
+            if normalized.chars().count() > MAX_MEMORY_ENTRY_CHARS {
+                results.push(Err(MemoryError::Invalid(format!(
+                    "entry exceeds {MAX_MEMORY_ENTRY_CHARS} characters"
+                ))));
+                continue;
+            }
+            if let Some(existing) = entries.iter().find(|entry| entry.text == normalized) {
+                results.push(Ok(existing.clone()));
+                continue;
+            }
+            if entries.len() >= MAX_MEMORY_ENTRIES {
+                results.push(Err(MemoryError::Full(MAX_MEMORY_ENTRIES)));
+                continue;
+            }
+            entries.push(MemoryEntry {
+                scope,
+                text: normalized.clone(),
+            });
+            changed = true;
+            results.push(Ok(MemoryEntry {
+                scope,
+                text: normalized,
+            }));
+        }
+        if changed {
+            self.write_scope(scope, &entries)?;
+        }
+        Ok(results)
+    }
+
     pub fn remove(&self, scope: Option<MemoryScope>, text: &str) -> Result<usize, MemoryError> {
         let normalized = normalize_entry(text);
         if normalized.is_empty() {
@@ -151,6 +199,7 @@ impl MemoryStore {
         };
         let mut removed = 0;
         for scope in scopes {
+            let _lock = ScopeLock::acquire(self.path_for(scope))?;
             let mut entries = self.read_scope(scope)?;
             let before = entries.len();
             entries.retain(|entry| entry.text != normalized);
@@ -211,7 +260,83 @@ impl MemoryStore {
             contents.push_str(&entry.text);
             contents.push('\n');
         }
-        fs::write(path, contents).map_err(|err| MemoryError::Io(err.to_string()))
+        write_atomic(path, &contents)
+    }
+}
+
+fn write_atomic(path: &Path, contents: &str) -> Result<(), MemoryError> {
+    let file_name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_else(|| "memory.md".to_string());
+    let temp = path.with_file_name(format!(".{file_name}.{}.tmp", std::process::id()));
+    fs::write(&temp, contents).map_err(|err| MemoryError::Io(err.to_string()))?;
+    match fs::rename(&temp, path) {
+        Ok(()) => Ok(()),
+        Err(err) => {
+            let _ = fs::remove_file(&temp);
+            Err(MemoryError::Io(err.to_string()))
+        }
+    }
+}
+
+const LOCK_TIMEOUT: Duration = Duration::from_secs(5);
+const STALE_LOCK_AGE: Duration = Duration::from_secs(30);
+
+struct ScopeLock {
+    path: PathBuf,
+}
+
+impl ScopeLock {
+    fn acquire(target: &Path) -> Result<Self, MemoryError> {
+        let lock_path = target.with_extension("md.lock");
+        if let Some(parent) = lock_path.parent() {
+            fs::create_dir_all(parent).map_err(|err| MemoryError::Io(err.to_string()))?;
+        }
+        let deadline = Instant::now() + LOCK_TIMEOUT;
+        loop {
+            match OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&lock_path)
+            {
+                Ok(_) => return Ok(Self { path: lock_path }),
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+                    if lock_is_stale(&lock_path) {
+                        let _ = fs::remove_file(&lock_path);
+                        continue;
+                    }
+                    if Instant::now() >= deadline {
+                        return Err(MemoryError::Io(format!(
+                            "timed out waiting for the memory lock at {}",
+                            lock_path.display()
+                        )));
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(err) => return Err(MemoryError::Io(err.to_string())),
+            }
+        }
+    }
+}
+
+impl Drop for ScopeLock {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+fn lock_is_stale(path: &Path) -> bool {
+    lock_is_stale_within(path, STALE_LOCK_AGE)
+}
+
+fn lock_is_stale_within(path: &Path, age_limit: Duration) -> bool {
+    let Ok(modified) = fs::metadata(path).and_then(|meta| meta.modified()) else {
+        return true;
+    };
+    match SystemTime::now().duration_since(modified) {
+        Ok(age) => age > age_limit,
+        Err(_) => true,
     }
 }
 
@@ -295,6 +420,57 @@ mod tests {
 
     static COUNTER: AtomicUsize = AtomicUsize::new(0);
 
+    #[test]
+    fn concurrent_adds_keep_every_entry() {
+        let (store, dir) = temp_store("concurrent");
+        let mut handles = Vec::new();
+        for index in 0..12 {
+            let store = store.clone();
+            handles.push(std::thread::spawn(move || {
+                for round in 0..4 {
+                    store
+                        .add(MemoryScope::Project, &format!("fact {index}-{round}"))
+                        .unwrap();
+                }
+            }));
+        }
+        for handle in handles {
+            handle.join().unwrap();
+        }
+        let entries = store.list_scope(MemoryScope::Project).unwrap();
+        assert_eq!(entries.len(), 48);
+        let lock = store
+            .path_for(MemoryScope::Project)
+            .with_extension("md.lock");
+        assert!(!lock.exists());
+        let leftovers: Vec<String> =
+            fs::read_dir(store.path_for(MemoryScope::Project).parent().unwrap())
+                .unwrap()
+                .filter_map(|entry| entry.ok())
+                .map(|entry| entry.file_name().to_string_lossy().to_string())
+                .filter(|name| name.ends_with(".tmp") || name.ends_with(".lock"))
+                .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn lock_age_and_removal_are_bounded() {
+        let (store, dir) = temp_store("lock-age");
+        let path = store.path_for(MemoryScope::Global).to_path_buf();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let lock_path = path.with_extension("md.lock");
+        {
+            let _lock = ScopeLock::acquire(&path).unwrap();
+            assert!(lock_path.exists());
+            assert!(!lock_is_stale(&lock_path));
+            assert!(lock_is_stale_within(&lock_path, Duration::ZERO));
+        }
+        assert!(!lock_path.exists());
+        assert!(lock_is_stale(&lock_path));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     fn temp_store(label: &str) -> (MemoryStore, PathBuf) {
         let id = COUNTER.fetch_add(1, Ordering::SeqCst);
         let dir =
@@ -306,6 +482,27 @@ mod tests {
             project: dir.join("project").join(".tippletree").join("memory.md"),
         };
         (MemoryStore::new(paths), dir)
+    }
+
+    #[test]
+    fn add_many_merges_entries_in_one_write() {
+        let (store, _dir) = temp_store("batch");
+        store.add(MemoryScope::Global, "existing").unwrap();
+        let too_long = format!("x{}", "y".repeat(MAX_MEMORY_ENTRY_CHARS + 1));
+        let texts = vec![
+            "existing".to_string(),
+            "new one".to_string(),
+            "   ".to_string(),
+            too_long,
+        ];
+        let results = store.add_many(MemoryScope::Global, &texts).unwrap();
+        assert_eq!(results.len(), 4);
+        assert!(results[0].is_ok());
+        assert_eq!(results[1].as_ref().unwrap().text, "new one");
+        assert!(matches!(results[2], Err(MemoryError::Invalid(_))));
+        assert!(matches!(results[3], Err(MemoryError::Invalid(_))));
+        let entries = store.list_scope(MemoryScope::Global).unwrap();
+        assert_eq!(entries.len(), 2);
     }
 
     #[test]

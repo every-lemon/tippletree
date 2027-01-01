@@ -29,6 +29,23 @@ pub fn composer_height(state: &TuiState) -> u16 {
     (lines + chip + 1).clamp(2, 8)
 }
 
+fn composer_height_for(state: &TuiState, area_width: u16) -> u16 {
+    let inner_width = area_width.saturating_sub(2) as usize;
+    let rows = composer_layout(&state.input, state.cursor, inner_width)
+        .0
+        .len()
+        .max(1) as u16;
+    let chip =
+        if crate::mentions::image_attachment_paths(&state.input, std::path::Path::new(&state.cwd))
+            .is_empty()
+        {
+            0
+        } else {
+            1
+        };
+    (rows + chip + 3).clamp(4, 9)
+}
+
 pub fn layout(
     area: Rect,
     composer_height: u16,
@@ -55,10 +72,12 @@ pub fn layout(
         let [left, right] = horizontal.areas(body);
         (left, Some(right))
     } else {
-        let width = sidebar_width.clamp(
-            crate::state::SIDEBAR_MIN_PANE,
-            area.width.saturating_sub(4).max(1),
-        );
+        let max_width = area.width.saturating_sub(4).max(1);
+        let width = if max_width >= crate::state::SIDEBAR_MIN_PANE {
+            sidebar_width.clamp(crate::state::SIDEBAR_MIN_PANE, max_width)
+        } else {
+            max_width
+        };
         let overlay = Rect::new(
             area.x + area.width.saturating_sub(width),
             body.y,
@@ -85,7 +104,7 @@ pub fn draw(frame: &mut Frame, state: &mut TuiState) {
     }
     let rects = layout(
         area,
-        composer_height(state),
+        composer_height_for(state, area.width),
         state.sidebar_open,
         state.sidebar_width,
     );
@@ -336,54 +355,83 @@ fn message_cache_key(state: &TuiState, width: usize) -> MessageCacheKey {
     MessageCacheKey {
         width: width as u16,
         wrap: state.wrap,
-        theme: format!("{}:{:?}", state.theme_name, state.theme),
+        theme: state.theme,
         reasoning_expanded: state.reasoning_expanded,
         tools_expanded: state.tools_expanded,
         subagents_expanded: state.subagents_expanded,
     }
 }
 
+fn fingerprint_mix(hash: &mut u64, value: u64) {
+    *hash = (*hash ^ value).wrapping_mul(0x100000001b3);
+    *hash ^= *hash >> 29;
+}
+
+fn fingerprint_str(hash: &mut u64, text: &str) {
+    for byte in text.as_bytes() {
+        *hash = (*hash ^ u64::from(*byte)).wrapping_mul(0x100000001b3);
+    }
+}
+
 fn message_fingerprint(message: &Message, state: &TuiState, is_last: bool) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    std::mem::discriminant(&message.role).hash(&mut hasher);
-    message.streaming.hash(&mut hasher);
+    let mut hash = 0xcbf29ce484222325u64;
+    let role_tag = match message.role {
+        Role::User => 0,
+        Role::Assistant => 1,
+        Role::Tool => 2,
+        Role::System => 3,
+        Role::Divider => 4,
+    };
+    fingerprint_mix(&mut hash, role_tag);
+    fingerprint_mix(&mut hash, u64::from(message.streaming));
     if is_last && message.streaming {
         let phase = (state.shimmer_phase() * 40.0).round() as u32;
-        phase.hash(&mut hasher);
-        state.cursor_visible().hash(&mut hasher);
-        state.elapsed_ms.hash(&mut hasher);
+        fingerprint_mix(&mut hash, u64::from(phase));
+        fingerprint_mix(&mut hash, u64::from(state.cursor_visible()));
+        fingerprint_mix(&mut hash, state.elapsed_ms);
     }
     for part in &message.parts {
         match part {
             Part::Text(text) => {
-                0u8.hash(&mut hasher);
-                text.len().hash(&mut hasher);
-                text.as_bytes().first().hash(&mut hasher);
-                text.as_bytes().last().hash(&mut hasher);
+                fingerprint_mix(&mut hash, 0);
+                fingerprint_mix(&mut hash, text.len() as u64);
+                fingerprint_mix(
+                    &mut hash,
+                    u64::from(text.as_bytes().first().copied().unwrap_or(0)),
+                );
+                fingerprint_mix(
+                    &mut hash,
+                    u64::from(text.as_bytes().last().copied().unwrap_or(0)),
+                );
             }
             Part::Reasoning(text) => {
-                1u8.hash(&mut hasher);
-                text.len().hash(&mut hasher);
+                fingerprint_mix(&mut hash, 1);
+                fingerprint_mix(&mut hash, text.len() as u64);
             }
             Part::Tool(call) => {
-                2u8.hash(&mut hasher);
-                call.name.hash(&mut hasher);
-                call.summary.hash(&mut hasher);
-                call.output.len().hash(&mut hasher);
-                call.expanded.hash(&mut hasher);
-                std::mem::discriminant(&call.status).hash(&mut hasher);
-                call.started_ms.hash(&mut hasher);
+                fingerprint_mix(&mut hash, 2);
+                fingerprint_str(&mut hash, &call.name);
+                fingerprint_str(&mut hash, &call.summary);
+                fingerprint_mix(&mut hash, call.output.len() as u64);
+                fingerprint_mix(&mut hash, u64::from(call.expanded));
+                let status_tag = match call.status {
+                    ToolStatus::Pending => 0,
+                    ToolStatus::Running => 1,
+                    ToolStatus::Done => 2,
+                    ToolStatus::Failed => 3,
+                };
+                fingerprint_mix(&mut hash, status_tag);
+                fingerprint_mix(&mut hash, call.started_ms);
             }
             Part::Subagent(subagent) => {
-                3u8.hash(&mut hasher);
-                subagent.id.hash(&mut hasher);
-                subagent.text.len().hash(&mut hasher);
-                subagent.expanded.hash(&mut hasher);
+                fingerprint_mix(&mut hash, 3);
+                fingerprint_str(&mut hash, &subagent.id);
+                fingerprint_mix(&mut hash, subagent.text.len() as u64);
+                fingerprint_mix(&mut hash, u64::from(subagent.expanded));
             }
         }
     }
-    hasher.finish()
+    hash
 }
 
 fn refresh_message_cache(state: &mut TuiState, width: usize) {
@@ -733,11 +781,25 @@ fn status_word(status: ToolStatus) -> &'static str {
     }
 }
 
+fn display_width(text: &str) -> usize {
+    text.chars().map(tipple_term::char_width).sum()
+}
+
 fn truncate_display(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
+    if display_width(text) <= max {
         return text.to_string();
     }
-    let mut out: String = text.chars().take(max.saturating_sub(1)).collect();
+    let budget = max.saturating_sub(1);
+    let mut out = String::new();
+    let mut used = 0usize;
+    for ch in text.chars() {
+        let width = tipple_term::char_width(ch);
+        if used + width > budget {
+            break;
+        }
+        out.push(ch);
+        used += width;
+    }
     out.push('…');
     out
 }
@@ -886,25 +948,26 @@ pub fn wrap_text(text: &str, width: usize) -> Vec<String> {
         let mut current_len = 0usize;
         for word in raw.split_inclusive(' ') {
             let trimmed = word.trim_end();
-            let word_len = trimmed.chars().count();
-            if current_len > 0 && current_len + word_len > width {
+            let word_width = display_width(trimmed);
+            if current_len > 0 && current_len + word_width > width {
                 lines.push(current.trim_end().to_string());
                 current.clear();
                 current_len = 0;
             }
-            if word_len > width {
+            if word_width > width {
                 for ch in trimmed.chars() {
-                    if current_len == width {
+                    let ch_width = tipple_term::char_width(ch);
+                    if current_len > 0 && current_len + ch_width > width {
                         lines.push(current.clone());
                         current.clear();
                         current_len = 0;
                     }
                     current.push(ch);
-                    current_len += 1;
+                    current_len += ch_width;
                 }
             } else {
                 current.push_str(word);
-                current_len += word.chars().count();
+                current_len += display_width(word);
             }
         }
         lines.push(current.trim_end().to_string());
@@ -1077,9 +1140,17 @@ fn markdown_lines_opt(text: &str, width: usize, theme: &Theme, wrap: bool) -> Ve
             continue;
         }
         if in_code {
-            let mut spans = vec![Span::styled("│ ", Style::default().fg(theme.muted))];
-            spans.extend(highlight_code(trimmed, theme));
-            out.push(Line::from(spans));
+            let code_width = width.saturating_sub(2).max(4);
+            let chunks = if wrap {
+                wrap_text(trimmed, code_width)
+            } else {
+                vec![trimmed.to_string()]
+            };
+            for chunk in chunks {
+                let mut spans = vec![Span::styled("│ ", Style::default().fg(theme.muted))];
+                spans.extend(highlight_code(&chunk, theme));
+                out.push(Line::from(spans));
+            }
             continue;
         }
         if trimmed.trim().is_empty() {
@@ -1338,7 +1409,7 @@ fn draw_transcript(frame: &mut Frame, state: &mut TuiState, area: Rect) {
             " Find: {}▊  {}/{}  n/N next/prev · Esc close ",
             find.query, position, count
         );
-        let width = (bar.chars().count() as u16).min(inner.width);
+        let width = (display_width(&bar) as u16).min(inner.width);
         let bar_area = Rect::new(inner.x, inner.y + inner.height - 1, width, 1);
         frame.render_widget(Clear, bar_area);
         frame.render_widget(
@@ -1396,25 +1467,65 @@ fn draw_scroll_hint(frame: &mut Frame, state: &TuiState, inner: Rect) {
     );
 }
 
+fn composer_layout(
+    input: &str,
+    cursor: usize,
+    width: usize,
+) -> (Vec<(usize, String)>, usize, usize) {
+    let prefix_width = display_width(PROMPT_SYMBOL);
+    let text_lines: Vec<&str> = input.split('\n').collect();
+    let cursor = cursor.min(input.chars().count());
+    let mut rows: Vec<(usize, String)> = Vec::new();
+    let mut cursor_row = 0usize;
+    let mut cursor_col = 0usize;
+    let mut char_index = 0usize;
+    for (line_index, line) in text_lines.iter().enumerate() {
+        let first_capacity = if line_index == 0 {
+            width.saturating_sub(prefix_width).max(1)
+        } else {
+            width.max(1)
+        };
+        let rest_capacity = width.max(1);
+        let mut current = String::new();
+        let mut current_width = 0usize;
+        let mut capacity = first_capacity;
+        if char_index == cursor {
+            cursor_row = rows.len();
+            cursor_col = 0;
+        }
+        for ch in line.chars() {
+            let ch_width = tipple_term::char_width(ch);
+            if current_width > 0 && current_width + ch_width > capacity {
+                rows.push((line_index, std::mem::take(&mut current)));
+                current_width = 0;
+                capacity = rest_capacity;
+            }
+            if char_index == cursor {
+                cursor_row = rows.len();
+                cursor_col = current_width;
+            }
+            current.push(ch);
+            current_width += ch_width;
+            char_index += 1;
+        }
+        if char_index == cursor {
+            cursor_row = rows.len();
+            cursor_col = current_width;
+        }
+        rows.push((line_index, current));
+        char_index += 1;
+    }
+    (rows, cursor_row, cursor_col)
+}
+
 fn draw_composer(frame: &mut Frame, state: &TuiState, area: Rect) {
     let theme = state.theme;
     let inner = area;
     if inner.height == 0 || inner.width == 0 {
         return;
     }
-    let text_lines: Vec<&str> = state.input.split('\n').collect();
-    let cursor_chars: Vec<char> = state.input.chars().collect();
-    let cursor = state.cursor.min(cursor_chars.len());
-    let mut line_index = 0usize;
-    let mut col = 0usize;
-    for ch in cursor_chars.iter().take(cursor) {
-        if *ch == '\n' {
-            line_index += 1;
-            col = 0;
-        } else {
-            col += 1;
-        }
-    }
+    let (rows, cursor_row, cursor_col) =
+        composer_layout(&state.input, state.cursor, inner.width as usize);
     let image_paths =
         crate::mentions::image_attachment_paths(&state.input, std::path::Path::new(&state.cwd));
     let chip_rows = if image_paths.is_empty() { 0 } else { 1 };
@@ -1448,19 +1559,16 @@ fn draw_composer(frame: &mut Frame, state: &TuiState, area: Rect) {
         .saturating_sub(chip_rows)
         .saturating_sub(1)
         .max(1);
-    let offset = if line_index >= visible_rows {
-        line_index + 1 - visible_rows
+    let offset = if cursor_row >= visible_rows {
+        cursor_row + 1 - visible_rows
     } else {
         0
     };
-    for (index, text_line) in text_lines
-        .iter()
-        .enumerate()
-        .skip(offset)
-        .take(visible_rows)
+    for (row_index, (line_index, text_line)) in
+        rows.iter().enumerate().skip(offset).take(visible_rows)
     {
         let mut spans: Vec<Span> = Vec::new();
-        if index == 0 {
+        if *line_index == 0 && row_index == 0 {
             spans.push(Span::styled(
                 PROMPT_SYMBOL,
                 Style::default().fg(theme.foreground),
@@ -1472,7 +1580,7 @@ fn draw_composer(frame: &mut Frame, state: &TuiState, area: Rect) {
                 Style::default().fg(theme.muted),
             ));
         } else {
-            spans.push(Span::raw((*text_line).to_string()));
+            spans.push(Span::raw(text_line.clone()));
         }
         lines.push(Line::from(spans));
     }
@@ -1504,13 +1612,13 @@ fn draw_composer(frame: &mut Frame, state: &TuiState, area: Rect) {
     frame.render_widget(Paragraph::new(hint_line), hint_area);
     frame.render_widget(Paragraph::new(lines), inner);
     if state.focus == Focus::Composer && state.cursor_visible() {
-        let prefix_width = if line_index == 0 {
-            PROMPT_SYMBOL.chars().count()
+        let prefix_width = if cursor_row == 0 {
+            display_width(PROMPT_SYMBOL)
         } else {
             0
         };
-        let x = inner.x + (prefix_width + col) as u16;
-        let y = inner.y + (chip_rows + line_index - offset) as u16;
+        let x = inner.x + (prefix_width + cursor_col) as u16;
+        let y = inner.y + (chip_rows + cursor_row - offset) as u16;
         let x = x.min(inner.x + inner.width.saturating_sub(1));
         frame.set_cursor_position((x, y));
     }
@@ -2139,21 +2247,11 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line> {
                         Style::default().fg(color),
                     ),
                 ]));
-                for (index, chunk) in wrap_text(&job.command, width.saturating_sub(4).max(4))
-                    .into_iter()
-                    .enumerate()
-                {
-                    if index == 0 {
-                        lines.push(Line::from(Span::styled(
-                            format!("   {chunk}"),
-                            Style::default().fg(theme.muted),
-                        )));
-                    } else {
-                        lines.push(Line::from(Span::styled(
-                            format!("   {chunk}"),
-                            Style::default().fg(theme.muted),
-                        )));
-                    }
+                for chunk in wrap_text(&job.command, width.saturating_sub(4).max(4)) {
+                    lines.push(Line::from(Span::styled(
+                        format!("   {chunk}"),
+                        Style::default().fg(theme.muted),
+                    )));
                 }
             }
             if let Some(output) = &state.jobs_output {
@@ -2291,6 +2389,53 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line> {
                             Style::default().fg(theme.muted),
                         ),
                     ]));
+                    if let Some(session) = &usage.session {
+                        lines.push(Line::from(Span::styled(
+                            "  session",
+                            Style::default().fg(theme.muted),
+                        )));
+                        lines.push(Line::from(vec![
+                            Span::styled(
+                                format!(
+                                    "    {}",
+                                    crate::usage::cost_text(session.totals.cost_micros)
+                                ),
+                                Style::default().fg(theme.foreground),
+                            ),
+                            Span::styled(
+                                format!(
+                                    "  {} req  {} turns",
+                                    session.totals.requests,
+                                    session.turns.len()
+                                ),
+                                Style::default().fg(theme.muted),
+                            ),
+                        ]));
+                        for turn in session
+                            .turns
+                            .iter()
+                            .rev()
+                            .take(5)
+                            .collect::<Vec<_>>()
+                            .into_iter()
+                            .rev()
+                        {
+                            lines.push(Line::from(vec![
+                                Span::styled(
+                                    format!("    turn {:<3} ", turn.turn),
+                                    Style::default().fg(theme.muted),
+                                ),
+                                Span::styled(
+                                    crate::usage::cost_text(turn.cost_micros),
+                                    Style::default().fg(theme.foreground),
+                                ),
+                                Span::styled(
+                                    format!("  {} req  {} tok", turn.requests, turn.tokens),
+                                    Style::default().fg(theme.muted),
+                                ),
+                            ]));
+                        }
+                    }
                     lines.push(Line::from(Span::styled(
                         format!("  last {} days", usage.last_days.len()),
                         Style::default().fg(theme.muted),
@@ -2552,6 +2697,18 @@ fn animated_rect(area: Rect, width: u16, height: u16, progress: f32) -> Rect {
     Rect::new(rect.x, (rect.y + slide).min(max_y), rect.width, rect.height)
 }
 
+fn list_window(selected: usize, total: usize, rows: usize) -> (usize, usize) {
+    if total == 0 || rows == 0 {
+        return (0, 0);
+    }
+    let rows = rows.min(total);
+    let selected = selected.min(total - 1);
+    let start = selected
+        .saturating_sub(rows - 1)
+        .min(total.saturating_sub(rows));
+    (start, start + rows)
+}
+
 fn overlay_title_style(progress: f32, target: Color) -> Style {
     Style::default()
         .fg(fade_color(target, progress))
@@ -2702,6 +2859,17 @@ fn draw_session_picker(frame: &mut Frame, state: &TuiState, area: Rect) {
         state.session_search_results.len().max(1) * 2 + 3
     };
     let height = (rows as u16 + 6).min(area.height);
+    let footer_rows = if state.session_import.is_some()
+        || state.session_rename.is_some()
+        || picker.confirm_delete
+    {
+        1
+    } else if state.session_tagging.is_some() || state.session_folder_edit.is_some() {
+        3
+    } else {
+        2
+    };
+    let item_rows = (height as usize).saturating_sub(5 + footer_rows);
     let width = area.width.saturating_sub(6).min(72);
     let overlay = animated_rect(area, width, height, progress);
     frame.render_widget(Clear, overlay);
@@ -2740,7 +2908,14 @@ fn draw_session_picker(frame: &mut Frame, state: &TuiState, area: Rect) {
                 Style::default().fg(theme.muted),
             )));
         }
-        for (index, result) in state.session_search_results.iter().enumerate() {
+        let (start, end) = list_window(selected, state.session_search_results.len(), item_rows / 2);
+        for (index, result) in state
+            .session_search_results
+            .iter()
+            .enumerate()
+            .take(end)
+            .skip(start)
+        {
             let is_selected = selected == index;
             let style = if is_selected {
                 Style::default()
@@ -2778,10 +2953,46 @@ fn draw_session_picker(frame: &mut Frame, state: &TuiState, area: Rect) {
             Style::default().fg(theme.muted),
         )));
     }
+    let session_heights: Vec<usize> = state
+        .sessions
+        .iter()
+        .map(|entry| {
+            let has_meta = !entry.tags.is_empty()
+                || entry
+                    .folder
+                    .as_deref()
+                    .map(|folder| !folder.trim().is_empty())
+                    .unwrap_or(false);
+            1 + usize::from(has_meta)
+        })
+        .collect();
+    let selected_unit = selected
+        .saturating_sub(1)
+        .min(state.sessions.len().saturating_sub(1));
+    let window_start = if state.sessions.is_empty() {
+        0
+    } else {
+        let mut index = selected_unit;
+        let mut used = session_heights[index];
+        while index > 0 && used + session_heights[index - 1] <= item_rows {
+            index -= 1;
+            used += session_heights[index];
+        }
+        index
+    };
+    let mut used_rows = 0usize;
     for (index, entry) in state.sessions.iter().enumerate() {
         if !state.session_search.is_empty() {
             break;
         }
+        if index < window_start {
+            continue;
+        }
+        let need = session_heights.get(index).copied().unwrap_or(1);
+        if used_rows + need > item_rows {
+            break;
+        }
+        used_rows += need;
         let is_selected = selected == index + 1;
         let style = if is_selected {
             Style::default()
@@ -2915,7 +3126,7 @@ fn draw_onboarding_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
     let block = Block::bordered()
         .border_style(Style::default().fg(fade_color(theme.accent, progress)))
         .title(Span::styled(
-            " Welcome to TippleTree ",
+            format!(" {} ", state.language.t("overlay.onboarding")),
             overlay_title_style(progress, theme.accent),
         ));
     let provider = onboarding
@@ -3021,30 +3232,36 @@ fn draw_settings_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
             overlay_title_style(progress, theme.accent),
         ));
     let rows = [
-        ("Theme", format!("◀ {} ▶", state.theme_name)),
         (
-            "Mouse capture",
+            state.language.t("settings.theme"),
+            format!("◀ {} ▶", state.theme_name),
+        ),
+        (
+            state.language.t("settings.mouse_capture"),
             if state.mouse_enabled { "on" } else { "off" }.to_string(),
         ),
         (
-            "Reduced motion",
+            state.language.t("settings.reduced_motion"),
             if state.reduced_motion { "on" } else { "off" }.to_string(),
         ),
         (
-            "Word wrap",
+            state.language.t("settings.word_wrap"),
             if state.wrap { "on" } else { "off" }.to_string(),
         ),
         (
-            "Notifications",
+            state.language.t("settings.notifications"),
             if state.notify { "on" } else { "off" }.to_string(),
         ),
         (
-            "Notification sound",
+            state.language.t("settings.notification_sound"),
             if state.notify_sound { "on" } else { "off" }.to_string(),
         ),
-        ("Permission mode", state.permission_mode.clone()),
         (
-            "Hooks",
+            state.language.t("settings.permission_mode"),
+            state.permission_mode.clone(),
+        ),
+        (
+            state.language.t("settings.hooks"),
             match state.hooks_count {
                 0 => "none".to_string(),
                 1 => "1 configured".to_string(),
@@ -3052,7 +3269,7 @@ fn draw_settings_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
             },
         ),
         (
-            "Skills",
+            state.language.t("settings.skills"),
             match state.skills.len() {
                 0 => "none".to_string(),
                 1 => "1 loaded".to_string(),
@@ -3060,14 +3277,14 @@ fn draw_settings_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
             },
         ),
         (
-            "Memory",
+            state.language.t("settings.memory"),
             match state.memory_entries.len() {
                 0 => "none".to_string(),
                 1 => "1 entry".to_string(),
                 count => format!("{count} entries"),
             },
         ),
-        ("Close", "Esc".to_string()),
+        (state.language.t("settings.close"), "Esc".to_string()),
     ];
     let mut lines: Vec<Line> = Vec::new();
     lines.push(Line::from(""));
@@ -3089,11 +3306,11 @@ fn draw_settings_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
     }
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
-        "  auto: runs freely · ask: prompts on risky tools · plan: read-only",
+        format!("  {}", state.language.t("settings.modes_hint")),
         Style::default().fg(theme.muted),
     )));
     lines.push(Line::from(Span::styled(
-        "  ↑↓ select · ←→/Enter change · live preview",
+        format!("  {}", state.language.t("settings.keys_hint")),
         Style::default().fg(theme.muted),
     )));
     frame.render_widget(Paragraph::new(lines).block(block), overlay);
@@ -3118,7 +3335,8 @@ fn draw_visual_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
         .border_style(Style::default().fg(theme.accent))
         .title(Span::styled(
             format!(
-                " Copy selection · blocks {}-{} of {} ",
+                " {} · blocks {}-{} of {} ",
+                state.language.t("overlay.visual"),
                 low + 1,
                 high + 1,
                 blocks.len()
@@ -3173,11 +3391,16 @@ fn draw_rewind_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
         let block = Block::bordered()
             .border_style(Style::default().fg(fade_color(theme.accent, progress)))
             .title(Span::styled(
-                " Rewind to a user message ",
+                format!(" {} ", state.language.t("overlay.rewind")),
                 overlay_title_style(progress, theme.accent),
             ));
         let mut lines: Vec<Line> = Vec::new();
-        for (index, target) in picker.targets.iter().enumerate() {
+        let (start, end) = list_window(
+            picker.selected,
+            picker.targets.len(),
+            (height as usize).saturating_sub(4),
+        );
+        for (index, target) in picker.targets.iter().enumerate().take(end).skip(start) {
             let selected = index == picker.selected;
             let style = if selected {
                 Style::default()
@@ -3211,7 +3434,7 @@ fn draw_rewind_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
         let block = Block::bordered()
             .border_style(Style::default().fg(fade_color(theme.accent, progress)))
             .title(Span::styled(
-                " Rewind conversation ",
+                format!(" {} ", state.language.t("overlay.rewind_confirm")),
                 overlay_title_style(progress, theme.accent),
             ));
         let lines = vec![
@@ -3237,7 +3460,7 @@ fn draw_search_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
     };
     let theme = state.theme;
     let progress = state.overlay_progress();
-    let height = area.height.saturating_sub(4).min(26).max(8);
+    let height = area.height.saturating_sub(4).clamp(8, 26);
     let width = area.width.saturating_sub(6).min(96);
     let rect = animated_rect(area, width, height, progress);
     frame.render_widget(Clear, rect);
@@ -3245,9 +3468,9 @@ fn draw_search_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
         .border_style(Style::default().fg(fade_color(theme.accent, progress)))
         .title(Span::styled(
             if search.semantic {
-                " Search workspace · semantic "
+                format!(" {} ", state.language.t("overlay.search_semantic"))
             } else {
-                " Search workspace "
+                format!(" {} ", state.language.t("overlay.search"))
             },
             overlay_title_style(progress, theme.accent),
         ));
@@ -3331,24 +3554,25 @@ fn draw_search_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
             Style::default().fg(theme.muted),
         )));
     }
-    let max_rows = height.saturating_sub(6) as usize;
-    let mut rows = 0usize;
+    let status_line = search.error.is_some()
+        || (search.loading && search.matches.is_empty())
+        || (search.matches.is_empty() && !search.query.trim().is_empty());
+    let max_rows = (height as usize)
+        .saturating_sub(9 + usize::from(search.truncated) + usize::from(status_line))
+        .max(1);
+    let mut result_lines: Vec<(Option<usize>, Line)> = Vec::new();
     let mut flat_index = 0usize;
-    'groups: for group in &search.groups {
-        if rows >= max_rows {
-            break;
-        }
-        lines.push(Line::from(Span::styled(
-            format!("  {}", group.path),
-            Style::default()
-                .fg(theme.accent)
-                .add_modifier(Modifier::BOLD),
-        )));
-        rows += 1;
+    for group in &search.groups {
+        result_lines.push((
+            None,
+            Line::from(Span::styled(
+                format!("  {}", group.path),
+                Style::default()
+                    .fg(theme.accent)
+                    .add_modifier(Modifier::BOLD),
+            )),
+        ));
         for item in &group.matches {
-            if rows >= max_rows {
-                break 'groups;
-            }
             let selected = flat_index == search.selected;
             let style = if selected {
                 Style::default()
@@ -3359,13 +3583,23 @@ fn draw_search_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
                 Style::default().fg(theme.foreground)
             };
             let marker = if selected { "▸" } else { " " };
-            lines.push(Line::from(Span::styled(
-                format!("  {marker} {}: {}  {}", item.line, item.text, ""),
-                style,
-            )));
-            rows += 1;
+            result_lines.push((
+                Some(flat_index),
+                Line::from(Span::styled(
+                    format!("  {marker} {}: {}  {}", item.line, item.text, ""),
+                    style,
+                )),
+            ));
             flat_index += 1;
         }
+    }
+    let selected_row = result_lines
+        .iter()
+        .position(|(index, _)| *index == Some(search.selected))
+        .unwrap_or(0);
+    let (start, end) = list_window(selected_row, result_lines.len(), max_rows);
+    for (_, line) in result_lines.into_iter().take(end).skip(start) {
+        lines.push(line);
     }
     if search.truncated {
         lines.push(Line::from(Span::styled(
@@ -3400,7 +3634,7 @@ fn draw_error_card(frame: &mut Frame, state: &TuiState, area: Rect) {
     let block = Block::bordered()
         .border_style(Style::default().fg(theme.error))
         .title(Span::styled(
-            " Error ",
+            format!(" {} ", state.language.t("overlay.error")),
             Style::default()
                 .fg(theme.error)
                 .add_modifier(Modifier::BOLD),
@@ -3465,18 +3699,56 @@ fn draw_review_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
     };
     let progress = state.overlay_progress();
     let width = area.width.saturating_sub(6).min(88);
+    let hint_width = width.saturating_sub(4) as usize;
+    let hint_lines: Vec<Line> = if let Some(buffer) = &review.editing {
+        vec![
+            Line::from(Span::styled(
+                format!(
+                    "  Edit hunk {}/{} (Enter save · Esc cancel):",
+                    review.selected + 1,
+                    review.change.hunks.len()
+                ),
+                Style::default().fg(theme.accent),
+            )),
+            Line::from(Span::styled(
+                format!("  {buffer}"),
+                Style::default().fg(theme.foreground),
+            )),
+        ]
+    } else {
+        wrap_text(
+            "↑↓ hunk · a approve · r reject · e edit · A/R all · Enter apply · Esc reject",
+            hint_width,
+        )
+        .into_iter()
+        .map(|chunk| {
+            Line::from(Span::styled(
+                format!("  {chunk}"),
+                Style::default().fg(theme.muted),
+            ))
+        })
+        .collect()
+    };
+    let max_rows = 24usize.min(area.height.saturating_sub(2) as usize);
+    let reserved = hint_lines.len().min(max_rows);
+    let budget = max_rows.saturating_sub(reserved);
     let mut lines: Vec<Line> = Vec::new();
-    lines.push(Line::from(Span::styled(
-        format!("  {}", review.change.summary()),
-        Style::default()
-            .fg(theme.foreground)
-            .add_modifier(Modifier::BOLD),
-    )));
+    if budget > 0 {
+        lines.push(Line::from(Span::styled(
+            format!("  {}", review.change.summary()),
+            Style::default()
+                .fg(theme.foreground)
+                .add_modifier(Modifier::BOLD),
+        )));
+    }
     let hunk_count = review.change.hunks.len();
     let start = review.selected.saturating_sub(1);
     let mut shown = 0usize;
     for index in start..hunk_count {
         if shown >= 3 {
+            break;
+        }
+        if lines.len() >= budget {
             break;
         }
         let Some(hunk) = review.change.hunks.get(index) else {
@@ -3503,46 +3775,31 @@ fn draw_review_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
             }),
         )));
         let max_lines = if index == review.selected { 10 } else { 2 };
-        for line in hunk.old_lines.iter().take(max_lines) {
+        let mut room = budget.saturating_sub(lines.len());
+        for line in hunk.old_lines.iter().take(max_lines.min(room)) {
             lines.push(Line::from(Span::styled(
                 format!("      -{line}"),
                 Style::default().fg(theme.error),
             )));
+            room -= 1;
         }
-        for line in hunk.new_lines.iter().take(max_lines) {
+        for line in hunk.new_lines.iter().take(max_lines.min(room)) {
             lines.push(Line::from(Span::styled(
                 format!("      +{line}"),
                 Style::default().fg(theme.success),
             )));
+            room -= 1;
         }
         shown += 1;
     }
-    if let Some(buffer) = &review.editing {
-        lines.push(Line::from(Span::styled(
-            format!(
-                "  Edit hunk {}/{} (Enter save · Esc cancel):",
-                review.selected + 1,
-                hunk_count
-            ),
-            Style::default().fg(theme.accent),
-        )));
-        lines.push(Line::from(Span::styled(
-            format!("  {buffer}"),
-            Style::default().fg(theme.foreground),
-        )));
-    } else {
-        lines.push(Line::from(Span::styled(
-            "  ↑↓ hunk · a approve · r reject · e edit · A/R all · Enter apply · Esc reject",
-            Style::default().fg(theme.muted),
-        )));
-    }
-    let height = (lines.len() as u16 + 2).min(26).max(6).min(area.height);
+    lines.extend(hint_lines);
+    let height = (lines.len() as u16 + 2).clamp(6, 26).min(area.height);
     let overlay = animated_rect(area, width, height, progress);
     frame.render_widget(Clear, overlay);
     let block = Block::bordered()
         .border_style(Style::default().fg(fade_color(theme.warning, progress)))
         .title(Span::styled(
-            " Review file change ",
+            format!(" {} ", state.language.t("overlay.review")),
             overlay_title_style(progress, theme.warning),
         ));
     frame.render_widget(Paragraph::new(lines).block(block), overlay);
@@ -3555,13 +3812,13 @@ fn draw_second_opinion_overlay(frame: &mut Frame, state: &TuiState, area: Rect) 
     };
     let progress = state.overlay_progress();
     let width = area.width.saturating_sub(6).min(92);
-    let height = area.height.saturating_sub(4).min(26).max(10);
+    let height = area.height.saturating_sub(4).clamp(10, 26);
     let overlay = animated_rect(area, width, height, progress);
     frame.render_widget(Clear, overlay);
     let block = Block::bordered()
         .border_style(Style::default().fg(fade_color(theme.warning, progress)))
         .title(Span::styled(
-            " Second opinion ",
+            format!(" {} ", state.language.t("overlay.second_opinion")),
             overlay_title_style(progress, theme.warning),
         ));
     let mut lines: Vec<Line> = Vec::new();
@@ -3734,7 +3991,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
         let block = Block::bordered()
             .border_style(Style::default().fg(fade_color(theme.accent, progress)))
             .title(Span::styled(
-                " Files ",
+                format!(" {} ", state.language.t("overlay.files")),
                 overlay_title_style(progress, theme.accent),
             ));
         let mut lines: Vec<Line> = Vec::new();
@@ -3793,7 +4050,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
         let block = Block::bordered()
             .border_style(Style::default().fg(fade_color(theme.accent, progress)))
             .title(Span::styled(
-                format!(" Skills · {query}▊ "),
+                format!(" {} · {query}▊ ", state.language.t("overlay.skills")),
                 overlay_title_style(progress, theme.accent),
             ));
         let mut lines: Vec<Line> = Vec::new();
@@ -3804,7 +4061,9 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
             )));
         }
         let selected = state.skill_picker_index();
-        for (index, (name, description)) in matches.iter().enumerate() {
+        let (start, end) =
+            list_window(selected, matches.len(), (height as usize).saturating_sub(4));
+        for (index, (name, description)) in matches.iter().enumerate().take(end).skip(start) {
             let is_selected = index == selected;
             let style = if is_selected {
                 Style::default()
@@ -3836,7 +4095,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
         let block = Block::bordered()
             .border_style(Style::default().fg(fade_color(theme.accent, progress)))
             .title(Span::styled(
-                " Checkpoints ",
+                format!(" {} ", state.language.t("overlay.checkpoints")),
                 overlay_title_style(progress, theme.accent),
             ));
         let mut lines: Vec<Line> = Vec::new();
@@ -3846,7 +4105,16 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
                 Style::default().fg(theme.muted),
             )));
         }
-        for (index, entry) in overlay.entries.iter().enumerate() {
+        let (start, end) = if overlay.entries.is_empty() {
+            (0, 0)
+        } else {
+            list_window(
+                overlay.selected,
+                overlay.entries.len(),
+                (height as usize).saturating_sub(4),
+            )
+        };
+        for (index, entry) in overlay.entries.iter().enumerate().take(end).skip(start) {
             let selected = index == overlay.selected;
             let style = if selected {
                 Style::default()
@@ -3878,14 +4146,14 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
 
     if let Some(picker) = &state.model_picker {
         let models = state.filtered_models();
-        let height = (models.len().max(1) as u16 + 5).min(area.height);
+        let height = (models.len().max(1) as u16 + 6).min(area.height);
         let width = area.width.saturating_sub(4).min(58);
         let picker_area = animated_rect(area, width, height, progress);
         frame.render_widget(Clear, picker_area);
         let block = Block::bordered()
             .border_style(Style::default().fg(fade_color(theme.accent, progress)))
             .title(Span::styled(
-                " Model switcher ",
+                format!(" {} ", state.language.t("overlay.model_switcher")),
                 overlay_title_style(progress, theme.accent),
             ));
         let mut lines: Vec<Line> = Vec::new();
@@ -3896,7 +4164,8 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
         ]));
         lines.push(Line::from(""));
         let selected = state.picker_index();
-        for (index, model) in models.iter().enumerate() {
+        let (start, end) = list_window(selected, models.len(), (height as usize).saturating_sub(6));
+        for (index, model) in models.iter().enumerate().take(end).skip(start) {
             let is_current = model.provider == state.provider && model.id == state.model;
             let is_selected = index == selected && !models.is_empty();
             let style = if is_selected {
@@ -4392,7 +4661,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
         let block = Block::bordered()
             .border_style(Style::default().fg(fade_color(theme.accent, progress)))
             .title(Span::styled(
-                " Workspace ",
+                format!(" {} ", state.language.t("overlay.workspace")),
                 overlay_title_style(progress, theme.accent),
             ));
         let mut lines: Vec<Line> = Vec::new();
@@ -4480,7 +4749,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
         let matches = state.command_palette_matches();
         let rows = matches.len().clamp(1, 12) as u16;
         let width = area.width.saturating_sub(8).min(92);
-        let height = (rows + 5).min(area.height);
+        let height = (rows + 6).min(area.height);
         let palette_area = animated_rect(area, width, height, progress);
         frame.render_widget(Clear, palette_area);
         let query = state
@@ -4491,7 +4760,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
         let block = Block::bordered()
             .border_style(Style::default().fg(fade_color(theme.accent, progress)))
             .title(Span::styled(
-                " Command palette ",
+                format!(" {} ", state.language.t("overlay.command_palette")),
                 overlay_title_style(progress, theme.accent),
             ));
         let mut lines: Vec<Line> = Vec::new();
@@ -4513,7 +4782,9 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
         let selected = state.command_palette_index();
         let inner_width = palette_area.width.saturating_sub(2) as usize;
         let title_width = 26usize.min(inner_width.saturating_sub(16));
-        for (index, item) in matches.iter().enumerate() {
+        let (start, end) =
+            list_window(selected, matches.len(), (height as usize).saturating_sub(6));
+        for (index, item) in matches.iter().enumerate().take(end).skip(start) {
             let is_selected = index == selected;
             let style = if is_selected {
                 Style::default()
@@ -4646,6 +4917,31 @@ mod tests {
         assert_eq!(wide.sidebar.unwrap().width, 38);
         let resized = layout(Rect::new(0, 0, 120, 30), 3, true, 44);
         assert_eq!(resized.sidebar.unwrap().width, 44);
+    }
+
+    #[test]
+    fn narrow_sidebar_overlay_fits_minimum_terminal_widths() {
+        for width in 20..24 {
+            let area = Rect::new(0, 0, width, 30);
+            let rects = layout(area, 3, true, 38);
+            let sidebar = rects.sidebar.expect("narrow sidebar overlay");
+            assert!(sidebar.width >= 1);
+            assert!(sidebar.x + sidebar.width <= width);
+        }
+        for width in 20..100 {
+            let area = Rect::new(0, 0, width, 24);
+            let rects = layout(area, 3, true, 38);
+            let sidebar = rects.sidebar.expect("sidebar overlay");
+            assert!(
+                sidebar.x + sidebar.width <= width,
+                "sidebar overflows at width {width}"
+            );
+        }
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.sidebar_open = true;
+        let text = render(&mut state, 22, 30);
+        assert!(text.contains("Side panel"));
     }
 
     #[test]
@@ -4895,6 +5191,21 @@ mod tests {
     }
 
     #[test]
+    fn long_code_block_lines_wrap_within_render_width() {
+        let theme = crate::theme::theme_by_name("dark");
+        let lines = markdown_lines("```\n你好世界你好世界你好世界\n```", 12, &theme);
+        assert!(lines.len() >= 4);
+        for line in &lines {
+            let width: usize = line
+                .spans
+                .iter()
+                .map(|span| display_width(span.content.as_ref()))
+                .sum();
+            assert!(width <= 12, "line too wide ({width}): {line:?}");
+        }
+    }
+
+    #[test]
     fn transcript_is_virtualized_to_tail() {
         let mut state = TuiState::new();
         state.had_user_message = true;
@@ -5053,12 +5364,116 @@ mod tests {
     }
 
     #[test]
+    fn small_sizes_render_populated_state_without_panicking() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.sidebar_open = true;
+        state.input = "界".repeat(40);
+        state.cursor = state.input.chars().count();
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(AppEvent::ReasoningDelta("思考 ".repeat(40))));
+        state.apply(Event::App(AppEvent::Delta("你好世界 ".repeat(30))));
+        state.apply(Event::App(AppEvent::ToolCallStarted {
+            name: "read".to_string(),
+            summary: "界".repeat(30),
+        }));
+        for (width, height) in [(20u16, 6u16), (24, 8), (30, 10), (40, 12)] {
+            let text = render(&mut state, width, height);
+            assert!(!text.trim().is_empty(), "{width}x{height} rendered nothing");
+        }
+        for (width, height) in [(20u16, 6u16), (32, 10)] {
+            state.reasoning_expanded = true;
+            state.tools_expanded = true;
+            state.help_open = true;
+            let _ = render(&mut state, width, height);
+            state.help_open = false;
+            state.settings_open = true;
+            let _ = render(&mut state, width, height);
+            state.settings_open = false;
+            state.safeguard_banner = Some("界".repeat(30));
+            let _ = render(&mut state, width, height);
+            state.safeguard_banner = None;
+        }
+    }
+
+    #[test]
+    fn toast_uses_display_width_for_wide_text() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.info = Some("界界界".to_string());
+        let mut buffer = Buffer::new(40, 10);
+        let mut frame = Frame::new(&mut buffer);
+        draw(&mut frame, &mut state);
+        let text = buffer_text(&buffer);
+        let toast_row = text.lines().nth(1).unwrap_or_default();
+        assert_eq!(toast_row.matches('界').count(), 3, "{toast_row:?}");
+    }
+
+    #[test]
     fn wrap_text_respects_width() {
         let lines = wrap_text("the quick brown fox jumps over the lazy dog", 12);
         assert!(lines.len() > 2);
         for line in lines {
             assert!(line.chars().count() <= 12);
         }
+    }
+
+    #[test]
+    fn wrap_text_counts_wide_characters_as_two_columns() {
+        let lines = wrap_text("你好世界", 6);
+        assert_eq!(lines, vec!["你好世".to_string(), "界".to_string()]);
+        let emoji = wrap_text("a👍🏽bc", 4);
+        assert_eq!(emoji, vec!["a👍🏽b".to_string(), "c".to_string()]);
+    }
+
+    #[test]
+    fn truncate_display_measures_wide_characters_by_columns() {
+        assert_eq!(truncate_display("你好世界", 4), "你…");
+        assert_eq!(truncate_display("你好", 4), "你好");
+    }
+
+    #[test]
+    fn composer_cursor_advances_by_display_columns() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.focus = Focus::Composer;
+        state.input = "你".to_string();
+        state.cursor = 1;
+        let mut buffer = Buffer::new(80, 24);
+        let mut frame = Frame::new(&mut buffer);
+        draw(&mut frame, &mut state);
+        let (x, y) = frame.cursor_position().expect("cursor position");
+        let composer = state.pane_rects.expect("pane rects").composer;
+        assert_eq!(y, composer.y + 1);
+        assert_eq!(x, composer.x + 1 + display_width(PROMPT_SYMBOL) as u16 + 2);
+    }
+
+    #[test]
+    fn composer_wraps_long_input_across_visual_rows() {
+        let input = "a".repeat(30) + "TAIL";
+        let (rows, cursor_row, cursor_col) = composer_layout(&input, input.chars().count(), 28);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].1.chars().count(), 26);
+        assert_eq!(rows[1].1, "aaaaTAIL");
+        assert_eq!(cursor_row, 1);
+        assert_eq!(cursor_col, 8);
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.input = input;
+        state.cursor = state.input.chars().count();
+        let text = render(&mut state, 30, 24);
+        assert!(text.contains("TAIL"));
+    }
+
+    #[test]
+    fn composer_height_grows_for_wrapped_rows() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.input = "a".repeat(100);
+        state.cursor = state.input.chars().count();
+        assert_eq!(composer_height(&state), 4);
+        assert_eq!(composer_height_for(&state, 40), 6);
+        assert_eq!(composer_height_for(&state, 120), 4);
     }
 
     #[test]
@@ -5147,6 +5562,19 @@ mod tests {
         assert!(text.contains("Find: needle"));
         assert!(text.contains("1/2"));
         assert_eq!(state.find_matches.len(), 2);
+    }
+
+    #[test]
+    fn find_bar_sizes_itself_by_display_width() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.find = Some(crate::state::FindState {
+            query: "界界界".to_string(),
+            index: 0,
+            active: true,
+        });
+        let text = render(&mut state, 60, 20);
+        assert!(text.contains("Esc close"), "{text}");
     }
 
     #[test]
@@ -5823,9 +6251,35 @@ mod tests {
                     requests: 2,
                 },
             )],
+            session: Some(crate::usage::UsageSessionView {
+                session: "s-1".to_string(),
+                totals: crate::usage::UsageTotalsView {
+                    cost_micros: 1_000_000,
+                    input_tokens: 80,
+                    output_tokens: 40,
+                    requests: 2,
+                },
+                turns: vec![
+                    crate::usage::UsageTurnView {
+                        turn: 1,
+                        requests: 1,
+                        tokens: 60,
+                        cost_micros: 400_000,
+                    },
+                    crate::usage::UsageTurnView {
+                        turn: 2,
+                        requests: 1,
+                        tokens: 60,
+                        cost_micros: 600_000,
+                    },
+                ],
+            }),
         };
         state.apply(Event::App(AppEvent::UsageLedger(view)));
         let text = render(&mut state, 120, 40);
+        assert!(text.contains("session"));
+        assert!(text.contains("turn 1"));
+        assert!(text.contains("$0.6000"));
         assert!(text.contains("today"));
         assert!(text.contains("$1.0000"));
         assert!(text.contains("2 req"));
@@ -6140,6 +6594,9 @@ mod tests {
             input: r#"{"path":"src/lib.rs"}"#.to_string(),
         }));
         let text = render(&mut state, 140, 36);
+        assert!(text.contains("shell"));
+        state.apply(pressed(crossterm::event::KeyCode::Char('y')));
+        let text = render(&mut state, 140, 36);
         assert!(text.contains("read"));
         assert!(text.contains("path: src/lib.rs"));
         assert!(text.contains("don't ask again for read: src/lib.rs"));
@@ -6175,5 +6632,242 @@ mod tests {
         assert!(text.contains("src/lib.rs"));
         assert!(text.contains("session"));
         assert!(text.contains("Enter toggle decision"));
+    }
+
+    #[test]
+    fn overlay_titles_and_settings_rows_follow_the_language() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.language = crate::i18n::Language::Es;
+        state.approval = Some(crate::state::ApprovalPrompt {
+            request_id: 1,
+            tool: "shell".to_string(),
+            input: "ls".to_string(),
+        });
+        let text = render(&mut state, 80, 24);
+        assert!(text.contains("Permiso requerido"), "approval title: {text}");
+        assert!(!text.contains("Permission required"));
+        state.approval = None;
+
+        state.model_picker = Some(crate::state::ModelPicker {
+            filter: String::new(),
+            selected: 0,
+        });
+        let text = render(&mut state, 80, 24);
+        assert!(
+            text.contains("Selector de modelo"),
+            "model switcher title: {text}"
+        );
+        state.model_picker = None;
+
+        state.settings_open = true;
+        let text = render(&mut state, 80, 24);
+        assert!(text.contains("Ajustes"), "settings title: {text}");
+        assert!(text.contains("Tema"), "settings theme row: {text}");
+        assert!(
+            text.contains("Ajuste de línea"),
+            "settings wrap row: {text}"
+        );
+        assert!(!text.contains("Word wrap"), "english row left: {text}");
+    }
+
+    #[test]
+    fn overlay_lists_keep_selection_and_hint_visible_at_eighty_columns() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.models = (0..40)
+            .map(|index| crate::state::ModelOption {
+                provider: "p".to_string(),
+                id: format!("model-{index}"),
+            })
+            .collect();
+        state.model_picker = Some(crate::state::ModelPicker {
+            filter: String::new(),
+            selected: 35,
+        });
+        let text = render(&mut state, 80, 24);
+        assert!(text.contains("model-35"), "selected model hidden: {text}");
+        assert!(text.contains("Esc cancel"), "model hint clipped: {text}");
+        assert!(!text.contains("model-0 "), "window should skip early rows");
+
+        state.model_picker = None;
+        state.command_palette = Some(crate::state::CommandPalette {
+            query: String::new(),
+            selected: 15,
+        });
+        let matches = state.command_palette_matches();
+        let title = matches[15.min(matches.len() - 1)].title.clone();
+        let text = render(&mut state, 80, 24);
+        assert!(
+            text.contains(&title),
+            "selected palette entry hidden: {text}"
+        );
+        assert!(text.contains("Esc cancel"), "palette hint clipped: {text}");
+
+        state.command_palette = None;
+        state.skills = (0..30)
+            .map(|index| (format!("skill{index}"), "does things".to_string()))
+            .collect();
+        state.skill_picker = Some(crate::state::SkillPicker {
+            query: String::new(),
+            selected: 28,
+        });
+        let text = render(&mut state, 80, 24);
+        assert!(text.contains("skill28"), "selected skill hidden: {text}");
+        assert!(text.contains("Esc cancel"), "skill hint clipped: {text}");
+    }
+
+    #[test]
+    fn overlay_lists_scroll_at_thirty_rows() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.checkpoints = 30;
+        state.checkpoints_overlay = Some(crate::state::CheckpointsOverlay {
+            entries: (1..=30)
+                .map(|id| crate::state::CheckpointEntry {
+                    id,
+                    tool: "write".to_string(),
+                    path: format!("file-{id}.txt"),
+                    timestamp: 1_700_000_000_000,
+                })
+                .collect(),
+            selected: 25,
+        });
+        let text = render(&mut state, 100, 30);
+        assert!(text.contains("#26"), "selected checkpoint hidden: {text}");
+        assert!(
+            text.contains("Esc close"),
+            "checkpoint hint clipped: {text}"
+        );
+
+        state.checkpoints_overlay = None;
+        state.rewind_picker = Some(crate::state::RewindPicker {
+            targets: (0..30)
+                .map(|index| crate::state::RewindTarget {
+                    index,
+                    preview: format!("turn-{index}"),
+                    timestamp: 1_700_000_000_000,
+                })
+                .collect(),
+            selected: 25,
+        });
+        let text = render(&mut state, 100, 30);
+        assert!(text.contains("turn-25"), "selected rewind hidden: {text}");
+        assert!(text.contains("Esc cancel"), "rewind hint clipped: {text}");
+    }
+
+    #[test]
+    fn session_picker_and_workspace_search_scroll_narrow_results() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.apply(Event::App(AppEvent::SessionsLoaded(
+            (0..30)
+                .map(|index| crate::state::SessionEntry {
+                    id: format!("sess{index:02}"),
+                    title: Some(format!("Title {index}")),
+                    model: "claude-sonnet".to_string(),
+                    messages: index,
+                    updated_at: 1_700_000_000_000,
+                    tags: vec!["t".to_string()],
+                    pinned: false,
+                    folder: None,
+                })
+                .collect(),
+        )));
+        state.session_picker = Some(crate::state::SessionPicker {
+            selected: 29,
+            confirm_delete: false,
+        });
+        let text = render(&mut state, 80, 24);
+        assert!(text.contains("sess28"), "selected session hidden: {text}");
+        assert!(text.contains("Esc cancel"), "session hint clipped: {text}");
+        state.session_picker = None;
+
+        let groups = (0..3)
+            .map(|group| crate::search::SearchGroup {
+                path: format!("src/group{group}.rs"),
+                matches: (0..10)
+                    .map(|item| crate::search::SearchMatch {
+                        path: format!("src/group{group}.rs"),
+                        line: group * 10 + item + 1,
+                        text: format!("needle-{group}-{item}"),
+                    })
+                    .collect(),
+            })
+            .collect();
+        state.workspace_search = Some(crate::state::WorkspaceSearch {
+            groups,
+            truncated: true,
+            selected: 25,
+            ..crate::state::WorkspaceSearch::new("needle".to_string(), 0)
+        });
+        let text = render(&mut state, 80, 24);
+        assert!(text.contains("needle-2-5"), "selected match hidden: {text}");
+        assert!(text.contains("Esc close"), "search hint clipped: {text}");
+        assert!(
+            text.contains("more matches not shown") || text.contains("Esc close"),
+            "search footer missing: {text}"
+        );
+    }
+
+    #[test]
+    fn review_overlay_wraps_hint_at_eighty_columns() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.review = Some(crate::state::ReviewPrompt::new(
+            1,
+            tipple_tools::PendingChange {
+                tool: "write".to_string(),
+                path: "a.txt".to_string(),
+                full_path: "/tmp/a.txt".to_string(),
+                old_content: "a\n".to_string(),
+                new_content: "b\n".to_string(),
+                hunks: vec![tipple_tools::PendingHunk {
+                    old_start: 0,
+                    new_start: 0,
+                    old_lines: vec!["a".to_string()],
+                    new_lines: vec!["b".to_string()],
+                }],
+            },
+        ));
+        let text = render(&mut state, 80, 24);
+        assert!(text.contains("A/R all"), "review hint clipped: {text}");
+        assert!(
+            text.contains("reject"),
+            "review reject hint clipped: {text}"
+        );
+    }
+
+    #[test]
+    fn review_overlay_keeps_hint_with_a_large_hunk() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.review = Some(crate::state::ReviewPrompt::new(
+            1,
+            tipple_tools::PendingChange {
+                tool: "write".to_string(),
+                path: "a.txt".to_string(),
+                full_path: "/tmp/a.txt".to_string(),
+                old_content: String::new(),
+                new_content: String::new(),
+                hunks: vec![
+                    tipple_tools::PendingHunk {
+                        old_start: 0,
+                        new_start: 0,
+                        old_lines: (0..12).map(|i| format!("old line {i}")).collect(),
+                        new_lines: (0..12).map(|i| format!("new line {i}")).collect(),
+                    },
+                    tipple_tools::PendingHunk {
+                        old_start: 20,
+                        new_start: 20,
+                        old_lines: (0..4).map(|i| format!("tail old {i}")).collect(),
+                        new_lines: (0..4).map(|i| format!("tail new {i}")).collect(),
+                    },
+                ],
+            },
+        ));
+        let text = render(&mut state, 100, 30);
+        assert!(text.contains("old line 0"), "diff body missing: {text}");
+        assert!(text.contains("Esc reject"), "review hint clipped: {text}");
     }
 }

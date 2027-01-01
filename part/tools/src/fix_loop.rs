@@ -250,7 +250,7 @@ pub async fn fix_build(cwd: &Path, options: &FixLoopOptions) -> Result<Value, St
     let mut attempts = 0usize;
     let mut fixer_runs = 0usize;
     let mut remaining: Vec<String> = Vec::new();
-    let mut stopped = "max_attempts".to_string();
+    let stopped;
     let mut previous_signature: Option<String> = None;
     loop {
         attempts += 1;

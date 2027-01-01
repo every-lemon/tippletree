@@ -77,6 +77,10 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+if [ "$PREFIX" != "/" ]; then
+  PREFIX="${PREFIX%/}"
+fi
+
 need() {
   command -v "$1" >/dev/null 2>&1 || { echo "install.sh: missing required tool: $1" >&2; exit 1; }
 }
@@ -84,8 +88,19 @@ need() {
 need curl
 need tar
 need install
+need mktemp
+need uname
 if ! command -v sha256sum >/dev/null 2>&1 && ! command -v shasum >/dev/null 2>&1; then
   echo "install.sh: missing required tool: sha256sum (or shasum)" >&2
+  exit 1
+fi
+
+if ! install -d "$PREFIX" 2>/dev/null; then
+  echo "install.sh: cannot create install directory: ${PREFIX}" >&2
+  exit 1
+fi
+if [ ! -w "$PREFIX" ]; then
+  echo "install.sh: install directory is not writable: ${PREFIX}" >&2
   exit 1
 fi
 
@@ -114,21 +129,22 @@ curl -fsSL "${BASE}/${ARCHIVE}" -o "${WORK}/${ARCHIVE}"
 curl -fsSL "${BASE}/${ARCHIVE}.sha256" -o "${WORK}/${ARCHIVE}.sha256"
 
 echo "Verifying SHA256..."
-(
+if ! (
   cd "$WORK"
   if command -v sha256sum >/dev/null 2>&1; then
-    sha256sum -c "${ARCHIVE}.sha256" >/dev/null
+    sha256sum -c "${ARCHIVE}.sha256" >/dev/null 2>&1
   else
-    shasum -a 256 -c "${ARCHIVE}.sha256" >/dev/null
+    shasum -a 256 -c "${ARCHIVE}.sha256" >/dev/null 2>&1
   fi
-)
-
-if ! tar -xzf "${WORK}/${ARCHIVE}" -C "$WORK" tipple 2>/dev/null; then
-  tar -xzf "${WORK}/${ARCHIVE}" -C "$WORK"
+); then
+  echo "install.sh: checksum verification failed for ${ARCHIVE}; refusing to install" >&2
+  exit 1
 fi
 
-if [ ! -f "${WORK}/tipple" ]; then
-  echo "install.sh: archive did not contain a tipple binary" >&2
+tar -xzf "${WORK}/${ARCHIVE}" -C "$WORK"
+
+if [ -L "${WORK}/tipple" ] || [ ! -f "${WORK}/tipple" ]; then
+  echo "install.sh: archive did not contain a regular tipple binary" >&2
   exit 1
 fi
 
@@ -139,7 +155,11 @@ ln -sf tipple "${PREFIX}/tt"
 echo "Installed tipple and tt into ${PREFIX}"
 
 MANDIR="${MANDIR:-${HOME}/.local/share/man/man1}"
-if "${PREFIX}/tipple" man --dir "$MANDIR" >/dev/null 2>&1; then
+if [ -d "${WORK}/man" ] && ls "${WORK}"/man/*.1 >/dev/null 2>&1; then
+  install -d "$MANDIR"
+  install -m 0644 "${WORK}"/man/*.1 "$MANDIR"
+  echo "Installed man pages into ${MANDIR}"
+elif "${PREFIX}/tipple" man --dir "$MANDIR" >/dev/null 2>&1; then
   echo "Installed man pages into ${MANDIR}"
 fi
 

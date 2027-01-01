@@ -401,11 +401,7 @@ pub fn insert_section(existing: &str, section: &str, version: &str) -> String {
         return format!("# Changelog\n\n{section}\n");
     }
     let (title, body) = split_title(existing_trimmed);
-    let body = if is_unreleased(version) {
-        strip_unreleased(body)
-    } else {
-        body.to_string()
-    };
+    let body = strip_version_section(body, version);
     let body = body.trim_matches('\n').trim();
     let mut out = String::new();
     if let Some(title) = title {
@@ -432,9 +428,12 @@ fn split_title(text: &str) -> (Option<&str>, &str) {
     (None, text)
 }
 
-fn strip_unreleased(body: &str) -> String {
+fn strip_version_section(body: &str, version: &str) -> String {
     let lines: Vec<&str> = body.lines().collect();
-    let Some(start) = lines.iter().position(|line| line.trim() == "## Unreleased") else {
+    let Some(start) = lines
+        .iter()
+        .position(|line| heading_matches_version(line, version))
+    else {
         return body.to_string();
     };
     let end = lines[start + 1..]
@@ -447,6 +446,20 @@ fn strip_unreleased(body: &str) -> String {
     out.push('\n');
     out.push_str(&lines[end..].join("\n"));
     out
+}
+
+fn heading_matches_version(line: &str, version: &str) -> bool {
+    let Some(rest) = line.trim().strip_prefix("## ") else {
+        return false;
+    };
+    let rest = rest.trim();
+    if is_unreleased(version) {
+        return rest.eq_ignore_ascii_case("unreleased");
+    }
+    match rest.strip_prefix(version) {
+        Some(tail) => tail.is_empty() || tail.starts_with(" ("),
+        None => false,
+    }
 }
 
 fn is_unreleased(version: &str) -> bool {
@@ -466,7 +479,7 @@ pub fn today_utc() -> String {
 fn civil_from_days(days_since_epoch: i64) -> (i64, u32, u32) {
     let z = days_since_epoch + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097) as i64;
+    let doe = z - era * 146_097;
     let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
     let year = yoe + era * 400;
     let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
@@ -648,6 +661,25 @@ mod tests {
             fresh,
             "# Changelog\n\n## Unreleased\n\n### Added\n\n- Changelog generation\n"
         );
+    }
+
+    #[test]
+    fn replaces_existing_version_section() {
+        let existing = "# Changelog\n\n## 0.0.1\n\nFirst release.\n\n## 0.0.0\n\nOlder.\n";
+        let updated = insert_section(
+            existing,
+            "## 0.0.1 (2027-01-01)\n\n### Added\n\n- First release\n",
+            "0.0.1",
+        );
+        let expected = "# Changelog\n\n## 0.0.1 (2027-01-01)\n\n### Added\n\n- First release\n\n## 0.0.0\n\nOlder.\n";
+        assert_eq!(updated, expected);
+        let untouched = insert_section(
+            existing,
+            "## 0.0.10 (2027-01-01)\n\n### Added\n\n- Later\n",
+            "0.0.10",
+        );
+        assert!(untouched.starts_with("# Changelog\n\n## 0.0.10 (2027-01-01)"));
+        assert!(untouched.contains("## 0.0.1\n\nFirst release.\n"));
     }
 
     #[test]

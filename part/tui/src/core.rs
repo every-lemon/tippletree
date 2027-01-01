@@ -52,8 +52,10 @@ pub enum CoreCommand {
     },
     SetAgent(String),
     Compact,
+    CompactPreview,
     RefreshWorkspace,
     GitCommand(String),
+    GitWorkflowCommand(String),
     UndoLast,
     ListCheckpoints,
     RevertToCheckpoint(u64),
@@ -224,10 +226,10 @@ impl tipple_safeguard::Confirmer for ApprovalConfirmer {
                 "tool": tool
             }),
         );
-        match rx.await {
-            Ok(ApprovalDecision::AllowOnce) | Ok(ApprovalDecision::AlwaysAllow) => true,
-            _ => false,
-        }
+        matches!(
+            rx.await,
+            Ok(ApprovalDecision::AllowOnce) | Ok(ApprovalDecision::AlwaysAllow)
+        )
     }
 }
 
@@ -595,6 +597,7 @@ pub fn agent_event_to_app_events(event: AgentEvent) -> Vec<AppEvent> {
                 .map(|cost| (cost * 1_000_000.0) as u64)
                 .unwrap_or(0),
         }],
+        AgentEvent::RequestUsage { .. } => Vec::new(),
         AgentEvent::Done { .. } => Vec::new(),
         AgentEvent::Compacted { saved_tokens } => vec![AppEvent::Compacted { saved_tokens }],
         AgentEvent::ContextUsage {
@@ -634,6 +637,7 @@ pub fn agent_event_to_app_events(event: AgentEvent) -> Vec<AppEvent> {
             vec![AppEvent::SecondOpinionWarning(message)]
         }
         AgentEvent::AutoContinue { .. } => Vec::new(),
+        AgentEvent::FailureLadder { .. } => Vec::new(),
         AgentEvent::BudgetWarning {
             scope,
             spent_usd,
@@ -740,12 +744,29 @@ fn subagent_text(event: &AgentEvent) -> String {
         AgentEvent::ProviderWait {
             provider, reason, ..
         } => format!("\n… waiting for {reason} ({provider})\n"),
+        AgentEvent::FailureLadder {
+            class,
+            rung,
+            max,
+            resolved,
+            escalated,
+        } => {
+            let status = if *escalated {
+                "escalated"
+            } else if *resolved {
+                "resolved"
+            } else {
+                "retrying"
+            };
+            format!("\n[failure ladder] {class}: {status} at rung {rung}/{max}\n")
+        }
         AgentEvent::Error { message } => format!("\n! {message}\n"),
         AgentEvent::SubagentEvent { subagent_id, event } => {
             format!("[{subagent_id}] {}", subagent_text(event))
         }
         AgentEvent::PermissionRequired { tool, .. } => format!("\npermission required: {tool}\n"),
         AgentEvent::Usage { .. }
+        | AgentEvent::RequestUsage { .. }
         | AgentEvent::ContextUsage { .. }
         | AgentEvent::TurnStarted { .. } => String::new(),
         AgentEvent::SafeguardBlocked { rule, decision, .. } => {
@@ -789,6 +810,11 @@ fn catalog_models() -> Vec<ModelOption> {
             })
         })
         .collect()
+}
+
+fn repaired_history(mut messages: Vec<Message>) -> Vec<Message> {
+    tipple_session::repair_interrupted(&mut messages);
+    messages
 }
 
 fn to_restored(message: &Message) -> Option<RestoredMessage> {
@@ -1027,6 +1053,7 @@ impl Worker {
                     permission_required: None,
                     second_opinion: None,
                     session_id: Some(outcome.state.session_id),
+                    ledger: Default::default(),
                 })
             });
             self.emit(AppEvent::MessageStarted(Role::Assistant));
@@ -1276,6 +1303,30 @@ impl Worker {
         self.emit(AppEvent::PermissionMode(mode));
     }
 
+    async fn compact_preview(&mut self) {
+        let provider = match self.resolve_provider() {
+            Ok(provider) => provider,
+            Err(err) => {
+                self.emit(AppEvent::TurnError(format!(
+                    "{err}. Configure a key with `tipple auth set <provider> <key>`"
+                )));
+                return;
+            }
+        };
+        let tools = self.agent_tools(&self.agent);
+        let loop_config = self.agent_loop_config(&self.agent, tools.as_ref());
+        let agent = AgentLoop::new(provider, tools, loop_config, self.cwd.clone())
+            .with_provider_registry(&self.registry)
+            .with_mcp_config(self.config.clone());
+        match agent.compaction_preview(&self.history) {
+            Some(preview) => self.emit(AppEvent::Info(tipple_loop::format_preview(
+                &preview,
+                &self.history,
+            ))),
+            None => self.emit(AppEvent::Info("nothing to compact".to_string())),
+        }
+    }
+
     async fn compact_history(&mut self) {
         let provider = match self.resolve_provider() {
             Ok(provider) => provider,
@@ -1328,7 +1379,7 @@ impl Worker {
                 name,
                 is_error: false,
                 ..
-            } if matches!(name.as_str(), "write" | "edit" | "apply_patch")
+            } if matches!(name.as_str(), "write" | "edit" | "apply_patch" | "patch")
         );
         for app_event in agent_event_to_app_events(event) {
             self.emit(app_event);
@@ -1792,6 +1843,14 @@ impl Worker {
         self.refresh_workspace();
     }
 
+    fn run_git_workflow_command(&mut self, command: &str) {
+        match tipple_tools::git_workflow::run_slash_command(&self.cwd, command) {
+            Ok(text) => self.emit(AppEvent::Info(text.trim_end().to_string())),
+            Err(error) => self.emit(AppEvent::Info(format!("git workflow error: {error}"))),
+        }
+        self.refresh_workspace();
+    }
+
     fn switch_model(&mut self, provider: String, model: String) {
         if let Err(err) = self.registry.resolve(&provider) {
             self.emit(AppEvent::TurnError(format!("cannot switch model: {err}")));
@@ -1861,7 +1920,7 @@ impl Worker {
     fn resume_session_at(&mut self, id: &str, message_index: Option<usize>) {
         match self.store.resume(id) {
             Ok(state) => {
-                self.history = state.messages.clone();
+                self.history = repaired_history(state.messages.clone());
                 let messages: Vec<RestoredMessage> =
                     state.messages.iter().filter_map(to_restored).collect();
                 let tokens = state.usage.input_tokens as u64 + state.usage.output_tokens as u64;
@@ -2305,10 +2364,13 @@ async fn run_worker(
                         Some(CoreCommand::SetAgent(name)) => {
                             worker.set_agent(name);
                         }
-                        Some(CoreCommand::Compact) => {}
+                        Some(CoreCommand::Compact) | Some(CoreCommand::CompactPreview) => {}
                         Some(CoreCommand::RefreshWorkspace) => worker.refresh_workspace(),
                         Some(CoreCommand::GitCommand(command)) => {
                             worker.run_git_command(&command)
+                        }
+                        Some(CoreCommand::GitWorkflowCommand(command)) => {
+                            worker.run_git_workflow_command(&command)
                         }
                         Some(CoreCommand::UndoLast) => {}
                         Some(CoreCommand::ListCheckpoints) => worker.list_checkpoints(),
@@ -2401,8 +2463,12 @@ async fn run_worker(
                 }
                 Some(CoreCommand::SetAgent(name)) => worker.set_agent(name),
                 Some(CoreCommand::Compact) => worker.compact_history().await,
+                Some(CoreCommand::CompactPreview) => worker.compact_preview().await,
                 Some(CoreCommand::RefreshWorkspace) => worker.refresh_workspace(),
                 Some(CoreCommand::GitCommand(command)) => worker.run_git_command(&command),
+                Some(CoreCommand::GitWorkflowCommand(command)) => {
+                    worker.run_git_workflow_command(&command)
+                }
                 Some(CoreCommand::UndoLast) => worker.undo_checkpoints(None),
                 Some(CoreCommand::ListCheckpoints) => worker.list_checkpoints(),
                 Some(CoreCommand::RevertToCheckpoint(id)) => worker.undo_checkpoints(Some(id)),
@@ -2707,6 +2773,40 @@ mod tests {
             )],
         );
         assert!(to_restored(&tool_only).is_none());
+    }
+
+    #[test]
+    fn resumed_history_repairs_dangling_tool_calls() {
+        let dangling = vec![
+            Message::user("list files"),
+            Message::new(
+                ProviderRole::Assistant,
+                vec![tipple_provider::Content::tool_use(
+                    "call_1",
+                    "shell",
+                    serde_json::json!({"command": "ls"}),
+                )],
+            ),
+        ];
+        let repaired = repaired_history(dangling.clone());
+        assert_eq!(repaired.len(), 3);
+        let last = repaired.last().unwrap();
+        assert_eq!(last.role, ProviderRole::Tool);
+        match &last.content[0] {
+            tipple_provider::Content::ToolResult {
+                tool_use_id,
+                is_error,
+                content,
+                ..
+            } => {
+                assert_eq!(tool_use_id, "call_1");
+                assert!(*is_error);
+                assert!(content.contains("interrupted"));
+            }
+            other => panic!("unexpected block: {other:?}"),
+        }
+        let answered = repaired_history(repaired);
+        assert_eq!(answered.len(), 3);
     }
 
     #[test]

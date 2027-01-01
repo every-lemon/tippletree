@@ -149,9 +149,6 @@ pub fn render_cast(contents: &str, session_id: &str) -> String {
         timeline.push((time, event.text.clone()));
         previous = time;
     }
-    if previous > 0.0 {
-        previous += MIN_EVENT_GAP_SECS;
-    }
     let summary = format!(
         "{MUTED}── replay complete · {} messages · {} tokens in / {} out{}\r\n{RESET}",
         events.len(),
@@ -306,6 +303,40 @@ mod tests {
         assert!(all.contains("test result: ok"));
         assert!(all.contains("replay complete"));
         assert!(all.contains("10 tokens in / 5 out"));
+    }
+
+    #[test]
+    fn replay_fixture_is_byte_identical_across_runs_and_thread_counts() {
+        let contents = sample_contents();
+        let baseline = render_cast(&contents, "abc");
+        for threads in [1usize, 2, 4] {
+            let handles: Vec<_> = (0..threads)
+                .map(|_| {
+                    let contents = contents.clone();
+                    let expected = baseline.clone();
+                    std::thread::spawn(move || {
+                        for _ in 0..8 {
+                            assert_eq!(render_cast(&contents, "abc"), expected);
+                        }
+                    })
+                })
+                .collect();
+            for handle in handles {
+                handle.join().unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn summary_event_follows_the_last_event_by_one_minimum_gap() {
+        let cast = render_cast(&sample_contents(), "abc");
+        let (_, events) = parse_cast(&cast);
+        let last = events[events.len() - 1].0;
+        let previous = events[events.len() - 2].0;
+        assert!(
+            (last - previous - MIN_EVENT_GAP_SECS).abs() < 1e-9,
+            "summary at {last} should be one gap after {previous}"
+        );
     }
 
     #[test]

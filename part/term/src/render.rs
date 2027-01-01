@@ -103,6 +103,9 @@ impl DiffRenderer {
                             self.style = style;
                         }
                         output.push(cell.ch);
+                        for mark in cell.combining() {
+                            output.push(*mark);
+                        }
                     }
                 }
             }
@@ -130,6 +133,9 @@ impl DiffRenderer {
                                 self.style = style;
                             }
                             output.push(cell.ch);
+                            for mark in cell.combining() {
+                                output.push(*mark);
+                            }
                         }
                     }
                 }

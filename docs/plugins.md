@@ -143,6 +143,148 @@ precedence.
 source commit, the resolved skills directory, and the number of active hook
 entry points.
 
+## Marketplace
+
+`tipple plugins search [query]` browses a marketplace index without leaving
+the terminal. Point TippleTree at an index with `[marketplace] index` in
+`config.toml`, or pass `--index` on the command line; both accept a local
+path, a `file://` URL, or an `https://` URL.
+
+```toml
+[marketplace]
+index = "https://example.test/tippletree/index.json"
+```
+
+```sh
+tipple plugins search
+tipple plugins search rust
+tipple plugins search --index ./index.json --json
+```
+
+The index is a JSON document listing entries with a name, version, kind
+(`plugin`, `skill`, or `theme`), description, author, source URL, sha256, and
+tags:
+
+```json
+{
+  "version": 1,
+  "updated": "2027-01-01",
+  "plugins": [
+    {
+      "name": "rust-review",
+      "version": "1.0.0",
+      "kind": "plugin",
+      "description": "Review Rust diffs against project conventions",
+      "author": "every-lemon",
+      "source": "https://example.test/rust-review-1.0.0.tar.gz",
+      "sha256": "<64 hex characters>",
+      "tags": ["rust", "review"]
+    }
+  ]
+}
+```
+
+`search` matches the query against names, descriptions, authors, and tags,
+sorts by name, prints the source and the first 12 hash characters, and
+`--json` emits the matching entries as a JSON array. An unreachable or
+malformed index fails with the URL or path in the message and nothing is
+downloaded or written.
+
+### Installing from the index
+
+`tipple plugins install <name>` installs a marketplace entry into
+`$XDG_CONFIG_HOME/tippletree/plugins/<name>/` and records it in
+`installed.json`, the same way `tipple plugins add <url>` records a git
+install.
+
+```sh
+tipple plugins install rust-review
+tipple plugins install rust-review --force
+tipple plugins install rust-review --index ./index.json --json
+```
+
+The artifact named by the index entry must be a `.tar.gz`/`.tgz` archive
+(local path, `file://`, or `https://`) or a local directory. Every archive
+install is verified before anything is written:
+
+- the downloaded bytes are hashed and must match the entry's `sha256`; a
+  mismatch or a missing `sha256` fails the install and leaves the existing
+  plugin untouched;
+- archives are unpacked in a temporary directory, and entries with absolute
+  paths or `..` components are rejected;
+- the archive must hold `.tipple-plugin.toml` at its root or inside a single
+  top-level directory, and the manifest name and version must match the index
+  entry;
+- `kind` must be `plugin`; skill and theme entries are listed by `search` but
+  cannot be installed with this command yet.
+
+A local directory source is accepted for development and is recorded as
+`local` instead of a hash; an entry that pins a `sha256` cannot point at a
+directory. Plugins are installed enabled; use `tipple plugins disable <name>`
+to turn one off.
+
+### Updating installed plugins
+
+`tipple plugins update [name]` compares the version recorded for each
+installed plugin with the index entry of the same name and reinstalls the
+plugins whose index version is newer. With no name it walks every installed
+plugin; with a name it updates only that one and fails if it is not installed.
+
+```sh
+tipple plugins update
+tipple plugins update rust-review
+tipple plugins update --index ./index.json --json
+```
+
+Each plugin reports one of `updated` (`1.0.0 -> 1.2.0`), `up to date`,
+`ahead of index` (the installed version is newer than the index entry),
+`not in index`, or `failed: <reason>`. A failed update leaves the installed
+files and registry record untouched and exits non-zero. Versions are compared
+numerically segment by segment (`1.10.0` is newer than `1.9.9`; a pre-release
+suffix sorts before the plain version).
+
+## Authoring and publishing
+
+Two commands help plugin authors prepare an archive for an index:
+
+```sh
+tipple plugins validate ./rust-review
+tipple plugins pack ./rust-review --output dist/rust-review-1.0.0.tar.gz
+```
+
+`validate` checks the directory before anything is published: it loads and
+validates `.tipple-plugin.toml`, confirms the skills directory exists, and
+reports every hook script and WASM module that the manifest names but the
+directory does not contain. It exits non-zero listing each problem, and on
+success prints the name, version, hook and tool counts, and warnings such as
+an empty description or a plugin that contributes no skills, hooks, or tools.
+`--json` prints the same facts as an object.
+
+`pack` validates first, then writes a `.tar.gz` archive named
+`<name>-<version>.tar.gz` (override with `--output`) whose entries live under
+a single `<name>-<version>/` directory, skipping `.git`, `target`, and
+symlinks. File timestamps are zeroed, so packing the same directory twice
+produces the same bytes and the same hash. It prints the archive path, the
+sha256, and a ready-to-paste index entry:
+
+```json
+{
+  "name": "rust-review",
+  "kind": "plugin",
+  "version": "1.0.0",
+  "description": "Review Rust diffs against project conventions",
+  "source": "https://example.test/rust-review-1.0.0.tar.gz",
+  "sha256": "<64 hex characters>",
+  "tags": []
+}
+```
+
+Upload the archive to wherever `source` points, replace `source` and `tags`
+in the entry, bump `version` in the manifest for the next release, and add the
+entry to the index. `tipple plugins install <name>` then verifies the archive
+against that hash; `tipple plugins update` picks it up for anyone who already
+has the plugin installed.
+
 ## Layout
 
 | Path | What it holds |

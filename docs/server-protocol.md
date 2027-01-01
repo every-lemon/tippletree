@@ -13,6 +13,15 @@ The TippleTree app-server is a JSON-RPC 2.0 server over stdio for editor and IDE
 - Notifications have no `id` and carry `method` and `params`.
 - Server-to-client requests have an `id` and expect a response.
 
+## Workspace roles
+
+When the configured workspace has `members.toml` entries, the write routes
+`session/prompt`, `pr/create`, and `commit/create` require the acting user's
+role to be `editor` or `owner` (see
+[commands.md](commands.md#workspace-roles)). A viewer or non-member gets a
+`-32000` error naming the role the action requires. Workspaces without
+members stay single-user, and read-only routes are not role-gated.
+
 ## Methods
 
 ### `initialize`
@@ -732,6 +741,30 @@ The client responds with one of:
 ```
 
 `"always"` allows the tool for the remainder of the server process. A denial returns an error tool result to the model.
+
+When several write/exec calls ask for approval at the same time, the server
+groups them into one `permission/batchRequest` with per-item request ids:
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": "batch-2",
+  "method": "permission/batchRequest",
+  "params": {
+    "requestId": "batch-2",
+    "requests": [
+      { "requestId": "perm-1", "tool": "write", "input": { "path": "a.rs" } },
+      { "requestId": "perm-2", "tool": "shell", "input": { "command": "cargo test" } }
+    ]
+  }
+}
+```
+
+The client answers once with per-item decisions (missing items default to deny):
+
+```json
+{ "jsonrpc": "2.0", "id": "batch-2", "result": { "decisions": { "perm-1": "allow_once", "perm-2": "deny" } } }
+```
 
 ## Errors
 

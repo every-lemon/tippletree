@@ -8,12 +8,28 @@ struct StyledChar {
     style: Style,
 }
 
+const TAB_WIDTH: usize = 4;
+
+fn push_expanded(chars: &mut Vec<StyledChar>, ch: char, style: Style, column: &mut usize) {
+    if ch == '\t' {
+        let spaces = TAB_WIDTH - (*column % TAB_WIDTH);
+        for _ in 0..spaces {
+            chars.push(StyledChar { ch: ' ', style });
+            *column += 1;
+        }
+        return;
+    }
+    chars.push(StyledChar { ch, style });
+    *column += char_width(ch);
+}
+
 fn flatten_line(line: &Line, base: Style) -> Vec<StyledChar> {
     let mut chars = Vec::new();
+    let mut column = 0usize;
     for span in merge_spans(line.spans.clone()) {
         let style = base.merge(span.style);
         for ch in span.content.chars() {
-            chars.push(StyledChar { ch, style });
+            push_expanded(&mut chars, ch, style, &mut column);
         }
     }
     chars
@@ -141,9 +157,20 @@ fn draw_chars(
     let y = area.y.saturating_add(row) as usize;
     let max_column = area.width as usize;
     let mut column = start_column;
+    let mut last_x: Option<usize> = None;
     for item in chars {
         let width = char_width(item.ch);
         if width == 0 {
+            if item.ch.is_control() {
+                continue;
+            }
+            if let Some(x) = last_x.or_else(|| previous_cell(buffer, area, column, y)) {
+                if let Some(mut cell) = buffer.cell(x, y) {
+                    if cell.push_combining(item.ch) {
+                        buffer.set(x, y, cell);
+                    }
+                }
+            }
             continue;
         }
         if column + width > max_column {
@@ -154,15 +181,37 @@ fn draw_chars(
         cell = apply_style(cell, item.style);
         cell.width = width as u8;
         buffer.set(x, y, cell);
+        last_x = Some(x);
         column += width;
     }
+}
+
+fn previous_cell(buffer: &Buffer, area: Rect, column: usize, y: usize) -> Option<usize> {
+    if column == 0 {
+        return None;
+    }
+    let mut x = area.x.saturating_add((column - 1) as u16) as usize;
+    let start = area.x as usize;
+    while x > start
+        && buffer
+            .cell(x, y)
+            .map(|cell| cell.width == 0)
+            .unwrap_or(false)
+    {
+        x -= 1;
+    }
+    buffer.cell(x, y).filter(|cell| cell.width > 0).map(|_| x)
 }
 
 fn draw_text(buffer: &mut Buffer, area: Rect, row: u16, text: &str, style: Style) {
     if row >= area.height || area.width == 0 {
         return;
     }
-    let chars: Vec<StyledChar> = text.chars().map(|ch| StyledChar { ch, style }).collect();
+    let mut chars = Vec::new();
+    let mut column = 0usize;
+    for ch in text.chars() {
+        push_expanded(&mut chars, ch, style, &mut column);
+    }
     let truncated = truncate_chars(&chars, area.width as usize);
     draw_chars(buffer, area, 0, row, &truncated);
 }
@@ -772,8 +821,22 @@ impl LineInput {
             fill_rect(buffer, area, self.style);
         }
         let mut column = 0usize;
+        let mut last_x: Option<usize> = None;
         for (index, ch) in self.chars.iter().enumerate() {
             let width = char_width(*ch);
+            if width == 0 {
+                if ch.is_control() {
+                    continue;
+                }
+                if let Some(x) = last_x {
+                    if let Some(mut cell) = buffer.cell(x, area.y as usize) {
+                        if cell.push_combining(*ch) {
+                            buffer.set(x, area.y as usize, cell);
+                        }
+                    }
+                }
+                continue;
+            }
             if column + width > area.width as usize {
                 break;
             }
@@ -783,11 +846,9 @@ impl LineInput {
             }
             let mut cell = Cell::new(*ch);
             cell = apply_style(cell, style);
-            buffer.set(
-                area.x.saturating_add(column as u16) as usize,
-                area.y as usize,
-                cell,
-            );
+            let x = area.x.saturating_add(column as u16) as usize;
+            buffer.set(x, area.y as usize, cell);
+            last_x = Some(x);
             column += width;
         }
         if self.cursor >= self.chars.len() && column < area.width as usize {
@@ -951,8 +1012,23 @@ impl TextArea {
         }
         for (row, line) in self.lines.iter().take(area.height as usize).enumerate() {
             let mut column = 0usize;
+            let mut last_x: Option<usize> = None;
+            let y = area.y.saturating_add(row as u16) as usize;
             for (index, ch) in line.iter().enumerate() {
                 let width = char_width(*ch);
+                if width == 0 {
+                    if ch.is_control() {
+                        continue;
+                    }
+                    if let Some(x) = last_x {
+                        if let Some(mut cell) = buffer.cell(x, y) {
+                            if cell.push_combining(*ch) {
+                                buffer.set(x, y, cell);
+                            }
+                        }
+                    }
+                    continue;
+                }
                 if column + width > area.width as usize {
                     break;
                 }
@@ -962,11 +1038,9 @@ impl TextArea {
                 }
                 let mut cell = Cell::new(*ch);
                 cell = apply_style(cell, style);
-                buffer.set(
-                    area.x.saturating_add(column as u16) as usize,
-                    area.y.saturating_add(row as u16) as usize,
-                    cell,
-                );
+                let x = area.x.saturating_add(column as u16) as usize;
+                buffer.set(x, y, cell);
+                last_x = Some(x);
                 column += width;
             }
             if row == self.cursor_row
@@ -1025,6 +1099,9 @@ mod tests {
             if let Some(cell) = buffer.cell(column, row) {
                 if cell.width > 0 {
                     text.push(cell.ch);
+                    for mark in cell.combining() {
+                        text.push(*mark);
+                    }
                 }
                 column += 1;
             } else {
@@ -1032,6 +1109,40 @@ mod tests {
             }
         }
         text.trim_end().to_string()
+    }
+
+    #[test]
+    fn line_input_and_text_area_keep_combining_marks() {
+        let mut input = Buffer::new(8, 1);
+        LineInput::with_text("cafe\u{0301} x").render(Rect::new(0, 0, 8, 1), &mut input);
+        let cell = input.cell(3, 0).unwrap();
+        assert_eq!(cell.ch, 'e');
+        assert_eq!(cell.combining(), &['\u{0301}']);
+        assert_eq!(row_text(&input, 0), "cafe\u{0301} x");
+        let mut area = Buffer::new(8, 1);
+        let mut text_area = TextArea::with_text("\u{0301}界\u{0301}");
+        text_area.render(Rect::new(0, 0, 8, 1), &mut area);
+        assert_eq!(row_text(&area, 0), "界\u{0301}");
+        assert_eq!(area.cell(0, 0).unwrap().ch, '界');
+        assert_eq!(area.cell(0, 0).unwrap().combining(), &['\u{0301}']);
+    }
+
+    #[test]
+    fn tabs_expand_to_tab_stops_in_paragraphs() {
+        let mut buffer = Buffer::new(20, 1);
+        Paragraph::new("\tx\ty").render(Rect::new(0, 0, 20, 1), &mut buffer);
+        assert_eq!(row_text(&buffer, 0), "    x   y");
+        let mut wide = Buffer::new(12, 1);
+        Paragraph::new("界\ta").render(Rect::new(0, 0, 12, 1), &mut wide);
+        assert_eq!(row_text(&wide, 0), "界  a");
+        let mut table = Buffer::new(10, 2);
+        Table::new(vec!["A\tB".to_string()], vec![vec!["c\td".to_string()]])
+            .render(Rect::new(0, 0, 10, 2), &mut table);
+        assert!(
+            row_text(&table, 0).starts_with("A   B"),
+            "{:?}",
+            row_text(&table, 0)
+        );
     }
 
     #[test]
@@ -1108,6 +1219,26 @@ mod tests {
         assert_eq!(buffer.cell(2, 0).unwrap().width, 0);
         assert_eq!(buffer.cell(3, 0).unwrap().ch, 'b');
         assert_eq!(row_text(&buffer, 0), "a界b");
+    }
+
+    #[test]
+    fn combining_marks_attach_to_the_previous_cell() {
+        let mut buffer = Buffer::new(8, 1);
+        Paragraph::new("cafe\u{0301} ok").render(Rect::new(0, 0, 8, 1), &mut buffer);
+        let cell = buffer.cell(3, 0).unwrap();
+        assert_eq!(cell.ch, 'e');
+        assert_eq!(cell.combining(), &['\u{0301}']);
+        assert_eq!(cell.width, 1);
+        assert_eq!(buffer.cell(4, 0).unwrap().ch, ' ');
+        assert_eq!(row_text(&buffer, 0), "cafe\u{0301} ok");
+        let mut wide = Buffer::new(4, 1);
+        Paragraph::new("界\u{0301}").render(Rect::new(0, 0, 4, 1), &mut wide);
+        assert_eq!(wide.cell(0, 0).unwrap().ch, '界');
+        assert_eq!(wide.cell(0, 0).unwrap().combining(), &['\u{0301}']);
+        let mut leading = Buffer::new(4, 1);
+        Paragraph::new("\u{0301}a").render(Rect::new(0, 0, 4, 1), &mut leading);
+        assert_eq!(leading.cell(0, 0).unwrap().combining_len, 0);
+        assert_eq!(leading.cell(0, 0).unwrap().ch, 'a');
     }
 
     #[test]

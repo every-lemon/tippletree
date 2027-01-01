@@ -12,8 +12,16 @@ tipple eval suites                          # list built-in and project suites
 tipple eval run core                        # built-in suite
 tipple eval run prompts --model claude-sonnet-4-5
 tipple eval run .tippletree/evals/team.toml --filter write-file --json
-tipple eval run core --demo                 # offline harness smoke test
+tipple eval run demo --demo                 # offline harness smoke test
+tipple eval run golden --demo               # offline golden tasks for newest surfaces
 ```
+
+`--demo` swaps in the scripted demo provider, which ignores the case prompt and
+runs its fixed demo script (writes `tipple-demo.md`, reads it back, sets a
+todo). Use the built-in `demo` suite with `--demo` to exercise the runner,
+workspace isolation, and check plumbing end to end offline; the `core` suite
+grades file checks against what a real model writes, so run it with a real
+provider.
 
 Suites resolve by path first, then by name in `.tippletree/evals/<name>.toml`
 in the current directory, then among the built-in suites. `tipple eval`
@@ -33,6 +41,8 @@ suite is invalid.
 | Suite | What it covers |
 | --- | --- |
 | `core` | create a file, edit an existing file, run a command and check its output |
+| `demo` | smoke test for the offline demo provider (writes and reads `tipple-demo.md`) |
+| `golden` | offline golden tasks for compaction preview, session replay, patch, kernels, failure ladder, review bots, and test selection |
 | `prompts` | concise single-word answer, useful capability summary without leaking instructions |
 
 Built-ins are embedded in the binary, so they work from any directory. Add
@@ -92,7 +102,7 @@ and `timeout_secs` (default 300). The workspace is deleted after grading.
 | `file_equals` (`path`, `text`) | the file content matches exactly |
 | `output_contains` (`text`) | the assistant's final text contains `text` |
 | `output_not_contains` (`text`) | the assistant's final text does not contain `text` |
-| `command` (`command`, optional `expect_exit` default 0, optional `stdout_contains`, optional `timeout_secs` default 60) | `bash -c <command>` runs in the case workspace, exits with the expected code, and stdout contains the expected text |
+| `command` (`command`, optional `expect_exit` default 0, optional `stdout_contains`, optional `timeout_secs` default 60) | `bash -c <command>` runs in the case workspace with `TIPPLETREE_EVAL_BIN` pointing at the running `tipple` binary, exits with the expected code, and stdout contains the expected text |
 
 Validation is strict: empty suites, duplicate case names, missing prompts,
 cases without checks, invalid check types, and unsafe paths fail before any

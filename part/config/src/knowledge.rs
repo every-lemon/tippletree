@@ -298,7 +298,9 @@ impl KnowledgeStore {
                     continue;
                 }
                 kept_texts.insert(normalized.clone());
-                if entries.iter().any(|entry| entry.text == normalized) {
+                if entries.iter().any(|entry| {
+                    entry.text == normalized && entry.source.as_deref() == Some(rel.as_str())
+                }) {
                     report.chunks_unchanged += 1;
                     continue;
                 }
@@ -727,6 +729,170 @@ mod tests {
         assert!(hits.is_empty());
         let hits = store.search("cargo test", None, 5).unwrap();
         assert_eq!(hits.len(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn identical_doc_chunks_stay_indexed_per_source() {
+        let (store, dir) = temp_store("duplicate-chunks");
+        let docs = dir.join("docs");
+        fs::create_dir_all(&docs).unwrap();
+        let shared = "# Shared\n\nRun cargo build to compile the workspace.\n";
+        fs::write(docs.join("first.md"), shared).unwrap();
+        fs::write(docs.join("second.md"), shared).unwrap();
+        store.ingest_docs(&dir, KnowledgeScope::Project).unwrap();
+        let entries = store.list_scope(KnowledgeScope::Project).unwrap();
+        assert!(
+            entries
+                .iter()
+                .any(|entry| entry.source.as_deref() == Some("docs/second.md")),
+            "{entries:?}"
+        );
+        fs::remove_file(docs.join("first.md")).unwrap();
+        store.ingest_docs(&dir, KnowledgeScope::Project).unwrap();
+        let entries = store.list_scope(KnowledgeScope::Project).unwrap();
+        assert_eq!(entries.len(), 1, "{entries:?}");
+        assert_eq!(entries[0].source.as_deref(), Some("docs/second.md"));
+        assert!(entries[0].text.contains("cargo build"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn scopes_parse_and_errors_format() {
+        assert_eq!(KnowledgeScope::Global.as_str(), "global");
+        assert_eq!(KnowledgeScope::Project.as_str(), "project");
+        assert_eq!(KnowledgeScope::default(), KnowledgeScope::Project);
+        assert_eq!(
+            KnowledgeScope::parse(" USER "),
+            Some(KnowledgeScope::Global)
+        );
+        assert_eq!(KnowledgeScope::parse("repo"), Some(KnowledgeScope::Project));
+        assert_eq!(
+            KnowledgeScope::parse("local"),
+            Some(KnowledgeScope::Project)
+        );
+        assert_eq!(KnowledgeScope::parse("other"), None);
+        assert!(KnowledgeError::Io("disk".to_string())
+            .to_string()
+            .contains("disk"));
+        assert!(KnowledgeError::Invalid("bad".to_string())
+            .to_string()
+            .contains("bad"));
+        assert!(KnowledgeError::Full(2000).to_string().contains("2000"));
+    }
+
+    #[test]
+    fn paths_resolve_and_scope_lookup() {
+        let (_store, dir) = temp_store("paths");
+        let root = dir.join("project-root");
+        let paths = KnowledgePaths::resolve(&root).with_global(dir.join("custom-global.json"));
+        assert_eq!(paths.global, dir.join("custom-global.json"));
+        assert_eq!(
+            paths.project,
+            root.join(".tippletree").join("knowledge.json")
+        );
+        let store = KnowledgeStore::new(paths);
+        assert_eq!(store.path_for(KnowledgeScope::Global), store.paths().global);
+        assert_eq!(
+            store.path_for(KnowledgeScope::Project),
+            store.paths().project
+        );
+    }
+
+    #[test]
+    fn tags_search_limits_and_prompt_formatting() {
+        let (store, dir) = temp_store("prompt");
+        let entry = store
+            .add(
+                KnowledgeScope::Project,
+                "Deploy pipeline uses release tags",
+                &[
+                    "Release".to_string(),
+                    "release".to_string(),
+                    " ".to_string(),
+                    "Deploy".to_string(),
+                ],
+                Some(" docs/release.md "),
+            )
+            .unwrap();
+        assert_eq!(
+            entry.tags,
+            vec!["release".to_string(), "deploy".to_string()]
+        );
+        assert_eq!(entry.source.as_deref(), Some("docs/release.md"));
+        store
+            .add(
+                KnowledgeScope::Project,
+                "Unrelated note about tests",
+                &[],
+                None,
+            )
+            .unwrap();
+        let hits = store.search("release tag", None, 5).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert!(hits[0].score >= 5);
+        assert!(store
+            .search("release", Some(KnowledgeScope::Global), 5)
+            .unwrap()
+            .is_empty());
+        assert!(store.search("", None, 5).is_err());
+        assert!(store.search("   ", None, 5).is_err());
+        assert!(store.remove(None, "   ").is_err());
+        let limited = store.search("release tests", None, 1).unwrap();
+        assert_eq!(limited.len(), 1);
+        let prompt = store.prompt("release", 5, 500);
+        assert!(prompt.contains("[project | docs/release.md | release,deploy]"));
+        assert!(store.prompt("", 5, 500).is_empty());
+        let formatted = format_hits(&hits, 0);
+        assert!(formatted.contains("Deploy pipeline uses release tags"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn chunking_and_doc_collection_skip_ignored_paths() {
+        let (store, dir) = temp_store("chunks");
+        let chunks = chunk_markdown("# One\nbody\n## Two\nmore");
+        assert_eq!(chunks.len(), 2);
+        assert!(chunks[0].starts_with("# One"));
+        assert!(chunks[1].starts_with("## Two"));
+        let long = "x".repeat(MAX_KNOWLEDGE_TEXT_CHARS + 200);
+        let pieces = chunk_markdown(&long);
+        assert_eq!(pieces.len(), 2);
+        assert!(pieces.iter().all(|piece| !piece.is_empty()));
+
+        fs::write(dir.join("keep.md"), "# Keep\nDocumentation text").unwrap();
+        fs::write(dir.join("ignore.bin"), "binary").unwrap();
+        fs::write(dir.join(".hidden.md"), "hidden").unwrap();
+        fs::create_dir_all(dir.join("node_modules")).unwrap();
+        fs::write(dir.join("node_modules").join("skip.md"), "skip").unwrap();
+        let files = collect_doc_files(&dir);
+        assert_eq!(files, vec![dir.join("keep.md")]);
+        let report = store.ingest_docs(&dir, KnowledgeScope::Project).unwrap();
+        assert_eq!(report.files_scanned, 1);
+        assert_eq!(report.files_ingested, 1);
+        let again = store.ingest_docs(&dir, KnowledgeScope::Project).unwrap();
+        assert_eq!(again.files_ingested, 0);
+        assert!(again.chunks_unchanged >= 1);
+        fs::remove_file(dir.join("keep.md")).unwrap();
+        let removed = store.ingest_docs(&dir, KnowledgeScope::Project).unwrap();
+        assert!(removed.entries_removed >= 1);
+        assert!(store
+            .list_scope(KnowledgeScope::Project)
+            .unwrap()
+            .is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn corrupted_store_reports_invalid_json() {
+        let (store, dir) = temp_store("corrupt");
+        let path = store.path_for(KnowledgeScope::Global).to_path_buf();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "{not valid json").unwrap();
+        assert!(matches!(
+            store.list_scope(KnowledgeScope::Global),
+            Err(KnowledgeError::Invalid(_))
+        ));
         let _ = fs::remove_dir_all(&dir);
     }
 

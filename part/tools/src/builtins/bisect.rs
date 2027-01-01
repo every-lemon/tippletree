@@ -99,3 +99,119 @@ impl Tool for BisectTool {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::process::Command;
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-bisect-tool-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn git(dir: &Path, args: &[&str]) -> String {
+        let output = Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).into_owned()
+    }
+
+    fn commit(dir: &Path, content: &str, message: &str) -> String {
+        std::fs::write(dir.join("app.txt"), content).unwrap();
+        git(dir, &["add", "app.txt"]);
+        git(dir, &["commit", "-q", "-m", message]);
+        git(dir, &["rev-parse", "HEAD"]).trim().to_string()
+    }
+
+    fn synthetic_repo(label: &str) -> (PathBuf, String, String) {
+        let dir = temp_dir(label);
+        git(&dir, &["init", "-q"]);
+        git(&dir, &["config", "user.email", "test@example.com"]);
+        git(&dir, &["config", "user.name", "Test User"]);
+        let good = commit(&dir, "ok\n", "good commit");
+        let bad = commit(&dir, "broken\n", "breaking commit");
+        (dir, good, bad)
+    }
+
+    #[tokio::test]
+    async fn missing_test_argument_is_invalid_args() {
+        let dir = temp_dir("missing");
+        let tool = BisectTool;
+        let ctx = ToolContext::new(dir.clone());
+        let err = tool.execute(json!({}), &ctx).await.unwrap_err();
+        assert!(err.to_string().contains("test is required"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn blank_test_reports_tool_error() {
+        let dir = temp_dir("blank");
+        let tool = BisectTool;
+        let ctx = ToolContext::new(dir.clone());
+        let output = tool.execute(json!({"test": "   "}), &ctx).await.unwrap();
+        assert!(output.is_error);
+        assert!(
+            output.content.contains("bisect requires a test command"),
+            "{}",
+            output.content
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn non_git_directory_reports_tool_error() {
+        let dir = temp_dir("nogit");
+        let tool = BisectTool;
+        let ctx = ToolContext::new(dir.clone());
+        let output = tool.execute(json!({"test": "false"}), &ctx).await.unwrap();
+        assert!(output.is_error);
+        assert!(!output.content.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn finds_culprit_and_sets_preview_from_result() {
+        let (dir, good, bad) = synthetic_repo("tool");
+        let tool = BisectTool;
+        let ctx = ToolContext::new(dir.clone());
+        let output = tool
+            .execute(
+                json!({
+                    "test": "sh -c '! grep -q broken app.txt'",
+                    "good": good,
+                    "bad": bad,
+                    "max_steps": 5,
+                    "timeout_ms": 5000
+                }),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert!(!output.is_error, "{}", output.content);
+        let value: Value = serde_json::from_str(&output.content).unwrap();
+        assert_eq!(value["found"], true);
+        assert_eq!(value["culprit"]["subject"], "breaking commit");
+        let preview = output.display.preview.as_deref().unwrap_or("");
+        assert!(preview.starts_with("culprit "), "{preview}");
+        assert!(preview.contains("breaking commit"), "{preview}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

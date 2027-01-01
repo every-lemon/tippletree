@@ -13,7 +13,9 @@ pub use diff::{diff_transcripts, DiffEntry, DiffOp, DiffOptions, TranscriptDiff,
 pub use error::SessionError;
 pub use formats::ImportFormat;
 pub use index::{tokenize, IndexStats, SessionIndex};
-pub use ledger::{DailyUsage, UsageLedger, UsageRecord, UsageSummary, UsageTotals};
+pub use ledger::{
+    DailyUsage, SessionUsage, TurnUsage, UsageLedger, UsageRecord, UsageSummary, UsageTotals,
+};
 pub use recovery::{
     detect_interrupted, repair_interrupted, InterruptedTurn, INTERRUPTED_TOOL_MESSAGE,
 };
@@ -21,6 +23,7 @@ pub use store::{
     changed_files, last_assistant_text, RewindOutcome, Session, SessionBookmark, SessionEvent,
     SessionExport, SessionFork, SessionInspection, SessionMeta, SessionSearchFilter,
     SessionSearchResult, SessionState, SessionStore, SessionSummary, SessionTodo, SessionTurn,
+    SESSION_SCHEMA_VERSION,
 };
 pub use worklog::{
     format_duration, format_entries, format_entry_line, format_summary, format_timestamp,

@@ -29,6 +29,7 @@ pub struct LoopConfig {
     pub hooks: tipple_config::HooksConfig,
     pub fallback_models: Vec<String>,
     pub roles: Option<tipple_config::ModelRolesConfig>,
+    pub routing: Option<tipple_config::RoutingConfig>,
     pub second_opinion: tipple_config::SecondOpinionConfig,
     pub role: Option<String>,
     pub role_tool: Option<String>,
@@ -38,6 +39,7 @@ pub struct LoopConfig {
     pub tool_output_max_chars: Option<usize>,
     pub lint_auto_after_edit: Option<bool>,
     pub auto_continue_max: usize,
+    pub failure_ladder_max_attempts: usize,
     pub ledger_path: Option<std::path::PathBuf>,
     pub budget: tipple_config::BudgetConfig,
     pub agent_mode: Option<String>,
@@ -73,6 +75,7 @@ impl LoopConfig {
             hooks: tipple_config::HooksConfig::default(),
             fallback_models: Vec::new(),
             roles: None,
+            routing: None,
             second_opinion: tipple_config::SecondOpinionConfig::default(),
             role: None,
             role_tool: None,
@@ -82,6 +85,7 @@ impl LoopConfig {
             tool_output_max_chars: None,
             lint_auto_after_edit: None,
             auto_continue_max: 2,
+            failure_ladder_max_attempts: crate::ladder::DEFAULT_MAX_ATTEMPTS,
             ledger_path: None,
             budget: tipple_config::BudgetConfig::default(),
             agent_mode: None,
@@ -194,6 +198,11 @@ impl LoopConfig {
         self
     }
 
+    pub fn with_failure_ladder(mut self, max_attempts: usize) -> Self {
+        self.failure_ladder_max_attempts = max_attempts;
+        self
+    }
+
     pub fn with_checkpoint_dir(mut self, dir: impl Into<std::path::PathBuf>) -> Self {
         self.checkpoint_dir = Some(dir.into());
         self
@@ -221,6 +230,11 @@ impl LoopConfig {
 
     pub fn with_model_roles(mut self, roles: &tipple_config::ModelRolesConfig) -> Self {
         self.roles = Some(roles.clone());
+        self
+    }
+
+    pub fn with_routing(mut self, routing: &tipple_config::RoutingConfig) -> Self {
+        self.routing = Some(routing.clone());
         self
     }
 
@@ -324,4 +338,194 @@ pub fn default_system_prompt(tool_names: &[String]) -> String {
     format!(
         "You are TippleTree, a terminal coding agent. Use the available tools carefully: read, glob, and grep inspect the workspace; write, edit, and apply_patch modify it; todo tracks multi-step tasks; web_fetch reads public web pages; task and parallel_tasks delegate self-contained work to subagents. Tool calls may require user permission; if a tool is denied, report the reason instead of retrying the same call. Available tools: {tools}."
     )
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_model_sets_safe_defaults() {
+        let config = LoopConfig::new("test-model");
+        assert_eq!(config.model, "test-model");
+        assert_eq!(config.max_turns, DEFAULT_MAX_TURNS);
+        assert_eq!(config.compaction_threshold, 0.8);
+        assert!(config.compaction_enabled);
+        assert_eq!(config.compaction_keep_recent_turns, 2);
+        assert_eq!(config.subagent_max_turns, 8);
+        assert_eq!(config.subagent_max_parallel, 4);
+        assert_eq!(config.subagent_timeout_secs, 300);
+        assert_eq!(config.auto_continue_max, 2);
+        assert_eq!(
+            config.failure_ladder_max_attempts,
+            crate::ladder::DEFAULT_MAX_ATTEMPTS
+        );
+        assert!(config.system.is_none());
+        assert!(config.roles.is_none());
+        assert!(config.routing.is_none());
+        assert!(config.agent_mode.is_none());
+        assert!(config.audit_log.is_none());
+    }
+
+    #[test]
+    fn builder_methods_set_loop_parameters() {
+        let config = LoopConfig::new("m")
+            .with_system("sys")
+            .with_max_turns(5)
+            .with_max_tokens(123)
+            .with_temperature(0.25)
+            .with_thinking_budget(2048)
+            .with_pricing(1.5, 2.5)
+            .with_compaction_enabled(false)
+            .with_compaction_threshold(0.5)
+            .with_keep_recent_turns(1)
+            .with_context_window(4096)
+            .with_subagents_enabled(false)
+            .with_ledger_path("ledger.jsonl")
+            .with_auto_continue(7)
+            .with_failure_ladder(3)
+            .with_checkpoint_dir("checkpoints")
+            .with_snapshot_dir("snapshots")
+            .with_lint_auto_after_edit(true)
+            .with_tool_output_dir("out")
+            .with_tool_output_max_chars(500)
+            .with_role("reviewer")
+            .with_role_tool("second_opinion")
+            .with_fallback_models(vec!["fallback".to_string()]);
+        assert_eq!(config.system.as_deref(), Some("sys"));
+        assert_eq!(config.max_turns, 5);
+        assert_eq!(config.max_tokens, Some(123));
+        assert_eq!(config.temperature, Some(0.25));
+        assert_eq!(config.thinking_budget_tokens, Some(2048));
+        assert_eq!(config.input_cost_per_million, Some(1.5));
+        assert_eq!(config.output_cost_per_million, Some(2.5));
+        assert!(!config.compaction_enabled);
+        assert_eq!(config.compaction_threshold, 0.5);
+        assert_eq!(config.compaction_keep_recent_turns, 1);
+        assert_eq!(config.context_window, Some(4096));
+        assert!(!config.subagents_enabled);
+        assert_eq!(config.ledger_path, Some("ledger.jsonl".into()));
+        assert_eq!(config.auto_continue_max, 7);
+        assert_eq!(config.failure_ladder_max_attempts, 3);
+        assert_eq!(config.checkpoint_dir, Some("checkpoints".into()));
+        assert_eq!(config.snapshot_dir, Some("snapshots".into()));
+        assert_eq!(config.lint_auto_after_edit, Some(true));
+        assert_eq!(config.tool_output_dir, Some("out".into()));
+        assert_eq!(config.tool_output_max_chars, Some(500));
+        assert_eq!(config.role.as_deref(), Some("reviewer"));
+        assert_eq!(config.role_tool.as_deref(), Some("second_opinion"));
+        assert_eq!(config.fallback_models, vec!["fallback".to_string()]);
+    }
+
+    #[test]
+    fn constructed_from_config_sections() {
+        let compaction = tipple_config::CompactionConfig {
+            enabled: false,
+            threshold: 0.4,
+            keep_recent_turns: 3,
+        };
+        let budget = tipple_config::BudgetConfig {
+            session_usd: Some(5.0),
+            daily_usd: Some(20.0),
+            warn_at: vec![0.5, 0.9],
+        };
+        let mut teams = BTreeMap::new();
+        teams.insert("core".to_string(), tipple_config::TeamConfig::default());
+        let mut types = BTreeMap::new();
+        types.insert(
+            "explore".to_string(),
+            tipple_config::SubagentTypeConfig {
+                model: Some("fast".to_string()),
+                max_turns: Some(0),
+            },
+        );
+        let subagents = tipple_config::SubagentsConfig {
+            enabled: false,
+            max_turns: 0,
+            max_parallel: 0,
+            timeout_secs: 0,
+            types,
+        };
+        let audit = tipple_config::AuditLogConfig {
+            enabled: true,
+            path: Some("  audit.jsonl  ".to_string()),
+        };
+        let roles = tipple_config::ModelRolesConfig::default();
+        let routing = tipple_config::RoutingConfig::default();
+        let second_opinion = tipple_config::SecondOpinionConfig::default();
+        let hooks = tipple_config::HooksConfig::default();
+        let safeguard = tipple_config::SafeguardConfig::default();
+        let config = LoopConfig::new("m")
+            .with_compaction_config(&compaction)
+            .with_budget(&budget)
+            .with_teams(&teams)
+            .with_active_team("  core  ")
+            .with_subagent_config(&subagents)
+            .with_audit(&audit)
+            .with_model_roles(&roles)
+            .with_routing(&routing)
+            .with_second_opinion_config(&second_opinion)
+            .with_hooks(&hooks)
+            .with_safeguard(&safeguard, Default::default());
+        assert!(!config.compaction_enabled);
+        assert_eq!(config.compaction_threshold, 0.4);
+        assert_eq!(config.compaction_keep_recent_turns, 3);
+        assert_eq!(config.budget.session_usd, Some(5.0));
+        assert_eq!(config.budget.warn_at, vec![0.5, 0.9]);
+        assert!(config.teams.contains_key("core"));
+        assert_eq!(config.active_team.as_deref(), Some("core"));
+        assert!(!config.subagents_enabled);
+        assert_eq!(config.subagent_max_turns, 1);
+        assert_eq!(config.subagent_max_parallel, 1);
+        assert_eq!(config.subagent_timeout_secs, 1);
+        assert_eq!(
+            config.subagent_models.get("explore").map(String::as_str),
+            Some("fast")
+        );
+        assert_eq!(config.subagent_type_max_turns.get("explore"), Some(&1));
+        assert_eq!(config.audit_log, Some("audit.jsonl".into()));
+        assert!(config.roles.is_some());
+        assert!(config.routing.is_some());
+    }
+
+    #[test]
+    fn empty_agent_mode_and_team_are_ignored_and_disabled_audit_clears() {
+        let mut config = LoopConfig::new("m")
+            .with_agent_mode("")
+            .with_active_team("   ")
+            .with_audit(&tipple_config::AuditLogConfig {
+                enabled: false,
+                path: Some("audit.jsonl".to_string()),
+            });
+        assert!(config.agent_mode.is_none());
+        assert!(config.active_team.is_none());
+        assert!(config.audit_log.is_none());
+        config = config.with_agent_mode("plan").with_active_team("team-a");
+        assert_eq!(config.agent_mode.as_deref(), Some("plan"));
+        assert_eq!(config.active_team.as_deref(), Some("team-a"));
+        let default_audit = tipple_config::AuditLogConfig {
+            enabled: true,
+            path: None,
+        };
+        let config = config.with_audit(&default_audit);
+        assert!(config
+            .audit_log
+            .as_ref()
+            .unwrap()
+            .ends_with("tool-calls.jsonl"));
+    }
+
+    #[test]
+    fn provider_pricing_and_system_prompt() {
+        let config = LoopConfig::for_provider("unknown-provider", "unknown-model");
+        assert_eq!(config.model, "unknown-model");
+        assert!(config.input_cost_per_million.is_none());
+        assert_eq!(
+            default_system_prompt(&[]),
+            default_system_prompt(&[]).replace("Available tools: none.", "Available tools: none.")
+        );
+        assert!(default_system_prompt(&[]).contains("Available tools: none."));
+        let prompt = default_system_prompt(&["read".to_string(), "write".to_string()]);
+        assert!(prompt.contains("Available tools: read, write."));
+        assert!(prompt.contains("You are TippleTree"));
+    }
 }

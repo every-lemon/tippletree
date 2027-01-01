@@ -109,6 +109,28 @@ pub fn validate_config(
         ));
     }
 
+    for (index, rule) in config.policy.rules.iter().enumerate() {
+        let key = format!("policy.rules[{index}]");
+        if let Err(err) = tipple_sandbox::PolicyRule::from_config(rule) {
+            issues.push(ConfigIssue::error(key, err));
+        }
+    }
+
+    for (index, entry) in config.policy.shell_allowlist.iter().enumerate() {
+        let key = format!("policy.shell_allowlist[{index}]");
+        let trimmed = entry.trim();
+        if trimmed.is_empty() {
+            issues.push(ConfigIssue::error(key, "allowlist entry must not be empty"));
+            continue;
+        }
+        if let Err(err) = Pattern::new(trimmed) {
+            issues.push(ConfigIssue::error(
+                key,
+                format!("invalid allowlist pattern `{trimmed}`: {err}"),
+            ));
+        }
+    }
+
     for (team_name, team) in &config.teams {
         if team_name.trim().is_empty() {
             issues.push(ConfigIssue::error("teams", "team name must not be empty"));
@@ -251,6 +273,21 @@ pub fn validate_config(
                     "unknown provider `{provider}` (known: {})",
                     providers.join(", ")
                 ),
+            ));
+        }
+    }
+
+    if config.general.max_concurrent == 0 {
+        issues.push(ConfigIssue::error(
+            "general.max_concurrent",
+            "concurrency limit must be at least 1, got 0",
+        ));
+    }
+    for (name, provider) in &config.providers {
+        if provider.max_concurrent == Some(0) {
+            issues.push(ConfigIssue::error(
+                format!("providers.{name}.max_concurrent"),
+                "concurrency limit must be at least 1, got 0",
             ));
         }
     }
@@ -478,18 +515,49 @@ pub fn validate_config(
         }
     }
     if remote_target == "ssh" {
-        let has_host = config
-            .remote
-            .ssh
-            .host
-            .as_deref()
-            .map(|value| !value.trim().is_empty())
-            .unwrap_or(false);
-        if !has_host {
-            issues.push(ConfigIssue::error(
-                "remote.ssh.host",
-                "ssh target needs remote.ssh.host",
-            ));
+        match config.remote.active_ssh() {
+            Ok(ssh) => {
+                let has_host = ssh
+                    .host
+                    .as_deref()
+                    .map(|value| !value.trim().is_empty())
+                    .unwrap_or(false);
+                if !has_host {
+                    issues.push(ConfigIssue::error(
+                        "remote.ssh.host",
+                        "ssh target needs remote.ssh.host",
+                    ));
+                }
+            }
+            Err(message) => issues.push(ConfigIssue::error("remote.ssh_profile", message)),
+        }
+    }
+    if let Some(profile) = config
+        .remote
+        .ssh_profile
+        .as_deref()
+        .map(str::trim)
+        .filter(|profile| !profile.is_empty())
+    {
+        if !config.remote.ssh_profiles.contains_key(profile) {
+            let available = config
+                .remote
+                .ssh_profiles
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", ");
+            let suffix = if available.is_empty() {
+                "no profiles under remote.ssh_profiles".to_string()
+            } else {
+                format!("available: {available}")
+            };
+            if !issues.iter().any(|issue| issue.key == "remote.ssh_profile") {
+                issues.push(ConfigIssue::error(
+                    "remote.ssh_profile",
+                    format!("remote.ssh_profile `{profile}` is not defined ({suffix})"),
+                ));
+            }
         }
     }
     if config.remote.docker.workdir.trim().is_empty() {
@@ -621,6 +689,9 @@ pub fn redacted_config(config: &Config) -> Config {
     }
     if redacted.issues.linear_api_key.is_some() {
         redacted.issues.linear_api_key = Some("<redacted>".to_string());
+    }
+    for database in redacted.databases.values_mut() {
+        database.url = tipple_tools::db::redact_url(&database.url);
     }
     for server in redacted.mcp.servers.values_mut() {
         if server.bearer_token.is_some() {
@@ -1644,6 +1715,29 @@ mod tests {
         assert!(joined.contains("error: general.theme: unknown theme"));
         assert!(joined.contains("error: general.update_channel:"));
         assert!(joined.contains("error: general.editor: editor program"));
+        assert!(has_errors(&issues));
+    }
+
+    #[test]
+    fn validation_rejects_zero_concurrency_limits() {
+        let mut config = Config::default();
+        config.general.max_concurrent = 0;
+        config
+            .providers
+            .insert("anthropic".to_string(), Default::default());
+        if let Some(provider) = config.providers.get_mut("anthropic") {
+            provider.max_concurrent = Some(0);
+        }
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        let joined = issues
+            .iter()
+            .map(ConfigIssue::line)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            joined.contains("error: general.max_concurrent: concurrency limit must be at least 1")
+        );
+        assert!(joined.contains("error: providers.anthropic.max_concurrent:"));
         assert!(has_errors(&issues));
     }
 

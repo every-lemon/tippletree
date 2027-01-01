@@ -217,7 +217,13 @@ fn eval_lists_builtin_and_project_suites() {
     )
     .unwrap();
     let output = workspace.command(&["eval", "suites"]);
-    assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        stdout(&output),
+        stderr(&output)
+    );
     let listing = stdout(&output);
     assert!(listing.contains("core"), "{listing}");
     assert!(listing.contains("prompts"), "{listing}");
@@ -330,6 +336,18 @@ fn eval_rejects_bad_suites_and_unknown_names() {
 }
 
 #[test]
+fn eval_core_suite_passes_with_demo_provider() {
+    let workspace = Workspace::new("core-demo");
+    let output = workspace.command(&["eval", "run", "core", "--demo"]);
+    assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
+    let text = stdout(&output);
+    assert!(text.contains("PASS write-file"), "{text}");
+    assert!(text.contains("PASS edit-existing"), "{text}");
+    assert!(text.contains("PASS run-command"), "{text}");
+    assert!(text.contains("3 passed, 0 failed"), "{text}");
+}
+
+#[test]
 fn eval_runs_project_suite_by_name_with_demo_provider() {
     let workspace = Workspace::new("demo");
     let dir = workspace.work_dir().join(".tippletree/evals");
@@ -345,4 +363,26 @@ fn eval_runs_project_suite_by_name_with_demo_provider() {
     assert!(text.contains("PASS demo-reply"), "{text}");
     assert!(text.contains("1 passed, 0 failed"), "{text}");
     assert!(Path::new(&workspace.work_dir()).is_dir());
+}
+
+#[test]
+fn eval_golden_suite_passes_offline() {
+    let workspace = Workspace::new("golden");
+    let started = std::time::Instant::now();
+    let output = workspace.command(&["eval", "run", "golden", "--demo", "--json"]);
+    let elapsed = started.elapsed();
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stdout: {}\nstderr: {}",
+        stdout(&output),
+        stderr(&output)
+    );
+    let report: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+    let cases = report["cases"].as_array().unwrap();
+    assert_eq!(cases.len(), 7);
+    for case in cases {
+        assert_eq!(case["passed"], true, "case: {case}");
+    }
+    eprintln!("golden eval suite runtime: {:.3}s", elapsed.as_secs_f64());
 }

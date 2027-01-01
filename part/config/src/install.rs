@@ -163,8 +163,21 @@ fn copy_tree(src: &Path, dest: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn staging_dir_for(dest: &Path, label: &str) -> PathBuf {
+    let parent = dest.parent().unwrap_or_else(|| Path::new("."));
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    parent.join(format!(".tipple-{label}-{}-{nanos}", std::process::id()))
+}
+
 fn replace_dir(staged_src: &Path, dest: &Path, label: &str) -> Result<(), String> {
-    let staging = unique_temp_dir(&format!("{label}-dst"));
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|err| format!("cannot create {}: {err}", parent.display()))?;
+    }
+    let staging = staging_dir_for(dest, &format!("{label}-dst"));
     copy_tree(staged_src, &staging)?;
     if dest.exists() {
         if dest.is_dir() {
@@ -174,10 +187,6 @@ fn replace_dir(staged_src: &Path, dest: &Path, label: &str) -> Result<(), String
             fs::remove_file(dest)
                 .map_err(|err| format!("cannot replace {}: {err}", dest.display()))?;
         }
-    }
-    if let Some(parent) = dest.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|err| format!("cannot create {}: {err}", parent.display()))?;
     }
     if let Err(err) = fs::rename(&staging, dest) {
         let _ = fs::remove_dir_all(&staging);
@@ -381,7 +390,7 @@ pub fn remove_skill(config_dir: &Path, name: &str) -> Result<String, String> {
     Ok(format!("removed skill {name}"))
 }
 
-fn find_manifest(repo_root: &Path) -> Result<PluginManifest, String> {
+pub fn find_manifest(repo_root: &Path) -> Result<PluginManifest, String> {
     let manifest_path = repo_root.join(MANIFEST_FILE);
     if !manifest_path.is_file() {
         return Err(format!(
@@ -409,9 +418,34 @@ pub fn install_plugin_repo(
 ) -> Result<InstalledPluginOutcome, String> {
     let (clone, commit) = clone_repo(url, git_ref, "plugin-clone")?;
     let manifest = find_manifest(&clone.path)?;
+    install_plugin_tree(
+        config_dir,
+        &clone.path,
+        &manifest,
+        url,
+        &commit,
+        git_ref,
+        force,
+    )
+}
+
+pub fn install_plugin_tree(
+    config_dir: &Path,
+    source_dir: &Path,
+    manifest: &PluginManifest,
+    source: &str,
+    commit: &str,
+    git_ref: Option<&str>,
+    force: bool,
+) -> Result<InstalledPluginOutcome, String> {
     let mut registry = InstallRegistry::load(config_dir);
     let dest = plugins_root(config_dir).join(&manifest.name);
     let managed = registry.plugins.contains_key(&manifest.name);
+    let was_enabled = registry
+        .plugins
+        .get(&manifest.name)
+        .map(|record| record.enabled)
+        .unwrap_or(true);
     if dest.exists() && !managed && !force {
         return Err(format!(
             "plugin `{}` already exists at {} (pass --force to replace it)",
@@ -419,23 +453,23 @@ pub fn install_plugin_repo(
             dest.display()
         ));
     }
-    replace_dir(&clone.path, &dest, "plugin-copy")?;
+    replace_dir(source_dir, &dest, "plugin-copy")?;
     registry.plugins.insert(
         manifest.name.clone(),
         InstalledPlugin {
-            source: url.trim().to_string(),
-            commit: commit.clone(),
-            enabled: true,
+            source: source.trim().to_string(),
+            commit: commit.to_string(),
+            enabled: was_enabled,
             git_ref: git_ref.map(|value| value.trim().to_string()),
             version: manifest.version.clone(),
         },
     );
     registry.save(config_dir)?;
     Ok(InstalledPluginOutcome {
-        name: manifest.name,
-        version: manifest.version,
-        source: url.trim().to_string(),
-        commit,
+        name: manifest.name.clone(),
+        version: manifest.version.clone(),
+        source: source.trim().to_string(),
+        commit: commit.to_string(),
         installed_dir: dest,
     })
 }
@@ -512,4 +546,195 @@ pub fn list_plugins(config_dir: &Path) -> Vec<PluginSummary> {
         }
     }
     summaries
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_root(label: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!(
+            "tipple-install-{label}-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|duration| duration.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    #[test]
+    fn stages_replacement_beside_the_destination() {
+        let root = temp_root("staging");
+        let dest = root.join("config").join("plugins").join("demo");
+        let staging = staging_dir_for(&dest, "plugin-copy-dst");
+        assert_eq!(staging.parent(), dest.parent());
+        assert!(staging
+            .file_name()
+            .map(|name| name
+                .to_string_lossy()
+                .starts_with(".tipple-plugin-copy-dst-"))
+            .unwrap_or(false));
+
+        let source = root.join("source");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("file.txt"), "payload").unwrap();
+        replace_dir(&source, &dest, "plugin-copy").unwrap();
+        assert_eq!(
+            fs::read_to_string(dest.join("file.txt")).unwrap(),
+            "payload"
+        );
+        let leftovers: Vec<PathBuf> = fs::read_dir(dest.parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| {
+                path.file_name()
+                    .map(|name| name.to_string_lossy().starts_with(".tipple-"))
+                    .unwrap_or(false)
+            })
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+
+        fs::write(source.join("file.txt"), "updated").unwrap();
+        replace_dir(&source, &dest, "plugin-copy").unwrap();
+        assert_eq!(
+            fs::read_to_string(dest.join("file.txt")).unwrap(),
+            "updated"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    fn write_skill(dir: &Path, name: &str) {
+        fs::create_dir_all(dir).unwrap();
+        fs::write(
+            dir.join("SKILL.md"),
+            format!("---\nname: {name}\ndescription: {name} skill\n---\nUse {name}.\n"),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn discovers_a_root_skill_file_and_sorted_skill_directories() {
+        let root = temp_root("discover");
+        let single = root.join("single");
+        write_skill(&single, "single");
+        let found = discover_skills(&single).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].definition.name, "single");
+
+        let repo = root.join("multi");
+        write_skill(&repo.join("skills/beta"), "beta");
+        write_skill(&repo.join("skills/alpha"), "alpha");
+        fs::create_dir_all(repo.join("skills/not-a-skill")).unwrap();
+        let found = discover_skills(&repo).unwrap();
+        let names: Vec<&str> = found
+            .iter()
+            .map(|skill| skill.definition.name.as_str())
+            .collect();
+        assert_eq!(names, vec!["alpha", "beta"]);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn discovery_reports_a_repository_without_any_skill() {
+        let root = temp_root("no-skills");
+        fs::create_dir_all(root.join("docs")).unwrap();
+        let error = discover_skills(&root).err().unwrap();
+        assert!(error.contains("no SKILL.md found"), "{error}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn installs_lists_toggles_and_removes_a_plugin_tree() {
+        let root = temp_root("plugin");
+        let config = root.join("config");
+        let source = root.join("source");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(
+            source.join(MANIFEST_FILE),
+            "name = \"demo\"\nversion = \"0.1.0\"\ndescription = \"demo plugin\"\nskills = \"skills\"\n",
+        )
+        .unwrap();
+        write_skill(&source.join("skills/demo"), "demo");
+
+        let manifest = find_manifest(&source).unwrap();
+        let outcome =
+            install_plugin_tree(&config, &source, &manifest, "local", "abc123", None, false)
+                .unwrap();
+        assert_eq!(outcome.name, "demo");
+        assert!(outcome.installed_dir.join(MANIFEST_FILE).is_file());
+
+        let listed = list_plugins(&config);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].name, "demo");
+        assert!(listed[0].enabled);
+        assert_eq!(listed[0].commit, "abc123");
+
+        set_plugin_enabled(&config, "demo", false).unwrap();
+        assert!(!list_plugins(&config)[0].enabled);
+
+        remove_plugin(&config, "demo").unwrap();
+        assert!(list_plugins(&config).is_empty());
+        assert!(!outcome.installed_dir.exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn refuses_to_replace_an_unmanaged_plugin_directory_without_force() {
+        let root = temp_root("unmanaged");
+        let config = root.join("config");
+        let source = root.join("source");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(
+            source.join(MANIFEST_FILE),
+            "name = \"demo\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        let manifest = find_manifest(&source).unwrap();
+        let dest = plugins_root(&config).join("demo");
+        fs::create_dir_all(&dest).unwrap();
+
+        let error = install_plugin_tree(&config, &source, &manifest, "local", "abc", None, false)
+            .unwrap_err();
+        assert!(error.contains("--force"), "{error}");
+
+        install_plugin_tree(&config, &source, &manifest, "local", "abc", None, true).unwrap();
+        assert!(dest.join(MANIFEST_FILE).is_file());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn reinstalling_a_plugin_preserves_its_disabled_state() {
+        let root = temp_root("reinstall");
+        let config = root.join("config");
+        let source = root.join("source");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(
+            source.join(MANIFEST_FILE),
+            "name = \"demo\"\nversion = \"0.1.0\"\n",
+        )
+        .unwrap();
+        let manifest = find_manifest(&source).unwrap();
+        install_plugin_tree(&config, &source, &manifest, "local", "abc", None, false).unwrap();
+        set_plugin_enabled(&config, "demo", false).unwrap();
+        install_plugin_tree(&config, &source, &manifest, "local", "def", None, true).unwrap();
+        let listed = list_plugins(&config);
+        assert_eq!(listed.len(), 1);
+        assert!(
+            !listed[0].enabled,
+            "reinstall must keep disabled plugins disabled"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn manifest_lookup_rejects_a_repository_without_one() {
+        let root = temp_root("no-manifest");
+        let error = find_manifest(&root).err().unwrap();
+        assert!(error.contains(MANIFEST_FILE), "{error}");
+        let _ = fs::remove_dir_all(&root);
+    }
 }

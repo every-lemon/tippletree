@@ -25,7 +25,7 @@ headers = { Authorization = "Bearer ..." }
 | --- | --- | --- | --- |
 | `command` | string | `""` | executable used to start a stdio server |
 | `args` | array of strings | `[]` | arguments for the command |
-| `env` | table of strings | `{}` | extra environment for the server process |
+| `env` | table of strings | `{}` | extra environment for the server process; the host environment is scrubbed down to the allowed variables (no `*_TOKEN`, `*_API_KEY`, or secret-named variables) unless a key is set here |
 | `url` | string | `""` | endpoint for a streamable HTTP server |
 | `headers` | table of strings | `{}` | extra HTTP request headers |
 | `bearer_token` | string | unset | optional `Authorization: Bearer` token for HTTP |

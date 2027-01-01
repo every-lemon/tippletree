@@ -58,3 +58,175 @@ The file is append-only JSON lines, so it can be tailed or shipped to
 whatever log pipeline you already have. Secrets are not filtered out of
 argument summaries beyond the 240-character truncation, so keep the default
 path inside the state directory.
+
+## Permission rules as code
+
+`[[policy.rules]]` lets the repo or user config allow or deny specific paths
+and commands, independently of the preset:
+
+```toml
+[[policy.rules]]
+name = "no-private-keys"
+action = "write"          # read | write | exec
+pattern = "**/*.pem"
+decision = "deny"         # allow | deny
+reason = "private keys must stay untouched"
+
+[[policy.rules]]
+action = "write"
+pattern = "src/**"
+decision = "allow"
+
+[[policy.rules]]
+action = "exec"
+pattern = "git push*"
+decision = "deny"
+```
+
+| Field | Meaning |
+| --- | --- |
+| `action` | `read` (read, grep, glob, ls, notebook reads, ast_edit previews, read-only git tools), `write` (write, edit, apply_patch, patch, notebook writes and execute, ast_edit writes, and the path arguments of git tools), or `exec` (shell, background_jobs, the git tools matched by their equivalent `git …` command, and the `command` override of `lint`, `coverage`, `dependency_audit`, `test_run` and `fix_build`) |
+| `pattern` | glob over the target: a workspace-relative path for `read`/`write`, or the command string for `exec` |
+| `decision` | `allow`, `ask`, or `deny` |
+| `name` | optional rule label used in messages and the dry run |
+| `reason` | optional explanation printed with the decision |
+
+Git tools are covered too: the mutating ones (`git_stage`, `git_commit`,
+`git_reset`, `git_stash`, `git_tag`, `git_branch`, `git_remote`, `git_sync`,
+`git_merge`, `git_rebase`, `git_worktree`, `git_pr`, `git_cherry_pick`,
+`git_stack`) are matched against `exec` rules by the equivalent command, such
+as `git push`, `git add -- <paths>`, or `git reset --hard <ref>`, and their
+path arguments are checked against `write` rules; `git_status`, `git_diff`,
+`git_log`, and `git_blame` use `read` rules. A `deny` on either the command or
+a path blocks the call.
+
+Rules are evaluated for every read, write, and exec tool call. Precedence is
+`deny` over `ask` over `allow`; when no rule matches, the normal permission
+defaults apply. Paths are normalized against the workspace root (so
+`./src/../src/lib.rs` and `/abs/path/to/workspace/src/lib.rs` both match
+`src/**`). Invalid rules are reported by `tipple config validate`.
+
+For `exec`, an `allow` rule only covers a plain command: when the command
+contains shell operators (`&&`, `||`, `;`, `|`, `>`/`<`, backticks, or `$(…)`)
+the allow rule is skipped unless the pattern itself names an operator. So
+`cargo test*` allows `cargo test --all` but not `cargo test && rm -rf /`, and an
+explicit pattern such as `cargo test && *` covers the chained form. `deny`
+rules still match the whole command string.
+
+An `exec` allow rule also inspects path-like arguments in the command. If any path matches a `read` or `write` deny rule, the shell call is denied. Paths that expand outside the workspace through `$HOME`, `${HOME}`, or `~`, and paths with unresolved variable expansions, ask for approval instead of running under an exec allow rule.
+
+Rules are evaluated for every read, write, and exec tool call. Git tools are
+mapped to their equivalent command and paths: `git_sync` (`push`/`pull`/`fetch`),
+`git_commit`, `git_merge`, `git_rebase`, `git_stash`, `git_tag`, `git_branch`,
+`git_remote`, `git_worktree`, `git_reset`, and `git_stage` are checked against
+`exec` rules with targets like `git push` or `git commit`, and the `paths` of
+`git_stage` / `git_reset` are checked against `write` rules; read-only git
+tools (`git_status`, `git_diff`, `git_log`, `git_blame`) map to `read` rules
+against the workspace root. A matching `deny` rule always wins over a matching
+`allow` rule; when no rule matches, the normal permission defaults apply.
+Paths are normalized against the workspace root (so `./src/../src/lib.rs` and
+`/abs/path/to/workspace/src/lib.rs` both match `src/**`). Invalid rules are
+reported by `tipple config validate`.
+
+Dry-run an action against the configured rules:
+
+```sh
+tipple policy check write certs/server.pem
+tipple policy check exec "git push origin main"
+tipple policy check read src/lib.rs --json
+```
+
+The output names the decision, the matched rule and its reason, so you can
+confirm a rule set before a session runs:
+
+```
+decision: deny
+rule: no-private-keys (write **/*.pem)
+reason: private keys must stay untouched
+target: certs/server.pem
+```
+
+## Shell allowlist mode
+
+For a lighter-touch shell gate, turn on shell allowlist mode. Listed command
+prefixes or glob patterns run without an ask; every other shell command asks,
+while explicit deny rules (policy or `tools.rules`) and the Safeguard/safe-mode
+blocks still win.
+
+```toml
+[policy]
+shell_allowlist_mode = true
+shell_allowlist = [
+  "cargo test",
+  "cargo build",
+  "git status",
+  "cargo *",
+]
+```
+
+- Plain entries are token prefixes: `cargo test` allows `cargo test --workspace`
+  but not `cargo testify`. Entries with glob characters (`*`, `?`, `[`) match
+  the whole normalized command string.
+- Leading environment assignments are ignored for matching, so
+  `RUST_LOG=debug cargo test` matches `cargo test`.
+- Pipelines and operators (`|`, `||`, `&&`, `;`, newline) are split into
+  segments and every segment must match an entry.
+- Subshells, command substitution (`$(...)` and backticks), unbalanced quotes,
+  file redirections (`> file`, `>> file`, `< file`), and empty commands always
+  ask. File-descriptor duplications such as `2>&1` stay part of the segment
+  and do not change the decision.
+- `sudo` is not stripped: `sudo cargo test` does not match a `cargo test` entry;
+  allowlist `sudo apt-get update` explicitly when needed.
+- With the mode on, a shell command with no matching entry asks even when
+  `tools.permissions.shell` is `allow`.
+
+The dry run includes the allowlist decision and the matched entry:
+
+```sh
+tipple policy check exec "cargo test --workspace"
+# decision: allow
+# rule: shell allowlist `cargo test` (exec cargo test)
+# reason: matched shell allowlist
+# target: cargo test --workspace
+# allow exec `cargo test --workspace`: matches shell allowlist entry `cargo test`
+```
+
+For an unlisted command the dry run reports `decision: ask` and names the
+segment that did not match. Invalid or empty entries are reported by
+`tipple config validate`.
+
+## Org, project, and user layers
+
+Policy as code can come from three places. They stack weakest to strongest:
+**org < project < user**.
+
+| Layer | File | Who writes it |
+| --- | --- | --- |
+| org | `<config_dir>/policy/org.toml`, pulled from the sync hub | an admin, through the hub |
+| project | `.tippletree/policy.toml` in the repo (nearest ancestor wins) | the repository |
+| user | `[policy]` in the user's `config.toml` | you |
+
+Every layer uses the same document shape, a `[policy]` table holding the keys
+the config already supports:
+
+```toml
+[policy]
+preset = "strict"
+shell_allowlist_mode = true
+shell_allowlist = ["cargo test"]
+
+[[policy.rules]]
+name = "no-private-keys"
+action = "write"
+pattern = "**/*.pem"
+decision = "deny"
+```
+
+Layers merge by rule identity: a rule is identified by its `name`, or by
+`action` and `pattern` when it has no name. A stronger layer replaces a weaker
+layer's rule with the same identity, and rules that appear in only one layer
+are simply added, so an org rule cannot be silently widened by a project rule
+and a user rule can tighten or relax what the org set. Scalar settings
+(`preset`, `shell_allowlist_mode`, `shell_allowlist`) take the strongest layer
+that sets them. Within the merged set the evaluation order is unchanged:
+`deny` over `ask` over `allow`.

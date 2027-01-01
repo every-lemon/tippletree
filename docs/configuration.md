@@ -17,7 +17,7 @@ every section has defaults, so an empty file behaves like no file at all.
 | `$XDG_CONFIG_HOME/tippletree/profiles/<name>.toml` | named config profiles (TOML overlays merged onto `config.toml`) |
 | `$XDG_CONFIG_HOME/tippletree/secrets.toml` | fallback secret store for API keys (mode `0600`, used when no OS keychain is available) |
 | `.tippletree/profile` in the workspace | the profile selected for that project (one profile name per file) |
-| `$XDG_STATE_HOME/tippletree/sessions/<id>.jsonl` (default `~/.local/state/tippletree/`) | session transcripts |
+| `$XDG_STATE_HOME/tippletree/sessions/<id>.jsonl` (default `~/.local/state/tippletree/`) | session transcripts: a JSONL header line carrying the schema `version` (current 2; a header without the field reads as version 1) followed by message, usage, and custom event lines |
 | `$XDG_STATE_HOME/tippletree/checkpoints/<session>.json` | file checkpoints for `/undo` |
 | `$XDG_STATE_HOME/tippletree/update/` | staged self-update downloads |
 | `$XDG_STATE_HOME/tippletree/update-check.json` | last TUI update-check result (`checked_at`, `latest`) |
@@ -28,10 +28,16 @@ every section has defaults, so an empty file behaves like no file at all.
 | `$XDG_STATE_HOME/tippletree/workspaces.json` | recent workspaces for the `/cwd` picker |
 | `$XDG_CONFIG_HOME/tippletree/memory.md` | global persistent memory entries (one `- entry` per line) |
 | `.tippletree/memory.md` in the workspace | project-scoped persistent memory entries |
+
+Writes to a `memory.md` file are serialized with a `memory.md.lock` sidecar
+(reclaimed when a lock is older than 30 seconds) and land through a temp-file
+rename, so two processes adding facts at once keep both entries and a reader
+never sees a half-written file.
 | `$XDG_CONFIG_HOME/tippletree/knowledge.json` | global knowledge entries |
 | `.tippletree/knowledge.json` in the workspace | project knowledge entries and ingested doc chunks |
 | `.tippletree/safe-mode` in the workspace or an ancestor | enable safe mode for every run in that repository (empty marker file) |
 | `.tippletree/env.md` in the workspace or an ancestor | environment recipes listed in the system prompt and runnable with `tipple env` |
+| `.tippletree/environment.toml` in the workspace or an ancestor | container sandbox for this repository: `shell` runs inside a task container started from this file and `tipple container status\|run` inspects and drives it |
 | `$XDG_STATE_HOME/tippletree/telemetry/events.jsonl` | local telemetry events (JSON lines; no prompts or secrets) |
 | `$XDG_STATE_HOME/tippletree/bug-bundle.tar.gz` | default output of `tipple bug bundle` |
 | `.tippletree/agents/`, `.tippletree/commands/`, `.tippletree/skills/` in the workspace | project-scoped definitions (project wins over global on name clashes) |
@@ -45,6 +51,10 @@ config and `tippletree-data/state/` holds sessions, checkpoints, and
 update staging. No XDG or home-directory paths are used.
 
 ## `config.toml`
+
+A fully commented sample listing every section and key with its default lives
+at `examples/config.toml`; see [examples.md](examples.md). `tipple init
+--global` writes a minimal starter file instead.
 
 ### `config_version`
 
@@ -218,7 +228,7 @@ the active profile:
 
 ### `[semantic_search]`
 
-`semantic_search` backs the `semantic_search` tool, `tipple search --semantic`,
+`semantic_search` backs the `semantic_search` tool, `tipple search`,
 and the TUI search panel's semantic mode. Code files are split into
 symbol-sized chunks (functions, structs, impls, classes, plus fixed line
 windows when no symbol is found), stored in a local index under the state
@@ -435,9 +445,12 @@ three backups (`tippletree.log.1` … `.3`). Known provider API keys and
 never logged.
 
 On a panic, a report containing the panic message, source location, version,
-platform, and the tail of the log is written to
+platform, a backtrace, and the tail of the log is written to
 `<state dir>/logs/crash-<timestamp>.log`, and a short note with that path is
-printed. The TUI restores the terminal through its existing cleanup path.
+printed. The report is redacted before it is written: known secrets and
+`Bearer` tokens, credential-shaped tokens (`ghp_`, `sk-`, `AKIA`, `xoxb-`),
+`NAME=value` environment assignments, and absolute paths outside the
+workspace never reach the file. The TUI restores the terminal through its existing cleanup path.
 `tipple doctor` lists the log directory and the most recent crash file when
 one exists.
 
@@ -517,6 +530,57 @@ The `NO_COLOR` environment variable (any non-empty value) switches the TUI to
 a monochrome theme that keeps bold and underline styling but emits no colour
 codes.
 
+### `[routing]`
+
+Policy tiers layer cost and quality choices on top of roles and per-tool
+overrides. A role or tool selects a tier through `[routing.role_tiers]`,
+`[routing.tool_tiers]`, `tier` on a role table, or `default_tier`. The first
+route in the tier is used unless a capability requirement rules it out, in
+which case the tier's `fallback` routes are tried before the role and general
+fallback chains.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `routing.enabled` | bool | `true` | enable policy tier resolution |
+| `routing.default_tier` | string | unset | tier used when no tool or role names one |
+| `routing.tiers.<name>` | table | `{}` | named tier with `model`, `provider`, `reasoning_effort`, and `fallback` like a role |
+| `routing.tiers.<name>.max_input_cost_per_million` | float | unset | reject routes priced above this input rate |
+| `routing.tiers.<name>.max_output_cost_per_million` | float | unset | reject routes priced above this output rate |
+| `routing.tiers.<name>.min_context_window` | integer | unset | reject routes with a smaller context window |
+| `routing.tiers.<name>.require_tools` | bool | `false` | require a provider that supports tool calling |
+| `routing.tiers.<name>.require_images` | bool | `false` | require a model that accepts image input |
+| `routing.role_tiers` | table | `{}` | map role name (`planner`, `coder`, `summariser`, `subagent`, `reviewer`) to a tier |
+| `routing.tool_tiers` | table | `{}` | map tool name to a tier |
+
+```toml
+[routing]
+default_tier = "quality"
+
+[routing.tiers.quality]
+provider = "anthropic"
+model = "claude-sonnet-4-5"
+require_tools = true
+require_images = true
+min_context_window = 100000
+
+[[routing.tiers.quality.fallback]]
+provider = "openai"
+model = "gpt-5"
+
+[routing.tiers.budget]
+provider = "anthropic"
+model = "claude-haiku-4-5"
+
+[routing.role_tiers]
+summariser = "budget"
+
+[routing.tool_tiers]
+task = "quality"
+```
+
+`tipple models routes` prints the resolved route chain per role and tool with
+the reason each route was chosen, including skipped capability mismatches.
+
 ### `[providers.<name>]`
 
 One table per provider. Known providers: `anthropic`, `openai`,
@@ -542,6 +606,32 @@ max_concurrent = 2
 [providers.openai]
 base_url = "http://127.0.0.1:8080/v1"
 ```
+
+### `[databases.<name>]`
+
+Named database connections for `tipple db list|introspect|query|migrate`.
+Each entry has a `url` (a SQLite file path, `sqlite://`, or a
+`postgres://` / `postgresql://` URL) and a `read_only` flag.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `databases.<name>.url` | string | `""` | connection target; relative SQLite paths resolve from the working directory |
+| `databases.<name>.read_only` | bool | `true` | refuse modifying statements and migration `--apply` on this connection |
+
+```toml
+[databases.app]
+url = "data/app.db"
+read_only = false
+
+[databases.analytics]
+url = "postgres://reader:secret@db.internal:5432/analytics"
+read_only = true
+```
+
+Credentials in connection URLs are never printed: `tipple db list`,
+`tipple db introspect`, query output, and errors show `user:***@host` and mask
+`password=`/`token=` query parameters. Passwords in PostgreSQL URLs are moved
+to `PGPASSWORD` for the `psql` child process instead of appearing in argv.
 
 ### `[remote]`
 
@@ -571,6 +661,8 @@ with the working directory mapped below the mount or remote root.
 | `remote.ssh.options` | array | `[]` | extra `ssh` options such as `["-o", "StrictHostKeyChecking=accept-new"]` |
 | `remote.ssh.sync` | bool | `false` | run `rsync -az --delete` before each SSH command |
 | `remote.ssh.timeout_ms` | integer | `120000` | SSH/sync timeout |
+| `remote.ssh_profile` | string | unset | name of a profile under `remote.ssh_profiles` that replaces `remote.ssh` |
+| `remote.ssh_profiles` | table | `{}` | named SSH host profiles (`[remote.ssh_profiles.<name>]` uses the same keys as `remote.ssh`) |
 
 ```toml
 [remote]
@@ -586,6 +678,17 @@ remote_root = "/srv/app"
 sync = true
 ```
 
+SSH connections default to `-o BatchMode=yes` and
+`-o StrictHostKeyChecking=accept-new` so a new host answers host-key
+verification automatically and never blocks on a password prompt; supply your
+own `BatchMode` or `StrictHostKeyChecking` entry in `remote.ssh.options` to
+override either. `remote.ssh_profile` selects one of the named
+`[remote.ssh_profiles.<name>]` entries as the active SSH host configuration
+(`remote.ssh` remains the configuration when no profile is selected), and a
+missing profile is reported with the available names. `tipple remote copy`
+moves files in either direction with `scp -r` using the same profile, options,
+and timeout.
+
 The `devcontainer` target discovers `.devcontainer/devcontainer.json` (or
 `.devcontainer.json`), honouring `image`, `build.dockerfile`/`build.context`
 (image built once as `tippletree-devcontainer-<hash>`), `workspaceFolder`,
@@ -593,6 +696,56 @@ The `devcontainer` target discovers `.devcontainer/devcontainer.json` (or
 the persistent shell session is bypassed for remote targets. SSH commands run
 `cd <remote_root>/<relative cwd> && bash -s` with the command on stdin; with
 `sync = true` the workspace is rsynced to `remote_root` first.
+
+### `.tippletree/environment.toml`
+
+A checked-in per-repository container environment. When the file is present
+anywhere in the workspace ancestry and `remote.target` is `local`, the `shell`
+tool starts one container for the task (`docker run -d --rm ... sleep infinity`
+or `docker compose run -d ... sleep infinity`) with the repository root mounted
+at `workdir`, executes every command through `docker exec`, and removes the
+container when the task ends. Commands time out after `timeout_ms` (124 on
+timeout). `tipple container status` and `tipple container run` use the same
+lifecycle for one-off commands.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `image` | string | unset | image for the task container |
+| `dockerfile` | string | unset | Dockerfile built once as `tippletree-env-<hash>` and used as the image |
+| `compose` | string | unset | docker compose file for the task container (requires `service`) |
+| `service` | string | unset | compose service to run |
+| `container` | string | unset | existing container to `docker exec` into (no start or cleanup) |
+| `workdir` | string | `"/workspace"` | absolute mount point and working directory inside the container |
+| `env` | table | `{}` | extra `-e KEY=VALUE` environment variables |
+| `mounts` | array | `[]` | extra `-v` mount arguments |
+| `network` | string | unset | `--network` value such as `none` or `bridge` |
+| `extra_args` | array | `[]` | extra arguments passed to the runtime before the image or service |
+| `timeout_ms` | integer | `120000` | start, build, and command timeout in milliseconds |
+
+```toml
+image = "rust:1.93"
+workdir = "/workspace"
+
+[env]
+RUST_BACKTRACE = "1"
+```
+
+Exactly one of `image`, `dockerfile`, `compose`, or `container` must be set;
+unknown keys and invalid combinations are reported with the file path and
+field name, and a missing Docker runtime or unreachable daemon produces a clean
+error instead of falling back to the host shell.
+### `[marketplace]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `index` | string | unset | marketplace index location: a local path, `file://` URL, or `https://` URL; `tipple plugins search` reads it, and `--index` overrides it per call |
+
+```toml
+[marketplace]
+index = "https://example.test/tippletree/index.json"
+```
+
+See [plugins.md](plugins.md) for the index format and search behaviour.
 
 ### `[local]`
 
@@ -656,7 +809,13 @@ The approval overlay's `a` ("always allow this pattern") appends a matching
 allow rule here and saves the config; `/permissions` in the TUI can cycle rule
 decisions or remove session-only grants.
 
-#### Custom tools: `[tools.custom.<name>]`
+#### Custom tools: `[tools.custom.<name>]` and `.tippletree/tools/*.toml`
+
+Custom tools can also live in tool files: `$XDG_CONFIG_HOME/tippletree/tools/<name>.toml`
+(global) and `.tippletree/tools/<name>.toml` (project, wins on name clashes),
+with the file stem as the tool name unless `name` is set. They take the same
+keys as `[tools.custom.<name>]`; list or check them with `tipple tools`, and
+`tipple tools new <name>` writes a template.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -741,6 +900,24 @@ See [shell.md](shell.md).
 | `timeout` | milliseconds | `10000` | timeout for each debug adapter request |
 
 See [debugging.md](debugging.md).
+
+### `[lsp]` and `[[lsp.server]]`
+
+Map file extensions to language server commands for the `lsp` tool and
+automatic diagnostics.
+
+| Field | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `servers` | array | `[]` | list of `[[lsp.server]]` entries checked in order |
+| `timeout_secs` | integer | `30` | request timeout for a language server call |
+| `diagnostics_timeout_secs` | integer | `15` | reserved for diagnostics waits |
+
+Each `[[lsp.server]]` entry has `command` (required), `args`, `extensions`
+(lowercased, with or without a leading dot), and optional `env` key/value
+pairs. The first matching entry wins; when nothing matches, the built-in
+detection for TypeScript, Python, Go, and Rust runs. See
+[lsp.md](lsp.md) for the client handshake, cancellation, and shutdown
+behavior.
 
 ### `[mcp.<name>]`
 
@@ -950,7 +1127,16 @@ The context window comes from the active model's catalog entry (versioned and
 provider-qualified model ids resolve to the same entry) and follows model
 fallbacks. The loop reports live context usage after each provider response
 and after compaction; `/compact` in the TUI and chat mode runs the same
-compaction routine on demand.
+compaction routine on demand, and `/compact preview` prints what will be kept,
+what will be summarized or dropped, the token budget, and the pinned facts
+without changing the conversation.
+
+Compaction v2 is budget-aware: the compacted transcript must fit within
+`threshold × context window` tokens, and when recent turns alone exceed that
+budget the oldest kept turns move into the summary until it fits. Each
+compaction keeps the first task statement, open file paths, and lines starting
+with `Decision:`/`Decided:` verbatim in the summary header, plus per-file
+memory snippets naming the tool actions seen for each path.
 
 ### `[sessions]`
 
@@ -1217,6 +1403,56 @@ turn stops with a notice naming the cap. Raise `[budget] session_usd` or
 The TUI `/usage` panel and `tipple usage` read the ledger to report totals
 for today, the last days, and by model and provider.
 
+### `[multi_repo]`
+
+Repositories used by `tipple multi`.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `repos` | array of strings | `[]` | repository directories (absolute, or relative to the current directory) |
+| `base` | string | unset | base branch for the pull requests opened in each repository |
+
+```toml
+[multi_repo]
+repos = ["../api", "../web"]
+base = "main"
+```
+
+### `[workspace]`
+
+Points this machine at a shared team workspace folder (`tipple workspace`).
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `path` | string | unset | folder holding `workspace.toml`, `memory.md`, `permissions.toml`, `members.toml`, and `sessions/` |
+| `user` | string | unset | member name used when checking workspace roles (falls back to `TIPPLE_WORKSPACE_USER`, then `$USER`) |
+
+```toml
+[workspace]
+path = "/shared/team-workspace"
+user = "alice"
+```
+
+`tipple workspace init <name>` writes this key for you; the default location
+is `$XDG_STATE_HOME/tippletree/workspaces/<name>`.
+
+### `[sync_server]`
+
+Sync hub settings written by `tipple sync connect <url> <token>`.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `url` | string | unset | hub base URL, e.g. `http://hub.local:8787` |
+| `token` | string | unset | bearer token the hub expects (or `TIPPLETREE_SYNC_TOKEN`) |
+| `workspace` | string | `default` | workspace name the records are stored under |
+
+```toml
+[sync_server]
+url = "http://hub.local:8787"
+token = "…"
+workspace = "team"
+```
+
 ### `[sync]`
 
 Settings and session sync through a git remote you own (`tipple sync`).
@@ -1237,9 +1473,10 @@ sessions = true
 ```
 
 The synced copy of `config.toml` never carries credentials: `api_key`,
-`bearer_token`, `github_token`, `linear_api_key`, and MCP `env`/`headers`
-values are written as `<redacted>`. Pulling merges the remote settings into the
-local file and keeps the local secrets, and `secrets.toml` is never synced.
+`bearer_token`, `github_token`, `linear_api_key`, `sync_server.token`, and MCP
+`env`/`headers` values are written as `<redacted>`. Pulling merges the remote
+settings into the local file and keeps the local secrets, and `secrets.toml` is
+never synced.
 
 ## `tui.toml`
 
@@ -1296,4 +1533,7 @@ Read the diff and report concrete issues.
 | `TIPPLE_TREE_SCREEN_READER=1` (or `TIPPLETREE_SCREEN_READER`) | screen reader mode: high contrast, reduced motion, reply announcements |
 | `NO_COLOR=1` | monochrome TUI theme (no colour codes; bold and underline kept) |
 | `TIPPLE_TREE_THEME=<name>` (or `TIPPLETREE_THEME`) | TUI theme override (same as `--theme`) |
+| `TIPPLETREE_NOTIFY_SOUND` | enable or disable the TUI notification sound for this run (`0`/`false` to mute) |
+| `TIPPLETREE_GITHUB_API` (or `GITHUB_API_URL`) | GitHub API base URL for the issue tools, e.g. a GitHub Enterprise host |
+| `TIPPLETREE_LINEAR_ENDPOINT` (or `LINEAR_ENDPOINT`) | Linear GraphQL endpoint for the issue tools |
 | `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `HOME` | change where config and state are read and written |

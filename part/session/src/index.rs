@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::SessionError;
 use crate::store::{
-    extract_snippet, searchable_text, SessionSearchFilter, SessionSearchResult, SessionState,
-    SessionStore,
+    extract_snippet, searchable_text, RawLine, SessionSearchFilter, SessionSearchResult,
+    SessionState, SessionStore,
 };
 
 const INDEX_VERSION: u32 = 1;
@@ -41,6 +41,10 @@ struct IndexSession {
     model: String,
     updated_at: u64,
     docs: Vec<u32>,
+    #[serde(default)]
+    indexed_bytes: u64,
+    #[serde(default)]
+    messages: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -226,22 +230,23 @@ impl SessionIndex {
         let store = SessionStore::new(&self.root);
         let mut state_cache: HashMap<String, SessionState> = HashMap::new();
         let mut seen_sessions: HashSet<String> = HashSet::new();
-        let message_best: HashMap<String, (u32, f64)> = scored
-            .iter()
-            .filter(|(doc_id, _)| {
-                index
-                    .docs
-                    .get(*doc_id as usize)
-                    .map(|doc| !doc.title)
-                    .unwrap_or(false)
-            })
-            .filter_map(|(doc_id, score)| {
-                index
-                    .docs
-                    .get(*doc_id as usize)
-                    .map(|doc| (doc.session.clone(), (*doc_id, *score)))
-            })
-            .collect();
+        let mut message_best: HashMap<String, (u32, f64)> = HashMap::new();
+        for (doc_id, score) in &scored {
+            let Some(doc) = index.docs.get(*doc_id as usize) else {
+                continue;
+            };
+            if doc.title {
+                continue;
+            }
+            message_best
+                .entry(doc.session.clone())
+                .and_modify(|current| {
+                    if *score > current.1 {
+                        *current = (*doc_id, *score);
+                    }
+                })
+                .or_insert((*doc_id, *score));
+        }
         let mut results = Vec::new();
         for (raw_doc_id, raw_score) in scored {
             let mut doc_id = raw_doc_id;
@@ -331,6 +336,9 @@ impl SessionIndex {
     fn index_session(&self, index: &mut IndexFile, id: &str) -> Result<(), SessionError> {
         let path = self.root.join(format!("{id}.jsonl"));
         let (size, mtime) = stamp(&path)?;
+        if self.index_tail(index, id, &path, size, mtime) {
+            return Ok(());
+        }
         let store = SessionStore::new(&self.root);
         let state = store.load(id)?;
         remove_session(index, id);
@@ -357,6 +365,7 @@ impl SessionIndex {
                 ));
             }
         }
+        let message_count = state.messages.len();
         for (turn, message) in state.messages.iter().enumerate() {
             let text = searchable_text(message);
             let tokens = tokenize(&text);
@@ -386,9 +395,115 @@ impl SessionIndex {
                 model: state.model,
                 updated_at: state.updated_at,
                 docs: doc_ids,
+                indexed_bytes: size,
+                messages: message_count as u32,
             },
         );
         Ok(())
+    }
+
+    fn index_tail(
+        &self,
+        index: &mut IndexFile,
+        id: &str,
+        path: &Path,
+        size: u64,
+        mtime: u64,
+    ) -> bool {
+        let Some(mut entry) = index.sessions.remove(id) else {
+            return false;
+        };
+        let done = self.index_tail_entry(index, &mut entry, id, path, size, mtime);
+        index.sessions.insert(id.to_string(), entry);
+        done
+    }
+
+    fn index_tail_entry(
+        &self,
+        index: &mut IndexFile,
+        entry: &mut IndexSession,
+        id: &str,
+        path: &Path,
+        size: u64,
+        mtime: u64,
+    ) -> bool {
+        if entry.indexed_bytes == 0 && entry.size == 0 && entry.docs.is_empty() {
+            return false;
+        }
+        if entry.indexed_bytes == size && entry.mtime == mtime {
+            return true;
+        }
+        let start = entry.indexed_bytes;
+        if start == 0 || size < start || size == start {
+            return false;
+        }
+        let Ok(bytes) = fs::read(path) else {
+            return false;
+        };
+        if bytes.len() as u64 != size {
+            return false;
+        }
+        let Ok(tail) = std::str::from_utf8(&bytes[start as usize..]) else {
+            return false;
+        };
+        let Some(end) = tail.rfind('\n') else {
+            return true;
+        };
+        let complete = &tail[..=end];
+        let mut messages: Vec<(u64, String)> = Vec::new();
+        let mut updated_at = entry.updated_at;
+        for line in complete.lines() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            match serde_json::from_str::<RawLine>(line) {
+                Ok(RawLine::Message { ts, message }) => {
+                    updated_at = updated_at.max(ts);
+                    messages.push((ts, searchable_text(&message)));
+                }
+                Ok(RawLine::Usage { ts, .. })
+                | Ok(RawLine::Todos { ts, .. })
+                | Ok(RawLine::AgentMode { ts, .. }) => {
+                    updated_at = updated_at.max(ts);
+                }
+                Ok(RawLine::Custom { ts, name, .. }) => {
+                    if name == "title" || name == "compaction" {
+                        return false;
+                    }
+                    updated_at = updated_at.max(ts);
+                }
+                Ok(RawLine::Meta { .. }) => return false,
+                Err(_) => return false,
+            }
+        }
+        let mut turn = entry.messages as usize;
+        for (ts, text) in messages {
+            let tokens = tokenize(&text);
+            if tokens.is_empty() {
+                turn += 1;
+                continue;
+            }
+            let doc_id = add_doc(
+                index,
+                IndexDoc {
+                    session: id.to_string(),
+                    turn,
+                    title: false,
+                    length: tokens.len() as u32,
+                    ts,
+                },
+                &tokens,
+                1,
+            );
+            entry.docs.push(doc_id);
+            turn += 1;
+        }
+        entry.messages = turn as u32;
+        entry.updated_at = updated_at;
+        entry.indexed_bytes = start + complete.len() as u64;
+        entry.size = size;
+        entry.mtime = mtime;
+        true
     }
 
     fn session_files(&self) -> Result<BTreeMap<String, (u64, u64)>, SessionError> {
@@ -763,5 +878,44 @@ mod tests {
         assert_eq!(limited.len(), 1);
         let stats = SessionIndex::new(&dir.path).refresh().unwrap();
         assert_eq!(stats.sessions, 2);
+    }
+
+    #[test]
+    fn title_hits_report_the_best_message_score() {
+        let dir = TestDir::new("best");
+        let store = SessionStore::new(&dir.path);
+        let session = store.create("/work/a", "model-a").unwrap();
+        session.set_title("cache report").unwrap();
+        session
+            .append_message(&Message::user(
+                "cache mentioned once among plenty of other words here",
+            ))
+            .unwrap();
+        session
+            .append_message(&Message::user("cache cache cache"))
+            .unwrap();
+        let index = SessionIndex::new(&dir.path);
+        index.reindex().unwrap();
+        let results = index
+            .search("cache", &SessionSearchFilter::default(), 0)
+            .unwrap();
+        assert_eq!(results.len(), 1);
+        let file = index.load_file().unwrap();
+        let candidates: BTreeSet<u32> = file
+            .docs
+            .iter()
+            .enumerate()
+            .filter(|(_, doc)| !doc.title && doc.session == *session.id())
+            .map(|(position, _)| position as u32)
+            .collect();
+        let best = score(&file, &["cache".to_string()], candidates)
+            .into_iter()
+            .map(|(_, score)| score)
+            .fold(f64::MIN, f64::max);
+        assert!(
+            (results[0].score - best).abs() < 1e-9,
+            "title hit scored {} instead of the best message score {best}",
+            results[0].score
+        );
     }
 }

@@ -28,12 +28,44 @@ pub fn char_width(ch: char) -> usize {
     let code = ch as u32;
     if ch.is_control()
         || (0x0300..=0x036f).contains(&code)
+        || (0x0483..=0x0489).contains(&code)
+        || (0x0591..=0x05bd).contains(&code)
+        || code == 0x05bf
+        || (0x05c1..=0x05c2).contains(&code)
+        || (0x05c4..=0x05c5).contains(&code)
+        || code == 0x05c7
+        || (0x0610..=0x061a).contains(&code)
+        || (0x064b..=0x065f).contains(&code)
+        || code == 0x0670
+        || (0x06d6..=0x06dc).contains(&code)
+        || (0x06df..=0x06e4).contains(&code)
+        || (0x06e7..=0x06e8).contains(&code)
+        || (0x06ea..=0x06ed).contains(&code)
+        || code == 0x0711
+        || (0x0730..=0x074a).contains(&code)
+        || (0x07a6..=0x07b0).contains(&code)
+        || (0x0900..=0x0902).contains(&code)
+        || code == 0x093a
+        || code == 0x093c
+        || (0x0941..=0x0948).contains(&code)
+        || code == 0x094d
+        || (0x0951..=0x0957).contains(&code)
+        || (0x0962..=0x0963).contains(&code)
+        || code == 0x0e31
+        || (0x0e34..=0x0e3a).contains(&code)
+        || (0x0e47..=0x0e4e).contains(&code)
         || (0x1ab0..=0x1aff).contains(&code)
         || (0x1dc0..=0x1dff).contains(&code)
         || (0x200b..=0x200f).contains(&code)
         || (0x20d0..=0x20ff).contains(&code)
+        || (0x3099..=0x309a).contains(&code)
+        || (0xfe00..=0xfe0f).contains(&code)
         || (0xfe20..=0xfe2f).contains(&code)
         || code == 0xfeff
+        || (0x1f3fb..=0x1f3ff).contains(&code)
+        || code == 0xe0001
+        || (0xe0020..=0xe007f).contains(&code)
+        || (0xe0100..=0xe01ef).contains(&code)
     {
         return 0;
     }
@@ -54,6 +86,8 @@ pub fn char_width(ch: char) -> usize {
     1
 }
 
+pub const MAX_COMBINING: usize = 2;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cell {
     pub ch: char,
@@ -61,6 +95,8 @@ pub struct Cell {
     pub bg: Color,
     pub attrs: Attrs,
     pub width: u8,
+    pub combining: [char; MAX_COMBINING],
+    pub combining_len: u8,
 }
 
 impl Default for Cell {
@@ -71,6 +107,8 @@ impl Default for Cell {
             bg: Color::Default,
             attrs: Attrs::default(),
             width: 1,
+            combining: ['\0'; MAX_COMBINING],
+            combining_len: 0,
         }
     }
 }
@@ -91,7 +129,23 @@ impl Cell {
             bg: self.bg,
             attrs: self.attrs,
             width: 0,
+            ..Self::default()
         }
+    }
+
+    pub fn combining(&self) -> &[char] {
+        let len = (self.combining_len as usize).min(MAX_COMBINING);
+        &self.combining[..len]
+    }
+
+    pub fn push_combining(&mut self, ch: char) -> bool {
+        let len = self.combining_len as usize;
+        if len >= MAX_COMBINING {
+            return false;
+        }
+        self.combining[len] = ch;
+        self.combining_len = (len + 1) as u8;
+        true
     }
 
     pub fn with_fg(mut self, fg: Color) -> Self {
@@ -242,12 +296,20 @@ impl Buffer {
         }
         let mut next = vec![Cell::default(); width.saturating_mul(height)];
         for y in 0..height.min(self.height) {
-            for x in 0..width.min(self.width) {
+            let copy_width = width.min(self.width);
+            for x in 0..copy_width {
                 if let (Some(cell), Some(slot)) = (
                     self.cells.get(y * self.width + x),
                     next.get_mut(y * width + x),
                 ) {
                     *slot = *cell;
+                }
+            }
+            if width > 0 && copy_width == width {
+                if let Some(slot) = next.get_mut(y * width + width - 1) {
+                    if slot.width == 2 {
+                        *slot = Cell::default();
+                    }
                 }
             }
         }
@@ -323,5 +385,29 @@ mod tests {
         assert_eq!(buffer.cell(1, 1).unwrap().ch, 'z');
         assert_eq!(buffer.cell(2, 1), None);
         assert!(buffer.dirty().is_some());
+    }
+
+    #[test]
+    fn char_width_counts_emoji_modifiers_and_marks_as_zero() {
+        assert_eq!(char_width('\u{1f3fd}'), 0);
+        assert_eq!(char_width('\u{fe0f}'), 0);
+        assert_eq!(char_width('\u{0301}'), 0);
+        assert_eq!(char_width('\u{05bf}'), 0);
+        assert_eq!(char_width('👍'), 2);
+        let width: usize = "👍🏽".chars().map(char_width).sum();
+        assert_eq!(width, 2);
+        let accent: usize = "e\u{0301}".chars().map(char_width).sum();
+        assert_eq!(accent, 1);
+    }
+
+    #[test]
+    fn resize_truncating_a_wide_char_leaves_a_blank_cell() {
+        let mut buffer = Buffer::new(4, 1);
+        buffer.set(2, 0, Cell::new('界'));
+        assert_eq!(buffer.cell(3, 0).unwrap().width, 0);
+        buffer.resize(3, 1);
+        let cell = buffer.cell(2, 0).unwrap();
+        assert_eq!(cell.ch, ' ');
+        assert_eq!(cell.width, 1);
     }
 }

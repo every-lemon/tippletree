@@ -65,7 +65,18 @@ tipple env run test --dry-run
   commands without running them.
 
 `tipple init` creates `.tippletree/env.md` with empty `Setup` and `Test`
-templates alongside `.tippletree/memory.md`.
+templates alongside `.tippletree/memory.md`. A worked multi-recipe example
+lives at `examples/tippletree/env.md`; see [examples.md](examples.md).
+
+## Container environments
+
+For a repository that should run shell tools inside Docker, add
+`.tippletree/environment.toml` next to `env.md`. It defines the image,
+Dockerfile, existing container, or docker compose service plus the workspace
+mount and timeout; see [configuration.md](configuration.md) for every key.
+The `shell` tool starts a task container on first use and removes it when the
+task ends, and `tipple container status` / `tipple container run` do the same
+from the CLI. See [container.md](container.md).
 
 ## Related docs
 

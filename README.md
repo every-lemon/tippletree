@@ -24,8 +24,9 @@ macOS, x86_64 or aarch64), verifies it against the published SHA256 file,
 installs `tipple` into `~/.local/bin` (use `--prefix DIR` to change that),
 and links `tt` beside it. `--version vX.Y.Z` pins a release. Releases also
 ship aarch64 Linux, macOS (Apple silicon and Intel), and Windows x86_64
-builds; see [docs/install.md](docs/install.md) for manual install, portable
-mode, and update details.
+builds, and every archive carries the man pages, shell completions, and docs
+beside the binary; see [docs/install.md](docs/install.md) for manual install,
+portable mode, and update details.
 
 ## Quick start
 
@@ -48,6 +49,7 @@ writes `config.toml` for you.
 | --- | --- |
 | `tipple init [path] [--global] [--force]` | Scaffold `.tippletree/` (agents, commands, skills, memory, env) and `TIPPLE.md`, or global config files |
 | `tipple env list\|show <name>\|run <name> [--dry-run]` | List, show, or run environment recipes from `.tippletree/env.md`; recipes are also listed in the agent system prompt |
+| `tipple db list\|introspect\|query\|migrate` | Database clients for SQLite and PostgreSQL: redacted connection list, tables/columns/indexes introspection, read-only query runner with row limits, and migration drafting with `--apply`; connections live under `[databases.<name>]` |
 | `tipple telemetry [summary [--json]\|clear]` | Show or clear local-only telemetry events under the state dir |
 | `tipple bug bundle [--out <path>]` | Write a redacted diagnostic archive (doctor report, redacted config, telemetry summary, newest log tail) |
 | `tipple migrate [--global] [--apply] [--force] [--json]` | Import `CLAUDE.md`, `.cursorrules`, `.cursor/rules/*.mdc`, `AGENTS.md`, Copilot instructions, and Codex config into `TIPPLE.md` and `config.toml` (dry run unless `--apply`) |
@@ -56,16 +58,26 @@ writes `config.toml` for you.
 | `tipple run [prompt]` | One-shot agent run; flags `--model`, `--provider`, `--cwd`, `--max-turns`, `--subagent <agent>`, `--team <team>`, `--image <path>` (repeatable), `--resume <session>`, `--agent <name>`, `--demo`, `--json`, `--override-second-opinion <reason>` |
 | `tipple run --resume <id>` (no prompt) | Crash recovery: resume an interrupted turn from its last persisted message, repairing orphaned tool calls |
 | `tipple review --diff [--override-reason <reason>]` | Run the second-opinion review gate manually on the working-tree diff |
+| `tipple review --bots [--bot <name>] [--json] [--pr <number>]` | Multi-bot review fan-out over the working-tree diff: built-in correctness, security, tests, performance, and docs reviewers (`[review_bots]` config), findings deduplicated and ranked by severity with file:line anchors, `--pr` posts inline PR comments |
 | `tipple fix-last [--dry-run] [--run] [--json]` | Explain the last failed shell command (from the shell tool `last-error.json` record or the `tipple shell-hook` terminal hook) and propose a corrected command |
+| `tipple record-last --exit-code <n> [--output <text>] [--cwd <path>] -- <command>` | Record a failed command (and its output) so `tipple fix-last` can explain it; `tipple shell-hook <bash\|zsh\|fish>` prints the shell hook that calls it after a non-zero exit |
 | `tipple approvals [--threshold N] [--apply] [--json] [--clear]` | Approval telemetry: summarize noted allow/deny decisions and suggest `[tools.rules]` policy rules for what you always approve |
+| `tipple checklist [--json] [path]` | Show the per-repo review checklist from `.tipple/review.md`, which is added to the agent system prompt and checked by the second-opinion reviewer |
 | `tipple explain [path] [--json] [--ask <question>]` | Repository onboarding overview: languages, top directories, manifests with build/test commands, entry points, tests, docs, CI, and project guidance; `--ask` answers a question with the read-only `explore` agent grounded in the overview |
 | `tipple testgen [--top <n>] [--target <pct>] [--dry-run] [--no-verify]` | Coverage-guided test generation: rank the least-covered source files with their uncovered line ranges, run the `testgen` agent to write tests, and report the coverage delta |
+| `tipple test affected [--base <ref>] [--dry-run] [--json]` | Run only the tests that cover changed files, mapping changed paths to cargo packages/test targets and module test files and falling back to the full suite when no target matches |
+| `tipple test loop [--target <pct>] [--max-iterations <n>] [--file <path>] [--no-agent] [--json]` | Coverage-guided fix loop: report uncovered line ranges in the files just edited, run the `testgen` agent to close them, and stop on target reached, failing tests, no progress, or the iteration limit |
 | `tipple run --long` / `tipple sessions long <id>` | Bounded autonomous long sessions with start/min/max timing, budgets, tick cadence, stop reasons, persistent log/report, and resumable state |
 | `tipple chat` (`tipple -i`) | Line-based interactive chat: streaming output, multiline input, slash commands (`/model`, `/agent`, `/compact`, `/sessions`, `/resume`, `/new`, `/help`, `/quit`), persisted sessions, `--resume <id>` |
 | `tipple serve [--model <name>] [--provider <p>] [--agent <name>]` | Headless JSON-RPC 2.0 app-server on stdin/stdout for editor integrations; honours `--cwd` and `--demo`, streams turn notifications, relays permission requests, and exits cleanly when stdin closes |
 | `tipple serve --web [--host <addr>] [--port <port>] [--token <token>]` | Serve the embedded, token-authenticated browser UI from the same app-server over HTTP/SSE (`/ui`); defaults to `127.0.0.1:8787` |
 | Approval forwarding to a phone | `[approval_push]` pushes each `permission/request` to an ntfy topic or JSON webhook with a mobile `/approve` link; Approve once / Always allow / Deny on the phone answers the same approval gate, with `--timeout_secs` auto-deny and `approval/pending`, `approval/pushed`, `approval/resolved` events |
-| `tipple models [provider \| roles]` | List the provider catalog and configured default, or show the model role table and fallbacks |
+| `tipple git <args>` | Run git commands in the workspace with the `git` args passed through |
+| `tipple sync [run\|status\|pull\|push\|remote <url>]` | Sync settings and sessions across machines through a git remote (`--json` for the summary) |
+| `tipple workspace init\|status\|share\|sessions\|memory\|permissions\|members\|apply` | Team workspace folder for shared sessions, memory, tool permissions, and members (`[workspace] path`) |
+| `tipple multi "<prompt>" [--repo <path>]... [--no-pr] [--json] [--list] [--manifest <file>]` | Run one prompt across several repositories and open pull requests linked to one another, or list the repositories from a `.tippletree/repos.toml` workspace manifest |
+| `tipple tools [list [--json]\|validate [file]\|new <name>]` | List, validate, or scaffold TOML-defined custom tools from tool files and `[tools.custom]` |
+| `tipple models [provider \| roles \| routes]` | List the provider catalog and configured default, show the model role table and fallbacks, or explain resolved routing policy tiers with reasons |
 | `tipple bench run\|report\|pick` | Score several `provider/model` routes on an eval suite from your repo, rank them by pass rate, cost, and speed, and write the winner into `[roles]` for a role |
 | `tipple local status\|launch\|use` | Local model support for Ollama and llama.cpp servers: probe the endpoint, list models, start `llama-server` with `[local]` GPU offload flags (`gpu_layers`, `ctx_size`, `threads`, `flash_attn`), and point the default provider at the local model |
 | `tipple mcp list\|add\|remove\|test\|catalog\|install` | Manage MCP servers and test stdio/HTTP connections; `catalog` browses well-known servers and `install` adds one (with `--env KEY=VALUE` for its tokens); tools register as `mcp__<server>__<tool>` under normal permissions |
@@ -76,56 +88,84 @@ writes `config.toml` for you.
 | `tipple pr narrative` | Generate a PR narrative from the branch diff and linked issue: commits, files grouped by area with line counts, verification steps inferred per changed crate, risk notes (workflow, config, security, dependencies, broad changes), and `Fixes`/`Closes` linking from `--issue` or branch codes (`--base`, `--title`, `--verify`, `--out`, `--json`); also chat `/pr narrative` and app-server `pr/narrative`; used as the default body for `tipple pr create` |
 | `tipple pr review <number>` | PR review assistant: groups review/issue comments by file and line, skips bots and resolved threads, lists them as a dry run, and with `--apply` applies GitHub suggestion blocks, commits, pushes, replies in-thread, resolves threads, and re-requests review; also `/pr review <n>` in chat/TUI and app-server `pr/review` with progress notifications |
 | `tipple ci watch <number>` | Watch a PR's CI checks, report state changes, map failures to files/tests, and attempt fixes on the branch with a hard attempt cap (`--once`, `--no-fix`, `--interval`, `--max-attempts`, `--json`); says so plainly when the repo has no workflows; also chat/TUI `/ci watch <n>` (TUI status bar indicator) and app-server `ci/watch` with `ci/status`, `ci/failure`, `ci/fix`, `ci/result` notifications |
-| `tipple issue list\|show\|create\|comment\|close\|label\|assign` | GitHub Issues (authenticated `gh` or REST token) and Linear (GraphQL API key) tracking: list/search, read with comments, create, comment, label, assign, close; also agent tools (`issue_list`, `issue_show`, `issue_create`, `issue_comment`, `issue_close`, `issue_label`, `issue_assign`), chat/TUI `/issue <n>`, and app-server `issue/*` with `issue/*` notifications |
-| `tipple commit-style` | Learn the repo's commit message style from history (prefixes like `Added for`, conventional commits, subject length, trailers) and suggest a subject for changed files (`--limit`, `--suggest`, `--write` to store `commit subject:` in `TIPPLE.md`, `--json`); also chat `/commit-style` and app-server `commit/style` |
+| `/commit-style [write]` (chat/TUI) | Learn the repo's commit message style from history (prefixes like `Added for`, conventional commits, subject length, trailers) and suggest a subject for changed files; `write` stores `commit subject:` in `TIPPLE.md`; app-server `commit/style` takes `limit` and `paths` and returns the style plus a suggestion |
 | `tipple issue list\|show\|create\|comment\|close\|label\|assign\|triage` | GitHub Issues (authenticated `gh` or REST token) and Linear (GraphQL API key) tracking: list/search, read with comments, create, comment, label, assign, close, and triage (rule-based labels, duplicate detection, least-loaded assignment, and a proposed plan, dry run unless `--apply`); also agent tools (`issue_list`, `issue_show`, `issue_create`, `issue_comment`, `issue_close`, `issue_label`, `issue_assign`, `issue_triage`), chat/TUI `/issue <n>`, and app-server `issue/*` with `issue/*` notifications |
-| `tipple issue list\|show\|create\|comment\|close\|label\|assign` | GitHub Issues (authenticated `gh` or REST token) and Linear (GraphQL API key) tracking: list/search, read with comments, create, comment, label, assign, close; also agent tools (`issue_list`, `issue_show`, `issue_create`, `issue_comment`, `issue_close`, `issue_label`, `issue_assign`), chat/TUI `/issue <n>`, and app-server `issue/*` with `issue/*` notifications |
 | `tipple ship [<issue>\|--pick]` | Issue-to-PR pipeline: reads the issue, plans it with the agent, implements it, runs `--test-command`, and opens a PR that closes the issue (`--label`, `--plan-only`, `--no-plan`, `--draft`, `--no-pr`, `--provider`, `--model`, `--max-turns`, `--json`); `[issue_pr]` config for `plan`, `test_command`, `draft`, `labels`, `branch_prefix` |
 | `tipple commit` | Secret scan plus commit: scans staged changes for keys, tokens, private keys, and high-entropy credentials and blocks on matches (`-m <message>`, `--all`, `--scan-only`, `--allow-secrets`, `--sign`, `--json`); also chat/TUI `/commit`, agent tools `secret_scan` and `git_commit`, and app-server `commit/scan`, `commit/create` |
 | `tipple signing [status]` / `tipple signing setup [--format ssh\|gpg]` | Show or configure commit signing: reports format, key, `commit.gpgsign`, tool availability and allowed signers; `setup` creates an SSH signing key with an allowed-signers file (`--format ssh`) or wires a GPG key id (`--format gpg --key <id>`); also chat `/signing` and app-server `signing/status` |
 | `tipple protect [branch]` | Check GitHub branch protection for a branch: required status checks, required reviews, admin enforcement, force-push and deletion rules (`--repo`, `--json`); `tipple pr create` reports the base branch protection as a note; also chat `/protect` and app-server `protection/check` |
 | `tipple sessions export\|import\|prune` | Export a session (`--format json\|md\|html\|cast\|pdf\|openai\|anthropic`, `-o file`; `cast` is an asciinema v2 replay, PDF needs `-o`), import a JSON export or OpenAI/Anthropic message files (`--format auto\|openai\|anthropic`), or prune sessions older than `--older-than <days>` |
 | `tipple sessions diff <left> <right>` | Compare two sessions step by step (text, tool calls, tool results) with `changed`/`removed`/`added` entries, per-side token/cost headers, `--only-changes`, `--ignore-whitespace`, `--include-thinking`, `--max-chars`, `--json`, `-o file`; also app-server `session/diff` |
+| `tipple replay <fixture>` | Replay a recorded session fixture offline: recorded provider responses and tool results are served in order for a byte-identical transcript, with `--prompt` to override the stored prompt and `--json` for `{ text, transcript, events }` |
+| `tipple conflicts list\|show\|resolve` | Inspect merge conflicts in the working tree and resolve a file with `--choose ours\|theirs\|union`, printing each choice, plus `--dry-run` and `--verify` to compile the affected crate |
+| `tipple artifacts` | Write brand-styled repo artifacts into one directory: an SVG architecture diagram plus mermaid source, a repository report, a changelog section, PDF exports of both, and an index page carrying the theme tokens (`--out`, `--from`, `--version`, `--json`) |
+| `tipple semver` | Public API diff between two git refs: breaking (removed or resignatured items), additive (new items) and internal changes per workspace crate, with a suggested version bump (major/minor/patch, 0.x aware) and a changelog-ready summary (`--base`, `--head`, `--json`) |
 | `tipple release` | Release assistant: reads the manifest version, computes the next version (`--bump patch\|minor\|major`, `--version`), drafts the changelog section and release notes with a compare link, and with `--apply` bumps the version, updates the changelog, commits, and tags (`--date`, `--from`, `--repo-url`, `--notes-file`, `--no-commit`, `--no-tag`, `--no-changelog`, `--allow-dirty`, `--json`) |
 | `tipple changelog` | Generate a changelog section from git commits: classifies subjects into Added/Changed/Fixed/Removed, links PR numbers, defaults the range to the latest tag..HEAD (`--from`, `--to`, `--version`, `--date`, `--include-merges`, `--repo-url`, `--write`, `--output`, `--json`), and prepends or replaces the `## Unreleased` section in `CHANGELOG.md` |
-| `tipple sessions export\|import\|prune` | Export a session (`--format json\|md`, `-o file`), import a JSON export, or prune sessions older than `--older-than <days>` |
 | `tipple sessions list --live` / `tipple attach <id>` | List sessions hosted by running servers and attach to one from another terminal over the web bridge (live transcript/events, prompts into the same session, `/detach` leaves it running) |
 | `tipple preview [list\|start\|stop\|output]` | Live preview: start a dev server as a background job, detect or take its port, wait until it listens, and print the URL (`--port`, `--name`, `--cwd`, `--timeout`); `list`, `stop <id>`, and `output <id>` manage it; also the `preview` agent tool and `[tools.preview]` config |
 | `tipple usage [--days N] [--json]` | Show spend totals by day, model, and provider from the usage ledger |
+| `tipple dashboard serve [--port 8788] [--token <token>] [--days 30] [--print-url]` | Serve the local-only, read-only web dashboard on `127.0.0.1` with sessions, cost analytics, repo health, active tasks, and recent activity; tokenised URL plus Host/Origin checks, self-contained HTML/JS embedded in the binary |
 | `tipple dashboard [path...]` | Multi-workspace dashboard: each repository's health side by side with session activity (sessions, messages, spend, tokens, last active), hotspots, and recent sessions (`--days`, `--limit`, `--session-limit`, `--no-issues`, `--json`, `--html`) |
 | `tipple health [path...]` | Repository health dashboard: test files/cases, coverage, dependency count and lockfile age, open issues, and git churn hotspots (`--days`, `--limit`, `--no-issues`, `--json`, `--html` for a self-contained dashboard across several repos); also the `repo_health` agent tool |
 | `tipple stats [--days N] [--json]` | Cost analytics from the usage ledger: spend, tokens, sessions, averages, peak day, daily series, and model/provider shares |
+| `tipple upgrades` | Propose dependency upgrades (cargo, npm, pip, go) grouped into safe and risky with changelog and advisory summaries, and apply them while running project tests (`--json`, `--apply`, `--all`, `--package`, `--timeout`) |
 | `tipple audit` | Audit dependencies for known vulnerabilities (`cargo audit`, `npm audit`, `pip-audit`, or a configured command), sorted by severity with fixed versions and advisory links (`--fix`, `--command`, `--json`); also the `dependency_audit` agent tool, chat/TUI `/audit`, and `[tools.audit]` config |
 | `tipple worklog [start\|stop\|add\|list\|summary\|status]` | Track time per session and task with a start/stop timer or manual entries, list entries with filters, and summarise totals by task and session |
 | `tipple memory [add "<text>" [--project]] [remove <index-or-text>]` | List, add, or remove persistent global/project memory entries |
 | `tipple knowledge [add \"<text>\" [--tag t] [--source s]] [search \"<query>\"] [remove <id-or-text>] [ingest [--path dir]]` | Durable project knowledge entries plus search and doc ingestion (`knowledge` agent tool, `--json` output) |
 | `tipple config [show\|validate\|migrate\|set <key> <value>\|profile ...]` | Print config path/defaults, show redacted TOML, validate values, migrate/back up config, set a scalar key, or manage named profiles per project |
-| `tipple search --semantic <query>` | Search code semantically over a lazy local chunk index with offline token ranking or local Ollama/llama.cpp embeddings (`--rebuild`, `--json`) |
+| `tipple search <query>` | Search code semantically over a lazy local chunk index with offline token ranking or local Ollama/llama.cpp embeddings (`--rebuild`, `--json`) |
 | `tipple doctor` | Diagnose config, providers, state dir, sandbox, update reachability, terminal |
-| `tipple remote status\|run\|sync` | Execute shell commands in Docker, a devcontainer, or over SSH, and sync the workspace with rsync (`--json` output) |
+| `tipple remote status\|run\|sync\|copy` | Execute shell commands in Docker, a devcontainer, or over SSH (named `remote.ssh_profiles` host profiles), sync the workspace with rsync, or copy files with `scp` (`--json` output) |
+| `tipple container status\|run` | Start a per-task container from the checked-in `.tippletree/environment.toml` (image, Dockerfile, existing container, or docker compose service), run the command inside it, and remove it on exit |
 | `[review]` mode | Hunk-by-hunk approve / reject / edit of pending file changes in the TUI and `tipple chat` |
 | `tipple hooks list` | Show configured lifecycle hooks (event, matcher, timeout, command) |
 | `tipple hooks test <event> [--tool <name>]` | Run matching hooks against a sample payload and print results |
 | `tipple undo [--list|--all] [--session <id>]` | List or revert file checkpoints from write/edit tools |
 | `tipple bisect --test <cmd>` | Auto-bisect git history in throwaway worktrees to find the breaking commit, with culprit diff and revert hint |
 | `tipple rewind [--list] [--turn <n>] [--no-files] [--session <id>]` | List session turns or rewind the workspace and transcript to the end of an earlier turn |
+| `tipple policy check <read\|write\|exec> <target>` | Dry-run the `[[policy.rules]]` allow/deny globs for a path or command and print the decision and matched rule |
+| `[policy] shell_allowlist_mode` + `shell_allowlist` | Allow configured shell command prefixes or glob patterns to run without asking while everything else asks; denies still win and `tipple policy check exec` shows the matched entry |
+| `tipple undo-tree list\|diff\|restore\|capture` | Per-turn workspace snapshots: list turns, diff a turn or one file, and restore one file or the whole tree to an earlier turn with a conflict report instead of a silent overwrite |
 | `tipple snapshot list\|create\|restore\|delete` | Snapshot the workspace tree and roll back risky shell commands; the loop snapshots automatically before destructive shell commands |
 | `tipple skills [list\|show <name>\|add <git-url>\|remove <name>\|update [name]]` | List, show, install, update, or remove skills; installs pin the fetched commit in the config skills directory |
 | `tipple plugins list\|add\|remove\|enable\|disable` | Manage `.tipple-plugin.toml` plugins that contribute skills dirs, hook entry points, and sandboxed WASM `[[tools]]` |
 | `tipple eval suites` / `tipple eval run <suite>` | Run prompt/eval regression suites (built-in `core`, `prompts`, or project `.tippletree/evals/*.toml`) in isolated workspaces with file, output, and command checks |
-| `tipple jobs list\|show <id>\|attach <id>\|kill <id>` | Manage background shell jobs that outlive a turn (registry in the state dir, output tailing, follow, kill) |
+| `tipple jobs list\|show <id>\|attach <id>\|kill <id>\|watch` | Manage background shell jobs that outlive a turn (registry in the state dir, output tailing, follow, kill, completion watch with notifications) |
 | `tipple safeguard status\|check\|log\|egress check` | Inspect the built-in Safeguard policy, classify a command or prompt, check outbound network egress, and read the audit log |
 | `tipple audit-log [--tail N] [--tool <name>] [--json]` | Read the tool-call audit log (decisions `allow`/`ask`/`deny`, session, arguments, denial reason) written by `[audit]` |
 | `tipple team list\|show <name>` | List configured `[teams.<name>]` rosters and members, or show one team's members, agent types, models, and turn budgets |
 | `tipple swarm board\|add\|claim\|done\|release\|next\|queue\|push\|merge\|cancel` | Shared task board and FIFO merge queue for parallel agents; `merge` lands queued branches in order and records conflicts |
-| `tipple watch [--max-attempts N] [--timeout-secs S] [--fix <cmd>] [--no-agent] <command>` | Re-run a failing command, hand the failure tail to the agent or `--fix`, and repeat until it passes |
+| `tipple watch [--max-attempts N] [--timeout-secs S] [--fix <cmd>] [--no-agent] [--rerun] <command>` | Re-run a failing command, hand the failure tail to the agent or `--fix`, and repeat until it passes; `--rerun` reruns the command when workspace files change |
 | `tipple agent list\|show <name>` | List built-in premade agents (`general`, `build`, `plan`, `explore`, `debug`, `review`, `test`, `docs`, `refactor`, `git`, `security`, `explain`, `perf`, `migrate`) and user-defined agents (config/project `agents/*.md`), or show one agent's metadata, tools, permissions, and prompt |
 | `tipple impact [files...] [--json]` | Map changed files to the tests likely to be affected via test naming conventions and the dependency graph (also the `test_impact` tool) |
+| `tipple hotspots [path] [--days N] [--limit N] [--json]` | Rank source files by churn times cyclomatic complexity from git history (also the `hotspots` tool) |
+| `tipple failure-log [file\|-] [--context N] [--top N] [--json]` | Parse a stack trace or CI log, resolve Rust/Python/JS/Go frames to source, rank the likely culprit, show surrounding code and the last commit that touched it |
+| `tipple snippets list\|show <name>` | List built-in and user-defined prompt snippets (`$ARGUMENTS` expansion, project snippets under `.tippletree/snippets/`) or show one snippet's prompt and source |
+| `tipple http list\|show\|run <name> [--param k=v]` | List, show, or send saved HTTP requests from `.tippletree/http-requests/*.toml` with `{{param}}` substitution (the `http_request` tool runs them by name too); `tipple http mock <routes.toml>` serves canned responses for offline runs |
+| `tipple keys list\|set <action> <chord>\|preset [name]` | List TUI keybinding actions with chords, remap one action in config, or apply a `vim`, `emacs`, `chrome`, or `default` preset |
+| `tipple themes list` | List built-in and custom themes (`dark`, `light`, `high-contrast`, `forest`, `sunset`, or a custom theme) |
+| `tipple perf run\|sample\|list` | Time hot-path workloads in ns/iter with saved baselines and regression thresholds, profile the hottest functions, or list stored baselines |
+| `tipple code-search [query...] [--rebuild] [--limit N] [--json]` | Search the tree-sitter symbol and content index for a workspace, rebuilding it on demand |
+| `tipple codemod list\|run <recipe> [--apply]` | List built-in tree-sitter migration recipes or run one, printing a diff unless `--apply` is passed |
+| `tipple docs check\|generate\|list\|site` | Generate or check the reference docs for drift and broken links, list generated docs, or build a static HTML docs site |
+| `tipple notify <message>` | Send a desktop terminal notification with an optional bell |
 | `tipple update [--check]` | Check GitHub Releases, download with SHA256SUMS verification, stage, atomically apply, and verify health (restores backup on failure) |
 | `tipple completions <shell>` | Generate bash/zsh/fish completions |
 | `tipple man [command...] [--dir <path>] [--list]` | Print or install roff man pages for `tipple` and every subcommand |
 | `tipple --version` | Print `tippletree 0.0.1` |
 | `tipple map [path] [--limit N] [--symbols N] [--json]` | Rank workspace source files by dependency centrality and print each file's symbols and dependencies (also the `repo_map` tool and the TUI Map panel tab) |
+
+### Screenshots
+
+![TippleTree welcome screen](docs/screenshots/welcome.png)
+
+![TippleTree transcript with a tool call, composer, and slash command palette](docs/screenshots/transcript.png)
+
+The captures are golden renders of the TUI through the offscreen test backend in
+`part/tui/tests/snapshot_render.rs`; refresh them with
+`scripts/render-ansi-png.py docs/screenshots/welcome.ansi docs/screenshots/welcome.png`.
 
 ### TUI highlights
 
@@ -165,6 +205,10 @@ writes `config.toml` for you.
   and `migrate` ship in the binary with prompts, tool allowlists, permission
   postures, and default model roles; user files of the same name override them
   and listings show `builtin` vs user source.
+- Prompt snippet library: built-in `explain`, `review`, `tests`, `refactor`,
+  and `commit` snippets plus user snippets in config/project `snippets/*.md`,
+  listed and shown by `tipple snippets list|show`, expandable with
+  `/snippet <name> [args]` in chat and the TUI.
 - Role-based model routing (`[roles]` planner/coder/summariser/subagent plus per-tool overrides): per-role provider, model, reasoning effort, ordered fallback routes with backoff, auth-failure reporting, cost-aware summariser defaults, and `tipple models roles`.
 - Policy presets (`strict` / `balanced` / `yolo`) that set a baseline for tool
   permissions, Safeguard mode, subagents, and auto-PR, plus a JSONL tool-call
@@ -199,6 +243,9 @@ writes `config.toml` for you.
   [docs/shell.md](docs/shell.md).
 - Repo map: `repo_map` tool, `tipple map`, and the TUI Map panel tab list each supported source file's symbols and resolved dependencies, ranked by dependency centrality (PageRank over the file graph); see [docs/repo-map.md](docs/repo-map.md).
 - Test-impact mapping: `test_impact` tool and `tipple impact [files...] [--json]` map changed files to the tests likely affected by naming convention (Rust, TypeScript/JavaScript, Python, Go) and by the dependency graph; see [docs/test-impact.md](docs/test-impact.md).
+- Hotspot analysis: `hotspots` tool and `tipple hotspots [path] [--days N] [--limit N] [--json]` rank source files by git churn times tree-sitter cyclomatic complexity; see [docs/hotspots.md](docs/hotspots.md).
+- HTTP client tool: `http_request` calls an HTTP API with method, URL, query, headers, JSON/form/text body, timeout and redirect control, auth resolved from an `env:`/`[secrets] refs` reference, and responses with secrets, cookies, and API-key headers redacted to `***`; see [docs/http-client.md](docs/http-client.md).
+- Failure log analyzer: `tipple failure-log [file|-] [--context N] [--top N] [--json]` extracts frames from Rust panics, Cargo test failures, Python tracebacks, JavaScript/TypeScript stacks, Go panics, and compiler errors, resolves them to workspace source with context lines and the last commit per file, and ranks likely culprits; see [docs/commands.md](docs/commands.md).
 - Structural search and AST edits: `ast_search` (tree-sitter queries across
   Rust, TypeScript/JavaScript, Python, and Go) and `ast_edit` (capture-based
   replacements and identifier renames with preview), see
@@ -235,6 +282,12 @@ writes `config.toml` for you.
   optional `[tools.lint] auto_after_edit` appending lint issues to edit
   results, and `tipple testgen` / `--agent testgen` coverage-guided test
   writing; see [docs/quality.md](docs/quality.md).
+- Dependency upgrades: `tipple upgrades` queries `cargo update --dry-run`,
+  `npm outdated --json`, `pip list --outdated --format json`, and
+  `go list -u -m -json all`, groups proposals into safe (patch/minor) and
+  risky (major, 0.x minor) with changelog links and audit-matched advisory
+  summaries, and `--apply` runs the lockfile update per package followed by
+  the ecosystem test suite; see [docs/upgrades.md](docs/upgrades.md).
 - Dependency audit: `tipple audit` and the `dependency_audit` tool run
   `cargo audit`, `npm audit`, or `pip-audit` and return vulnerabilities sorted
   by severity with fixed versions and advisory links, with `--fix` for the
@@ -266,6 +319,11 @@ writes `config.toml` for you.
   loop to a fallback model, a short system note with the reason, original
   goal, last step, and open todos is written into the session and the running
   history so the next turn or model continues cleanly.
+- Patch tool: `patch` reviews a unified diff before writing (`apply` defaults
+  to `false` and returns per-file actions plus the resulting diff), refuses
+  the whole patch when any hunk conflicts or a file changed since it was last
+  read, and applies multi-file changes atomically with rollback if a write
+  fails partway; see [docs/patch.md](docs/patch.md).
 - Tool output compression: tool results over `[tools.tool_output] max_chars`
   (default 20,000) are saved to the state directory and replaced with a
   head/tail summary that names the stored id; the `tool_output` tool pages,
@@ -279,7 +337,8 @@ writes `config.toml` for you.
   `pyright`, `pylsp`), Go (`gopls`), and Rust (`rust-analyzer`) with
   automatic server detection, initialize/didOpen/didChange handling,
   diagnostics for edited files appended to edit results, hover, definition,
-  and document symbols; see [docs/lsp.md](docs/lsp.md).
+  document symbols, find references, multi-file rename, and code action
+  listing/apply; see [docs/lsp.md](docs/lsp.md).
 - Browser automation: `browser` drives a headless Chromium/Chrome session
   over the DevTools protocol — navigate, click, type, evaluate, read text, wait
   for selectors, set the viewport, and capture screenshots; see
@@ -305,6 +364,10 @@ writes `config.toml` for you.
   route to approve each `write`/`edit`/`apply_patch` tool call before it runs,
   rejecting unsafe changes with the reviewer's reason (set `consensus_tools`
   to change the gated tools or `block_on_unavailable` to fail closed).
+- Context compaction v2: compaction is budget-aware (`threshold × context
+  window`) and keeps the task statement, open files, decisions, and per-file
+  memory snippets verbatim in the compacted summary; `/compact preview` in the
+  TUI and chat shows what will be kept, summarized, and dropped first.
 - Failure triage: failed `shell` results append a `[failure triage]`
   classification line, and the `triage_failure` tool classifies build, test,
   permission, dependency, network, timeout, runtime, and not-found failures
@@ -429,31 +492,101 @@ markdown answer.
 
 ## Documentation
 
+Every guide lives under [docs/](docs/); `tipple docs check` keeps this index, the
+command reference, and the generated reference pages in sync.
+
+### Reference
+
 - [docs/commands.md](docs/commands.md) — every CLI command and flag with examples
-- [docs/reference/cli.md](docs/reference/cli.md) — generated CLI, tool, and slash-command reference (`tipple docs generate`, checked with `tipple docs check`)
-- `tipple docs site` — build a browsable static HTML site from these docs (`--out site`)
-- [docs/plugins.md](docs/plugins.md) — skill installs and the plugin manifest format
-- [docs/evals.md](docs/evals.md) — eval suites, checks, and regression workflow
+- [docs/examples.md](docs/examples.md) — ready-made TIPPLE.md, agents, commands, skills, env recipes, hooks, and a fully commented config.toml under [examples/](examples/README.md)
+- [docs/reference/cli.md](docs/reference/cli.md) — generated CLI reference (`tipple docs generate`)
+- [docs/reference/tools.md](docs/reference/tools.md) — generated built-in tool reference
+- [docs/reference/slash-commands.md](docs/reference/slash-commands.md) — generated TUI slash-command reference
+- `tipple docs site` — build a versioned, searchable static HTML site from these docs (`--out site`)
 - [docs/configuration.md](docs/configuration.md) — full config.toml, tui.toml, and state layout reference
+- [CHANGELOG.md](CHANGELOG.md) — what shipped in 0.0.1
+
+### Installing, architecture, and security
+
+- [docs/install.md](docs/install.md) — installing, updating, and portable mode
+- [docs/release.md](docs/release.md) — release checklist: the release assistant, tagging, archive contents, and post-release verification
+- [docs/compatibility.md](docs/compatibility.md) — compatibility matrix: OSes, terminals, providers, and models, with what CI checks
+- [docs/artifacts.md](docs/artifacts.md) — `tipple artifacts` repository bundle: architecture diagram, report, changelog, PDFs, and index page
+- [docs/semver.md](docs/semver.md) — `tipple semver` public API diff between two refs and the suggested version bump
+- [docs/architecture.md](docs/architecture.md) — workspace crates and dependency direction
+- [docs/security.md](docs/security.md) — how the harness constrains the model and tools
+- [docs/hardening.md](docs/hardening.md) — the core panic-hardening check
+- [docs/port-map.md](docs/port-map.md) — vendored upstream sources and how modules map to them
+- [docs/repo-map.md](docs/repo-map.md) — repository map: symbols, dependency graph, ranking, tool, CLI, and TUI panel
 - [docs/brand.md](docs/brand.md) — naming rules, logo files, palette, and the terminal mark
+- [docs/tui-design.md](docs/tui-design.md) — the interactive TUI design brief
+- [docs/web-ui.md](docs/web-ui.md) — the embedded browser UI served by `tipple serve --web`
+- [docs/sync-hub.md](docs/sync-hub.md) — the sync hub: `tipple sync serve`, `connect`, `upload`, `download`, records, and conflicts
+- [docs/server-protocol.md](docs/server-protocol.md) — app-server JSON-RPC methods and notifications
+
+### Agents and the workspace
+
+- [docs/agents.md](docs/agents.md) — user-defined agents and custom slash commands
+- [docs/subagents.md](docs/subagents.md) — the `task` tool and parallel subagents
+- [docs/teams.md](docs/teams.md) — agent teams with persistent teammates
+- [docs/swarm.md](docs/swarm.md) — swarm mode: shared task board and merge queue
+- [docs/shell.md](docs/shell.md) — the `shell` tool and persistent bash sessions
 - [docs/jobs.md](docs/jobs.md) — background jobs: tool, CLI, TUI panel, and app-server events
-- [docs/packages.md](docs/packages.md) — package manager tools for cargo, npm/pnpm/yarn, and pip/uv
-- [docs/testing.md](docs/testing.md) — test runner detection and the structured `test_run` tool
+- [docs/snapshots.md](docs/snapshots.md) — workspace snapshots for risky commands
+- [docs/undo-tree.md](docs/undo-tree.md) — per-turn undo tree: list turns, diff, and restore a file or the tree
+- [docs/long-session.md](docs/long-session.md) — bounded autonomous long sessions
+- [docs/watch.md](docs/watch.md) — `tipple watch` runs a failing command and keeps fixing until it passes
+- [docs/bisect.md](docs/bisect.md) — auto-bisect to blame the commit that broke a test
+- [docs/review.md](docs/review.md) — review mode: approve, reject, or edit each diff hunk, the second-opinion gate, the repo review checklist, and multi-bot review
+- [docs/hooks.md](docs/hooks.md) — lifecycle hooks under `[[hooks.entries]]`
+
+### Tools and models
+
+- [docs/ast.md](docs/ast.md) — structural search and AST edits
+- [docs/lsp.md](docs/lsp.md) — language servers for TypeScript, Python, Go, and Rust
+- [docs/debugging.md](docs/debugging.md) — debug adapter (DAP) client
+- [docs/quality.md](docs/quality.md) — lint and coverage tools
+- [docs/testing.md](docs/testing.md) — test runner detection, the structured `test_run` tool, `tipple test affected`, and the coverage loop
 - [docs/fix-build.md](docs/fix-build.md) — the `fix_build` loop over build checks and auto-fixers
+- [docs/packages.md](docs/packages.md) — package manager tools for cargo, npm/pnpm/yarn, and pip/uv
 - [docs/runtimes.md](docs/runtimes.md) — runtime detection and toolchain PATH wiring for commands
 - [docs/bootstrap.md](docs/bootstrap.md) — the `toolchain_bootstrap` tool for installing missing toolchains
-| `tipple impact [files...] [--json]` | Map changed files to the tests likely to be affected via test naming conventions and the dependency graph (also the `test_impact` tool) |
 - [docs/safeguard.md](docs/safeguard.md) — the built-in Safeguard safety layer for offensive security requests
+- [docs/code-search.md](docs/code-search.md) — the `code_search` tool and `tipple code-search` symbol index
+- [docs/kernels.md](docs/kernels.md) — the `kernel` tool for persistent python, node, and ruby sessions
 - [docs/browser.md](docs/browser.md) — the `browser` tool for headless web app testing and screenshots
 - [docs/docs-lookup.md](docs/docs-lookup.md) — the `docs_lookup` tool for std, crate, and project documentation with citations
 - [docs/data.md](docs/data.md) — the `sql` and `csv` tools for database queries and CSV analysis
 - [docs/notebook.md](docs/notebook.md) — the `notebook` tool for reading and executing Jupyter cells
-- [docs/safe-mode.md](docs/safe-mode.md) — safe mode for untrusted repositories: no network, no installs, confined writes
+- [docs/failure-triage.md](docs/failure-triage.md) — failure classification and the `triage_failure` tool
+- [docs/failure-log.md](docs/failure-log.md) — `tipple failure-log` parses stack traces and CI logs, resolves frames, and ranks the likely culprit
+- [docs/tool-output.md](docs/tool-output.md) — tool output compression for large results
+- [docs/capabilities.md](docs/capabilities.md) — the `probe_capabilities` tool for context, output limits, and tool-calling support
+- [docs/local-models.md](docs/local-models.md) — local model servers with Ollama and llama.cpp
+- [docs/bench.md](docs/bench.md) — benchmarking model routes with `tipple bench`
+- [docs/perf.md](docs/perf.md) — timing hot paths, stored baselines, and `tipple perf sample`
+- [docs/evals.md](docs/evals.md) — eval suites, checks, and regression workflow
+- [docs/mcp.md](docs/mcp.md) — MCP servers over stdio or streamable HTTP
+- [docs/plugins.md](docs/plugins.md) — skill installs and the plugin manifest format
+
+### Project setup, policy, and operations
+
+- [docs/migrate.md](docs/migrate.md) — `tipple migrate` from CLAUDE.md, Cursor, Copilot, and Codex files
+- [docs/conventions.md](docs/conventions.md) — `tipple conventions` repository conventions discovery
 - [docs/env.md](docs/env.md) — environment recipes in `.tippletree/env.md` and `tipple env`
+- [docs/container.md](docs/container.md) — container environments: `.tippletree/environment.toml`, the `shell` tool's task container, and `tipple container status|run`
+- [docs/safe-mode.md](docs/safe-mode.md) — safe mode for untrusted repositories: no network, no installs, confined writes
+- [docs/policy.md](docs/policy.md) — policy presets and the tool-call audit log
+- [docs/secrets.md](docs/secrets.md) — provider keys from 1Password or Bitwarden secret managers
+- [docs/triage.md](docs/triage.md) — `tipple issue triage` labels, duplicates, and assignment
+- [docs/health.md](docs/health.md) — `tipple health` repository health dashboard
+- [docs/dashboard.md](docs/dashboard.md) — `tipple dashboard` side-by-side workspace health and activity, HTML export, and `dashboard serve`
+- [docs/worklog.md](docs/worklog.md) — `tipple worklog` time tracking
 - [docs/telemetry.md](docs/telemetry.md) — local-only telemetry events and `tipple bug bundle`
+- [docs/smoke.md](docs/smoke.md) — the one-command smoke test for a clean checkout
 - [CHANGELOG.md](CHANGELOG.md) — what shipped in 0.0.1
-- [docs/install.md](docs/install.md), [docs/architecture.md](docs/architecture.md),
-- [docs/repo-map.md](docs/repo-map.md) — repository map: symbols, dependency graph, ranking, tool, CLI, and TUI panel
+- [docs/hotspots.md](docs/hotspots.md) — hotspot analysis: churn and complexity scoring, tool, and CLI
+- [docs/http-client.md](docs/http-client.md) — `http_request` tool: request builder, secret-referenced auth, redaction
   [docs/security.md](docs/security.md), [docs/tui-design.md](docs/tui-design.md)
 
 ## Safeguard

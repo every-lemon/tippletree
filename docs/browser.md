@@ -30,8 +30,8 @@ creates one) and attaches to it.
 | Action | Parameters | Result |
 | --- | --- | --- |
 | `navigate` | `url` | navigates, waits for `document.readyState === "complete"`, returns the final URL and title |
-| `click` | `selector` | scrolls the element into view and clicks it |
-| `type` | `selector`, `text` | focuses the input or textarea, sets the value through the native setter, and fires `input` and `change` events |
+| `click` | `selector` | rejects hidden (`display: none`, `visibility: hidden`, zero-size box) and disabled elements, scrolls the element into view, and clicks it |
+| `type` | `selector`, `text` | focuses the element and fills it according to its kind: an `<input>` or `<textarea>` through the native value setter, a `<select>` by option value or label, or a `contenteditable` element through its text; fires `input` and `change` events and errors on other elements |
 | `evaluate` | `script` | evaluates a JavaScript expression with `awaitPromise`, returning the value as text or pretty JSON |
 | `text` | optional `selector` | returns `innerText` of the element, or of `document.body` |
 | `wait_for` | `selector` | polls until the selector matches, then reports `found` |
@@ -40,8 +40,9 @@ creates one) and attaches to it.
 | `status` | none | current `location.href` and `document.title` |
 | `close` | none | shuts down the browser process and removes its temporary profile |
 
-`timeout_ms` bounds navigation and `wait_for` waits (default 15000, maximum
-120000). Navigation only accepts `http://`, `https://`, and `about:blank`;
+`timeout_ms` bounds navigation and `wait_for` waits and sets the deadline for
+each DevTools reply (default 15000, maximum 120000). Navigation only accepts
+`http://`, `https://`, and `about:blank`;
 `javascript:` and `file:` URLs are rejected. Screenshot paths go through the
 sandbox write check and parent directories are created. Tool output is capped
 at 20000 characters; the screenshot image is attached when it fits the 5 MiB
@@ -64,7 +65,11 @@ image limit.
 
 The tool speaks CDP over a minimal built-in WebSocket client: it performs the
 HTTP upgrade handshake, masks client frames, reassembles fragmented messages,
-answers ping frames, and rejects frames over 64 MiB. Each command waits for the
-matching `id` reply and ignores asynchronous protocol events. Errors from the
+answers ping frames, rejects frames over 64 MiB, and rejects a reassembled
+message past 64 MiB. The TCP connect and the upgrade handshake each stop after
+five seconds, so an endpoint that accepts the socket and never answers fails
+with `browser handshake timed out` instead of hanging. Each command waits for
+the matching `id` reply within `timeout_ms` and ignores asynchronous protocol
+events. Errors from the
 browser (missing elements, script exceptions, failed commands) come back as
 tool errors without killing the session.

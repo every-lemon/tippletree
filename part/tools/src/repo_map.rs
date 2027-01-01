@@ -554,10 +554,8 @@ fn resolve_go(dirs: &BTreeMap<String, Vec<String>>, import: &str) -> Vec<String>
             best = Some((dir_segments.len(), dir.clone()));
         }
     }
-    match best.and_then(|(_, dir)| dirs.get(&dir).cloned()) {
-        Some(files) => files,
-        None => Vec::new(),
-    }
+    best.and_then(|(_, dir)| dirs.get(&dir).cloned())
+        .unwrap_or_default()
 }
 
 fn compute_ranks(files: &[String], deps: &BTreeMap<String, Vec<String>>) -> Vec<f64> {

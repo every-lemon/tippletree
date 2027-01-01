@@ -26,8 +26,11 @@ and subagents inherit it from their parent.
 
 ## What it blocks
 
-- **Network off.** `web_fetch`, `web_search`, `issue_*`, `git_sync`, `git_pr`,
-  and all `mcp__*` tools are denied. Shell commands that reach the network are
+- **Network off.** `web_fetch`, `web_search`, `issue_*`, `issue_triage`,
+  `pr_review`, `git_sync`, `git_pr`, `browser`, `docs_lookup`, `http_request`,
+  `sql` (it can dial a remote database URL), `preview`, the package tools
+  (`package_add`, `package_remove`), `toolchain_bootstrap`, and all `mcp__*`
+  tools are denied. Shell commands that reach the network are
   denied as well: `curl`, `wget`, `nc`/`ncat`/`netcat`, `ssh`, `scp`, `sftp`,
   `rsync`, `ftp`, `telnet`, `socat`, `aria2c`, `http`/`https`, `ping`, `dig`,
   `nslookup`, `traceroute`, `nmap`, and `git clone`/`fetch`/`pull`/`push`/
@@ -51,6 +54,8 @@ and subagents inherit it from their parent.
 Ordinary development commands such as `cargo build`, `cargo test`, `npm test`,
 `git status`, `git add`, `git commit`, `ls`, and `python3 script.py` still run
 under the normal permission rules.
+
+The end-to-end test `part/cli/tests/safe_mode_e2e.rs` runs the binary in safe mode against a temp repo and checks that network commands, package installs, and out-of-workspace writes are refused with specific reasons while in-workspace writes, edits, and reads succeed.
 
 ## Limitations
 

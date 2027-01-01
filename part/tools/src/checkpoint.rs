@@ -126,8 +126,12 @@ impl CheckpointStore {
             let Some(record) = records.pop() else {
                 break;
             };
-            restore_record(&record)?;
+            let restored = restore_record(&record);
             reverted.push(record);
+            if let Err(err) = restored {
+                self.save(session, &records)?;
+                return Err(err);
+            }
         }
         self.save(session, &records)?;
         Ok(reverted)
@@ -139,13 +143,27 @@ impl CheckpointStore {
         timestamp: u64,
     ) -> Result<Vec<CheckpointRecord>, CheckpointError> {
         let records = self.list(session)?;
-        let (kept, reverted): (Vec<CheckpointRecord>, Vec<CheckpointRecord>) = records
+        let (mut kept, reverted): (Vec<CheckpointRecord>, Vec<CheckpointRecord>) = records
             .into_iter()
             .partition(|record| record.timestamp < timestamp);
+        let mut restored = 0usize;
+        let mut failure = None;
         for record in reverted.iter().rev() {
-            restore_record(record)?;
+            match restore_record(record) {
+                Ok(()) => restored += 1,
+                Err(err) => {
+                    failure = Some(err);
+                    break;
+                }
+            }
         }
-        if !reverted.is_empty() {
+        if let Some(err) = failure {
+            let unprocessed = reverted.len().saturating_sub(restored);
+            kept.extend(reverted.iter().take(unprocessed).cloned());
+            self.save(session, &kept)?;
+            return Err(err);
+        }
+        if restored > 0 {
             self.save(session, &kept)?;
         }
         Ok(reverted)
@@ -299,6 +317,63 @@ mod tests {
         assert_eq!(reverted.len(), 1);
         assert!(!created.exists());
         assert!(store.undo_last("session-2", 5).unwrap().is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failed_undo_still_records_the_checkpoint_it_reverted() {
+        let dir = temp_dir("undo-failure");
+        let store = CheckpointStore::new(&dir);
+        let first = dir.join("first.txt");
+        let second = dir.join("second.txt");
+        fs::write(&first, "one").unwrap();
+        fs::write(&second, "two").unwrap();
+        store
+            .capture_before("sess", "call_1", "write", &first)
+            .unwrap();
+        let latest = store
+            .capture_before("sess", "call_2", "write", &second)
+            .unwrap();
+        fs::remove_file(&second).unwrap();
+        fs::create_dir_all(&second).unwrap();
+        let error = store.undo_last("sess", 1).err();
+        assert!(error.is_some(), "restoring over a directory should fail");
+        let remaining = store.list_checkpoints("sess").unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].id, 1);
+        assert_ne!(remaining[0].id, latest.id);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failed_revert_after_keeps_only_the_checkpoints_it_did_not_restore() {
+        let dir = temp_dir("revert-failure");
+        let store = CheckpointStore::new(&dir);
+        let first = dir.join("first.txt");
+        fs::write(&first, "one").unwrap();
+        store
+            .capture_before("sess", "call_1", "write", &first)
+            .unwrap();
+        let cutoff = now_millis() + 1;
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let second = dir.join("second.txt");
+        let third = dir.join("third.txt");
+        fs::write(&second, "two").unwrap();
+        fs::write(&third, "three").unwrap();
+        store
+            .capture_before("sess", "call_2", "write", &second)
+            .unwrap();
+        store
+            .capture_before("sess", "call_3", "write", &third)
+            .unwrap();
+        fs::remove_file(&second).unwrap();
+        fs::create_dir_all(&second).unwrap();
+        let error = store.revert_after("sess", cutoff).err();
+        assert!(error.is_some(), "restoring over a directory should fail");
+        assert_eq!(fs::read_to_string(&third).unwrap(), "three");
+        let remaining = store.list_checkpoints("sess").unwrap();
+        let ids: Vec<u64> = remaining.iter().map(|record| record.id).collect();
+        assert_eq!(ids, vec![1, 2]);
         let _ = fs::remove_dir_all(&dir);
     }
 }

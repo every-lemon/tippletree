@@ -49,6 +49,15 @@ pub enum AgentEvent {
         total_usage: TokenUsage,
         cost_usd: Option<f64>,
     },
+    RequestUsage {
+        turn: usize,
+        request: usize,
+        provider: String,
+        model: String,
+        usage: TokenUsage,
+        cost_usd: Option<f64>,
+        total_cost_usd: Option<f64>,
+    },
     Done {
         stop_reason: StopReason,
         turns: usize,
@@ -77,6 +86,13 @@ pub enum AgentEvent {
     AutoContinue {
         attempt: usize,
         max: usize,
+    },
+    FailureLadder {
+        class: String,
+        rung: usize,
+        max: usize,
+        resolved: bool,
+        escalated: bool,
     },
     SecondOpinionStarted {
         provider: String,

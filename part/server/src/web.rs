@@ -1,10 +1,11 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
@@ -101,11 +102,169 @@ pub async fn serve_web_with(
     }
 }
 
+const EVENT_HISTORY: usize = 512;
+const MAX_CONCURRENT_TASKS: usize = 1;
+const MAX_QUEUED_TASKS: usize = 32;
+const MAX_TASK_PROMPT_BYTES: usize = 64 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum TaskStatus {
+    Queued,
+    Running,
+    Completed,
+    Failed,
+    Canceled,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TaskRecord {
+    id: String,
+    prompt: String,
+    cwd: Option<String>,
+    status: TaskStatus,
+    session_id: Option<String>,
+    result: Option<Value>,
+    error: Option<String>,
+    created_at: u64,
+}
+
+enum CancelOutcome {
+    Canceled(TaskRecord),
+    Conflict,
+    NotFound,
+}
+
+#[derive(Debug, Default)]
+struct TaskStore {
+    next_id: u64,
+    tasks: BTreeMap<String, TaskRecord>,
+}
+
+impl TaskStore {
+    fn queued_count(&self) -> usize {
+        self.tasks
+            .values()
+            .filter(|task| task.status == TaskStatus::Queued)
+            .count()
+    }
+
+    fn enqueue(&mut self, prompt: String, cwd: Option<String>) -> Option<TaskRecord> {
+        if self.queued_count() >= MAX_QUEUED_TASKS {
+            return None;
+        }
+        self.next_id += 1;
+        let id = format!("task-{}", self.next_id);
+        let record = TaskRecord {
+            id: id.clone(),
+            prompt,
+            cwd,
+            status: TaskStatus::Queued,
+            session_id: None,
+            result: None,
+            error: None,
+            created_at: now_millis(),
+        };
+        self.tasks.insert(id, record.clone());
+        Some(record)
+    }
+
+    fn cancel(&mut self, id: &str) -> CancelOutcome {
+        let Some(task) = self.tasks.get_mut(id) else {
+            return CancelOutcome::NotFound;
+        };
+        match task.status {
+            TaskStatus::Queued => {
+                task.status = TaskStatus::Canceled;
+                task.error = Some("canceled before start".to_string());
+                CancelOutcome::Canceled(task.clone())
+            }
+            _ => CancelOutcome::Conflict,
+        }
+    }
+
+    fn counts(&self) -> Value {
+        let mut counts = BTreeMap::<&str, u64>::new();
+        for status in [
+            TaskStatus::Queued,
+            TaskStatus::Running,
+            TaskStatus::Completed,
+            TaskStatus::Failed,
+            TaskStatus::Canceled,
+        ] {
+            counts.insert(
+                match status {
+                    TaskStatus::Queued => "queued",
+                    TaskStatus::Running => "running",
+                    TaskStatus::Completed => "completed",
+                    TaskStatus::Failed => "failed",
+                    TaskStatus::Canceled => "canceled",
+                },
+                0,
+            );
+        }
+        for task in self.tasks.values() {
+            let key = match task.status {
+                TaskStatus::Queued => "queued",
+                TaskStatus::Running => "running",
+                TaskStatus::Completed => "completed",
+                TaskStatus::Failed => "failed",
+                TaskStatus::Canceled => "canceled",
+            };
+            if let Some(count) = counts.get_mut(key) {
+                *count += 1;
+            }
+        }
+        json!(counts)
+    }
+}
+
+fn now_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+async fn bridge_call(
+    in_tx: &mpsc::UnboundedSender<String>,
+    pending: &Arc<Mutex<HashMap<String, oneshot::Sender<Value>>>>,
+    request_id: String,
+    method: &str,
+    params: Value,
+) -> io::Result<Value> {
+    let id = Value::String(request_id);
+    let message = json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "method": method,
+        "params": params,
+    });
+    let (tx, rx) = oneshot::channel();
+    pending.lock().unwrap().insert(id_key(&id), tx);
+    in_tx
+        .send(message.to_string())
+        .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "app-server closed"))?;
+    rx.await
+        .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "app-server closed"))
+}
+
+#[derive(Debug, Clone)]
+struct EventRecord {
+    id: u64,
+    value: Value,
+}
+
 struct Bridge {
     token: String,
     status: Value,
     in_tx: mpsc::UnboundedSender<String>,
     events: broadcast::Sender<Value>,
+    numbered_events: broadcast::Sender<EventRecord>,
+    event_history: Arc<Mutex<VecDeque<EventRecord>>>,
+    tasks: Arc<Mutex<TaskStore>>,
+    task_tx: mpsc::UnboundedSender<String>,
     pending: Arc<Mutex<HashMap<String, oneshot::Sender<Value>>>>,
     relay: Arc<ApprovalRelay>,
     next_id: AtomicU64,
@@ -145,6 +304,38 @@ impl Bridge {
             }
         });
         let (events, _) = broadcast::channel::<Value>(1024);
+        let (numbered_events, _) = broadcast::channel::<EventRecord>(1024);
+        let event_history = Arc::new(Mutex::new(VecDeque::<EventRecord>::new()));
+        {
+            let raw_events = events.clone();
+            let numbered = numbered_events.clone();
+            let history = event_history.clone();
+            let mut rx = raw_events.subscribe();
+            tokio::spawn(async move {
+                let mut next_event_id = 0u64;
+                loop {
+                    match rx.recv().await {
+                        Ok(value) => {
+                            next_event_id += 1;
+                            let record = EventRecord {
+                                id: next_event_id,
+                                value,
+                            };
+                            {
+                                let mut entries = history.lock().unwrap();
+                                entries.push_back(record.clone());
+                                while entries.len() > EVENT_HISTORY {
+                                    entries.pop_front();
+                                }
+                            }
+                            let _ = numbered.send(record);
+                        }
+                        Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                        Err(broadcast::error::RecvError::Closed) => break,
+                    }
+                }
+            });
+        }
         let events_for_reader = events.clone();
         let pending = Arc::new(Mutex::new(HashMap::<String, oneshot::Sender<Value>>::new()));
         let pending_for_reader = pending.clone();
@@ -156,6 +347,24 @@ impl Bridge {
             events.clone(),
         ));
         let relay_for_reader = relay.clone();
+        let tasks = Arc::new(Mutex::new(TaskStore::default()));
+        let (task_tx, task_rx) = mpsc::unbounded_channel::<String>();
+        let task_rx = Arc::new(tokio::sync::Mutex::new(task_rx));
+        for _ in 0..MAX_CONCURRENT_TASKS {
+            let tasks = tasks.clone();
+            let in_tx = in_tx.clone();
+            let pending = pending.clone();
+            let task_rx = task_rx.clone();
+            tokio::spawn(async move {
+                loop {
+                    let task_id = task_rx.lock().await.recv().await;
+                    let Some(task_id) = task_id else {
+                        break;
+                    };
+                    run_headless_task(task_id, tasks.clone(), in_tx.clone(), pending.clone()).await;
+                }
+            });
+        }
         tokio::spawn(async move {
             let mut reader = BufReader::new(bridge_read);
             let mut line = String::new();
@@ -192,6 +401,10 @@ impl Bridge {
             status,
             in_tx,
             events,
+            numbered_events,
+            event_history,
+            tasks,
+            task_tx,
             pending,
             relay,
             next_id: AtomicU64::new(1),
@@ -251,6 +464,108 @@ fn id_key(id: &Value) -> String {
     serde_json::to_string(id).unwrap_or_else(|_| "null".to_string())
 }
 
+fn session_id_from_response(value: &Value) -> Option<String> {
+    value
+        .get("result")
+        .and_then(|result| result.get("sessionId"))
+        .and_then(Value::as_str)
+        .map(str::to_string)
+}
+
+async fn run_headless_task(
+    task_id: String,
+    tasks: Arc<Mutex<TaskStore>>,
+    in_tx: mpsc::UnboundedSender<String>,
+    pending: Arc<Mutex<HashMap<String, oneshot::Sender<Value>>>>,
+) {
+    let (prompt, cwd) = {
+        let mut store = tasks.lock().unwrap();
+        let Some(task) = store.tasks.get_mut(&task_id) else {
+            return;
+        };
+        if task.status != TaskStatus::Queued {
+            return;
+        }
+        task.status = TaskStatus::Running;
+        (task.prompt.clone(), task.cwd.clone())
+    };
+    let cwd = cwd.unwrap_or_else(|| {
+        std::env::current_dir()
+            .map(|path| path.display().to_string())
+            .unwrap_or_else(|_| ".".to_string())
+    });
+    let session_response = bridge_call(
+        &in_tx,
+        &pending,
+        format!("headless-{task_id}-new"),
+        "session/new",
+        json!({"cwd": cwd}),
+    )
+    .await;
+    let session_id = match session_response {
+        Ok(value) => match session_id_from_response(&value) {
+            Some(session_id) => session_id,
+            None => {
+                let message = rpc_error_message(&value);
+                let mut store = tasks.lock().unwrap();
+                if let Some(task) = store.tasks.get_mut(&task_id) {
+                    task.status = TaskStatus::Failed;
+                    task.error = Some(message);
+                }
+                return;
+            }
+        },
+        Err(err) => {
+            let mut store = tasks.lock().unwrap();
+            if let Some(task) = store.tasks.get_mut(&task_id) {
+                task.status = TaskStatus::Failed;
+                task.error = Some(err.to_string());
+            }
+            return;
+        }
+    };
+    {
+        let mut store = tasks.lock().unwrap();
+        if let Some(task) = store.tasks.get_mut(&task_id) {
+            task.session_id = Some(session_id.clone());
+        }
+    }
+    let prompt_response = bridge_call(
+        &in_tx,
+        &pending,
+        format!("headless-{task_id}-prompt"),
+        "session/prompt",
+        json!({"sessionId": session_id, "input": prompt}),
+    )
+    .await;
+    let mut store = tasks.lock().unwrap();
+    if let Some(task) = store.tasks.get_mut(&task_id) {
+        match prompt_response {
+            Ok(value) if value.get("error").is_none() => {
+                task.status = TaskStatus::Completed;
+                task.result = value.get("result").cloned();
+            }
+            Ok(value) => {
+                task.status = TaskStatus::Failed;
+                task.error = Some(rpc_error_message(&value));
+            }
+            Err(err) => {
+                task.status = TaskStatus::Failed;
+                task.error = Some(err.to_string());
+            }
+        }
+    }
+}
+
+fn rpc_error_message(value: &Value) -> String {
+    value
+        .get("error")
+        .and_then(|error| error.get("message"))
+        .and_then(Value::as_str)
+        .unwrap_or("app-server request failed")
+        .to_string()
+}
+
 struct HttpRequest {
     method: String,
     path: String,
@@ -268,14 +583,15 @@ impl HttpRequest {
 async fn read_request(
     reader: &mut BufReader<tokio::net::tcp::OwnedReadHalf>,
 ) -> io::Result<HttpRequest> {
-    let mut request_line = String::new();
-    let read = reader.read_line(&mut request_line).await?;
-    if read == 0 || request_line.len() > MAX_HEADER_LINE {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "invalid request",
-        ));
-    }
+    let request_line = match crate::framing::read_line_limited(reader, MAX_HEADER_LINE).await? {
+        Some(line) => line,
+        None => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid request",
+            ))
+        }
+    };
     let mut parts = request_line
         .trim_end_matches(['\r', '\n'])
         .split_whitespace();
@@ -285,30 +601,42 @@ async fn read_request(
         return Err(io::Error::new(io::ErrorKind::InvalidData, "missing method"));
     }
     let mut headers = HashMap::new();
+    let mut terminated = false;
     for _ in 0..MAX_HEADERS {
-        let mut line = String::new();
-        let count = reader.read_line(&mut line).await?;
-        if count == 0 {
-            break;
-        }
-        if line.len() > MAX_HEADER_LINE {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "header too long",
-            ));
-        }
+        let line = match crate::framing::read_line_limited(reader, MAX_HEADER_LINE).await? {
+            Some(line) => line,
+            None => break,
+        };
         let trimmed = line.trim_end_matches(['\r', '\n']);
         if trimmed.is_empty() {
+            terminated = true;
             break;
         }
         if let Some((name, value)) = trimmed.split_once(':') {
             headers.insert(name.trim().to_ascii_lowercase(), value.trim().to_string());
         }
     }
-    let length = headers
-        .get("content-length")
-        .and_then(|value| value.parse::<usize>().ok())
-        .unwrap_or(0);
+    if !terminated {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "too many headers",
+        ));
+    }
+    if let Some(encoding) = headers.get("transfer-encoding") {
+        if !encoding.trim().eq_ignore_ascii_case("identity") {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "unsupported transfer-encoding",
+            ));
+        }
+    }
+    let length = match headers.get("content-length") {
+        Some(value) => value
+            .trim()
+            .parse::<usize>()
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid content-length"))?,
+        None => 0,
+    };
     if length > MAX_BODY {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "body too large"));
     }
@@ -422,6 +750,31 @@ fn authorized(req: &HttpRequest, token: &str) -> bool {
         .unwrap_or(false)
 }
 
+impl Bridge {
+    fn enqueue_task(&self, prompt: String, cwd: Option<String>) -> Option<TaskRecord> {
+        let task = self.tasks.lock().unwrap().enqueue(prompt, cwd)?;
+        let _ = self.task_tx.send(task.id.clone());
+        Some(task)
+    }
+
+    fn cancel_task(&self, id: &str) -> CancelOutcome {
+        self.tasks.lock().unwrap().cancel(id)
+    }
+
+    fn task(&self, id: &str) -> Option<TaskRecord> {
+        self.tasks.lock().unwrap().tasks.get(id).cloned()
+    }
+
+    fn list_tasks(&self) -> Value {
+        let store = self.tasks.lock().unwrap();
+        json!({"tasks": store.tasks.values().cloned().collect::<Vec<_>>()})
+    }
+
+    fn task_counts(&self) -> Value {
+        self.tasks.lock().unwrap().counts()
+    }
+}
+
 async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result<()> {
     let (read_half, mut writer) = stream.into_split();
     let mut reader = BufReader::new(read_half);
@@ -434,7 +787,12 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
         if !authorized(&req, &bridge.token) {
             return write_json(&mut writer, 401, json!({"error": "unauthorized"})).await;
         }
-        return stream_sse(&mut writer, &bridge).await;
+        let last_event_id = req
+            .headers
+            .get("last-event-id")
+            .or_else(|| req.query.get("last_event_id"))
+            .and_then(|value| value.trim().parse::<u64>().ok());
+        return stream_sse(&mut writer, &bridge, last_event_id).await;
     }
     if path == "/ui" || path == "/ui/" || path == "/index.html" {
         if req.method != "GET" {
@@ -688,6 +1046,7 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
                 "jobs".to_string(),
                 jobs.get("jobs").cloned().unwrap_or_else(|| json!([])),
             );
+            object.insert("tasks".to_string(), bridge.task_counts());
         }
         return write_json(&mut writer, 200, status).await;
     }
@@ -708,6 +1067,87 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
         return match bridge.request("session/prompt", params).await {
             Ok(response) => write_json(&mut writer, 200, response).await,
             Err(err) => write_json(&mut writer, 502, json!({"error": err.to_string()})).await,
+        };
+    }
+    if path == "/tasks" {
+        if !authorized(&req, &bridge.token) {
+            return write_json(&mut writer, 401, json!({"error": "unauthorized"})).await;
+        }
+        if req.method == "GET" {
+            return write_json(&mut writer, 200, bridge.list_tasks()).await;
+        }
+        if req.method == "POST" {
+            let Some(body) = req.body_json() else {
+                return write_json(&mut writer, 400, json!({"error": "invalid json"})).await;
+            };
+            let prompt = body
+                .get("prompt")
+                .or_else(|| body.get("input"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or_default()
+                .to_string();
+            if prompt.is_empty() {
+                return write_json(&mut writer, 400, json!({"error": "prompt is required"})).await;
+            }
+            if prompt.len() > MAX_TASK_PROMPT_BYTES {
+                return write_json(
+                    &mut writer,
+                    413,
+                    json!({"error": format!("prompt exceeds {MAX_TASK_PROMPT_BYTES} bytes")}),
+                )
+                .await;
+            }
+            let cwd = body.get("cwd").and_then(Value::as_str).map(str::to_string);
+            return match bridge.enqueue_task(prompt, cwd) {
+                Some(task) => write_json(&mut writer, 202, json!(task)).await,
+                None => write_json(
+                    &mut writer,
+                    429,
+                    json!({"error": format!("task queue is full ({MAX_QUEUED_TASKS} queued max)")}),
+                )
+                .await,
+            };
+        }
+        return write_json(&mut writer, 405, json!({"error": "method not allowed"})).await;
+    }
+    if let Some(rest) = path.strip_prefix("/tasks/") {
+        if !authorized(&req, &bridge.token) {
+            return write_json(&mut writer, 401, json!({"error": "unauthorized"})).await;
+        }
+        if req.method == "DELETE" && !rest.ends_with("/events") {
+            return match bridge.cancel_task(rest) {
+                CancelOutcome::Canceled(task) => write_json(&mut writer, 200, json!(task)).await,
+                CancelOutcome::NotFound => {
+                    write_json(&mut writer, 404, json!({"error": "task not found"})).await
+                }
+                CancelOutcome::Conflict => {
+                    write_json(
+                        &mut writer,
+                        409,
+                        json!({"error": "only queued tasks can be canceled"}),
+                    )
+                    .await
+                }
+            };
+        }
+        if req.method != "GET" {
+            return write_json(&mut writer, 405, json!({"error": "method not allowed"})).await;
+        }
+        if let Some(task_id) = rest.strip_suffix("/events") {
+            if bridge.task(task_id).is_none() {
+                return write_json(&mut writer, 404, json!({"error": "task not found"})).await;
+            }
+            let last_event_id = req
+                .headers
+                .get("last-event-id")
+                .or_else(|| req.query.get("last_event_id"))
+                .and_then(|value| value.trim().parse::<u64>().ok());
+            return stream_task_sse(&mut writer, &bridge, task_id, last_event_id).await;
+        }
+        return match bridge.task(rest) {
+            Some(task) => write_json(&mut writer, 200, json!(task)).await,
+            None => write_json(&mut writer, 404, json!({"error": "task not found"})).await,
         };
     }
     write_json(&mut writer, 404, json!({"error": "not found"})).await
@@ -738,6 +1178,8 @@ async fn write_response(
         404 => "Not Found",
         405 => "Method Not Allowed",
         409 => "Conflict",
+        413 => "Payload Too Large",
+        429 => "Too Many Requests",
         502 => "Bad Gateway",
         _ => "OK",
     };
@@ -754,9 +1196,20 @@ async fn write_response(
     writer.flush().await
 }
 
+async fn write_sse_record(
+    writer: &mut tokio::net::tcp::OwnedWriteHalf,
+    record: &EventRecord,
+) -> io::Result<()> {
+    let data = serde_json::to_string(&record.value).unwrap_or_else(|_| "{}".to_string());
+    let chunk = format!("id: {}\nevent: message\ndata: {data}\n\n", record.id);
+    writer.write_all(chunk.as_bytes()).await?;
+    writer.flush().await
+}
+
 async fn stream_sse(
     writer: &mut tokio::net::tcp::OwnedWriteHalf,
     bridge: &Bridge,
+    last_event_id: Option<u64>,
 ) -> io::Result<()> {
     let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-cache, no-transform\r\nConnection: keep-alive\r\nX-Accel-Buffering: no\r\nX-Content-Type-Options: nosniff\r\n\r\n";
     writer.write_all(head.as_bytes()).await?;
@@ -764,22 +1217,117 @@ async fn stream_sse(
         .write_all(b"event: ready\ndata: {\"ok\":true}\n\n")
         .await?;
     writer.flush().await?;
-    let mut rx = bridge.events.subscribe();
+    let mut rx = bridge.numbered_events.subscribe();
+    let mut last_sent = last_event_id.unwrap_or(0);
+    if let Some(last_event_id) = last_event_id {
+        let replay: Vec<EventRecord> = bridge
+            .event_history
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|record| record.id > last_event_id)
+            .cloned()
+            .collect();
+        for record in replay {
+            if write_sse_record(writer, &record).await.is_err() {
+                return Ok(());
+            }
+            last_sent = record.id;
+        }
+    }
     let mut ping = tokio::time::interval(std::time::Duration::from_secs(15));
     ping.tick().await;
     loop {
         tokio::select! {
             event = rx.recv() => {
                 match event {
-                    Ok(value) => {
-                        let data = serde_json::to_string(&value).unwrap_or_else(|_| "{}".to_string());
-                        let chunk = format!("event: message\ndata: {data}\n\n");
-                        if writer.write_all(chunk.as_bytes()).await.is_err() {
+                    Ok(record) => {
+                        if record.id <= last_sent {
+                            continue;
+                        }
+                        if write_sse_record(writer, &record).await.is_err() {
                             break;
                         }
-                        if writer.flush().await.is_err() {
+                        last_sent = record.id;
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
+            }
+            _ = ping.tick() => {
+                if writer.write_all(b": ping\n\n").await.is_err() {
+                    break;
+                }
+                if writer.flush().await.is_err() {
+                    break;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn event_session_id(record: &EventRecord) -> Option<&str> {
+    record
+        .value
+        .get("params")
+        .and_then(|params| params.get("sessionId"))
+        .and_then(Value::as_str)
+}
+
+async fn stream_task_sse(
+    writer: &mut tokio::net::tcp::OwnedWriteHalf,
+    bridge: &Bridge,
+    task_id: &str,
+    last_event_id: Option<u64>,
+) -> io::Result<()> {
+    let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-cache, no-transform\r\nConnection: keep-alive\r\nX-Accel-Buffering: no\r\nX-Content-Type-Options: nosniff\r\n\r\n";
+    writer.write_all(head.as_bytes()).await?;
+    writer
+        .write_all(b"event: ready\ndata: {\"ok\":true}\n\n")
+        .await?;
+    writer.flush().await?;
+    let mut rx = bridge.numbered_events.subscribe();
+    let mut last_sent = last_event_id.unwrap_or(0);
+    let session_id = bridge.task(task_id).and_then(|task| task.session_id);
+    if let (Some(last_event_id), Some(session_id)) = (last_event_id, session_id) {
+        let replay: Vec<EventRecord> = bridge
+            .event_history
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|record| {
+                record.id > last_event_id && event_session_id(record) == Some(session_id.as_str())
+            })
+            .cloned()
+            .collect();
+        for record in replay {
+            if write_sse_record(writer, &record).await.is_err() {
+                return Ok(());
+            }
+            last_sent = record.id;
+        }
+    }
+    let mut ping = tokio::time::interval(std::time::Duration::from_secs(15));
+    ping.tick().await;
+    loop {
+        tokio::select! {
+            event = rx.recv() => {
+                match event {
+                    Ok(record) => {
+                        if record.id <= last_sent {
+                            continue;
+                        }
+                        let Some(session_id) = bridge.task(task_id).and_then(|task| task.session_id) else {
+                            continue;
+                        };
+                        if event_session_id(&record) != Some(session_id.as_str()) {
+                            continue;
+                        }
+                        if write_sse_record(writer, &record).await.is_err() {
                             break;
                         }
+                        last_sent = record.id;
                     }
                     Err(broadcast::error::RecvError::Lagged(_)) => continue,
                     Err(broadcast::error::RecvError::Closed) => break,
@@ -853,7 +1401,22 @@ mod tests {
         }
     }
 
-    fn test_options() -> (ServeOptions, PathBuf) {
+    struct BlockingProvider;
+
+    #[async_trait::async_trait]
+    impl tipple_provider::Provider for BlockingProvider {
+        fn name(&self) -> &str {
+            "blocking"
+        }
+        async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {
+            Ok(Vec::new())
+        }
+        async fn stream_chat(&self, _request: ChatRequest) -> Result<ChatStream, ProviderError> {
+            Ok(stream::pending::<Result<StreamEvent, ProviderError>>().boxed())
+        }
+    }
+
+    fn test_options_with(factory: crate::ProviderFactory) -> (ServeOptions, PathBuf) {
         let dir = std::env::temp_dir().join(format!(
             "tipple-web-test-{}-{}",
             std::process::id(),
@@ -864,9 +1427,6 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).unwrap();
         let store = SessionStore::new(&dir);
-        let factory: crate::ProviderFactory = Arc::new(|_provider, _model| {
-            Ok(Arc::new(MockProvider::new("web hello")) as Arc<dyn tipple_provider::Provider>)
-        });
         let options = ServeOptions {
             config: Config::default(),
             session_store: store,
@@ -877,6 +1437,21 @@ mod tests {
             on_config_reload: None,
         };
         (options, dir)
+    }
+
+    fn test_options() -> (ServeOptions, PathBuf) {
+        let factory: crate::ProviderFactory = Arc::new(|_provider, _model| {
+            Ok(Arc::new(MockProvider::new("web hello")) as Arc<dyn tipple_provider::Provider>)
+        });
+        test_options_with(factory)
+    }
+
+    async fn start_test_server_with(factory: crate::ProviderFactory) -> (WebHandle, PathBuf) {
+        let (options, dir) = test_options_with(factory);
+        let handle = bind_web("127.0.0.1", 0, "test-token".to_string(), options)
+            .await
+            .unwrap();
+        (handle, dir)
     }
 
     async fn start_test_server() -> (WebHandle, PathBuf) {
@@ -961,6 +1536,114 @@ mod tests {
         )
         .await;
         assert_eq!(status, 404);
+        handle.task.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn chunked_request_body_is_rejected() {
+        let (handle, dir) = start_test_server().await;
+        let mut stream = TcpStream::connect(handle.addr).await.unwrap();
+        let request = b"POST /api/rpc HTTP/1.1\r\nHost: test\r\nTransfer-Encoding: chunked\r\n\r\n5\r\n{}\r\n0\r\n\r\n";
+        stream.write_all(request).await.unwrap();
+        let mut response = Vec::new();
+        let read = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            stream.read_to_end(&mut response),
+        )
+        .await;
+        assert!(read.is_ok(), "server kept the connection open");
+        assert!(
+            response.is_empty() || String::from_utf8_lossy(&response).contains("400"),
+            "chunked bodies should be rejected, got: {}",
+            String::from_utf8_lossy(&response)
+        );
+        handle.task.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn invalid_content_length_is_rejected() {
+        let (handle, dir) = start_test_server().await;
+        let mut stream = TcpStream::connect(handle.addr).await.unwrap();
+        let request = b"POST /api/rpc HTTP/1.1\r\nHost: test\r\nContent-Length: 12abc\r\n\r\n{}";
+        stream.write_all(request).await.unwrap();
+        let mut response = Vec::new();
+        let read = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            stream.read_to_end(&mut response),
+        )
+        .await;
+        assert!(read.is_ok(), "server kept the connection open");
+        assert!(
+            response.is_empty() || String::from_utf8_lossy(&response).contains("400"),
+            "invalid content-length should be rejected, got: {}",
+            String::from_utf8_lossy(&response)
+        );
+        handle.task.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn too_many_headers_closes_the_connection() {
+        let (handle, dir) = start_test_server().await;
+        let mut stream = TcpStream::connect(handle.addr).await.unwrap();
+        let mut request = b"GET /ui HTTP/1.1\r\nHost: test\r\n".to_vec();
+        for index in 0..=MAX_HEADERS {
+            request.extend_from_slice(format!("X-Header-{index}: value\r\n").as_bytes());
+        }
+        request.extend_from_slice(b"\r\n");
+        stream.write_all(&request).await.unwrap();
+        let mut response = Vec::new();
+        let read = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            stream.read_to_end(&mut response),
+        )
+        .await;
+        assert!(read.is_ok(), "server kept the connection open");
+        assert!(
+            response.is_empty() || String::from_utf8_lossy(&response).contains("400"),
+            "too many headers should be rejected, got: {}",
+            String::from_utf8_lossy(&response)
+        );
+        handle.task.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn unterminated_oversized_header_line_closes_the_connection() {
+        let (handle, dir) = start_test_server().await;
+        let mut stream = TcpStream::connect(handle.addr).await.unwrap();
+        let mut request = b"GET /ui HTTP/1.1\r\nHost: test\r\nX-Pad: ".to_vec();
+        request.extend_from_slice(&vec![b'a'; MAX_HEADER_LINE * 2]);
+        stream.write_all(&request).await.unwrap();
+        let mut response = Vec::new();
+        let read = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            stream.read_to_end(&mut response),
+        )
+        .await;
+        assert!(
+            read.is_ok(),
+            "server kept buffering an unterminated header line"
+        );
+        assert!(response.is_empty());
+        let mut request_line = TcpStream::connect(handle.addr).await.unwrap();
+        request_line
+            .write_all(&vec![b'a'; MAX_HEADER_LINE * 2 + 8])
+            .await
+            .unwrap();
+        let mut response = Vec::new();
+        let read = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            request_line.read_to_end(&mut response),
+        )
+        .await;
+        assert!(
+            read.is_ok(),
+            "server kept buffering an unterminated request line"
+        );
+        assert!(response.is_empty());
         handle.task.abort();
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1157,6 +1840,89 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[tokio::test]
+    async fn sse_replays_missed_events_when_client_reconnects_with_last_event_id() {
+        let (handle, dir) = start_test_server().await;
+        let init = http_request(
+            handle.addr,
+            "POST",
+            "/api/rpc",
+            Some("test-token"),
+            Some(r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#),
+        )
+        .await;
+        assert_eq!(init.0, 200);
+        let create = http_request(
+            handle.addr,
+            "POST",
+            "/api/rpc",
+            Some("test-token"),
+            Some(r#"{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/tmp"}}"#),
+        )
+        .await;
+        let create_json: Value = serde_json::from_str(&create.1).unwrap();
+        let session_id = create_json["result"]["sessionId"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let prompt = http_request(
+            handle.addr,
+            "POST",
+            "/api/rpc",
+            Some("test-token"),
+            Some(
+                &json!({
+                    "jsonrpc": "2.0",
+                    "id": 3,
+                    "method": "session/prompt",
+                    "params": {"sessionId": session_id, "input": "hello web"}
+                })
+                .to_string(),
+            ),
+        )
+        .await;
+        assert_eq!(prompt.0, 200);
+
+        let mut stream = TcpStream::connect(handle.addr).await.unwrap();
+        stream
+            .write_all(
+                format!(
+                    "GET /api/events?token=test-token HTTP/1.1\r\nHost: {}\r\nLast-Event-ID: 0\r\nConnection: keep-alive\r\n\r\n",
+                    handle.addr
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut status = String::new();
+        reader.read_line(&mut status).await.unwrap();
+        assert!(status.contains("200"));
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).await.unwrap();
+            if line.trim().is_empty() {
+                break;
+            }
+        }
+        let events = read_sse_until(&mut reader, |value| {
+            value.get("method").and_then(Value::as_str) == Some("turn/complete")
+        })
+        .await;
+        assert!(
+            events.iter().any(|event| {
+                event.get("method").and_then(Value::as_str) == Some("message/delta")
+                    && event["params"]["text"]
+                        .as_str()
+                        .unwrap_or("")
+                        .contains("web hello")
+            }),
+            "replayed events should include the assistant delta: {events:?}"
+        );
+        handle.task.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn request_with(
         query: HashMap<String, String>,
         headers: HashMap<String, String>,
@@ -1258,6 +2024,247 @@ mod tests {
         assert!(!authorized(&req, "other"));
         let anonymous = request_with(HashMap::new(), HashMap::new());
         assert!(!authorized(&anonymous, "good"));
+    }
+
+    #[tokio::test]
+    async fn headless_tasks_run_prompt_and_report_status() {
+        let (handle, dir) = start_test_server().await;
+        let (status, _, _) = http_request(
+            handle.addr,
+            "POST",
+            "/tasks",
+            None,
+            Some(r#"{"prompt":"missing auth"}"#),
+        )
+        .await;
+        assert_eq!(status, 401);
+        let (status, _, _) = http_request(
+            handle.addr,
+            "POST",
+            "/tasks",
+            Some("test-token"),
+            Some(r#"{"prompt":"   "}"#),
+        )
+        .await;
+        assert_eq!(status, 400);
+        let (status, body, _) = http_request(
+            handle.addr,
+            "POST",
+            "/tasks",
+            Some("test-token"),
+            Some(r#"{"prompt":"hello headless","cwd":"/tmp"}"#),
+        )
+        .await;
+        assert_eq!(status, 202);
+        let created: Value = serde_json::from_str(&body).unwrap();
+        let task_id = created["id"].as_str().unwrap().to_string();
+        assert_eq!(created["status"], "queued");
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut task = Value::Null;
+        loop {
+            let (status, body, _) = http_request(
+                handle.addr,
+                "GET",
+                &format!("/tasks/{task_id}"),
+                Some("test-token"),
+                None,
+            )
+            .await;
+            assert_eq!(status, 200);
+            task = serde_json::from_str(&body).unwrap();
+            if task["status"] == "completed" || task["status"] == "failed" {
+                break;
+            }
+            if tokio::time::Instant::now() > deadline {
+                panic!("task did not finish: {task}");
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert_eq!(task["status"], "completed", "{task}");
+        assert!(task["sessionId"].is_string(), "{task}");
+        assert_eq!(task["result"]["stopReason"], "end_turn", "{task}");
+
+        let (status, body, _) =
+            http_request(handle.addr, "GET", "/tasks", Some("test-token"), None).await;
+        assert_eq!(status, 200);
+        let listed: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(listed["tasks"][0]["id"], task_id);
+
+        let (status, body, _) =
+            http_request(handle.addr, "GET", "/api/status", Some("test-token"), None).await;
+        assert_eq!(status, 200);
+        let status_json: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(status_json["tasks"]["completed"], 1);
+        assert_eq!(status_json["tasks"]["queued"], 0);
+
+        let mut stream = TcpStream::connect(handle.addr).await.unwrap();
+        stream
+            .write_all(
+                format!(
+                    "GET /tasks/{task_id}/events HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer test-token\r\nLast-Event-ID: 0\r\n\r\n",
+                    handle.addr
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut status_line = String::new();
+        reader.read_line(&mut status_line).await.unwrap();
+        assert!(status_line.contains("200"), "{status_line}");
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).await.unwrap();
+            if line.trim().is_empty() {
+                break;
+            }
+        }
+        let ready = read_sse_until(&mut reader, |value| value.get("ok").is_some()).await;
+        assert_eq!(ready.len(), 1);
+        let events = read_sse_until(&mut reader, |value| {
+            value.get("method").and_then(Value::as_str) == Some("turn/complete")
+        })
+        .await;
+        assert!(events.iter().any(|event| {
+            event.get("method").and_then(Value::as_str) == Some("message/delta")
+                && event["params"]["text"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("web hello")
+        }));
+        assert!(events
+            .iter()
+            .all(|event| { event["params"]["sessionId"].as_str() == task["sessionId"].as_str() }));
+        handle.task.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn headless_task_queue_caps_depth_and_cancels_queued_tasks() {
+        let factory: crate::ProviderFactory = Arc::new(|_provider, _model| {
+            Ok(Arc::new(BlockingProvider) as Arc<dyn tipple_provider::Provider>)
+        });
+        let (handle, dir) = start_test_server_with(factory).await;
+        let oversized = format!(
+            r#"{{"prompt":"{}"}}"#,
+            "x".repeat(MAX_TASK_PROMPT_BYTES + 1)
+        );
+        let (status, _, _) = http_request(
+            handle.addr,
+            "POST",
+            "/tasks",
+            Some("test-token"),
+            Some(&oversized),
+        )
+        .await;
+        assert_eq!(status, 413);
+
+        let (status, body, _) = http_request(
+            handle.addr,
+            "POST",
+            "/tasks",
+            Some("test-token"),
+            Some(r#"{"prompt":"running"}"#),
+        )
+        .await;
+        assert_eq!(status, 202);
+        let running: Value = serde_json::from_str(&body).unwrap();
+        let running_id = running["id"].as_str().unwrap().to_string();
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let (_, body, _) = http_request(
+                handle.addr,
+                "GET",
+                &format!("/tasks/{running_id}"),
+                Some("test-token"),
+                None,
+            )
+            .await;
+            let task: Value = serde_json::from_str(&body).unwrap();
+            if task["status"] == "running" {
+                break;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "task never started: {task}"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+
+        let mut queued_ids = Vec::new();
+        for index in 0..MAX_QUEUED_TASKS {
+            let payload = json!({"prompt": format!("queued {index}")}).to_string();
+            let (status, body, _) = http_request(
+                handle.addr,
+                "POST",
+                "/tasks",
+                Some("test-token"),
+                Some(&payload),
+            )
+            .await;
+            assert_eq!(status, 202);
+            let task: Value = serde_json::from_str(&body).unwrap();
+            queued_ids.push(task["id"].as_str().unwrap().to_string());
+        }
+        let (status, _, _) = http_request(
+            handle.addr,
+            "POST",
+            "/tasks",
+            Some("test-token"),
+            Some(r#"{"prompt":"over capacity"}"#),
+        )
+        .await;
+        assert_eq!(status, 429);
+
+        let first_queued = &queued_ids[0];
+        let (status, body, _) = http_request(
+            handle.addr,
+            "DELETE",
+            &format!("/tasks/{first_queued}"),
+            Some("test-token"),
+            None,
+        )
+        .await;
+        assert_eq!(status, 200);
+        let canceled: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(canceled["status"], "canceled");
+        assert!(canceled["error"].is_string());
+
+        let (status, _, _) = http_request(
+            handle.addr,
+            "DELETE",
+            &format!("/tasks/{running_id}"),
+            Some("test-token"),
+            None,
+        )
+        .await;
+        assert_eq!(status, 409);
+        let (status, _, _) = http_request(
+            handle.addr,
+            "DELETE",
+            "/tasks/task-999",
+            Some("test-token"),
+            None,
+        )
+        .await;
+        assert_eq!(status, 404);
+
+        let (status, _, _) = http_request(
+            handle.addr,
+            "POST",
+            "/tasks",
+            Some("test-token"),
+            Some(r#"{"prompt":"after cancel"}"#),
+        )
+        .await;
+        assert_eq!(status, 202);
+        let (_, body, _) =
+            http_request(handle.addr, "GET", "/api/status", Some("test-token"), None).await;
+        let status_json: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(status_json["tasks"]["canceled"], 1);
+        assert_eq!(status_json["tasks"]["queued"], MAX_QUEUED_TASKS);
+        handle.task.abort();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

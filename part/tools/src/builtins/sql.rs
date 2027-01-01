@@ -73,6 +73,34 @@ def main():
                 "rows": rows,
                 "truncated": False,
             }
+        elif action == "indexes":
+            rows = []
+            for table in [
+                row[0]
+                for row in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type IN ('table', 'view') "
+                    "AND name NOT LIKE 'sqlite_%' ORDER BY name"
+                ).fetchall()
+            ]:
+                for idx in conn.execute("PRAGMA index_list(%s)" % quote_ident(table)).fetchall():
+                    idx_name = idx[1]
+                    if idx_name.startswith("sqlite_autoindex"):
+                        continue
+                    idx_cols = [
+                        row[2]
+                        for row in conn.execute(
+                            "PRAGMA index_info(%s)" % quote_ident(idx_name)
+                        ).fetchall()
+                        if row[2] is not None
+                    ]
+                    rows.append(
+                        [table, idx_name, "yes" if idx[2] else "no", ", ".join(idx_cols)]
+                    )
+            output = {
+                "columns": ["table", "index", "unique", "columns"],
+                "rows": rows,
+                "truncated": False,
+            }
         else:
             cursor = conn.execute(request.get("query", ""))
             if cursor.description is not None:
@@ -175,17 +203,98 @@ fn resolve_engine(connection: &str, ctx: &ToolContext) -> Result<Engine, ToolErr
     Ok(Engine::Sqlite(resolved))
 }
 
+fn strip_sql_literals(sql: &str) -> String {
+    let chars: Vec<char> = sql.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let ch = chars[i];
+        if ch == '\'' || ch == '"' || ch == '[' {
+            let close = if ch == '[' { ']' } else { ch };
+            i += 1;
+            while i < chars.len() {
+                if chars[i] == close {
+                    if close != ']' && i + 1 < chars.len() && chars[i + 1] == close {
+                        i += 2;
+                        continue;
+                    }
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            out.push(' ');
+            continue;
+        }
+        if ch == '-' && i + 1 < chars.len() && chars[i + 1] == '-' {
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
+            }
+            out.push(' ');
+            continue;
+        }
+        if ch == '/' && i + 1 < chars.len() && chars[i + 1] == '*' {
+            i += 2;
+            while i + 1 < chars.len() && !(chars[i] == '*' && chars[i + 1] == '/') {
+                i += 1;
+            }
+            i = (i + 2).min(chars.len());
+            out.push(' ');
+            continue;
+        }
+        out.push(ch);
+        i += 1;
+    }
+    out
+}
+
+fn sql_words(sql: &str) -> Vec<String> {
+    sql.split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_'))
+        .filter(|word| !word.is_empty())
+        .map(|word| word.to_ascii_lowercase())
+        .collect()
+}
+
+fn statement_is_read_only(statement: &str) -> bool {
+    let words = sql_words(statement);
+    let Some(first) = words.first().map(String::as_str) else {
+        return false;
+    };
+    match first {
+        "select" | "values" | "explain" => true,
+        "with" => !words.iter().any(|word| {
+            matches!(
+                word.as_str(),
+                "insert" | "update" | "delete" | "replace" | "create" | "drop" | "alter"
+            )
+        }),
+        "pragma" => {
+            if statement.contains('=') {
+                return false;
+            }
+            !matches!(
+                words.get(1).map(String::as_str),
+                Some("optimize" | "incremental_vacuum" | "wal_checkpoint" | "shrink_memory")
+            )
+        }
+        _ => false,
+    }
+}
+
 fn is_read_only_sql(sql: &str) -> bool {
-    let trimmed = sql.trim_start_matches(|ch: char| ch == '(' || ch.is_whitespace());
-    let first: String = trimmed
-        .chars()
-        .take_while(|ch| ch.is_ascii_alphabetic())
-        .collect::<String>()
-        .to_ascii_uppercase();
-    matches!(
-        first.as_str(),
-        "SELECT" | "PRAGMA" | "EXPLAIN" | "WITH" | "VALUES"
-    )
+    let cleaned = strip_sql_literals(sql);
+    let mut saw_statement = false;
+    for statement in cleaned.split(';') {
+        let trimmed = statement.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        saw_statement = true;
+        if !statement_is_read_only(trimmed) {
+            return false;
+        }
+    }
+    saw_statement
 }
 
 async fn run_python(
@@ -367,6 +476,17 @@ fn cli_sql(action: &str, query: Option<&str>, engine: &Engine) -> Result<String,
             }
             Engine::Sqlite(_) => String::new(),
         },
+        ("indexes", _) => match engine {
+            Engine::Postgres(_) => "SELECT tablename, indexname, indexdef FROM pg_indexes WHERE schemaname NOT IN ('pg_catalog', 'information_schema') ORDER BY 1, 2".to_string(),
+            Engine::Mysql(target) => {
+                if target.database.is_empty() {
+                    "SELECT table_schema, table_name, index_name, column_name FROM information_schema.statistics WHERE table_schema NOT IN ('mysql', 'information_schema', 'performance_schema', 'sys') ORDER BY 1, 2, 3, seq_in_index".to_string()
+                } else {
+                    "SELECT table_name, index_name, column_name FROM information_schema.statistics WHERE table_schema = DATABASE() ORDER BY 1, 2, seq_in_index".to_string()
+                }
+            }
+            Engine::Sqlite(_) => String::new(),
+        },
         ("schema", _) => match engine {
             Engine::Postgres(_) => "SELECT table_name, column_name, data_type, is_nullable FROM information_schema.columns WHERE table_schema NOT IN ('pg_catalog', 'information_schema') ORDER BY table_name, ordinal_position".to_string(),
             Engine::Mysql(target) => {
@@ -462,7 +582,7 @@ impl Tool for SqlTool {
     }
 
     fn description(&self) -> &str {
-        "Run SQL against SQLite files (via python3's sqlite3), PostgreSQL (psql), or MySQL (mysql): query rows, list tables, or describe schemas"
+        "Run SQL against SQLite files (via python3's sqlite3), PostgreSQL (psql), or MySQL (mysql): query rows, list tables, describe schemas, or list indexes"
     }
 
     fn input_schema(&self) -> Value {
@@ -475,7 +595,7 @@ impl Tool for SqlTool {
                 },
                 "action": {
                     "type": "string",
-                    "enum": ["query", "tables", "schema"],
+                    "enum": ["query", "tables", "schema", "indexes"],
                     "description": "Operation to perform (default query)"
                 },
                 "query": {"type": "string", "description": "SQL statement for action=query"},
@@ -661,6 +781,16 @@ mod tests {
         assert!(!is_read_only_sql("DELETE FROM t"));
         assert!(!is_read_only_sql("INSERT INTO t VALUES (1)"));
         assert!(!is_read_only_sql("DROP TABLE t"));
+        assert!(!is_read_only_sql(
+            "WITH gone AS (SELECT id FROM t) DELETE FROM t WHERE id IN (SELECT id FROM gone)"
+        ));
+        assert!(!is_read_only_sql("SELECT 1; DELETE FROM t"));
+        assert!(!is_read_only_sql("PRAGMA journal_mode=WAL"));
+        assert!(!is_read_only_sql("PRAGMA optimize"));
+        assert!(is_read_only_sql("SELECT replace(name, 'a', 'b') FROM t"));
+        assert!(is_read_only_sql("SELECT 'delete from t' AS note"));
+        assert!(is_read_only_sql("-- delete rows\nSELECT * FROM t"));
+        assert!(is_read_only_sql("/* update */ SELECT * FROM t;"));
     }
 
     #[test]
@@ -746,6 +876,23 @@ mod tests {
             .unwrap();
         assert!(schema.content.contains("score"));
         assert!(schema.content.contains("REAL"));
+        tool.execute(
+            json!({"connection": "app.db", "query": "CREATE INDEX idx_users_name ON users (name)"}),
+            &ctx,
+        )
+        .await
+        .unwrap();
+        let indexes = tool
+            .execute(json!({"connection": "app.db", "action": "indexes"}), &ctx)
+            .await
+            .unwrap();
+        assert!(!indexes.is_error, "{}", indexes.content);
+        assert!(
+            indexes.content.contains("idx_users_name"),
+            "{}",
+            indexes.content
+        );
+        assert!(indexes.content.contains("name"), "{}", indexes.content);
     }
 
     #[tokio::test]

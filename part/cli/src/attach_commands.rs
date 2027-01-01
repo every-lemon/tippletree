@@ -1,12 +1,17 @@
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpStream;
+use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use serde_json::Value;
 
 use crate::{AttachArgs, Output};
 
 type SharedWriter = Arc<Mutex<Box<dyn Write + Send>>>;
+
+const RPC_TIMEOUT: Duration = Duration::from_secs(30);
+const MAX_RPC_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+const MAX_SSE_LINE_BYTES: usize = 16 * 1024 * 1024;
 
 pub fn attach_command(args: AttachArgs) -> Output {
     let sessions = tipple_server::live::list();
@@ -90,8 +95,24 @@ fn split_addr(url: &str) -> Result<String, String> {
 }
 
 pub fn http_rpc(url: &str, token: &str, method: &str, params: Value) -> Result<Value, String> {
+    http_rpc_with_timeout(url, token, method, params, RPC_TIMEOUT)
+}
+
+fn http_rpc_with_timeout(
+    url: &str,
+    token: &str,
+    method: &str,
+    params: Value,
+    timeout: Duration,
+) -> Result<Value, String> {
     let addr = split_addr(url)?;
-    let mut stream = TcpStream::connect(&addr).map_err(|err| format!("connect {addr}: {err}"))?;
+    let mut stream = connect_stream(&addr, timeout)?;
+    stream
+        .set_read_timeout(Some(timeout))
+        .map_err(|err| err.to_string())?;
+    stream
+        .set_write_timeout(Some(timeout))
+        .map_err(|err| err.to_string())?;
     let body = serde_json::json!({
         "jsonrpc": "2.0",
         "id": 1,
@@ -107,9 +128,13 @@ pub fn http_rpc(url: &str, token: &str, method: &str, params: Value) -> Result<V
         .write_all(request.as_bytes())
         .map_err(|err| err.to_string())?;
     let mut response = String::new();
-    stream
+    let mut limited = (&stream).take((MAX_RPC_RESPONSE_BYTES + 1) as u64);
+    limited
         .read_to_string(&mut response)
-        .map_err(|err| err.to_string())?;
+        .map_err(|err| format!("read response: {err}"))?;
+    if response.len() > MAX_RPC_RESPONSE_BYTES {
+        return Err(format!("response exceeded {MAX_RPC_RESPONSE_BYTES} bytes"));
+    }
     let (head, body) = response
         .split_once("\r\n\r\n")
         .ok_or_else(|| "invalid HTTP response".to_string())?;
@@ -143,19 +168,76 @@ pub fn http_rpc(url: &str, token: &str, method: &str, params: Value) -> Result<V
     Ok(value.get("result").cloned().unwrap_or(Value::Null))
 }
 
+fn connect_stream(addr: &str, timeout: Duration) -> Result<TcpStream, String> {
+    let target = addr
+        .to_socket_addrs()
+        .map_err(|err| format!("resolve {addr}: {err}"))?
+        .next()
+        .ok_or_else(|| format!("cannot resolve {addr}"))?;
+    TcpStream::connect_timeout(&target, timeout).map_err(|err| format!("connect {addr}: {err}"))
+}
+
+fn read_sse_line<R: BufRead>(reader: &mut R, max: usize) -> Result<Option<Vec<u8>>, String> {
+    let mut line = Vec::new();
+    loop {
+        let (consumed, newline) = {
+            let available = match reader.fill_buf() {
+                Ok([]) => {
+                    return if line.is_empty() {
+                        Ok(None)
+                    } else {
+                        Ok(Some(line))
+                    };
+                }
+                Ok(buffer) => buffer,
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(err) => return Err(format!("read SSE stream: {err}")),
+            };
+            let newline = available.iter().position(|byte| *byte == b'\n');
+            let take = newline.unwrap_or(available.len());
+            if line.len() + take > max {
+                return Err(format!("SSE line exceeded {max} bytes"));
+            }
+            line.extend_from_slice(&available[..take]);
+            (
+                newline.map_or(available.len(), |pos| pos + 1),
+                newline.is_some(),
+            )
+        };
+        reader.consume(consumed);
+        if newline {
+            if line.last() == Some(&b'\r') {
+                line.pop();
+            }
+            return Ok(Some(line));
+        }
+    }
+}
+
 fn spawn_sse(url: String, token: String, out: SharedWriter) -> Option<std::thread::JoinHandle<()>> {
     let addr = split_addr(&url).ok()?;
-    let mut stream = TcpStream::connect(&addr).ok()?;
+    let mut stream = connect_stream(&addr, RPC_TIMEOUT).ok()?;
+    let _ = stream.set_read_timeout(Some(RPC_TIMEOUT));
+    let _ = stream.set_write_timeout(Some(RPC_TIMEOUT));
     let request = format!(
         "GET /api/events?token={token} HTTP/1.1\r\nHost: {addr}\r\nAccept: text/event-stream\r\nConnection: keep-alive\r\n\r\n"
     );
     stream.write_all(request.as_bytes()).ok()?;
     Some(std::thread::spawn(move || {
-        let reader = BufReader::new(stream);
-        for line in reader.lines() {
-            let Ok(line) = line else {
-                break;
+        let mut reader = BufReader::new(stream);
+        loop {
+            let line = match read_sse_line(&mut reader, MAX_SSE_LINE_BYTES) {
+                Ok(Some(line)) => line,
+                Ok(None) => break,
+                Err(error) => {
+                    if let Ok(mut writer) = out.lock() {
+                        let _ = writeln!(writer, "\nerror: {error}");
+                        let _ = writer.flush();
+                    }
+                    break;
+                }
             };
+            let line = String::from_utf8_lossy(&line);
             let Some(data) = line.strip_prefix("data: ") else {
                 continue;
             };
@@ -488,6 +570,33 @@ mod tests {
     }
 
     #[test]
+    fn sse_line_reader_caps_oversized_lines_and_splits_complete_lines() {
+        let mut oversized = BufReader::new(Cursor::new(vec![b'a'; 64]));
+        let error = read_sse_line(&mut oversized, 32).unwrap_err();
+        assert!(error.contains("exceeded"), "{error}");
+        let mut reader = BufReader::new(Cursor::new(b"data: one\r\ndata: two\n".to_vec()));
+        assert_eq!(
+            read_sse_line(&mut reader, 64).unwrap().unwrap(),
+            b"data: one"
+        );
+        assert_eq!(
+            read_sse_line(&mut reader, 64).unwrap().unwrap(),
+            b"data: two"
+        );
+        assert!(read_sse_line(&mut reader, 64).unwrap().is_none());
+    }
+
+    #[test]
+    fn spawn_sse_returns_none_when_connect_fails() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        drop(listener);
+        let buffer = Arc::new(StdMutex::new(Vec::new()));
+        let out: SharedWriter = Arc::new(Mutex::new(Box::new(SharedBuffer(buffer))));
+        assert!(spawn_sse(format!("http://{addr}"), "token".to_string(), out).is_none());
+    }
+
+    #[test]
     fn attach_streams_events_and_sends_prompt_then_detaches() {
         let (url, calls, stop) = start_fake_server();
         let buffer = Arc::new(StdMutex::new(Vec::new()));
@@ -511,5 +620,60 @@ mod tests {
         assert!(prompt_call.contains("hi there"));
         assert!(prompt_call.contains("\"label\":\"attach\""));
         assert!(calls.iter().any(|call| call.starts_with("session/detach:")));
+    }
+}
+
+#[cfg(test)]
+mod rpc_tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    #[test]
+    fn http_rpc_rejects_endless_responses() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut request = [0u8; 1024];
+                let _ = stream.read(&mut request);
+                let chunk = vec![b'a'; 8192];
+                while stream.write_all(&chunk).is_ok() {}
+            }
+        });
+        let error = http_rpc(
+            &format!("http://{addr}"),
+            "tok",
+            "session/list",
+            Value::Null,
+        )
+        .unwrap_err();
+        assert!(error.contains("exceeded"), "{error}");
+    }
+
+    #[test]
+    fn http_rpc_times_out_on_a_stalled_server() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut request = [0u8; 1024];
+                let _ = stream.read(&mut request);
+                std::thread::sleep(Duration::from_secs(3));
+            }
+        });
+        let error = http_rpc_with_timeout(
+            &format!("http://{addr}"),
+            "tok",
+            "session/list",
+            Value::Null,
+            Duration::from_millis(200),
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("timed out")
+                || error.contains("unavailable")
+                || error.contains("WouldBlock"),
+            "{error}"
+        );
     }
 }

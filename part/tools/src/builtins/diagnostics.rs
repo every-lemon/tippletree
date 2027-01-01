@@ -5,6 +5,8 @@ use std::time::Duration;
 
 use glob::Pattern;
 use serde_json::{json, Value};
+
+type MatchedEntry = (String, String, u64, Option<String>);
 use tipple_config::{split_arguments, DiagnosticsConfig, Permission};
 use tipple_sandbox::{kill_process_group, PathMode, Sandbox};
 
@@ -21,10 +23,7 @@ impl DiagnosticsTool {
         Self { config, sandbox }
     }
 
-    fn matched_entries(
-        &self,
-        files: &[String],
-    ) -> Result<Vec<(String, String, u64, Option<String>)>, ToolError> {
+    fn matched_entries(&self, files: &[String]) -> Result<Vec<MatchedEntry>, ToolError> {
         let normalized: Vec<String> = files
             .iter()
             .map(|file| normalize_file(file, self.sandbox.workspace_root()))
@@ -82,8 +81,8 @@ impl DiagnosticsTool {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true)
-            .process_group(0)
             .env_clear();
+        tipple_sandbox::isolate_process_group(&mut command);
         for (key, value) in self.sandbox.scrubbed_env() {
             command.env(key, value);
         }

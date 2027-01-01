@@ -60,14 +60,14 @@ impl Tool for LspTool {
     }
 
     fn description(&self) -> &str {
-        "Query language server diagnostics, hover, definition, or document symbols for TypeScript, Python, Go, or Rust files"
+        "Query language server diagnostics, hover, definition, symbols, references, rename, or code actions for TypeScript, Python, Go, or Rust files"
     }
 
     fn input_schema(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
-                "action": {"type": "string", "enum": ["diagnostics", "hover", "definition", "symbols"]},
+                "action": {"type": "string", "enum": ["diagnostics", "hover", "definition", "symbols", "references", "rename", "code_action"]},
                 "path": {"type": "string"},
                 "files": {
                     "type": "array",
@@ -75,7 +75,11 @@ impl Tool for LspTool {
                     "description": "Files to check when action is diagnostics; each language server runs once for its files"
                 },
                 "line": {"type": "integer", "description": "1-based line number"},
-                "character": {"type": "integer", "description": "0-based character column"}
+                "character": {"type": "integer", "description": "0-based character column"},
+                "new_name": {"type": "string", "description": "New symbol name for rename"},
+                "title": {"type": "string", "description": "Code action title to apply; omit to list actions"},
+                "index": {"type": "integer", "description": "Code action index from the listing to apply"},
+                "apply": {"type": "boolean", "description": "Apply the returned workspace edits in place (default true); false returns the raw edit"}
             },
             "required": ["action"]
         })
@@ -127,7 +131,67 @@ impl Tool for LspTool {
             .get("character")
             .and_then(Value::as_u64)
             .map(|value| value as u32);
-        match lsp_support::lsp_action(&cwd, action, &path, line, character).await {
+        let result = if action == "references" || action == "rename" {
+            if line.is_none() || character.is_none() {
+                return Err(ToolError::InvalidArgs(
+                    "line and character are required for references and rename".to_string(),
+                ));
+            }
+            let new_name = input.get("new_name").and_then(Value::as_str);
+            let apply = input.get("apply").and_then(Value::as_bool).unwrap_or(true);
+            let sandbox = ctx.sandbox.clone();
+            let write_check = move |target: &Path| -> Result<(), String> {
+                match &sandbox {
+                    Some(sandbox) => sandbox
+                        .check_path(&target.to_string_lossy(), tipple_sandbox::PathMode::Write)
+                        .map(|_| ())
+                        .map_err(|err| err.to_string()),
+                    None => Ok(()),
+                }
+            };
+            lsp_support::lsp_refactor(
+                &cwd,
+                action,
+                &path,
+                line,
+                character,
+                new_name,
+                apply,
+                Some(&write_check),
+            )
+            .await
+        } else if action == "code_action" {
+            let title = input.get("title").and_then(Value::as_str);
+            let index = input
+                .get("index")
+                .and_then(Value::as_u64)
+                .map(|value| value as usize);
+            let apply = input.get("apply").and_then(Value::as_bool).unwrap_or(true);
+            let sandbox = ctx.sandbox.clone();
+            let write_check = move |target: &Path| -> Result<(), String> {
+                match &sandbox {
+                    Some(sandbox) => sandbox
+                        .check_path(&target.to_string_lossy(), tipple_sandbox::PathMode::Write)
+                        .map(|_| ())
+                        .map_err(|err| err.to_string()),
+                    None => Ok(()),
+                }
+            };
+            lsp_support::lsp_code_action(
+                &cwd,
+                &path,
+                line,
+                character,
+                title,
+                index,
+                apply,
+                Some(&write_check),
+            )
+            .await
+        } else {
+            lsp_support::lsp_action(&cwd, action, &path, line, character).await
+        };
+        match result {
             Ok(result) => {
                 let content =
                     serde_json::to_string_pretty(&result).unwrap_or_else(|_| "{}".to_string());
@@ -139,5 +203,66 @@ impl Tool for LspTool {
             }
             Err(message) => Ok(ToolOutput::error(ToolKind::Other, "lsp", message)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        let root = std::env::temp_dir().join(format!(
+            "tipple-lsp-tool-{label}-{}-{nanos}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    #[tokio::test]
+    async fn rejects_missing_path_and_escaping_paths() {
+        let root = temp_dir("args");
+        std::fs::write(root.join("demo.rs"), "fn main() {}\n").unwrap();
+        let ctx = ToolContext::new(&root);
+        let tool = LspTool;
+        let missing = tool
+            .execute(json!({"action": "hover"}), &ctx)
+            .await
+            .unwrap_err();
+        assert!(missing.to_string().contains("path is required"));
+        let escaping = tool
+            .execute(json!({"action": "hover", "path": "../outside.rs"}), &ctx)
+            .await
+            .unwrap_err();
+        assert!(escaping.to_string().contains("inside the workspace"));
+        let absolute = tool
+            .execute(json!({"action": "hover", "path": "/etc/passwd"}), &ctx)
+            .await
+            .unwrap_err();
+        assert!(absolute.to_string().contains("inside the workspace"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn references_and_rename_require_a_position() {
+        let root = temp_dir("position");
+        std::fs::write(root.join("demo.rs"), "fn alpha() {}\n").unwrap();
+        let ctx = ToolContext::new(&root);
+        let tool = LspTool;
+        for action in ["references", "rename"] {
+            let error = tool
+                .execute(json!({"action": action, "path": "demo.rs"}), &ctx)
+                .await
+                .unwrap_err();
+            assert!(error
+                .to_string()
+                .contains("line and character are required"));
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

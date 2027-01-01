@@ -6,6 +6,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 pub const DEFAULT_MAX_CHARS: usize = 20_000;
 pub const DEFAULT_HEAD_LINES: usize = 80;
 pub const DEFAULT_TAIL_LINES: usize = 40;
+pub const MAX_STORED_FILES: usize = 200;
+pub const MAX_STORED_BYTES: u64 = 50_000_000;
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -87,12 +89,55 @@ impl OutputStore {
         let id = next_id();
         let path = self.root.join(format!("{id}.txt"));
         fs::write(&path, text).map_err(|err| format!("tool output write failed: {err}"))?;
+        self.prune_to_limits(MAX_STORED_FILES, MAX_STORED_BYTES);
         Ok(StoredOutput {
             id,
             path,
             chars: text.chars().count(),
             lines: text.lines().count(),
         })
+    }
+
+    fn prune_to_limits(&self, max_files: usize, max_bytes: u64) -> usize {
+        let Ok(entries) = fs::read_dir(&self.root) else {
+            return 0;
+        };
+        let mut files: Vec<(String, PathBuf, u64, SystemTime)> = Vec::new();
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|value| value.to_str()) != Some("txt") {
+                continue;
+            }
+            let Some(id) = path.file_stem().and_then(|value| value.to_str()) else {
+                continue;
+            };
+            let Ok(metadata) = entry.metadata() else {
+                continue;
+            };
+            let modified = metadata.modified().unwrap_or(UNIX_EPOCH);
+            files.push((id.to_string(), path, metadata.len(), modified));
+        }
+        if files.is_empty() {
+            return 0;
+        }
+        files.sort_by(|left, right| left.3.cmp(&right.3).then_with(|| left.0.cmp(&right.0)));
+        let mut total: u64 = files.iter().map(|(_, _, len, _)| *len).sum();
+        let mut remaining = files.len();
+        let mut removed = 0;
+        for (_, path, len, _) in &files {
+            if remaining <= max_files && total <= max_bytes {
+                break;
+            }
+            if remaining <= 1 {
+                break;
+            }
+            if fs::remove_file(path).is_ok() {
+                remaining -= 1;
+                total = total.saturating_sub(*len);
+                removed += 1;
+            }
+        }
+        removed
     }
 
     pub fn load(&self, id: &str) -> Result<String, String> {
@@ -241,7 +286,7 @@ pub fn compress_output(text: &str, id: &str, config: &CompressConfig) -> String 
         out.push('\n');
     }
     out.push_str(&format!(
-        "[tool output compressed: {chars} chars, {total_lines} lines; full text saved as {id}. Use tool_output {{\"id\":\"{id}\",\"grep\":\"<pattern>\"}} to search it or tool_output {{\"id\":\"{id}\",\"offset\":<line>,\"limit\":<count>}} to read specific lines.]"
+        "[tool output compressed: {chars} chars, {total_lines} lines; full text saved as {id}. Use tool_output {{\"id\":\"{id}\",\"action\":\"grep\",\"pattern\":\"<pattern>\"}} to search it or tool_output {{\"id\":\"{id}\",\"action\":\"read\",\"offset\":<line>,\"limit\":<count>}} to read specific lines.]"
     ));
     out
 }
@@ -307,6 +352,8 @@ mod tests {
         assert!(compressed.contains("omitted"));
         assert!(compressed.contains("out-abc"));
         assert!(compressed.contains("tool_output"));
+        assert!(compressed.contains("\"action\":\"grep\",\"pattern\":\"<pattern>\""));
+        assert!(compressed.contains("\"action\":\"read\",\"offset\":<line>,\"limit\":<count>"));
         assert!(compressed.chars().count() < text.chars().count());
         assert!(compressed.chars().count() <= config.max_chars + 600);
     }
@@ -322,5 +369,45 @@ mod tests {
         let compressed = compress_output(&text, "out-big", &config);
         assert!(compressed.contains("out-big"));
         assert!(compressed.chars().count() < 2000);
+    }
+
+    #[test]
+    fn prunes_oldest_outputs_when_count_limit_is_exceeded() {
+        let root = temp_root("prune-count");
+        let store = OutputStore::new(&root);
+        let mut saved = Vec::new();
+        for index in 0..5 {
+            saved.push(store.save(&format!("output number {index}")).unwrap());
+        }
+        assert_eq!(store.list().len(), 5);
+        let removed = store.prune_to_limits(2, u64::MAX);
+        assert_eq!(removed, 3);
+        let listed = store.list();
+        assert_eq!(listed.len(), 2);
+        let newest = saved.last().unwrap();
+        assert!(listed.iter().any(|output| output.id == newest.id));
+        assert!(store.load(&newest.id).is_ok());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn prunes_oldest_outputs_by_total_bytes_and_keeps_one() {
+        let root = temp_root("prune-bytes");
+        let store = OutputStore::new(&root);
+        for index in 0..4 {
+            store.save(&format!("0123456789-{index}")).unwrap();
+        }
+        let removed = store.prune_to_limits(10, 25);
+        assert_eq!(removed, 2);
+        let listed = store.list();
+        assert_eq!(listed.len(), 2);
+        let remaining_bytes: u64 = listed
+            .iter()
+            .map(|output| fs::metadata(&output.path).unwrap().len())
+            .sum();
+        assert!(remaining_bytes <= 25);
+        assert_eq!(store.prune_to_limits(10, 0), 1);
+        assert_eq!(store.list().len(), 1);
+        let _ = fs::remove_dir_all(&root);
     }
 }

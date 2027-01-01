@@ -237,3 +237,140 @@ impl Alignment {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn modifier_flags_combine_and_report_containment() {
+        let combined = Modifier::BOLD | Modifier::ITALIC;
+        assert!(combined.contains(Modifier::BOLD));
+        assert!(combined.contains(Modifier::ITALIC));
+        assert!(!combined.contains(Modifier::UNDERLINED));
+        assert!(!Modifier::default().contains(Modifier::BOLD));
+        assert!(combined.contains(Modifier::default()));
+        let all = Modifier::BOLD
+            | Modifier::DIM
+            | Modifier::ITALIC
+            | Modifier::UNDERLINED
+            | Modifier::SLOW_BLINK
+            | Modifier::REVERSED
+            | Modifier::HIDDEN
+            | Modifier::CROSSED_OUT;
+        for flag in [
+            Modifier::BOLD,
+            Modifier::DIM,
+            Modifier::ITALIC,
+            Modifier::UNDERLINED,
+            Modifier::SLOW_BLINK,
+            Modifier::REVERSED,
+            Modifier::HIDDEN,
+            Modifier::CROSSED_OUT,
+        ] {
+            assert!(all.contains(flag));
+        }
+    }
+
+    #[test]
+    fn style_builders_and_merge_compose_attributes() {
+        let style = Style::default()
+            .fg(Color::Indexed(1))
+            .bg(Color::Rgb(2, 3, 4))
+            .bold()
+            .dim()
+            .italic()
+            .underline()
+            .reverse();
+        assert_eq!(style.fg, Color::Indexed(1));
+        assert_eq!(style.bg, Color::Rgb(2, 3, 4));
+        assert!(style.attrs.bold);
+        assert!(style.attrs.dim);
+        assert!(style.attrs.italic);
+        assert!(style.attrs.underline);
+        assert!(style.attrs.reverse);
+        assert!(!style.attrs.blink);
+        assert!(!style.attrs.hidden);
+        assert!(!style.attrs.strikethrough);
+
+        let modifier =
+            style.add_modifier(Modifier::SLOW_BLINK | Modifier::HIDDEN | Modifier::CROSSED_OUT);
+        assert!(modifier.attrs.blink);
+        assert!(modifier.attrs.hidden);
+        assert!(modifier.attrs.strikethrough);
+        assert!(modifier.attrs.bold);
+
+        let merged = Style::default()
+            .fg(Color::Indexed(9))
+            .bold()
+            .merge(Style::default().bg(Color::Indexed(2)).italic());
+        assert_eq!(merged.fg, Color::Indexed(9));
+        assert_eq!(merged.bg, Color::Indexed(2));
+        assert!(merged.attrs.bold);
+        assert!(merged.attrs.italic);
+        let preserved = style.merge(Style::default().underline());
+        assert_eq!(preserved.fg, Color::Indexed(1));
+        assert_eq!(preserved.bg, Color::Rgb(2, 3, 4));
+        assert!(preserved.attrs.underline);
+    }
+
+    #[test]
+    fn spans_and_lines_measure_text_width() {
+        assert_eq!(Span::raw("abc").width(), 3);
+        assert_eq!(Span::raw("").width(), 0);
+        assert_eq!(Span::raw("a中b").width(), 4);
+        assert_eq!(Span::styled("hi", Style::default().bold()).width(), 2);
+        assert!(Line::raw("").is_empty());
+        assert_eq!(Line::raw("").width(), 0);
+        assert_eq!(Line::raw("").text(), "");
+        let line = Line::raw("hello");
+        assert_eq!(line.text(), "hello");
+        assert_eq!(line.width(), 5);
+        assert!(!line.is_empty());
+        assert_eq!(Line::from("text").text(), "text");
+        assert_eq!(Line::from(String::from("owned")).text(), "owned");
+        assert_eq!(Line::from(Span::raw("span")).text(), "span");
+    }
+
+    #[test]
+    fn lines_merge_adjacent_spans_and_apply_style_overlays() {
+        let bold = Style::default().bold();
+        let red = Style::default().fg(Color::Indexed(1));
+        let merged = Line::new(vec![
+            Span::styled("he", bold),
+            Span::styled("llo", bold),
+            Span::raw(""),
+            Span::styled(" world", red),
+        ]);
+        assert_eq!(merged.spans.len(), 2);
+        assert_eq!(merged.spans[0].content, "hello");
+        assert_eq!(merged.spans[1].content, " world");
+        assert_eq!(merged.text(), "hello world");
+
+        let styled = merged.clone().style(red);
+        assert_eq!(styled.spans[0].style.fg, Color::Indexed(1));
+        assert!(styled.spans[0].style.attrs.bold);
+        assert_eq!(styled.spans[1].style.fg, Color::Indexed(1));
+        let unified = merge_spans(vec![
+            Span::raw("a"),
+            Span::raw("b"),
+            Span::styled("c", bold),
+            Span::styled("d", bold),
+        ]);
+        assert_eq!(unified.len(), 2);
+        assert_eq!(unified[0].content, "ab");
+        assert_eq!(unified[1].content, "cd");
+        assert!(merge_spans(vec![Span::raw(""), Span::raw("")]).is_empty());
+    }
+
+    #[test]
+    fn alignment_offsets_center_and_right_within_area() {
+        assert_eq!(Alignment::Left.offset(4, 10), 0);
+        assert_eq!(Alignment::Center.offset(4, 10), 3);
+        assert_eq!(Alignment::Center.offset(3, 10), 3);
+        assert_eq!(Alignment::Right.offset(4, 10), 6);
+        assert_eq!(Alignment::Left.offset(10, 10), 0);
+        assert_eq!(Alignment::Center.offset(12, 10), 0);
+        assert_eq!(Alignment::Right.offset(11, 10), 0);
+    }
+}

@@ -2,17 +2,12 @@ use std::io::Read;
 
 use base64::Engine;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ImageProtocol {
+    #[default]
     Off,
     Kitty,
     Sixel,
-}
-
-impl Default for ImageProtocol {
-    fn default() -> Self {
-        Self::Off
-    }
 }
 
 impl ImageProtocol {
@@ -160,14 +155,19 @@ pub fn decode_png(bytes: &[u8]) -> Result<RgbImage, String> {
         return Err("palette PNG without a palette".to_string());
     }
     let stride = width * channels;
-    let mut inflater = flate2::read::ZlibDecoder::new(&data[..]);
+    let expected = (stride + 1) * height;
     let mut raw = Vec::new();
+    let mut inflater = flate2::read::ZlibDecoder::new(&data[..]);
     inflater
+        .by_ref()
+        .take((expected as u64) + 1)
         .read_to_end(&mut raw)
         .map_err(|err| format!("PNG data is not valid zlib: {err}"))?;
-    let expected = (stride + 1) * height;
     if raw.len() < expected {
         return Err("PNG pixel data is truncated".to_string());
+    }
+    if raw.len() > expected {
+        return Err("PNG pixel data exceeds declared dimensions".to_string());
     }
     let mut rows = vec![0u8; stride * height];
     for y in 0..height {
@@ -466,6 +466,33 @@ mod tests {
         png.extend_from_slice(&chunk(b"IDAT", &compressed));
         png.extend_from_slice(&chunk(b"IEND", &[]));
         png
+    }
+
+    fn make_inflated_png(width: u32, height: u32, extra: usize) -> Vec<u8> {
+        let mut png = vec![0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n'];
+        let mut ihdr = Vec::new();
+        ihdr.extend_from_slice(&width.to_be_bytes());
+        ihdr.extend_from_slice(&height.to_be_bytes());
+        ihdr.extend_from_slice(&[8, 2, 0, 0, 0]);
+        png.extend_from_slice(&chunk(b"IHDR", &ihdr));
+        let mut raw = vec![0u8; (width as usize * 3 + 1) * height as usize];
+        raw.extend(std::iter::repeat(0u8).take(extra));
+        let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
+        encoder.write_all(&raw).unwrap();
+        let compressed = encoder.finish().unwrap();
+        png.extend_from_slice(&chunk(b"IDAT", &compressed));
+        png.extend_from_slice(&chunk(b"IEND", &[]));
+        png
+    }
+
+    #[test]
+    fn rejects_png_inflating_beyond_declared_dimensions() {
+        let png = make_inflated_png(2, 1, 4 * 1024 * 1024);
+        assert!(png.len() < 128 * 1024);
+        assert_eq!(
+            decode_png(&png).unwrap_err(),
+            "PNG pixel data exceeds declared dimensions"
+        );
     }
 
     #[test]

@@ -1,0 +1,199 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn temp_root(label: &str) -> PathBuf {
+    let root = std::env::temp_dir().join(format!(
+        "tipple-codemod-{label}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(root.join("config")).unwrap();
+    fs::create_dir_all(root.join("state")).unwrap();
+    fs::create_dir_all(root.join("project")).unwrap();
+    root
+}
+
+fn run_tipple(root: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_tipple"))
+        .args(args)
+        .current_dir(root.join("project"))
+        .env("HOME", root)
+        .env("XDG_CONFIG_HOME", root.join("config"))
+        .env("XDG_STATE_HOME", root.join("state"))
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("OPENAI_API_KEY")
+        .env_remove("TIPPLETREE_DEMO")
+        .env_remove("TIPPLETREE_OFFLINE")
+        .output()
+        .expect("run tipple")
+}
+
+fn stdout(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+#[test]
+fn codemod_lists_builtin_recipes() {
+    let root = temp_root("list");
+    let output = run_tipple(&root, &["codemod", "list"]);
+    let text = stdout(&output);
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert!(text.contains("rename-identifier"), "recipes: {text}");
+    assert!(text.contains("rename-macro"), "recipes: {text}");
+    assert!(text.contains("rename-method"), "recipes: {text}");
+    let json = run_tipple(&root, &["codemod", "list", "--json"]);
+    let parsed: serde_json::Value = serde_json::from_str(&stdout(&json)).unwrap();
+    assert!(parsed.as_array().unwrap().len() >= 3);
+}
+
+#[test]
+fn codemod_dry_run_shows_diff_and_apply_writes_files() {
+    let root = temp_root("rename");
+    let project = root.join("project");
+    let file = project.join("lib.rs");
+    fs::write(
+        &file,
+        "fn old_api(value: u32) -> u32 {\n    old_api(value)\n}\n",
+    )
+    .unwrap();
+    let dry = run_tipple(
+        &root,
+        &[
+            "codemod",
+            "run",
+            "rename-identifier",
+            "--arg",
+            "from=old_api",
+            "--arg",
+            "to=new_api",
+        ],
+    );
+    assert!(dry.status.success(), "stderr: {}", stderr(&dry));
+    let text = stdout(&dry);
+    assert!(text.contains("--- a/lib.rs"), "diff missing: {text}");
+    assert!(text.contains("-fn old_api"), "removed line missing: {text}");
+    assert!(text.contains("+fn new_api"), "added line missing: {text}");
+    assert!(text.contains("2 change(s) in 1 file(s)"), "summary: {text}");
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        "fn old_api(value: u32) -> u32 {\n    old_api(value)\n}\n"
+    );
+
+    let applied = run_tipple(
+        &root,
+        &[
+            "codemod",
+            "run",
+            "rename-identifier",
+            "--arg",
+            "from=old_api",
+            "--arg",
+            "to=new_api",
+            "--apply",
+        ],
+    );
+    assert!(applied.status.success(), "stderr: {}", stderr(&applied));
+    assert!(stdout(&applied).contains("2 change(s) in 1 file(s)"));
+    assert_eq!(
+        fs::read_to_string(&file).unwrap(),
+        "fn new_api(value: u32) -> u32 {\n    new_api(value)\n}\n"
+    );
+}
+
+#[test]
+fn codemod_recipes_cover_macros_and_methods_across_languages() {
+    let root = temp_root("macros");
+    let project = root.join("project");
+    fs::write(
+        project.join("main.rs"),
+        "fn main() {\n    todo!();\n    std::todo!();\n}\n",
+    )
+    .unwrap();
+    let output = run_tipple(
+        &root,
+        &[
+            "codemod",
+            "run",
+            "rename-macro",
+            "--arg",
+            "from=todo",
+            "--arg",
+            "to=unimplemented",
+            "--apply",
+        ],
+    );
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(
+        fs::read_to_string(project.join("main.rs")).unwrap(),
+        "fn main() {\n    unimplemented!();\n    std::unimplemented!();\n}\n"
+    );
+
+    let root = temp_root("methods");
+    let project = root.join("project");
+    fs::write(project.join("app.py"), "result = obj.old_run(1)\n").unwrap();
+    fs::write(project.join("app.ts"), "const x = obj.oldRun(1);\n").unwrap();
+    fs::write(
+        project.join("app.go"),
+        "package main\nfunc f() { obj.OldRun(1) }\n",
+    )
+    .unwrap();
+    let output = run_tipple(
+        &root,
+        &[
+            "codemod",
+            "run",
+            "rename-method",
+            "--arg",
+            "from=old_run",
+            "--arg",
+            "to=new_run",
+            "--apply",
+        ],
+    );
+    assert!(output.status.success(), "stderr: {}", stderr(&output));
+    assert_eq!(
+        fs::read_to_string(project.join("app.py")).unwrap(),
+        "result = obj.new_run(1)\n"
+    );
+
+    let json = run_tipple(
+        &root,
+        &[
+            "codemod",
+            "run",
+            "rename-method",
+            "--arg",
+            "from=oldRun",
+            "--arg",
+            "to=newRun",
+            "--json",
+        ],
+    );
+    let parsed: serde_json::Value = serde_json::from_str(&stdout(&json)).unwrap();
+    assert_eq!(parsed["recipe"], "rename-method");
+    assert_eq!(parsed["applied"], false);
+    assert_eq!(parsed["files"], 1);
+    assert!(stdout(&json).contains("newRun"));
+}
+
+#[test]
+fn codemod_reports_missing_arguments_and_unknown_recipes() {
+    let root = temp_root("errors");
+    let missing = run_tipple(&root, &["codemod", "run", "rename-identifier"]);
+    assert!(!missing.status.success());
+    assert!(stderr(&missing).contains("requires --arg from=<value>"));
+    let unknown = run_tipple(
+        &root,
+        &["codemod", "run", "nope", "--arg", "from=a", "--arg", "to=b"],
+    );
+    assert!(!unknown.status.success());
+    assert!(stderr(&unknown).contains("unknown recipe"));
+}

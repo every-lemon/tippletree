@@ -24,7 +24,7 @@ The connection string selects the engine:
 }
 ```
 
-- `action`: `query` (default), `tables`, or `schema`.
+- `action`: `query` (default), `tables`, `schema`, or `indexes`.
 - `format`: `table` (aligned columns), `json` (array of row objects), or `csv`.
 - `max_rows`: row cap, default 200, maximum 5000; a truncation note is added
   when more rows were available.
@@ -38,7 +38,10 @@ other statements need write access.
 
 `tables` lists table and view names. `schema` lists columns with their type,
 not-null flag, default, and primary-key position for SQLite, or the
-`information_schema` equivalents for PostgreSQL and MySQL.
+`information_schema` equivalents for PostgreSQL and MySQL. `indexes` lists
+each index with its table, name, uniqueness, and indexed columns: SQLite skips
+internal `sqlite_autoindex_*` entries, PostgreSQL reads `pg_indexes` with the
+index definition, and MySQL rows carry one indexed column each.
 
 Errors from the engine (missing tables, syntax errors, failed logins) come back
 as tool errors with the engine message.
@@ -86,6 +89,48 @@ when both sides parse as numbers, otherwise lexicographic), `contains`,
 Options: `delimiter` (single character, default `,`), `has_header` (default
 true; when false columns are named `column_1`, `column_2`, ...), `columns` to
 restrict summary or projected output. Output is capped at 40000 characters.
+
+## `tipple db`
+
+The `tipple db` command line wraps SQLite and PostgreSQL clients with
+introspection, a read-only query runner, and migration drafting. A target is
+either a connection name from `[databases.<name>]` in `config.toml` or a
+SQLite path / `postgres://` URL given directly.
+
+```sh
+tipple db list
+tipple db introspect app
+tipple db introspect app --json
+tipple db query app "SELECT id, name FROM users ORDER BY id" --max-rows 20 --format table
+tipple db query app "UPDATE users SET name = 'Ada' WHERE id = 1" --write
+tipple db migrate app --schema schema.sql
+tipple db migrate app --schema schema.sql --apply
+```
+
+- `list` shows configured connections with their engine, redacted target, and
+  read-only state (`--json` for machine output).
+- `introspect` reports tables, columns, and indexes. SQLite reads `sqlite_master`,
+  `PRAGMA table_info`, and `PRAGMA index_list`; PostgreSQL reads
+  `information_schema` and `pg_indexes`.
+- `query` defaults to read-only: non-read statements are refused unless
+  `--write` is passed on a connection with `read_only = false`. The guard only
+  accepts `SELECT`, `VALUES`, `SHOW`, `DESCRIBE`, `EXPLAIN`, read-only `PRAGMA`
+  lookups, and `WITH` queries without modifying keywords; `PRAGMA` assignments,
+  `ATTACH`/`DETACH`, transaction statements, and multi-statement input are
+  rejected. SQLite additionally opens the file in read-only mode with
+  `PRAGMA query_only = ON`, and PostgreSQL sessions run with
+  `default_transaction_read_only = on`. Rows are capped with `--max-rows`
+  (default 200, maximum 5000) and reported as truncated when more were
+  available; `--format` accepts `table`, `json`, or `csv`; `--timeout-ms`
+  (default 30000, maximum 300000) cancels a query that runs too long.
+- `migrate` reads a desired schema file and diffs it against the live schema,
+  drafting `CREATE TABLE`, `CREATE INDEX`, and `ALTER TABLE ... ADD COLUMN`
+  statements. Columns and tables that exist only in the database are listed as
+  warnings and never dropped. It is a dry run unless `--apply` is passed on a
+  read-write connection.
+
+Credentials in connection URLs are redacted everywhere (`user:***@host`, and
+`password=`/`token=` query parameters), including error messages.
 
 ## Limits and permissions
 

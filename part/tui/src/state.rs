@@ -65,7 +65,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("/issue", "Load a tracker issue into context"),
     ("/commit", "Scan staged changes for secrets and commit"),
     ("/audit", "Audit dependencies for known vulnerabilities"),
-    ("/compact", "Compact the conversation now"),
+    (
+        "/compact",
+        "Compact the conversation now (`preview` shows the summary plan first)",
+    ),
     ("/model", "Switch the active model"),
     ("/sessions", "New fetch, resume, or delete sessions"),
     ("/new", "Start a new session"),
@@ -97,6 +100,15 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("/clear", "Clear the transcript"),
     ("/help", "Show keys and commands"),
     ("/quit", "Exit TippleTree"),
+    ("/stack", "Stacked branches: create, restack, submit, list"),
+    (
+        "/cherry-pick",
+        "Cherry-pick commits onto the current branch",
+    ),
+    (
+        "/bisect",
+        "Bisect history with a test command to find the culprit",
+    ),
 ];
 
 fn env_flag(name: &str) -> bool {
@@ -646,6 +658,7 @@ pub struct SessionTab {
     pub todos: Vec<TodoItem>,
     pub streaming: bool,
     pub approval: Option<ApprovalPrompt>,
+    pub approval_queue: Vec<ApprovalPrompt>,
     pub review: Option<ReviewPrompt>,
 }
 
@@ -678,6 +691,7 @@ impl SessionTab {
             todos: Vec::new(),
             streaming: false,
             approval: None,
+            approval_queue: Vec::new(),
             review: None,
         }
     }
@@ -812,11 +826,16 @@ impl SessionTab {
                 input,
             } => {
                 self.streaming = true;
-                self.approval = Some(ApprovalPrompt {
+                let prompt = ApprovalPrompt {
                     request_id,
                     tool,
                     input,
-                });
+                };
+                if self.approval.is_none() {
+                    self.approval = Some(prompt);
+                } else {
+                    self.approval_queue.push(prompt);
+                }
             }
             AppEvent::ReviewRequested { request_id, change } => {
                 self.streaming = true;
@@ -986,8 +1005,6 @@ pub fn short_path(path: &str) -> String {
     }
     if parts.len() > 2 {
         parts[parts.len() - 2..].join("/")
-    } else if parts.is_empty() {
-        trimmed.to_string()
     } else {
         trimmed.to_string()
     }
@@ -1204,8 +1221,10 @@ pub enum Effect {
     },
     SetAgent(String),
     Compact,
+    CompactPreview,
     RefreshWorkspace,
     GitCommand(String),
+    GitWorkflowCommand(String),
     UndoLast,
     ListCheckpoints,
     RevertToCheckpoint(u64),
@@ -1298,11 +1317,11 @@ pub enum Effect {
     RemoveSessionGrant(PermissionEntry),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MessageCacheKey {
     pub width: u16,
     pub wrap: bool,
-    pub theme: String,
+    pub theme: Theme,
     pub reasoning_expanded: bool,
     pub tools_expanded: bool,
     pub subagents_expanded: bool,
@@ -1321,6 +1340,7 @@ pub struct TuiState {
     pub cursor: usize,
     pub history: Vec<String>,
     pub history_pos: Option<usize>,
+    pub history_draft: Option<String>,
     pub focus: Focus,
     pub sidebar_open: bool,
     pub sidebar_width: u16,
@@ -1331,6 +1351,8 @@ pub struct TuiState {
     pub todos: Vec<TodoItem>,
     pub jobs: Vec<JobView>,
     pub jobs_output: Option<JobOutput>,
+    pub jobs_running_seen: std::collections::BTreeSet<String>,
+    pub jobs_notified: std::collections::BTreeSet<String>,
     pub map: Option<MapView>,
     pub safeguard_banner: Option<String>,
     pub scroll_from_bottom: usize,
@@ -1349,6 +1371,7 @@ pub struct TuiState {
     pub theme: Theme,
     pub theme_name: String,
     pub approval: Option<ApprovalPrompt>,
+    pub approval_queue: Vec<ApprovalPrompt>,
     pub review: Option<ReviewPrompt>,
     pub second_opinion: Option<SecondOpinionPrompt>,
     pub long_session: Option<LongSessionView>,
@@ -1489,6 +1512,7 @@ impl TuiState {
             cursor: 0,
             history: Vec::new(),
             history_pos: None,
+            history_draft: None,
             focus: Focus::Composer,
             sidebar_open: false,
             sidebar_width: DEFAULT_SIDEBAR_WIDTH,
@@ -1498,6 +1522,8 @@ impl TuiState {
             diff: Vec::new(),
             todos: Vec::new(),
             jobs: Vec::new(),
+            jobs_running_seen: std::collections::BTreeSet::new(),
+            jobs_notified: std::collections::BTreeSet::new(),
             jobs_output: None,
             map: None,
             safeguard_banner: None,
@@ -1517,6 +1543,7 @@ impl TuiState {
             theme: theme_by_name(DEFAULT_THEME),
             theme_name: DEFAULT_THEME.to_string(),
             approval: None,
+            approval_queue: Vec::new(),
             review: None,
             second_opinion: None,
             long_session: None,
@@ -1922,9 +1949,9 @@ impl TuiState {
             PaletteItem::new(
                 "cmd:/compact",
                 "Compact conversation",
-                "Compact the conversation now",
+                "Compact the conversation now, or preview what compaction will keep",
                 "/compact",
-                &["compact", "summarize", "context"],
+                &["compact", "summarize", "context", "preview"],
             ),
             PaletteItem::new(
                 "cmd:/undo",
@@ -2504,6 +2531,7 @@ impl TuiState {
             self.history.push(prompt.clone());
         }
         self.history_pos = None;
+        self.history_draft = None;
         self.input.clear();
         self.cursor = 0;
         self.mention = None;
@@ -3244,6 +3272,9 @@ impl TuiState {
                     streaming: role == Role::Assistant || role == Role::Tool,
                     timestamp: now_millis(),
                 });
+                if role == Role::User {
+                    self.info = None;
+                }
                 self.scroll_from_bottom = 0;
             }
             AppEvent::Delta(text) => {
@@ -3399,11 +3430,16 @@ impl TuiState {
                 input,
             } => {
                 let notice_tool = tool.clone();
-                self.approval = Some(ApprovalPrompt {
+                let prompt = ApprovalPrompt {
                     request_id,
                     tool,
                     input,
-                });
+                };
+                if self.approval.is_none() {
+                    self.approval = Some(prompt);
+                } else {
+                    self.approval_queue.push(prompt);
+                }
                 self.status = Status::Streaming;
                 if self.notify && !self.focused {
                     self.pending_completion =
@@ -3504,6 +3540,7 @@ impl TuiState {
                 self.cost_micros = cost_micros;
                 self.status = Status::Idle;
                 self.approval = None;
+                self.approval_queue.clear();
                 self.budget_warning = false;
                 self.budget_exceeded = false;
                 self.jump_target = None;
@@ -3698,6 +3735,7 @@ impl TuiState {
                 self.budget_exceeded = true;
                 self.status = Status::Idle;
                 self.approval = None;
+                self.approval_queue.clear();
                 let cap_key = if scope == "daily" {
                     "daily_usd"
                 } else {
@@ -3730,6 +3768,27 @@ impl TuiState {
                 }
             }
             AppEvent::JobsUpdated { jobs, output } => {
+                for job in &self.jobs {
+                    if job.running {
+                        self.jobs_running_seen.insert(job.id.clone());
+                    }
+                }
+                let finished: Vec<(String, String, String)> = jobs
+                    .iter()
+                    .filter(|job| {
+                        !job.running
+                            && self.jobs_running_seen.contains(&job.id)
+                            && !self.jobs_notified.contains(&job.id)
+                    })
+                    .map(|job| (job.id.clone(), job.status.clone(), job.command.clone()))
+                    .collect();
+                for (id, status, command) in finished {
+                    self.jobs_notified.insert(id.clone());
+                    if self.notify && !self.focused {
+                        self.pending_completion =
+                            Some(format!("TippleTree job {id} {status} · {command}"));
+                    }
+                }
                 self.jobs = jobs;
                 self.jobs_output = output;
             }
@@ -3782,6 +3841,7 @@ impl TuiState {
                 self.error_card = Some(friendly);
                 self.status = Status::Idle;
                 self.approval = None;
+                self.approval_queue.clear();
                 self.scroll_from_bottom = 0;
             }
         }
@@ -4033,6 +4093,7 @@ impl TuiState {
         tab.todos = self.todos.clone();
         tab.streaming = streaming;
         tab.approval = self.approval.clone();
+        tab.approval_queue = self.approval_queue.clone();
         tab.review = self.review.clone();
     }
 
@@ -4059,7 +4120,9 @@ impl TuiState {
             Status::Idle
         };
         self.history_pos = None;
+        self.history_draft = None;
         self.approval = tab.approval;
+        self.approval_queue = tab.approval_queue;
         self.review = tab.review;
         self.find = None;
         self.visual = None;
@@ -4094,6 +4157,7 @@ impl TuiState {
         self.todos.clear();
         self.status = Status::Idle;
         self.approval = None;
+        self.approval_queue.clear();
         self.find = None;
         self.visual = None;
         self.rewind_picker = None;
@@ -4104,6 +4168,7 @@ impl TuiState {
         self.file_links.clear();
         self.selected_file = 0;
         self.history_pos = None;
+        self.history_draft = None;
         self.info = Some(format!("tab {} opened", self.session_tabs.len()));
         Vec::new()
     }
@@ -4158,6 +4223,7 @@ impl TuiState {
             self.had_user_message = false;
             self.todos.clear();
             self.approval = None;
+            self.approval_queue.clear();
             self.status = Status::Idle;
             self.info = Some("tab closed; started a fresh session".to_string());
             return Vec::new();
@@ -4230,6 +4296,8 @@ impl TuiState {
             if self.is_streaming() && !self.ctrl_c_pending {
                 self.ctrl_c_pending = true;
                 self.status = Status::Idle;
+                self.approval = None;
+                self.approval_queue.clear();
                 if let Some(message) = self.messages.last_mut() {
                     message.streaming = false;
                 }
@@ -5694,7 +5762,10 @@ impl TuiState {
             | KeyCode::Esc => ApprovalDecision::Deny,
             _ => return Vec::new(),
         };
-        self.approval = None;
+        self.approval = self.approval_queue.first().cloned();
+        if self.approval.is_some() {
+            self.approval_queue.remove(0);
+        }
         vec![Effect::Approve {
             request_id: prompt.request_id,
             decision,
@@ -6132,15 +6203,23 @@ impl TuiState {
             }
             KeyCode::Enter => {
                 if let Some((name, _)) = matches.get(self.palette_index()) {
-                    if is_builtin_command(name) {
-                        let input = self.input.trim().to_string();
-                        return self.execute_command(&input);
-                    }
                     let input = self.input.trim().to_string();
+                    let command_line = if input
+                        .split_once(char::is_whitespace)
+                        .map(|(_, args)| !args.trim().is_empty())
+                        .unwrap_or(false)
+                    {
+                        input
+                    } else {
+                        name.clone()
+                    };
+                    if is_builtin_command(name) {
+                        return self.execute_command(&command_line);
+                    }
                     self.input.clear();
                     self.cursor = 0;
                     self.palette_selected = 0;
-                    return vec![Effect::SubmitTemplate(input)];
+                    return vec![Effect::SubmitTemplate(command_line)];
                 }
                 let input = self.input.trim().to_string();
                 if input
@@ -6271,6 +6350,9 @@ impl TuiState {
                 return vec![Effect::RefreshPermissions];
             }
             "/compact" => {
+                if argument.trim().eq_ignore_ascii_case("preview") {
+                    return vec![Effect::CompactPreview];
+                }
                 return vec![Effect::Compact];
             }
             "/diff" => {
@@ -6282,6 +6364,30 @@ impl TuiState {
                 self.tab = SideTab::Git;
                 self.sidebar_open = true;
                 return vec![Effect::GitCommand(argument.to_string())];
+            }
+            "/stack" => {
+                self.tab = SideTab::Git;
+                self.sidebar_open = true;
+                return vec![Effect::GitWorkflowCommand(format!(
+                    "stack {}",
+                    argument.trim()
+                ))];
+            }
+            "/cherry-pick" => {
+                self.tab = SideTab::Git;
+                self.sidebar_open = true;
+                return vec![Effect::GitWorkflowCommand(format!(
+                    "cherry-pick {}",
+                    argument.trim()
+                ))];
+            }
+            "/bisect" => {
+                self.tab = SideTab::Git;
+                self.sidebar_open = true;
+                return vec![Effect::GitWorkflowCommand(format!(
+                    "bisect {}",
+                    argument.trim()
+                ))];
             }
             "/pr" => {
                 let parts: Vec<&str> = argument.split_whitespace().collect();
@@ -6385,6 +6491,36 @@ impl TuiState {
             }
             "/new" => {
                 return vec![Effect::NewSession];
+            }
+            "/snippet" => {
+                let raw = argument.trim();
+                let mut parts = raw.splitn(2, char::is_whitespace);
+                let name = parts.next().unwrap_or("").trim();
+                let args = parts.next().unwrap_or("").trim();
+                let report = tipple_config::SnippetLoader::from_env(&self.cwd).load();
+                if name.is_empty() {
+                    let names: Vec<String> = report
+                        .snippets
+                        .iter()
+                        .map(|snippet| format!("{}: {}", snippet.name, snippet.description))
+                        .collect();
+                    self.info = Some(names.join(" | "));
+                    return Vec::new();
+                }
+                match report.get(name) {
+                    Some(snippet) => {
+                        self.input = tipple_config::expand_snippet(snippet, args);
+                        self.cursor = self.char_len();
+                        self.refresh_mention();
+                    }
+                    None => {
+                        self.info = Some(format!(
+                            "no snippet named `{name}` (available: {})",
+                            report.names().join(", ")
+                        ));
+                    }
+                }
+                return Vec::new();
             }
             "/fork" => {
                 let label = argument.trim();
@@ -6618,6 +6754,7 @@ impl TuiState {
                             self.history.push(text.clone());
                         }
                         self.history_pos = None;
+                        self.history_draft = None;
                         self.input.clear();
                         self.cursor = 0;
                         self.mention = None;
@@ -6954,6 +7091,9 @@ impl TuiState {
         if self.history.is_empty() {
             return;
         }
+        if self.history_pos.is_none() {
+            self.history_draft = Some(self.input.clone());
+        }
         let next = match self.history_pos {
             None => self.history.len() - 1,
             Some(pos) => pos.saturating_sub(1),
@@ -6973,8 +7113,8 @@ impl TuiState {
         };
         if pos + 1 >= self.history.len() {
             self.history_pos = None;
-            self.input.clear();
-            self.cursor = 0;
+            let draft = self.history_draft.take().unwrap_or_default();
+            self.set_input(&draft);
         } else {
             let next = pos + 1;
             self.history_pos = Some(next);
@@ -6987,8 +7127,11 @@ impl TuiState {
         let chars = self.chars();
         let cursor = self.cursor.min(chars.len());
         let line_start = self.line_start();
-        let column = cursor - line_start;
-        if down {
+        let target_col: usize = chars[line_start..cursor]
+            .iter()
+            .map(|ch| tipple_term::char_width(*ch))
+            .sum();
+        let (start, end) = if down {
             let line_end = self.line_end();
             if line_end >= chars.len() {
                 return;
@@ -6999,8 +7142,7 @@ impl TuiState {
                 .position(|ch| *ch == '\n')
                 .map(|offset| next_start + offset)
                 .unwrap_or(chars.len());
-            let target = (next_start + column).min(next_end);
-            self.cursor = target;
+            (next_start, next_end)
         } else {
             if line_start == 0 {
                 return;
@@ -7011,9 +7153,20 @@ impl TuiState {
                 .rposition(|ch| *ch == '\n')
                 .map(|index| index + 1)
                 .unwrap_or(0);
-            let target = (prev_start + column).min(prev_end);
-            self.cursor = target;
+            (prev_start, prev_end)
+        };
+        let mut width = 0usize;
+        let mut best = start;
+        let mut best_diff = target_col;
+        for index in start..end {
+            width += tipple_term::char_width(chars[index]);
+            let diff = width.abs_diff(target_col);
+            if diff <= best_diff {
+                best_diff = diff;
+                best = index + 1;
+            }
         }
+        self.cursor = best;
     }
 }
 
@@ -7228,6 +7381,27 @@ mod tests {
     }
 
     #[test]
+    fn vertical_cursor_movement_uses_display_columns_for_wide_glyphs() {
+        let mut state = TuiState::new();
+        state.input = "你好\nab".to_string();
+        state.cursor = 5;
+        state.apply(key(KeyCode::Up));
+        assert_eq!(state.cursor, 1);
+    }
+
+    #[test]
+    fn history_recall_restores_composer_draft() {
+        let mut state = TuiState::new();
+        state.history = vec!["previous".to_string()];
+        typed(&mut state, "my draft");
+        state.apply(key(KeyCode::Up));
+        assert_eq!(state.input, "previous");
+        state.apply(key(KeyCode::Down));
+        assert_eq!(state.input, "my draft");
+        assert!(state.history_pos.is_none());
+    }
+
+    #[test]
     fn enter_ignores_blank_input() {
         let mut state = TuiState::new();
         typed(&mut state, "   ");
@@ -7436,6 +7610,18 @@ mod tests {
         assert_eq!(state.palette_matches()[0].0, "/help");
         state.apply(key(KeyCode::Tab));
         assert_eq!(state.input, "/help");
+    }
+
+    #[test]
+    fn palette_enter_runs_selected_partial_command() {
+        let mut state = TuiState::new();
+        typed(&mut state, "/he");
+        assert!(state.palette_active());
+        assert_eq!(state.palette_matches()[0].0, "/help");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(effects.is_empty());
+        assert!(state.help_open);
+        assert!(state.input.is_empty());
     }
 
     #[test]
@@ -7771,6 +7957,27 @@ mod tests {
             state.execute_command("/fork"),
             vec![Effect::ForkSession(None)]
         );
+    }
+
+    #[test]
+    fn snippet_command_places_cursor_in_characters() {
+        let root = std::env::temp_dir().join(format!("tipple-snippet-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join(".tippletree").join("snippets");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("wide.md"),
+            "---\nname: wide\ndescription: multibyte\n---\nExplain — café $ARGUMENTS\n",
+        )
+        .unwrap();
+        let mut state = TuiState::new();
+        state.cwd = root.display().to_string();
+        state.execute_command("/snippet wide src/lib.rs");
+        assert!(state.input.contains("café"));
+        assert_eq!(state.cursor, state.input.chars().count());
+        state.apply(key(KeyCode::Left));
+        assert_eq!(state.cursor, state.input.chars().count() - 1);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -8790,6 +8997,11 @@ mod tests {
         let effects = state.apply(key(KeyCode::Enter));
         assert_eq!(effects, vec![Effect::Compact]);
         assert_eq!(state.input, "");
+
+        typed(&mut state, "/compact preview");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(effects, vec![Effect::CompactPreview]);
+        assert_eq!(state.input, "");
     }
 
     #[test]
@@ -8995,6 +9207,29 @@ mod tests {
         assert_eq!(state.tab, SideTab::Git);
         assert!(state.sidebar_open);
         assert_eq!(state.input, "");
+    }
+
+    #[test]
+    fn git_workflow_slash_commands_emit_workflow_effects() {
+        for (input, expected) in [
+            (
+                "/stack create feature-a main",
+                "stack create feature-a main",
+            ),
+            ("/cherry-pick abc123", "cherry-pick abc123"),
+            ("/bisect cargo test", "bisect cargo test"),
+        ] {
+            let mut state = TuiState::new();
+            typed(&mut state, input);
+            let effects = state.apply(key(KeyCode::Enter));
+            assert_eq!(
+                effects,
+                vec![Effect::GitWorkflowCommand(expected.to_string())]
+            );
+            assert_eq!(state.tab, SideTab::Git);
+            assert!(state.sidebar_open);
+            assert_eq!(state.input, "");
+        }
     }
 
     #[test]
@@ -9204,6 +9439,66 @@ mod tests {
         state.apply(key(KeyCode::Enter));
         state.apply(Event::Tick(4000));
         state.apply(Event::App(AppEvent::MessageCompleted));
+        assert!(state.take_completion_notice().is_none());
+    }
+
+    #[test]
+    fn finished_job_notifies_once_when_unfocused() {
+        let mut state = TuiState::new();
+        state.focused = false;
+        let running = JobView {
+            id: "job-1".to_string(),
+            command: "cargo test".to_string(),
+            status: "running".to_string(),
+            pid: 42,
+            elapsed_ms: 1000,
+            running: true,
+        };
+        state.apply(Event::App(AppEvent::JobsUpdated {
+            jobs: vec![running.clone()],
+            output: None,
+        }));
+        assert!(state.take_completion_notice().is_none());
+        let mut done = running.clone();
+        done.running = false;
+        done.status = "exited(0)".to_string();
+        state.apply(Event::App(AppEvent::JobsUpdated {
+            jobs: vec![done.clone()],
+            output: None,
+        }));
+        let notice = state.take_completion_notice().expect("expected job notice");
+        assert!(notice.contains("job-1"));
+        assert!(notice.contains("exited(0)"));
+        state.apply(Event::App(AppEvent::JobsUpdated {
+            jobs: vec![done],
+            output: None,
+        }));
+        assert!(state.take_completion_notice().is_none());
+    }
+
+    #[test]
+    fn finished_job_is_quiet_when_focused() {
+        let mut state = TuiState::new();
+        state.focused = true;
+        let running = JobView {
+            id: "job-2".to_string(),
+            command: "cargo build".to_string(),
+            status: "running".to_string(),
+            pid: 43,
+            elapsed_ms: 1000,
+            running: true,
+        };
+        state.apply(Event::App(AppEvent::JobsUpdated {
+            jobs: vec![running.clone()],
+            output: None,
+        }));
+        let mut done = running;
+        done.running = false;
+        done.status = "exited(1)".to_string();
+        state.apply(Event::App(AppEvent::JobsUpdated {
+            jobs: vec![done],
+            output: None,
+        }));
         assert!(state.take_completion_notice().is_none());
     }
 
@@ -9524,6 +9819,7 @@ mod tests {
                     requests: 1,
                 },
             )],
+            session: None,
         };
         state.apply(Event::App(AppEvent::UsageLedger(view.clone())));
         assert_eq!(state.usage, Some(view));
@@ -10000,6 +10296,72 @@ mod tests {
             }
             other => panic!("unexpected effect: {other:?}"),
         }
+    }
+
+    #[test]
+    fn concurrent_approval_requests_queue_without_overwriting() {
+        let mut state = TuiState::new();
+        for id in [1, 2] {
+            state.apply(Event::App(AppEvent::PermissionRequested {
+                request_id: id,
+                tool: "shell".to_string(),
+                input: r#"{"command":"cargo test"}"#.to_string(),
+            }));
+        }
+        assert_eq!(
+            state.approval.as_ref().map(|prompt| prompt.request_id),
+            Some(1)
+        );
+        assert_eq!(state.approval_queue.len(), 1);
+        let effects = state.apply(key(KeyCode::Char('y')));
+        assert!(matches!(
+            effects.as_slice(),
+            [Effect::Approve {
+                request_id: 1,
+                decision: ApprovalDecision::AllowOnce
+            }]
+        ));
+        assert_eq!(
+            state.approval.as_ref().map(|prompt| prompt.request_id),
+            Some(2)
+        );
+        assert!(state.approval_queue.is_empty());
+        let effects = state.apply(key(KeyCode::Char('d')));
+        assert!(matches!(
+            effects.as_slice(),
+            [Effect::Approve {
+                request_id: 2,
+                decision: ApprovalDecision::Deny
+            }]
+        ));
+        assert!(state.approval.is_none());
+    }
+
+    #[test]
+    fn ctrl_c_cancels_turn_and_clears_queued_approvals() {
+        let mut state = TuiState::new();
+        for id in [1, 2] {
+            state.apply(Event::App(AppEvent::PermissionRequested {
+                request_id: id,
+                tool: "shell".to_string(),
+                input: r#"{"command":"cargo test"}"#.to_string(),
+            }));
+        }
+        assert!(state.approval.is_some());
+        assert_eq!(state.approval_queue.len(), 1);
+        let effects = state.apply(ctrl('c'));
+        assert_eq!(effects, vec![Effect::Interrupt]);
+        assert!(state.approval.is_none());
+        assert!(state.approval_queue.is_empty());
+        assert!(!state.is_streaming());
+    }
+
+    #[test]
+    fn starting_a_user_turn_clears_stale_toast() {
+        let mut state = TuiState::new();
+        state.info = Some("copied 12 chars".to_string());
+        state.apply(Event::App(AppEvent::MessageStarted(Role::User)));
+        assert!(state.info.is_none());
     }
 
     #[test]
@@ -10777,5 +11139,55 @@ mod tests {
         assert!(card.action.contains("/compact"));
         state.apply(key(KeyCode::Esc));
         assert!(state.error_card.is_none());
+    }
+
+    #[test]
+    fn surface_qa_tui_commands_execute_without_panicking() {
+        let mut state = TuiState::new();
+        let commands = [
+            "/agent",
+            "/animations",
+            "/audit",
+            "/checkpoints",
+            "/ci",
+            "/clear",
+            "/commit",
+            "/compact",
+            "/copy",
+            "/cwd",
+            "/diff",
+            "/edit",
+            "/explain why",
+            "/export",
+            "/find",
+            "/fork qa-fork",
+            "/git status",
+            "/help",
+            "/images",
+            "/issue",
+            "/language",
+            "/memory",
+            "/model",
+            "/mouse",
+            "/new",
+            "/open",
+            "/permissions",
+            "/pr",
+            "/review",
+            "/rewind",
+            "/screen-reader",
+            "/search qa",
+            "/sessions",
+            "/settings",
+            "/skill",
+            "/snippet explain what is this",
+            "/theme",
+            "/tool",
+            "/undo",
+            "/usage",
+        ];
+        for command in commands {
+            let _ = state.execute_command(command);
+        }
     }
 }
