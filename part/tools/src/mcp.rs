@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 use tipple_config::{Config, McpServerConfig};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{broadcast, oneshot, Mutex};
 
@@ -17,6 +17,53 @@ use crate::util::first_lines;
 
 pub const DEFAULT_PROTOCOL_VERSION: &str = "2025-06-18";
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
+pub const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
+
+enum BoundedLine {
+    Line(String),
+    Skipped,
+    Eof,
+}
+
+async fn read_line_bounded<R: AsyncBufRead + Unpin>(
+    reader: &mut R,
+    max_bytes: usize,
+) -> std::io::Result<BoundedLine> {
+    let mut buffer: Vec<u8> = Vec::new();
+    let mut oversized = false;
+    loop {
+        let available = reader.fill_buf().await?;
+        if available.is_empty() {
+            if oversized || buffer.is_empty() {
+                return Ok(BoundedLine::Eof);
+            }
+            return Ok(BoundedLine::Line(
+                String::from_utf8_lossy(&buffer).into_owned(),
+            ));
+        }
+        if let Some(position) = available.iter().position(|byte| *byte == b'\n') {
+            if !oversized && buffer.len() + position <= max_bytes {
+                buffer.extend_from_slice(&available[..position]);
+                reader.consume(position + 1);
+                return Ok(BoundedLine::Line(
+                    String::from_utf8_lossy(&buffer).into_owned(),
+                ));
+            }
+            reader.consume(position + 1);
+            return Ok(BoundedLine::Skipped);
+        }
+        if !oversized {
+            if buffer.len() + available.len() > max_bytes {
+                oversized = true;
+                buffer.clear();
+            } else {
+                buffer.extend_from_slice(available);
+            }
+        }
+        let consumed = available.len();
+        reader.consume(consumed);
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum McpError {
@@ -154,10 +201,10 @@ impl McpClient {
         let reader_alive = alive.clone();
         let reader_notifications = notifications.clone();
         tokio::spawn(async move {
-            let mut lines = BufReader::new(stdout).lines();
+            let mut reader = BufReader::new(stdout);
             loop {
-                match lines.next_line().await {
-                    Ok(Some(line)) => {
+                match read_line_bounded(&mut reader, MAX_LINE_BYTES).await {
+                    Ok(BoundedLine::Line(line)) => {
                         let trimmed = line.trim();
                         if trimmed.is_empty() {
                             continue;
@@ -189,6 +236,7 @@ impl McpClient {
                             let _ = reader_notifications.send(value);
                         }
                     }
+                    Ok(BoundedLine::Skipped) => continue,
                     _ => break,
                 }
             }
@@ -954,4 +1002,47 @@ pub async fn load_mcp_servers(
         }
     }
     report
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn collect(input: &[u8], max_bytes: usize) -> Vec<String> {
+        let mut reader = BufReader::new(input);
+        let mut out = Vec::new();
+        loop {
+            match read_line_bounded(&mut reader, max_bytes).await.unwrap() {
+                BoundedLine::Line(line) => out.push(line),
+                BoundedLine::Skipped => out.push("<skipped>".to_string()),
+                BoundedLine::Eof => break,
+            }
+        }
+        out
+    }
+
+    #[tokio::test]
+    async fn bounded_line_skips_oversized_lines_and_keeps_streaming() {
+        let mut input = Vec::new();
+        input.extend_from_slice(b"{\"ok\":1}\n");
+        input.extend(std::iter::repeat(b'x').take(200));
+        input.extend_from_slice(b"\n");
+        input.extend_from_slice(b"{\"ok\":2}\n");
+        let lines = collect(&input, 64).await;
+        assert_eq!(
+            lines,
+            vec![
+                "{\"ok\":1}".to_string(),
+                "<skipped>".to_string(),
+                "{\"ok\":2}".to_string()
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn bounded_line_accepts_lines_at_the_limit() {
+        let input = format!("{}\n{}\n", "a".repeat(64), "b".repeat(65));
+        let lines = collect(input.as_bytes(), 64).await;
+        assert_eq!(lines, vec!["a".repeat(64), "<skipped>".to_string()]);
+    }
 }

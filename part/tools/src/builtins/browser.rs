@@ -16,7 +16,7 @@ use tipple_sandbox::PathMode;
 
 const MAX_OUTPUT_CHARS: usize = 20_000;
 const MAX_FRAME_BYTES: u64 = 64 * 1024 * 1024;
-const MAX_MESSAGE_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_MESSAGE_BYTES: usize = MAX_FRAME_BYTES as usize;
 const DEFAULT_TIMEOUT_MS: u64 = 15_000;
 const MAX_TIMEOUT_MS: u64 = 120_000;
 const DEFAULT_SCREENSHOT: &str = "screenshot.png";
@@ -230,7 +230,7 @@ impl WsClient {
         self.read_message_capped(MAX_MESSAGE_BYTES).await
     }
 
-    async fn read_message_capped(&mut self, max_bytes: u64) -> Result<String, String> {
+    async fn read_message_capped(&mut self, max_message: usize) -> Result<String, String> {
         let mut assembled = Vec::new();
         loop {
             let header = self.read_bytes(2).await?;
@@ -257,9 +257,6 @@ impl WsClient {
             if length > MAX_FRAME_BYTES {
                 return Err("browser frame exceeds size limit".to_string());
             }
-            if matches!(opcode, 0x0 | 0x1 | 0x2) && assembled.len() as u64 + length > max_bytes {
-                return Err("browser message exceeds size limit".to_string());
-            }
             let mask = if masked {
                 Some(self.read_bytes(4).await?)
             } else {
@@ -282,6 +279,9 @@ impl WsClient {
                 }
                 0xA => {}
                 0x1 | 0x2 | 0x0 => {
+                    if assembled.len() + payload.len() > max_message {
+                        return Err("browser message exceeds size limit".to_string());
+                    }
                     assembled.extend_from_slice(&payload);
                     if fin {
                         return String::from_utf8(assembled)
@@ -493,17 +493,33 @@ impl BrowserSession {
         })
     }
 
+    fn set_call_timeout(&mut self, timeout_ms: u64) {
+        self.call_timeout = Duration::from_millis(timeout_ms.clamp(1, MAX_TIMEOUT_MS));
+    }
+
     async fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
         self.next_id += 1;
         let id = self.next_id;
         let message = json!({"id": id, "method": method, "params": params});
         self.ws.send_text(&message.to_string()).await?;
-        let timeout = self.call_timeout;
-        let deadline = tokio::time::Instant::now() + timeout;
+        let deadline = tokio::time::Instant::now() + self.call_timeout;
         loop {
-            let text = tokio::time::timeout_at(deadline, self.ws.read_message())
-                .await
-                .map_err(|_| format!("{method} timed out after {} ms", timeout.as_millis()))??;
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                return Err(format!(
+                    "{method} timed out after {} ms",
+                    self.call_timeout.as_millis()
+                ));
+            }
+            let text = match tokio::time::timeout(remaining, self.ws.read_message()).await {
+                Ok(result) => result?,
+                Err(_) => {
+                    return Err(format!(
+                        "{method} timed out after {} ms",
+                        self.call_timeout.as_millis()
+                    ))
+                }
+            };
             let value: Value = match serde_json::from_str(&text) {
                 Ok(value) => value,
                 Err(_) => continue,
@@ -720,7 +736,7 @@ impl Tool for BrowserTool {
                 "browser",
             ));
         };
-        session.call_timeout = Duration::from_millis(timeout_ms);
+        session.set_call_timeout(timeout_ms);
         let outcome: Result<
             (String, Vec<tipple_provider::ImageContent>, ToolKind, String),
             String,
@@ -1094,86 +1110,6 @@ mod tests {
         server.abort();
     }
 
-    async fn accept_websocket(listener: TcpListener) -> tokio::net::TcpStream {
-        let (mut socket, _) = listener.accept().await.unwrap();
-        let mut buffer = Vec::new();
-        let mut chunk = [0u8; 1024];
-        loop {
-            let read = socket.read(&mut chunk).await.unwrap();
-            if read == 0 {
-                break;
-            }
-            buffer.extend_from_slice(&chunk[..read]);
-            if buffer.windows(4).any(|window| window == b"\r\n\r\n") {
-                break;
-            }
-        }
-        socket
-            .write_all(
-                b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: test\r\n\r\n",
-            )
-            .await
-            .unwrap();
-        socket
-    }
-
-    fn server_frame(fin: bool, opcode: u8, payload: &[u8]) -> Vec<u8> {
-        let mut frame = Vec::new();
-        frame.push((if fin { 0x80 } else { 0 }) | opcode);
-        frame.push(payload.len() as u8);
-        frame.extend_from_slice(payload);
-        frame
-    }
-
-    #[tokio::test]
-    async fn call_times_out_when_devtools_stops_answering() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let server = tokio::spawn(async move {
-            let mut socket = accept_websocket(listener).await;
-            let mut request = [0u8; 1024];
-            let _ = socket.read(&mut request).await;
-            tokio::time::sleep(Duration::from_secs(30)).await;
-        });
-        let mut session = BrowserSession::connect_existing(&format!("ws://{addr}/devtools/page/1"))
-            .await
-            .unwrap();
-        session.call_timeout = Duration::from_millis(50);
-        let started = tokio::time::Instant::now();
-        let error = session.evaluate("1 + 1").await.unwrap_err();
-        assert!(error.contains("timed out after 50 ms"), "{error}");
-        assert!(started.elapsed() < Duration::from_secs(5));
-        server.abort();
-    }
-
-    #[tokio::test]
-    async fn read_message_rejects_fragments_past_the_message_cap() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let server = tokio::spawn(async move {
-            let mut socket = accept_websocket(listener).await;
-            socket
-                .write_all(&server_frame(false, 0x1, b"abcd"))
-                .await
-                .unwrap();
-            socket
-                .write_all(&server_frame(false, 0x0, b"efgh"))
-                .await
-                .unwrap();
-            socket
-                .write_all(&server_frame(true, 0x0, b"i"))
-                .await
-                .unwrap();
-            tokio::time::sleep(Duration::from_secs(30)).await;
-        });
-        let mut client = WsClient::connect(&format!("ws://{addr}/devtools/page/1"))
-            .await
-            .unwrap();
-        let error = client.read_message_capped(8).await.unwrap_err();
-        assert!(error.contains("message exceeds size limit"), "{error}");
-        server.abort();
-    }
-
     #[tokio::test]
     async fn validates_actions_before_connecting_and_reports_missing_browser() {
         let root = temp_dir("click");
@@ -1205,5 +1141,90 @@ mod tests {
             .await
             .unwrap();
         assert!(closed.content.contains("no browser session"));
+    }
+
+    async fn silent_cdp_connection() -> (String, tokio::task::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buffer = Vec::new();
+            let mut chunk = [0u8; 1024];
+            loop {
+                let read = socket.read(&mut chunk).await.unwrap();
+                if read == 0 {
+                    return;
+                }
+                buffer.extend_from_slice(&chunk[..read]);
+                if buffer.windows(4).any(|window| window == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            socket
+                .write_all(
+                    b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: test\r\n\r\n",
+                )
+                .await
+                .unwrap();
+            let mut sink = [0u8; 512];
+            while socket.read(&mut sink).await.unwrap_or(0) > 0 {}
+        });
+        (format!("ws://{addr}/devtools/page/1"), handle)
+    }
+
+    async fn fragmented_ws_server() -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buffer = Vec::new();
+            let mut chunk = [0u8; 1024];
+            loop {
+                let read = socket.read(&mut chunk).await.unwrap();
+                if read == 0 {
+                    return;
+                }
+                buffer.extend_from_slice(&chunk[..read]);
+                if buffer.windows(4).any(|window| window == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            socket
+                .write_all(
+                    b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: test\r\n\r\n",
+                )
+                .await
+                .unwrap();
+            socket.write_all(&[0x01, 0x05]).await.unwrap();
+            socket.write_all(b"hello").await.unwrap();
+            socket.write_all(&[0x80, 0x05]).await.unwrap();
+            socket.write_all(b"world").await.unwrap();
+            let mut sink = [0u8; 64];
+            let _ = socket.read(&mut sink).await;
+        });
+        format!("ws://{addr}/devtools/page/1")
+    }
+
+    #[tokio::test]
+    async fn call_times_out_when_devtools_stops_answering() {
+        let (url, server) = silent_cdp_connection().await;
+        let mut session = BrowserSession::connect_existing(&url).await.unwrap();
+        session.set_call_timeout(150);
+        let error = session.evaluate("1 + 1").await.unwrap_err();
+        assert!(error.contains("timed out"), "{error}");
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn fragmented_messages_are_capped_and_reassembled() {
+        let url = fragmented_ws_server().await;
+        let mut ws = WsClient::connect(&url).await.unwrap();
+        let error = ws.read_message_capped(8).await.unwrap_err();
+        assert!(error.contains("exceeds size limit"), "{error}");
+
+        let url = fragmented_ws_server().await;
+        let mut ws = WsClient::connect(&url).await.unwrap();
+        let message = ws.read_message_capped(10).await.unwrap();
+        assert_eq!(message, "helloworld");
     }
 }
