@@ -167,6 +167,12 @@ pub struct ModelPicker {
     pub selected: usize,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandPalette {
+    pub query: String,
+    pub selected: usize,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SideTab {
     Files,
@@ -550,6 +556,9 @@ pub struct TuiState {
     pub sessions: Vec<SessionEntry>,
     pub ctrl_c_pending: bool,
     pub palette_selected: usize,
+    pub command_palette: Option<CommandPalette>,
+    pub palette_recent: Vec<String>,
+    pub leader_pending: bool,
     pub help_open: bool,
     pub reasoning_expanded: bool,
     pub tools_expanded: bool,
@@ -643,6 +652,9 @@ impl TuiState {
             sessions: Vec::new(),
             ctrl_c_pending: false,
             palette_selected: 0,
+            command_palette: None,
+            palette_recent: Vec::new(),
+            leader_pending: false,
             help_open: false,
             reasoning_expanded: false,
             tools_expanded: false,
@@ -858,6 +870,186 @@ impl TuiState {
             0
         } else {
             self.palette_selected.min(len - 1)
+        }
+    }
+
+    pub fn command_palette_items(&self) -> Vec<crate::palette::PaletteItem> {
+        use crate::palette::PaletteItem;
+        let mut items: Vec<PaletteItem> = vec![
+            PaletteItem::new("session.new", "New session", "Start a fresh session", "/new", &["new", "session", "start"]),
+            PaletteItem::new("session.switch", "Switch session", "Resume or pick another session", "/sessions", &["switch", "session", "resume", "pick"]),
+            PaletteItem::new("session.search", "Search sessions", "Search saved sessions by text", "/sessions", &["search", "session", "find"]),
+            PaletteItem::new("cmd:/export", "Export transcript", "Write the transcript as markdown", "/export", &["export", "save", "markdown", "session"]),
+            PaletteItem::new("model.pick", "Switch model", "Pick a provider and model", "/model", &["model", "provider", "switch"]),
+            PaletteItem::new("cmd:/usage", "Show usage", "Usage panel wired to the ledger", "/usage", &["usage", "cost", "spend", "tokens"]),
+            PaletteItem::new("cmd:/compact", "Compact conversation", "Compact the conversation now", "/compact", &["compact", "summarize", "context"]),
+            PaletteItem::new("cmd:/undo", "Undo last checkpoint", "Revert the most recent file checkpoint", "/undo", &["undo", "revert", "checkpoint"]),
+            PaletteItem::new("cmd:/checkpoints", "Browse checkpoints", "Browse and revert file checkpoints", "/checkpoints", &["checkpoints", "restore", "undo"]),
+            PaletteItem::new("cmd:/diff", "Open diff panel", "Workspace changes in the side panel", "/diff", &["diff", "changes", "panel"]),
+            PaletteItem::new("cmd:/find", "Find in transcript", "Search the transcript", "Ctrl+F", &["find", "search", "transcript"]),
+            PaletteItem::new("cmd:/copy", "Copy last reply", "Copy the last assistant reply", "Ctrl+Shift+Y", &["copy", "clipboard", "reply"]),
+            PaletteItem::new("cmd:/tool", "Expand tool output", "Expand the last tool output", "/tool", &["tool", "expand", "output"]),
+            PaletteItem::new("cmd:/clear", "Clear transcript", "Clear the visible transcript", "/clear", &["clear", "reset", "transcript"]),
+            PaletteItem::new("cmd:/settings", "Open settings", "Theme, motion, mouse, notifications", "Ctrl+,", &["settings", "preferences", "config"]),
+            PaletteItem::new("cmd:/theme", "Cycle theme", "Cycle the colour theme", "/theme", &["theme", "colour", "color"]),
+            PaletteItem::new("cmd:/mouse", "Toggle mouse capture", "Turn mouse capture on or off", "/mouse", &["mouse", "capture"]),
+            PaletteItem::new("cmd:/animations", "Toggle reduced motion", "Turn animations down", "/animations", &["animations", "motion", "reduced"]),
+            PaletteItem::new("cmd:/quit", "Quit TippleTree", "Exit the TUI", "/quit", &["quit", "exit", "close"]),
+            PaletteItem::new("help", "Keybinding help", "Show keys and shortcuts", "?", &["help", "keys", "shortcuts", "bindings"]),
+            PaletteItem::new("tab.files", "Panel: Files", "Side panel workspace files", "1", &["panel", "tab", "files", "sidebar"]),
+            PaletteItem::new("tab.diff", "Panel: Diff", "Side panel workspace changes", "2", &["panel", "tab", "diff", "sidebar"]),
+            PaletteItem::new("tab.todo", "Panel: Todo", "Side panel todo list", "3", &["panel", "tab", "todo", "sidebar"]),
+            PaletteItem::new("tab.usage", "Panel: Usage", "Side panel usage ledger", "4", &["panel", "tab", "usage", "sidebar"]),
+        ];
+        let agent_rows: Vec<(String, String)> = if self.agents.is_empty() {
+            BUILTIN_AGENTS
+                .iter()
+                .map(|(name, description)| ((*name).to_string(), (*description).to_string()))
+                .collect()
+        } else {
+            self.agents.clone()
+        };
+        for (name, description) in agent_rows {
+            let title = format!("Agent: {name}");
+            let id = format!("agent:{name}");
+            let keywords = vec!["agent", "mode", name.as_str()];
+            items.push(PaletteItem::new(&id, &title, &description, "Ctrl+G", &keywords));
+        }
+        for (name, description) in &self.skills {
+            let title = format!("Skill: {name}");
+            let id = format!("skill:{name}");
+            items.push(PaletteItem::new(&id, &title, description, "/skill", &["skill", "run", name.as_str()]));
+        }
+        for theme in crate::theme::theme_names() {
+            let title = format!("Theme: {theme}");
+            let id = format!("theme:{theme}");
+            items.push(PaletteItem::new(&id, &title, "Switch colour theme", "/theme", &["theme", "colour", "color", theme]));
+        }
+        items
+    }
+
+    pub fn command_palette_matches(&self) -> Vec<crate::palette::PaletteItem> {
+        let query = self
+            .command_palette
+            .as_ref()
+            .map(|palette| palette.query.as_str())
+            .unwrap_or("");
+        crate::palette::rank_items(query, &self.command_palette_items(), &self.palette_recent)
+    }
+
+    pub fn command_palette_index(&self) -> usize {
+        let len = self.command_palette_matches().len();
+        if len == 0 {
+            0
+        } else {
+            self.command_palette
+                .as_ref()
+                .map(|palette| palette.selected.min(len - 1))
+                .unwrap_or(0)
+        }
+    }
+
+    pub fn open_command_palette(&mut self) {
+        self.command_palette = Some(CommandPalette {
+            query: String::new(),
+            selected: 0,
+        });
+    }
+
+    fn handle_command_palette_key(&mut self, key: KeyEvent) -> Vec<Effect> {
+        let Some(mut palette) = self.command_palette.clone() else {
+            return Vec::new();
+        };
+        match key.code {
+            KeyCode::Esc => {
+                self.command_palette = None;
+                return Vec::new();
+            }
+            KeyCode::Up => {
+                palette.selected = self.command_palette_index().saturating_sub(1);
+            }
+            KeyCode::Down => {
+                let len = self.command_palette_matches().len();
+                let current = self.command_palette_index();
+                if current + 1 < len {
+                    palette.selected = current + 1;
+                } else {
+                    palette.selected = current;
+                }
+            }
+            KeyCode::Enter => {
+                let chosen = self
+                    .command_palette_matches()
+                    .get(self.command_palette_index())
+                    .cloned();
+                self.command_palette = None;
+                if let Some(item) = chosen {
+                    crate::palette::remember(&mut self.palette_recent, &item.id);
+                    return self.run_palette_action(&item.id);
+                }
+                return Vec::new();
+            }
+            KeyCode::Backspace => {
+                palette.query.pop();
+                palette.selected = 0;
+            }
+            KeyCode::Char(ch)
+                if !key.modifiers.contains(KeyModifiers::CONTROL)
+                    && !key.modifiers.contains(KeyModifiers::ALT) =>
+            {
+                palette.query.push(ch);
+                palette.selected = 0;
+            }
+            _ => {}
+        }
+        self.command_palette = Some(palette);
+        Vec::new()
+    }
+
+    pub fn run_palette_action(&mut self, id: &str) -> Vec<Effect> {
+        if let Some(command) = id.strip_prefix("cmd:") {
+            return self.execute_command(command);
+        }
+        if let Some(name) = id.strip_prefix("agent:") {
+            return self.set_agent_from_command(name);
+        }
+        if let Some(name) = id.strip_prefix("skill:") {
+            return self.run_skill_from_command(name);
+        }
+        if let Some(name) = id.strip_prefix("theme:") {
+            self.set_theme(name);
+            return vec![Effect::SaveTheme {
+                theme: self.theme_name.clone(),
+            }];
+        }
+        if let Some(tab) = id.strip_prefix("tab.") {
+            self.tab = match tab {
+                "files" => SideTab::Files,
+                "diff" => SideTab::Diff,
+                "todo" => SideTab::Todo,
+                _ => SideTab::Usage,
+            };
+            self.sidebar_open = true;
+            if self.tab == SideTab::Usage {
+                return vec![Effect::RefreshUsage];
+            }
+            return Vec::new();
+        }
+        match id {
+            "model.pick" => {
+                self.model_picker = Some(ModelPicker {
+                    filter: String::new(),
+                    selected: 0,
+                });
+                Vec::new()
+            }
+            "help" => {
+                self.help_open = true;
+                Vec::new()
+            }
+            "session.new" => self.execute_command("/new"),
+            "session.switch" | "session.search" => self.execute_command("/sessions"),
+            _ => Vec::new(),
         }
     }
 
@@ -1254,6 +1446,7 @@ impl TuiState {
 
     fn sync_overlay(&mut self) {
         let open = self.approval.is_some()
+            || self.command_palette.is_some()
             || self.model_picker.is_some()
             || self.help_open
             || self.session_picker.is_some()
@@ -1779,6 +1972,24 @@ impl TuiState {
             self.quit = true;
             return vec![Effect::Quit];
         }
+        if key.modifiers.contains(KeyModifiers::CONTROL)
+            && matches!(key.code, KeyCode::Char('p') | KeyCode::Char('P'))
+        {
+            self.open_command_palette();
+            return Vec::new();
+        }
+        if self.leader_pending {
+            self.leader_pending = false;
+            if matches!(key.code, KeyCode::Char('p') | KeyCode::Char('P'))
+                && !key.modifiers.contains(KeyModifiers::CONTROL)
+            {
+                self.open_command_palette();
+            }
+            return Vec::new();
+        }
+        if self.command_palette.is_some() {
+            return self.handle_command_palette_key(key);
+        }
         if self.onboarding.is_some() {
             return self.handle_onboarding_key(key);
         }
@@ -1790,6 +2001,14 @@ impl TuiState {
         {
             self.settings_open = true;
             self.settings_selected = 0;
+            return Vec::new();
+        }
+        if key.modifiers.contains(KeyModifiers::CONTROL)
+            && matches!(key.code, KeyCode::Char('x') | KeyCode::Char('X'))
+            && self.model_picker.is_none()
+        {
+            self.leader_pending = true;
+            self.info = Some("leader: p command palette".to_string());
             return Vec::new();
         }
         if self.approval.is_some() {
@@ -4770,6 +4989,114 @@ mod tests {
         let effects = state.apply(key(KeyCode::Char('4')));
         assert_eq!(effects, vec![Effect::RefreshUsage]);
         assert_eq!(state.tab, SideTab::Usage);
+    }
+
+    #[test]
+    fn ctrl_p_opens_command_palette_and_dispatches_keybinding_help() {
+        let mut state = TuiState::new();
+        state.apply(ctrl('p'));
+        assert!(state.command_palette.is_some());
+        typed(&mut state, "keybind");
+        let matches = state.command_palette_matches();
+        assert_eq!(matches[0].id, "help");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(effects.is_empty());
+        assert!(state.command_palette.is_none());
+        assert!(state.help_open);
+        assert_eq!(state.palette_recent[0], "help");
+    }
+
+    #[test]
+    fn command_palette_recent_choices_come_first_when_query_empty() {
+        let mut state = TuiState::new();
+        state.apply(ctrl('p'));
+        typed(&mut state, "panel diff");
+        let matches = state.command_palette_matches();
+        assert_eq!(matches[0].id, "tab.diff");
+        state.apply(key(KeyCode::Enter));
+        assert_eq!(state.tab, SideTab::Diff);
+        assert!(state.sidebar_open);
+        state.apply(ctrl('p'));
+        let matches = state.command_palette_matches();
+        assert_eq!(matches[0].id, "tab.diff");
+        assert_eq!(matches[1].id, "session.new");
+    }
+
+    #[test]
+    fn command_palette_dispatches_theme_agent_skill_and_model_actions() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::SkillsLoaded(vec![(
+            "reviewer".to_string(),
+            "Review a diff".to_string(),
+        )])));
+        state.apply(Event::App(AppEvent::AgentsLoaded(vec![(
+            "general".to_string(),
+            "Full read/write agent".to_string(),
+        )])));
+        state.apply(ctrl('p'));
+        typed(&mut state, "forest");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(
+            effects,
+            vec![Effect::SaveTheme {
+                theme: "forest".to_string()
+            }]
+        );
+        assert_eq!(state.theme_name, "forest");
+
+        state.apply(ctrl('p'));
+        typed(&mut state, "agent general");
+        let matches = state.command_palette_matches();
+        assert_eq!(matches[0].id, "agent:general");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(effects, vec![Effect::SetAgent("general".to_string())]);
+
+        state.apply(ctrl('p'));
+        typed(&mut state, "reviewer");
+        let matches = state.command_palette_matches();
+        assert_eq!(matches[0].id, "skill:reviewer");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(effects, vec![Effect::RunSkill("reviewer".to_string())]);
+
+        state.apply(ctrl('p'));
+        typed(&mut state, "switch model");
+        let matches = state.command_palette_matches();
+        assert_eq!(matches[0].id, "model.pick");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(effects.is_empty());
+        assert!(state.model_picker.is_some());
+    }
+
+    #[test]
+    fn leader_chord_and_escape_control_the_command_palette() {
+        let mut state = TuiState::new();
+        state.apply(ctrl('x'));
+        assert!(state.leader_pending);
+        state.apply(key(KeyCode::Char('p')));
+        assert!(!state.leader_pending);
+        assert!(state.command_palette.is_some());
+        state.apply(key(KeyCode::Esc));
+        assert!(state.command_palette.is_none());
+        state.apply(ctrl('x'));
+        state.apply(key(KeyCode::Char('z')));
+        assert!(state.command_palette.is_none());
+        assert_eq!(state.input, "");
+    }
+
+    #[test]
+    fn command_palette_moves_selection_and_runs_session_new() {
+        let mut state = TuiState::new();
+        state.apply(ctrl('p'));
+        let before = state.command_palette_index();
+        state.apply(key(KeyCode::Down));
+        assert_eq!(state.command_palette_index(), before + 1);
+        state.apply(key(KeyCode::Up));
+        assert_eq!(state.command_palette_index(), before);
+        typed(&mut state, "new");
+        let matches = state.command_palette_matches();
+        assert_eq!(matches[0].id, "session.new");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(effects, vec![Effect::NewSession]);
     }
 
 }

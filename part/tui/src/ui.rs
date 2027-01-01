@@ -2344,7 +2344,9 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
             ("Ctrl+W", "delete previous word"),
             ("Ctrl+A / Ctrl+E", "line start / end"),
             ("Ctrl+U / Ctrl+K", "kill line / kill to end"),
-            ("/", "open command palette"),
+            ("/", "slash command palette"),
+            ("Ctrl+P", "open command palette"),
+            ("Ctrl+X p", "leader chord for command palette"),
             ("Tab", "complete command / toggle focus"),
             ("y / a / n", "approve once / always / deny tool"),
             ("j k / PgUp PgDn", "scroll transcript"),
@@ -2380,6 +2382,86 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
             Style::default().fg(theme.muted),
         )));
         frame.render_widget(Paragraph::new(lines).block(block), help_area);
+    }
+
+    if state.command_palette.is_some() {
+        let matches = state.command_palette_matches();
+        let rows = matches.len().clamp(1, 12) as u16;
+        let width = area.width.saturating_sub(8).min(92);
+        let height = (rows + 5).min(area.height);
+        let palette_area = animated_rect(area, width, height, progress);
+        frame.render_widget(Clear, palette_area);
+        let query = state
+            .command_palette
+            .as_ref()
+            .map(|palette| palette.query.clone())
+            .unwrap_or_default();
+        let block = Block::bordered()
+            .border_style(Style::default().fg(fade_color(theme.accent, progress)))
+            .title(Span::styled(
+                " Command palette ",
+                overlay_title_style(progress, theme.accent),
+            ));
+        let mut lines: Vec<Line<'static>> = Vec::new();
+        lines.push(Line::from(vec![
+            Span::styled(
+                "  > ",
+                Style::default()
+                    .fg(theme.accent)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(format!("{query}▊"), Style::default().fg(theme.foreground)),
+        ]));
+        if matches.is_empty() {
+            lines.push(Line::from(Span::styled(
+                "  no matching actions",
+                Style::default().fg(theme.muted),
+            )));
+        }
+        let selected = state.command_palette_index();
+        let inner_width = palette_area.width.saturating_sub(2) as usize;
+        let title_width = 26usize.min(inner_width.saturating_sub(16));
+        for (index, item) in matches.iter().enumerate() {
+            let is_selected = index == selected;
+            let style = if is_selected {
+                Style::default()
+                    .fg(theme.selected_fg)
+                    .bg(theme.accent)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(theme.foreground)
+            };
+            let marker = if is_selected { "▸ " } else { "  " };
+            let hint = item.hint.clone();
+            let remaining = inner_width
+                .saturating_sub(2 + title_width + hint.chars().count() + 4);
+            let description: String = item.description.chars().take(remaining).collect();
+            lines.push(Line::from(vec![
+                Span::styled(format!("{marker}{:<title_width$}", item.title), style),
+                Span::styled(
+                    format!(" {description} "),
+                    if is_selected {
+                        style
+                    } else {
+                        Style::default().fg(theme.muted)
+                    },
+                ),
+                Span::styled(
+                    hint,
+                    if is_selected {
+                        style
+                    } else {
+                        Style::default().fg(theme.accent)
+                    },
+                ),
+            ]));
+        }
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            "  type to filter · ↑↓ move · Enter run · Esc cancel",
+            Style::default().fg(theme.muted),
+        )));
+        frame.render_widget(Paragraph::new(lines).block(block), palette_area);
     }
 }
 
@@ -3250,6 +3332,35 @@ mod tests {
         assert!(text.contains("demo-model"));
         assert!(text.contains("by provider"));
         assert!(text.contains("█"));
+    }
+
+    #[test]
+    fn command_palette_overlay_renders_items_and_filter() {
+        let mut state = TuiState::new();
+        state.apply(pressed(crossterm::event::KeyCode::Char('p')));
+        state.open_command_palette();
+        let text = render(&mut state, 120, 40);
+        assert!(text.contains("Command palette"));
+        assert!(text.contains("New session"));
+        assert!(text.contains("Switch model"));
+        state.command_palette = Some(crate::state::CommandPalette {
+            query: "agent general".to_string(),
+            selected: 0,
+        });
+        let text = render(&mut state, 120, 40);
+        assert!(text.contains("Agent: general"));
+        state.command_palette = Some(crate::state::CommandPalette {
+            query: "theme forest".to_string(),
+            selected: 0,
+        });
+        let text = render(&mut state, 120, 40);
+        assert!(text.contains("Theme: forest"));
+        state.command_palette = Some(crate::state::CommandPalette {
+            query: "zzzzqqq".to_string(),
+            selected: 0,
+        });
+        let text = render(&mut state, 120, 40);
+        assert!(text.contains("no matching actions"));
     }
 
 }

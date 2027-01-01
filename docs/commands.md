@@ -25,11 +25,16 @@ tipple --demo
 ```
 
 The TUI has a `/` palette (`/agent`, `/skill`, `/compact`, `/undo`,
-`/checkpoints`, `/diff`, `/copy`, `/tool`, `/export`, `/model`, `/sessions`,
+`/checkpoints`, `/diff`, `/copy`, `/tool`, `/export`, `/usage`, `/model`, `/sessions`,
 `/new`, `/settings`, `/theme`, `/find`, `/mouse`, `/animations`, `/clear`,
 `/help`, `/quit`), `@` file mentions, command templates, and an `@`-mention
-context injector. Press `Ctrl+,` for settings and `Ctrl+G` to cycle agent
-modes.
+context injector. Press `Ctrl+P` (or the leader chord `Ctrl+X` then `p`) to
+open the command palette: a fuzzy, recently-used-first list of app actions
+such as new/switch/search sessions, export, model switching, agents, skills,
+themes, side-panel tabs, and keybinding help. Each entry shows a short
+description and its shortcut hint, and runs through the same dispatch path as
+the matching keybinding or slash command. Press `Ctrl+,` for settings and
+`Ctrl+G` to cycle agent modes.
 
 ## `tipple run`
 
@@ -113,6 +118,15 @@ tipple sessions export 1a2cd91e9c3f34405 --format json -o dump.json
 tipple sessions import dump.json
 tipple sessions prune --older-than 30
 ```
+
+## `tipple usage`
+
+Show spend and token totals from the usage ledger by day, model, and provider.
+
+| Flag | Meaning |
+| --- | --- |
+| `--days <n>` | number of days in the daily breakdown (default 7) |
+| `--json` | emit totals as JSON: `total`, `today`, `last_days`, `by_model`, `by_provider` |
 
 ## `tipple skills`
 
