@@ -515,6 +515,17 @@ fn spawn_error(program: &str, err: std::io::Error) -> RemoteError {
     }
 }
 
+trait ProcessGroupExt {
+    fn set_process_group(&mut self) -> &mut Self;
+}
+
+impl ProcessGroupExt for Command {
+    fn set_process_group(&mut self) -> &mut Self {
+        tipple_sandbox::isolate_process_group(self);
+        self
+    }
+}
+
 fn scrub_env(process: &mut Command) {
     process.env_clear();
     for (key, value) in std::env::vars() {
@@ -535,7 +546,7 @@ async fn run_local(cwd: &Path, command: &str, timeout_ms: u64) -> Result<RemoteR
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true)
-        .process_group(0);
+        .set_process_group();
     let child = process.spawn().map_err(|err| spawn_error("bash", err))?;
     finish_child(child, "local", timeout_ms, None).await
 }
@@ -567,7 +578,7 @@ async fn build_devcontainer_image(
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .kill_on_drop(true)
-        .process_group(0);
+        .set_process_group();
     if let Ok(status) = inspect.status().await {
         if status.success() {
             return Ok(tag);
@@ -587,7 +598,7 @@ async fn build_devcontainer_image(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true)
-        .process_group(0);
+        .set_process_group();
     let child = build.spawn().map_err(|err| spawn_error(program, err))?;
     let run = finish_child(child, "docker", timeout_ms, None).await?;
     if run.timed_out || run.exit_code != 0 {
@@ -629,7 +640,7 @@ async fn run_docker(
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true)
-            .process_group(0);
+            .set_process_group();
         let child = process.spawn().map_err(|err| spawn_error(program, err))?;
         return finish_child(child, "docker", timeout, None).await;
     }
@@ -707,7 +718,7 @@ async fn run_docker(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true)
-        .process_group(0);
+        .set_process_group();
     let child = process.spawn().map_err(|err| spawn_error(program, err))?;
     let target = if devcontainer {
         "devcontainer"
@@ -899,7 +910,7 @@ pub async fn sync_workspace(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true)
-        .process_group(0);
+        .set_process_group();
     let child = process.spawn().map_err(|err| spawn_error("rsync", err))?;
     let run = finish_child(child, "ssh", timeout, None).await?;
     if run.timed_out || run.exit_code != 0 {
@@ -950,7 +961,7 @@ async fn run_ssh(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true)
-        .process_group(0);
+        .set_process_group();
     let child = process.spawn().map_err(|err| spawn_error("ssh", err))?;
     finish_child(child, "ssh", timeout, Some(command)).await
 }
