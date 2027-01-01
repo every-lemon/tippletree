@@ -358,6 +358,26 @@ impl Default for DebugConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct ToolOutputConfig {
+    pub compress: bool,
+    pub max_chars: usize,
+    pub head_lines: usize,
+    pub tail_lines: usize,
+}
+
+impl Default for ToolOutputConfig {
+    fn default() -> Self {
+        Self {
+            compress: true,
+            max_chars: 20_000,
+            head_lines: 80,
+            tail_lines: 40,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ToolsConfig {
     pub default: Permission,
     pub permissions: BTreeMap<String, Permission>,
@@ -371,6 +391,7 @@ pub struct ToolsConfig {
     pub audit: AuditConfig,
     pub shell: ShellConfig,
     pub debug: DebugConfig,
+    pub tool_output: ToolOutputConfig,
 }
 
 impl Default for ToolsConfig {
@@ -388,6 +409,7 @@ impl Default for ToolsConfig {
             audit: AuditConfig::default(),
             shell: ShellConfig::default(),
             debug: DebugConfig::default(),
+            tool_output: ToolOutputConfig::default(),
         }
     }
 }
@@ -924,7 +946,7 @@ impl Default for ApprovalPushConfig {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct IssuesConfig {
     pub provider: String,

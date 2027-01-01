@@ -21,7 +21,9 @@ pub mod rust;
 pub mod semantic_search;
 pub mod shell;
 pub mod snapshot;
+pub mod swarm;
 pub mod todo;
+pub mod tool_output;
 pub mod web_fetch;
 pub mod web_search;
 pub mod write;
@@ -69,6 +71,8 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(git::GitWorktreeTool),
         Arc::new(git::GitPrTool),
         Arc::new(jobs::BackgroundJobsTool::new()),
+        Arc::new(swarm::SwarmBoardTool::new()),
+        Arc::new(swarm::SwarmQueueTool::new()),
         Arc::new(rust::RustProjectTool),
         Arc::new(rust::RustCheckTool),
         Arc::new(rust::CargoTaskTool),
@@ -76,6 +80,7 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(rust::RustLspTool),
         Arc::new(lsp::LspTool),
         Arc::new(snapshot::SnapshotTool::default()),
+        Arc::new(tool_output::ToolOutputTool::default()),
         Arc::new(quality::LintTool),
         Arc::new(quality::CoverageTool),
         Arc::new(quality::DependencyAuditTool),
