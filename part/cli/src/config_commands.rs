@@ -702,10 +702,13 @@ mod tests {
                 ..Default::default()
             },
         );
+        config.roles.coder.model = Some("claude-sonnet-4-5".to_string());
         let shown = format_config_show(&config);
         assert!(shown.contains("config_version = 1"));
         assert!(shown.contains("<redacted>"));
         assert!(shown.contains("theme = \"tippletree\""));
+        assert!(shown.contains("[roles.coder]"));
+        assert!(shown.contains("claude-sonnet-4-5"));
         for secret in [
             "sk-super-secret",
             "search-secret",

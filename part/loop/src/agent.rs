@@ -1,3 +1,4 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -8,7 +9,8 @@ use futures_util::future::join_all;
 use serde_json::{json, Value};
 use tipple_config::Config as TippleConfig;
 use tipple_provider::{
-    ChatRequest, Content, Message, Provider, Role, StopReason, StreamEvent, TokenUsage, ToolDef,
+    ChatRequest, Content, Message, Provider, ProviderError, ProviderRegistry, Role, StopReason,
+    StreamEvent, TokenUsage, ToolDef,
 };
 use tipple_session::{Session, UsageLedger, UsageRecord};
 use tipple_tools::checkpoint::CheckpointStore;
@@ -21,6 +23,7 @@ use crate::compaction::{self, SUMMARY_SYSTEM_PROMPT};
 use crate::config::LoopConfig;
 use crate::event::{AgentEvent, PermissionRequest};
 use crate::hooks::HookEngine;
+use crate::routing::{self, ModelRole, Route};
 
 pub type EventSink = mpsc::UnboundedSender<AgentEvent>;
 
@@ -62,6 +65,11 @@ impl PendingToolCall {
     }
 }
 
+
+fn route_fallback_eligible(error: &ProviderError) -> bool {
+    !error.is_auth() && (error.is_context_overflow() || error.retryable())
+}
+
 pub struct AgentLoop {
     provider: Arc<dyn Provider>,
     tools: Arc<ToolRegistry>,
@@ -69,6 +77,7 @@ pub struct AgentLoop {
     cwd: PathBuf,
     session: Option<Arc<Session>>,
     mcp_config: Option<TippleConfig>,
+    providers: BTreeMap<String, Arc<dyn Provider>>,
 }
 
 impl AgentLoop {
@@ -85,6 +94,7 @@ impl AgentLoop {
             cwd: cwd.into(),
             session: None,
             mcp_config: None,
+            providers: BTreeMap::new(),
         }
     }
 
@@ -96,6 +106,136 @@ impl AgentLoop {
     pub fn with_mcp_config(mut self, config: TippleConfig) -> Self {
         self.mcp_config = Some(config);
         self
+    }
+
+
+    pub fn with_provider(mut self, name: impl Into<String>, provider: Arc<dyn Provider>) -> Self {
+        self.providers.insert(name.into().to_ascii_lowercase(), provider);
+        self
+    }
+
+    pub fn with_providers(
+        mut self,
+        providers: BTreeMap<String, Arc<dyn Provider>>,
+    ) -> Self {
+        self.providers = providers
+            .into_iter()
+            .map(|(name, provider)| (name.to_ascii_lowercase(), provider))
+            .collect();
+        self
+    }
+
+    pub fn with_provider_registry(mut self, registry: &ProviderRegistry) -> Self {
+        for name in registry.names() {
+            if let Some(provider) = registry.get(&name) {
+                self.providers.insert(name.to_ascii_lowercase(), provider);
+            }
+        }
+        self
+    }
+
+    fn available_providers(&self) -> BTreeMap<String, Arc<dyn Provider>> {
+        let mut providers = self.providers.clone();
+        providers
+            .entry(self.provider.name().to_ascii_lowercase())
+            .or_insert_with(|| self.provider.clone());
+        if let Ok(config) = tipple_config::load() {
+            let registry = ProviderRegistry::from_config(&config);
+            for name in registry.names() {
+                if let Some(provider) = registry.get(&name) {
+                    providers.entry(name.to_ascii_lowercase()).or_insert(provider);
+                }
+            }
+        }
+        providers
+    }
+
+    fn effective_roles(&self) -> tipple_config::ModelRolesConfig {
+        self.config
+            .roles
+            .clone()
+            .or_else(|| tipple_config::load().ok().map(|config| config.roles))
+            .unwrap_or_default()
+    }
+
+    fn effective_general_fallbacks(&self) -> Vec<String> {
+        if self.config.fallback_models.is_empty() {
+            tipple_config::load()
+                .map(|config| config.general.fallback_models)
+                .unwrap_or_default()
+        } else {
+            self.config.fallback_models.clone()
+        }
+    }
+
+    fn role_routes(&self, role: ModelRole, providers: &BTreeMap<String, Arc<dyn Provider>>) -> Vec<Route> {
+        let roles = self.effective_roles();
+        let fallbacks = self.effective_general_fallbacks();
+        let names: BTreeSet<String> = providers
+            .keys()
+            .map(|name| name.to_ascii_lowercase())
+            .collect();
+        routing::resolve_role_routes(
+            &roles,
+            &fallbacks,
+            self.provider.name(),
+            &self.config.model,
+            role,
+            self.config.role_tool.as_deref(),
+            &names,
+        )
+    }
+
+    fn context_window_for_route(&self, route: &Route) -> u32 {
+        self.config.context_window.unwrap_or_else(|| {
+            compaction::context_window_for(&route.provider, &route.model)
+        })
+    }
+
+    fn provider_for_route<'a>(
+        &self,
+        route: &Route,
+        providers: &'a BTreeMap<String, Arc<dyn Provider>>,
+    ) -> Result<Arc<dyn Provider>, ProviderError> {
+        let wanted = route.provider.to_ascii_lowercase();
+        providers
+            .get(&wanted)
+            .cloned()
+            .or_else(|| {
+                if self.provider.name().eq_ignore_ascii_case(&route.provider) {
+                    Some(self.provider.clone())
+                } else {
+                    None
+                }
+            })
+            .ok_or_else(|| {
+                ProviderError::Config(format!(
+                    "provider {} is not configured for model {}",
+                    route.provider, route.model
+                ))
+            })
+    }
+
+    fn main_role(&self) -> ModelRole {
+        if let Some(role) = self.config.role.as_deref() {
+            return match role.to_ascii_lowercase().as_str() {
+                "planner" => ModelRole::Planner,
+                "summariser" | "summarizer" => ModelRole::Summariser,
+                "subagent" => ModelRole::Subagent,
+                _ => ModelRole::Coder,
+            };
+        }
+        if self
+            .config
+            .agent_mode
+            .as_deref()
+            .map(|mode| mode.eq_ignore_ascii_case("plan"))
+            .unwrap_or(false)
+        {
+            ModelRole::Planner
+        } else {
+            ModelRole::Coder
+        }
     }
 
     pub fn with_compaction_config(
@@ -121,20 +261,81 @@ impl AgentLoop {
         old_messages: &[Message],
         context_window: u32,
     ) -> Result<String, tipple_provider::ProviderError> {
-        self.summarize_history_for_model(&self.config.model, old_messages, context_window)
+        let (sink, _receiver) = mpsc::unbounded_channel();
+        self.summarize_with_role(old_messages, context_window, &sink)
             .await
     }
 
-    async fn summarize_history_for_model(
+    async fn summarize_with_role(
         &self,
-        model: &str,
         old_messages: &[Message],
         context_window: u32,
-    ) -> Result<String, tipple_provider::ProviderError> {
-        let max_chars = ((context_window as f64) * self.config.compaction_threshold * 4.0) as usize;
+        sink: &EventSink,
+    ) -> Result<String, ProviderError> {
+        let providers = self.available_providers();
+        let routes = self.role_routes(ModelRole::Summariser, &providers);
+        let roles = self.effective_roles();
+        if roles.enabled && roles.cost_aware_summariser && roles.summariser.model.is_none() {
+            if let Some(primary) = routes.first() {
+                let session = Route::new(self.provider.name(), &self.config.model, None);
+                if primary.label() != session.label() {
+                    let _ = sink.send(AgentEvent::ModelFallback {
+                        from: session.label(),
+                        to: primary.label(),
+                        reason: "cost-aware summariser default".to_string(),
+                    });
+                }
+            }
+        }
+        let total = routes.len();
+        let mut last_error = None;
+        for (index, route) in routes.iter().enumerate() {
+            let provider = match self.provider_for_route(route, &providers) {
+                Ok(provider) => provider,
+                Err(error) => {
+                    last_error = Some(error);
+                    continue;
+                }
+            };
+            match self
+                .summarize_history_on_route(&provider, route, old_messages, context_window)
+                .await
+            {
+                Ok(summary) => return Ok(summary),
+                Err(error) => {
+                    if route_fallback_eligible(&error) && index + 1 < total {
+                        let _ = sink.send(AgentEvent::ModelFallback {
+                            from: route.label(),
+                            to: routes[index + 1].label(),
+                            reason: error.to_string(),
+                        });
+                        tokio::time::sleep(Duration::from_millis(50 * (index as u64 + 1))).await;
+                    }
+                    last_error = Some(error);
+                }
+            }
+        }
+        Err(last_error.unwrap_or_else(|| {
+            ProviderError::Parse("no summariser model route available".to_string())
+        }))
+    }
+
+    async fn summarize_history_on_route(
+        &self,
+        provider: &Arc<dyn Provider>,
+        route: &Route,
+        old_messages: &[Message],
+        context_window: u32,
+    ) -> Result<String, ProviderError> {
+        let route_window = self
+            .config
+            .context_window
+            .unwrap_or_else(|| compaction::context_window_for(&route.provider, &route.model));
+        let window = context_window.min(route_window).max(1);
+        let max_chars = ((window as f64) * self.config.compaction_threshold * 4.0) as usize;
         let transcript = compaction::transcript(old_messages, max_chars.max(4_000));
         let request = ChatRequest {
-            model: model.to_string(),
+            model: route.model.clone(),
             messages: vec![Message::user(format!(
                 "Summarize the conversation so far.\n\n{transcript}"
             ))],
@@ -143,15 +344,18 @@ impl AgentLoop {
             max_tokens: Some(1024),
             temperature: None,
             stop_sequences: Vec::new(),
-            thinking_budget_tokens: None,
+            thinking_budget_tokens: route
+                .thinking_budget_tokens
+                .or(self.config.thinking_budget_tokens)
+                .filter(|budget| *budget > 0),
         };
-        let mut stream = self.provider.stream_chat(request).await?;
+        let mut stream = provider.stream_chat(request).await?;
         let mut summary = String::new();
         while let Some(event) = stream.next().await {
             match event {
                 Ok(StreamEvent::TextDelta { text }) => summary.push_str(&text),
                 Ok(StreamEvent::Error { message, .. }) => {
-                    return Err(tipple_provider::ProviderError::Parse(message));
+                    return Err(ProviderError::Parse(message));
                 }
                 Ok(_) => {}
                 Err(err) => return Err(err),
@@ -159,7 +363,7 @@ impl AgentLoop {
         }
         let summary = summary.trim().to_string();
         if summary.is_empty() {
-            return Err(tipple_provider::ProviderError::Parse(
+            return Err(ProviderError::Parse(
                 "compaction returned an empty summary".to_string(),
             ));
         }
@@ -168,11 +372,12 @@ impl AgentLoop {
 
     async fn stream_chat_with_notices(
         &self,
+        provider: &Arc<dyn Provider>,
         request: ChatRequest,
         sink: &EventSink,
-    ) -> Result<tipple_provider::ChatStream, tipple_provider::ProviderError> {
-        let mut receiver = self.provider.subscribe_waits();
-        let future = self.provider.stream_chat(request);
+    ) -> Result<tipple_provider::ChatStream, ProviderError> {
+        let mut receiver = provider.subscribe_waits();
+        let future = provider.stream_chat(request);
         tokio::pin!(future);
         let mut closed = false;
         if let Some(receiver) = receiver.as_mut() {
@@ -227,7 +432,7 @@ impl AgentLoop {
         let old_messages = messages[..keep_start].to_vec();
         let window = self.effective_context_window_for(model);
         let summary = self
-            .summarize_history_for_model(model, &old_messages, window)
+            .summarize_with_role(&old_messages, window, sink)
             .await?;
         let before_tokens =
             compaction::estimate_messages_tokens(messages, self.config.system.as_deref(), &[]);
@@ -381,22 +586,14 @@ impl AgentLoop {
             });
         }
         let context_prompt = context_bundle.prompt();
-        let configured_fallback = if self.config.fallback_models.is_empty() {
-            tipple_config::load()
-                .map(|config| config.general.fallback_models)
-                .unwrap_or_default()
-        } else {
-            self.config.fallback_models.clone()
-        };
-        let mut model_chain = vec![self.config.model.clone()];
-        for model in configured_fallback {
-            let model = model.trim().to_string();
-            if !model.is_empty() && !model_chain.contains(&model) {
-                model_chain.push(model);
-            }
-        }
-        let mut model_index = 0usize;
-        let mut active_model = model_chain[0].clone();
+        let providers = self.available_providers();
+        let main_role = self.main_role();
+        let routes = self.role_routes(main_role, &providers);
+        let mut route_index = 0usize;
+        let mut active_route = routes
+            .first()
+            .cloned()
+            .unwrap_or_else(|| Route::new(self.provider.name(), &self.config.model, None));
         let mut context_overflow_retries = 0usize;
         let hooks_config = if self.config.hooks.entries.is_empty() {
             tipple_config::load()
@@ -540,7 +737,8 @@ impl AgentLoop {
                     sink.clone(),
                     cancel.clone(),
                     self.session.clone(),
-                );
+                )
+                .with_providers(providers.clone());
                 self.tools.register_dynamic(Arc::new(subagent_tool));
                 registered = true;
             }
@@ -554,7 +752,8 @@ impl AgentLoop {
                     sink.clone(),
                     cancel.clone(),
                     self.session.clone(),
-                );
+                )
+                .with_providers(providers.clone());
                 self.tools.register_dynamic(Arc::new(parallel_tool));
                 registered = true;
             }
@@ -669,7 +868,7 @@ impl AgentLoop {
                 break;
             }
             if self.config.compaction_enabled && !compaction_blocked {
-                let window = self.effective_context_window_for(&active_model);
+                let window = self.context_window_for_route(&active_route);
                 let estimated = compaction::estimate_messages_tokens(
                     &messages,
                     self.config.system.as_deref(),
@@ -684,7 +883,7 @@ impl AgentLoop {
                     window,
                     self.config.compaction_threshold,
                 ) {
-                    match self.compact_now_for_model(&mut messages, sink, &active_model).await {
+                    match self.compact_now_for_model(&mut messages, sink, &active_route.model).await {
                         Ok(outcome) => {
                             if !outcome.compacted {
                                 compaction_blocked = true;
@@ -777,23 +976,36 @@ impl AgentLoop {
                     request_messages.push(Message::new(Role::Assistant, blocks));
                     request_messages.push(Message::user("continue"));
                 }
+                let route_provider = match self.provider_for_route(&active_route, &providers) {
+                    Ok(provider) => provider,
+                    Err(error) => {
+                        let _ = sink.send(AgentEvent::Error {
+                            message: error.to_string(),
+                        });
+                        stop_reason = StopReason::Unknown;
+                        break 'turns;
+                    }
+                };
                 let request = ChatRequest {
-                    model: active_model.clone(),
+                    model: active_route.model.clone(),
                     messages: request_messages,
                     system: effective_system.clone(),
                     tools: tool_definitions.clone(),
                     max_tokens: self.config.max_tokens,
                     temperature: self.config.temperature,
                     stop_sequences: Vec::new(),
-                    thinking_budget_tokens: self.config.thinking_budget_tokens,
+                    thinking_budget_tokens: active_route
+                        .thinking_budget_tokens
+                        .or(self.config.thinking_budget_tokens)
+                        .filter(|budget| *budget > 0),
                 };
-                let mut stream = match self.stream_chat_with_notices(request, sink).await {
+                let mut stream = match self.stream_chat_with_notices(&route_provider, request, sink).await {
                     Ok(stream) => stream,
                     Err(err) => {
                         let error = tipple_provider::normalize_error(err);
                         if error.is_context_overflow() && context_overflow_retries == 0 {
                             context_overflow_retries += 1;
-                            match self.compact_now_for_model(&mut messages, sink, &active_model).await {
+                            match self.compact_now_for_model(&mut messages, sink, &active_route.model).await {
                                 Ok(outcome) if outcome.compacted => {
                                     continue 'turns;
                                 }
@@ -808,17 +1020,17 @@ impl AgentLoop {
                                 }
                             }
                         }
-                        let can_fallback = error.is_context_overflow() || error.retryable();
-                        if can_fallback && model_index + 1 < model_chain.len() {
-                            let from = active_model.clone();
-                            model_index += 1;
-                            active_model = model_chain[model_index].clone();
+                        if route_fallback_eligible(&error) && route_index + 1 < routes.len() {
+                            let from = active_route.label();
+                            route_index += 1;
+                            active_route = routes[route_index].clone();
                             context_overflow_retries = 0;
                             let _ = sink.send(AgentEvent::ModelFallback {
                                 from,
-                                to: active_model.clone(),
+                                to: active_route.label(),
                                 reason: error.to_string(),
                             });
+                            tokio::time::sleep(Duration::from_millis(50 * (route_index as u64))).await;
                             continue 'turns;
                         }
                         let _ = sink.send(AgentEvent::Error {
@@ -834,6 +1046,8 @@ impl AgentLoop {
                 pending_calls.clear();
                 let mut turn_usage = TokenUsage::default();
                 let mut provider_failed = false;
+                let mut stream_error: Option<ProviderError> = None;
+                let mut stream_error_message: Option<String> = None;
 
                 loop {
                     let next = tokio::select! {
@@ -896,14 +1110,20 @@ impl AgentLoop {
                         })) => {
                             stop_reason = reason;
                         }
-                        Some(Ok(StreamEvent::Error { message, .. })) => {
-                            let _ = sink.send(AgentEvent::Error { message });
+                        Some(Ok(StreamEvent::Error { message, retryable })) => {
+                            let error = if retryable {
+                                ProviderError::Http(message.clone())
+                            } else {
+                                ProviderError::Protocol { status: None, message: message.clone() }
+                            };
+                            stream_error = Some(error);
+                            stream_error_message = Some(message);
                             provider_failed = true;
                         }
                         Some(Err(err)) => {
-                            let _ = sink.send(AgentEvent::Error {
-                                message: err.to_string(),
-                            });
+                            let message = err.to_string();
+                            stream_error = Some(tipple_provider::normalize_error(err));
+                            stream_error_message = Some(message);
                             provider_failed = true;
                         }
                         None => break,
@@ -915,6 +1135,25 @@ impl AgentLoop {
                     break 'turns;
                 }
                 if provider_failed {
+                    let error = stream_error.unwrap_or_else(|| {
+                        ProviderError::Parse("provider stream failed".to_string())
+                    });
+                    if route_fallback_eligible(&error) && route_index + 1 < routes.len() {
+                        let from = active_route.label();
+                        route_index += 1;
+                        active_route = routes[route_index].clone();
+                        context_overflow_retries = 0;
+                        let _ = sink.send(AgentEvent::ModelFallback {
+                            from,
+                            to: active_route.label(),
+                            reason: error.to_string(),
+                        });
+                        tokio::time::sleep(Duration::from_millis(50 * (route_index as u64))).await;
+                        continue 'turns;
+                    }
+                    let _ = sink.send(AgentEvent::Error {
+                        message: stream_error_message.unwrap_or_else(|| error.to_string()),
+                    });
                     stop_reason = StopReason::Unknown;
                     break 'turns;
                 }
@@ -941,7 +1180,7 @@ impl AgentLoop {
                     .saturating_add(turn_usage.cache_read_input_tokens);
                 let _ = sink.send(AgentEvent::ContextUsage {
                     used_tokens: prompt_tokens.saturating_add(turn_usage.output_tokens),
-                    window_tokens: self.effective_context_window_for(&active_model),
+                    window_tokens: self.context_window_for_route(&active_route),
                 });
                 self.persist_usage(sink, &total_usage, cost_so_far);
                 let record_time = tipple_session::ledger::now_millis();
@@ -949,7 +1188,7 @@ impl AgentLoop {
                     timestamp: record_time,
                     session: self.session_id().map(str::to_string),
                     provider: self.provider.name().to_string(),
-                    model: active_model.clone(),
+                    model: active_route.model.clone(),
                     input_tokens: turn_usage.input_tokens,
                     output_tokens: turn_usage.output_tokens,
                     cache_creation_input_tokens: turn_usage.cache_creation_input_tokens,
@@ -2343,8 +2582,156 @@ mod tests {
         assert!(events.iter().any(|event| matches!(
             event,
             AgentEvent::ModelFallback { from, to, .. }
-                if from == "primary-model" && to == "backup-model"
+                if from == "anthropic/primary-model" && to == "anthropic/backup-model"
         )));
+    }
+
+    #[tokio::test]
+    async fn model_roles_select_coder_and_planner_models() {
+        let mut roles = tipple_config::ModelRolesConfig::default();
+        roles.coder.model = Some("coder-model".to_string());
+        roles.planner.model = Some("planner-model".to_string());
+        let provider = Arc::new(FallibleProvider::new(vec![
+            Ok(text_events("coder reply")),
+            Ok(text_events("planner reply")),
+        ]));
+        let registry = Arc::new(registry_with(&["echo"]));
+        let coder = AgentLoop::new(
+            provider.clone(),
+            registry.clone(),
+            LoopConfig::new("session-model").with_model_roles(&roles),
+            ".",
+        );
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = coder.run_in_background(vec![Message::user("code")], cancel);
+        let _ = drain(&mut rx);
+        let outcome = handle.await.unwrap();
+        assert_eq!(outcome.stop_reason, StopReason::EndTurn);
+
+        let planner = AgentLoop::new(
+            provider.clone(),
+            registry,
+            LoopConfig::new("session-model")
+                .with_model_roles(&roles)
+                .with_agent_mode("plan"),
+            ".",
+        );
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = planner.run_in_background(vec![Message::user("plan")], cancel);
+        let _ = drain(&mut rx);
+        let _ = handle.await.unwrap();
+
+        let requests = provider.requests();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0].model, "coder-model");
+        assert_eq!(requests[1].model, "planner-model");
+    }
+
+    #[tokio::test]
+    async fn role_fallbacks_cover_rate_limit_server_timeout_and_context_overflow() {
+        let triggers = vec![
+            ProviderError::RateLimit {
+                message: "slow down".to_string(),
+                retry_after_ms: Some(0),
+            },
+            ProviderError::Status {
+                status: 503,
+                body: "service unavailable".to_string(),
+            },
+            ProviderError::Network("request timed out".to_string()),
+            ProviderError::ContextOverflow("prompt is too long".to_string()),
+        ];
+        for error in triggers {
+            let mut roles = tipple_config::ModelRolesConfig::default();
+            roles.coder.model = Some("primary-role".to_string());
+            roles.coder.fallback.push(tipple_config::ModelRouteConfig {
+                model: "backup-role".to_string(),
+                provider: Some("anthropic".to_string()),
+                reasoning_effort: None,
+            });
+            let provider = Arc::new(FallibleProvider::new(vec![
+                Err(error.clone()),
+                Ok(text_events("fallback reply")),
+            ]));
+            let agent = AgentLoop::new(
+                provider.clone(),
+                Arc::new(registry_with(&["echo"])),
+                LoopConfig::new("session-model").with_model_roles(&roles),
+                ".",
+            );
+            let cancel = Cancellation::new();
+            let (mut rx, handle) = agent.run_in_background(vec![Message::user("go")], cancel);
+            let _ = drain(&mut rx);
+            let outcome = handle.await.unwrap();
+            assert_eq!(outcome.stop_reason, StopReason::EndTurn);
+            let requests = provider.requests();
+            assert_eq!(requests.len(), 2, "trigger {error:?}");
+            assert_eq!(requests[0].model, "primary-role");
+            assert_eq!(requests[1].model, "backup-role");
+        }
+    }
+
+    #[tokio::test]
+    async fn role_fallback_does_not_swap_on_auth_error() {
+        let mut roles = tipple_config::ModelRolesConfig::default();
+        roles.coder.model = Some("primary-role".to_string());
+        roles.coder.fallback.push(tipple_config::ModelRouteConfig {
+            model: "backup-role".to_string(),
+            provider: Some("anthropic".to_string()),
+            reasoning_effort: None,
+        });
+        let provider = Arc::new(FallibleProvider::new(vec![Err(ProviderError::Auth(
+            "bad key".to_string(),
+        ))]));
+        let agent = AgentLoop::new(
+            provider.clone(),
+            Arc::new(registry_with(&["echo"])),
+            LoopConfig::new("session-model").with_model_roles(&roles),
+            ".",
+        );
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("go")], cancel);
+        let outcome = handle.await.unwrap();
+        let events = drain(&mut rx);
+        assert_eq!(outcome.stop_reason, StopReason::Unknown);
+        assert_eq!(provider.requests().len(), 1);
+        assert!(!events
+            .iter()
+            .any(|event| matches!(event, AgentEvent::ModelFallback { .. })));
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::Error { message } if message.contains("authentication") && message.contains("bad key")
+        )));
+    }
+
+    #[tokio::test]
+    async fn summariser_role_is_used_for_compaction() {
+        let mut roles = tipple_config::ModelRolesConfig::default();
+        roles.summariser.model = Some("summariser-model".to_string());
+        roles.summariser.reasoning_effort = Some("low".to_string());
+        let provider = Arc::new(FallibleProvider::new(vec![Ok(text_events(
+            "short summary",
+        ))]));
+        let agent = AgentLoop::new(
+            provider.clone(),
+            Arc::new(registry_with(&["echo"])),
+            LoopConfig::new("session-model")
+                .with_model_roles(&roles)
+                .with_keep_recent_turns(1),
+            ".",
+        );
+        let mut messages = vec![
+            Message::user("first question"),
+            Message::assistant("first answer"),
+            Message::user("second question"),
+        ];
+        let (sink, _rx) = mpsc::unbounded_channel();
+        let outcome = agent.compact_now(&mut messages, &sink).await.unwrap();
+        assert!(outcome.compacted);
+        let requests = provider.requests();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].model, "summariser-model");
+        assert_eq!(requests[0].thinking_budget_tokens, Some(2048));
     }
 
     #[tokio::test]

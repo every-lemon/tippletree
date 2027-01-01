@@ -50,7 +50,7 @@ writes `config.toml` for you.
 | `tipple run --long` / `tipple sessions long <id>` | Bounded autonomous long sessions with start/min/max timing, budgets, tick cadence, stop reasons, persistent log/report, and resumable state |
 | `tipple chat` (`tipple -i`) | Line-based interactive chat: streaming output, multiline input, slash commands (`/model`, `/agent`, `/compact`, `/sessions`, `/resume`, `/new`, `/help`, `/quit`), persisted sessions, `--resume <id>` |
 | `tipple serve [--model <name>] [--provider <p>] [--agent <name>]` | Headless JSON-RPC 2.0 app-server on stdin/stdout for editor integrations; honours `--cwd` and `--demo`, streams turn notifications, relays permission requests, and exits cleanly when stdin closes |
-| `tipple models [provider]` | List the provider catalog and mark the configured default |
+| `tipple models [provider \| roles]` | List the provider catalog and configured default, or show the model role table and fallbacks |
 | `tipple mcp list\|add\|remove\|test` | Manage MCP servers and test stdio/HTTP connections; tools register as `mcp__<server>__<tool>` under normal permissions |
 | `tipple auth set <provider> [key]` | Save a provider API key to config (prompts on a TTY) |
 | `tipple auth status` | Show which providers resolve from config, env, or not at all |
@@ -98,6 +98,7 @@ writes `config.toml` for you.
 - Side panel (`Ctrl+B`) with Files, Diff, Todo, and Usage tabs; `/diff`
   jumps to the Diff tab for the current workspace changes and the Files
   tab refreshes after write/edit tools.
+- Role-based model routing (`[roles]` planner/coder/summariser/subagent plus per-tool overrides): per-role provider, model, reasoning effort, ordered fallback routes with backoff, auth-failure reporting, cost-aware summariser defaults, and `tipple models roles`.
 - Default TippleTree brand theme (Canopy Green, Deep Canopy, Ink, Snow) with
   splash bulb light-up, streaming pulse, tool spinner, completion flourish,
   and reduced-motion controls.
@@ -203,9 +204,17 @@ it.
 
 ```toml
 [general]
-theme = "dark"                       # dark | light | high-contrast | forest | sunset | custom name
+theme = "tippletree"                 # tippletree | dark | light | high-contrast | forest | sunset | custom name
 default_provider = "anthropic"
 default_model = "claude-sonnet-4-5"
+
+[roles.coder]
+model = "claude-sonnet-4-5"
+provider = "anthropic"
+
+[roles.summariser]
+model = "claude-haiku-4-5"
+provider = "anthropic"
 
 [providers.anthropic]
 api_key = "sk-..."

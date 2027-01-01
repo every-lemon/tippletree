@@ -121,8 +121,10 @@ pub struct RunArgs {
 
 #[derive(Args, Debug)]
 pub struct ModelsArgs {
-    #[arg(help = "Only list models for this provider")]
+    #[arg(help = "Only list models for this provider, or `roles` for the role table")]
     pub provider: Option<String>,
+    #[arg(long, help = "Show the configured model role table")]
+    pub roles: bool,
 }
 
 #[derive(Args, Debug)]
@@ -516,6 +518,104 @@ pub fn format_models(
     if !matched {
         if let Some(filter) = filter {
             out.push_str(&format!("no models known for provider: {filter}\n"));
+        }
+    }
+    out
+}
+
+pub fn format_model_roles(
+    config: &Config,
+    session_provider: &str,
+    session_model: &str,
+    provider_names: &[String],
+) -> String {
+    let mut out = String::new();
+    let session_label = format!("{session_provider}/{session_model}");
+    out.push_str(&format!("Model roles (session {session_label})\n"));
+    if !config.roles.enabled {
+        out.push_str("  role routing is disabled; all work uses the session model\n");
+        return out;
+    }
+    let names: std::collections::BTreeSet<String> = provider_names
+        .iter()
+        .map(|name| name.to_ascii_lowercase())
+        .collect();
+    let fallbacks = &config.general.fallback_models;
+    let roles = [
+        ("planner", tipple_loop::ModelRole::Planner),
+        ("coder", tipple_loop::ModelRole::Coder),
+        ("summariser", tipple_loop::ModelRole::Summariser),
+        ("subagent", tipple_loop::ModelRole::Subagent),
+    ];
+    for (name, role) in roles {
+        let routes = tipple_loop::resolve_role_routes(
+            &config.roles,
+            fallbacks,
+            session_provider,
+            session_model,
+            role,
+            None,
+            &names,
+        );
+        let Some(primary) = routes.first() else {
+            continue;
+        };
+        let configured = match role {
+            tipple_loop::ModelRole::Planner => config.roles.planner.model.is_some(),
+            tipple_loop::ModelRole::Coder => config.roles.coder.model.is_some(),
+            tipple_loop::ModelRole::Summariser => config.roles.summariser.model.is_some(),
+            tipple_loop::ModelRole::Subagent => config.roles.subagent.model.is_some(),
+        };
+        let origin = if configured {
+            ""
+        } else if role == tipple_loop::ModelRole::Summariser
+            && config.roles.cost_aware_summariser
+            && primary.label() != session_label
+        {
+            " (cost-aware default)"
+        } else if primary.label() == session_label {
+            " (session fallback)"
+        } else {
+            ""
+        };
+        let reasoning = primary
+            .reasoning_effort
+            .as_deref()
+            .map(|effort| format!(" · reasoning {effort}"))
+            .unwrap_or_default();
+        out.push_str(&format!(
+            "  {name:<10} {}{origin}{reasoning}\n",
+            primary.label()
+        ));
+        if routes.len() > 1 {
+            let chain: Vec<String> = routes[1..].iter().map(|route| route.label()).collect();
+            out.push_str(&format!("             fallback: {}\n", chain.join(" -> ")));
+        }
+    }
+    if !config.roles.tools.is_empty() {
+        out.push_str("  tool overrides:\n");
+        for (tool, role_config) in &config.roles.tools {
+            let parsed = tipple_loop::resolve_role_routes(
+                &config.roles,
+                fallbacks,
+                session_provider,
+                session_model,
+                tipple_loop::ModelRole::Subagent,
+                Some(tool),
+                &names,
+            );
+            if let Some(primary) = parsed.first() {
+                let reasoning = role_config
+                    .reasoning_effort
+                    .as_deref()
+                    .or(primary.reasoning_effort.as_deref())
+                    .map(|effort| format!(" · reasoning {effort}"))
+                    .unwrap_or_default();
+                out.push_str(&format!(
+                    "    {tool:<12} {}{reasoning}\n",
+                    primary.label()
+                ));
+            }
         }
     }
     out
@@ -1029,6 +1129,15 @@ fn models_command(args: ModelsArgs) -> Output {
     };
     let provider_names = tipple_provider::ProviderRegistry::from_config(&config).names();
     let default_provider = select_provider(&config, &provider_names, None);
+    let default_model = select_model(&config, &default_provider, None);
+    if args.roles || args.provider.as_deref().map(|value| value.eq_ignore_ascii_case("roles")).unwrap_or(false) {
+        return Output::ok(format_model_roles(
+            &config,
+            &default_provider,
+            &default_model,
+            &provider_names,
+        ));
+    }
     let filter = args.provider.as_deref();
     if let Some(filter) = filter {
         if !known_providers()
@@ -1038,7 +1147,6 @@ fn models_command(args: ModelsArgs) -> Output {
             return Output::error(format!("tipple: unknown provider: {filter}"));
         }
     }
-    let default_model = select_model(&config, &default_provider, None);
     let catalogs = static_catalog();
     Output::ok(format_models(
         &catalogs,
@@ -2428,6 +2536,32 @@ mod tests {
         let output = run(["tipple", "models", "nonexistent"]);
         assert_eq!(output.code, 1);
         assert!(output.stderr.contains("unknown provider"));
+    }
+
+    #[test]
+    fn model_roles_listing_shows_config_and_fallbacks() {
+        let mut config = Config::default();
+        config.roles.coder.model = Some("claude-sonnet-4-5".to_string());
+        config.roles.coder.provider = Some("anthropic".to_string());
+        config.roles.coder.reasoning_effort = Some("medium".to_string());
+        config.roles.coder.fallback.push(tipple_config::ModelRouteConfig {
+            model: "gpt-5-mini".to_string(),
+            provider: Some("openai".to_string()),
+            reasoning_effort: None,
+        });
+        config.roles.subagent.model = Some("claude-haiku-4-5".to_string());
+        config.roles.subagent.provider = Some("anthropic".to_string());
+        let text = format_model_roles(
+            &config,
+            "anthropic",
+            "claude-opus-4-1",
+            &["anthropic".to_string(), "openai".to_string()],
+        );
+        assert!(text.contains("planner"));
+        assert!(text.contains("anthropic/claude-sonnet-4-5 · reasoning medium"));
+        assert!(text.contains("fallback: openai/gpt-5-mini"));
+        assert!(text.contains("anthropic/claude-haiku-4-5"));
+        assert!(text.contains("cost-aware default"));
     }
 
     #[test]

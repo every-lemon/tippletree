@@ -1,11 +1,11 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use futures_util::future::join_all;
 use serde_json::{json, Value};
-use tipple_config::{AgentDefinition, AgentLoader, Permission};
+use tipple_config::{AgentDefinition, AgentLoader, ModelRoleConfig, Permission};
 use tipple_provider::{Message, Provider, Role, StopReason, TokenUsage};
 use tipple_session::{Session, SessionStore};
 use tipple_tools::{
@@ -17,6 +17,7 @@ use crate::agent::{AgentLoop, EventSink};
 use crate::cancel::Cancellation;
 use crate::config::LoopConfig;
 use crate::event::AgentEvent;
+use crate::routing::{resolve_role_routes, ModelRole};
 
 static SUBAGENT_COUNTER: AtomicU64 = AtomicU64::new(1);
 
@@ -66,6 +67,7 @@ impl SubagentType {
 
 pub struct SubagentTool {
     provider: Arc<dyn Provider>,
+    providers: BTreeMap<String, Arc<dyn Provider>>,
     tools: ToolRegistry,
     parent_sandbox: Arc<Sandbox>,
     config: LoopConfig,
@@ -122,6 +124,7 @@ impl SubagentTool {
         );
         Self {
             provider,
+            providers: BTreeMap::new(),
             tools,
             parent_sandbox,
             config,
@@ -134,6 +137,75 @@ impl SubagentTool {
             agent_types,
             description,
         }
+    }
+
+    pub fn with_providers(
+        mut self,
+        providers: BTreeMap<String, Arc<dyn Provider>>,
+    ) -> Self {
+        self.providers = providers
+            .into_iter()
+            .map(|(name, provider)| (name.to_ascii_lowercase(), provider))
+            .collect();
+        self
+    }
+
+    fn effective_roles(&self) -> tipple_config::ModelRolesConfig {
+        self.config
+            .roles
+            .clone()
+            .or_else(|| tipple_config::load().ok().map(|config| config.roles))
+            .unwrap_or_default()
+    }
+
+    fn effective_fallbacks(&self) -> Vec<String> {
+        if self.config.fallback_models.is_empty() {
+            tipple_config::load()
+                .map(|config| config.general.fallback_models)
+                .unwrap_or_default()
+        } else {
+            self.config.fallback_models.clone()
+        }
+    }
+
+    fn subagent_routes(
+        &self,
+        tool_name: &str,
+        specific: Option<(String, Option<String>)>,
+    ) -> (Vec<crate::routing::Route>, tipple_config::ModelRolesConfig) {
+        let mut roles = self.effective_roles();
+        if let Some((model, provider)) = specific {
+            let fallback = roles
+                .tools
+                .get(tool_name)
+                .map(|config| config.fallback.clone())
+                .unwrap_or_else(|| roles.subagent.fallback.clone());
+            roles.tools.insert(
+                tool_name.to_string(),
+                ModelRoleConfig {
+                    model: Some(model),
+                    provider,
+                    reasoning_effort: None,
+                    fallback,
+                },
+            );
+        }
+        let mut names: BTreeSet<String> = self
+            .providers
+            .keys()
+            .map(|name| name.to_ascii_lowercase())
+            .collect();
+        names.insert(self.provider.name().to_ascii_lowercase());
+        let routes = resolve_role_routes(
+            &roles,
+            &self.effective_fallbacks(),
+            self.provider.name(),
+            &self.config.model,
+            ModelRole::Subagent,
+            Some(tool_name),
+            &names,
+        );
+        (routes, roles)
     }
 
     fn child_config(&self, system: String, model: &str, max_turns: usize) -> LoopConfig {
@@ -150,6 +222,8 @@ impl SubagentTool {
         child.compaction_keep_recent_turns = self.config.compaction_keep_recent_turns;
         child.context_window = self.config.context_window;
         child.subagents_enabled = false;
+        child.fallback_models = self.effective_fallbacks();
+        child.roles = Some(self.effective_roles());
         child
     }
 }
@@ -197,7 +271,7 @@ impl Tool for SubagentTool {
             SUBAGENT_COUNTER.fetch_add(1, Ordering::SeqCst)
         );
         let run = self
-            .run_subagent(prompt, kind_text, subagent_id)
+            .run_subagent(prompt, kind_text, subagent_id, "task")
             .await?;
         let cost = run
             .cost_usd
@@ -249,6 +323,7 @@ impl SubagentTool {
         prompt: &str,
         kind_text: &str,
         subagent_id: String,
+        tool_name: &str,
     ) -> Result<SubagentRun, ToolError> {
         let custom = self.custom_agents.get(kind_text).cloned();
         let builtin = if custom.is_none() {
@@ -264,14 +339,19 @@ impl SubagentTool {
             (None, None) => kind_text.to_string(),
         };
         let configured_model = self.config.subagent_models.get(&kind_label).cloned();
-        let model = match (&custom, builtin) {
+        let specific_model = match (&custom, builtin) {
             (Some(agent), _) => agent
                 .model
                 .clone()
-                .or(configured_model)
-                .unwrap_or_else(|| self.config.model.clone()),
-            (None, _) => configured_model.unwrap_or_else(|| self.config.model.clone()),
+                .map(|model| (model, agent.provider.clone()))
+                .or_else(|| configured_model.map(|model| (model, None))),
+            (None, _) => configured_model.map(|model| (model, None)),
         };
+        let (routes, child_roles) = self.subagent_routes(tool_name, specific_model);
+        let model = routes
+            .first()
+            .map(|route| route.model.clone())
+            .unwrap_or_else(|| self.config.model.clone());
         let max_turns = self
             .config
             .subagent_type_max_turns
@@ -326,7 +406,10 @@ impl SubagentTool {
             child_registry.set_permission(tool, permission);
         }
         let child_tools = Arc::new(child_registry);
-        let child_config = self.child_config(system_prompt, &model, max_turns);
+        let mut child_config = self.child_config(system_prompt, &model, max_turns);
+        child_config.roles = Some(child_roles);
+        child_config.role = Some("subagent".to_string());
+        child_config.role_tool = Some(tool_name.to_string());
         let cwd_text = self.cwd.to_string_lossy().to_string();
         let child_session = match &self.parent_session {
             Some(parent) => self
@@ -345,7 +428,8 @@ impl SubagentTool {
             child_tools,
             child_config,
             self.cwd.clone(),
-        );
+        )
+        .with_providers(self.providers.clone());
         if let Some(session) = child_session {
             child_loop = child_loop.with_session(session);
         }
@@ -494,6 +578,16 @@ fn child_error_entry(index: usize, subagent_id: String, message: String) -> Valu
     })
 }
 
+impl ParallelTasksTool {
+    pub fn with_providers(
+        mut self,
+        providers: BTreeMap<String, Arc<dyn Provider>>,
+    ) -> Self {
+        self.inner = self.inner.with_providers(providers);
+        self
+    }
+}
+
 #[async_trait::async_trait]
 impl Tool for ParallelTasksTool {
     fn name(&self) -> &str {
@@ -570,7 +664,9 @@ impl Tool for ParallelTasksTool {
         let inner = &self.inner;
         let futures = jobs.into_iter().map(|(index, subagent_id, prompt, kind)| async move {
             let result = match prompt {
-                Some(prompt) => inner.run_subagent(&prompt, &kind, subagent_id.clone()).await,
+                Some(prompt) => inner
+                    .run_subagent(&prompt, &kind, subagent_id.clone(), "parallel_tasks")
+                    .await,
                 None => Err(ToolError::InvalidArgs("missing prompt".to_string())),
             };
             (index, subagent_id, result)
@@ -882,6 +978,59 @@ mod tests {
         ));
         std::fs::create_dir_all(&path).unwrap();
         path
+    }
+
+    #[tokio::test]
+    async fn subagent_uses_subagent_role_and_task_override() {
+        let mut roles = tipple_config::ModelRolesConfig::default();
+        roles.subagent.model = Some("subagent-role-model".to_string());
+        let provider = Arc::new(PromptProvider::new());
+        let config = LoopConfig::new("parent-model").with_model_roles(&roles);
+        let (sink, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let tool = SubagentTool::new(
+            provider.clone(),
+            registry_with(&["echo", "write"]),
+            config,
+            PathBuf::from("."),
+            sink,
+            Cancellation::new(),
+            None,
+        );
+        let context = ToolContext::new(".");
+        let output = tool
+            .execute(json!({"prompt": "do the thing", "type": "general"}), &context)
+            .await
+            .unwrap();
+        assert!(!output.is_error);
+        assert_eq!(provider.requests()[0].model, "subagent-role-model");
+
+        let mut roles = tipple_config::ModelRolesConfig::default();
+        roles.subagent.model = Some("subagent-role-model".to_string());
+        roles.tools.insert(
+            "task".to_string(),
+            ModelRoleConfig {
+                model: Some("task-override-model".to_string()),
+                ..ModelRoleConfig::default()
+            },
+        );
+        let provider = Arc::new(PromptProvider::new());
+        let config = LoopConfig::new("parent-model").with_model_roles(&roles);
+        let (sink, _rx) = tokio::sync::mpsc::unbounded_channel();
+        let tool = SubagentTool::new(
+            provider.clone(),
+            registry_with(&["echo", "write"]),
+            config,
+            PathBuf::from("."),
+            sink,
+            Cancellation::new(),
+            None,
+        );
+        let output = tool
+            .execute(json!({"prompt": "do the thing", "type": "general"}), &context)
+            .await
+            .unwrap();
+        assert!(!output.is_error);
+        assert_eq!(provider.requests()[0].model, "task-override-model");
     }
 
     #[tokio::test]

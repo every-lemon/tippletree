@@ -7,6 +7,7 @@ pub mod event;
 pub mod git_context;
 pub mod hooks;
 pub mod long_session;
+pub mod routing;
 pub mod skills;
 pub mod subagent;
 
@@ -21,6 +22,7 @@ pub use event::{AgentEvent, PermissionRequest};
 pub use hooks::{
     matcher_matches, HookEngine, HookOutcome, HookReport, HookStatus, MAX_HOOK_OUTPUT_BYTES,
 };
+pub use routing::{reasoning_budget, resolve_role_routes, ModelRole, Route};
 pub use long_session::{
     load_state as load_long_session_state, now_ms, run_long_session, state_path as long_state_path,
     LongSessionOptions, LongSessionOutcome, LongSessionState, GOAL_MARKER,

@@ -235,7 +235,8 @@ impl ChatRuntime {
             tools.wrap_review_tools(Arc::new(ChatReviewer));
         }
         let config = apply_agent_instructions(
-            loop_config(&self.provider_name, &self.model, self.max_turns),
+            loop_config(&self.provider_name, &self.model, self.max_turns)
+                .with_model_roles(&self.config.roles),
             &tools,
             &self.agent,
         );

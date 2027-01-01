@@ -161,6 +161,17 @@ compaction and retry once, and manual `/compact` shares the same path. Subagents
 sandbox view, optional tool allowlists and permission overrides, and forward
 their events to the parent as `SubagentEvent` wrappers.
 
+Model routing resolves a role (planner, coder, summariser, or subagent) to an
+ordered route chain containing provider, model, and reasoning effort. The
+planner role drives plan mode, coder drives ordinary turns, the summariser
+drives compaction, and subagents default to the subagent role with optional
+per-tool overrides. Role routes fall back on rate limits, provider failures,
+timeouts, and context overflow with a short backoff and a transcript event;
+authentication errors stop and surface the failure instead of switching
+models. Unset roles use the session model, and the cost-aware summariser
+default can choose the cheapest configured capable model for expensive
+session models.
+
 ## Update flow
 
 The updater checks the configured release source, compares versions, downloads
