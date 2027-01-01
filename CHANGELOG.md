@@ -565,6 +565,7 @@ First release of TippleTree, a terminal coding agent.
 
 ### TUI
 
+- Composer history recall preserves and restores the in-progress draft when navigating back past the newest history entry.
 - Starting a new user turn clears the transient toast/notification banner so an old status message no longer outlives its turn.
 - Long lines inside transcript code blocks now wrap within the transcript width (accounting for wide glyphs and the code gutter) instead of clipping at the right edge.
 - The slash palette executes the highlighted full command when Enter is pressed on a partial filter (for example `/he` runs `/help`) and keeps typed arguments for commands that take them.
