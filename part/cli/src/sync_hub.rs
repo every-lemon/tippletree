@@ -725,12 +725,18 @@ mod tests {
         let client_a = HubClient::new(&url, "secret-token", "team").unwrap();
         let client_b = HubClient::new(&url, "secret-token", "team").unwrap();
 
-        for _ in 0..50 {
+        let mut ready = false;
+        for _ in 0..200 {
             if client_a.records().await.is_ok() {
+                ready = true;
                 break;
             }
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
+        assert!(
+            ready,
+            "hub at {url} did not accept requests after 200 attempts"
+        );
 
         match client_a
             .put("settings/memory.md", "- from a", None)
