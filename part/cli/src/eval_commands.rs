@@ -361,6 +361,7 @@ fn evaluate_check(check: &EvalCheck, workspace: &Path, output: &str) -> CheckRes
                 .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::piped())
                 .stderr(std::process::Stdio::piped());
+            tipple_sandbox::isolate_std_process_group(&mut child);
             let limit = Duration::from_secs(timeout_secs.unwrap_or(60).max(1));
             let output_result = run_with_timeout(&mut child, limit);
             let expected = expect_exit.unwrap_or(0);
@@ -420,6 +421,7 @@ fn run_with_timeout(
             }
             Ok(None) => {
                 if start.elapsed() >= limit {
+                    tipple_sandbox::kill_process_group(child.id());
                     let _ = child.kill();
                     let _ = child.wait();
                     return Ok(None);
@@ -811,6 +813,50 @@ pub async fn eval_command(args: EvalArgs, demo: bool) -> Output {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn process_alive(pid: u32) -> bool {
+        let status = format!("/proc/{pid}/status");
+        match std::fs::read_to_string(&status) {
+            Ok(text) => !text.contains("State:\tZ"),
+            Err(_) => false,
+        }
+    }
+
+    #[test]
+    fn timed_out_eval_command_kills_background_children() {
+        let dir = std::env::temp_dir().join(format!("tipple-eval-pg-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let pid_file = dir.join("child.pid");
+        let mut command = std::process::Command::new("bash");
+        command
+            .arg("-c")
+            .arg(format!(
+                "sleep 120 & echo $! > {}; sleep 120",
+                pid_file.display()
+            ))
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        tipple_sandbox::isolate_std_process_group(&mut command);
+        let result = run_with_timeout(&mut command, Duration::from_millis(500));
+        assert!(matches!(result, Ok(None)));
+        let pid: u32 = std::fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let mut alive = process_alive(pid);
+        for _ in 0..40 {
+            if !alive {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+            alive = process_alive(pid);
+        }
+        assert!(!alive, "background child {pid} survived the eval timeout");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     fn suite(text: &str) -> Result<EvalSuite, String> {
         parse_suite(text, "test")

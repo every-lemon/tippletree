@@ -1466,7 +1466,9 @@ mod tests {
         assert_eq!(entries[2]["index"], 2);
         assert_eq!(entries[2]["status"], "ok");
         assert_eq!(entries[2]["final_answer"], "answer:third");
-        assert_eq!(provider.requests().len(), 3);
+        // the failing child retries its retryable 500 twice through the ladder
+        // before it escalates, so it accounts for three of the five requests
+        assert_eq!(provider.requests().len(), 5);
     }
 
     #[tokio::test]

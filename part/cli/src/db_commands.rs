@@ -358,3 +358,158 @@ fn pretty(value: Value) -> String {
         serde_json::to_string_pretty(&value).unwrap_or_else(|_| "{}".to_string())
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+    use std::path::Path;
+    use tipple_tools::db::{DatabaseEngine, IndexSchema};
+
+    fn sqlite_connection() -> DatabaseConnection {
+        DatabaseConnection {
+            name: Some("app".to_string()),
+            target: "app.db".to_string(),
+            display: "app.db".to_string(),
+            engine: DatabaseEngine::Sqlite(PathBuf::from("app.db")),
+            read_only: true,
+        }
+    }
+
+    #[test]
+    fn column_line_formats_constraints_and_defaults() {
+        let primary = ColumnSchema {
+            name: "id".to_string(),
+            data_type: "INTEGER".to_string(),
+            nullable: false,
+            default: None,
+            primary_key_order: 1,
+        };
+        assert_eq!(column_line(&primary), "id INTEGER NOT NULL PRIMARY KEY");
+        let defaulted = ColumnSchema {
+            name: "name".to_string(),
+            data_type: "TEXT".to_string(),
+            nullable: true,
+            default: Some("'unknown'".to_string()),
+            primary_key_order: 0,
+        };
+        assert_eq!(column_line(&defaulted), "name TEXT DEFAULT 'unknown'");
+        let bare = ColumnSchema {
+            name: "note".to_string(),
+            data_type: String::new(),
+            nullable: true,
+            default: None,
+            primary_key_order: 0,
+        };
+        assert_eq!(column_line(&bare), "note");
+    }
+
+    #[test]
+    fn format_schema_text_and_json_include_indexes() {
+        let connection = sqlite_connection();
+        let schema = Schema {
+            tables: vec![TableSchema {
+                name: "users".to_string(),
+                columns: vec![ColumnSchema {
+                    name: "id".to_string(),
+                    data_type: "INTEGER".to_string(),
+                    nullable: false,
+                    default: None,
+                    primary_key_order: 1,
+                }],
+                indexes: vec![IndexSchema {
+                    name: "idx_users_email".to_string(),
+                    unique: true,
+                    columns: vec!["email".to_string()],
+                }],
+            }],
+        };
+        let text = format_schema(&connection, &schema, false);
+        assert!(text.contains("connection: app (app.db)"), "{text}");
+        assert!(text.contains("tables: 1"), "{text}");
+        assert!(text.contains("table users"), "{text}");
+        assert!(text.contains("idx_users_email (email) UNIQUE"), "{text}");
+        let json_text = format_schema(&connection, &schema, true);
+        let value: Value = serde_json::from_str(&json_text).unwrap();
+        assert_eq!(value["connection"], "app.db");
+        assert_eq!(value["engine"], "sqlite");
+        assert_eq!(value["tables"][0]["columns"][0]["primary_key"], true);
+        assert_eq!(value["tables"][0]["indexes"][0]["unique"], true);
+    }
+
+    #[test]
+    fn format_result_handles_table_json_csv_and_unknown() {
+        let result = QueryResult {
+            columns: vec!["id".to_string(), "name".to_string()],
+            rows: vec![vec!["1".to_string(), "Ada, J".to_string()]],
+            truncated: false,
+        };
+        let json_text = format_result(&result, "json").unwrap();
+        let parsed: Value = serde_json::from_str(&json_text).unwrap();
+        assert_eq!(parsed[0]["name"], "Ada, J");
+        let csv = format_result(&result, "csv").unwrap();
+        assert_eq!(csv, "id,name\n1,\"Ada, J\"");
+        let table = format_result(&result, "table").unwrap();
+        assert!(table.contains("id"));
+        assert!(table.contains("Ada, J"));
+        assert!(format_result(&result, "yaml")
+            .unwrap_err()
+            .contains("unknown format"));
+    }
+
+    #[test]
+    fn format_query_reports_truncation() {
+        let connection = sqlite_connection();
+        let result = QueryResult {
+            columns: vec!["v".to_string()],
+            rows: vec![vec!["1".to_string()], vec!["2".to_string()]],
+            truncated: true,
+        };
+        let text = format_query(&connection, &result, "v\n1\n2", 2);
+        assert!(text.contains("connection: app (app.db)"), "{text}");
+        assert!(text.contains("2 row(s) returned"), "{text}");
+        assert!(text.contains("result truncated at 2 rows"), "{text}");
+        let complete = QueryResult {
+            columns: vec!["v".to_string()],
+            rows: vec![vec!["1".to_string()]],
+            truncated: false,
+        };
+        let text = format_query(&connection, &complete, "v\n1", 5);
+        assert!(!text.contains("truncated"), "{text}");
+    }
+
+    #[test]
+    fn list_command_shows_redacted_connections_and_empty_state() {
+        let empty = list_command(&Config::default(), false);
+        assert_eq!(empty.code, 0);
+        assert!(empty.stdout.contains("no database connections configured"));
+        let mut config = Config::default();
+        config.databases.insert(
+            "prod".to_string(),
+            tipple_config::DatabaseConfig {
+                url: "postgres://user:s3cret@db.example/app".to_string(),
+                read_only: true,
+            },
+        );
+        let text = list_command(&config, false);
+        assert!(
+            text.stdout
+                .contains("[postgres] postgres://user:***@db.example/app (read-only)"),
+            "{}",
+            text.stdout
+        );
+        assert!(!text.stdout.contains("s3cret"));
+        let json_output = list_command(&config, true);
+        let value: Value = serde_json::from_str(&json_output.stdout).unwrap();
+        assert_eq!(value["databases"][0]["name"], "prod");
+        assert_eq!(value["databases"][0]["read_only"], true);
+        assert!(!json_output.stdout.contains("s3cret"));
+    }
+
+    #[test]
+    fn resolve_rejects_unknown_schemes() {
+        let config = Config::default();
+        let error = resolve("mysql://root@localhost/app", &config, Path::new("/tmp")).unwrap_err();
+        assert!(error.contains("unsupported database connection"), "{error}");
+    }
+}

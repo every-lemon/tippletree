@@ -50,15 +50,16 @@ fn run_shell(cwd: &Path, command: &str, timeout_secs: u64) -> CommandOutcome {
             }
         }
     };
-    let mut child = match Command::new("sh")
+    let mut command_builder = Command::new("sh");
+    command_builder
         .arg("-c")
         .arg(command)
         .current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::from(file))
-        .stderr(Stdio::from(stderr_file))
-        .spawn()
-    {
+        .stderr(Stdio::from(stderr_file));
+    tipple_sandbox::isolate_std_process_group(&mut command_builder);
+    let mut child = match command_builder.spawn() {
         Ok(child) => child,
         Err(err) => {
             let _ = fs::remove_file(&log_path);
@@ -81,6 +82,7 @@ fn run_shell(cwd: &Path, command: &str, timeout_secs: u64) -> CommandOutcome {
             }
             Ok(None) => {
                 if started.elapsed() > Duration::from_secs(timeout_secs.max(1)) {
+                    tipple_sandbox::kill_process_group(child.id());
                     let _ = child.kill();
                     let _ = child.wait();
                     timed_out = true;
@@ -101,7 +103,7 @@ fn run_shell(cwd: &Path, command: &str, timeout_secs: u64) -> CommandOutcome {
             }
         }
     }
-    let output = fs::read_to_string(&log_path).unwrap_or_default();
+    let output = read_output_tail(&log_path);
     let _ = fs::remove_file(&log_path);
     CommandOutcome {
         success: !timed_out && code == Some(0),
@@ -109,6 +111,34 @@ fn run_shell(cwd: &Path, command: &str, timeout_secs: u64) -> CommandOutcome {
         output,
         timed_out,
     }
+}
+
+const OUTPUT_TAIL_BYTES: u64 = 256 * 1024;
+
+fn read_output_tail(path: &Path) -> String {
+    use std::io::{Read, Seek, SeekFrom};
+    let Ok(metadata) = fs::metadata(path) else {
+        return String::new();
+    };
+    if metadata.len() <= OUTPUT_TAIL_BYTES {
+        return fs::read(path)
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+            .unwrap_or_default();
+    }
+    let Ok(mut file) = fs::File::open(path) else {
+        return String::new();
+    };
+    if file
+        .seek(SeekFrom::Start(metadata.len() - OUTPUT_TAIL_BYTES))
+        .is_err()
+    {
+        return String::new();
+    }
+    let mut buffer = Vec::with_capacity(OUTPUT_TAIL_BYTES as usize);
+    if file.read_to_end(&mut buffer).is_err() {
+        return String::new();
+    }
+    String::from_utf8_lossy(&buffer).into_owned()
 }
 
 fn failure_excerpt(output: &str) -> String {
@@ -182,11 +212,11 @@ fn run_agent_fix(
 
 pub fn watch_command(args: WatchArgs) -> Output {
     let command = args.command.join(" ");
-    if args.rerun {
-        return rerun_watch_command(&args, &command);
-    }
     if command.trim().is_empty() {
         return Output::usage("tipple watch: provide a command to run".to_string());
+    }
+    if args.rerun {
+        return rerun_watch_command(&args, &command);
     }
     let cwd = std::env::current_dir().unwrap_or_else(|_| Path::new(".").to_path_buf());
     let max_attempts = args.max_attempts.max(1);
@@ -293,14 +323,17 @@ fn collect_tree(
         return;
     };
     for entry in children.flatten() {
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().to_string();
-        if path.is_dir() {
+        if file_type.is_dir() {
             if WATCH_SKIP_DIRS.contains(&name.as_str()) {
                 continue;
             }
             collect_tree(root, &path, entries, depth + 1);
-        } else if path.is_file() {
+        } else if file_type.is_file() {
             let meta = entry.metadata().ok();
             let modified = meta
                 .as_ref()
@@ -349,11 +382,12 @@ pub(crate) fn rerun_watch(
     options: &RerunOptions,
     run: &mut dyn FnMut(&str) -> CommandOutcome,
     emit: &mut dyn FnMut(&str),
-) -> Result<usize, String> {
+) -> Result<(usize, bool), String> {
     let poll = Duration::from_millis(options.poll_ms.max(10));
     let debounce = Duration::from_millis(options.debounce_ms.max(1));
     let mut snapshot = snapshot_tree(&options.root);
     let mut runs = 0usize;
+    let mut last_green = true;
     loop {
         std::thread::sleep(poll);
         let current = snapshot_tree(&options.root);
@@ -383,6 +417,7 @@ pub(crate) fn rerun_watch(
         let started = Instant::now();
         let outcome = run(&options.command);
         let elapsed = started.elapsed().as_millis();
+        last_green = outcome.success;
         let status = if outcome.timed_out {
             "timed out".to_string()
         } else if outcome.success {
@@ -399,7 +434,7 @@ pub(crate) fn rerun_watch(
             emit(&tail);
         }
         if options.max_runs > 0 && runs >= options.max_runs {
-            return Ok(runs);
+            return Ok((runs, last_green));
         }
     }
 }
@@ -418,7 +453,7 @@ fn rerun_watch_command(args: &WatchArgs, command: &str) -> Output {
     let mut run = |command: &str| run_shell(&cwd, command, args.timeout_secs.max(1));
     let mut emit = |line: &str| lines.push(line.to_string());
     match rerun_watch(&options, &mut run, &mut emit) {
-        Ok(runs) => {
+        Ok((runs, green)) => {
             let mut text = lines.join("\n");
             if !text.is_empty() && !text.ends_with('\n') {
                 text.push('\n');
@@ -426,7 +461,11 @@ fn rerun_watch_command(args: &WatchArgs, command: &str) -> Output {
             if args.max_runs > 0 {
                 text.push_str(&format!("watch: stopped after {runs} run(s)\n"));
             }
-            Output::ok(text)
+            Output {
+                stdout: text,
+                stderr: String::new(),
+                code: if green { 0 } else { 1 },
+            }
         }
         Err(err) => Output::error(format!("tipple watch: {err}")),
     }
@@ -445,6 +484,77 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn rerun_without_a_command_reports_usage() {
+        let args = WatchArgs {
+            command: Vec::new(),
+            max_attempts: 1,
+            timeout_secs: 1,
+            fix: None,
+            no_agent: true,
+            rerun: true,
+            debounce_ms: 10,
+            poll_ms: 10,
+            max_runs: 0,
+            clear: false,
+        };
+        let output = watch_command(args);
+        assert_eq!(output.code, 2);
+        assert!(
+            output.stderr.contains("provide a command"),
+            "{}",
+            output.stderr
+        );
+    }
+
+    #[test]
+    fn output_tail_is_bounded_for_large_logs() {
+        let root = temp_root("tail");
+        let path = root.join("big.log");
+        let filler = "x".repeat(1023);
+        let mut body = String::new();
+        for index in 0..2048 {
+            body.push_str(&format!("{index:04} {filler}\n"));
+        }
+        fs::write(&path, body).unwrap();
+        let tail = read_output_tail(&path);
+        assert!(tail.len() <= OUTPUT_TAIL_BYTES as usize);
+        assert!(tail.contains("2047"), "tail lost the final line");
+        assert!(!tail.contains("0000 "), "tail read the whole log");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn output_tail_keeps_text_with_invalid_utf8() {
+        let root = temp_root("utf8");
+        let path = root.join("binary.log");
+        let mut bytes = b"failure: \xff\xfe raw bytes\n".to_vec();
+        bytes.extend_from_slice(b"last line\n");
+        fs::write(&path, bytes).unwrap();
+        let tail = read_output_tail(&path);
+        assert!(tail.contains("failure:"), "output was dropped: {tail:?}");
+        assert!(tail.contains("last line"), "output was dropped: {tail:?}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn snapshot_skips_symlinked_directories() {
+        let root = temp_root("symlink");
+        let outside = temp_root("symlink-outside");
+        fs::write(outside.join("secret.txt"), "outside").unwrap();
+        fs::write(root.join("a.txt"), "one").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, root.join("linked")).unwrap();
+        let snapshot = snapshot_tree(&root);
+        assert!(snapshot.contains_key("a.txt"));
+        assert!(
+            !snapshot.keys().any(|path| path.starts_with("linked")),
+            "{snapshot:?}"
+        );
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&outside);
     }
 
     #[test]
@@ -491,10 +601,12 @@ mod tests {
             max_runs: 1,
             clear: false,
         };
-        let runs = rerun_watch(&options, &mut run, &mut |line| lines.push(line.to_string()))
-            .expect("rerun watch");
+        let (runs, green) =
+            rerun_watch(&options, &mut run, &mut |line| lines.push(line.to_string()))
+                .expect("rerun watch");
         writer.join().unwrap();
         assert_eq!(runs, 1);
+        assert!(green);
         assert_eq!(calls, 1);
         assert!(
             lines.iter().any(|line| line.contains("change in a.txt")),
@@ -531,8 +643,10 @@ mod tests {
             max_runs: 1,
             clear: true,
         };
-        rerun_watch(&options, &mut run, &mut |line| lines.push(line.to_string()))
-            .expect("rerun watch");
+        let (_runs, green) =
+            rerun_watch(&options, &mut run, &mut |line| lines.push(line.to_string()))
+                .expect("rerun watch");
+        assert!(green);
         writer.join().unwrap();
         assert!(
             lines
@@ -577,10 +691,12 @@ mod tests {
             max_runs: 1,
             clear: false,
         };
-        let runs = rerun_watch(&options, &mut run, &mut |line| lines.push(line.to_string()))
-            .expect("rerun watch");
+        let (runs, green) =
+            rerun_watch(&options, &mut run, &mut |line| lines.push(line.to_string()))
+                .expect("rerun watch");
         writer.join().unwrap();
         assert_eq!(runs, 1);
+        assert!(!green);
         assert_eq!(calls, 1);
         assert!(
             lines.iter().any(|line| line.contains("fail (exit 1)")),

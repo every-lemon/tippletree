@@ -4,11 +4,13 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tipple_config::Config;
+use tipple_sandbox::WebPolicy;
 
 pub const DEFAULT_TIMEOUT_SECS: u64 = 30;
 pub const MAX_TIMEOUT_SECS: u64 = 300;
 pub const DEFAULT_MAX_BODY_BYTES: usize = 16_384;
 pub const MAX_MAX_BODY_BYTES: usize = 200_000;
+pub const MAX_REDIRECTS: usize = 5;
 const REDACTED: &str = "***";
 const SENSITIVE_HEADERS: [&str; 6] = [
     "authorization",
@@ -240,7 +242,32 @@ fn validate_spec(spec: &HttpRequestSpec) -> Result<String, String> {
     Ok(method)
 }
 
+pub fn check_redirect_target(policy: &WebPolicy, hops: usize, url: &str) -> Result<(), String> {
+    if hops > MAX_REDIRECTS {
+        return Err("too many redirects".to_string());
+    }
+    policy.check_url(url).map_err(|err| err.to_string())
+}
+
+fn redirect_policy(policy: WebPolicy) -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(move |attempt| {
+        let hops = attempt.previous().len() + 1;
+        match check_redirect_target(&policy, hops, attempt.url().as_str()) {
+            Ok(()) => attempt.follow(),
+            Err(message) => attempt.error(message),
+        }
+    })
+}
+
 pub async fn send(spec: &HttpRequestSpec, config: &Config) -> Result<HttpResponse, String> {
+    send_with_policy(spec, config, &WebPolicy::default()).await
+}
+
+pub async fn send_with_policy(
+    spec: &HttpRequestSpec,
+    config: &Config,
+    policy: &WebPolicy,
+) -> Result<HttpResponse, String> {
     let method = validate_spec(spec)?;
     let timeout = spec
         .timeout_secs
@@ -254,7 +281,7 @@ pub async fn send(spec: &HttpRequestSpec, config: &Config) -> Result<HttpRespons
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(timeout))
         .redirect(if follow {
-            reqwest::redirect::Policy::limited(5)
+            redirect_policy(policy.clone())
         } else {
             reqwest::redirect::Policy::none()
         })
@@ -402,6 +429,70 @@ mod tests {
             }
         });
         port
+    }
+
+    #[test]
+    fn redirect_targets_are_checked_and_capped() {
+        let policy = WebPolicy::default();
+        assert!(check_redirect_target(&policy, 1, "https://example.com/next").is_ok());
+        let err = check_redirect_target(&policy, 1, "http://127.0.0.1/admin").unwrap_err();
+        assert!(!err.is_empty());
+        assert!(check_redirect_target(&policy, MAX_REDIRECTS, "https://example.com/next").is_ok());
+        let err = check_redirect_target(&policy, MAX_REDIRECTS + 1, "https://example.com/next")
+            .unwrap_err();
+        assert!(err.contains("too many redirects"), "{err}");
+    }
+
+    fn redirect_once_to_self() -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for round in 0..2 {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    return;
+                };
+                let mut buffer = [0u8; 4096];
+                let _ = stream.read(&mut buffer);
+                let response = if round == 0 {
+                    format!(
+                        "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{port}/final\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    )
+                } else {
+                    "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nfinal"
+                        .to_string()
+                };
+                let _ = stream.write_all(response.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+        port
+    }
+
+    #[tokio::test]
+    async fn redirects_recheck_host_policy_on_each_hop() {
+        let port = redirect_once_to_self();
+        let config = Config::default();
+        let spec = HttpRequestSpec {
+            url: format!("http://127.0.0.1:{port}/start"),
+            follow_redirects: Some(true),
+            ..Default::default()
+        };
+        let blocked = send_with_policy(&spec, &config, &WebPolicy::default())
+            .await
+            .unwrap_err();
+        assert!(!blocked.is_empty());
+
+        let port = redirect_once_to_self();
+        let spec = HttpRequestSpec {
+            url: format!("http://127.0.0.1:{port}/start"),
+            follow_redirects: Some(true),
+            ..Default::default()
+        };
+        let allowed = send_with_policy(&spec, &config, &WebPolicy::new().allow_private(true))
+            .await
+            .unwrap();
+        assert_eq!(allowed.status, 200);
+        assert_eq!(allowed.body, "final");
     }
 
     #[tokio::test]

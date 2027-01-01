@@ -141,9 +141,20 @@ fn draw_chars(
     let y = area.y.saturating_add(row) as usize;
     let max_column = area.width as usize;
     let mut column = start_column;
+    let mut last_x: Option<usize> = None;
     for item in chars {
         let width = char_width(item.ch);
         if width == 0 {
+            if item.ch.is_control() {
+                continue;
+            }
+            if let Some(x) = last_x.or_else(|| previous_cell(buffer, area, column, y)) {
+                if let Some(mut cell) = buffer.cell(x, y) {
+                    if cell.push_combining(item.ch) {
+                        buffer.set(x, y, cell);
+                    }
+                }
+            }
             continue;
         }
         if column + width > max_column {
@@ -154,8 +165,26 @@ fn draw_chars(
         cell = apply_style(cell, item.style);
         cell.width = width as u8;
         buffer.set(x, y, cell);
+        last_x = Some(x);
         column += width;
     }
+}
+
+fn previous_cell(buffer: &Buffer, area: Rect, column: usize, y: usize) -> Option<usize> {
+    if column == 0 {
+        return None;
+    }
+    let mut x = area.x.saturating_add((column - 1) as u16) as usize;
+    let start = area.x as usize;
+    while x > start
+        && buffer
+            .cell(x, y)
+            .map(|cell| cell.width == 0)
+            .unwrap_or(false)
+    {
+        x -= 1;
+    }
+    buffer.cell(x, y).filter(|cell| cell.width > 0).map(|_| x)
 }
 
 fn draw_text(buffer: &mut Buffer, area: Rect, row: u16, text: &str, style: Style) {
@@ -1025,6 +1054,9 @@ mod tests {
             if let Some(cell) = buffer.cell(column, row) {
                 if cell.width > 0 {
                     text.push(cell.ch);
+                    for mark in cell.combining() {
+                        text.push(*mark);
+                    }
                 }
                 column += 1;
             } else {
@@ -1108,6 +1140,26 @@ mod tests {
         assert_eq!(buffer.cell(2, 0).unwrap().width, 0);
         assert_eq!(buffer.cell(3, 0).unwrap().ch, 'b');
         assert_eq!(row_text(&buffer, 0), "a界b");
+    }
+
+    #[test]
+    fn combining_marks_attach_to_the_previous_cell() {
+        let mut buffer = Buffer::new(8, 1);
+        Paragraph::new("cafe\u{0301} ok").render(Rect::new(0, 0, 8, 1), &mut buffer);
+        let cell = buffer.cell(3, 0).unwrap();
+        assert_eq!(cell.ch, 'e');
+        assert_eq!(cell.combining(), &['\u{0301}']);
+        assert_eq!(cell.width, 1);
+        assert_eq!(buffer.cell(4, 0).unwrap().ch, ' ');
+        assert_eq!(row_text(&buffer, 0), "cafe\u{0301} ok");
+        let mut wide = Buffer::new(4, 1);
+        Paragraph::new("界\u{0301}").render(Rect::new(0, 0, 4, 1), &mut wide);
+        assert_eq!(wide.cell(0, 0).unwrap().ch, '界');
+        assert_eq!(wide.cell(0, 0).unwrap().combining(), &['\u{0301}']);
+        let mut leading = Buffer::new(4, 1);
+        Paragraph::new("\u{0301}a").render(Rect::new(0, 0, 4, 1), &mut leading);
+        assert_eq!(leading.cell(0, 0).unwrap().combining_len, 0);
+        assert_eq!(leading.cell(0, 0).unwrap().ch, 'a');
     }
 
     #[test]

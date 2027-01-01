@@ -1827,9 +1827,9 @@ as the record `projects/<project>/memory.md` where `<project>` is the
 repository directory name in kebab-case, so the same project shares its memory
 across machines without mixing it with another project's.
 
-Hub listing commands: `tipple sync records [--json]` prints every record stored
+Hub listing commands: `tipple sync --json records` prints every record stored
 in the workspace with its version, update time, and hash, and
-`tipple sync conflicts [--json]` prints the hub's conflict history — every
+`tipple sync --json conflicts` prints the hub's conflict history — every
 `PUT` that lost to a newer version, with the base and hub versions it saw
 (the hub keeps the last 200). Both read `GET /v1/records` and
 `GET /v1/conflicts`.
@@ -2395,7 +2395,12 @@ extracted from whichever archive was selected. The updater verifies the staged
 binary checksum again, atomically replaces the installed binary with a backup,
 and runs the new binary with `--verify-update`, which checks its version and
 health, reports success, and removes the staged files and backup. If the new
-binary fails verification the previous binary is restored.
+binary fails verification the previous binary is restored. Because
+`--apply-update` runs the installed binary itself, a replace the operating
+system refuses (Windows locks the running `.exe`) is retried by moving the
+running binary to `tipple.old` beside the target first, clearing any leftover
+`tipple.old` from an earlier update before the swap and after a healthy
+verification, and restoring the previous binary if the install fails.
 
 `--check` (and the legacy `--check-only` alias) reports the current and latest
 versions plus the release asset without downloading anything. Already-latest,
@@ -2452,11 +2457,16 @@ tipple jobs list
 tipple jobs show <id> [--tail N]
 tipple jobs attach <id> [--lines N]
 tipple jobs kill <id>
+tipple jobs watch [--once] [--notify] [--interval-ms N]
 ```
 
 `show` prints the job metadata and the last `--tail` lines of output
 (default 30). `attach` prints the last `--lines` lines (default 20) and
 then follows the log until the job exits, finishing with its final status.
+`watch` waits for the running jobs to finish and prints one line per
+completion (exiting 1 if any failed); `--once` reports the current state and
+returns, `--notify` also sends the terminal notification for each finished
+job.
 
 In the TUI, key `7` (or the command palette's **Panel: Jobs**) opens the Jobs
 side-panel tab and a `● N jobs` chip appears in the status bar while jobs are
@@ -2569,6 +2579,24 @@ tipple safeguard egress check curl -d @.env https://api.github.com/x
 tipple safeguard egress check scp notes.txt user@unknown.example:/tmp/
 tipple safeguard egress check --url https://unknown-host.example/page
 tipple safeguard egress check --json curl -F file=@notes.txt https://api.github.com/upload
+```
+
+## `tipple codemod`
+
+List and run tree-sitter migration recipes that rewrite AST nodes instead of
+raw text. `tipple codemod run` prints a unified diff per changed file by
+default and only writes files when `--apply` is passed. Built-in recipes are
+`rename-identifier` (Rust, Python, TypeScript, Go), `rename-macro` (Rust
+macro invocations), and `rename-method` (method calls in all four languages).
+Overlapping targets or unknown placeholders fail without writing anything.
+
+```sh
+tipple codemod list
+tipple codemod list --json
+tipple codemod run rename-identifier --arg from=old_api --arg to=new_api
+tipple codemod run rename-identifier --arg from=old_api --arg to=new_api --dir part/cli --apply
+tipple codemod run rename-macro --arg from=todo --arg to=unimplemented --glob "part/**/*.rs" --apply
+tipple codemod run rename-method --arg from=old_run --arg to=new_run --json
 ```
 
 ## `tipple docs`

@@ -369,12 +369,24 @@ fn decode_component(value: &str) -> String {
     value.replace("%20", " ").replace('+', " ")
 }
 
+fn token_matches(provided: &str, expected: &str) -> bool {
+    let left = provided.as_bytes();
+    let right = expected.as_bytes();
+    let mut diff = left.len() ^ right.len();
+    for index in 0..left.len().max(right.len()) {
+        let left_byte = left.get(index).copied().unwrap_or(0);
+        let right_byte = right.get(index).copied().unwrap_or(0);
+        diff |= usize::from(left_byte ^ right_byte);
+    }
+    diff == 0
+}
+
 fn respond(request: &HubRequest, store: &HubStore, token: &str) -> (u16, String) {
     let expected = format!("Bearer {token}");
     let authorized = request
         .headers
         .get("authorization")
-        .map(|value| value == &expected)
+        .map(|value| token_matches(value, &expected))
         .unwrap_or(false);
     if !authorized {
         return (401, r#"{"status":"unauthorized"}"#.to_string());
@@ -988,5 +1000,15 @@ mod tests {
             }
         }
         assert!(failure.is_empty(), "{failure}");
+    }
+
+    #[test]
+    fn token_matches_only_an_exact_bearer_header() {
+        assert!(token_matches("Bearer right", "Bearer right"));
+        assert!(!token_matches("Bearer wrong", "Bearer right"));
+        assert!(!token_matches("Bearer righ", "Bearer right"));
+        assert!(!token_matches("Bearer rightt", "Bearer right"));
+        assert!(!token_matches("", "Bearer right"));
+        assert!(!token_matches("bearer right", "Bearer right"));
     }
 }

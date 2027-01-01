@@ -658,6 +658,7 @@ pub struct SessionTab {
     pub todos: Vec<TodoItem>,
     pub streaming: bool,
     pub approval: Option<ApprovalPrompt>,
+    pub approval_queue: Vec<ApprovalPrompt>,
     pub review: Option<ReviewPrompt>,
 }
 
@@ -690,6 +691,7 @@ impl SessionTab {
             todos: Vec::new(),
             streaming: false,
             approval: None,
+            approval_queue: Vec::new(),
             review: None,
         }
     }
@@ -824,11 +826,16 @@ impl SessionTab {
                 input,
             } => {
                 self.streaming = true;
-                self.approval = Some(ApprovalPrompt {
+                let prompt = ApprovalPrompt {
                     request_id,
                     tool,
                     input,
-                });
+                };
+                if self.approval.is_none() {
+                    self.approval = Some(prompt);
+                } else {
+                    self.approval_queue.push(prompt);
+                }
             }
             AppEvent::ReviewRequested { request_id, change } => {
                 self.streaming = true;
@@ -1343,6 +1350,8 @@ pub struct TuiState {
     pub todos: Vec<TodoItem>,
     pub jobs: Vec<JobView>,
     pub jobs_output: Option<JobOutput>,
+    pub jobs_running_seen: std::collections::BTreeSet<String>,
+    pub jobs_notified: std::collections::BTreeSet<String>,
     pub map: Option<MapView>,
     pub safeguard_banner: Option<String>,
     pub scroll_from_bottom: usize,
@@ -1361,6 +1370,7 @@ pub struct TuiState {
     pub theme: Theme,
     pub theme_name: String,
     pub approval: Option<ApprovalPrompt>,
+    pub approval_queue: Vec<ApprovalPrompt>,
     pub review: Option<ReviewPrompt>,
     pub second_opinion: Option<SecondOpinionPrompt>,
     pub long_session: Option<LongSessionView>,
@@ -1510,6 +1520,8 @@ impl TuiState {
             diff: Vec::new(),
             todos: Vec::new(),
             jobs: Vec::new(),
+            jobs_running_seen: std::collections::BTreeSet::new(),
+            jobs_notified: std::collections::BTreeSet::new(),
             jobs_output: None,
             map: None,
             safeguard_banner: None,
@@ -1529,6 +1541,7 @@ impl TuiState {
             theme: theme_by_name(DEFAULT_THEME),
             theme_name: DEFAULT_THEME.to_string(),
             approval: None,
+            approval_queue: Vec::new(),
             review: None,
             second_opinion: None,
             long_session: None,
@@ -3411,11 +3424,16 @@ impl TuiState {
                 input,
             } => {
                 let notice_tool = tool.clone();
-                self.approval = Some(ApprovalPrompt {
+                let prompt = ApprovalPrompt {
                     request_id,
                     tool,
                     input,
-                });
+                };
+                if self.approval.is_none() {
+                    self.approval = Some(prompt);
+                } else {
+                    self.approval_queue.push(prompt);
+                }
                 self.status = Status::Streaming;
                 if self.notify && !self.focused {
                     self.pending_completion =
@@ -3516,6 +3534,7 @@ impl TuiState {
                 self.cost_micros = cost_micros;
                 self.status = Status::Idle;
                 self.approval = None;
+                self.approval_queue.clear();
                 self.budget_warning = false;
                 self.budget_exceeded = false;
                 self.jump_target = None;
@@ -3710,6 +3729,7 @@ impl TuiState {
                 self.budget_exceeded = true;
                 self.status = Status::Idle;
                 self.approval = None;
+                self.approval_queue.clear();
                 let cap_key = if scope == "daily" {
                     "daily_usd"
                 } else {
@@ -3742,6 +3762,27 @@ impl TuiState {
                 }
             }
             AppEvent::JobsUpdated { jobs, output } => {
+                for job in &self.jobs {
+                    if job.running {
+                        self.jobs_running_seen.insert(job.id.clone());
+                    }
+                }
+                let finished: Vec<(String, String, String)> = jobs
+                    .iter()
+                    .filter(|job| {
+                        !job.running
+                            && self.jobs_running_seen.contains(&job.id)
+                            && !self.jobs_notified.contains(&job.id)
+                    })
+                    .map(|job| (job.id.clone(), job.status.clone(), job.command.clone()))
+                    .collect();
+                for (id, status, command) in finished {
+                    self.jobs_notified.insert(id.clone());
+                    if self.notify && !self.focused {
+                        self.pending_completion =
+                            Some(format!("TippleTree job {id} {status} · {command}"));
+                    }
+                }
                 self.jobs = jobs;
                 self.jobs_output = output;
             }
@@ -3794,6 +3835,7 @@ impl TuiState {
                 self.error_card = Some(friendly);
                 self.status = Status::Idle;
                 self.approval = None;
+                self.approval_queue.clear();
                 self.scroll_from_bottom = 0;
             }
         }
@@ -4045,6 +4087,7 @@ impl TuiState {
         tab.todos = self.todos.clone();
         tab.streaming = streaming;
         tab.approval = self.approval.clone();
+        tab.approval_queue = self.approval_queue.clone();
         tab.review = self.review.clone();
     }
 
@@ -4072,6 +4115,7 @@ impl TuiState {
         };
         self.history_pos = None;
         self.approval = tab.approval;
+        self.approval_queue = tab.approval_queue;
         self.review = tab.review;
         self.find = None;
         self.visual = None;
@@ -4106,6 +4150,7 @@ impl TuiState {
         self.todos.clear();
         self.status = Status::Idle;
         self.approval = None;
+        self.approval_queue.clear();
         self.find = None;
         self.visual = None;
         self.rewind_picker = None;
@@ -4170,6 +4215,7 @@ impl TuiState {
             self.had_user_message = false;
             self.todos.clear();
             self.approval = None;
+            self.approval_queue.clear();
             self.status = Status::Idle;
             self.info = Some("tab closed; started a fresh session".to_string());
             return Vec::new();
@@ -4242,6 +4288,8 @@ impl TuiState {
             if self.is_streaming() && !self.ctrl_c_pending {
                 self.ctrl_c_pending = true;
                 self.status = Status::Idle;
+                self.approval = None;
+                self.approval_queue.clear();
                 if let Some(message) = self.messages.last_mut() {
                     message.streaming = false;
                 }
@@ -5706,7 +5754,10 @@ impl TuiState {
             | KeyCode::Esc => ApprovalDecision::Deny,
             _ => return Vec::new(),
         };
-        self.approval = None;
+        self.approval = self.approval_queue.first().cloned();
+        if self.approval.is_some() {
+            self.approval_queue.remove(0);
+        }
         vec![Effect::Approve {
             request_id: prompt.request_id,
             decision,
@@ -6144,15 +6195,23 @@ impl TuiState {
             }
             KeyCode::Enter => {
                 if let Some((name, _)) = matches.get(self.palette_index()) {
-                    if is_builtin_command(name) {
-                        let input = self.input.trim().to_string();
-                        return self.execute_command(&input);
-                    }
                     let input = self.input.trim().to_string();
+                    let command_line = if input
+                        .split_once(char::is_whitespace)
+                        .map(|(_, args)| !args.trim().is_empty())
+                        .unwrap_or(false)
+                    {
+                        input
+                    } else {
+                        name.clone()
+                    };
+                    if is_builtin_command(name) {
+                        return self.execute_command(&command_line);
+                    }
                     self.input.clear();
                     self.cursor = 0;
                     self.palette_selected = 0;
-                    return vec![Effect::SubmitTemplate(input)];
+                    return vec![Effect::SubmitTemplate(command_line)];
                 }
                 let input = self.input.trim().to_string();
                 if input
@@ -7505,6 +7564,18 @@ mod tests {
         assert_eq!(state.palette_matches()[0].0, "/help");
         state.apply(key(KeyCode::Tab));
         assert_eq!(state.input, "/help");
+    }
+
+    #[test]
+    fn palette_enter_runs_selected_partial_command() {
+        let mut state = TuiState::new();
+        typed(&mut state, "/he");
+        assert!(state.palette_active());
+        assert_eq!(state.palette_matches()[0].0, "/help");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(effects.is_empty());
+        assert!(state.help_open);
+        assert!(state.input.is_empty());
     }
 
     #[test]
@@ -9326,6 +9397,66 @@ mod tests {
     }
 
     #[test]
+    fn finished_job_notifies_once_when_unfocused() {
+        let mut state = TuiState::new();
+        state.focused = false;
+        let running = JobView {
+            id: "job-1".to_string(),
+            command: "cargo test".to_string(),
+            status: "running".to_string(),
+            pid: 42,
+            elapsed_ms: 1000,
+            running: true,
+        };
+        state.apply(Event::App(AppEvent::JobsUpdated {
+            jobs: vec![running.clone()],
+            output: None,
+        }));
+        assert!(state.take_completion_notice().is_none());
+        let mut done = running.clone();
+        done.running = false;
+        done.status = "exited(0)".to_string();
+        state.apply(Event::App(AppEvent::JobsUpdated {
+            jobs: vec![done.clone()],
+            output: None,
+        }));
+        let notice = state.take_completion_notice().expect("expected job notice");
+        assert!(notice.contains("job-1"));
+        assert!(notice.contains("exited(0)"));
+        state.apply(Event::App(AppEvent::JobsUpdated {
+            jobs: vec![done],
+            output: None,
+        }));
+        assert!(state.take_completion_notice().is_none());
+    }
+
+    #[test]
+    fn finished_job_is_quiet_when_focused() {
+        let mut state = TuiState::new();
+        state.focused = true;
+        let running = JobView {
+            id: "job-2".to_string(),
+            command: "cargo build".to_string(),
+            status: "running".to_string(),
+            pid: 43,
+            elapsed_ms: 1000,
+            running: true,
+        };
+        state.apply(Event::App(AppEvent::JobsUpdated {
+            jobs: vec![running.clone()],
+            output: None,
+        }));
+        let mut done = running;
+        done.running = false;
+        done.status = "exited(1)".to_string();
+        state.apply(Event::App(AppEvent::JobsUpdated {
+            jobs: vec![done],
+            output: None,
+        }));
+        assert!(state.take_completion_notice().is_none());
+    }
+
+    #[test]
     fn settings_toggle_notifications() {
         let mut state = TuiState::new();
         assert!(state.notify);
@@ -10119,6 +10250,64 @@ mod tests {
             }
             other => panic!("unexpected effect: {other:?}"),
         }
+    }
+
+    #[test]
+    fn concurrent_approval_requests_queue_without_overwriting() {
+        let mut state = TuiState::new();
+        for id in [1, 2] {
+            state.apply(Event::App(AppEvent::PermissionRequested {
+                request_id: id,
+                tool: "shell".to_string(),
+                input: r#"{"command":"cargo test"}"#.to_string(),
+            }));
+        }
+        assert_eq!(
+            state.approval.as_ref().map(|prompt| prompt.request_id),
+            Some(1)
+        );
+        assert_eq!(state.approval_queue.len(), 1);
+        let effects = state.apply(key(KeyCode::Char('y')));
+        assert!(matches!(
+            effects.as_slice(),
+            [Effect::Approve {
+                request_id: 1,
+                decision: ApprovalDecision::AllowOnce
+            }]
+        ));
+        assert_eq!(
+            state.approval.as_ref().map(|prompt| prompt.request_id),
+            Some(2)
+        );
+        assert!(state.approval_queue.is_empty());
+        let effects = state.apply(key(KeyCode::Char('d')));
+        assert!(matches!(
+            effects.as_slice(),
+            [Effect::Approve {
+                request_id: 2,
+                decision: ApprovalDecision::Deny
+            }]
+        ));
+        assert!(state.approval.is_none());
+    }
+
+    #[test]
+    fn ctrl_c_cancels_turn_and_clears_queued_approvals() {
+        let mut state = TuiState::new();
+        for id in [1, 2] {
+            state.apply(Event::App(AppEvent::PermissionRequested {
+                request_id: id,
+                tool: "shell".to_string(),
+                input: r#"{"command":"cargo test"}"#.to_string(),
+            }));
+        }
+        assert!(state.approval.is_some());
+        assert_eq!(state.approval_queue.len(), 1);
+        let effects = state.apply(ctrl('c'));
+        assert_eq!(effects, vec![Effect::Interrupt]);
+        assert!(state.approval.is_none());
+        assert!(state.approval_queue.is_empty());
+        assert!(!state.is_streaming());
     }
 
     #[test]

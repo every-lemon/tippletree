@@ -140,6 +140,50 @@ impl MemoryStore {
         })
     }
 
+    pub fn add_many(
+        &self,
+        scope: MemoryScope,
+        texts: &[String],
+    ) -> Result<Vec<Result<MemoryEntry, MemoryError>>, MemoryError> {
+        let mut entries = self.read_scope(scope)?;
+        let mut results = Vec::with_capacity(texts.len());
+        let mut changed = false;
+        for text in texts {
+            let normalized = normalize_entry(text);
+            if normalized.is_empty() {
+                results.push(Err(MemoryError::Invalid("entry is empty".to_string())));
+                continue;
+            }
+            if normalized.chars().count() > MAX_MEMORY_ENTRY_CHARS {
+                results.push(Err(MemoryError::Invalid(format!(
+                    "entry exceeds {MAX_MEMORY_ENTRY_CHARS} characters"
+                ))));
+                continue;
+            }
+            if let Some(existing) = entries.iter().find(|entry| entry.text == normalized) {
+                results.push(Ok(existing.clone()));
+                continue;
+            }
+            if entries.len() >= MAX_MEMORY_ENTRIES {
+                results.push(Err(MemoryError::Full(MAX_MEMORY_ENTRIES)));
+                continue;
+            }
+            entries.push(MemoryEntry {
+                scope,
+                text: normalized.clone(),
+            });
+            changed = true;
+            results.push(Ok(MemoryEntry {
+                scope,
+                text: normalized,
+            }));
+        }
+        if changed {
+            self.write_scope(scope, &entries)?;
+        }
+        Ok(results)
+    }
+
     pub fn remove(&self, scope: Option<MemoryScope>, text: &str) -> Result<usize, MemoryError> {
         let normalized = normalize_entry(text);
         if normalized.is_empty() {
@@ -306,6 +350,27 @@ mod tests {
             project: dir.join("project").join(".tippletree").join("memory.md"),
         };
         (MemoryStore::new(paths), dir)
+    }
+
+    #[test]
+    fn add_many_merges_entries_in_one_write() {
+        let (store, _dir) = temp_store("batch");
+        store.add(MemoryScope::Global, "existing").unwrap();
+        let too_long = format!("x{}", "y".repeat(MAX_MEMORY_ENTRY_CHARS + 1));
+        let texts = vec![
+            "existing".to_string(),
+            "new one".to_string(),
+            "   ".to_string(),
+            too_long,
+        ];
+        let results = store.add_many(MemoryScope::Global, &texts).unwrap();
+        assert_eq!(results.len(), 4);
+        assert!(results[0].is_ok());
+        assert_eq!(results[1].as_ref().unwrap().text, "new one");
+        assert!(matches!(results[2], Err(MemoryError::Invalid(_))));
+        assert!(matches!(results[3], Err(MemoryError::Invalid(_))));
+        let entries = store.list_scope(MemoryScope::Global).unwrap();
+        assert_eq!(entries.len(), 2);
     }
 
     #[test]

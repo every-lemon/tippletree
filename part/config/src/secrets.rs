@@ -273,10 +273,11 @@ impl KeychainStore {
             })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        let mut child = command.spawn().map_err(|err| SecretError::Command {
-            program: self.binary.display().to_string(),
-            message: err.to_string(),
-        })?;
+        let mut child =
+            spawn_with_busy_retry(&mut command).map_err(|err| SecretError::Command {
+                program: self.binary.display().to_string(),
+                message: err.to_string(),
+            })?;
         if let Some(value) = input {
             if let Some(mut stdin) = child.stdin.take() {
                 stdin
@@ -294,6 +295,26 @@ impl KeychainStore {
                 message: err.to_string(),
             })
     }
+}
+
+const BUSY_SPAWN_ATTEMPTS: u32 = 20;
+
+fn spawn_with_busy_retry(command: &mut Command) -> std::io::Result<std::process::Child> {
+    let mut attempt = 0;
+    loop {
+        match command.spawn() {
+            Ok(child) => return Ok(child),
+            Err(err) if is_executable_busy(&err) && attempt < BUSY_SPAWN_ATTEMPTS => {
+                attempt += 1;
+                std::thread::sleep(std::time::Duration::from_millis(5 * u64::from(attempt)));
+            }
+            Err(err) => return Err(err),
+        }
+    }
+}
+
+fn is_executable_busy(err: &std::io::Error) -> bool {
+    err.raw_os_error() == Some(26) || err.kind() == std::io::ErrorKind::ExecutableFileBusy
 }
 
 impl SecretStore for KeychainStore {
@@ -667,5 +688,27 @@ mod tests {
             .contains("provider name must not be empty"));
         let error = store_api_key("anthropic", "   ").unwrap_err();
         assert!(error.to_string().contains("API key must not be empty"));
+    }
+
+    #[test]
+    fn busy_executable_errors_are_retried() {
+        assert!(is_executable_busy(&std::io::Error::from_raw_os_error(26)));
+        assert!(is_executable_busy(&std::io::Error::new(
+            std::io::ErrorKind::ExecutableFileBusy,
+            "text file busy"
+        )));
+        assert!(!is_executable_busy(&std::io::Error::from_raw_os_error(2)));
+        assert!(!is_executable_busy(&std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "denied"
+        )));
+    }
+
+    #[test]
+    fn spawn_retry_surfaces_a_missing_binary_immediately() {
+        let mut command = Command::new("/nonexistent/tipple-missing-keychain-helper");
+        let err = spawn_with_busy_retry(&mut command).expect_err("missing binary");
+        assert!(!is_executable_busy(&err));
+        assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
     }
 }

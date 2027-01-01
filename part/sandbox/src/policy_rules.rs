@@ -347,6 +347,21 @@ impl PolicyRuleSet {
         if self.rules.is_empty() {
             return None;
         }
+        if let Some(evaluations) = self.evaluate_git_tool(tool, args, root) {
+            if let Some(denied) = evaluations.iter().find(|evaluation| evaluation.denied()) {
+                return Some(denied.clone());
+            }
+            if let Some(ask) = evaluations
+                .iter()
+                .find(|evaluation| evaluation.decision == Some(PolicyDecision::Ask))
+            {
+                return Some(ask.clone());
+            }
+            if evaluations.iter().all(|evaluation| evaluation.allowed()) {
+                return evaluations.into_iter().next();
+            }
+            return None;
+        }
         let action = tool_action(tool, args)?;
         if tool == "apply_patch" || tool == "patch" {
             let patch = args.get("patch").and_then(Value::as_str)?;
@@ -369,6 +384,125 @@ impl PolicyRuleSet {
         let target = tool_target(tool, args)?;
         Some(self.evaluate_with_home(action, &target, root, home))
     }
+
+    fn evaluate_git_tool(
+        &self,
+        tool: &str,
+        args: &Value,
+        root: &Path,
+    ) -> Option<Vec<PolicyEvaluation>> {
+        if !tool.starts_with("git_") {
+            return None;
+        }
+        if matches!(tool, "git_status" | "git_diff" | "git_log" | "git_blame") {
+            return Some(vec![self.evaluate(PolicyAction::Read, ".", root)]);
+        }
+        let mut evaluations = Vec::new();
+        for command in git_exec_targets(tool, args) {
+            evaluations.push(self.evaluate(PolicyAction::Exec, &command, root));
+        }
+        for path in git_write_paths(tool, args) {
+            evaluations.push(self.evaluate(PolicyAction::Write, &path, root));
+        }
+        if evaluations.is_empty() {
+            return None;
+        }
+        Some(evaluations)
+    }
+}
+
+fn string_arg<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
+    args.get(key).and_then(Value::as_str)
+}
+
+fn git_exec_targets(tool: &str, args: &Value) -> Vec<String> {
+    let action = string_arg(args, "action").unwrap_or("");
+    let command = match tool {
+        "git_sync" => match action {
+            "fetch" => "git fetch",
+            "pull" => "git pull",
+            "push" => "git push",
+            _ => return Vec::new(),
+        },
+        "git_merge" => match action {
+            "abort" => "git merge --abort",
+            "status" => "git merge --status",
+            _ => "git merge",
+        },
+        "git_rebase" => match action {
+            "continue" => "git rebase --continue",
+            "abort" => "git rebase --abort",
+            "status" => "git rebase --status",
+            _ => "git rebase",
+        },
+        "git_stage" => match action {
+            "unstage" => "git restore --staged",
+            _ => "git add",
+        },
+        "git_commit" => {
+            if args.get("amend").and_then(Value::as_bool).unwrap_or(false) {
+                "git commit --amend"
+            } else {
+                "git commit"
+            }
+        }
+        "git_reset" => match action {
+            "restore-staged" => "git restore --staged",
+            "restore-worktree" => "git restore",
+            _ => "git reset",
+        },
+        "git_stash" => match action {
+            "list" => "git stash list",
+            "pop" => "git stash pop",
+            "apply" => "git stash apply",
+            "drop" => "git stash drop",
+            "clear" => "git stash clear",
+            _ => "git stash push",
+        },
+        "git_tag" => match action {
+            "list" => "git tag",
+            "delete" => "git tag -d",
+            _ => "git tag",
+        },
+        "git_branch" => match action {
+            "switch" => "git checkout",
+            "delete" => "git branch -d",
+            "rename" => "git branch -m",
+            _ => "git branch",
+        },
+        "git_remote" => match action {
+            "add" => "git remote add",
+            "remove" => "git remote remove",
+            "rename" => "git remote rename",
+            _ => "git remote",
+        },
+        "git_worktree" => match action {
+            "add" => "git worktree add",
+            "remove" => "git worktree remove",
+            _ => "git worktree list",
+        },
+        "git_pr" => "gh pr create",
+        "git_cherry_pick" => "git cherry-pick",
+        "git_stack" => "git stack",
+        _ => return Vec::new(),
+    };
+    vec![command.to_string()]
+}
+
+fn git_write_paths(tool: &str, args: &Value) -> Vec<String> {
+    if !matches!(tool, "git_stage" | "git_reset") {
+        return Vec::new();
+    }
+    args.get("paths")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 fn default_home() -> Option<PathBuf> {
@@ -474,10 +608,47 @@ fn target_candidates(action: PolicyAction, target: &str, root: &Path) -> Candida
     if !values.contains(&trimmed.to_string()) {
         values.push(trimmed.to_string());
     }
+    if let Some(canonical) = resolve_symlinks(&joined) {
+        let canonical_root =
+            std::fs::canonicalize(root).unwrap_or_else(|_| normalize_lexical(root));
+        let canonical_relative = canonical
+            .strip_prefix(&canonical_root)
+            .map(|path| path.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_else(|_| canonical.to_string_lossy().replace('\\', "/"));
+        if !canonical_relative.is_empty() && !values.contains(&canonical_relative) {
+            values.push(canonical_relative);
+        }
+        let canonical_absolute = canonical.to_string_lossy().replace('\\', "/");
+        if !values.contains(&canonical_absolute) {
+            values.push(canonical_absolute);
+        }
+    }
     Candidates {
         primary: relative,
         values,
     }
+}
+
+fn resolve_symlinks(path: &Path) -> Option<PathBuf> {
+    if let Ok(canonical) = std::fs::canonicalize(path) {
+        return Some(canonical);
+    }
+    let mut suffix: Vec<std::ffi::OsString> = Vec::new();
+    let mut current = path;
+    while let Some(parent) = current.parent() {
+        if let Some(name) = current.file_name() {
+            suffix.push(name.to_os_string());
+        }
+        if let Ok(canonical) = std::fs::canonicalize(parent) {
+            let mut base = canonical;
+            for part in suffix.iter().rev() {
+                base.push(part);
+            }
+            return Some(normalize_lexical(&base));
+        }
+        current = parent;
+    }
+    None
 }
 
 const SHELL_OPERATORS: [&str; 9] = ["&&", "||", ";", "|", "`", "$(", ">", "<", "\n"];
@@ -604,6 +775,46 @@ mod tests {
 
     fn root() -> PathBuf {
         PathBuf::from("/workspace/project")
+    }
+
+    #[test]
+    fn git_tools_are_checked_against_exec_and_write_rules() {
+        let rules = PolicyRuleSet::from_config(&[
+            config("exec", "git push*", "deny"),
+            config("exec", "git commit*", "allow"),
+            config("write", "secrets/**", "deny"),
+            config("read", "*", "allow"),
+        ])
+        .unwrap();
+        let push = rules
+            .evaluate_tool("git_sync", &json!({"action": "push"}), &root())
+            .unwrap();
+        assert!(push.denied(), "{}", push.explanation);
+        assert_eq!(push.action, PolicyAction::Exec);
+        let fetch = rules.evaluate_tool("git_sync", &json!({"action": "fetch"}), &root());
+        assert!(fetch.map(|evaluation| !evaluation.denied()).unwrap_or(true));
+
+        let staged = rules
+            .evaluate_tool(
+                "git_stage",
+                &json!({"action": "stage", "paths": ["secrets/token.txt", "src/lib.rs"]}),
+                &root(),
+            )
+            .unwrap();
+        assert!(staged.denied(), "{}", staged.explanation);
+        assert_eq!(staged.action, PolicyAction::Write);
+
+        let commit = rules
+            .evaluate_tool("git_commit", &json!({"message": "x"}), &root())
+            .unwrap();
+        assert!(commit.allowed());
+        assert_eq!(commit.action, PolicyAction::Exec);
+
+        let status = rules
+            .evaluate_tool("git_status", &json!({}), &root())
+            .unwrap();
+        assert!(status.allowed());
+        assert_eq!(status.action, PolicyAction::Read);
     }
 
     #[test]
@@ -836,6 +1047,37 @@ mod tests {
             )
             .unwrap();
         assert!(no_path.target.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_targets_are_matched_by_their_real_path() {
+        use std::os::unix::fs::symlink;
+        let base = std::env::temp_dir().join(format!(
+            "tipple-policy-symlink-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(base.join("secrets")).unwrap();
+        std::fs::create_dir_all(base.join("docs")).unwrap();
+        std::fs::write(base.join("secrets/token.txt"), "secret").unwrap();
+        std::fs::write(base.join("docs/readme.md"), "hello").unwrap();
+        symlink("../secrets/token.txt", base.join("docs/note.md")).unwrap();
+        symlink("readme.md", base.join("docs/alias.md")).unwrap();
+        let rules = PolicyRuleSet::from_config(&[config("write", "secrets/**", "deny")]).unwrap();
+        let denied = rules.evaluate(PolicyAction::Write, "docs/note.md", &base);
+        assert!(denied.denied(), "{}", denied.explanation);
+        assert_eq!(denied.target, "docs/note.md");
+        let allowed = rules.evaluate(PolicyAction::Write, "docs/alias.md", &base);
+        assert_eq!(allowed.decision, None);
+        let absolute = format!("{}/docs/note.md", base.display());
+        assert!(rules
+            .evaluate(PolicyAction::Write, &absolute, &base)
+            .denied());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
