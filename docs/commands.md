@@ -1266,6 +1266,22 @@ The same search is available to the agent as the `semantic_search` tool
 overlay (`Ctrl+Shift+F`): cycle fields with `Tab` to `mode` and press `Enter`
 to switch between text and semantic search.
 
+## `tipple code-search <query>`
+
+Search the local tree-sitter symbol and content index: ranked matches across
+symbols, file paths, and content lines, rebuilt incrementally and cached in
+the state dir.
+
+```sh
+tipple code-search parse_config
+tipple code-search --limit 5 --json "engine"
+tipple code-search --rebuild --cwd /repo "parse_config"
+```
+
+Flags: `--rebuild` (ignore the cached index), `--cwd <dir>`, `--limit <n>`
+(default 20, maximum 100), and `--json`. The same index powers the
+`code_search` agent tool; see [code-search.md](code-search.md).
+
 ## `tipple sessions`
 
 Without options, lists saved sessions (title, id, model, message count,
@@ -2180,6 +2196,31 @@ tipple env run test --dry-run
 `run` executes each recipe step with `bash -lc` in the workspace, printing
 output and stopping at the first failing step. `--dry-run` only prints the
 commands. See [env.md](env.md) for the file format.
+
+## `tipple db`
+
+Inspect SQLite and PostgreSQL databases, run read-only queries, and draft
+migrations. A target is a connection name from `[databases.<name>]` in
+`config.toml` or a SQLite path / `postgres://` URL.
+
+```sh
+tipple db list
+tipple db introspect app --json
+tipple db query app "SELECT id, name FROM users ORDER BY id" --max-rows 20 --format table
+tipple db query app "UPDATE users SET name = 'Ada' WHERE id = 1" --write
+tipple db migrate app --schema schema.sql
+tipple db migrate app --schema schema.sql --apply
+```
+
+`list` shows engine, redacted target, and read-only state; `introspect`
+reports tables, columns, and indexes; `query` refuses modifying statements
+unless `--write` is passed on a read-write connection, caps rows with
+`--max-rows` (default 200, maximum 5000), and cancels slow statements after
+`--timeout-ms` (default 30000); `migrate` drafts `CREATE TABLE`,
+`CREATE INDEX`, and `ALTER TABLE ... ADD COLUMN` statements from a desired
+schema file and only executes them with `--apply` on a read-write connection.
+Credentials in connection URLs are redacted everywhere. See
+[data.md](data.md#tipple-db).
 
 ## `tipple telemetry`
 
