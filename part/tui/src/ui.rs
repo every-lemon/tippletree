@@ -170,7 +170,7 @@ fn draw_toast(frame: &mut Frame, state: &TuiState, area: Rect) {
     let theme = state.theme;
     let max_width = area.width.saturating_sub(4).clamp(8, 64) as usize;
     let text = format!(" {} ", truncate_display(info, max_width.saturating_sub(2)));
-    let width = (text.chars().count() as u16).min(area.width.max(1));
+    let width = (display_width(&text) as u16).min(area.width.max(1));
     let x = area.x + area.width.saturating_sub(width + 2);
     let y = area.y + 1;
     let toast = Rect::new(x, y, width, 1);
@@ -2373,6 +2373,53 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line> {
                             Style::default().fg(theme.muted),
                         ),
                     ]));
+                    if let Some(session) = &usage.session {
+                        lines.push(Line::from(Span::styled(
+                            "  session",
+                            Style::default().fg(theme.muted),
+                        )));
+                        lines.push(Line::from(vec![
+                            Span::styled(
+                                format!(
+                                    "    {}",
+                                    crate::usage::cost_text(session.totals.cost_micros)
+                                ),
+                                Style::default().fg(theme.foreground),
+                            ),
+                            Span::styled(
+                                format!(
+                                    "  {} req  {} turns",
+                                    session.totals.requests,
+                                    session.turns.len()
+                                ),
+                                Style::default().fg(theme.muted),
+                            ),
+                        ]));
+                        for turn in session
+                            .turns
+                            .iter()
+                            .rev()
+                            .take(5)
+                            .collect::<Vec<_>>()
+                            .into_iter()
+                            .rev()
+                        {
+                            lines.push(Line::from(vec![
+                                Span::styled(
+                                    format!("    turn {:<3} ", turn.turn),
+                                    Style::default().fg(theme.muted),
+                                ),
+                                Span::styled(
+                                    crate::usage::cost_text(turn.cost_micros),
+                                    Style::default().fg(theme.foreground),
+                                ),
+                                Span::styled(
+                                    format!("  {} req  {} tok", turn.requests, turn.tokens),
+                                    Style::default().fg(theme.muted),
+                                ),
+                            ]));
+                        }
+                    }
                     lines.push(Line::from(Span::styled(
                         format!("  last {} days", usage.last_days.len()),
                         Style::default().fg(theme.muted),
@@ -5252,6 +5299,52 @@ mod tests {
     }
 
     #[test]
+    fn small_sizes_render_populated_state_without_panicking() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.sidebar_open = true;
+        state.input = "界".repeat(40);
+        state.cursor = state.input.chars().count();
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(AppEvent::ReasoningDelta("思考 ".repeat(40))));
+        state.apply(Event::App(AppEvent::Delta("你好世界 ".repeat(30))));
+        state.apply(Event::App(AppEvent::ToolCallStarted {
+            name: "read".to_string(),
+            summary: "界".repeat(30),
+        }));
+        for (width, height) in [(20u16, 6u16), (24, 8), (30, 10), (40, 12)] {
+            let text = render(&mut state, width, height);
+            assert!(!text.trim().is_empty(), "{width}x{height} rendered nothing");
+        }
+        for (width, height) in [(20u16, 6u16), (32, 10)] {
+            state.reasoning_expanded = true;
+            state.tools_expanded = true;
+            state.help_open = true;
+            let _ = render(&mut state, width, height);
+            state.help_open = false;
+            state.settings_open = true;
+            let _ = render(&mut state, width, height);
+            state.settings_open = false;
+            state.safeguard_banner = Some("界".repeat(30));
+            let _ = render(&mut state, width, height);
+            state.safeguard_banner = None;
+        }
+    }
+
+    #[test]
+    fn toast_uses_display_width_for_wide_text() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.info = Some("界界界".to_string());
+        let mut buffer = Buffer::new(40, 10);
+        let mut frame = Frame::new(&mut buffer);
+        draw(&mut frame, &mut state);
+        let text = buffer_text(&buffer);
+        let toast_row = text.lines().nth(1).unwrap_or_default();
+        assert_eq!(toast_row.matches('界').count(), 3, "{toast_row:?}");
+    }
+
+    #[test]
     fn wrap_text_respects_width() {
         let lines = wrap_text("the quick brown fox jumps over the lazy dog", 12);
         assert!(lines.len() > 2);
@@ -6070,9 +6163,35 @@ mod tests {
                     requests: 2,
                 },
             )],
+            session: Some(crate::usage::UsageSessionView {
+                session: "s-1".to_string(),
+                totals: crate::usage::UsageTotalsView {
+                    cost_micros: 1_000_000,
+                    input_tokens: 80,
+                    output_tokens: 40,
+                    requests: 2,
+                },
+                turns: vec![
+                    crate::usage::UsageTurnView {
+                        turn: 1,
+                        requests: 1,
+                        tokens: 60,
+                        cost_micros: 400_000,
+                    },
+                    crate::usage::UsageTurnView {
+                        turn: 2,
+                        requests: 1,
+                        tokens: 60,
+                        cost_micros: 600_000,
+                    },
+                ],
+            }),
         };
         state.apply(Event::App(AppEvent::UsageLedger(view)));
         let text = render(&mut state, 120, 40);
+        assert!(text.contains("session"));
+        assert!(text.contains("turn 1"));
+        assert!(text.contains("$0.6000"));
         assert!(text.contains("today"));
         assert!(text.contains("$1.0000"));
         assert!(text.contains("2 req"));

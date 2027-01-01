@@ -1,0 +1,44 @@
+name: Soak
+on:
+  schedule:
+    - cron: "41 3 * * *"
+  workflow_dispatch:
+    inputs:
+      turns:
+        description: Scripted turns per soak run
+        default: "300"
+
+concurrency:
+  group: soak
+  cancel-in-progress: true
+
+jobs:
+  soak:
+    name: long-session resource soak
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.93.1
+      - name: Cache cargo build
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "."
+          key: soak-${{ hashFiles('**/Cargo.lock') }}
+      - name: Build CLI
+        run: cargo build -p tipple-cli --bin tipple
+      - name: Soak run
+        run: |
+          python3 scripts/soak.py \
+            --binary target/debug/tipple \
+            --turns "${{ github.event.inputs.turns || '300' }}" \
+            --json soak-report.json
+      - name: Upload soak report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: soak-report
+          path: soak-report.json
+          if-no-files-found: ignore
