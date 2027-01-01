@@ -274,6 +274,7 @@ impl ChatRuntime {
             loop_config(&self.provider_name, &self.model, self.max_turns)
                 .with_model_roles(&self.config.roles)
                 .with_second_opinion_config(&self.config.second_opinion)
+                .with_teams(&self.config.teams)
                 .with_fallback_models(self.config.general.fallback_models.clone()),
             &tools,
             &self.agent,
