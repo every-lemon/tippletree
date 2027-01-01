@@ -1844,6 +1844,11 @@ pub enum Command {
     Impact(ImpactArgs),
     #[command(about = "Rank files by churn times complexity from git history")]
     Hotspots(HotspotsArgs),
+    #[command(
+        name = "failure-log",
+        about = "Map a stack trace or CI log back to source files and likely culprits"
+    )]
+    FailureLog(FailureLogArgs),
     #[command(about = "Inspect the safeguard policy, check text, and read its audit log")]
     Safeguard(SafeguardArgs),
     #[command(about = "List and inspect configured agent teams")]
@@ -2418,6 +2423,22 @@ pub struct MapArgs {
     #[arg(long, default_value_t = 8, help = "Maximum symbols per file")]
     pub symbols: usize,
     #[arg(long, help = "Emit the map as JSON")]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct FailureLogArgs {
+    #[arg(help = "Log file to analyze (omit or use - for stdin)")]
+    pub file: Option<PathBuf>,
+    #[arg(
+        long,
+        default_value_t = 3,
+        help = "Lines of source context around each frame"
+    )]
+    pub context: usize,
+    #[arg(long, default_value_t = 3, help = "Maximum culprits to rank")]
+    pub top: usize,
+    #[arg(long, help = "Emit the report as JSON")]
     pub json: bool,
 }
 
@@ -3269,6 +3290,49 @@ fn map_command(args: MapArgs, cwd: Option<PathBuf>) -> Output {
     } else {
         Output::ok(map.format_text(args.limit, args.symbols))
     }
+}
+
+fn failure_log_command(args: FailureLogArgs, cwd: Option<PathBuf>) -> Output {
+    let base = cwd
+        .map(|dir| resolve_cli_cwd(&dir))
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let log = match &args.file {
+        Some(path) if path.to_string_lossy() != "-" => {
+            let resolved = if path.is_absolute() {
+                path.clone()
+            } else {
+                base.join(path)
+            };
+            match std::fs::read(&resolved) {
+                Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+                Err(err) => {
+                    return Output::error(format!(
+                        "tipple failure-log: cannot read {}: {err}",
+                        resolved.display()
+                    ))
+                }
+            }
+        }
+        _ => {
+            let mut bytes = Vec::new();
+            if let Err(err) = std::io::Read::read_to_end(&mut std::io::stdin(), &mut bytes) {
+                return Output::error(format!("tipple failure-log: cannot read stdin: {err}"));
+            }
+            String::from_utf8_lossy(&bytes).into_owned()
+        }
+    };
+    let options = tipple_tools::failure_log::FailureLogOptions {
+        context: args.context,
+        top: args.top,
+    };
+    let report = tipple_tools::failure_log::analyze_log(&log, &base, &options);
+    if args.json {
+        return match serde_json::to_string_pretty(&report) {
+            Ok(json) => Output::ok(format!("{json}\n")),
+            Err(err) => Output::error(format!("tipple failure-log: {err}")),
+        };
+    }
+    Output::ok(tipple_tools::failure_log::format_report(&report))
 }
 
 fn impact_command(args: ImpactArgs, cwd: Option<PathBuf>) -> Output {
@@ -7710,6 +7774,7 @@ fn command_label(command: Option<&Command>) -> &'static str {
         Some(Command::ShellHook { .. }) => "shell-hook",
         Some(Command::Docs(_)) => "docs",
         Some(Command::Notify(_)) => "notify",
+        Some(Command::FailureLog(_)) => "failure-log",
         Some(Command::Man(_)) => "man",
         _ => "other",
     }
@@ -7790,6 +7855,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Git(args)) => git_command(args, cli.cwd.clone()),
         Some(Command::Jobs(args)) => jobs_command(args),
         Some(Command::Map(args)) => map_command(args, cli.cwd.clone()),
+        Some(Command::FailureLog(args)) => failure_log_command(args, cli.cwd.clone()),
         Some(Command::Impact(args)) => impact_command(args, cli.cwd.clone()),
         Some(Command::Hotspots(args)) => hotspots_command(args, cli.cwd.clone()),
         Some(Command::Safeguard(args)) => safeguard_commands::safeguard_command(args),

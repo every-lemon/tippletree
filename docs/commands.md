@@ -2207,6 +2207,30 @@ The optional positional argument limits the analysis to a subdirectory;
 `--days` (default 90) sets the git history window, `--limit` (default 20)
 caps the list, and `--json` emits `{ days, files, hotspots }`.
 
+## `tipple failure-log`
+
+Parse a stack trace or CI log, resolve its frames to workspace files and
+lines, rank the likely culprit, and show the surrounding source plus the last
+commit that touched each candidate file.
+
+```sh
+tipple failure-log crash.log
+cargo test 2>&1 | tipple failure-log -
+tipple failure-log ci.log --context 5 --top 3 --json
+```
+
+The optional positional argument is a log file; omit it or pass `-` to read
+stdin. Recognised formats are Rust panics (new and old `panicked at` forms),
+Rust backtraces, Cargo test failures (`test ... FAILED`, `---- name stdout ----`),
+Python tracebacks, JavaScript/TypeScript stacks, Go panics, compiler error
+locations (`error[E0308]` with `-->`), and bare `file:line:column` references.
+Frames under stdlib, cargo registry, and `node_modules` paths are marked
+external and ranked below project frames; missing files are reported without
+failing. `--context` (default 3) sets source lines shown around each frame,
+`--top` (default 3) caps ranked culprits, and `--json` emits
+`{ failures, frames, culprits, warnings }`. Garbage or empty input produces an
+empty report instead of an error.
+
 ## Related docs
 
 - [Safeguard](safeguard.md)
