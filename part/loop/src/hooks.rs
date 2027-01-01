@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 use tipple_config::{HookEntry, HookEvent, HooksConfig};
-use tipple_sandbox::{apply_limits, kill_process_group, Sandbox};
+use tipple_sandbox::{kill_process_group, Sandbox};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 
 pub const MAX_HOOK_OUTPUT_BYTES: usize = 64 * 1024;
@@ -224,8 +224,8 @@ async fn run_hook(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .process_group(0);
+        .kill_on_drop(true);
+    tipple_sandbox::isolate_process_group(&mut command);
     command.env_clear();
     for (key, value) in sandbox.scrubbed_env() {
         command.env(key, value);
@@ -249,14 +249,7 @@ async fn run_hook(
         command.env("TIPPLE_HOOK_SESSION_ID", session);
     }
     let limits = *sandbox.limits();
-    if !limits.is_empty() {
-        unsafe {
-            command.pre_exec(move || {
-                apply_limits(&limits);
-                Ok(())
-            });
-        }
-    }
+    tipple_sandbox::apply_start_limits(&mut command, &limits);
     let mut child = command.spawn().map_err(|err| HookFailure {
         message: format!("spawn failed: {err}"),
         fail_closed: true,

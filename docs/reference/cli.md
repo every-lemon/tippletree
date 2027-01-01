@@ -27,6 +27,38 @@ Replay a recorded session fixture offline
 | `--prompt <PROMPT>` | Prompt to replay instead of the one stored in the fixture |  |
 | `--json` | Print the replay result as JSON |  |
 
+## `tipple conflicts`
+
+Inspect and resolve merge conflicts
+
+### `tipple conflicts list`
+
+List files with unresolved merge conflicts
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--json` | Print the conflict list as JSON |  |
+
+### `tipple conflicts show`
+
+Show both sides of every conflict with context and recent commits
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<FILE>` | Conflicted file to show (defaults to all of them) |  |
+| `--json` | Print the conflicts as JSON |  |
+
+### `tipple conflicts resolve`
+
+Resolve a conflicted file and print every choice made
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<FILE>` | Conflicted file to resolve |  |
+| `--choose <SIDE>` | Resolution to apply: ours, theirs, or union |  |
+| `--dry-run` | Print the resolved content without writing the file |  |
+| `--verify` | Compile the affected crate after writing |  |
+
 ## `tipple init`
 
 Initialize project or global TippleTree files
@@ -1367,6 +1399,19 @@ Sync the workspace to the SSH remote root with rsync
 | `--cwd <CWD>` | Workspace directory (defaults to the working directory) |  |
 | `--json` | Emit the sync result as JSON |  |
 
+### `tipple remote copy`
+
+Copy files to or from the SSH host with scp
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--cwd <CWD>` | Workspace directory (defaults to the working directory) |  |
+| `--timeout-ms <TIMEOUT_MS>` | Timeout in milliseconds |  |
+| `--from` | Copy from the remote host to the local path |  |
+| `--json` | Emit the copy result as JSON |  |
+| `<SOURCE>` | Source path (remote path with --from) |  |
+| `<DESTINATION>` | Destination path (local path with --from) |  |
+
 ## `tipple bench`
 
 Benchmark models on your repo's eval tasks and pick a route per role
@@ -1759,6 +1804,30 @@ Run one environment recipe in the workspace
 | --- | --- | --- |
 | `<NAME>` | Recipe name |  |
 | `--dry-run` | Print the commands without running them |  |
+
+## `tipple container`
+
+Inspect the per-repository container environment and run commands inside it
+
+### `tipple container status`
+
+Show the repository container environment and runtime availability
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--cwd <CWD>` | Workspace directory (defaults to the working directory) |  |
+| `--json` | Emit the status as JSON |  |
+
+### `tipple container run`
+
+Run a command inside a task container for this repository
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--cwd <CWD>` | Workspace directory (defaults to the working directory) |  |
+| `--timeout-ms <TIMEOUT_MS>` | Timeout in milliseconds |  |
+| `--json` | Emit the run result as JSON |  |
+| `<COMMAND>` | Command to run |  |
 
 ## `tipple telemetry`
 

@@ -62,6 +62,7 @@ impl FileSystem for RealFs {
             .map_err(|err| UpdateError::Io(format!("{}: {err}", path.display())))
     }
 
+    #[cfg(unix)]
     fn set_executable(&self, path: &Path) -> Result<(), UpdateError> {
         use std::os::unix::fs::PermissionsExt;
         let mode = fs::metadata(path)
@@ -70,6 +71,11 @@ impl FileSystem for RealFs {
             .mode();
         fs::set_permissions(path, fs::Permissions::from_mode(mode | 0o111))
             .map_err(|err| UpdateError::Io(format!("{}: {err}", path.display())))
+    }
+
+    #[cfg(not(unix))]
+    fn set_executable(&self, _path: &Path) -> Result<(), UpdateError> {
+        Ok(())
     }
 }
 

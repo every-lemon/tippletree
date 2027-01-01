@@ -6,7 +6,7 @@ use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout};
 
-use tipple_sandbox::{apply_limits, kill_process_group, Sandbox};
+use tipple_sandbox::{kill_process_group, Sandbox};
 
 static SESSION_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -37,22 +37,15 @@ impl ShellSession {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
-            .kill_on_drop(true)
-            .process_group(0);
+            .kill_on_drop(true);
+        tipple_sandbox::isolate_process_group(&mut builder);
         if let Some(sandbox) = sandbox {
             builder.env_clear();
             for (key, value) in sandbox.scrubbed_env() {
                 builder.env(key, value);
             }
             let limits = *sandbox.limits();
-            if !limits.is_empty() {
-                unsafe {
-                    builder.pre_exec(move || {
-                        apply_limits(&limits);
-                        Ok(())
-                    });
-                }
-            }
+            tipple_sandbox::apply_start_limits(&mut builder, &limits);
         }
         let mut child = builder
             .spawn()

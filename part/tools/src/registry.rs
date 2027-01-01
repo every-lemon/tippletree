@@ -362,6 +362,13 @@ impl ToolRegistry {
                 ));
             }
         };
+        if let Err(err) = crate::validation::validate_arguments(&tool.input_schema(), &input) {
+            return Execution::Completed(ToolOutput::error(
+                crate::types::ToolKind::Other,
+                name.to_string(),
+                format!("invalid arguments for {name}: {err}"),
+            ));
+        }
         let fallback = tool
             .default_permission()
             .unwrap_or_else(|| self.sandbox.permission_for(name));
@@ -375,9 +382,13 @@ impl ToolRegistry {
                 };
             }
             Decision::Deny => {
+                let reason = self
+                    .sandbox
+                    .denial_reason(name, &input)
+                    .unwrap_or_else(|| format!("tool {name} is denied by sandbox rules"));
                 return Execution::Denied {
                     tool: name.to_string(),
-                    reason: format!("tool {name} is denied by sandbox rules"),
+                    reason,
                 };
             }
         }

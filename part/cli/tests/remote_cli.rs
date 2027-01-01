@@ -53,6 +53,11 @@ fn fake_programs(root: &Path) {
         "rsync",
         "#!/bin/sh\nprintf 'rsync %s\\n' \"$*\" >> \"$FAKE_REMOTE_LOG\"\necho \"sent 1 file\"\nexit 0\n",
     );
+    write_script(
+        root,
+        "scp",
+        "#!/bin/sh\nprintf 'scp %s\\n' \"$*\" >> \"$FAKE_REMOTE_LOG\"\necho \"copied files\"\nexit 0\n",
+    );
 }
 
 fn run_tipple(root: &Path, args: &[&str]) -> std::process::Output {
@@ -182,7 +187,9 @@ fn remote_ssh_run_sends_command_on_stdin_and_sync_uses_rsync() {
     assert!(stdout(&run).contains("fake-ssh-output"), "{}", stdout(&run));
     let recorded = log(&root);
     assert!(
-        recorded.contains("ssh -p 2222 -i /tmp/key ci@dev.example cd '/srv/app' && bash -s"),
+        recorded.contains(
+            "ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -p 2222 -i /tmp/key ci@dev.example cd '/srv/app' && bash -s"
+        ),
         "{recorded}"
     );
     let stdin_log = fs::read_to_string(root.join("remote.log.stdin")).unwrap_or_default();
@@ -193,7 +200,9 @@ fn remote_ssh_run_sends_command_on_stdin_and_sync_uses_rsync() {
     assert!(stdout(&sync).contains("synced"), "{}", stdout(&sync));
     let recorded = log(&root);
     assert!(
-        recorded.contains("rsync -az --delete -e ssh -p 2222 -i /tmp/key"),
+        recorded.contains(
+            "rsync -az --delete -e ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -p 2222 -i /tmp/key"
+        ),
         "{recorded}"
     );
     assert!(recorded.contains("ci@dev.example:/srv/app/"), "{recorded}");
@@ -284,4 +293,174 @@ fn remote_cli_json_outputs_and_failure_paths() {
         "{}",
         stderr(&empty)
     );
+}
+
+#[test]
+fn remote_ssh_profile_drives_run_copy_and_reports_missing_profiles() {
+    let root = temp_root("ssh-profile");
+    fake_programs(&root);
+    write_config(
+        &root,
+        "[remote]\ntarget = \"ssh\"\nssh_profile = \"proxmox\"\n\n[remote.ssh_profiles.proxmox]\nhost = \"ct.example\"\nuser = \"root\"\nport = 2200\nremote_root = \"/opt/app\"\n\n[remote.ssh_profiles.laptop]\nhost = \"laptop.local\"\n",
+    );
+    let status = run_tipple(&root, &["remote", "status"]);
+    assert!(status.status.success(), "{}", stderr(&status));
+    let report = stdout(&status);
+    assert!(report.contains("ssh.profile: proxmox"), "{report}");
+    assert!(
+        report.contains("ssh.destination: root@ct.example"),
+        "{report}"
+    );
+
+    let run = run_tipple(&root, &["remote", "run", "echo", "hello"]);
+    assert!(run.status.success(), "{}", stderr(&run));
+    assert!(stdout(&run).contains("fake-ssh-output"), "{}", stdout(&run));
+    let recorded = log(&root);
+    assert!(
+        recorded.contains("-p 2200 root@ct.example cd '/opt/app' && bash -s"),
+        "{recorded}"
+    );
+
+    fs::write(root.join("work").join("local.txt"), "hello\n").unwrap();
+    let upload = run_tipple(&root, &["remote", "copy", "local.txt", "nested/file.txt"]);
+    assert!(upload.status.success(), "{}", stderr(&upload));
+    let recorded = log(&root);
+    assert!(
+        recorded.contains("scp -o BatchMode=yes -o StrictHostKeyChecking=accept-new -P 2200 -r"),
+        "{recorded}"
+    );
+    assert!(
+        recorded.contains("local.txt root@ct.example:/opt/app/nested/file.txt"),
+        "{recorded}"
+    );
+
+    let download = run_tipple(
+        &root,
+        &[
+            "remote",
+            "copy",
+            "--from",
+            "nested/file.txt",
+            "out/downloaded.txt",
+        ],
+    );
+    assert!(download.status.success(), "{}", stderr(&download));
+    let recorded = log(&root);
+    assert!(
+        recorded.contains("root@ct.example:/opt/app/nested/file.txt"),
+        "{recorded}"
+    );
+    assert!(recorded.contains("out/downloaded.txt"), "{recorded}");
+
+    let json = run_tipple(&root, &["remote", "status", "--json"]);
+    assert!(json.status.success(), "{}", stderr(&json));
+    let parsed: serde_json::Value = serde_json::from_str(&stdout(&json)).unwrap();
+    assert_eq!(parsed["ssh_profile"], "proxmox");
+    assert_eq!(parsed["ssh_destination"], "root@ct.example");
+
+    write_config(
+        &root,
+        "[remote]\ntarget = \"ssh\"\nssh_profile = \"missing\"\n\n[remote.ssh_profiles.proxmox]\nhost = \"ct.example\"\n",
+    );
+    let validate = run_tipple(&root, &["config", "validate"]);
+    assert!(!validate.status.success());
+    assert!(
+        stdout(&validate).contains("remote.ssh_profile"),
+        "{}",
+        stdout(&validate)
+    );
+    assert!(
+        stdout(&validate).contains("available: proxmox"),
+        "{}",
+        stdout(&validate)
+    );
+    let run = run_tipple(&root, &["remote", "run", "echo", "hi"]);
+    assert!(!run.status.success());
+    assert!(
+        stderr(&run).contains("remote.ssh_profile `missing` is not defined"),
+        "{}",
+        stderr(&run)
+    );
+    let status = run_tipple(&root, &["remote", "status"]);
+    assert!(status.status.success(), "{}", stderr(&status));
+    assert!(
+        stdout(&status).contains("ssh.error: remote.ssh_profile `missing` is not defined"),
+        "{}",
+        stdout(&status)
+    );
+}
+
+#[test]
+fn remote_ssh_user_supplied_host_key_options_win() {
+    let root = temp_root("ssh-options");
+    fake_programs(&root);
+    write_config(
+        &root,
+        "[remote]\ntarget = \"ssh\"\n\n[remote.ssh]\nhost = \"dev.example\"\noptions = [\"-o\", \"StrictHostKeyChecking=no\", \"-o\", \"BatchMode=no\"]\n",
+    );
+    let run = run_tipple(&root, &["remote", "run", "echo", "hi"]);
+    assert!(run.status.success(), "{}", stderr(&run));
+    let recorded = log(&root);
+    assert!(
+        recorded.contains("-o StrictHostKeyChecking=no"),
+        "{recorded}"
+    );
+    assert!(
+        !recorded.contains("StrictHostKeyChecking=accept-new"),
+        "{recorded}"
+    );
+    assert!(!recorded.contains("BatchMode=yes"), "{recorded}");
+}
+
+#[test]
+fn remote_copy_missing_local_path_fails_cleanly() {
+    let root = temp_root("copy-missing");
+    fake_programs(&root);
+    write_config(
+        &root,
+        "[remote]\ntarget = \"ssh\"\n\n[remote.ssh]\nhost = \"dev.example\"\n",
+    );
+    let copy = run_tipple(
+        &root,
+        &["remote", "copy", "does-not-exist.txt", "remote.txt"],
+    );
+    assert!(!copy.status.success());
+    assert!(
+        stderr(&copy).contains("does-not-exist.txt` does not exist"),
+        "{}",
+        stderr(&copy)
+    );
+}
+
+#[test]
+fn remote_ssh_local_sshd_roundtrip_when_available() {
+    let reachable = Command::new("ssh")
+        .args([
+            "-o",
+            "BatchMode=yes",
+            "-o",
+            "StrictHostKeyChecking=accept-new",
+            "-o",
+            "ConnectTimeout=1",
+            "127.0.0.1",
+            "true",
+        ])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false);
+    if !reachable {
+        eprintln!("skipping local sshd roundtrip: no passwordless sshd on 127.0.0.1");
+        return;
+    }
+    let root = temp_root("ssh-sshd");
+    write_config(
+        &root,
+        "[remote]\ntarget = \"ssh\"\n\n[remote.ssh]\nhost = \"127.0.0.1\"\nuser = \"root\"\n",
+    );
+    let run = run_tipple(&root, &["remote", "run", "echo", "local-sshd-ok"]);
+    assert!(run.status.success(), "{}", stderr(&run));
+    assert!(stdout(&run).contains("local-sshd-ok"), "{}", stdout(&run));
 }
