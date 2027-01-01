@@ -444,6 +444,19 @@ none are set.
 tipple hooks list
 ```
 
+## `tipple hooks test`
+
+Run configured hooks for one event against a sample payload and print each
+result (`pass`, `blocked`, `warning`, or `error`). Use `--tool <name>` to
+exercise tool matchers and tool payload fields.
+
+```sh
+tipple hooks test pre_tool_use --tool write
+tipple hooks test user_prompt_submit
+```
+
+See [hooks.md](hooks.md) for events, exit codes, and payload details.
+
 ## `tipple undo`
 
 File checkpoints from `write`, `edit`, and `apply_patch` can be reverted.

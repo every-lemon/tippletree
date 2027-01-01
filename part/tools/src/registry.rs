@@ -301,6 +301,14 @@ impl ToolRegistry {
         self.sandbox.permission_for(tool)
     }
 
+    pub fn permission_decision(&self, tool: &str, input: &Value) -> Decision {
+        let fallback = self
+            .get(tool)
+            .and_then(|tool| tool.default_permission())
+            .unwrap_or_else(|| self.sandbox.permission_for(tool));
+        self.sandbox.resolve_with_default(tool, input, fallback)
+    }
+
     pub async fn execute(&self, name: &str, input: Value, ctx: &ToolContext) -> Execution {
         let tool = match self.tools.read().unwrap().get(name) {
             Some(tool) => tool.clone(),
