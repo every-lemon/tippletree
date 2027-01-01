@@ -479,12 +479,15 @@ pub fn host_of_url(url: &str) -> Option<String> {
 
 fn host_from_authority(authority: &str) -> Option<String> {
     let host = authority.rsplit('@').next().unwrap_or(authority);
-    let host = host
-        .split(':')
-        .next()
-        .unwrap_or(host)
-        .trim()
-        .to_ascii_lowercase();
+    let host = if host.starts_with('[') {
+        host.split(']')
+            .next()
+            .map(|value| format!("{value}]"))
+            .unwrap_or_else(|| host.to_string())
+    } else {
+        host.split(':').next().unwrap_or(host).to_string()
+    };
+    let host = host.trim().to_ascii_lowercase();
     if host.is_empty() {
         None
     } else {
@@ -1751,6 +1754,29 @@ mod tests {
         assert_eq!(transfers[0].tool, "wget");
         assert!(transfers[0].stdin_payload);
         assert!(transfers[0].files.iter().any(|file| file == "notes.txt"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn remote_specs_keep_bracketed_ipv6_hosts() {
+        assert_eq!(
+            host_from_authority("user@[fd00::1]:22").as_deref(),
+            Some("[fd00::1]")
+        );
+        assert_eq!(
+            host_from_authority("[fd00::1]:22").as_deref(),
+            Some("[fd00::1]")
+        );
+        assert_eq!(
+            host_from_authority("user@host.example:22").as_deref(),
+            Some("host.example")
+        );
+        let dir = workspace("authority-ipv6");
+        let pol = policy();
+        let outcome = check_command(&pol, "scp notes.txt user@[fd00::1]:/tmp/", &dir).unwrap();
+        assert_eq!(outcome.host.as_deref(), Some("[fd00::1]"));
+        assert_eq!(outcome.rule, "egress.unknown_host");
+        assert!(matches!(outcome.decision, Decision::Confirm(_)));
         let _ = fs::remove_dir_all(&dir);
     }
 
