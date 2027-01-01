@@ -10,7 +10,6 @@ flags work before or after the subcommand.
 | `-V`, `--version` | print the version |
 | `--cwd <path>` | start the TUI in this workspace directory (top-level; `tipple run` also accepts `--cwd`) |
 | `-i`, `--interactive` | start the line-based interactive chat instead of the full TUI (top-level; same REPL as `tipple chat`) |
-| `--agent <name>` | run as `general`, `plan`, `explore`, or a custom agent name (from `.tippletree/agents` or the config dir) |
 | `--agent <name>` | run as `general`, `plan`, `explore`, `testgen`, or a custom agent name (from `.tippletree/agents` or the config dir) |
 | `--demo` | use the offline scripted provider (same as `TIPPLETREE_DEMO=1`) |
 | `--safe` | safe mode for untrusted repositories: no network, no package installs, writes confined to the workspace (see [safe-mode.md](safe-mode.md)) |
@@ -2645,26 +2644,6 @@ tipple impact
 Without file arguments it maps the current git working-tree changes; `--json`
 emits `{ changed, tests, mapped_files }`. The same report is available to the
 agent as the `test_impact` tool.
-
-## `tipple safeguard`
-
-Inspect and exercise the built-in Safeguard policy for offensive security
-requests.
-
-```sh
-tipple safeguard status
-tipple safeguard check nmap -sV 203.0.113.10
-tipple safeguard check --prompt "crack this password hash"
-tipple safeguard check --prompt --json "write a keylogger"
-tipple safeguard log --tail 50
-```
-
-`status` prints the mode, authorized-security-testing flag, exempt hosts,
-audit log path, and block/confirm/override counts. `check` classifies a
-shell command by default (`--prompt` treats the text as a user prompt) and
-exits `0` when allowed or `2` when blocked or confirmation is required;
-`--json` prints the decision payload. `log` shows the newest audit entries
-from `<state dir>/safeguard/audit.jsonl`.
 
 ## `tipple hotspots`
 
