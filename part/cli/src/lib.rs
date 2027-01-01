@@ -2653,6 +2653,21 @@ pub enum RemoteAction {
         #[arg(long, help = "Emit the sync result as JSON")]
         json: bool,
     },
+    #[command(about = "Copy files to or from the SSH host with scp")]
+    Copy {
+        #[arg(long, help = "Workspace directory (defaults to the working directory)")]
+        cwd: Option<PathBuf>,
+        #[arg(long, help = "Timeout in milliseconds")]
+        timeout_ms: Option<u64>,
+        #[arg(long, help = "Copy from the remote host to the local path")]
+        from: bool,
+        #[arg(long, help = "Emit the copy result as JSON")]
+        json: bool,
+        #[arg(help = "Source path (remote path with --from)")]
+        source: String,
+        #[arg(help = "Destination path (local path with --from)")]
+        destination: String,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -8584,6 +8599,79 @@ async fn remote_command(args: RemoteArgs) -> Output {
                 Err(err) => Output::error(format!("tipple remote sync: {err}")),
             }
         }
+        Some(RemoteAction::Copy {
+            cwd,
+            timeout_ms,
+            from,
+            json,
+            source,
+            destination,
+        }) => {
+            let base = cwd
+                .as_deref()
+                .map(resolve_cli_cwd)
+                .unwrap_or_else(|| current.clone());
+            let resolve_local = |path: &str| {
+                let candidate = PathBuf::from(path);
+                if candidate.is_absolute() {
+                    candidate
+                } else {
+                    base.join(candidate)
+                }
+            };
+            let result = if from {
+                let local_path = resolve_local(&destination);
+                tipple_tools::remote::copy_from_remote(
+                    &config.remote,
+                    &source,
+                    &local_path,
+                    timeout_ms,
+                )
+                .await
+            } else {
+                let local_path = resolve_local(&source);
+                tipple_tools::remote::copy_to_remote(
+                    &config.remote,
+                    &local_path,
+                    &destination,
+                    timeout_ms,
+                )
+                .await
+            };
+            match result {
+                Ok(run) => {
+                    if json {
+                        let value = serde_json::json!({
+                            "direction": if from { "remote-to-local" } else { "local-to-remote" },
+                            "source": source,
+                            "destination": destination,
+                            "output": run.output,
+                            "exit_code": run.exit_code,
+                            "timed_out": run.timed_out,
+                        });
+                        Output {
+                            stdout: format!(
+                                "{}\n",
+                                serde_json::to_string_pretty(&value).unwrap_or_default()
+                            ),
+                            stderr: String::new(),
+                            code: run.exit_code,
+                        }
+                    } else {
+                        let mut stdout = run.output;
+                        if !stdout.is_empty() && !stdout.ends_with('\n') {
+                            stdout.push('\n');
+                        }
+                        Output {
+                            stdout,
+                            stderr: String::new(),
+                            code: run.exit_code,
+                        }
+                    }
+                }
+                Err(err) => Output::error(format!("tipple remote copy: {err}")),
+            }
+        }
     }
 }
 
@@ -8593,6 +8681,8 @@ fn remote_status_json(status: &tipple_tools::remote::RemoteStatus) -> String {
         "docker": status.docker_program,
         "ssh": status.ssh_program,
         "rsync": status.rsync_program,
+        "ssh_profile": status.ssh_profile,
+        "ssh_error": status.ssh_error,
         "devcontainer_config": status
             .devcontainer_config
             .as_ref()

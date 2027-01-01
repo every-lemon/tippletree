@@ -651,6 +651,8 @@ with the working directory mapped below the mount or remote root.
 | `remote.ssh.options` | array | `[]` | extra `ssh` options such as `["-o", "StrictHostKeyChecking=accept-new"]` |
 | `remote.ssh.sync` | bool | `false` | run `rsync -az --delete` before each SSH command |
 | `remote.ssh.timeout_ms` | integer | `120000` | SSH/sync timeout |
+| `remote.ssh_profile` | string | unset | name of a profile under `remote.ssh_profiles` that replaces `remote.ssh` |
+| `remote.ssh_profiles` | table | `{}` | named SSH host profiles (`[remote.ssh_profiles.<name>]` uses the same keys as `remote.ssh`) |
 
 ```toml
 [remote]
@@ -665,6 +667,17 @@ user = "ci"
 remote_root = "/srv/app"
 sync = true
 ```
+
+SSH connections default to `-o BatchMode=yes` and
+`-o StrictHostKeyChecking=accept-new` so a new host answers host-key
+verification automatically and never blocks on a password prompt; supply your
+own `BatchMode` or `StrictHostKeyChecking` entry in `remote.ssh.options` to
+override either. `remote.ssh_profile` selects one of the named
+`[remote.ssh_profiles.<name>]` entries as the active SSH host configuration
+(`remote.ssh` remains the configuration when no profile is selected), and a
+missing profile is reported with the available names. `tipple remote copy`
+moves files in either direction with `scp -r` using the same profile, options,
+and timeout.
 
 The `devcontainer` target discovers `.devcontainer/devcontainer.json` (or
 `.devcontainer.json`), honouring `image`, `build.dockerfile`/`build.context`
