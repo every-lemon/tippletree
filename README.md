@@ -95,6 +95,11 @@ writes `config.toml` for you.
   `/settings`, `/theme`, `/find`, `/mouse`, `/animations`, `/clear`, `/help`,
   `/undo`, `/checkpoints`, `/copy`, `/tool`, `/export`, `/skill`, `/quit`) plus command templates from `.tippletree/commands` and
   `~/.config/tippletree/commands`, and an `@` file mention picker.
+- Notifications: when a turn ends or a tool needs approval while the terminal
+  is unfocused, the TUI rings the bell and sends an OSC 777 desktop
+  notification; the settings overlay toggles notifications and their sound,
+  `tui.toml` sets `notify_command` to run a custom notifier, and
+  `tipple notify` sends the same notification from scripts.
 - Memory: `/memory` opens an overlay listing global and project memory
   entries with scope tags; press `a` to add from a prompt (`Tab` toggles
   global/project) and `d` to remove the selected entry. The settings overlay

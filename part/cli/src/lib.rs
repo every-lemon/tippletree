@@ -8,6 +8,7 @@ pub mod extension_commands;
 pub mod init_commands;
 pub mod logging;
 pub mod mcp_commands;
+pub mod notify;
 pub mod run;
 pub mod safeguard_commands;
 
@@ -968,11 +969,27 @@ pub enum Command {
     Serve(ServeArgs),
     #[command(about = "List or set TUI keybindings")]
     Keys(KeysArgs),
+    #[command(about = "Send a desktop terminal notification with an optional bell")]
+    Notify(NotifyArgs),
     #[command(about = "Generate shell completions")]
     Completions {
         #[arg(help = "Target shell")]
         shell: Shell,
     },
+}
+
+#[derive(Args, Debug)]
+pub struct NotifyArgs {
+    #[arg(
+        long,
+        value_name = "TITLE",
+        help = "Notification title (default TippleTree)"
+    )]
+    pub title: Option<String>,
+    #[arg(help = "Notification body")]
+    pub message: Vec<String>,
+    #[arg(long, help = "Skip the terminal bell")]
+    pub no_bell: bool,
 }
 
 #[derive(Args, Debug)]
@@ -3962,6 +3979,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Config(args)) => config_command(args),
         Some(Command::Mcp(args)) => with_runtime(mcp_commands::mcp_command(args)),
         Some(Command::Agent(args)) => agent_commands::agent_command(args),
+        Some(Command::Notify(args)) => notify::notify_command(args),
         Some(Command::Doctor) => {
             let (report, code) = doctor::run();
             Output {

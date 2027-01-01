@@ -780,7 +780,9 @@ Written by the settings overlay (`Ctrl+,`). Keys:
 | `mouse` | bool | `true` | mouse capture |
 | `animations` | bool | `true` | shimmer and motion effects; `false` is reduced motion |
 | `wrap` | bool | `true` | wrap long transcript lines |
-| `notify` | bool | `true` | bell + OSC 777 notification when a long turn ends while unfocused |
+| `notify` | bool | `true` | OSC 777 notification when a long turn ends or an approval is needed while unfocused |
+| `notify_sound` | bool | `true` | ring the terminal bell with each notification |
+| `notify_command` | string | empty | shell command run on each notification, with `TIPPLETREE_NOTIFY_TITLE` and `TIPPLETREE_NOTIFY_BODY` set |
 
 ## Markdown definition files
 

@@ -133,6 +133,13 @@ First release of TippleTree, a terminal coding agent.
 
 ### TUI
 
+- Notifications and sound: the TUI sends an OSC 777 desktop notification and
+  rings the terminal bell when a long turn finishes or a tool approval is
+  requested while the terminal is unfocused; `tui.toml` gains `notify_sound`
+  and `notify_command` (with `TIPPLETREE_NOTIFY_TITLE`/`TIPPLETREE_NOTIFY_BODY`
+  in the command environment), the settings overlay toggles notification
+  sound, and `tipple notify [--title T] [--no-bell] <message>` sends the same
+  notification from scripts and hooks.
 - Streaming transcript with markdown rendering, syntax-highlighted code,
   collapsible reasoning, tool cards with status and elapsed time, and
   sticky-tail scrolling.
