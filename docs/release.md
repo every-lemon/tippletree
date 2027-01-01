@@ -85,7 +85,7 @@ Pushing a `v*` tag starts `.github/workflows/release.yml`:
 
    Each job also writes `<archive>.sha256` beside the archive.
 3. **publish** merges the artifacts, combines every `.sha256` into
-   `SHA256SUMS`, creates the GitHub release if it does not exist yet with the
+   `SHA256SUMS` with LF line endings, checks it with `sha256sum -c`, creates the GitHub release if it does not exist yet with the
    `## <version>` section of `CHANGELOG.md` as its body (falling back to
    GitHub's generated notes when there is no such section), and uploads all
    archives, checksum files, and `SHA256SUMS` to the tag.
