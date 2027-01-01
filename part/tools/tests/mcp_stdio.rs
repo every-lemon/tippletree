@@ -65,6 +65,28 @@ async fn client_handles_initialize_list_call_error_timeout() {
 }
 
 #[tokio::test]
+async fn oversized_server_line_is_dropped_and_the_client_keeps_working() {
+    let mut server = mock_server();
+    server.args = vec!["--flood".to_string()];
+    let client = McpClient::connect("flood", &server, Duration::from_secs(10))
+        .await
+        .unwrap();
+    assert!(client.is_alive());
+    let tools = client.list_tools().await.unwrap();
+    assert_eq!(tools.len(), 3);
+    let result = client
+        .call_tool(
+            "echo",
+            json!({"text": "after flood"}),
+            Duration::from_secs(5),
+        )
+        .await
+        .unwrap();
+    assert_eq!(result.content, "echo:after flood");
+    client.shutdown().await;
+}
+
+#[tokio::test]
 async fn malformed_server_response_surfaces_an_error() {
     let mut server = mock_server();
     server.args = vec!["--malformed".to_string()];

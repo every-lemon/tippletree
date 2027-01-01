@@ -73,6 +73,34 @@ def main():
                 "rows": rows,
                 "truncated": False,
             }
+        elif action == "indexes":
+            rows = []
+            for table in [
+                row[0]
+                for row in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type IN ('table', 'view') "
+                    "AND name NOT LIKE 'sqlite_%' ORDER BY name"
+                ).fetchall()
+            ]:
+                for idx in conn.execute("PRAGMA index_list(%s)" % quote_ident(table)).fetchall():
+                    idx_name = idx[1]
+                    if idx_name.startswith("sqlite_autoindex"):
+                        continue
+                    idx_cols = [
+                        row[2]
+                        for row in conn.execute(
+                            "PRAGMA index_info(%s)" % quote_ident(idx_name)
+                        ).fetchall()
+                        if row[2] is not None
+                    ]
+                    rows.append(
+                        [table, idx_name, "yes" if idx[2] else "no", ", ".join(idx_cols)]
+                    )
+            output = {
+                "columns": ["table", "index", "unique", "columns"],
+                "rows": rows,
+                "truncated": False,
+            }
         else:
             cursor = conn.execute(request.get("query", ""))
             if cursor.description is not None:
@@ -367,6 +395,17 @@ fn cli_sql(action: &str, query: Option<&str>, engine: &Engine) -> Result<String,
             }
             Engine::Sqlite(_) => String::new(),
         },
+        ("indexes", _) => match engine {
+            Engine::Postgres(_) => "SELECT tablename, indexname, indexdef FROM pg_indexes WHERE schemaname NOT IN ('pg_catalog', 'information_schema') ORDER BY 1, 2".to_string(),
+            Engine::Mysql(target) => {
+                if target.database.is_empty() {
+                    "SELECT table_schema, table_name, index_name, column_name FROM information_schema.statistics WHERE table_schema NOT IN ('mysql', 'information_schema', 'performance_schema', 'sys') ORDER BY 1, 2, 3, seq_in_index".to_string()
+                } else {
+                    "SELECT table_name, index_name, column_name FROM information_schema.statistics WHERE table_schema = DATABASE() ORDER BY 1, 2, seq_in_index".to_string()
+                }
+            }
+            Engine::Sqlite(_) => String::new(),
+        },
         ("schema", _) => match engine {
             Engine::Postgres(_) => "SELECT table_name, column_name, data_type, is_nullable FROM information_schema.columns WHERE table_schema NOT IN ('pg_catalog', 'information_schema') ORDER BY table_name, ordinal_position".to_string(),
             Engine::Mysql(target) => {
@@ -462,7 +501,7 @@ impl Tool for SqlTool {
     }
 
     fn description(&self) -> &str {
-        "Run SQL against SQLite files (via python3's sqlite3), PostgreSQL (psql), or MySQL (mysql): query rows, list tables, or describe schemas"
+        "Run SQL against SQLite files (via python3's sqlite3), PostgreSQL (psql), or MySQL (mysql): query rows, list tables, describe schemas, or list indexes"
     }
 
     fn input_schema(&self) -> Value {
@@ -475,7 +514,7 @@ impl Tool for SqlTool {
                 },
                 "action": {
                     "type": "string",
-                    "enum": ["query", "tables", "schema"],
+                    "enum": ["query", "tables", "schema", "indexes"],
                     "description": "Operation to perform (default query)"
                 },
                 "query": {"type": "string", "description": "SQL statement for action=query"},
@@ -746,6 +785,23 @@ mod tests {
             .unwrap();
         assert!(schema.content.contains("score"));
         assert!(schema.content.contains("REAL"));
+        tool.execute(
+            json!({"connection": "app.db", "query": "CREATE INDEX idx_users_name ON users (name)"}),
+            &ctx,
+        )
+        .await
+        .unwrap();
+        let indexes = tool
+            .execute(json!({"connection": "app.db", "action": "indexes"}), &ctx)
+            .await
+            .unwrap();
+        assert!(!indexes.is_error, "{}", indexes.content);
+        assert!(
+            indexes.content.contains("idx_users_name"),
+            "{}",
+            indexes.content
+        );
+        assert!(indexes.content.contains("name"), "{}", indexes.content);
     }
 
     #[tokio::test]

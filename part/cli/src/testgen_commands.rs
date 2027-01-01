@@ -128,66 +128,20 @@ pub async fn testgen_command(args: TestgenArgs, demo: bool) -> Output {
     if args.dry_run {
         return Output::ok(format!("{plan}prompt:\n{prompt}"));
     }
-    let selection = match resolve_agent(&cwd, Some(TESTGEN_AGENT)) {
-        Ok(selection) => selection,
-        Err(err) => return Output::error(format!("tipple: {err}")),
-    };
-    let (provider_name, provider, model): (String, Arc<dyn Provider>, String) = if demo {
-        (
-            tipple_tui::demo::DEMO_PROVIDER.to_string(),
-            Arc::new(tipple_tui::demo::DemoProvider),
-            tipple_tui::demo::DEMO_MODEL.to_string(),
-        )
-    } else {
-        let registry = tipple_provider::ProviderRegistry::from_config(&config);
-        let available = registry.names();
-        let provider_name = select_provider(
-            &config,
-            &available,
-            args.provider.as_deref().or(selection.provider.as_deref()),
-        );
-        let provider = match registry.resolve(&provider_name) {
-            Ok(provider) => provider,
-            Err(err) => {
-                return crate::friendly_error_output(&err.to_string(), Some(&provider_name), false)
-            }
-        };
-        let model = select_model(
-            &config,
-            &provider_name,
-            args.model.as_deref().or(selection.model.as_deref()),
-        );
-        (provider_name, provider, model)
-    };
-    let max_turns = args.max_turns.unwrap_or(DEFAULT_MAX_TURNS);
-    let tools = apply_agent_tools(tool_registry_in(&config, &cwd), &selection);
-    let loop_cfg = apply_agent_instructions(
-        loop_config(&provider_name, &model, max_turns)
-            .with_model_roles(&config.roles)
-            .with_fallback_models(config.general.fallback_models.clone()),
-        &tools,
-        &selection,
-    );
-    let mut out = Vec::new();
-    let mut err = Vec::new();
-    let code = stream_agent_with_history_images(
-        provider,
-        tools,
-        loop_cfg,
-        cwd.clone(),
-        Vec::new(),
+    let (mut stdout, mut stderr, code) = match run_testgen_agent(
+        &config,
+        &cwd,
         prompt,
-        Vec::new(),
-        false,
-        false,
-        None,
-        None,
-        &mut out,
-        &mut err,
+        args.provider.as_deref(),
+        args.model.as_deref(),
+        args.max_turns,
+        demo,
     )
-    .await;
-    let mut stdout = String::from_utf8_lossy(&out).into_owned();
-    let mut stderr = String::from_utf8_lossy(&err).into_owned();
+    .await
+    {
+        Ok(run) => run,
+        Err(output) => return output,
+    };
     if code != 0 {
         return Output {
             stdout,
@@ -260,4 +214,80 @@ pub async fn testgen_command(args: TestgenArgs, demo: bool) -> Output {
         stderr,
         code: exit_code,
     }
+}
+
+pub async fn run_testgen_agent(
+    config: &tipple_config::Config,
+    cwd: &std::path::Path,
+    prompt: String,
+    provider_override: Option<&str>,
+    model_override: Option<&str>,
+    max_turns_override: Option<usize>,
+    demo: bool,
+) -> Result<(String, String, i32), Output> {
+    let selection = match resolve_agent(cwd, Some(TESTGEN_AGENT)) {
+        Ok(selection) => selection,
+        Err(err) => return Err(Output::error(format!("tipple: {err}"))),
+    };
+    let (provider_name, provider, model): (String, Arc<dyn Provider>, String) = if demo {
+        (
+            tipple_tui::demo::DEMO_PROVIDER.to_string(),
+            Arc::new(tipple_tui::demo::DemoProvider),
+            tipple_tui::demo::DEMO_MODEL.to_string(),
+        )
+    } else {
+        let registry = tipple_provider::ProviderRegistry::from_config(config);
+        let available = registry.names();
+        let provider_name = select_provider(
+            config,
+            &available,
+            provider_override.or(selection.provider.as_deref()),
+        );
+        let provider = match registry.resolve(&provider_name) {
+            Ok(provider) => provider,
+            Err(err) => {
+                return Err(crate::friendly_error_output(
+                    &err.to_string(),
+                    Some(&provider_name),
+                    false,
+                ))
+            }
+        };
+        let model = select_model(
+            config,
+            &provider_name,
+            model_override.or(selection.model.as_deref()),
+        );
+        (provider_name, provider, model)
+    };
+    let max_turns = max_turns_override.unwrap_or(DEFAULT_MAX_TURNS);
+    let tools = apply_agent_tools(tool_registry_in(config, cwd), &selection);
+    let loop_cfg = apply_agent_instructions(
+        loop_config(&provider_name, &model, max_turns)
+            .with_model_roles(&config.roles)
+            .with_fallback_models(config.general.fallback_models.clone()),
+        &tools,
+        &selection,
+    );
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let code = stream_agent_with_history_images(
+        provider,
+        tools,
+        loop_cfg,
+        cwd.to_path_buf(),
+        Vec::new(),
+        prompt,
+        Vec::new(),
+        false,
+        false,
+        None,
+        None,
+        &mut out,
+        &mut err,
+    )
+    .await;
+    let stdout = String::from_utf8_lossy(&out).into_owned();
+    let stderr = String::from_utf8_lossy(&err).into_owned();
+    Ok((stdout, stderr, code))
 }

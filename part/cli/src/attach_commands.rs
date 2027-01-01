@@ -1,12 +1,16 @@
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::TcpStream;
+use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use serde_json::Value;
 
 use crate::{AttachArgs, Output};
 
 type SharedWriter = Arc<Mutex<Box<dyn Write + Send>>>;
+
+const RPC_TIMEOUT: Duration = Duration::from_secs(30);
+const MAX_RPC_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 
 pub fn attach_command(args: AttachArgs) -> Output {
     let sessions = tipple_server::live::list();
@@ -90,8 +94,30 @@ fn split_addr(url: &str) -> Result<String, String> {
 }
 
 pub fn http_rpc(url: &str, token: &str, method: &str, params: Value) -> Result<Value, String> {
+    http_rpc_with_timeout(url, token, method, params, RPC_TIMEOUT)
+}
+
+fn http_rpc_with_timeout(
+    url: &str,
+    token: &str,
+    method: &str,
+    params: Value,
+    timeout: Duration,
+) -> Result<Value, String> {
     let addr = split_addr(url)?;
-    let mut stream = TcpStream::connect(&addr).map_err(|err| format!("connect {addr}: {err}"))?;
+    let target = addr
+        .to_socket_addrs()
+        .map_err(|err| format!("resolve {addr}: {err}"))?
+        .next()
+        .ok_or_else(|| format!("cannot resolve {addr}"))?;
+    let mut stream = TcpStream::connect_timeout(&target, timeout)
+        .map_err(|err| format!("connect {addr}: {err}"))?;
+    stream
+        .set_read_timeout(Some(timeout))
+        .map_err(|err| err.to_string())?;
+    stream
+        .set_write_timeout(Some(timeout))
+        .map_err(|err| err.to_string())?;
     let body = serde_json::json!({
         "jsonrpc": "2.0",
         "id": 1,
@@ -107,9 +133,13 @@ pub fn http_rpc(url: &str, token: &str, method: &str, params: Value) -> Result<V
         .write_all(request.as_bytes())
         .map_err(|err| err.to_string())?;
     let mut response = String::new();
-    stream
+    let mut limited = (&stream).take((MAX_RPC_RESPONSE_BYTES + 1) as u64);
+    limited
         .read_to_string(&mut response)
-        .map_err(|err| err.to_string())?;
+        .map_err(|err| format!("read response: {err}"))?;
+    if response.len() > MAX_RPC_RESPONSE_BYTES {
+        return Err(format!("response exceeded {MAX_RPC_RESPONSE_BYTES} bytes"));
+    }
     let (head, body) = response
         .split_once("\r\n\r\n")
         .ok_or_else(|| "invalid HTTP response".to_string())?;
@@ -511,5 +541,60 @@ mod tests {
         assert!(prompt_call.contains("hi there"));
         assert!(prompt_call.contains("\"label\":\"attach\""));
         assert!(calls.iter().any(|call| call.starts_with("session/detach:")));
+    }
+}
+
+#[cfg(test)]
+mod rpc_tests {
+    use super::*;
+    use std::net::TcpListener;
+
+    #[test]
+    fn http_rpc_rejects_endless_responses() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut request = [0u8; 1024];
+                let _ = stream.read(&mut request);
+                let chunk = vec![b'a'; 8192];
+                while stream.write_all(&chunk).is_ok() {}
+            }
+        });
+        let error = http_rpc(
+            &format!("http://{addr}"),
+            "tok",
+            "session/list",
+            Value::Null,
+        )
+        .unwrap_err();
+        assert!(error.contains("exceeded"), "{error}");
+    }
+
+    #[test]
+    fn http_rpc_times_out_on_a_stalled_server() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut request = [0u8; 1024];
+                let _ = stream.read(&mut request);
+                std::thread::sleep(Duration::from_secs(3));
+            }
+        });
+        let error = http_rpc_with_timeout(
+            &format!("http://{addr}"),
+            "tok",
+            "session/list",
+            Value::Null,
+            Duration::from_millis(200),
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("timed out")
+                || error.contains("unavailable")
+                || error.contains("WouldBlock"),
+            "{error}"
+        );
     }
 }

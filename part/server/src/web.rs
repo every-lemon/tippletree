@@ -268,14 +268,15 @@ impl HttpRequest {
 async fn read_request(
     reader: &mut BufReader<tokio::net::tcp::OwnedReadHalf>,
 ) -> io::Result<HttpRequest> {
-    let mut request_line = String::new();
-    let read = reader.read_line(&mut request_line).await?;
-    if read == 0 || request_line.len() > MAX_HEADER_LINE {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "invalid request",
-        ));
-    }
+    let request_line = match crate::framing::read_line_limited(reader, MAX_HEADER_LINE).await? {
+        Some(line) => line,
+        None => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid request",
+            ))
+        }
+    };
     let mut parts = request_line
         .trim_end_matches(['\r', '\n'])
         .split_whitespace();
@@ -286,17 +287,10 @@ async fn read_request(
     }
     let mut headers = HashMap::new();
     for _ in 0..MAX_HEADERS {
-        let mut line = String::new();
-        let count = reader.read_line(&mut line).await?;
-        if count == 0 {
-            break;
-        }
-        if line.len() > MAX_HEADER_LINE {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "header too long",
-            ));
-        }
+        let line = match crate::framing::read_line_limited(reader, MAX_HEADER_LINE).await? {
+            Some(line) => line,
+            None => break,
+        };
         let trimmed = line.trim_end_matches(['\r', '\n']);
         if trimmed.is_empty() {
             break;
@@ -961,6 +955,44 @@ mod tests {
         )
         .await;
         assert_eq!(status, 404);
+        handle.task.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn unterminated_oversized_header_line_closes_the_connection() {
+        let (handle, dir) = start_test_server().await;
+        let mut stream = TcpStream::connect(handle.addr).await.unwrap();
+        let mut request = b"GET /ui HTTP/1.1\r\nHost: test\r\nX-Pad: ".to_vec();
+        request.extend_from_slice(&vec![b'a'; MAX_HEADER_LINE * 2]);
+        stream.write_all(&request).await.unwrap();
+        let mut response = Vec::new();
+        let read = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            stream.read_to_end(&mut response),
+        )
+        .await;
+        assert!(
+            read.is_ok(),
+            "server kept buffering an unterminated header line"
+        );
+        assert!(response.is_empty());
+        let mut request_line = TcpStream::connect(handle.addr).await.unwrap();
+        request_line
+            .write_all(&vec![b'a'; MAX_HEADER_LINE * 2 + 8])
+            .await
+            .unwrap();
+        let mut response = Vec::new();
+        let read = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            request_line.read_to_end(&mut response),
+        )
+        .await;
+        assert!(
+            read.is_ok(),
+            "server kept buffering an unterminated request line"
+        );
+        assert!(response.is_empty());
         handle.task.abort();
         let _ = std::fs::remove_dir_all(&dir);
     }

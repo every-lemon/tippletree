@@ -58,22 +58,69 @@ pub struct UpdateCandidate {
     pub checksum_asset: ReleaseAsset,
 }
 
+pub fn host_platform() -> (String, String) {
+    let os = match std::env::consts::OS {
+        "macos" => "macos",
+        "windows" => "windows",
+        other => other,
+    };
+    let arch = std::env::consts::ARCH;
+    (os.to_string(), arch.to_string())
+}
+
+fn os_matches(name: &str, os: &str) -> bool {
+    match os {
+        "macos" => name.contains("macos") || name.contains("darwin") || name.contains("apple"),
+        "windows" => name.contains("windows") || name.contains("win64") || name.contains("msvc"),
+        "linux" => name.contains("linux"),
+        other => name.contains(other),
+    }
+}
+
+fn arch_matches(name: &str, arch: &str) -> bool {
+    match arch {
+        "x86_64" => name.contains("x86_64") || name.contains("amd64") || name.contains("-x64"),
+        "aarch64" => name.contains("aarch64") || name.contains("arm64"),
+        other => name.contains(other),
+    }
+}
+
+fn asset_matches_platform(name: &str, os: &str, arch: &str) -> bool {
+    os_matches(name, os) && arch_matches(name, arch)
+}
+
+fn names_any_platform(name: &str) -> bool {
+    ["linux", "macos", "darwin", "windows"]
+        .iter()
+        .any(|platform| name.contains(platform))
+}
+
+fn is_checksum_name(name: &str) -> bool {
+    name.contains("checksum")
+        || name.contains("sha256")
+        || name.contains("sums")
+        || name.ends_with(".txt")
+        || name.ends_with(".json")
+        || name.ends_with(".sig")
+}
+
 pub fn select_binary_asset(assets: &[ReleaseAsset]) -> Option<&ReleaseAsset> {
+    let (os, arch) = host_platform();
+    select_binary_asset_for(assets, &os, &arch)
+}
+
+pub fn select_binary_asset_for<'a>(
+    assets: &'a [ReleaseAsset],
+    os: &str,
+    arch: &str,
+) -> Option<&'a ReleaseAsset> {
     let mut archive_fallback = None;
     for asset in assets {
         let name = asset.name.to_ascii_lowercase();
-        let is_checksum = name.contains("checksum")
-            || name.contains("sha256")
-            || name.contains("sums")
-            || name.ends_with(".txt")
-            || name.ends_with(".json")
-            || name.ends_with(".sig");
-        if is_checksum {
+        if is_checksum_name(&name) {
             continue;
         }
-        let is_linux = name.contains("linux");
-        let is_x86_64 = name.contains("x86_64") || name.contains("amd64");
-        if !(is_linux && is_x86_64) {
+        if !asset_matches_platform(&name, os, arch) {
             continue;
         }
         let is_archive = name.ends_with(".tar.gz")
@@ -92,18 +139,26 @@ pub fn select_binary_asset(assets: &[ReleaseAsset]) -> Option<&ReleaseAsset> {
 }
 
 pub fn select_checksum_asset(assets: &[ReleaseAsset]) -> Option<&ReleaseAsset> {
+    let (os, arch) = host_platform();
+    select_checksum_asset_for(assets, &os, &arch)
+}
+
+pub fn select_checksum_asset_for<'a>(
+    assets: &'a [ReleaseAsset],
+    os: &str,
+    arch: &str,
+) -> Option<&'a ReleaseAsset> {
     let mut fallback = None;
     for asset in assets {
         let name = asset.name.to_ascii_lowercase();
-        let is_checksum = name.contains("checksum")
-            || name.contains("sha256")
-            || name.contains("sums")
-            || name.ends_with(".sha256");
-        if name.contains("linux") && name.contains("x86_64") && is_checksum {
+        let is_checksum = is_checksum_name(&name) || name.ends_with(".sha256");
+        if !is_checksum {
+            continue;
+        }
+        if asset_matches_platform(&name, os, arch) {
             return Some(asset);
         }
-        if is_checksum && fallback.is_none() && !name.contains("windows") && !name.contains("macos")
-        {
+        if fallback.is_none() && !names_any_platform(&name) {
             fallback = Some(asset);
         }
     }
@@ -146,15 +201,17 @@ pub fn evaluate_release(
     if !latest.is_newer_than(&current) {
         return Ok(None);
     }
-    let asset = select_binary_asset(&release.assets).ok_or_else(|| {
+    let (os, arch) = host_platform();
+    let asset = select_binary_asset_for(&release.assets, &os, &arch).ok_or_else(|| {
         UpdateError::MissingAsset(format!(
-            "no Linux x86_64 asset in release {}",
+            "no {os} {arch} asset in release {}",
             release.tag_name
         ))
     })?;
-    let checksum_asset = select_checksum_asset(&release.assets).ok_or_else(|| {
-        UpdateError::MissingAsset(format!("no checksum asset in release {}", release.tag_name))
-    })?;
+    let checksum_asset =
+        select_checksum_asset_for(&release.assets, &os, &arch).ok_or_else(|| {
+            UpdateError::MissingAsset(format!("no checksum asset in release {}", release.tag_name))
+        })?;
     Ok(Some(UpdateCandidate {
         version: latest,
         tag: release.tag_name.clone(),
@@ -182,6 +239,9 @@ pub trait ReleaseClient {
     async fn download(&self, url: &str) -> Result<Vec<u8>, UpdateError>;
 }
 
+const MAX_DOWNLOAD_BYTES: usize = 128 * 1024 * 1024;
+const DOWNLOAD_TIMEOUT_SECS: u64 = 120;
+
 pub struct GitHubClient {
     client: reqwest::Client,
     token: Option<String>,
@@ -198,10 +258,11 @@ impl GitHubClient {
         let token = std::env::var("GITHUB_TOKEN")
             .ok()
             .filter(|value| !value.trim().is_empty());
-        Self {
-            client: reqwest::Client::new(),
-            token,
-        }
+        let client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(DOWNLOAD_TIMEOUT_SECS))
+            .build()
+            .unwrap_or_default();
+        Self { client, token }
     }
 
     fn request(&self, url: &str) -> reqwest::RequestBuilder {
@@ -283,7 +344,7 @@ impl ReleaseClient for GitHubClient {
     }
 
     async fn download(&self, url: &str) -> Result<Vec<u8>, UpdateError> {
-        let response = self
+        let mut response = self
             .request(url)
             .header("Accept", "application/octet-stream")
             .send()
@@ -296,12 +357,28 @@ impl ReleaseClient for GitHubClient {
                 message: "download failed".to_string(),
             });
         }
-        let bytes = response
-            .bytes()
-            .await
-            .map_err(|err| UpdateError::Network(err.to_string()))?;
-        Ok(bytes.to_vec())
+        read_capped(&mut response, MAX_DOWNLOAD_BYTES).await
     }
+}
+
+async fn read_capped(
+    response: &mut reqwest::Response,
+    max_bytes: usize,
+) -> Result<Vec<u8>, UpdateError> {
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|err| UpdateError::Network(err.to_string()))?
+    {
+        if bytes.len() + chunk.len() > max_bytes {
+            return Err(UpdateError::Network(format!(
+                "download exceeds the {max_bytes} byte limit"
+            )));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
 }
 
 pub struct LocalReleaseClient {
@@ -406,6 +483,73 @@ mod tests {
     }
 
     #[test]
+    fn selects_assets_for_each_published_platform() {
+        let assets = vec![
+            asset("tipple-linux-x86_64.tar.gz"),
+            asset("tipple-linux-x86_64.tar.gz.sha256"),
+            asset("tipple-linux-aarch64.tar.gz"),
+            asset("tipple-linux-aarch64.tar.gz.sha256"),
+            asset("tipple-macos-aarch64.tar.gz"),
+            asset("tipple-macos-aarch64.tar.gz.sha256"),
+            asset("tipple-macos-x86_64.tar.gz"),
+            asset("tipple-macos-x86_64.tar.gz.sha256"),
+            asset("tipple-windows-x86_64.zip"),
+            asset("tipple-windows-x86_64.zip.sha256"),
+        ];
+        assert_eq!(
+            select_binary_asset_for(&assets, "macos", "aarch64")
+                .unwrap()
+                .name,
+            "tipple-macos-aarch64.tar.gz"
+        );
+        assert_eq!(
+            select_checksum_asset_for(&assets, "macos", "aarch64")
+                .unwrap()
+                .name,
+            "tipple-macos-aarch64.tar.gz.sha256"
+        );
+        assert_eq!(
+            select_binary_asset_for(&assets, "macos", "x86_64")
+                .unwrap()
+                .name,
+            "tipple-macos-x86_64.tar.gz"
+        );
+        assert_eq!(
+            select_binary_asset_for(&assets, "windows", "x86_64")
+                .unwrap()
+                .name,
+            "tipple-windows-x86_64.zip"
+        );
+        assert_eq!(
+            select_binary_asset_for(&assets, "linux", "aarch64")
+                .unwrap()
+                .name,
+            "tipple-linux-aarch64.tar.gz"
+        );
+        assert_eq!(
+            select_binary_asset_for(&assets, "linux", "x86_64")
+                .unwrap()
+                .name,
+            "tipple-linux-x86_64.tar.gz"
+        );
+        assert!(select_binary_asset_for(&assets, "freebsd", "x86_64").is_none());
+        assert!(select_binary_asset_for(&assets, "linux", "riscv64").is_none());
+        let (os, arch) = host_platform();
+        assert!(select_binary_asset(&assets).is_some(), "{os}/{arch}");
+    }
+
+    #[test]
+    fn checksum_fallback_accepts_platform_neutral_files() {
+        let assets = vec![asset("tipple-linux-x86_64.tar.gz"), asset("SHA256SUMS")];
+        assert_eq!(
+            select_checksum_asset_for(&assets, "windows", "x86_64")
+                .unwrap()
+                .name,
+            "SHA256SUMS"
+        );
+    }
+
+    #[test]
     fn evaluate_release_detects_newer_version() {
         let release = sample_release("v0.0.2");
         let candidate = evaluate_release(&release, "0.0.1").unwrap().unwrap();
@@ -444,5 +588,29 @@ mod tests {
         );
         assert!(parse_checksum_file("garbage", "tipple-linux-x86_64.tar.gz").is_none());
         assert!(parse_checksum_file(&text, "missing.tar.gz").is_none());
+    }
+    #[tokio::test]
+    async fn download_stops_at_the_size_cap() {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            use tokio::io::AsyncWriteExt;
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let _ = socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 4096\r\n\r\n")
+                .await;
+            let _ = socket.write_all(&vec![b'a'; 4096]).await;
+        });
+        let client = reqwest::Client::new();
+        let mut response = client
+            .get(format!("http://{addr}/asset"))
+            .send()
+            .await
+            .unwrap();
+        let err = read_capped(&mut response, 1024).await.unwrap_err();
+        assert!(err.to_string().contains("exceeds"), "{err}");
+        server.abort();
     }
 }

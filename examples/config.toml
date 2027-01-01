@@ -40,6 +40,14 @@
 # credentials = ""              # path to a service account JSON file
 # max_concurrent = 4
 
+# [databases.<name>]          # named connections for `tipple db`
+# [databases.app]
+# url = "data/app.db"
+# read_only = false
+# [databases.analytics]
+# url = "postgres://reader:secret@db.internal:5432/analytics"
+# read_only = true
+
 # Legacy inline key map, still read for compatibility:
 # [keys]
 # anthropic = "sk-ant-..."

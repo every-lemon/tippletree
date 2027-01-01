@@ -1412,8 +1412,12 @@ impl AgentLoop {
                                 }
                             }
                         }
-                        let class = crate::ladder::classify_provider_failure(&error.to_string());
-                        let step = ladder.on_failure(class);
+                        let class = crate::ladder::classify_provider_error(&error);
+                        let step = if error.is_auth() {
+                            ladder.escalate_now(class)
+                        } else {
+                            ladder.on_failure(class)
+                        };
                         if !step.escalate
                             && route_fallback_eligible(&error)
                             && route_index + 1 < routes.len()
@@ -1440,6 +1444,15 @@ impl AgentLoop {
                             messages.push(note);
                             tokio::time::sleep(Duration::from_millis(50 * (route_index as u64)))
                                 .await;
+                            continue 'turns;
+                        }
+                        if !step.escalate && class == crate::ladder::FailureClass::Network {
+                            self.record_ladder_step(&step, &mut messages, sink);
+                            let delay = crate::ladder::network_backoff_ms(
+                                step.attempt,
+                                crate::ladder::jitter_seed(),
+                            );
+                            tokio::time::sleep(Duration::from_millis(delay)).await;
                             continue 'turns;
                         }
                         let step = if step.escalate {
@@ -1558,8 +1571,12 @@ impl AgentLoop {
                     let error = stream_error.unwrap_or_else(|| {
                         ProviderError::Parse("provider stream failed".to_string())
                     });
-                    let class = crate::ladder::classify_provider_failure(&error.to_string());
-                    let step = ladder.on_failure(class);
+                    let class = crate::ladder::classify_provider_error(&error);
+                    let step = if error.is_auth() {
+                        ladder.escalate_now(class)
+                    } else {
+                        ladder.on_failure(class)
+                    };
                     if !step.escalate
                         && route_fallback_eligible(&error)
                         && route_index + 1 < routes.len()
@@ -1585,6 +1602,15 @@ impl AgentLoop {
                         self.persist_message(sink, &note);
                         messages.push(note);
                         tokio::time::sleep(Duration::from_millis(50 * (route_index as u64))).await;
+                        continue 'turns;
+                    }
+                    if !step.escalate && class == crate::ladder::FailureClass::Network {
+                        self.record_ladder_step(&step, &mut messages, sink);
+                        let delay = crate::ladder::network_backoff_ms(
+                            step.attempt,
+                            crate::ladder::jitter_seed(),
+                        );
+                        tokio::time::sleep(Duration::from_millis(delay)).await;
                         continue 'turns;
                     }
                     let step = if step.escalate {
@@ -5597,5 +5623,101 @@ mod tests {
             }
         )));
         assert_eq!(outcome.stop_reason, StopReason::Unknown);
+    }
+
+    #[tokio::test]
+    async fn failure_ladder_never_loops_past_its_cap() {
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![
+                tool_events("call_1", "build", json!({})),
+                tool_events("call_2", "build", json!({})),
+                tool_events("call_3", "build", json!({})),
+                tool_events("call_4", "build", json!({})),
+                tool_events("call_5", "build", json!({})),
+            ],
+        ));
+        let registry = failing_registry(
+            "build",
+            "error[E0308]: mismatched types\nerror: could not compile `demo`",
+        );
+        let agent = AgentLoop::new(
+            provider.clone(),
+            registry,
+            LoopConfig::new("model").with_failure_ladder(1),
+            ".",
+        );
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("build it")], cancel);
+        let outcome = handle.await.unwrap();
+        let events = drain(&mut rx);
+
+        assert_eq!(provider.requests().len(), 2);
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| matches!(
+                    event,
+                    AgentEvent::FailureLadder {
+                        escalated: false,
+                        ..
+                    }
+                ))
+                .count(),
+            1
+        );
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| matches!(
+                    event,
+                    AgentEvent::FailureLadder {
+                        escalated: true,
+                        ..
+                    }
+                ))
+                .count(),
+            1
+        );
+        assert_eq!(outcome.stop_reason, StopReason::Unknown);
+    }
+
+    #[tokio::test]
+    async fn failure_ladder_retries_network_errors_with_backoff() {
+        let provider = Arc::new(FallibleProvider::new(vec![
+            Err(ProviderError::Network("connection refused".to_string())),
+            Ok(text_events("recovered")),
+        ]));
+        let agent = AgentLoop::new(
+            provider.clone(),
+            Arc::new(registry_with(&["echo"])),
+            LoopConfig::new("model"),
+            ".",
+        );
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("hello")], cancel);
+        let outcome = handle.await.unwrap();
+        let events = drain(&mut rx);
+
+        assert_eq!(outcome.stop_reason, StopReason::EndTurn);
+        assert_eq!(provider.requests().len(), 2);
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::FailureLadder {
+                class,
+                rung: 1,
+                resolved: false,
+                escalated: false,
+                ..
+            } if class == "network"
+        )));
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::FailureLadder {
+                class,
+                resolved: true,
+                ..
+            } if class == "network"
+        )));
     }
 }
