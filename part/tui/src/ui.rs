@@ -1433,6 +1433,57 @@ fn draw_scroll_hint(frame: &mut Frame, state: &TuiState, inner: Rect) {
     );
 }
 
+fn composer_layout(
+    input: &str,
+    cursor: usize,
+    width: usize,
+) -> (Vec<(usize, String)>, usize, usize) {
+    let prefix_width = display_width(PROMPT_SYMBOL);
+    let text_lines: Vec<&str> = input.split('\n').collect();
+    let cursor = cursor.min(input.chars().count());
+    let mut rows: Vec<(usize, String)> = Vec::new();
+    let mut cursor_row = 0usize;
+    let mut cursor_col = 0usize;
+    let mut char_index = 0usize;
+    for (line_index, line) in text_lines.iter().enumerate() {
+        let first_capacity = if line_index == 0 {
+            width.saturating_sub(prefix_width).max(1)
+        } else {
+            width.max(1)
+        };
+        let rest_capacity = width.max(1);
+        let mut current = String::new();
+        let mut current_width = 0usize;
+        let mut capacity = first_capacity;
+        if char_index == cursor {
+            cursor_row = rows.len();
+            cursor_col = 0;
+        }
+        for ch in line.chars() {
+            let ch_width = tipple_term::char_width(ch);
+            if current_width > 0 && current_width + ch_width > capacity {
+                rows.push((line_index, std::mem::take(&mut current)));
+                current_width = 0;
+                capacity = rest_capacity;
+            }
+            if char_index == cursor {
+                cursor_row = rows.len();
+                cursor_col = current_width;
+            }
+            current.push(ch);
+            current_width += ch_width;
+            char_index += 1;
+        }
+        if char_index == cursor {
+            cursor_row = rows.len();
+            cursor_col = current_width;
+        }
+        rows.push((line_index, current));
+        char_index += 1;
+    }
+    (rows, cursor_row, cursor_col)
+}
+
 fn draw_composer(frame: &mut Frame, state: &TuiState, area: Rect) {
     let theme = state.theme;
     let title = match &state.pasted_note {
@@ -1451,19 +1502,8 @@ fn draw_composer(frame: &mut Frame, state: &TuiState, area: Rect) {
     if inner.height == 0 || inner.width == 0 {
         return;
     }
-    let text_lines: Vec<&str> = state.input.split('\n').collect();
-    let cursor_chars: Vec<char> = state.input.chars().collect();
-    let cursor = state.cursor.min(cursor_chars.len());
-    let mut line_index = 0usize;
-    let mut col = 0usize;
-    for ch in cursor_chars.iter().take(cursor) {
-        if *ch == '\n' {
-            line_index += 1;
-            col = 0;
-        } else {
-            col += tipple_term::char_width(*ch);
-        }
-    }
+    let (rows, cursor_row, cursor_col) =
+        composer_layout(&state.input, state.cursor, inner.width as usize);
     let image_paths =
         crate::mentions::image_attachment_paths(&state.input, std::path::Path::new(&state.cwd));
     let chip_rows = if image_paths.is_empty() { 0 } else { 1 };
@@ -1497,19 +1537,16 @@ fn draw_composer(frame: &mut Frame, state: &TuiState, area: Rect) {
         .saturating_sub(chip_rows)
         .saturating_sub(1)
         .max(1);
-    let offset = if line_index >= visible_rows {
-        line_index + 1 - visible_rows
+    let offset = if cursor_row >= visible_rows {
+        cursor_row + 1 - visible_rows
     } else {
         0
     };
-    for (index, text_line) in text_lines
-        .iter()
-        .enumerate()
-        .skip(offset)
-        .take(visible_rows)
+    for (row_index, (line_index, text_line)) in
+        rows.iter().enumerate().skip(offset).take(visible_rows)
     {
         let mut spans: Vec<Span> = Vec::new();
-        if index == 0 {
+        if *line_index == 0 && row_index == 0 {
             spans.push(Span::styled(
                 PROMPT_SYMBOL,
                 Style::default().fg(theme.foreground),
@@ -1521,7 +1558,7 @@ fn draw_composer(frame: &mut Frame, state: &TuiState, area: Rect) {
                 Style::default().fg(theme.muted),
             ));
         } else {
-            spans.push(Span::raw((*text_line).to_string()));
+            spans.push(Span::raw(text_line.clone()));
         }
         lines.push(Line::from(spans));
     }
@@ -1541,13 +1578,13 @@ fn draw_composer(frame: &mut Frame, state: &TuiState, area: Rect) {
     );
     frame.render_widget(Paragraph::new(lines), inner);
     if state.focus == Focus::Composer && state.cursor_visible() {
-        let prefix_width = if line_index == 0 {
+        let prefix_width = if cursor_row == 0 {
             display_width(PROMPT_SYMBOL)
         } else {
             0
         };
-        let x = inner.x + (prefix_width + col) as u16;
-        let y = inner.y + (chip_rows + line_index - offset) as u16;
+        let x = inner.x + (prefix_width + cursor_col) as u16;
+        let y = inner.y + (chip_rows + cursor_row - offset) as u16;
         let x = x.min(inner.x + inner.width.saturating_sub(1));
         frame.set_cursor_position((x, y));
     }
@@ -5149,6 +5186,23 @@ mod tests {
         let composer = state.pane_rects.expect("pane rects").composer;
         assert_eq!(y, composer.y + 1);
         assert_eq!(x, composer.x + 1 + display_width(PROMPT_SYMBOL) as u16 + 2);
+    }
+
+    #[test]
+    fn composer_wraps_long_input_across_visual_rows() {
+        let input = "a".repeat(30) + "TAIL";
+        let (rows, cursor_row, cursor_col) = composer_layout(&input, input.chars().count(), 28);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].1.chars().count(), 26);
+        assert_eq!(rows[1].1, "aaaaTAIL");
+        assert_eq!(cursor_row, 1);
+        assert_eq!(cursor_col, 8);
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.input = input;
+        state.cursor = state.input.chars().count();
+        let text = render(&mut state, 30, 24);
+        assert!(text.contains("TAIL"));
     }
 
     #[test]
