@@ -4,6 +4,7 @@ pub mod audit_commands;
 pub mod bench_commands;
 pub mod chat;
 pub mod config_commands;
+pub mod dashboard;
 pub mod docs_commands;
 pub mod docs_site;
 pub mod doctor;
@@ -1351,6 +1352,36 @@ pub enum WorklogAction {
     Status,
 }
 
+#[derive(Args, Debug)]
+pub struct DashboardArgs {
+    #[arg(help = "Repository paths to show side by side (defaults to the current directory)")]
+    pub paths: Vec<PathBuf>,
+    #[arg(
+        long,
+        default_value_t = 90,
+        help = "Days for hotspot, activity, and dependency age analysis"
+    )]
+    pub days: u64,
+    #[arg(
+        long,
+        default_value_t = 5,
+        help = "Maximum hotspots to list per workspace"
+    )]
+    pub limit: usize,
+    #[arg(
+        long,
+        default_value_t = 10,
+        help = "Maximum sessions to list overall and per workspace"
+    )]
+    pub session_limit: usize,
+    #[arg(long, help = "Skip the open issue query")]
+    pub no_issues: bool,
+    #[arg(long, help = "Emit the dashboard as JSON")]
+    pub json: bool,
+    #[arg(long, help = "Render a self-contained HTML dashboard")]
+    pub html: bool,
+}
+
 #[derive(Subcommand, Debug)]
 pub enum MemoryAction {
     #[command(about = "Add a memory entry")]
@@ -1519,6 +1550,10 @@ pub enum Command {
         about = "Show repository health: tests, coverage, dependencies, issues, and hotspots"
     )]
     Health(HealthArgs),
+    #[command(
+        about = "Show several workspaces side by side: health, activity, spend, and sessions"
+    )]
+    Dashboard(DashboardArgs),
     #[command(about = "Track time per session and task")]
     Worklog(WorklogArgs),
     #[command(about = "List, add, or remove persistent memory entries")]
@@ -6138,6 +6173,44 @@ async fn health_command(args: HealthArgs) -> Output {
     Output::ok(format!("{}\n", text.join("\n\n")))
 }
 
+async fn dashboard_command(args: DashboardArgs) -> Output {
+    let paths = if args.paths.is_empty() {
+        vec![std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))]
+    } else {
+        args.paths.clone()
+    };
+    for path in &paths {
+        if !path.is_dir() {
+            return Output::error(format!(
+                "tipple dashboard: {} is not a directory",
+                path.display()
+            ));
+        }
+    }
+    let options = dashboard::DashboardOptions {
+        days: args.days,
+        limit: args.limit,
+        skip_issues: args.no_issues,
+        session_limit: args.session_limit,
+    };
+    let value = dashboard::collect(&paths, &options).await;
+    if args.html {
+        let reports: Vec<serde_json::Value> = value
+            .get("workspaces")
+            .and_then(serde_json::Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        return Output::ok(format!("{}\n", dashboard::render_html(&value, &reports)));
+    }
+    if args.json {
+        return match serde_json::to_string_pretty(&value) {
+            Ok(json) => Output::ok(format!("{json}\n")),
+            Err(err) => Output::error(format!("tipple dashboard: {err}")),
+        };
+    }
+    Output::ok(format!("{}\n", dashboard::format_dashboard(&value)))
+}
+
 fn config_command(args: ConfigArgs) -> Output {
     let paths = tipple_config::paths();
     let exists = paths.config_file.is_file();
@@ -6581,6 +6654,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Stats(args)) => stats_command(args),
         Some(Command::Audit(args)) => with_runtime(audit_command(args, cli.cwd.clone())),
         Some(Command::Health(args)) => with_runtime(health_command(args)),
+        Some(Command::Dashboard(args)) => with_runtime(dashboard_command(args)),
         Some(Command::Worklog(args)) => worklog_command(args),
         Some(Command::Memory(args)) => memory_command(args),
         Some(Command::Knowledge(args)) => knowledge_command(args),
@@ -8050,6 +8124,43 @@ mod tests {
                 assert!(!args.json);
             }
             _ => panic!("expected usage args"),
+        }
+    }
+
+    #[test]
+    fn dashboard_args_parse_paths_and_flags() {
+        let parsed = Cli::try_parse_from([
+            "tipple",
+            "dashboard",
+            "repo-a",
+            "repo-b",
+            "--days",
+            "30",
+            "--session-limit",
+            "4",
+            "--html",
+        ])
+        .expect("dashboard");
+        match parsed.command {
+            Some(Command::Dashboard(args)) => {
+                assert_eq!(args.paths.len(), 2);
+                assert_eq!(args.days, 30);
+                assert_eq!(args.session_limit, 4);
+                assert!(args.html);
+                assert!(!args.json);
+                assert!(!args.no_issues);
+            }
+            _ => panic!("expected dashboard args"),
+        }
+        let defaults = Cli::try_parse_from(["tipple", "dashboard"]).expect("dashboard default");
+        match defaults.command {
+            Some(Command::Dashboard(args)) => {
+                assert!(args.paths.is_empty());
+                assert_eq!(args.days, 90);
+                assert_eq!(args.limit, 5);
+                assert_eq!(args.session_limit, 10);
+            }
+            _ => panic!("expected dashboard args"),
         }
     }
 
