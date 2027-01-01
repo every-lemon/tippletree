@@ -159,6 +159,15 @@ pub fn temp_sibling(target: &Path) -> PathBuf {
     parent.join(format!("{name}.new"))
 }
 
+pub fn old_sibling(target: &Path) -> PathBuf {
+    let name = target
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_else(|| "tipple".to_string());
+    let parent = target.parent().unwrap_or_else(|| Path::new("."));
+    parent.join(format!("{name}.old"))
+}
+
 pub fn verify_staged(
     fs: &dyn FileSystem,
     staged: &Path,
@@ -188,8 +197,21 @@ pub fn replace_binary(
     fs.write(&temp, &staged_bytes)?;
     fs.set_executable(&temp)?;
     if let Err(err) = fs.rename(&temp, target) {
-        let _ = fs.remove_file(&temp);
-        return Err(err);
+        if !fs.exists(target) {
+            let _ = fs.remove_file(&temp);
+            return Err(err);
+        }
+        let old = old_sibling(target);
+        if let Err(aside_err) = fs.rename(target, &old) {
+            let _ = fs.remove_file(&temp);
+            return Err(aside_err);
+        }
+        if let Err(swap_err) = fs.rename(&temp, target) {
+            let _ = fs.rename(&old, target);
+            let _ = fs.remove_file(&temp);
+            return Err(swap_err);
+        }
+        let _ = fs.remove_file(&old);
     }
     Ok(())
 }
@@ -200,7 +222,18 @@ pub fn restore_backup(
     backup: &Path,
 ) -> Result<(), UpdateError> {
     if fs.exists(backup) {
-        fs.rename(backup, target)?;
+        if let Err(err) = fs.rename(backup, target) {
+            if !fs.exists(target) {
+                return Err(err);
+            }
+            let old = old_sibling(target);
+            fs.rename(target, &old)?;
+            if let Err(restore_err) = fs.rename(backup, target) {
+                let _ = fs.rename(&old, target);
+                return Err(restore_err);
+            }
+            let _ = fs.remove_file(&old);
+        }
     }
     Ok(())
 }
@@ -463,6 +496,58 @@ mod tests {
         assert!(matches!(err, UpdateError::Io(_)));
         assert_eq!(fs.0.get(&target).unwrap(), b"old-binary");
         assert!(!fs.0.contains(&temp_sibling(&target)));
+    }
+
+    #[test]
+    fn replace_binary_swaps_running_exe_aside_when_overwrite_is_denied() {
+        struct NoOverwriteFs(MemoryFs);
+        impl FileSystem for NoOverwriteFs {
+            fn exists(&self, path: &Path) -> bool {
+                self.0.exists(path)
+            }
+            fn read(&self, path: &Path) -> Result<Vec<u8>, UpdateError> {
+                self.0.read(path)
+            }
+            fn write(&self, path: &Path, bytes: &[u8]) -> Result<(), UpdateError> {
+                self.0.write(path, bytes)
+            }
+            fn rename(&self, from: &Path, to: &Path) -> Result<(), UpdateError> {
+                if self.0.exists(to) {
+                    return Err(UpdateError::Io(
+                        "Access is denied. (os error 5)".to_string(),
+                    ));
+                }
+                self.0.rename(from, to)
+            }
+            fn remove_file(&self, path: &Path) -> Result<(), UpdateError> {
+                self.0.remove_file(path)
+            }
+            fn remove_dir_all(&self, path: &Path) -> Result<(), UpdateError> {
+                self.0.remove_dir_all(path)
+            }
+            fn create_dir_all(&self, path: &Path) -> Result<(), UpdateError> {
+                self.0.create_dir_all(path)
+            }
+            fn set_executable(&self, path: &Path) -> Result<(), UpdateError> {
+                self.0.set_executable(path)
+            }
+        }
+        let target = PathBuf::from("/bin/tipple.exe");
+        let staged = PathBuf::from("/state/updates/tipple.staged");
+        let backup = PathBuf::from("/bin/tipple.backup");
+        let fs = NoOverwriteFs(mem_fs(&target, &staged, &backup));
+        replace_binary(&fs, &target, &staged, &backup).unwrap();
+        assert_eq!(fs.0.get(&target).unwrap(), b"new-binary");
+        assert_eq!(fs.0.get(&backup).unwrap(), b"old-binary");
+        assert!(!fs.0.contains(&temp_sibling(&target)));
+        assert!(!fs.0.contains(&old_sibling(&target)));
+
+        let fs = NoOverwriteFs(MemoryFs::default());
+        fs.0.put(target.clone(), b"new-binary");
+        fs.0.put(backup.clone(), b"old-binary");
+        restore_backup(&fs, &target, &backup).unwrap();
+        assert_eq!(fs.0.get(&target).unwrap(), b"old-binary");
+        assert!(!fs.0.contains(&old_sibling(&target)));
     }
 
     #[test]
