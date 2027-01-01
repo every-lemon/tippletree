@@ -66,7 +66,8 @@ const RECIPES: &[Recipe] = &[
     },
     Recipe {
         id: "rename-macro",
-        description: "Rename a Rust macro invocation, for example a placeholder macro to a custom one",
+        description:
+            "Rename a Rust macro invocation, for example a placeholder macro to a custom one",
         args: &["from", "to"],
         query: |language| {
             (language == "rust").then_some("(macro_invocation macro: (identifier) @target)")
