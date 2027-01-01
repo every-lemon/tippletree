@@ -526,6 +526,24 @@ impl SessionStore {
         write_export(path, &contents)
     }
 
+    pub fn export_cast(&self, id: &str) -> Result<String, SessionError> {
+        validate_id(id)?;
+        let path = self.session_path(id);
+        let contents = match fs::read_to_string(&path) {
+            Ok(contents) => contents,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return Err(SessionError::NotFound(id.to_string()))
+            }
+            Err(err) => return Err(SessionError::Io(err.to_string())),
+        };
+        Ok(crate::cast::render_cast(&contents, id))
+    }
+
+    pub fn export_cast_to(&self, id: &str, path: &Path) -> Result<(), SessionError> {
+        let contents = self.export_cast(id)?;
+        write_export(path, &contents)
+    }
+
     pub fn import_json(&self, contents: &str) -> Result<Session, SessionError> {
         let export: SessionExport =
             serde_json::from_str(contents).map_err(|err| SessionError::Parse(err.to_string()))?;

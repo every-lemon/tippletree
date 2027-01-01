@@ -18,6 +18,7 @@ pub mod run;
 pub mod safeguard_commands;
 pub mod swarm_commands;
 pub mod team_commands;
+pub mod telemetry_commands;
 
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -248,6 +249,24 @@ pub enum PrAction {
     Create(PrCreateArgs),
     #[command(about = "Read review comments, apply suggested fixes, reply, and re-request review")]
     Review(PrReviewArgs),
+    #[command(about = "Generate a pull request narrative from the diff and linked issue")]
+    Narrative(PrNarrativeArgs),
+}
+
+#[derive(Args, Debug, Default)]
+pub struct PrNarrativeArgs {
+    #[arg(long, help = "Base branch or ref to compare against")]
+    pub base: Option<String>,
+    #[arg(long, help = "Issue reference to link (for example 12 or TIP-13)")]
+    pub issue: Option<String>,
+    #[arg(long, help = "Pull request title override")]
+    pub title: Option<String>,
+    #[arg(long = "verify", help = "Verification step (repeatable)")]
+    pub verification: Vec<String>,
+    #[arg(short, long, help = "Write the narrative to a file")]
+    pub out: Option<PathBuf>,
+    #[arg(long, help = "Emit the narrative as JSON")]
+    pub json: bool,
 }
 
 #[derive(Args, Debug, Default)]
@@ -515,7 +534,11 @@ pub enum SessionsAction {
     Export {
         #[arg(help = "Session id")]
         id: String,
-        #[arg(long, default_value = "md", help = "Output format: json, md, or html")]
+        #[arg(
+            long,
+            default_value = "md",
+            help = "Output format: json, md, html, or cast (asciinema v2)"
+        )]
         format: String,
         #[arg(short, long, help = "Write to a file instead of stdout")]
         output: Option<PathBuf>,
@@ -1295,6 +1318,10 @@ pub enum Command {
     Team(TeamArgs),
     #[command(about = "List, show, or run environment recipes from .tippletree/env.md")]
     Env(EnvArgs),
+    #[command(about = "Inspect or clear local telemetry events")]
+    Telemetry(TelemetryArgs),
+    #[command(about = "Create a redacted diagnostic bug bundle")]
+    Bug(BugArgs),
     #[command(about = "Attach to a running session from another terminal")]
     Attach(AttachArgs),
     #[command(about = "Run the second-opinion review gate on the working-tree diff")]
@@ -1637,6 +1664,43 @@ pub enum EnvAction {
         name: String,
         #[arg(long, help = "Print the commands without running them")]
         dry_run: bool,
+    },
+}
+
+#[derive(Args, Debug)]
+pub struct TelemetryArgs {
+    #[command(subcommand)]
+    pub action: Option<TelemetryAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum TelemetryAction {
+    #[command(about = "Show local telemetry status and recent event counts")]
+    Status,
+    #[command(about = "Summarize local telemetry events")]
+    Summary {
+        #[arg(long, help = "Emit the summary as JSON")]
+        json: bool,
+    },
+    #[command(about = "Delete recorded local telemetry events")]
+    Clear,
+}
+
+#[derive(Args, Debug)]
+pub struct BugArgs {
+    #[command(subcommand)]
+    pub action: Option<BugAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum BugAction {
+    #[command(about = "Write a redacted diagnostic bundle archive")]
+    Bundle {
+        #[arg(
+            long,
+            help = "Output archive path (default: <state dir>/bug-bundle.tar.gz)"
+        )]
+        out: Option<PathBuf>,
     },
 }
 
@@ -2296,8 +2360,38 @@ fn pr_command(args: PrArgs, cwd: Option<PathBuf>) -> Output {
     };
     match args.action {
         Some(PrAction::Review(review)) => pr_review_command(review, &directory, &config),
+        Some(PrAction::Narrative(narrative)) => pr_narrative_command(narrative, &directory),
         Some(PrAction::Create(create)) => pr_create_command(create, &directory, &config),
         None => pr_create_command(args.create, &directory, &config),
+    }
+}
+
+fn pr_narrative_command(args: PrNarrativeArgs, directory: &Path) -> Output {
+    let options = tipple_tools::NarrativeOptions {
+        base: args.base,
+        title: args.title,
+        issue: args.issue,
+        verification: args.verification,
+        ..tipple_tools::NarrativeOptions::default()
+    };
+    match tipple_tools::build_narrative(directory, &options) {
+        Ok(narrative) => {
+            let text = tipple_tools::format_narrative(&narrative);
+            if let Some(path) = args.out {
+                if let Err(err) = std::fs::write(&path, &text) {
+                    return Output::error(format!("tipple pr narrative: {err}"));
+                }
+            }
+            if args.json {
+                match serde_json::to_string_pretty(&narrative) {
+                    Ok(json) => Output::ok(format!("{json}\n")),
+                    Err(err) => Output::error(format!("tipple pr narrative: {err}")),
+                }
+            } else {
+                Output::ok(text)
+            }
+        }
+        Err(err) => Output::error(format!("tipple pr narrative: {err}")),
     }
 }
 
@@ -3775,9 +3869,10 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                         let theme = tipple_tui::theme::theme_by_name(&theme_name);
                         tipple_tui::export_html::render_session_html(&state, &theme)
                     }),
+                    "cast" | "asciinema" => store.export_cast(&id),
                     other => {
                         return Output::error(format!(
-                            "tipple sessions: unknown format: {other} (use json, md, or html)"
+                            "tipple sessions: unknown format: {other} (use json, md, html, or cast)"
                         ))
                     }
                 };
@@ -5449,6 +5544,63 @@ pub fn setup_logging(flag: Option<&str>) {
     logging::debug("cli", "command dispatched");
 }
 
+fn command_label(command: Option<&Command>) -> &'static str {
+    match command {
+        None => "tui",
+        Some(Command::Init(_)) => "init",
+        Some(Command::Run(_)) => "run",
+        Some(Command::Chat(_)) => "chat",
+        Some(Command::Models(_)) => "models",
+        Some(Command::Auth(_)) => "auth",
+        Some(Command::Sessions(_)) => "sessions",
+        Some(Command::Pr(_)) => "pr",
+        Some(Command::Ci(_)) => "ci",
+        Some(Command::Issue(_)) => "issue",
+        Some(Command::Commit(_)) => "commit",
+        Some(Command::Usage(_)) => "usage",
+        Some(Command::Memory(_)) => "memory",
+        Some(Command::Update(_)) => "update",
+        Some(Command::Config(_)) => "config",
+        Some(Command::Mcp(_)) => "mcp",
+        Some(Command::Agent(_)) => "agent",
+        Some(Command::Doctor) => "doctor",
+        Some(Command::Hooks(_)) => "hooks",
+        Some(Command::Undo(_)) => "undo",
+        Some(Command::Snapshot(_)) => "snapshot",
+        Some(Command::Bisect(_)) => "bisect",
+        Some(Command::Skills(_)) => "skills",
+        Some(Command::Plugins(_)) => "plugins",
+        Some(Command::Eval(_)) => "eval",
+        Some(Command::Themes(_)) => "themes",
+        Some(Command::Git(_)) => "git",
+        Some(Command::Jobs(_)) => "jobs",
+        Some(Command::Safeguard(_)) => "safeguard",
+        Some(Command::Env(_)) => "env",
+        Some(Command::Telemetry(_)) => "telemetry",
+        Some(Command::Bug(_)) => "bug",
+        Some(Command::Attach(_)) => "attach",
+        Some(Command::Review(_)) => "review",
+        Some(Command::Serve(_)) => "serve",
+        Some(Command::Keys(_)) => "keys",
+        Some(Command::Completions { .. }) => "completions",
+        Some(Command::Signing(_)) => "signing",
+        Some(Command::Protect(_)) => "protect",
+        Some(Command::Audit(_)) => "audit",
+        Some(Command::Worklog(_)) => "worklog",
+        Some(Command::Local(_)) => "local",
+        Some(Command::Search(_)) => "search",
+        Some(Command::Swarm(_)) => "swarm",
+        Some(Command::Team(_)) => "team",
+        Some(Command::FixLast(_)) => "fix-last",
+        Some(Command::RecordLast(_)) => "record-last",
+        Some(Command::ShellHook { .. }) => "shell-hook",
+        Some(Command::Docs(_)) => "docs",
+        Some(Command::Notify(_)) => "notify",
+        Some(Command::Man(_)) => "man",
+        _ => "other",
+    }
+}
+
 pub fn execute(cli: Cli) -> Output {
     if cli.version {
         return Output::ok(tipple_core::version_string());
@@ -5476,6 +5628,11 @@ pub fn execute(cli: Cli) -> Output {
     if let Err(output) = enter_workspace(&cli.cwd) {
         return output;
     }
+    tipple_config::Telemetry::from_env().record(
+        "command",
+        command_label(cli.command.as_ref()),
+        None,
+    );
     if cli.interactive && cli.command.is_none() {
         return with_runtime(chat_command(ChatArgs::default(), agent, demo));
     }
@@ -5516,6 +5673,8 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Swarm(args)) => swarm_commands::swarm_command(args, cli.cwd.as_deref()),
         Some(Command::Team(args)) => team_commands::team_command(args),
         Some(Command::Env(args)) => env_commands::env_command(args),
+        Some(Command::Telemetry(args)) => telemetry_commands::telemetry_command(args),
+        Some(Command::Bug(args)) => telemetry_commands::bug_command(args),
         Some(Command::Attach(args)) => attach_commands::attach_command(args),
         Some(Command::Review(args)) => with_runtime(review_command(args)),
         Some(Command::FixLast(args)) => {
@@ -6393,6 +6552,36 @@ mod tests {
     }
 
     #[test]
+    fn pr_narrative_args_parse() {
+        match Cli::try_parse_from([
+            "tipple",
+            "pr",
+            "narrative",
+            "--base",
+            "main",
+            "--issue",
+            "TIP-13",
+            "--verify",
+            "cargo test --workspace",
+            "--json",
+        ])
+        .expect("parse pr narrative")
+        .command
+        {
+            Some(Command::Pr(args)) => match args.action {
+                Some(PrAction::Narrative(narrative)) => {
+                    assert_eq!(narrative.base.as_deref(), Some("main"));
+                    assert_eq!(narrative.issue.as_deref(), Some("TIP-13"));
+                    assert_eq!(narrative.verification, vec!["cargo test --workspace"]);
+                    assert!(narrative.json);
+                }
+                _ => panic!("expected pr narrative"),
+            },
+            _ => panic!("expected pr"),
+        }
+    }
+
+    #[test]
     fn pr_command_and_run_pr_flag_parse() {
         match Cli::try_parse_from([
             "tipple",
@@ -7111,6 +7300,36 @@ mod tests {
                 assert_eq!(args.args, vec!["status".to_string(), "--short".to_string()])
             }
             _ => panic!("expected git command"),
+        }
+    }
+
+    #[test]
+    fn telemetry_and_bug_commands_parse() {
+        let cli = Cli::try_parse_from(["tipple", "telemetry", "summary", "--json"]).unwrap();
+        match cli.command {
+            Some(Command::Telemetry(args)) => match args.action {
+                Some(TelemetryAction::Summary { json }) => assert!(json),
+                _ => panic!("expected telemetry summary"),
+            },
+            _ => panic!("expected telemetry command"),
+        }
+        let cli = Cli::try_parse_from(["tipple", "telemetry", "clear"]).unwrap();
+        match cli.command {
+            Some(Command::Telemetry(args)) => {
+                assert!(matches!(args.action, Some(TelemetryAction::Clear)))
+            }
+            _ => panic!("expected telemetry command"),
+        }
+        let cli =
+            Cli::try_parse_from(["tipple", "bug", "bundle", "--out", "/tmp/b.tar.gz"]).unwrap();
+        match cli.command {
+            Some(Command::Bug(args)) => match args.action {
+                Some(BugAction::Bundle { out }) => {
+                    assert_eq!(out.as_deref(), Some(std::path::Path::new("/tmp/b.tar.gz")))
+                }
+                _ => panic!("expected bug bundle"),
+            },
+            _ => panic!("expected bug command"),
         }
     }
 
