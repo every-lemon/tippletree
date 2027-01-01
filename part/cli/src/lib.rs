@@ -28,6 +28,7 @@ pub mod sync_commands;
 pub mod team_commands;
 pub mod telemetry_commands;
 pub mod testgen_commands;
+pub mod tools_commands;
 pub mod watch_commands;
 pub mod workspace_commands;
 
@@ -1870,6 +1871,8 @@ pub enum Command {
         about = "Create and use a shared team workspace for sessions, memory, and permissions"
     )]
     Workspace(WorkspaceArgs),
+    #[command(about = "List, validate, or scaffold TOML-defined custom tools")]
+    Tools(ToolsArgs),
     #[command(about = "Generate shell completions")]
     Completions {
         #[arg(help = "Target shell")]
@@ -1955,6 +1958,33 @@ pub struct SearchArgs {
     pub limit: Option<usize>,
     #[arg(long, help = "Emit results as JSON")]
     pub json: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct ToolsArgs {
+    #[command(subcommand)]
+    pub action: Option<ToolsAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ToolsAction {
+    #[command(about = "List custom tools from config and tool files")]
+    List {
+        #[arg(long, help = "Emit the tool list as JSON")]
+        json: bool,
+    },
+    #[command(about = "Validate one tool file, or every discovered tool file")]
+    Validate {
+        #[arg(help = "Tool file to validate")]
+        path: Option<PathBuf>,
+    },
+    #[command(about = "Write a template tool file into .tippletree/tools")]
+    New {
+        #[arg(help = "Tool name")]
+        name: String,
+        #[arg(long, help = "Directory to write into instead of .tippletree/tools")]
+        dir: Option<PathBuf>,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -7585,6 +7615,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Docs(args)) => docs_commands::docs_command(args),
         Some(Command::Sync(args)) => sync_commands::sync_command(args),
         Some(Command::Workspace(args)) => workspace_commands::workspace_command(args),
+        Some(Command::Tools(args)) => tools_commands::tools_command(args),
         Some(Command::Update(args)) => with_runtime(update_command(args)),
         Some(Command::Config(args)) => config_command(args),
         Some(Command::Mcp(args)) => with_runtime(mcp_commands::mcp_command(args)),
