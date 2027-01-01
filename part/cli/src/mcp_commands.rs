@@ -13,7 +13,11 @@ pub fn format_mcp_servers(config: &Config) -> String {
     }
     let mut out = String::new();
     for (name, server) in &config.mcp.servers {
-        let status = if server.enabled { "enabled" } else { "disabled" };
+        let status = if server.enabled {
+            "enabled"
+        } else {
+            "disabled"
+        };
         let transport = if server.is_http() { "http" } else { "stdio" };
         let endpoint = if server.is_http() {
             server.url.clone()
@@ -28,10 +32,7 @@ pub fn format_mcp_servers(config: &Config) -> String {
             .timeout_ms
             .map(|ms| format!(" timeout={ms}ms"))
             .unwrap_or_default();
-        let _ = writeln!(
-            out,
-            "{name}  {status}  {transport}  {endpoint}{timeout}"
-        );
+        let _ = writeln!(out, "{name}  {status}  {transport}  {endpoint}{timeout}");
     }
     out
 }
@@ -101,7 +102,12 @@ pub fn add_mcp_server(
     } else {
         let mut iter = command.into_iter();
         let command = iter.next().unwrap_or_default();
-        (command, iter.collect::<Vec<_>>(), "stdio".to_string(), String::new())
+        (
+            command,
+            iter.collect::<Vec<_>>(),
+            "stdio".to_string(),
+            String::new(),
+        )
     };
     config.mcp.servers.insert(
         name.to_string(),
@@ -170,11 +176,7 @@ async fn test_mcp_server(name: &str, config: &Config) -> Output {
         if tools.len() == 1 { "" } else { "s" }
     );
     for tool in &tools {
-        let _ = writeln!(
-            out,
-            "  mcp__{name}__{} - {}",
-            tool.name, tool.description
-        );
+        let _ = writeln!(out, "  mcp__{name}__{} - {}", tool.name, tool.description);
     }
     client.shutdown().await;
     Output::ok(out)
@@ -253,13 +255,22 @@ mod tests {
         assert_eq!(server.transport, "stdio");
         let listing = format_mcp_servers(&config);
         assert!(listing.contains("docs  enabled  stdio  npx -y server"));
-        assert!(add_mcp_server(&mut config, "docs", vec!["x".to_string()], Vec::new(), None, Vec::new())
-            .unwrap_err()
-            .contains("already exists"));
+        assert!(add_mcp_server(
+            &mut config,
+            "docs",
+            vec!["x".to_string()],
+            Vec::new(),
+            None,
+            Vec::new()
+        )
+        .unwrap_err()
+        .contains("already exists"));
         let removed = remove_mcp_server(&mut config, "docs").unwrap();
         assert!(removed.contains("removed MCP server docs"));
         assert!(config.mcp.servers.is_empty());
-        assert!(remove_mcp_server(&mut config, "docs").unwrap_err().contains("no MCP server"));
+        assert!(remove_mcp_server(&mut config, "docs")
+            .unwrap_err()
+            .contains("no MCP server"));
     }
 
     #[test]
@@ -281,19 +292,48 @@ mod tests {
             server.headers.get("Authorization").map(String::as_str),
             Some("Bearer x")
         );
-        assert!(format_mcp_servers(&config).contains("remote  enabled  http  https://mcp.example.test/mcp"));
-        assert!(add_mcp_server(&mut config, "bad name", vec!["x".to_string()], Vec::new(), None, Vec::new())
-            .unwrap_err()
-            .contains("invalid server name"));
-        assert!(add_mcp_server(&mut config, "servers", vec!["x".to_string()], Vec::new(), None, Vec::new())
-            .unwrap_err()
-            .contains("reserved"));
-        assert!(add_mcp_server(&mut config, "empty", Vec::new(), Vec::new(), None, Vec::new())
-            .unwrap_err()
-            .contains("provide a command"));
-        assert!(add_mcp_server(&mut config, "badenv", vec!["x".to_string()], vec!["NOEQUALS".to_string()], None, Vec::new())
-            .unwrap_err()
-            .contains("KEY=VALUE"));
+        assert!(format_mcp_servers(&config)
+            .contains("remote  enabled  http  https://mcp.example.test/mcp"));
+        assert!(add_mcp_server(
+            &mut config,
+            "bad name",
+            vec!["x".to_string()],
+            Vec::new(),
+            None,
+            Vec::new()
+        )
+        .unwrap_err()
+        .contains("invalid server name"));
+        assert!(add_mcp_server(
+            &mut config,
+            "servers",
+            vec!["x".to_string()],
+            Vec::new(),
+            None,
+            Vec::new()
+        )
+        .unwrap_err()
+        .contains("reserved"));
+        assert!(add_mcp_server(
+            &mut config,
+            "empty",
+            Vec::new(),
+            Vec::new(),
+            None,
+            Vec::new()
+        )
+        .unwrap_err()
+        .contains("provide a command"));
+        assert!(add_mcp_server(
+            &mut config,
+            "badenv",
+            vec!["x".to_string()],
+            vec!["NOEQUALS".to_string()],
+            None,
+            Vec::new()
+        )
+        .unwrap_err()
+        .contains("KEY=VALUE"));
         assert!(add_mcp_server(
             &mut config,
             "both",

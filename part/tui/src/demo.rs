@@ -50,7 +50,11 @@ fn usage(input: u32, output: u32) -> StreamEvent {
     })
 }
 
-fn tool_call(id: &str, name: &str, arguments: serde_json::Value) -> Vec<Result<StreamEvent, ProviderError>> {
+fn tool_call(
+    id: &str,
+    name: &str,
+    arguments: serde_json::Value,
+) -> Vec<Result<StreamEvent, ProviderError>> {
     vec![
         Ok(StreamEvent::ToolCallStart {
             id: id.to_string(),
@@ -171,9 +175,9 @@ mod tests {
 
         let first = collect(script(0));
         assert!(matches!(&first[0], StreamEvent::ReasoningDelta { .. }));
-        assert!(first
-            .iter()
-            .any(|event| matches!(event, StreamEvent::ToolCallDone { name, .. } if name == "write")));
+        assert!(first.iter().any(
+            |event| matches!(event, StreamEvent::ToolCallDone { name, .. } if name == "write")
+        ));
         assert!(matches!(
             first.last(),
             Some(StreamEvent::Done {
@@ -182,12 +186,12 @@ mod tests {
         ));
 
         let second = collect(script(1));
-        assert!(second
-            .iter()
-            .any(|event| matches!(event, StreamEvent::ToolCallDone { name, .. } if name == "read")));
-        assert!(second
-            .iter()
-            .any(|event| matches!(event, StreamEvent::ToolCallDone { name, .. } if name == "todo")));
+        assert!(second.iter().any(
+            |event| matches!(event, StreamEvent::ToolCallDone { name, .. } if name == "read")
+        ));
+        assert!(second.iter().any(
+            |event| matches!(event, StreamEvent::ToolCallDone { name, .. } if name == "todo")
+        ));
 
         let final_turn = collect(script(2));
         let text: String = final_turn

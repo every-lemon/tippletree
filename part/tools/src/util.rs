@@ -13,10 +13,7 @@ pub fn truncate_output(text: &str, max_chars: usize) -> String {
 }
 
 pub fn first_lines(text: &str, max_lines: usize) -> String {
-    text.lines()
-        .take(max_lines)
-        .collect::<Vec<_>>()
-        .join("\n")
+    text.lines().take(max_lines).collect::<Vec<_>>().join("\n")
 }
 
 pub fn line_diff(old: &str, new: &str) -> String {
@@ -31,10 +28,7 @@ pub fn line_diff(old: &str, new: &str) -> String {
     }
     let mut old_end = old_lines.len();
     let mut new_end = new_lines.len();
-    while old_end > prefix
-        && new_end > prefix
-        && old_lines[old_end - 1] == new_lines[new_end - 1]
-    {
+    while old_end > prefix && new_end > prefix && old_lines[old_end - 1] == new_lines[new_end - 1] {
         old_end -= 1;
         new_end -= 1;
     }

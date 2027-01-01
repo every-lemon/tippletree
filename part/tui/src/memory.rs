@@ -30,7 +30,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let cwd = dir.display().to_string();
-        assert!(load_entries(&cwd).iter().all(|entry| entry.scope != MemoryScope::Project));
+        assert!(load_entries(&cwd)
+            .iter()
+            .all(|entry| entry.scope != MemoryScope::Project));
         let entry = add_entry(&cwd, MemoryScope::Project, "Prefer small diffs").unwrap();
         assert_eq!(entry.scope, MemoryScope::Project);
         let again = add_entry(&cwd, MemoryScope::Project, "Prefer small diffs").unwrap();

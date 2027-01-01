@@ -94,7 +94,10 @@ pub fn append_override(
     Ok(record)
 }
 
-pub fn log_override(report: &SecondOpinionReport, reason: &str) -> Result<std::path::PathBuf, String> {
+pub fn log_override(
+    report: &SecondOpinionReport,
+    reason: &str,
+) -> Result<std::path::PathBuf, String> {
     let path = override_log_path();
     append_override(&path, report, reason)?;
     Ok(path)
@@ -126,9 +129,16 @@ pub fn should_run(
         }
         "commit_or_pr" | "commit-or-pr" | "before_commit_or_pr" | "commit" | "pr" => {
             let text = format!("{task_prompt}\n{summary}").to_ascii_lowercase();
-            ["commit", "pull request", "merge request", "open a pr", "pr title", "push"]
-                .iter()
-                .any(|needle| text.contains(needle))
+            [
+                "commit",
+                "pull request",
+                "merge request",
+                "open a pr",
+                "pr title",
+                "push",
+            ]
+            .iter()
+            .any(|needle| text.contains(needle))
         }
         _ => true,
     }
@@ -353,13 +363,7 @@ async fn review_on_route(
     let text = tokio::time::timeout(timeout, collect)
         .await
         .map_err(|_| format!("timed out after {}s", timeout.as_secs()))??;
-    parse_reviewer_output(
-        &text,
-        &route.provider,
-        &route.model,
-        blocking,
-        warnings,
-    )
+    parse_reviewer_output(&text, &route.provider, &route.model, blocking, warnings)
 }
 
 pub async fn run_second_opinion(
@@ -591,7 +595,10 @@ mod tests {
         match outcome {
             SecondOpinionOutcome::Completed(report) => {
                 assert_eq!(report.model, "reviewer-2");
-                assert!(report.warnings.iter().any(|warning| warning.contains("failed")));
+                assert!(report
+                    .warnings
+                    .iter()
+                    .any(|warning| warning.contains("failed")));
                 assert!(!report.blocking);
             }
             other => panic!("expected fallback review, got {other:?}"),
@@ -603,15 +610,7 @@ mod tests {
         let slow = Arc::new(SlowProvider);
         let mut map = BTreeMap::new();
         map.insert("mock".to_string(), slow as Arc<dyn Provider>);
-        let outcome = run_second_opinion(
-            &timeout,
-            "Fix",
-            "Done",
-            "+line",
-            &routes(),
-            &map,
-        )
-        .await;
+        let outcome = run_second_opinion(&timeout, "Fix", "Done", "+line", &routes(), &map).await;
         assert!(matches!(
             outcome,
             SecondOpinionOutcome::Unavailable { warnings } if warnings.iter().any(|w| w.contains("timed out"))

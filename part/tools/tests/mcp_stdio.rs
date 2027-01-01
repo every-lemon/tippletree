@@ -3,9 +3,7 @@ use std::time::Duration;
 
 use serde_json::json;
 use tipple_config::{Config, McpServerConfig, Permission};
-use tipple_tools::{
-    load_mcp_servers, Execution, McpClient, McpError, ToolContext, ToolRegistry,
-};
+use tipple_tools::{load_mcp_servers, Execution, McpClient, McpError, ToolContext, ToolRegistry};
 
 fn mock_server() -> McpServerConfig {
     McpServerConfig {
@@ -75,7 +73,10 @@ async fn malformed_server_response_surfaces_an_error() {
         Err(error) => error,
     };
     assert!(
-        matches!(error, McpError::Timeout | McpError::Protocol(_) | McpError::Closed),
+        matches!(
+            error,
+            McpError::Timeout | McpError::Protocol(_) | McpError::Closed
+        ),
         "unexpected error: {error:?}"
     );
     let mut config = Config::default();
@@ -90,18 +91,12 @@ async fn malformed_server_response_surfaces_an_error() {
 #[tokio::test]
 async fn registers_prefixed_tools_and_applies_permissions() {
     let mut config = Config::default();
-    config
-        .mcp
-        .servers
-        .insert("mock".to_string(), mock_server());
+    config.mcp.servers.insert("mock".to_string(), mock_server());
     let mut registry = ToolRegistry::new();
     let report = load_mcp_servers(&registry, &config, Duration::from_secs(5)).await;
     assert_eq!(report.started, vec!["mock".to_string()]);
     assert!(report.errors.is_empty());
-    assert!(report
-        .tools
-        .iter()
-        .any(|name| name == "mcp__mock__echo"));
+    assert!(report.tools.iter().any(|name| name == "mcp__mock__echo"));
 
     let definition = registry
         .definitions()
@@ -128,9 +123,7 @@ async fn registers_prefixed_tools_and_applies_permissions() {
         }
         other => panic!("unexpected execution: {other:?}"),
     }
-    let failed = registry
-        .execute("mcp__mock__fail", json!({}), &ctx)
-        .await;
+    let failed = registry.execute("mcp__mock__fail", json!({}), &ctx).await;
     match failed {
         Execution::Completed(output) => {
             assert!(output.is_error);

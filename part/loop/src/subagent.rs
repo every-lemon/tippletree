@@ -7,11 +7,9 @@ use futures_util::future::join_all;
 use serde_json::{json, Value};
 use tipple_config::{AgentDefinition, AgentLoader, ModelRoleConfig, Permission};
 use tipple_provider::{Message, Provider, Role, StopReason, TokenUsage};
-use tipple_session::{Session, SessionStore};
-use tipple_tools::{
-    Tool, ToolContext, ToolDisplay, ToolError, ToolKind, ToolOutput, ToolRegistry,
-};
 use tipple_sandbox::Sandbox;
+use tipple_session::{Session, SessionStore};
+use tipple_tools::{Tool, ToolContext, ToolDisplay, ToolError, ToolKind, ToolOutput, ToolRegistry};
 
 use crate::agent::{AgentLoop, EventSink};
 use crate::cancel::Cancellation;
@@ -139,10 +137,7 @@ impl SubagentTool {
         }
     }
 
-    pub fn with_providers(
-        mut self,
-        providers: BTreeMap<String, Arc<dyn Provider>>,
-    ) -> Self {
+    pub fn with_providers(mut self, providers: BTreeMap<String, Arc<dyn Provider>>) -> Self {
         self.providers = providers
             .into_iter()
             .map(|(name, provider)| (name.to_ascii_lowercase(), provider))
@@ -401,9 +396,11 @@ impl SubagentTool {
             None if read_only => Some(vec!["read", "glob", "grep"]),
             None => None,
         };
-        let mut child_registry = self
-            .tools
-            .subset(include_refs.as_deref(), &["task", "parallel_tasks"], child_sandbox);
+        let mut child_registry = self.tools.subset(
+            include_refs.as_deref(),
+            &["task", "parallel_tasks"],
+            child_sandbox,
+        );
         for (tool, permission) in permissions {
             child_registry.set_permission(tool, permission);
         }
@@ -581,10 +578,7 @@ fn child_error_entry(index: usize, subagent_id: String, message: String) -> Valu
 }
 
 impl ParallelTasksTool {
-    pub fn with_providers(
-        mut self,
-        providers: BTreeMap<String, Arc<dyn Provider>>,
-    ) -> Self {
+    pub fn with_providers(mut self, providers: BTreeMap<String, Arc<dyn Provider>>) -> Self {
         self.inner = self.inner.with_providers(providers);
         self
     }
@@ -664,15 +658,19 @@ impl Tool for ParallelTasksTool {
             jobs.push((index, subagent_id, prompt, kind));
         }
         let inner = &self.inner;
-        let futures = jobs.into_iter().map(|(index, subagent_id, prompt, kind)| async move {
-            let result = match prompt {
-                Some(prompt) => inner
-                    .run_subagent(&prompt, &kind, subagent_id.clone(), "parallel_tasks")
-                    .await,
-                None => Err(ToolError::InvalidArgs("missing prompt".to_string())),
-            };
-            (index, subagent_id, result)
-        });
+        let futures = jobs
+            .into_iter()
+            .map(|(index, subagent_id, prompt, kind)| async move {
+                let result = match prompt {
+                    Some(prompt) => {
+                        inner
+                            .run_subagent(&prompt, &kind, subagent_id.clone(), "parallel_tasks")
+                            .await
+                    }
+                    None => Err(ToolError::InvalidArgs("missing prompt".to_string())),
+                };
+                (index, subagent_id, result)
+            });
         let results = join_all(futures).await;
         let mut entries = Vec::new();
         let mut total_usage = TokenUsage::default();
@@ -706,8 +704,7 @@ impl Tool for ParallelTasksTool {
         let is_error = entries
             .iter()
             .any(|entry| entry.get("status").and_then(Value::as_str) != Some("ok"));
-        let content = serde_json::to_string_pretty(&entries)
-            .unwrap_or_else(|_| "[]".to_string());
+        let content = serde_json::to_string_pretty(&entries).unwrap_or_else(|_| "[]".to_string());
         let preview = content.lines().take(10).collect::<Vec<_>>().join("\n");
         let display = ToolDisplay::new(ToolKind::Other, "parallel_tasks").with_preview(preview);
         let mut output = ToolOutput::new(content, display);
@@ -729,7 +726,9 @@ mod tests {
     use futures_util::StreamExt;
     use serde_json::json;
     use tipple_config::Permission;
-    use tipple_provider::{ChatRequest, ChatStream, ModelInfo, ProviderError, StreamEvent, TokenUsage};
+    use tipple_provider::{
+        ChatRequest, ChatStream, ModelInfo, ProviderError, StreamEvent, TokenUsage,
+    };
     use tipple_tools::{Execution, ToolRegistry};
 
     use crate::agent::AgentLoop;
@@ -793,7 +792,11 @@ mod tests {
             json!({"type": "object"})
         }
 
-        async fn execute(&self, _input: Value, _ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        async fn execute(
+            &self,
+            _input: Value,
+            _ctx: &ToolContext,
+        ) -> Result<ToolOutput, ToolError> {
             Ok(ToolOutput::new(
                 format!("{} ran", self.name),
                 ToolDisplay::new(ToolKind::Other, self.name),
@@ -821,7 +824,11 @@ mod tests {
             json!({"type": "object"})
         }
 
-        async fn execute(&self, _input: Value, _ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        async fn execute(
+            &self,
+            _input: Value,
+            _ctx: &ToolContext,
+        ) -> Result<ToolOutput, ToolError> {
             let current = self.active.fetch_add(1, AtomicOrdering::SeqCst) + 1;
             self.max_active.fetch_max(current, AtomicOrdering::SeqCst);
             self.barrier.wait().await;
@@ -849,7 +856,11 @@ mod tests {
             json!({"type": "object"})
         }
 
-        async fn execute(&self, _input: Value, _ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        async fn execute(
+            &self,
+            _input: Value,
+            _ctx: &ToolContext,
+        ) -> Result<ToolOutput, ToolError> {
             tokio::time::sleep(Duration::from_secs(10)).await;
             Ok(ToolOutput::new(
                 "slow done",
@@ -1000,7 +1011,10 @@ mod tests {
         );
         let context = ToolContext::new(".");
         let output = tool
-            .execute(json!({"prompt": "do the thing", "type": "general"}), &context)
+            .execute(
+                json!({"prompt": "do the thing", "type": "general"}),
+                &context,
+            )
             .await
             .unwrap();
         assert!(!output.is_error);
@@ -1028,7 +1042,10 @@ mod tests {
             None,
         );
         let output = tool
-            .execute(json!({"prompt": "do the thing", "type": "general"}), &context)
+            .execute(
+                json!({"prompt": "do the thing", "type": "general"}),
+                &context,
+            )
             .await
             .unwrap();
         assert!(!output.is_error);
@@ -1057,7 +1074,10 @@ mod tests {
         );
         let context = ToolContext::new(".");
         let output = tool
-            .execute(json!({"prompt": "do the thing", "type": "general"}), &context)
+            .execute(
+                json!({"prompt": "do the thing", "type": "general"}),
+                &context,
+            )
             .await
             .unwrap();
         assert!(!output.is_error);
@@ -1176,7 +1196,11 @@ mod tests {
     #[tokio::test]
     async fn loop_registers_task_tool_and_runs_subagent() {
         let provider = Arc::new(MockProvider::new(vec![
-            tool_events("call_1", "task", json!({"prompt": "sub", "type": "general"})),
+            tool_events(
+                "call_1",
+                "task",
+                json!({"prompt": "sub", "type": "general"}),
+            ),
             text_events("child done"),
             text_events("parent final"),
         ]));
@@ -1212,10 +1236,9 @@ mod tests {
             .unwrap_or_default();
         assert!(tool_result.contains("child done"));
         assert!(tool_result.contains("in /"));
-        assert!(events.iter().any(|event| matches!(
-            event,
-            AgentEvent::SubagentEvent { .. }
-        )));
+        assert!(events
+            .iter()
+            .any(|event| matches!(event, AgentEvent::SubagentEvent { .. })));
         assert!(registry.get("task").is_some());
         assert!(registry.get("parallel_tasks").is_some());
         let requests = provider.requests();
@@ -1335,7 +1358,11 @@ mod tests {
         assert_eq!(max_active.load(AtomicOrdering::SeqCst), 2);
         let entries: Value = serde_json::from_str(&output.content).unwrap();
         assert_eq!(entries.as_array().unwrap().len(), 2);
-        assert!(entries.as_array().unwrap().iter().all(|entry| entry["status"] == "ok"));
+        assert!(entries
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|entry| entry["status"] == "ok"));
         let events = drain(&mut rx);
         let mut ids = std::collections::BTreeSet::new();
         for event in &events {
@@ -1412,7 +1439,10 @@ mod tests {
         let entries = entries.as_array().unwrap();
         assert_eq!(entries[0]["status"], "ok");
         assert_eq!(entries[1]["status"], "error");
-        assert!(entries[1]["error"].as_str().unwrap().contains("unknown subagent type"));
+        assert!(entries[1]["error"]
+            .as_str()
+            .unwrap()
+            .contains("unknown subagent type"));
     }
 
     #[tokio::test]
@@ -1521,24 +1551,27 @@ mod tests {
         .unwrap()
         .unwrap();
         assert!(output.is_error);
-        assert!(output.content.contains("timed out"), "content: {}", output.content);
+        assert!(
+            output.content.contains("timed out"),
+            "content: {}",
+            output.content
+        );
     }
 
     #[tokio::test]
     async fn child_usage_and_cost_are_accounted_into_parent() {
         let provider = Arc::new(MockProvider::new(vec![
-            tool_events("call_1", "task", json!({"prompt": "sub", "type": "general"})),
+            tool_events(
+                "call_1",
+                "task",
+                json!({"prompt": "sub", "type": "general"}),
+            ),
             text_events("child done"),
             text_events("parent final"),
         ]));
         let registry = Arc::new(ToolRegistry::new());
         let config = LoopConfig::new("parent-model").with_pricing(1.0, 1.0);
-        let agent = AgentLoop::new(
-            provider.clone(),
-            registry,
-            config,
-            PathBuf::from("."),
-        );
+        let agent = AgentLoop::new(provider.clone(), registry, config, PathBuf::from("."));
         let cancel = Cancellation::new();
         let (mut rx, handle) = agent.run_in_background(vec![Message::user("go")], cancel);
         let outcome = handle.await.unwrap();
@@ -1575,7 +1608,10 @@ mod tests {
             .map(|tool| tool.name.clone())
             .collect();
         assert!(!names.contains(&"task".to_string()), "tools: {names:?}");
-        assert!(!names.contains(&"parallel_tasks".to_string()), "tools: {names:?}");
+        assert!(
+            !names.contains(&"parallel_tasks".to_string()),
+            "tools: {names:?}"
+        );
         assert_eq!(names, vec!["echo".to_string()]);
     }
 

@@ -18,10 +18,9 @@ jobs:
     timeout-minutes: 45
     env:
       CARGO_TERM_COLOR: always
-      RUSTUP_TOOLCHAIN: stable
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.93.1
         with:
           components: rustfmt, clippy
       - name: Cache cargo registry
@@ -34,7 +33,6 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-
       - name: Format
-        continue-on-error: true
         run: cargo fmt --all -- --check
       - name: Clippy
         run: cargo clippy --workspace --all-targets

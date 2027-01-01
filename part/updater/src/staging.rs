@@ -53,10 +53,7 @@ pub fn verify_sha256(bytes: &[u8], expected_hex: &str) -> Result<String, UpdateE
     let actual = sha256_hex(bytes);
     let expected = expected_hex.trim().to_ascii_lowercase();
     if actual != expected {
-        return Err(UpdateError::ChecksumMismatch {
-            expected,
-            actual,
-        });
+        return Err(UpdateError::ChecksumMismatch { expected, actual });
     }
     Ok(actual)
 }
@@ -149,7 +146,6 @@ mod tests {
         assert!(matches!(err, UpdateError::ChecksumMismatch { .. }));
     }
 
-
     #[test]
     fn extract_binary_from_tar_gz() {
         let archive = test_archive(&[("tipple", b"binary-payload"), ("LICENSE", b"mit")]);
@@ -177,9 +173,7 @@ mod tests {
             header.set_size(content.len() as u64);
             header.set_mode(0o755);
             header.set_cksum();
-            builder
-                .append_data(&mut header, *name, *content)
-                .unwrap();
+            builder.append_data(&mut header, *name, *content).unwrap();
         }
         let tar_bytes = builder.into_inner().unwrap();
         let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
@@ -201,7 +195,10 @@ mod tests {
         let paths = stage(&fs, &dir, &manifest, b"binary-bytes", "checksums").unwrap();
         assert!(paths.dir.is_dir());
         assert_eq!(std::fs::read(&paths.binary).unwrap(), b"binary-bytes");
-        assert_eq!(std::fs::read_to_string(&paths.checksums).unwrap(), "checksums");
+        assert_eq!(
+            std::fs::read_to_string(&paths.checksums).unwrap(),
+            "checksums"
+        );
         let loaded = read_manifest(&fs, &dir).unwrap();
         assert_eq!(loaded, manifest);
         cleanup_staging(&fs, &dir);

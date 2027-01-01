@@ -23,15 +23,15 @@ pub use event::{AgentEvent, PermissionRequest};
 pub use hooks::{
     matcher_matches, HookEngine, HookOutcome, HookReport, HookStatus, MAX_HOOK_OUTPUT_BYTES,
 };
+pub use long_session::{
+    load_state as load_long_session_state, now_ms, run_long_session, state_path as long_state_path,
+    LongSessionOptions, LongSessionOutcome, LongSessionState, GOAL_MARKER,
+};
 pub use routing::{reasoning_budget, resolve_role_routes, ModelRole, Route};
 pub use second_opinion::{
     append_override, collect_workspace_diff, log_override, override_log_path, reviewer_routes,
     run_second_opinion, should_run, SecondOpinionFinding, SecondOpinionOutcome,
     SecondOpinionOverrideRecord, SecondOpinionReport,
-};
-pub use long_session::{
-    load_state as load_long_session_state, now_ms, run_long_session, state_path as long_state_path,
-    LongSessionOptions, LongSessionOutcome, LongSessionState, GOAL_MARKER,
 };
 pub use skills::{register_skill_tool, SkillTool};
 pub use subagent::{ParallelTasksTool, SubagentTool, SubagentType};

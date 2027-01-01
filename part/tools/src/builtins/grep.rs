@@ -5,10 +5,10 @@ use regex::Regex;
 use serde_json::{json, Value};
 
 use crate::registry::Tool;
-use tipple_config::Permission;
 use crate::types::{ToolContext, ToolDisplay, ToolError, ToolKind, ToolOutput};
-use tipple_sandbox::PathMode;
 use crate::util::{first_lines, path_to_display, walk_files};
+use tipple_config::Permission;
+use tipple_sandbox::PathMode;
 
 const MAX_MATCHES: usize = 500;
 

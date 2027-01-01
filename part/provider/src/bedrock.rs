@@ -182,8 +182,7 @@ impl BedrockProvider {
             ("content-type".to_string(), "application/json".to_string()),
             ("accept".to_string(), accept.to_string()),
         ];
-        let headers =
-            self.authorization_headers(method, endpoint, path, &extra_headers, payload);
+        let headers = self.authorization_headers(method, endpoint, path, &extra_headers, payload);
         let url = format!("{endpoint}{path}");
         let client = if let Some(body) = body {
             self.client.post(url).body(body.to_vec())
@@ -209,7 +208,11 @@ impl BedrockProvider {
                 .and_then(|value| value.to_str().ok())
                 .map(str::to_string);
             let body = response.text().await.unwrap_or_default();
-            return Err(crate::provider::status_error(status, body, retry_after.as_deref()));
+            return Err(crate::provider::status_error(
+                status,
+                body,
+                retry_after.as_deref(),
+            ));
         }
         Ok(response)
     }
@@ -322,10 +325,7 @@ pub fn build_converse_body(request: &ChatRequest) -> Value {
         inference.insert("temperature".to_string(), json!(temperature));
     }
     if !request.stop_sequences.is_empty() {
-        inference.insert(
-            "stopSequences".to_string(),
-            json!(request.stop_sequences),
-        );
+        inference.insert("stopSequences".to_string(), json!(request.stop_sequences));
     }
     if !inference.is_empty() {
         body.insert("inferenceConfig".to_string(), Value::Object(inference));
@@ -425,10 +425,7 @@ impl BedrockDecoder {
                         }));
                     }
                 }
-                if let Some(partial) = content
-                    .pointer("/toolUse/input")
-                    .and_then(Value::as_str)
-                {
+                if let Some(partial) = content.pointer("/toolUse/input").and_then(Value::as_str) {
                     if let Some(accumulator) = self.tool_calls.get_mut(&index) {
                         accumulator.raw.push_str(partial);
                         out.push(Ok(StreamEvent::ToolCallDelta {
@@ -508,7 +505,9 @@ impl BedrockDecoder {
                 let (message, _) = parse_error_payload(error, key);
                 let retryable = matches!(
                     key,
-                    "throttlingException" | "internalServerException" | "serviceUnavailableException"
+                    "throttlingException"
+                        | "internalServerException"
+                        | "serviceUnavailableException"
                 );
                 self.error_sent = true;
                 out.push(Ok(StreamEvent::Error { message, retryable }));
@@ -608,8 +607,8 @@ impl Provider for BedrockProvider {
 
     async fn stream_chat(&self, request: ChatRequest) -> Result<ChatStream, ProviderError> {
         let body = build_converse_body(&request);
-        let body_bytes = serde_json::to_vec(&body)
-            .map_err(|err| ProviderError::Parse(err.to_string()))?;
+        let body_bytes =
+            serde_json::to_vec(&body).map_err(|err| ProviderError::Parse(err.to_string()))?;
         let path = format!("/model/{}/converse-stream", request.model);
         let endpoint = self.runtime_endpoint.clone();
         let response = self
@@ -634,7 +633,10 @@ mod tests {
     use crate::types::Message;
     use bytes::Bytes;
 
-    fn collect(decoder: &mut BedrockDecoder, payloads: &[&str]) -> Vec<Result<StreamEvent, ProviderError>> {
+    fn collect(
+        decoder: &mut BedrockDecoder,
+        payloads: &[&str],
+    ) -> Vec<Result<StreamEvent, ProviderError>> {
         let mut out = Vec::new();
         for payload in payloads {
             out.extend(decoder.decode_payload(payload.as_bytes()));
@@ -661,10 +663,7 @@ mod tests {
                     Role::Assistant,
                     vec![Content::tool_use("t1", "shell", json!({"cmd": "ls"}))],
                 ),
-                Message::new(
-                    Role::Tool,
-                    vec![Content::tool_result("t1", "out", false)],
-                ),
+                Message::new(Role::Tool, vec![Content::tool_result("t1", "out", false)]),
             ],
             system: Some("system".to_string()),
             tools: vec![crate::types::ToolDef {
@@ -679,8 +678,14 @@ mod tests {
         };
         let body = build_converse_body(&request);
         assert_eq!(body["system"][0]["text"], "system");
-        assert_eq!(body["messages"][1]["content"][0]["toolUse"]["name"], "shell");
-        assert_eq!(body["messages"][2]["content"][0]["toolResult"]["toolUseId"], "t1");
+        assert_eq!(
+            body["messages"][1]["content"][0]["toolUse"]["name"],
+            "shell"
+        );
+        assert_eq!(
+            body["messages"][2]["content"][0]["toolResult"]["toolUseId"],
+            "t1"
+        );
         assert_eq!(body["toolConfig"]["tools"][0]["toolSpec"]["name"], "shell");
         assert_eq!(body["inferenceConfig"]["maxTokens"], 128);
     }
@@ -710,7 +715,9 @@ mod tests {
                 name: "shell".to_string()
             }
         );
-        assert!(matches!(&events[1], StreamEvent::ToolCallDelta { arguments_delta, .. } if arguments_delta == "{\"cmd\":"));
+        assert!(
+            matches!(&events[1], StreamEvent::ToolCallDelta { arguments_delta, .. } if arguments_delta == "{\"cmd\":")
+        );
         assert_eq!(
             events[3],
             StreamEvent::ToolCallDone {
@@ -721,7 +728,9 @@ mod tests {
         );
         assert!(matches!(&events[4], StreamEvent::TextDelta { text } if text == "done"));
         assert!(matches!(&events[5], StreamEvent::ReasoningDelta { text } if text == "hmm"));
-        assert!(matches!(&events[6], StreamEvent::Usage(usage) if usage.input_tokens == 10 && usage.output_tokens == 5 && usage.cache_read_input_tokens == 2));
+        assert!(
+            matches!(&events[6], StreamEvent::Usage(usage) if usage.input_tokens == 10 && usage.output_tokens == 5 && usage.cache_read_input_tokens == 2)
+        );
         let tail = decoder.finish();
         assert!(matches!(
             tail.last(),
@@ -792,7 +801,10 @@ mod tests {
         let provider = BedrockProvider::new(credentials);
         assert_eq!(provider.name(), "bedrock");
         assert_eq!(provider.region(), "us-west-2");
-        assert_eq!(provider.foundation_models_endpoint(), "https://bedrock.us-west-2.amazonaws.com/foundation-models");
+        assert_eq!(
+            provider.foundation_models_endpoint(),
+            "https://bedrock.us-west-2.amazonaws.com/foundation-models"
+        );
         assert_eq!(
             provider.converse_endpoint("amazon.nova-pro-v1:0"),
             "https://bedrock-runtime.us-west-2.amazonaws.com/model/amazon.nova-pro-v1:0/converse-stream"
@@ -812,7 +824,8 @@ mod tests {
             frame.extend_from_slice(&0u32.to_be_bytes());
             frame
         };
-        let source = futures_util::stream::iter(vec![Ok::<Bytes, reqwest::Error>(Bytes::from(frame))]);
+        let source =
+            futures_util::stream::iter(vec![Ok::<Bytes, reqwest::Error>(Bytes::from(frame))]);
         let mut stream = event_stream_response(source, BedrockDecoder::new());
         let first = stream.next().await.unwrap().unwrap();
         assert_eq!(

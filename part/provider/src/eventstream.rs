@@ -18,9 +18,12 @@ impl EventStreamDecoder {
             if self.buffer.len() < 12 {
                 break;
             }
-            let total_length =
-                u32::from_be_bytes([self.buffer[0], self.buffer[1], self.buffer[2], self.buffer[3]])
-                    as usize;
+            let total_length = u32::from_be_bytes([
+                self.buffer[0],
+                self.buffer[1],
+                self.buffer[2],
+                self.buffer[3],
+            ]) as usize;
             let headers_length = u32::from_be_bytes([
                 self.buffer[4],
                 self.buffer[5],
@@ -88,8 +91,14 @@ mod tests {
     fn decodes_multiple_frames() {
         let mut decoder = EventStreamDecoder::new();
         let mut stream = Vec::new();
-        stream.extend(build_frame(&string_header(":event-type", "chunk"), b"{\"a\":1}"));
-        stream.extend(build_frame(&string_header(":event-type", "chunk"), b"{\"b\":2}"));
+        stream.extend(build_frame(
+            &string_header(":event-type", "chunk"),
+            b"{\"a\":1}",
+        ));
+        stream.extend(build_frame(
+            &string_header(":event-type", "chunk"),
+            b"{\"b\":2}",
+        ));
         let payloads = decoder.push(&stream);
         assert_eq!(payloads.len(), 2);
         assert_eq!(payloads[0], b"{\"a\":1}".to_vec());

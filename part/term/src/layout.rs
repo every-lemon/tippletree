@@ -230,7 +230,11 @@ mod tests {
         let area = Rect::new(0, 0, 120, 1);
         let parts = split_horizontal(
             area,
-            &[Constraint::Length(20), Constraint::Fill(1), Constraint::Fill(2)],
+            &[
+                Constraint::Length(20),
+                Constraint::Fill(1),
+                Constraint::Fill(2),
+            ],
         );
         assert_eq!(parts[0].width, 20);
         assert_eq!(parts[1].width, 33);
@@ -253,8 +257,9 @@ mod tests {
     fn nested_layouts_split_sub_rectangles() {
         let area = Rect::new(1, 1, 80, 24);
         let outer = Layout::vertical(vec![Constraint::Length(1), Constraint::Fill(1)]).split(area);
-        let inner = Layout::horizontal(vec![Constraint::Percentage(50), Constraint::Percentage(50)])
-            .split(outer[1]);
+        let inner =
+            Layout::horizontal(vec![Constraint::Percentage(50), Constraint::Percentage(50)])
+                .split(outer[1]);
         assert_eq!(outer[0], Rect::new(1, 1, 80, 1));
         assert_eq!(inner[0], Rect::new(1, 2, 40, 23));
         assert_eq!(inner[1], Rect::new(41, 2, 40, 23));

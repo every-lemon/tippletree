@@ -57,7 +57,14 @@ fn mcp_add_list_test_remove_round_trip() {
     let added = run_tipple(
         &root,
         &[
-            "mcp", "add", "demo", "--env", "TOKEN=value", "--", script_text, "--flag",
+            "mcp",
+            "add",
+            "demo",
+            "--env",
+            "TOKEN=value",
+            "--",
+            script_text,
+            "--flag",
         ],
     );
     assert!(
@@ -67,7 +74,8 @@ fn mcp_add_list_test_remove_round_trip() {
         String::from_utf8_lossy(&added.stderr)
     );
     assert!(String::from_utf8_lossy(&added.stdout).contains("added MCP server demo"));
-    let config = fs::read_to_string(root.join("config").join("tippletree").join("config.toml")).unwrap();
+    let config =
+        fs::read_to_string(root.join("config").join("tippletree").join("config.toml")).unwrap();
     assert!(config.contains("[mcp.demo]"), "config: {config}");
     assert!(config.contains("TOKEN = \"value\""), "config: {config}");
     assert!(config.contains("--flag"), "config: {config}");
@@ -75,7 +83,10 @@ fn mcp_add_list_test_remove_round_trip() {
     let listed = run_tipple(&root, &["mcp", "list"]);
     let list_text = String::from_utf8_lossy(&listed.stdout);
     assert!(listed.status.success());
-    assert!(list_text.contains("demo  enabled  stdio"), "list: {list_text}");
+    assert!(
+        list_text.contains("demo  enabled  stdio"),
+        "list: {list_text}"
+    );
     assert!(list_text.contains(script_text), "list: {list_text}");
 
     let tested = run_tipple(&root, &["mcp", "test", "demo"]);
@@ -85,8 +96,14 @@ fn mcp_add_list_test_remove_round_trip() {
         "stdout: {test_text} stderr: {}",
         String::from_utf8_lossy(&tested.stderr)
     );
-    assert!(test_text.contains("MCP server demo connected: 2 tools"), "test: {test_text}");
-    assert!(test_text.contains("mcp__demo__echo - Echo text"), "test: {test_text}");
+    assert!(
+        test_text.contains("MCP server demo connected: 2 tools"),
+        "test: {test_text}"
+    );
+    assert!(
+        test_text.contains("mcp__demo__echo - Echo text"),
+        "test: {test_text}"
+    );
 
     let removed = run_tipple(&root, &["mcp", "remove", "demo"]);
     assert!(removed.status.success());
@@ -122,9 +139,16 @@ fn mcp_add_http_server_and_list_it() {
     );
     let listed = run_tipple(&root, &["mcp", "list"]);
     let text = String::from_utf8_lossy(&listed.stdout);
-    assert!(text.contains("remote  enabled  http  https://mcp.example.test/mcp"), "list: {text}");
-    let config = fs::read_to_string(root.join("config").join("tippletree").join("config.toml")).unwrap();
+    assert!(
+        text.contains("remote  enabled  http  https://mcp.example.test/mcp"),
+        "list: {text}"
+    );
+    let config =
+        fs::read_to_string(root.join("config").join("tippletree").join("config.toml")).unwrap();
     assert!(config.contains("transport = \"http\""), "config: {config}");
-    assert!(config.contains("https://mcp.example.test/mcp"), "config: {config}");
+    assert!(
+        config.contains("https://mcp.example.test/mcp"),
+        "config: {config}"
+    );
     let _ = fs::remove_dir_all(&root);
 }

@@ -62,8 +62,14 @@ impl QualityCommand {
     }
 }
 
-pub fn detect_lint(cwd: &Path, override_command: Option<&str>) -> Option<(QualityCommand, LintKind)> {
-    if let Some(command) = override_command.map(str::trim).filter(|value| !value.is_empty()) {
+pub fn detect_lint(
+    cwd: &Path,
+    override_command: Option<&str>,
+) -> Option<(QualityCommand, LintKind)> {
+    if let Some(command) = override_command
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
         let argv = tipple_config::split_arguments(command);
         if let Some((program, args)) = argv.split_first() {
             return Some((
@@ -92,7 +98,8 @@ pub fn detect_lint(cwd: &Path, override_command: Option<&str>) -> Option<(Qualit
             LintKind::Eslint,
         ));
     }
-    if has_python_project(cwd) || cwd.join("ruff.toml").exists() || cwd.join(".ruff.toml").exists() {
+    if has_python_project(cwd) || cwd.join("ruff.toml").exists() || cwd.join(".ruff.toml").exists()
+    {
         return Some((
             QualityCommand::new(
                 "ruff",
@@ -111,8 +118,14 @@ pub fn detect_lint(cwd: &Path, override_command: Option<&str>) -> Option<(Qualit
     None
 }
 
-pub fn detect_coverage(cwd: &Path, override_command: Option<&str>) -> Option<(QualityCommand, CoverageKind)> {
-    if let Some(command) = override_command.map(str::trim).filter(|value| !value.is_empty()) {
+pub fn detect_coverage(
+    cwd: &Path,
+    override_command: Option<&str>,
+) -> Option<(QualityCommand, CoverageKind)> {
+    if let Some(command) = override_command
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
         let argv = tipple_config::split_arguments(command);
         if let Some((program, args)) = argv.split_first() {
             return Some((
@@ -149,7 +162,12 @@ pub fn detect_coverage(cwd: &Path, override_command: Option<&str>) -> Option<(Qu
         return Some((
             QualityCommand::new(
                 "npm",
-                &["test", "--", "--coverage", "--coverageReporters=json-summary"],
+                &[
+                    "test",
+                    "--",
+                    "--coverage",
+                    "--coverageReporters=json-summary",
+                ],
                 "npm test coverage",
             ),
             CoverageKind::JestSummary,
@@ -157,11 +175,7 @@ pub fn detect_coverage(cwd: &Path, override_command: Option<&str>) -> Option<(Qu
     }
     if has_python_project(cwd) {
         return Some((
-            QualityCommand::new(
-                "pytest",
-                &["--cov", "--cov-report=json"],
-                "pytest coverage",
-            ),
+            QualityCommand::new("pytest", &["--cov", "--cov-report=json"], "pytest coverage"),
             CoverageKind::PytestCov,
         ));
     }
@@ -185,9 +199,14 @@ fn has_eslint_config(cwd: &Path) -> bool {
 }
 
 fn has_python_project(cwd: &Path) -> bool {
-    ["pyproject.toml", "setup.py", "setup.cfg", "requirements.txt"]
-        .iter()
-        .any(|name| cwd.join(name).exists())
+    [
+        "pyproject.toml",
+        "setup.py",
+        "setup.cfg",
+        "requirements.txt",
+    ]
+    .iter()
+    .any(|name| cwd.join(name).exists())
 }
 
 pub async fn run_command(
@@ -207,7 +226,12 @@ pub async fn run_command(
         .spawn()
         .map_err(|err| format!("{} is not available: {err}", command.program))?;
     let timeout = if timeout_ms == 0 { 120_000 } else { timeout_ms };
-    let output = match tokio::time::timeout(Duration::from_millis(timeout), child.wait_with_output()).await {
+    let output = match tokio::time::timeout(
+        Duration::from_millis(timeout),
+        child.wait_with_output(),
+    )
+    .await
+    {
         Ok(Ok(output)) => output,
         Ok(Err(err)) => return Err(format!("{} failed: {err}", command.program)),
         Err(_) => return Err(format!("{} timed out after {timeout} ms", command.label)),
@@ -250,7 +274,10 @@ pub fn parse_ruff(stdout: &str) -> Vec<LintIssue> {
         .map(|item| {
             let location = item.get("location");
             LintIssue {
-                file: item.get("filename").and_then(Value::as_str).map(str::to_string),
+                file: item
+                    .get("filename")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
                 line: location
                     .and_then(|value| value.get("row"))
                     .and_then(Value::as_u64)
@@ -280,7 +307,10 @@ pub fn parse_eslint(stdout: &str) -> Vec<LintIssue> {
     };
     let mut issues = Vec::new();
     for file in files {
-        let path = file.get("filePath").and_then(Value::as_str).map(str::to_string);
+        let path = file
+            .get("filePath")
+            .and_then(Value::as_str)
+            .map(str::to_string);
         let Some(messages) = file.get("messages").and_then(Value::as_array) else {
             continue;
         };
@@ -298,7 +328,10 @@ pub fn parse_eslint(stdout: &str) -> Vec<LintIssue> {
                     .and_then(Value::as_u64)
                     .map(|value| value as u32),
                 level: level.to_string(),
-                code: message.get("ruleId").and_then(Value::as_str).map(str::to_string),
+                code: message
+                    .get("ruleId")
+                    .and_then(Value::as_str)
+                    .map(str::to_string),
                 message: message
                     .get("message")
                     .and_then(Value::as_str)
@@ -321,7 +354,11 @@ pub fn parse_file_line_issues(text: &str) -> Vec<LintIssue> {
         let Some(captures) = pattern.as_ref().and_then(|regex| regex.captures(line)) else {
             continue;
         };
-        let message = captures.get(4).map(|value| value.as_str()).unwrap_or("").to_string();
+        let message = captures
+            .get(4)
+            .map(|value| value.as_str())
+            .unwrap_or("")
+            .to_string();
         let lower = message.to_ascii_lowercase();
         let level = if lower.starts_with("error") || lower.contains(" error") {
             "error"
@@ -332,8 +369,12 @@ pub fn parse_file_line_issues(text: &str) -> Vec<LintIssue> {
         };
         issues.push(LintIssue {
             file: captures.get(1).map(|value| value.as_str().to_string()),
-            line: captures.get(2).and_then(|value| value.as_str().parse::<u32>().ok()),
-            column: captures.get(3).and_then(|value| value.as_str().parse::<u32>().ok()),
+            line: captures
+                .get(2)
+                .and_then(|value| value.as_str().parse::<u32>().ok()),
+            column: captures
+                .get(3)
+                .and_then(|value| value.as_str().parse::<u32>().ok()),
             level: level.to_string(),
             code: None,
             message,
@@ -348,12 +389,17 @@ pub async fn run_lint(
     timeout_ms: u64,
 ) -> Result<Value, String> {
     let Some((command, kind)) = detect_lint(cwd, override_command) else {
-        return Err("no lint tool detected (looked for Cargo.toml, eslint, ruff, go.mod)".to_string());
+        return Err(
+            "no lint tool detected (looked for Cargo.toml, eslint, ruff, go.mod)".to_string(),
+        );
     };
     let (ok, stdout, stderr) = run_command(cwd, &command, timeout_ms).await?;
     let issues = parse_lint(kind, &stdout);
     let errors = issues.iter().filter(|issue| issue.level == "error").count();
-    let warnings = issues.iter().filter(|issue| issue.level == "warning").count();
+    let warnings = issues
+        .iter()
+        .filter(|issue| issue.level == "warning")
+        .count();
     Ok(json!({
         "ok": ok && errors == 0,
         "tool": command.label,
@@ -365,7 +411,11 @@ pub async fn run_lint(
     }))
 }
 
-pub fn parse_coverage(kind: CoverageKind, stdout: &str, artifact: Option<&str>) -> Result<Value, String> {
+pub fn parse_coverage(
+    kind: CoverageKind,
+    stdout: &str,
+    artifact: Option<&str>,
+) -> Result<Value, String> {
     match kind {
         CoverageKind::LlvmCov => parse_llvm_cov(stdout),
         CoverageKind::PytestCov => parse_pytest_cov(artifact.unwrap_or(stdout)),
@@ -433,7 +483,8 @@ fn parse_pytest_cov(contents: &str) -> Result<Value, String> {
 }
 
 fn parse_go_cover(profile: &str) -> Result<Value, String> {
-    let mut totals: std::collections::BTreeMap<String, (u64, u64)> = std::collections::BTreeMap::new();
+    let mut totals: std::collections::BTreeMap<String, (u64, u64)> =
+        std::collections::BTreeMap::new();
     let mut statements_total = 0u64;
     let mut statements_covered = 0u64;
     for line in profile.lines() {
@@ -442,11 +493,16 @@ fn parse_go_cover(profile: &str) -> Result<Value, String> {
             continue;
         }
         let mut fields = line.split_whitespace();
-        let Some(location) = fields.next() else { continue };
+        let Some(location) = fields.next() else {
+            continue;
+        };
         let Some(statements) = fields.next().and_then(|value| value.parse::<u64>().ok()) else {
             continue;
         };
-        let count = fields.next().and_then(|value| value.parse::<u64>().ok()).unwrap_or(0);
+        let count = fields
+            .next()
+            .and_then(|value| value.parse::<u64>().ok())
+            .unwrap_or(0);
         let file = location.split(':').next().unwrap_or(location).to_string();
         let entry = totals.entry(file).or_insert((0, 0));
         entry.0 += statements;
@@ -621,7 +677,8 @@ mod tests {
 
     #[test]
     fn detects_project_lint_and_coverage() {
-        let dir = std::env::temp_dir().join(format!("tipple-quality-detect-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("tipple-quality-detect-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("go.mod"), "module example.com/app\n").unwrap();

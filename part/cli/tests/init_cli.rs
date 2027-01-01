@@ -33,9 +33,16 @@ fn init_scaffolds_project_and_preserves_files_without_force() {
     let root = temp_root("project");
     let work = root.join("work");
     let output = run_tipple(&root, &["init"]);
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("initialized TippleTree project"), "{stdout}");
+    assert!(
+        stdout.contains("initialized TippleTree project"),
+        "{stdout}"
+    );
     assert!(work.join(".tippletree").join("agents").is_dir());
     assert!(work.join(".tippletree").join("commands").is_dir());
     assert!(work.join(".tippletree").join("skills").is_dir());
@@ -46,11 +53,16 @@ fn init_scaffolds_project_and_preserves_files_without_force() {
     let second = run_tipple(&root, &["init"]);
     assert!(second.status.success());
     assert!(String::from_utf8_lossy(&second.stdout).contains("kept existing"));
-    assert_eq!(fs::read_to_string(&agents).unwrap(), "custom instructions\n");
+    assert_eq!(
+        fs::read_to_string(&agents).unwrap(),
+        "custom instructions\n"
+    );
     let forced = run_tipple(&root, &["init", "--force"]);
     assert!(forced.status.success());
     assert!(String::from_utf8_lossy(&forced.stdout).contains("overwritten"));
-    assert!(fs::read_to_string(&agents).unwrap().contains("# Project instructions"));
+    assert!(fs::read_to_string(&agents)
+        .unwrap()
+        .contains("# Project instructions"));
     let _ = fs::remove_dir_all(&root);
 }
 
@@ -58,7 +70,11 @@ fn init_scaffolds_project_and_preserves_files_without_force() {
 fn init_global_creates_config_and_directories() {
     let root = temp_root("global");
     let output = run_tipple(&root, &["init", "--global"]);
-    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     let config_dir = root.join("config").join("tippletree");
     assert!(config_dir.join("agents").is_dir());
     assert!(config_dir.join("commands").is_dir());
