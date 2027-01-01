@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
+use tipple_config::Permission;
 use tipple_loop::event::AgentEvent;
 use tipple_loop::replay::Recorder;
 use tipple_loop::replay::{render_transcript, replay_fixture, ReplayOutcome, SessionFixture};
@@ -10,7 +11,7 @@ use tipple_loop::{AgentLoop, Cancellation, LoopConfig};
 use tipple_provider::{
     ChatRequest, ChatStream, ModelInfo, Provider, ProviderError, StopReason, StreamEvent,
 };
-use tipple_tools::{Permission, Tool, ToolContext, ToolDisplay, ToolError, ToolKind, ToolOutput};
+use tipple_tools::{Tool, ToolContext, ToolDisplay, ToolError, ToolKind, ToolOutput};
 
 fn scratch_dir(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!("tipple-replay-{name}-{}", std::process::id()));
