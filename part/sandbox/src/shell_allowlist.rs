@@ -228,13 +228,6 @@ fn parse_command(command: &str) -> Result<Vec<String>, String> {
             '$' if chars.peek() == Some(&'(') => {
                 return Err("command substitution requires approval".to_string())
             }
-            '>' | '<' => {
-                if chars.peek() == Some(&'&') {
-                    current.push(character);
-                } else {
-                    return Err("redirection requires approval".to_string());
-                }
-            }
             '(' | ')' => return Err("subshell syntax requires approval".to_string()),
             '>' | '<' => {
                 let next = chars.peek().copied();
