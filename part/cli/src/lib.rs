@@ -339,6 +339,12 @@ pub enum DbAction {
             help = "Allow modifying statements (needs a read-write connection)"
         )]
         write: bool,
+        #[arg(
+            long,
+            default_value_t = 30000,
+            help = "Query timeout in milliseconds (max 300000)"
+        )]
+        timeout_ms: u64,
     },
     #[command(about = "Draft or apply a migration from a desired schema file")]
     Migrate {
