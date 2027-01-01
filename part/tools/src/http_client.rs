@@ -259,10 +259,11 @@ fn redirect_policy(
         if let Err(message) = check_redirect_target(&policy, hops, attempt.url().as_str()) {
             return attempt.error(message);
         }
-        if guarded && !same_host(&origin_host, attempt.url().as_str()) {
+        let target = attempt.url().as_str().to_string();
+        if guarded && !same_host(&origin_host, &target) {
+            let host = url_host(&target).unwrap_or_default();
             return attempt.error(format!(
-                "refusing to follow a redirect to another host ({}) with credentials attached",
-                url_host(attempt.url().as_str()).unwrap_or_default()
+                "refusing to follow a redirect to another host ({host}) with credentials attached"
             ));
         }
         attempt.follow()
