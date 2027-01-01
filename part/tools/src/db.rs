@@ -295,11 +295,10 @@ fn redact_query(input: &str) -> String {
             let Some((key, _)) = pair.split_once('=') else {
                 return pair.to_string();
             };
-            match key.to_ascii_lowercase().as_str() {
-                "password" | "pass" | "pwd" | "secret" | "token" | "api_key" | "api-key" => {
-                    format!("{key}=***")
-                }
-                _ => pair.to_string(),
+            if sensitive_query_key(&key) {
+                format!("{key}=***")
+            } else {
+                pair.to_string()
             }
         })
         .collect::<Vec<_>>()
@@ -310,21 +309,29 @@ fn redact_query(input: &str) -> String {
     }
 }
 
-fn extract_secret(target: &str) -> Option<String> {
-    let parsed = reqwest::Url::parse(target).ok()?;
+fn sensitive_query_key(key: &str) -> bool {
+    matches!(
+        key.trim().to_ascii_lowercase().as_str(),
+        "password" | "pass" | "pwd" | "secret" | "token" | "api_key" | "api-key" | "apikey"
+    )
+}
+
+fn extract_secrets(target: &str) -> Vec<String> {
+    let Ok(parsed) = reqwest::Url::parse(target) else {
+        return Vec::new();
+    };
+    let mut secrets = Vec::new();
     if let Some(password) = parsed.password() {
-        return Some(password.to_string());
-    }
-    for (key, value) in parsed.query_pairs() {
-        let key = key.to_ascii_lowercase();
-        if matches!(
-            key.as_str(),
-            "password" | "pass" | "pwd" | "secret" | "token"
-        ) {
-            return Some(value.to_string());
+        if !password.is_empty() {
+            secrets.push(password.to_string());
         }
     }
-    None
+    for (key, value) in parsed.query_pairs() {
+        if sensitive_query_key(&key) && !value.is_empty() {
+            secrets.push(value.to_string());
+        }
+    }
+    secrets
 }
 
 pub fn sanitize_message(message: &str, connection: &DatabaseConnection) -> String {
@@ -332,10 +339,8 @@ pub fn sanitize_message(message: &str, connection: &DatabaseConnection) -> Strin
     if !connection.target.is_empty() {
         out = out.replace(&connection.target, &connection.display);
     }
-    if let Some(secret) = extract_secret(&connection.target) {
-        if !secret.is_empty() {
-            out = out.replace(&secret, "***");
-        }
+    for secret in extract_secrets(&connection.target) {
+        out = out.replace(&secret, "***");
     }
     out
 }
@@ -1124,6 +1129,29 @@ mod tests {
         assert_eq!(connection.display, "postgres://user:***@db.example/app");
         assert!(connection.read_only);
         assert!(!connection.label().contains("secret"));
+    }
+
+    #[test]
+    fn sanitize_message_masks_every_query_secret() {
+        let root = Path::new("/tmp/db-test");
+        let mut config = Config::default();
+        config.databases.insert(
+            "api".to_string(),
+            tipple_config::DatabaseConfig {
+                url: "postgres://user:pw1@db.example/app?api_key=key1&token=tok1".to_string(),
+                read_only: true,
+            },
+        );
+        let connection = DatabaseConnection::resolve("api", &config, root).unwrap();
+        let cleaned = sanitize_message("failed calling db.example with pw1 key1 tok1", &connection);
+        assert!(!cleaned.contains("pw1"));
+        assert!(!cleaned.contains("key1"));
+        assert!(!cleaned.contains("tok1"));
+        assert!(cleaned.contains("***"));
+        assert_eq!(
+            redact_url("postgres://db.example/app?api-key=key1"),
+            "postgres://db.example/app?api-key=***"
+        );
     }
 
     #[test]

@@ -83,6 +83,34 @@ Example:
 
 runs only the matching tests and returns the same report shape.
 
+## Running only the tests that cover changed files
+
+`tipple test affected` maps the changed files to the test targets that cover
+them instead of running the whole suite: Rust sources resolve to their cargo
+package plus a matching integration test target, JS/TS and Python modules
+resolve to test files sharing the module name, and changed test files and
+manifests target themselves. Docs are ignored, and any changed code file with
+no matching target falls back to the full suite.
+
+```sh
+tipple test affected                 # map and run the affected targets
+tipple test affected --dry-run       # print the selected targets
+tipple test affected --base main     # compare against a branch
+```
+
+`tipple test loop` adds a coverage-guided loop on top: each iteration runs the
+tests and the coverage command, prints the uncovered line ranges for the files
+just edited, and asks the `testgen` agent to close them. It stops when the
+target is reached, tests fail, coverage stops improving, or the iteration limit
+is hit.
+
+```sh
+tipple test loop --target 85 --max-iterations 3
+```
+
+See [commands.md](commands.md#tipple-test-affected) for every flag and
+[quality.md](quality.md#test-generation-mode) for the `testgen` agent.
+
 ## Configuration
 
 No dedicated section is needed. Pre-approve or block the tool through the
