@@ -55,7 +55,7 @@ fn relative(cwd: &Path, path: &Path) -> String {
         .replace('\\', "/")
 }
 
-fn collect_files(cwd: &Path, dir: &Path, depth: usize, files: &mut Vec<std::path::PathBuf>) {
+fn collect_files(dir: &Path, depth: usize, files: &mut Vec<std::path::PathBuf>) {
     if depth > 12 || files.len() >= MAX_FILES {
         return;
     }
@@ -75,7 +75,7 @@ fn collect_files(cwd: &Path, dir: &Path, depth: usize, files: &mut Vec<std::path
             if SKIP_DIRS.contains(&name.as_str()) {
                 continue;
             }
-            collect_files(cwd, &path, depth + 1, files);
+            collect_files(&path, depth + 1, files);
         } else if file_type.is_file() {
             files.push(path);
         }
@@ -94,7 +94,7 @@ fn count_matches(text: &str, needles: &[&str]) -> u64 {
 
 fn test_report(cwd: &Path) -> Value {
     let mut files = Vec::new();
-    collect_files(cwd, cwd, 0, &mut files);
+    collect_files(cwd, 0, &mut files);
     let mut by_language: BTreeMap<&str, (u64, u64)> = BTreeMap::new();
     let mut total_files = 0u64;
     let mut total_cases = 0u64;
