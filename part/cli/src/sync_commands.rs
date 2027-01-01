@@ -562,7 +562,7 @@ fn collect_repo_dir(dir: &Path, prefix: &str, out: &mut BTreeMap<String, Vec<u8>
 }
 
 fn redact_config_text(text: &str) -> String {
-    let Ok(value) = text.parse::<toml::Value>() else {
+    let Ok(value) = toml::from_str::<toml::Value>(text) else {
         return String::new();
     };
     let redacted = redact_value(value);
@@ -590,11 +590,9 @@ fn redact_value(value: toml::Value) -> toml::Value {
 }
 
 fn merge_config_text(local: &str, remote: &str) -> Result<String, String> {
-    let mut local_value: toml::Value = local
-        .parse()
+    let mut local_value: toml::Value = toml::from_str(local)
         .map_err(|err| format!("local config.toml is not valid TOML: {err}"))?;
-    let remote_value: toml::Value = remote
-        .parse()
+    let remote_value: toml::Value = toml::from_str(remote)
         .map_err(|err| format!("remote config.toml is not valid TOML: {err}"))?;
     merge_tables(&mut local_value, &remote_value);
     toml::to_string_pretty(&local_value).map_err(|err| err.to_string())
@@ -847,6 +845,10 @@ mod tests {
         if !git_available() {
             return;
         }
+        std::env::set_var("GIT_AUTHOR_NAME", "Tipple Test");
+        std::env::set_var("GIT_AUTHOR_EMAIL", "test@example.com");
+        std::env::set_var("GIT_COMMITTER_NAME", "Tipple Test");
+        std::env::set_var("GIT_COMMITTER_EMAIL", "test@example.com");
         let root = temp_root("git");
         let bare = root.join("remote.git");
         fs::create_dir_all(&bare).unwrap();
