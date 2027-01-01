@@ -215,6 +215,11 @@ writes `config.toml` for you.
   ...) and roll back restored and removed files on demand; limits and
   auto-snapshot are configurable under `[tools.snapshot]`; see
   [docs/snapshots.md](docs/snapshots.md).
+- Todo graph and planning: `todo` items accept `depends_on` ids and come back
+  in dependency order with ready and blocked markers, rejecting cycles and
+  unknown ids; the new `plan` tool creates a dependency-ordered plan and lists
+  the tasks whose prerequisites are done; dependencies persist with the
+  session; see [docs/planning.md](docs/planning.md).
 - Handoff notes: when a run hits `max_turns` or a provider error switches the
   loop to a fallback model, a short system note with the reason, original
   goal, last step, and open todos is written into the session and the running

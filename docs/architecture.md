@@ -118,6 +118,10 @@ Built-in tools registered in `ToolRegistry`:
 - Language servers: `lsp` (generic LSP client for TypeScript, Python, Go, and Rust servers with diagnostics, hover, definition, and document symbols; edited non-Rust files get LSP diagnostics appended to the tool result)
 - Packages: `package_projects`, `package_add`, and `package_remove` for cargo, npm, pnpm, yarn, uv, and pip with lockfile snapshots and rollback
 - Testing: `test_run` (cargo, go, vitest, jest, npm, pytest detection with structured failure parsing)
+- Planning: `todo` (tasks with optional `depends_on` ids, returned in
+  dependency order with ready and blocked markers) and `plan` (create a
+  dependency-ordered plan, list the tasks whose prerequisites are done); see
+  [planning.md](planning.md)
 - Build loop: `fix_build` (build check plus auto-fixer loop with progress detection)
 - Runtimes: `runtime_detect` (nvm, pyenv, uv, rustup, mise detection with project-version resolution and PATH wiring)
 - Bootstrap: `toolchain_bootstrap` (missing rust/node/python/go detection with confirmed installers)

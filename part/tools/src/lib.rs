@@ -42,7 +42,11 @@ pub use auto_pr::{
     create_auto_pr, default_base, format_report, read_conventions, slugify, AutoPrOptions,
     AutoPrReport, PrConventions,
 };
-pub use builtins::todo::{TodoItem, TodoList, TodoStatus};
+pub use builtins::plan::PlanTool;
+pub use builtins::todo::{
+    blocked_by, dependency_order, format_plan, ordered_items, ready_items, validate_dependencies,
+    TodoItem, TodoList, TodoStatus,
+};
 pub use builtins::web_search::{WebSearchResult, WebSearchTool};
 pub use builtins::{all_builtin_tools, all_builtin_tools_with_todo};
 pub use checkpoint::{CheckpointError, CheckpointRecord, CheckpointStore};
