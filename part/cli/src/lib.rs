@@ -649,10 +649,15 @@ pub struct PrCreateArgs {
 
 #[derive(Args, Debug)]
 pub struct ModelsArgs {
-    #[arg(help = "Only list models for this provider, or `roles` for the role table")]
+    #[arg(help = "Only list models for this provider, or `roles`/`routes` for the routing tables")]
     pub provider: Option<String>,
     #[arg(long, help = "Show the configured model role table")]
     pub roles: bool,
+    #[arg(
+        long,
+        help = "Show resolved model routes with the reason each was chosen"
+    )]
+    pub routes: bool,
 }
 
 #[derive(Args, Debug)]
@@ -2656,6 +2661,106 @@ pub fn format_model_roles(
     out
 }
 
+pub fn format_model_routes(
+    config: &Config,
+    session_provider: &str,
+    session_model: &str,
+    provider_names: &[String],
+) -> String {
+    let mut out = String::new();
+    let session_label = format!("{session_provider}/{session_model}");
+    out.push_str(&format!("Model routes (session {session_label})\n"));
+    let names: std::collections::BTreeSet<String> = provider_names
+        .iter()
+        .map(|name| name.to_ascii_lowercase())
+        .collect();
+    let fallbacks = &config.general.fallback_models;
+    if config.routing.enabled && !config.routing.tiers.is_empty() {
+        let tiers: Vec<String> = config.routing.tiers.keys().cloned().collect();
+        out.push_str(&format!(
+            "  policy tiers: {}{}\n",
+            tiers.join(", "),
+            config
+                .routing
+                .default_tier
+                .as_deref()
+                .map(|tier| format!(" (default: {tier})"))
+                .unwrap_or_default()
+        ));
+    }
+    let roles = [
+        ("planner", tipple_loop::ModelRole::Planner),
+        ("coder", tipple_loop::ModelRole::Coder),
+        ("summariser", tipple_loop::ModelRole::Summariser),
+        ("subagent", tipple_loop::ModelRole::Subagent),
+        ("reviewer", tipple_loop::ModelRole::Reviewer),
+    ];
+    for (name, role) in roles {
+        let decisions = tipple_loop::explain_role_routes(
+            &config.roles,
+            &config.routing,
+            fallbacks,
+            session_provider,
+            session_model,
+            role,
+            None,
+            &names,
+        );
+        let Some(primary) = decisions.first() else {
+            continue;
+        };
+        out.push_str(&format!(
+            "  {name:<10} {}  [{}]\n",
+            primary.route.label(),
+            primary.reason
+        ));
+        for decision in decisions.iter().skip(1) {
+            out.push_str(&format!(
+                "             fallback {}  [{}]\n",
+                decision.route.label(),
+                decision.reason
+            ));
+        }
+    }
+    let tool_names: std::collections::BTreeSet<String> = config
+        .roles
+        .tools
+        .keys()
+        .chain(config.routing.tool_tiers.keys())
+        .cloned()
+        .collect();
+    if !tool_names.is_empty() {
+        out.push_str("  tool routes:\n");
+        for tool in tool_names {
+            let decisions = tipple_loop::explain_role_routes(
+                &config.roles,
+                &config.routing,
+                fallbacks,
+                session_provider,
+                session_model,
+                tipple_loop::ModelRole::Subagent,
+                Some(&tool),
+                &names,
+            );
+            if let Some(primary) = decisions.first() {
+                out.push_str(&format!(
+                    "    {tool:<12} {}  [{}]\n",
+                    primary.route.label(),
+                    primary.reason
+                ));
+                for decision in decisions.iter().skip(1) {
+                    out.push_str(&format!(
+                        "                 fallback {}  [{}]\n",
+                        decision.route.label(),
+                        decision.reason
+                    ));
+                }
+            }
+        }
+    }
+    out
+}
+
 pub fn secret_reference_active(config: &tipple_config::SecretsConfig, reference: &str) -> bool {
     match tipple_config::parse_reference(reference) {
         Ok(query) => tipple_config::manager_allowed(config, query.manager()),
@@ -4436,6 +4541,20 @@ fn models_command(args: ModelsArgs) -> Output {
     let provider_names = tipple_provider::ProviderRegistry::from_config(&config).names();
     let default_provider = select_provider(&config, &provider_names, None);
     let default_model = select_model(&config, &default_provider, None);
+    if args.routes
+        || args
+            .provider
+            .as_deref()
+            .map(|value| value.eq_ignore_ascii_case("routes"))
+            .unwrap_or(false)
+    {
+        return Output::ok(format_model_routes(
+            &config,
+            &default_provider,
+            &default_model,
+            &provider_names,
+        ));
+    }
     if args.roles
         || args
             .provider

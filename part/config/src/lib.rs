@@ -1225,7 +1225,44 @@ pub struct ModelRoleConfig {
     pub model: Option<String>,
     pub provider: Option<String>,
     pub reasoning_effort: Option<String>,
+    pub tier: Option<String>,
     pub fallback: Vec<ModelRouteConfig>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RoutingTierConfig {
+    pub model: Option<String>,
+    pub provider: Option<String>,
+    pub reasoning_effort: Option<String>,
+    pub fallback: Vec<ModelRouteConfig>,
+    pub max_input_cost_per_million: Option<f64>,
+    pub max_output_cost_per_million: Option<f64>,
+    pub require_tools: bool,
+    pub require_images: bool,
+    pub min_context_window: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RoutingConfig {
+    pub enabled: bool,
+    pub default_tier: Option<String>,
+    pub tiers: BTreeMap<String, RoutingTierConfig>,
+    pub role_tiers: BTreeMap<String, String>,
+    pub tool_tiers: BTreeMap<String, String>,
+}
+
+impl Default for RoutingConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            default_tier: None,
+            tiers: BTreeMap::new(),
+            role_tiers: BTreeMap::new(),
+            tool_tiers: BTreeMap::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1429,6 +1466,7 @@ pub struct Config {
     pub issues: IssuesConfig,
     pub budget: BudgetConfig,
     pub roles: ModelRolesConfig,
+    pub routing: RoutingConfig,
     pub policy: PolicyConfig,
     pub audit: AuditLogConfig,
     pub remote: RemoteConfig,
@@ -1473,6 +1511,7 @@ impl Default for Config {
             issues: IssuesConfig::default(),
             budget: BudgetConfig::default(),
             roles: ModelRolesConfig::default(),
+            routing: RoutingConfig::default(),
             policy: PolicyConfig::default(),
             audit: AuditLogConfig::default(),
             remote: RemoteConfig::default(),
@@ -2446,6 +2485,54 @@ model = "task-model"
             config.roles.tools["task"].model.as_deref(),
             Some("task-model")
         );
+    }
+
+    #[test]
+    fn parses_routing_tiers_and_capability_requirements() {
+        let config = parse(
+            r#"
+[routing]
+default_tier = "quality"
+
+[routing.tiers.quality]
+provider = "anthropic"
+model = "claude-sonnet-4-5"
+require_tools = true
+require_images = true
+min_context_window = 100000
+max_input_cost_per_million = 5.0
+max_output_cost_per_million = 25.0
+[[routing.tiers.quality.fallback]]
+provider = "openai"
+model = "gpt-5"
+
+[routing.role_tiers]
+summariser = "budget"
+
+[routing.tool_tiers]
+task = "quality"
+
+[roles.coder]
+tier = "quality"
+"#,
+            Path::new("config.toml"),
+        )
+        .unwrap();
+        assert!(config.routing.enabled);
+        assert_eq!(config.routing.default_tier.as_deref(), Some("quality"));
+        let tier = &config.routing.tiers["quality"];
+        assert_eq!(tier.model.as_deref(), Some("claude-sonnet-4-5"));
+        assert!(tier.require_tools);
+        assert!(tier.require_images);
+        assert_eq!(tier.min_context_window, Some(100000));
+        assert_eq!(tier.max_input_cost_per_million, Some(5.0));
+        assert_eq!(tier.fallback.len(), 1);
+        assert_eq!(config.routing.role_tiers["summariser"], "budget");
+        assert_eq!(config.routing.tool_tiers["task"], "quality");
+        assert_eq!(config.roles.coder.tier.as_deref(), Some("quality"));
+        let defaults = Config::default().routing;
+        assert!(defaults.enabled);
+        assert!(defaults.tiers.is_empty());
     }
 
     #[test]

@@ -387,6 +387,7 @@ mod tests {
             multi_repo: Default::default(),
             budget: Default::default(),
             roles: Default::default(),
+            routing: Default::default(),
             policy: Default::default(),
             audit: Default::default(),
             remote: Default::default(),

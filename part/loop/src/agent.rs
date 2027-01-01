@@ -157,6 +157,14 @@ impl AgentLoop {
             .unwrap_or_default()
     }
 
+    fn effective_routing(&self) -> tipple_config::RoutingConfig {
+        self.config
+            .routing
+            .clone()
+            .or_else(|| tipple_config::load().ok().map(|config| config.routing))
+            .unwrap_or_default()
+    }
+
     fn effective_general_fallbacks(&self) -> Vec<String> {
         if self.config.fallback_models.is_empty() {
             tipple_config::load()
@@ -173,13 +181,15 @@ impl AgentLoop {
         providers: &BTreeMap<String, Arc<dyn Provider>>,
     ) -> Vec<Route> {
         let roles = self.effective_roles();
+        let routing = self.effective_routing();
         let fallbacks = self.effective_general_fallbacks();
         let names: BTreeSet<String> = providers
             .keys()
             .map(|name| name.to_ascii_lowercase())
             .collect();
-        routing::resolve_role_routes(
+        routing::resolve_role_routes_with_policy(
             &roles,
+            &routing,
             &fallbacks,
             self.provider.name(),
             &self.config.model,
@@ -4904,5 +4914,50 @@ mod tests {
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         assert_eq!(outcome.stop_reason, StopReason::EndTurn);
         assert!(!audit.exists());
+    }
+
+    #[tokio::test]
+    async fn routing_policy_skips_primary_missing_capability_with_stub_provider() {
+        let mut routing = tipple_config::RoutingConfig::default();
+        routing.default_tier = Some("vision".to_string());
+        routing.tiers.insert(
+            "vision".to_string(),
+            tipple_config::RoutingTierConfig {
+                provider: Some("anthropic".to_string()),
+                model: Some("text-only".to_string()),
+                require_images: true,
+                fallback: vec![tipple_config::ModelRouteConfig {
+                    model: "claude-sonnet-4-5".to_string(),
+                    provider: Some("anthropic".to_string()),
+                    reasoning_effort: None,
+                }],
+                ..tipple_config::RoutingTierConfig::default()
+            },
+        );
+        let provider = Arc::new(FallibleProvider::new(vec![Ok(text_events(
+            "capable reply",
+        ))]));
+        let agent = AgentLoop::new(
+            provider.clone(),
+            Arc::new(registry_with(&["echo"])),
+            LoopConfig::new("session-model").with_routing(&routing),
+            ".",
+        );
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("look at this")], cancel);
+        let _ = drain(&mut rx);
+        let outcome = handle.await.unwrap();
+        assert_eq!(outcome.stop_reason, StopReason::EndTurn);
+        assert_eq!(
+            outcome
+                .messages
+                .last()
+                .map(Message::text)
+                .unwrap_or_default(),
+            "capable reply"
+        );
+        let requests = provider.requests();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].model, "claude-sonnet-4-5");
     }
 }
