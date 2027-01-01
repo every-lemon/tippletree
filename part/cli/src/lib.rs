@@ -492,6 +492,43 @@ pub struct ChangelogArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct ReleaseArgs {
+    #[arg(long, help = "Version bump: patch, minor, or major (default patch)")]
+    pub bump: Option<String>,
+    #[arg(long, help = "Use an explicit version instead of bumping")]
+    pub version: Option<String>,
+    #[arg(long, help = "Release date shown in the heading (defaults to today)")]
+    pub date: Option<String>,
+    #[arg(
+        long,
+        help = "Start of the changelog range (defaults to the latest tag)"
+    )]
+    pub from: Option<String>,
+    #[arg(long, help = "Base repository URL for pull request and compare links")]
+    pub repo_url: Option<String>,
+    #[arg(long, help = "Write the release notes to this file")]
+    pub notes_file: Option<PathBuf>,
+    #[arg(
+        long,
+        help = "Write the version, changelog, and tag instead of printing the plan"
+    )]
+    pub apply: bool,
+    #[arg(long, help = "Skip the git commit when applying")]
+    pub no_commit: bool,
+    #[arg(long, help = "Skip creating the git tag when applying")]
+    pub no_tag: bool,
+    #[arg(long, help = "Leave the changelog file untouched when applying")]
+    pub no_changelog: bool,
+    #[arg(
+        long,
+        help = "Apply even when the working tree has uncommitted changes"
+    )]
+    pub allow_dirty: bool,
+    #[arg(long, help = "Emit the plan or outcome as JSON")]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
 pub struct CiArgs {
     #[command(subcommand)]
     pub action: CiAction,
@@ -1637,6 +1674,8 @@ pub enum Command {
     Protect(ProtectArgs),
     #[command(about = "Generate a changelog section from git commits")]
     Changelog(ChangelogArgs),
+    #[command(about = "Draft a release: bump the version, update the changelog, tag")]
+    Release(ReleaseArgs),
     #[command(about = "Show usage totals by day, model, and provider")]
     Usage(UsageArgs),
     #[command(about = "Show cost analytics: spend, tokens, and models over time")]
@@ -3473,6 +3512,105 @@ fn changelog_command(args: ChangelogArgs, cwd: Option<PathBuf>) -> Output {
         )),
         None => Output::ok(section.markdown),
     }
+}
+
+fn release_command(args: ReleaseArgs, cwd: Option<PathBuf>) -> Output {
+    let directory =
+        cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let config = match load_config() {
+        Ok(config) => config,
+        Err(output) => return output,
+    };
+    let mut options = tipple_tools::ReleaseOptions::from_config(&config.release);
+    if let Some(bump) = args.bump.as_deref() {
+        match tipple_tools::VersionBump::parse(bump) {
+            Some(value) => options.bump = Some(value),
+            None => {
+                return Output::error(format!(
+                    "tipple release: unknown bump `{bump}` (use patch, minor, or major)"
+                ))
+            }
+        }
+    }
+    if args.version.is_some() {
+        options.version = args.version.clone();
+    }
+    if args.date.is_some() {
+        options.date = args.date.clone();
+    }
+    if args.from.is_some() {
+        options.from = args.from.clone();
+    }
+    if args.repo_url.is_some() {
+        options.repo_url = args.repo_url.clone();
+    }
+    if let Some(path) = &args.notes_file {
+        options.notes_file = Some(path.to_string_lossy().into_owned());
+    }
+    if args.no_commit {
+        options.commit = false;
+    }
+    if args.no_tag {
+        options.tag = false;
+    }
+    if args.no_changelog {
+        options.write_changelog = false;
+    }
+    options.allow_dirty = args.allow_dirty;
+    if args.apply {
+        return match tipple_tools::apply_release(&directory, &options) {
+            Ok(outcome) if args.json => match serde_json::to_string_pretty(&outcome) {
+                Ok(json) => Output::ok(format!("{json}\n")),
+                Err(err) => Output::error(format!("tipple release: {err}")),
+            },
+            Ok(outcome) => Output::ok(format_release_outcome(&outcome)),
+            Err(err) => Output::error(format!("tipple release: {err}")),
+        };
+    }
+    match tipple_tools::plan_release(&directory, &options) {
+        Ok(plan) if args.json => match serde_json::to_string_pretty(&plan) {
+            Ok(json) => Output::ok(format!("{json}\n")),
+            Err(err) => Output::error(format!("tipple release: {err}")),
+        },
+        Ok(plan) => Output::ok(format_release_plan(&plan)),
+        Err(err) => Output::error(format!("tipple release: {err}")),
+    }
+}
+
+fn format_release_plan(plan: &tipple_tools::ReleasePlan) -> String {
+    format!(
+        "release {} -> {} (tag {}, {} commits from {})\n\n{}\n\nnotes:\n{}\n\nfiles: {}\ndry run: pass --apply to bump the version, update the changelog, commit, and tag\n",
+        plan.current_version,
+        plan.next_version,
+        plan.tag,
+        plan.commits.len(),
+        plan.range,
+        plan.changelog.trim_end(),
+        plan.notes.trim_end(),
+        plan.files.join(", ")
+    )
+}
+
+fn format_release_outcome(outcome: &tipple_tools::ReleaseOutcome) -> String {
+    let plan = &outcome.plan;
+    let mut out = format!(
+        "released {} (tag {}), {} commits from {}\n",
+        plan.next_version,
+        plan.tag,
+        plan.commits.len(),
+        plan.range
+    );
+    if let Some(commit) = &outcome.commit {
+        out.push_str(&format!("commit {}\n", &commit[..commit.len().min(10)]));
+    }
+    if outcome.tag_created {
+        out.push_str(&format!("tag {}\n", plan.tag));
+    }
+    if let Some(path) = &outcome.notes_path {
+        out.push_str(&format!("notes {}\n", path));
+    }
+    out.push_str(&format!("files {}\n", outcome.files_written.join(", ")));
+    out
 }
 
 fn ci_command(args: CiArgs, cwd: Option<PathBuf>) -> Output {
@@ -7184,6 +7322,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Signing(args)) => signing_command(args, cli.cwd.clone()),
         Some(Command::Protect(args)) => protect_command(args, cli.cwd.clone()),
         Some(Command::Changelog(args)) => changelog_command(args, cli.cwd.clone()),
+        Some(Command::Release(args)) => release_command(args, cli.cwd.clone()),
         Some(Command::Serve(args)) => with_runtime(serve_command(args, agent, demo)),
         Some(Command::Keys(args)) => keys_command(args),
         Some(Command::Docs(args)) => docs_commands::docs_command(args),
@@ -8489,6 +8628,47 @@ mod tests {
                 assert!(args.issue.is_none());
             }
             _ => panic!("expected ship"),
+        }
+    }
+
+    #[test]
+    fn release_commands_parse() {
+        match Cli::try_parse_from([
+            "tipple",
+            "release",
+            "--bump",
+            "minor",
+            "--date",
+            "2027-01-01",
+            "--notes-file",
+            "notes.md",
+            "--apply",
+            "--json",
+        ])
+        .expect("parse release")
+        .command
+        {
+            Some(Command::Release(args)) => {
+                assert_eq!(args.bump.as_deref(), Some("minor"));
+                assert_eq!(args.date.as_deref(), Some("2027-01-01"));
+                assert_eq!(args.notes_file.as_deref(), Some(Path::new("notes.md")));
+                assert!(args.apply);
+                assert!(args.json);
+                assert!(!args.no_commit);
+            }
+            _ => panic!("expected release"),
+        }
+        match Cli::try_parse_from(["tipple", "release", "--version", "0.4.0", "--no-tag"])
+            .expect("parse release version")
+            .command
+        {
+            Some(Command::Release(args)) => {
+                assert_eq!(args.version.as_deref(), Some("0.4.0"));
+                assert!(args.no_tag);
+                assert!(!args.apply);
+                assert!(args.bump.is_none());
+            }
+            _ => panic!("expected release"),
         }
     }
 
