@@ -1283,6 +1283,25 @@ Update installed plugins from the marketplace index
 | `--index <INDEX>` | Marketplace index path or URL (overrides [marketplace] index) |  |
 | `--json` | Print the results as JSON |  |
 
+### `tipple plugins validate`
+
+Validate a plugin directory before publishing it
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<DIR>` | Plugin directory holding .tipple-plugin.toml |  |
+| `--json` | Print the result as JSON |  |
+
+### `tipple plugins pack`
+
+Pack a plugin directory into a .tar.gz archive with its sha256
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<DIR>` | Plugin directory holding .tipple-plugin.toml |  |
+| `--output <FILE>` | Archive path (defaults to <name>-<version>.tar.gz) |  |
+| `--json` | Print the archive path and sha256 as JSON |  |
+
 ### `tipple plugins install`
 
 Install a plugin from the marketplace index
@@ -1529,6 +1548,11 @@ Re-run a failing command and auto-fix until it passes
 | `--timeout-secs <TIMEOUT_SECS>` | Per-attempt timeout in seconds | `600` |
 | `--fix <CMD>` | Shell command that fixes the failure instead of the agent |  |
 | `--no-agent` | Do not run the agent to fix failures |  |
+| `--rerun` | Watch workspace files and re-run the command on changes |  |
+| `--debounce-ms <DEBOUNCE_MS>` | Debounce window in milliseconds before rerunning | `300` |
+| `--poll-ms <POLL_MS>` | Filesystem poll interval in milliseconds | `250` |
+| `--max-runs <MAX_RUNS>` | Stop after this many runs (0 = unlimited) | `0` |
+| `--clear` | Clear the screen before each run |  |
 
 ## `tipple swarm`
 
@@ -2028,6 +2052,31 @@ Build a static HTML docs site from the markdown docs
 | --- | --- | --- |
 | `--dir <DIR>` | Documentation directory to read | `docs` |
 | `--out <OUT>` | Directory to write the HTML site into | `site` |
+
+## `tipple codemod`
+
+List and run tree-sitter migration recipes
+
+### `tipple codemod list`
+
+List the built-in migration recipes
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--json` | Print recipes as JSON |  |
+
+### `tipple codemod run`
+
+Run a migration recipe, printing a diff unless --apply is passed
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<RECIPE>` | Recipe id to run |  |
+| `--dir <DIR>` | Directory to rewrite | `.` |
+| `--glob <GLOB>` | Only consider files matching this glob |  |
+| `--arg <KEY=VALUE>` | Recipe argument such as from=old_name or to=new_name |  |
+| `--apply` | Write the rewritten files instead of only showing a diff |  |
+| `--json` | Print the result as JSON |  |
 
 ## `tipple notify`
 
