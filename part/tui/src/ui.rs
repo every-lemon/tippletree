@@ -326,10 +326,10 @@ fn role_style(role: Role, theme: &Theme) -> Style {
 
 fn role_label(role: Role) -> &'static str {
     match role {
-        Role::User => "you ▸ ",
-        Role::Assistant => "tipple ▸ ",
-        Role::Tool => "tool ▸ ",
-        Role::System => "system ▸ ",
+        Role::User => "› ",
+        Role::Assistant => "",
+        Role::Tool => "• ",
+        Role::System => "• ",
         Role::Divider => "",
     }
 }
@@ -4855,7 +4855,7 @@ mod tests {
         )));
         let text = render(&mut state, 100, 30);
         assert!(!text.contains("▸ ▸"));
-        assert!(text.contains("tipple ▸ thinking · 16 chars · r to expand"));
+        assert!(text.contains("thinking · 16 chars · r to expand"));
     }
 
     #[test]
