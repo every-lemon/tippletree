@@ -9,7 +9,9 @@ imports, definitions) instead of spawning a new interpreter per call.
 A session is named and tied to one interpreter:
 
 - `language`: `python` (runs `python3`), `node` (runs `node`), or `ruby`
-  (runs `ruby`); defaults to `python`.
+  (runs `ruby`); defaults to `python`. The tool also accepts the aliases
+  `python3`/`py`, `nodejs`/`javascript`/`js`, and `rb` (case-insensitive),
+  though the schema enum lists only the three canonical names.
 - `session`: session name; defaults to the language name (one session per
   language unless you name others).
 
@@ -24,7 +26,7 @@ language is rejected.
 | --- | --- | --- |
 | `run` (default) | `code`, optional `language`, `session`, `timeout_ms` | executes the snippet and returns captured stdout, stderr, a trailing expression value as `=> ...`, or `error: ...` |
 | `restart` | optional `language`, `session` | stops the session if present and starts a fresh interpreter |
-| `list` | none | each session with its language and `running (pid ...)` / `exited (...)` status |
+| `list` | none | each session with its language and `running (pid ...)`, `running (busy)` while a call is in flight, or `exited (...)` status |
 | `close` | optional `session` | closes that session, or every session when omitted |
 
 ```json
@@ -44,8 +46,10 @@ zero`, `NameError: name 'x' is not defined`) and keep the session alive.
 
 `timeout_ms` bounds one snippet (default 30000, maximum 600000). A snippet
 that exceeds it returns `timed out after N ms; session <name> was stopped` and
-the stuck interpreter is killed; the next `run` starts a fresh session. Other
-errors (exceptions, syntax errors) leave the session intact.
+the stuck interpreter is killed; the next `run` starts a fresh session. A
+session whose interpreter exits unexpectedly or returns an unframed response is
+also stopped so the next `run` spawns a fresh one instead of reusing a dead
+process. Other errors (exceptions, syntax errors) leave the session intact.
 
 ## Interpreter availability
 
@@ -59,5 +63,6 @@ captured and stays outside the session protocol.
 
 ## Limits
 
-Session output is capped at 20000 characters per call. Sessions live in the
-tool instance for the run; `close` sends end-of-input and kills the process.
+Session output is capped at 20000 characters per call, and one kernel response
+line is capped at 16 MiB. Sessions live in the tool instance for the run;
+`close` sends end-of-input and kills the process.
