@@ -873,6 +873,36 @@ tipple release --bump minor --apply --notes-file dist/notes.md
 gh release create v0.1.0 --notes-file dist/notes.md dist/*
 ```
 
+## `tipple artifacts`
+
+Write a bundle of brand-styled repository artifacts into one directory:
+an architecture diagram, a repository report, a changelog section, PDF
+exports, and an index page tying them together.
+
+| Command | Meaning |
+| --- | --- |
+| `tipple artifacts` | write the bundle into `dist/artifacts` |
+| `tipple artifacts --out <dir>` | write into another directory |
+| `tipple artifacts --from <ref>` | start the changelog range at a ref |
+| `tipple artifacts --version <version>` | version heading for the changelog |
+| `tipple artifacts --json` | emit the artifact list as JSON |
+
+Artifacts written:
+
+| File | Contents |
+| --- | --- |
+| `architecture.svg` | workspace crates as brand-styled cards (Canopy Green, Deep Canopy, Ink, Snow) |
+| `architecture.md` | the same crates as a mermaid diagram |
+| `report.md` | workspace crates with file, line, and test counts plus the provider list |
+| `changelog.md` | section generated from commits since the latest tag |
+| `report.pdf`, `changelog.pdf` | the two markdown documents rendered through the PDF export |
+| `index.html` | index page carrying the theme tokens as CSS custom properties |
+
+```sh
+tipple artifacts
+tipple artifacts --out dist/artifacts --version 0.1.0 --json
+```
+
 ## `tipple git <args>`
 
 Pass-through to the system `git` command in the workspace (or `--cwd`). The
