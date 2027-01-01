@@ -32,7 +32,9 @@ impl PolicyAction {
     pub fn for_tool(tool: &str) -> Option<Self> {
         match tool {
             "read" | "grep" | "glob" | "ls" => Some(Self::Read),
-            "write" | "edit" | "apply_patch" | "patch" | "notebook" => Some(Self::Write),
+            "write" | "edit" | "apply_patch" | "patch" | "notebook" | "ast_edit" => {
+                Some(Self::Write)
+            }
             "shell" | "background_jobs" => Some(Self::Exec),
             _ => None,
         }
@@ -168,10 +170,22 @@ impl PolicyRuleSet {
 
     pub fn evaluate(&self, action: PolicyAction, target: &str, root: &Path) -> PolicyEvaluation {
         let candidates = target_candidates(action, target, root);
+        let chained = action == PolicyAction::Exec && has_shell_operator(target);
         let matched: Vec<&PolicyRule> = self
             .rules
             .iter()
-            .filter(|rule| rule.action == action && matches_any(&rule.pattern, &candidates))
+            .filter(|rule| {
+                if rule.action != action || !matches_any(&rule.pattern, &candidates) {
+                    return false;
+                }
+                if chained
+                    && rule.decision == PolicyDecision::Allow
+                    && !has_shell_operator(&rule.pattern)
+                {
+                    return false;
+                }
+                true
+            })
             .collect();
         let deny = matched
             .iter()
@@ -267,6 +281,14 @@ fn target_candidates(action: PolicyAction, target: &str, root: &Path) -> Candida
     }
 }
 
+const SHELL_OPERATORS: [&str; 9] = ["&&", "||", ";", "|", "`", "$(", ">", "<", "\n"];
+
+fn has_shell_operator(command: &str) -> bool {
+    SHELL_OPERATORS
+        .iter()
+        .any(|operator| command.contains(operator))
+}
+
 fn matches_any(pattern: &str, candidates: &Candidates) -> bool {
     if pattern == "*" {
         return true;
@@ -339,7 +361,7 @@ fn tool_target(tool: &str, args: &Value) -> Option<String> {
             .get("command")
             .and_then(Value::as_str)
             .map(str::to_string),
-        "read" | "write" | "edit" | "grep" | "glob" | "ls" | "notebook" => {
+        "read" | "write" | "edit" | "grep" | "glob" | "ls" | "notebook" | "ast_edit" => {
             args.get("path").and_then(Value::as_str).map(str::to_string)
         }
         _ => None,
@@ -523,6 +545,47 @@ mod tests {
             )
             .unwrap();
         assert!(notebook_allowed.allowed());
+    }
+
+    #[test]
+    fn exec_allow_rules_skip_chained_commands_unless_the_pattern_covers_them() {
+        let rules = PolicyRuleSet::from_config(&[config("exec", "cargo test*", "allow")]).unwrap();
+        assert!(rules
+            .evaluate(PolicyAction::Exec, "cargo test --all", &root())
+            .allowed());
+        for command in [
+            "cargo test && rm -rf /",
+            "cargo test; cat ~/.ssh/id_rsa",
+            "cargo test | sh",
+            "cargo test $(whoami)",
+            "cargo test `id`",
+            "cargo test > /tmp/out",
+        ] {
+            let evaluation = rules.evaluate(PolicyAction::Exec, command, &root());
+            assert_eq!(evaluation.decision, None, "{command} matched an allow rule");
+        }
+        let explicit =
+            PolicyRuleSet::from_config(&[config("exec", "cargo test && *", "allow")]).unwrap();
+        assert!(explicit
+            .evaluate(PolicyAction::Exec, "cargo test && cargo build", &root())
+            .allowed());
+        let denied = PolicyRuleSet::from_config(&[
+            config("exec", "cargo test*", "allow"),
+            config("exec", "*", "deny"),
+        ])
+        .unwrap();
+        assert!(denied
+            .evaluate(PolicyAction::Exec, "cargo test && rm -rf /", &root())
+            .denied());
+    }
+
+    #[test]
+    fn ast_edit_maps_to_write_rules() {
+        let rules = PolicyRuleSet::from_config(&[config("write", "secrets/**", "deny")]).unwrap();
+        let evaluation = rules
+            .evaluate_tool("ast_edit", &json!({"path": "secrets/key.rs"}), &root())
+            .unwrap();
+        assert!(evaluation.denied());
     }
 
     #[test]
