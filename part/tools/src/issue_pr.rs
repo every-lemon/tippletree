@@ -152,11 +152,10 @@ pub fn parse_plan(issue: &IssueDetail, plan_text: &str) -> IssuePlan {
         if line.is_empty() {
             continue;
         }
-        let without_number = strip_step_prefix(line);
-        if without_number.len() != line.len() {
-            steps.push(without_number.trim().to_string());
-        } else if summary.is_empty() {
-            summary.push_str(line);
+        match step_text(line) {
+            Some(step) => steps.push(step.to_string()),
+            None if summary.is_empty() => summary.push_str(line),
+            None => {}
         }
     }
     IssuePlan {
@@ -167,20 +166,30 @@ pub fn parse_plan(issue: &IssueDetail, plan_text: &str) -> IssuePlan {
     }
 }
 
-fn strip_step_prefix(line: &str) -> &str {
-    let trimmed = line.trim_start_matches(['-', '*', ' ']);
-    let digits: String = trimmed
-        .chars()
-        .take_while(|ch| ch.is_ascii_digit())
-        .collect();
-    if digits.is_empty() {
-        return line;
+fn step_text(line: &str) -> Option<&str> {
+    let trimmed = line.trim_start();
+    if let Some(rest) = trimmed
+        .strip_prefix("- ")
+        .or_else(|| trimmed.strip_prefix("* "))
+    {
+        let rest = rest.trim();
+        return if rest.is_empty() { None } else { Some(rest) };
     }
-    let rest = &trimmed[digits.len()..];
-    rest.strip_prefix(". ")
+    let digits = trimmed.chars().take_while(|ch| ch.is_ascii_digit()).count();
+    if digits == 0 {
+        return None;
+    }
+    let rest = &trimmed[digits..];
+    let rest = rest
+        .strip_prefix(". ")
         .or_else(|| rest.strip_prefix(") "))
-        .or_else(|| rest.strip_prefix('.'))
-        .unwrap_or(line)
+        .or_else(|| rest.strip_prefix('.'))?;
+    let rest = rest.trim();
+    if rest.is_empty() {
+        None
+    } else {
+        Some(rest)
+    }
 }
 
 pub fn build_pr_title(issue: &IssueSummary) -> String {
