@@ -1174,7 +1174,7 @@ impl Default for ReleaseConfig {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct IssuesConfig {
     pub provider: String,
