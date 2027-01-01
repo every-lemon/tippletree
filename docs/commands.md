@@ -166,6 +166,20 @@ the matching keybinding or slash command. Press `Ctrl+,` for settings and
 
 ## Error messages and exit codes
 
+Every command uses the same exit-code convention:
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Success, including a passing check (`tipple docs check`, `tipple eval run`, `tipple perf check`, `tipple safeguard check`) |
+| `1` | Handled failure or a failing verdict: missing config, missing file, not a git repository, unknown id, a flagged or blocked `safeguard check`, a failing eval or perf gate |
+| `2` | Bad usage: unknown flag or subcommand, missing required argument, invalid option value, or an empty required prompt, query, or command |
+
+Documented exceptions that pass a child or class status through:
+
+- `tipple run` prints a class-specific code (table below) for provider and loop failures.
+- `tipple remote run`, `tipple env run`, and `tipple git` exit with the wrapped command's status, and `tipple test` and `tipple watch` exit with the last attempt's status.
+- `tipple bench run` and `tipple bench apply` exit `1` for invalid input (unknown role, empty route list, unreadable suite, unknown run id).
+
 Provider and loop errors are mapped to short actionable messages with the raw
 detail shown as a second line when `--verbose` is passed. `tipple run` prints
 a one-line stderr summary and exits with a class-specific code:
