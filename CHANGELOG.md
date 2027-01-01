@@ -17,7 +17,7 @@ First release of TippleTree, a terminal coding agent.
   to `lsp.servers` instead of being silently ignored, and examples/config.toml
   covers every current config section (review_bots, routing, lsp, marketplace,
   workspace, multi_repo, sync_server) with a test that keeps it complete.
-
+- Sync hub token check is constant time: the hub compares the bearer token without a short-circuiting string compare, so a wrong token cannot be guessed byte by byte.
 - Policy rules for git tools: git tools now map to policy actions, with
   `git_sync`/`git_commit`/`git_merge`/`git_rebase`/`git_stash`/`git_tag`/
   `git_branch`/`git_remote`/`git_worktree`/`git_reset`/`git_stage` checked as

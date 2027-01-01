@@ -22,7 +22,9 @@ tipple sync records
 
 The hub exposes `GET /v1/health`, `GET /v1/records?workspace=<name>`,
 `GET /v1/conflicts?workspace=<name>`, and `PUT /v1/records?workspace=<name>`
-with a JSON body carrying `path`, `content`, and `base_version`. When no git
+with a JSON body carrying `path`, `content`, and `base_version`, and checks
+the bearer token with a constant-time comparison so a wrong token cannot be
+guessed byte by byte. When no git
 `[sync] remote` is configured, `tipple sync`, `pull`, `push`, and `status` use
 the hub; a configured git remote always wins. See
 [commands.md](commands.md#tipple-sync) for the full sync surface and
