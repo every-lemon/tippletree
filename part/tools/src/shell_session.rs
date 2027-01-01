@@ -38,14 +38,14 @@ impl ShellSession {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .kill_on_drop(true);
-        crate::process::isolate_process_group(&mut builder);
+        tipple_sandbox::isolate_process_group(&mut builder);
         if let Some(sandbox) = sandbox {
             builder.env_clear();
             for (key, value) in sandbox.scrubbed_env() {
                 builder.env(key, value);
             }
             let limits = *sandbox.limits();
-            crate::process::apply_start_limits(&mut builder, &limits);
+            tipple_sandbox::apply_start_limits(&mut builder, &limits);
         }
         let mut child = builder
             .spawn()

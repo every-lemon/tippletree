@@ -82,7 +82,7 @@ impl DiagnosticsTool {
             .stderr(Stdio::piped())
             .kill_on_drop(true)
             .env_clear();
-        crate::process::isolate_process_group(&mut command);
+        tipple_sandbox::isolate_process_group(&mut command);
         for (key, value) in self.sandbox.scrubbed_env() {
             command.env(key, value);
         }

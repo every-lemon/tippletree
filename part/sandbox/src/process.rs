@@ -1,4 +1,4 @@
-use tipple_sandbox::ResourceLimits;
+use crate::types::ResourceLimits;
 use tokio::process::Command;
 
 pub fn isolate_process_group(command: &mut Command) {
@@ -15,7 +15,7 @@ pub fn apply_start_limits(command: &mut Command, limits: &ResourceLimits) {
             let limits = *limits;
             unsafe {
                 command.pre_exec(move || {
-                    tipple_sandbox::apply_limits(&limits);
+                    crate::apply_limits(&limits);
                     Ok(())
                 });
             }

@@ -217,14 +217,14 @@ impl Tool for ShellTool {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        crate::process::isolate_process_group(&mut command_builder);
+        tipple_sandbox::isolate_process_group(&mut command_builder);
         if let Some(sandbox) = &ctx.sandbox {
             command_builder.env_clear();
             for (key, value) in sandbox.scrubbed_env() {
                 command_builder.env(key, value);
             }
             let limits = *sandbox.limits();
-            crate::process::apply_start_limits(&mut command_builder, &limits);
+            tipple_sandbox::apply_start_limits(&mut command_builder, &limits);
         }
 
         let child = command_builder
