@@ -235,7 +235,7 @@ fn plan_codex_config(
             Ok(raw) => raw,
             Err(_) => continue,
         };
-        let parsed: toml::Value = match raw.parse() {
+        let parsed: toml::Value = match toml::from_str(&raw) {
             Ok(value) => value,
             Err(err) => {
                 actions.push(ImportAction {
