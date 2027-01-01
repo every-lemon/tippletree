@@ -1108,6 +1108,28 @@ impl Default for ChangelogConfig {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IssuePrConfig {
+    pub plan: bool,
+    pub test_command: Option<String>,
+    pub draft: bool,
+    pub labels: Vec<String>,
+    pub branch_prefix: String,
+}
+
+impl Default for IssuePrConfig {
+    fn default() -> Self {
+        Self {
+            plan: true,
+            test_command: None,
+            draft: false,
+            labels: Vec::new(),
+            branch_prefix: "tipple/".to_string(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct IssuesConfig {
@@ -1348,6 +1370,7 @@ pub struct Config {
     pub commit: CommitConfig,
     pub approval_push: ApprovalPushConfig,
     pub changelog: ChangelogConfig,
+    pub issue_pr: IssuePrConfig,
     pub issues: IssuesConfig,
     pub budget: BudgetConfig,
     pub roles: ModelRolesConfig,
@@ -1387,6 +1410,7 @@ impl Default for Config {
             commit: CommitConfig::default(),
             approval_push: ApprovalPushConfig::default(),
             changelog: ChangelogConfig::default(),
+            issue_pr: IssuePrConfig::default(),
             issues: IssuesConfig::default(),
             budget: BudgetConfig::default(),
             roles: ModelRolesConfig::default(),

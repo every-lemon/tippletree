@@ -670,6 +670,35 @@ and conversation context, `/issue list [query]` lists issues, and
 `issue/listed`, `issue/loaded`, `issue/created`, `issue/commented`, and
 `issue/closed` notifications for the web UI.
 
+## `tipple ship <issue>`
+
+Issue-to-PR pipeline: pick an issue, plan it, implement it, test it, and open a
+pull request that closes it. Each agent stage runs the configured provider and
+tools in the workspace; the planning stage writes nothing and its numbered plan
+becomes the pull request's Changes list.
+
+| Command | Meaning |
+| --- | --- |
+| `tipple ship 42` | plan, implement, and open a PR for issue 42 |
+| `tipple ship --pick` | pick the lowest-numbered open issue and ship it |
+| `tipple ship --pick --label bug` | restrict the pick to one label |
+| `tipple ship 42 --plan-only` | print the plan and stop |
+| `tipple ship 42 --no-plan` | skip the planning stage |
+| `tipple ship 42 --test-command "<cmd>"` | run a test command before opening the PR |
+| `tipple ship 42 --draft` | open the pull request as a draft |
+| `tipple ship 42 --no-pr` | implement and test without opening a PR |
+| `tipple ship 42 --json` | emit the PR report as JSON |
+
+```sh
+tipple ship --pick --label bug --test-command "cargo test --workspace"
+tipple ship 42 --plan-only
+```
+
+A failing test command stops the pipeline with the tail of its output and
+leaves no pull request behind. The PR title is the issue title with its
+reference, the body carries Summary, Changes, Verification, and
+`Closes #<number>`, and the branch uses `[issue_pr] branch_prefix`.
+
 ## `tipple commit`
 
 Scan staged changes for secrets, then commit. The scan runs on every commit by
