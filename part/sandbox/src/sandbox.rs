@@ -7,6 +7,7 @@ use tipple_config::{Config, Permission};
 
 use crate::error::SandboxError;
 use crate::policy_rules::{PolicyDecision, PolicyRuleSet};
+use crate::shell_allowlist::ShellAllowlist;
 use crate::types::{Decision, PathMode, ResourceLimits, Rule, WebPolicy};
 
 #[derive(Debug)]
@@ -19,6 +20,7 @@ pub struct Sandbox {
     default_permission: RwLock<Permission>,
     rules: Vec<Rule>,
     policy_rules: PolicyRuleSet,
+    shell_allowlist: ShellAllowlist,
     grants: Mutex<Vec<Rule>>,
     limits: ResourceLimits,
     ask_as_deny: bool,
@@ -38,6 +40,7 @@ impl Sandbox {
             default_permission: RwLock::new(Permission::Ask),
             rules: Vec::new(),
             policy_rules: PolicyRuleSet::default(),
+            shell_allowlist: ShellAllowlist::default(),
             grants: Mutex::new(Vec::new()),
             limits: ResourceLimits::default(),
             ask_as_deny: false,
@@ -56,6 +59,7 @@ impl Sandbox {
             default_permission: RwLock::new(*self.default_permission.read().unwrap()),
             rules: self.rules.clone(),
             policy_rules: self.policy_rules.clone(),
+            shell_allowlist: self.shell_allowlist.clone(),
             grants: Mutex::new(self.grants.lock().unwrap().clone()),
             limits: self.limits,
             ask_as_deny: true,
@@ -93,6 +97,10 @@ impl Sandbox {
         }
         sandbox.rules = rules;
         sandbox.policy_rules = PolicyRuleSet::lenient(&config.policy.rules);
+        sandbox.shell_allowlist = ShellAllowlist::new(
+            config.policy.shell_allowlist_mode,
+            &config.policy.shell_allowlist,
+        );
         sandbox.safe_mode = config.safe_mode.enabled;
         sandbox
     }
@@ -202,6 +210,13 @@ impl Sandbox {
             match evaluation.decision {
                 Some(PolicyDecision::Deny) => return Decision::Deny,
                 Some(PolicyDecision::Allow) => return Decision::Allow,
+                Some(PolicyDecision::Ask) => {
+                    return if self.ask_as_deny {
+                        Decision::Deny
+                    } else {
+                        Decision::Ask
+                    };
+                }
                 None => {}
             }
         }
@@ -220,6 +235,22 @@ impl Sandbox {
             .any(|grant| grant.tool == tool && pattern_matches(&grant.pattern, &candidates));
         if granted {
             return Decision::Allow;
+        }
+        if tool == "shell" && self.shell_allowlist.is_enabled() {
+            if let Some(command) = args.get("command").and_then(Value::as_str) {
+                match self.shell_allowlist.evaluate(command).decision {
+                    Some(PolicyDecision::Allow) => return Decision::Allow,
+                    Some(PolicyDecision::Ask) => {
+                        return if self.ask_as_deny {
+                            Decision::Deny
+                        } else {
+                            Decision::Ask
+                        };
+                    }
+                    Some(PolicyDecision::Deny) => return Decision::Deny,
+                    None => {}
+                }
+            }
         }
         let decision = if let Some(rule) = best {
             rule.decision
@@ -1365,6 +1396,90 @@ mod tests {
         assert_eq!(
             sandbox.resolve("web_fetch", &json!({"url": "https://example.com"})),
             Decision::Allow
+        );
+    }
+
+    #[test]
+    fn shell_allowlist_mode_allows_listed_commands_and_asks_for_rest() {
+        let dir = TempDir::new("shell-allowlist");
+        let mut config = Config::default();
+        config.tools.default = Permission::Ask;
+        config
+            .tools
+            .permissions
+            .insert("shell".to_string(), Permission::Allow);
+        config.policy.shell_allowlist_mode = true;
+        config.policy.shell_allowlist = vec!["cargo test".to_string(), "git status".to_string()];
+        let sandbox = Sandbox::from_config(&config, &dir.path);
+        assert_eq!(
+            sandbox.resolve("shell", &json!({"command": "cargo test --all"})),
+            Decision::Allow
+        );
+        assert_eq!(
+            sandbox.resolve("shell", &json!({"command": "FOO=1 git status -s"})),
+            Decision::Allow
+        );
+        assert_eq!(
+            sandbox.resolve("shell", &json!({"command": "ls -la"})),
+            Decision::Ask
+        );
+        assert_eq!(
+            sandbox.resolve("shell", &json!({"command": "cargo test; rm -rf x"})),
+            Decision::Ask
+        );
+        assert_eq!(
+            sandbox.resolve("shell", &json!({"command": "sudo cargo test"})),
+            Decision::Ask
+        );
+        let child = sandbox.subagent_view();
+        assert_eq!(
+            child.resolve("shell", &json!({"command": "ls -la"})),
+            Decision::Deny
+        );
+        assert_eq!(
+            child.resolve("shell", &json!({"command": "cargo test --all"})),
+            Decision::Allow
+        );
+    }
+
+    #[test]
+    fn shell_allowlist_mode_keeps_explicit_denies() {
+        let dir = TempDir::new("shell-allowlist-deny");
+        let mut config = Config::default();
+        config.tools.default = Permission::Allow;
+        config.policy.shell_allowlist_mode = true;
+        config.policy.shell_allowlist = vec!["cargo test".to_string()];
+        config.policy.rules = vec![tipple_config::PolicyRuleConfig {
+            name: Some("no-test-deny".to_string()),
+            action: "exec".to_string(),
+            pattern: "cargo test*".to_string(),
+            decision: "deny".to_string(),
+            reason: Some("blocked by policy".to_string()),
+        }];
+        let sandbox = Sandbox::from_config(&config, &dir.path);
+        assert_eq!(
+            sandbox.resolve("shell", &json!({"command": "cargo test --all"})),
+            Decision::Deny
+        );
+        assert_eq!(
+            sandbox.resolve("shell", &json!({"command": "cargo build"})),
+            Decision::Ask
+        );
+
+        let mut tool_rules = Config::default();
+        tool_rules.tools.default = Permission::Allow;
+        tool_rules.policy.shell_allowlist_mode = true;
+        tool_rules.policy.shell_allowlist = vec!["cargo test".to_string()];
+        tool_rules.tools.rules.insert(
+            "shell".to_string(),
+            [("cargo test*".to_string(), Permission::Deny)]
+                .into_iter()
+                .collect(),
+        );
+        let sandbox = Sandbox::from_config(&tool_rules, &dir.path);
+        assert_eq!(
+            sandbox.resolve("shell", &json!({"command": "cargo test --all"})),
+            Decision::Deny
         );
     }
 }
