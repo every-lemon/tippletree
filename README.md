@@ -179,6 +179,9 @@ writes `config.toml` for you.
   automatic server detection, initialize/didOpen/didChange handling,
   diagnostics for edited files appended to edit results, hover, definition,
   and document symbols; see [docs/lsp.md](docs/lsp.md).
+- Data tools: `sql` for SQLite files, PostgreSQL, and MySQL queries and schema
+  inspection, and `csv` for column summaries, previews, and filtered or sorted
+  row queries; see [docs/data.md](docs/data.md).
 - Interactive Git panel tab with branch ahead/behind counts, staged/unstaged/untracked
   entries, branches, stashes, in-progress operations/conflicts, and staged diff
   previews; `/git` in the TUI and chat runs status, stage/unstage/hunk/line staging,
@@ -285,6 +288,7 @@ markdown answer.
 - [docs/jobs.md](docs/jobs.md) — background jobs: tool, CLI, TUI panel, and app-server events
 - [docs/packages.md](docs/packages.md) — package manager tools for cargo, npm/pnpm/yarn, and pip/uv
 - [docs/safeguard.md](docs/safeguard.md) — the built-in Safeguard safety layer for offensive security requests
+- [docs/data.md](docs/data.md) — the `sql` and `csv` tools for database queries and CSV analysis
 - [docs/safe-mode.md](docs/safe-mode.md) — safe mode for untrusted repositories: no network, no installs, confined writes
 - [docs/env.md](docs/env.md) — environment recipes in `.tippletree/env.md` and `tipple env`
 - [CHANGELOG.md](CHANGELOG.md) — what shipped in 0.0.1
