@@ -660,7 +660,7 @@ mod tests {
         );
         let report = AgentLoader::new(&home, &cwd).load();
         assert_eq!(report.agents.len(), builtin_agents().len() + 1);
-        assert_eq!(report.agents[0].name, "good");
+        assert_eq!(report.get("good").unwrap().prompt, "works");
         assert_eq!(report.warnings.len(), 3);
         assert!(report
             .warnings
@@ -694,7 +694,7 @@ mod tests {
         );
         let report = AgentLoader::new(&home, &cwd).load();
         assert_eq!(report.agents.len(), builtin_agents().len() + 1);
-        assert_eq!(report.agents[0].description, "first");
+        assert_eq!(report.get("same").unwrap().description, "first");
         assert!(report
             .warnings
             .iter()
@@ -709,7 +709,7 @@ mod tests {
         let project = cwd.join(".tippletree").join("agents");
         write_agent(&project, "scout.md", "---\ndescription: scout\n---\nlook\n");
         let report = AgentLoader::new(&home, &cwd).load();
-        assert_eq!(report.agents[0].name, "scout");
+        assert_eq!(report.get("scout").unwrap().prompt, "look");
     }
 
     #[test]
