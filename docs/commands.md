@@ -191,8 +191,9 @@ tipple undo --all --session 1a2cd91e9c3f34405
 
 ## `tipple doctor`
 
-Diagnose config, providers, state directory, sandbox, update reachability,
-and terminal support. Exits non-zero when a required check fails.
+Diagnose config, providers, state directory, sandbox, configured budget caps,
+update reachability, and terminal support. Exits non-zero when a required
+check fails.
 
 ## `tipple config`
 
