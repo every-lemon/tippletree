@@ -26,6 +26,9 @@ pub struct LoopConfig {
     pub subagent_type_max_turns: BTreeMap<String, usize>,
     pub hooks: tipple_config::HooksConfig,
     pub fallback_models: Vec<String>,
+    pub roles: Option<tipple_config::ModelRolesConfig>,
+    pub role: Option<String>,
+    pub role_tool: Option<String>,
     pub checkpoint_dir: Option<std::path::PathBuf>,
     pub auto_continue_max: usize,
     pub ledger_path: Option<std::path::PathBuf>,
@@ -56,6 +59,9 @@ impl LoopConfig {
             subagent_type_max_turns: BTreeMap::new(),
             hooks: tipple_config::HooksConfig::default(),
             fallback_models: Vec::new(),
+            roles: None,
+            role: None,
+            role_tool: None,
             checkpoint_dir: None,
             auto_continue_max: 2,
             ledger_path: None,
@@ -154,6 +160,22 @@ impl LoopConfig {
 
     pub fn with_checkpoint_dir(mut self, dir: impl Into<std::path::PathBuf>) -> Self {
         self.checkpoint_dir = Some(dir.into());
+        self
+    }
+
+
+    pub fn with_model_roles(mut self, roles: &tipple_config::ModelRolesConfig) -> Self {
+        self.roles = Some(roles.clone());
+        self
+    }
+
+    pub fn with_role(mut self, role: impl Into<String>) -> Self {
+        self.role = Some(role.into());
+        self
+    }
+
+    pub fn with_role_tool(mut self, tool: impl Into<String>) -> Self {
+        self.role_tool = Some(tool.into());
         self
     }
 

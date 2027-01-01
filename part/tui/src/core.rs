@@ -588,7 +588,13 @@ fn subagent_text(event: &AgentEvent) -> String {
 }
 
 fn compact_value(value: &Value, limit: usize) -> String {
-    let text = serde_json::to_string(value).unwrap_or_else(|_| "{}".to_string());
+    let pretty = serde_json::to_string_pretty(value).unwrap_or_else(|_| "{}".to_string());
+    let text = pretty
+        .replace("\\n", " ")
+        .replace('\n', " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
     if text.chars().count() > limit {
         let head: String = text.chars().take(limit).collect();
         format!("{head}…")
@@ -808,6 +814,7 @@ impl Worker {
             long_config.enabled = true;
             loop_config = loop_config.with_max_turns(long_config.max_turns_per_tick.max(1));
             let agent = AgentLoop::new(provider, tools, loop_config, self.cwd.clone())
+                .with_provider_registry(&self.registry)
                 .with_mcp_config(self.config.clone());
             let (sink, events) = mpsc::unbounded_channel();
             let session_id = self
@@ -852,6 +859,7 @@ impl Worker {
         self.append_message(&user_message);
         self.history.push(user_message);
         let agent = AgentLoop::new(provider, tools, loop_config, self.cwd.clone())
+            .with_provider_registry(&self.registry)
             .with_mcp_config(self.config.clone());
         let (events, handle) =
             agent.run_in_background(self.history.clone(), cancellation.clone());
@@ -970,7 +978,8 @@ impl Worker {
     }
 
     fn agent_loop_config(&self, name: &str, tools: &ToolRegistry) -> LoopConfig {
-        let mut loop_config = LoopConfig::for_provider(&self.provider, &self.model);
+        let mut loop_config = LoopConfig::for_provider(&self.provider, &self.model)
+            .with_model_roles(&self.config.roles);
         let spec = self.resolve_agent_spec(name);
         if let Some(extra) = spec.instructions {
             let base = tipple_loop::default_system_prompt(&tools.names());
@@ -1063,6 +1072,7 @@ impl Worker {
         let tools = self.agent_tools(&self.agent);
         let loop_config = self.agent_loop_config(&self.agent, tools.as_ref());
         let agent = AgentLoop::new(provider, tools, loop_config, self.cwd.clone())
+            .with_provider_registry(&self.registry)
             .with_mcp_config(self.config.clone());
         let (sink, _rx) = mpsc::unbounded_channel();
         match agent.compact_now(&mut self.history, &sink).await {

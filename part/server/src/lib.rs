@@ -704,7 +704,8 @@ impl Server {
             .with_hooks(&self.options.config.hooks)
             .with_compaction_config(&self.options.config.compaction)
             .with_subagent_config(&self.options.config.subagents)
-            .with_budget(&self.options.config.budget);
+            .with_budget(&self.options.config.budget)
+            .with_model_roles(&self.options.config.roles);
         if let Some(instructions) = instructions {
             let base = tipple_loop::default_system_prompt(&tool_names);
             config.system = Some(format!("{base}\n\n{instructions}"));

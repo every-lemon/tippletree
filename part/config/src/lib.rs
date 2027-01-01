@@ -456,6 +456,53 @@ impl Default for ReviewConfig {
     }
 }
 
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ModelRouteConfig {
+    pub model: String,
+    pub provider: Option<String>,
+    pub reasoning_effort: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ModelRoleConfig {
+    pub model: Option<String>,
+    pub provider: Option<String>,
+    pub reasoning_effort: Option<String>,
+    pub fallback: Vec<ModelRouteConfig>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ModelRolesConfig {
+    pub enabled: bool,
+    pub cost_aware_summariser: bool,
+    pub expensive_usd_per_million: f64,
+    pub planner: ModelRoleConfig,
+    pub coder: ModelRoleConfig,
+    #[serde(alias = "summarizer")]
+    pub summariser: ModelRoleConfig,
+    pub subagent: ModelRoleConfig,
+    pub tools: BTreeMap<String, ModelRoleConfig>,
+}
+
+impl Default for ModelRolesConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            cost_aware_summariser: true,
+            expensive_usd_per_million: 3.0,
+            planner: ModelRoleConfig::default(),
+            coder: ModelRoleConfig::default(),
+            summariser: ModelRoleConfig::default(),
+            subagent: ModelRoleConfig::default(),
+            tools: BTreeMap::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -472,6 +519,7 @@ pub struct Config {
     pub long_session: LongSessionConfig,
     pub sessions: SessionsConfig,
     pub budget: BudgetConfig,
+    pub roles: ModelRolesConfig,
     #[serde(default)]
     pub keys: BTreeMap<String, String>,
 }
@@ -491,6 +539,7 @@ impl Default for Config {
             long_session: LongSessionConfig::default(),
             sessions: SessionsConfig::default(),
             budget: BudgetConfig::default(),
+            roles: ModelRolesConfig::default(),
             keys: BTreeMap::new(),
         }
     }
@@ -1274,6 +1323,40 @@ mod tests {
         );
         assert_eq!(resolve_api_key_in(&config, "gemini", &no_env), None);
         assert_eq!(resolve_api_key_in(&config, "unknown", &no_env), None);
+    }
+
+    #[test]
+    fn parses_model_roles_and_fallbacks() {
+        let config = parse(
+            r#"
+[roles]
+enabled = true
+cost_aware_summariser = false
+
+[roles.planner]
+model = "planner-model"
+provider = "openai"
+reasoning_effort = "high"
+
+[roles.summariser]
+model = "summary-model"
+[[roles.summariser.fallback]]
+model = "backup-model"
+provider = "anthropic"
+
+[roles.tools.task]
+model = "task-model"
+"#,
+            Path::new("config.toml"),
+        )
+        .unwrap();
+        assert!(config.roles.enabled);
+        assert!(!config.roles.cost_aware_summariser);
+        assert_eq!(config.roles.planner.model.as_deref(), Some("planner-model"));
+        assert_eq!(config.roles.planner.reasoning_effort.as_deref(), Some("high"));
+        assert_eq!(config.roles.summariser.fallback.len(), 1);
+        assert_eq!(config.roles.summariser.fallback[0].model, "backup-model");
+        assert_eq!(config.roles.tools["task"].model.as_deref(), Some("task-model"));
     }
 
     #[test]

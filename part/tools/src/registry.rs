@@ -459,6 +459,26 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn read_only_tools_default_to_allow_under_ask_policy() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-registry-read-default-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("sample.txt"), "hello\n").unwrap();
+        let config = Config::default();
+        assert_eq!(config.tools.default, Permission::Ask);
+        let registry = ToolRegistry::from_config_in(&config, &dir);
+        let ctx = ToolContext::new(&dir);
+        let execution = registry
+            .execute("read", json!({"path": "sample.txt"}), &ctx)
+            .await;
+        assert!(matches!(execution, Execution::Completed(output) if !output.is_error));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn registry_from_config_reads_rules() {
         let mut config = Config::default();

@@ -483,6 +483,16 @@ pub struct SessionTab {
     pub review: Option<ReviewPrompt>,
 }
 
+fn tab_label_text(text: &str, max: usize) -> String {
+    let clean = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if clean.chars().count() <= max {
+        return clean;
+    }
+    let mut out: String = clean.chars().take(max.saturating_sub(1)).collect();
+    out.push('…');
+    out
+}
+
 impl SessionTab {
     pub fn empty(id: u64) -> Self {
         Self {
@@ -650,7 +660,7 @@ impl SessionTab {
             .map(str::trim)
             .filter(|title| !title.is_empty())
         {
-            return title.chars().take(18).collect();
+            return tab_label_text(title, 24);
         }
         if let Some(prompt) = self
             .messages
@@ -658,25 +668,22 @@ impl SessionTab {
             .find(|message| message.role == Role::User)
             .map(|message| message.text())
         {
-            let snippet: String = prompt
+            let line = prompt
                 .lines()
                 .find(|line| !line.trim().is_empty())
                 .unwrap_or("")
-                .trim()
-                .chars()
-                .take(16)
-                .collect();
-            if !snippet.is_empty() {
-                return snippet;
+                .trim();
+            if !line.is_empty() {
+                return tab_label_text(line, 24);
             }
         }
         if !self.input.trim().is_empty() {
-            return self.input.trim().chars().take(16).collect();
+            return tab_label_text(self.input.trim(), 24);
         }
         if self.session_id.is_empty() {
-            "new".to_string()
+            "New session".to_string()
         } else {
-            self.session_id.chars().take(8).collect()
+            "Untitled session".to_string()
         }
     }
 }
@@ -6202,6 +6209,19 @@ mod tests {
         assert!(state.reduced_motion);
         state.apply(key(KeyCode::Esc));
         assert!(!state.settings_open);
+    }
+
+    #[test]
+    fn new_tabs_have_readable_titles_and_ellipsis() {
+        let mut state = TuiState::new();
+        state.open_new_tab();
+        let labels = state.tab_labels();
+        assert!(labels.iter().any(|(label, _, _)| label == "New session"));
+        state
+            .messages
+            .push(Message::new(Role::User, "a very long first prompt that will be shortened"));
+        let labels = state.tab_labels();
+        assert!(labels.iter().any(|(label, _, _)| label.ends_with('…')));
     }
 
     #[test]

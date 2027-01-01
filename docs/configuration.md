@@ -83,7 +83,7 @@ validates the value before saving:
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `theme` | string | `"default"` | TUI theme: `dark`, `light`, `high-contrast`, `forest`, `sunset`, or the name of a custom theme file |
+| `theme` | string | `"tippletree"` | TUI theme: `tippletree`, `dark`, `light`, `high-contrast`, `forest`, `sunset`, or the name of a custom theme file |
 | `default_provider` | string | unset | provider used when `--provider` is not passed |
 | `default_model` | string | unset | model used when `--model` is not passed |
 | `fallback_models` | array of strings | `[]` | models tried in order when the primary model errors |
@@ -95,7 +95,7 @@ validates the value before saving:
 
 ```toml
 [general]
-theme = "dark"
+theme = "tippletree"
 default_provider = "anthropic"
 default_model = "claude-sonnet-4-5"
 fallback_models = ["claude-haiku-4-5"]
@@ -108,6 +108,60 @@ caches the answer in the state directory (never blocking startup), and shows
 `update available: vX.Y.Z — run tipple update` in the status bar when a newer
 release exists. Offline checks fail silently and are retried the next day.
 Set `check_for_updates = false` to turn the check off.
+
+### `[roles]`
+
+Model routing lets different jobs use different models, providers, and
+reasoning effort while falling back to the session model when a role is
+unset. Every role accepts `model`, `provider`, `reasoning_effort`
+(`none`, `minimal`, `low`, `medium`, `high`, `xhigh`), and an ordered
+`fallback` list of routes tried on rate limits, 5xx responses, timeouts, and
+context overflow. Auth failures are reported and never silently routed.
+Per-tool overrides live under `[roles.tools.<tool>]`.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `roles.enabled` | bool | `true` | master switch for role routing |
+| `roles.cost_aware_summariser` | bool | `true` | when `summariser` is unset and the session model is expensive, use the cheapest capable configured model |
+| `roles.expensive_usd_per_million` | float | `3.0` | input-price threshold for the cost-aware summariser default |
+| `roles.planner` | role table | unset | model used while in plan mode |
+| `roles.coder` | role table | unset | model used for ordinary turns; unset means the session model |
+| `roles.summariser` | role table | unset | model used for compaction summaries |
+| `roles.subagent` | role table | unset | default model for `task` and `parallel_tasks` children |
+| `roles.tools` | table of role tables | `{}` | optional per-tool overrides such as `[roles.tools.task]` |
+
+```toml
+[roles]
+enabled = true
+cost_aware_summariser = true
+
+[roles.coder]
+model = "claude-sonnet-4-5"
+provider = "anthropic"
+reasoning_effort = "medium"
+
+[roles.planner]
+model = "claude-opus-4-1"
+provider = "anthropic"
+reasoning_effort = "high"
+
+[roles.summariser]
+model = "claude-haiku-4-5"
+provider = "anthropic"
+
+[[roles.summariser.fallback]]
+model = "gpt-5-mini"
+provider = "openai"
+
+[roles.subagent]
+model = "claude-haiku-4-5"
+provider = "anthropic"
+
+[roles.tools.task]
+model = "claude-sonnet-4-5"
+```
+
+The active role routes are shown by `tipple models roles` and `tipple config show` prints the configured role tables.
 
 ### Keybindings
 
