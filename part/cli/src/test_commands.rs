@@ -406,3 +406,103 @@ async fn loop_command(args: TestLoopArgs) -> Output {
         Output::ok(text)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tipple_tools::test_selection::TestTarget;
+
+    #[test]
+    fn build_loop_prompt_lists_gaps_and_target() {
+        let gaps = vec![
+            UncoveredGap {
+                file: "src/a.rs".to_string(),
+                percent: 61.34,
+                ranges: "12-18, 44".to_string(),
+            },
+            UncoveredGap {
+                file: "src/b.rs".to_string(),
+                percent: 80.0,
+                ranges: "91".to_string(),
+            },
+        ];
+        let prompt = build_loop_prompt(&gaps, Some(85.0));
+        assert!(prompt.starts_with("Close the coverage gaps"));
+        assert!(prompt.contains("Goal: raise overall line coverage to at least 85.0%."));
+        assert!(prompt.contains("- src/a.rs: 61.3% covered, uncovered lines: 12-18, 44"));
+        assert!(prompt.contains("- src/b.rs: 80.0% covered, uncovered lines: 91"));
+        assert!(prompt.contains("Do not modify production source files"));
+    }
+
+    #[test]
+    fn build_loop_prompt_handles_empty_gaps_without_target() {
+        let prompt = build_loop_prompt(&[], None);
+        assert!(!prompt.contains("Goal:"));
+        assert!(prompt.contains("- none reported"));
+    }
+
+    #[test]
+    fn loop_json_reports_stop_and_exit_code() {
+        let options = LoopOptions {
+            target: 80.0,
+            max_iterations: 4,
+            min_delta: 0.1,
+            changed_files: vec!["src/a.rs".to_string()],
+        };
+        let iterations = vec![json!({ "percent": 72.5 })];
+        let reached = loop_json(
+            &options,
+            &iterations,
+            &LoopStop::TargetReached { percent: 80.0 },
+        );
+        assert_eq!(reached["target"], 80.0);
+        assert_eq!(reached["max_iterations"], 4);
+        assert_eq!(reached["changed_files"][0], "src/a.rs");
+        assert_eq!(reached["iterations"][0]["percent"], 72.5);
+        assert_eq!(reached["stop"], "coverage 80.0% reached the target");
+        assert_eq!(reached["ok"], true);
+
+        let failed = loop_json(&options, &iterations, &LoopStop::TestsFailed);
+        assert_eq!(failed["ok"], false);
+        assert_eq!(failed["stop"], "tests failed; stopping the coverage loop");
+    }
+
+    #[test]
+    fn selection_json_includes_target_kinds_and_reasons() {
+        let selection = TestSelection {
+            targets: vec![
+                TestTarget {
+                    kind: TargetKind::Cargo {
+                        package: "tipple-cli".to_string(),
+                        test: Some("perf_cli".to_string()),
+                    },
+                    reason: "direct test".to_string(),
+                },
+                TestTarget {
+                    kind: TargetKind::File {
+                        path: "part/cli/src/lib.rs".to_string(),
+                    },
+                    reason: "changed file".to_string(),
+                },
+            ],
+            fallback: false,
+            changed: vec!["part/cli/src/lib.rs".to_string()],
+            ignored: vec!["README.md".to_string()],
+        };
+        let value = selection_json(&selection);
+        assert_eq!(value["changed"][0], "part/cli/src/lib.rs");
+        assert_eq!(value["ignored"][0], "README.md");
+        assert_eq!(value["fallback"], false);
+        assert_eq!(
+            value["targets"][0]["label"],
+            "cargo test -p tipple-cli --test perf_cli"
+        );
+        assert_eq!(value["targets"][0]["reason"], "direct test");
+        assert_eq!(value["targets"][0]["kind"]["kind"], "cargo");
+        assert_eq!(value["targets"][0]["kind"]["package"], "tipple-cli");
+        assert_eq!(value["targets"][0]["kind"]["test"], "perf_cli");
+        assert_eq!(value["targets"][1]["label"], "part/cli/src/lib.rs");
+        assert_eq!(value["targets"][1]["kind"]["kind"], "file");
+        assert_eq!(value["targets"][1]["kind"]["path"], "part/cli/src/lib.rs");
+    }
+}
