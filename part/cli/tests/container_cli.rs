@@ -43,11 +43,7 @@ fn write_environment(work: &Path, text: &str) {
 
 fn run_tipple(root: &Path, args: &[&str], path_prefix: Option<&Path>) -> std::process::Output {
     let path = match path_prefix {
-        Some(dir) => format!(
-            "{}:{}",
-            dir.display(),
-            std::env::var("PATH").unwrap_or_default()
-        ),
+        Some(dir) => dir.display().to_string(),
         None => format!(
             "{}:{}",
             root.join("bin").display(),
