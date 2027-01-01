@@ -95,6 +95,15 @@ if ! command -v sha256sum >/dev/null 2>&1 && ! command -v shasum >/dev/null 2>&1
   exit 1
 fi
 
+if ! install -d "$PREFIX" 2>/dev/null; then
+  echo "install.sh: cannot create install directory: ${PREFIX}" >&2
+  exit 1
+fi
+if [ ! -w "$PREFIX" ]; then
+  echo "install.sh: install directory is not writable: ${PREFIX}" >&2
+  exit 1
+fi
+
 if [ -z "$VERSION" ]; then
   VERSION="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" \
     | sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
