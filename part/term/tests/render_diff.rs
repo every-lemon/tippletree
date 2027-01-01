@@ -165,13 +165,10 @@ impl Screen {
                 let width = char_width(ch).max(1);
                 let (x, y) = self.cursor;
                 if x < self.width && y < self.height {
-                    let cell = Cell {
-                        ch,
-                        fg: self.fg,
-                        bg: self.bg,
-                        attrs: self.attrs,
-                        width: width as u8,
-                    };
+                    let cell = Cell::new(ch)
+                        .with_fg(self.fg)
+                        .with_bg(self.bg)
+                        .with_attrs(self.attrs);
                     self.cells[y * self.width + x] = cell;
                 }
                 let advanced = x + width;
