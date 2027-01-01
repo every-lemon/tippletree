@@ -1491,9 +1491,7 @@ mod tests {
                 json!({"data": {"issue": {"id": "u1", "identifier": "ENG-1", "team": {"id": "t1", "states": {"nodes": [{"id": "s2", "name": "Done", "type": "completed"}, {"id": "s1", "name": "Todo", "type": "unstarted"}]}}}}})
             } else if body.contains("comments") {
                 json!({"data": {"issue": {"id": "u1", "identifier": "ENG-1", "title": "Linear issue", "description": "Details", "state": {"name": "Todo"}, "creator": {"name": "alice"}, "assignee": {"name": "bob"}, "labels": {"nodes": [{"name": "bug"}]}, "url": "https://linear.app/acme/issue/ENG-1", "updatedAt": "2027-01-01T00:00:00Z", "comments": {"nodes": [{"body": "first comment", "user": {"name": "carol"}, "createdAt": "2027-01-01T01:00:00Z"}]}}}})
-            } else if body.contains("\"id\":\"ENG-1\"") && body.contains("IssueId") {
-                json!({"data": {"issue": {"id": "u1"}}})
-            } else if body.contains("query IssueId") || body.contains("IssueId") {
+            } else if body.contains("IssueId") {
                 json!({"data": {"issue": {"id": "u1"}}})
             } else {
                 json!({"data": {"issues": {"nodes": [{"id": "u1", "identifier": "ENG-1", "title": "Linear issue", "description": "Details", "state": {"name": "Todo"}, "creator": {"name": "alice"}, "assignee": {"name": "bob"}, "labels": {"nodes": [{"name": "bug"}]}, "url": "https://linear.app/acme/issue/ENG-1", "updatedAt": "2027-01-01T00:00:00Z"}]}}})

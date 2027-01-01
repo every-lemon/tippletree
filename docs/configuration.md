@@ -1298,15 +1298,34 @@ Points this machine at a shared team workspace folder (`tipple workspace`).
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `path` | string | unset | folder holding `workspace.toml`, `memory.md`, `permissions.toml`, and `sessions/` |
+| `path` | string | unset | folder holding `workspace.toml`, `memory.md`, `permissions.toml`, `members.toml`, and `sessions/` |
+| `user` | string | unset | member name used when checking workspace roles (falls back to `TIPPLE_WORKSPACE_USER`, then `$USER`) |
 
 ```toml
 [workspace]
 path = "/shared/team-workspace"
+user = "alice"
 ```
 
 `tipple workspace init <name>` writes this key for you; the default location
 is `$XDG_STATE_HOME/tippletree/workspaces/<name>`.
+
+### `[sync_server]`
+
+Sync hub settings written by `tipple sync connect <url> <token>`.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `url` | string | unset | hub base URL, e.g. `http://hub.local:8787` |
+| `token` | string | unset | bearer token the hub expects (or `TIPPLETREE_SYNC_TOKEN`) |
+| `workspace` | string | `default` | workspace name the records are stored under |
+
+```toml
+[sync_server]
+url = "http://hub.local:8787"
+token = "…"
+workspace = "team"
+```
 
 ### `[sync]`
 

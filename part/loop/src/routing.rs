@@ -610,8 +610,10 @@ mod tests {
 
     #[test]
     fn cost_aware_summariser_can_be_disabled_or_overridden() {
-        let mut roles = ModelRolesConfig::default();
-        roles.cost_aware_summariser = false;
+        let mut roles = ModelRolesConfig {
+            cost_aware_summariser: false,
+            ..Default::default()
+        };
         let routes = resolve_role_routes(
             &roles,
             &[],
