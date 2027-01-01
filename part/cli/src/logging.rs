@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use regex::Regex;
 use tipple_config::Config;
 
 pub const DEFAULT_MAX_BYTES: u64 = 5 * 1024 * 1024;
@@ -317,11 +318,61 @@ pub fn platform_label() -> String {
     format!("{} {}", std::env::consts::OS, std::env::consts::ARCH)
 }
 
+static ENV_ASSIGNMENT: OnceLock<Regex> = OnceLock::new();
+static SECRET_TOKEN: OnceLock<Regex> = OnceLock::new();
+static PATH_TOKEN: OnceLock<Regex> = OnceLock::new();
+
+fn env_assignment_pattern() -> &'static Regex {
+    ENV_ASSIGNMENT.get_or_init(|| Regex::new(r"\b([A-Z][A-Z0-9_]{2,})=([^\s]+)").unwrap())
+}
+
+fn secret_token_pattern() -> &'static Regex {
+    SECRET_TOKEN.get_or_init(|| {
+        Regex::new(
+            r"\b(?:gh[pousr]_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{16,}|sk-[A-Za-z0-9_-]{8,}|AKIA[0-9A-Z]{12,}|xox[abprs]-[A-Za-z0-9-]{8,}|AIza[0-9A-Za-z_-]{16,})",
+        )
+        .unwrap()
+    })
+}
+
+fn path_token_pattern() -> &'static Regex {
+    PATH_TOKEN.get_or_init(|| Regex::new(r#"(?:^|[\s(\["'=])((?:/|~/)[^\s"'`),;\]]+)"#).unwrap())
+}
+
+pub fn redact_crash_text(text: &str, workspace: Option<&Path>, secrets: &[String]) -> String {
+    let scrubbed = scrub_secrets(text, secrets);
+    let assignments = env_assignment_pattern().replace_all(&scrubbed, "$1=[REDACTED]");
+    let tokens = secret_token_pattern().replace_all(&assignments, "[REDACTED]");
+    scrub_outside_paths(&tokens, workspace)
+}
+
+fn scrub_outside_paths(text: &str, workspace: Option<&Path>) -> String {
+    let workspace = workspace
+        .map(Path::to_path_buf)
+        .or_else(|| std::env::current_dir().ok());
+    path_token_pattern()
+        .replace_all(text, |caps: &regex::Captures| {
+            let whole = caps.get(0).map(|item| item.as_str()).unwrap_or_default();
+            let path = caps.get(1).map(|item| item.as_str()).unwrap_or_default();
+            let inside = workspace
+                .as_deref()
+                .map(|root| Path::new(path).starts_with(root))
+                .unwrap_or(false);
+            if inside || path.is_empty() {
+                whole.to_string()
+            } else {
+                format!("{}[path]", &whole[..whole.len() - path.len()])
+            }
+        })
+        .into_owned()
+}
+
 pub fn write_crash_report(
     state_dir: &Path,
     log_path: Option<&Path>,
     message: &str,
     location: Option<&str>,
+    backtrace: Option<&str>,
 ) -> Option<PathBuf> {
     let dir = logs_dir(state_dir);
     fs::create_dir_all(&dir).ok()?;
@@ -340,6 +391,11 @@ pub fn write_crash_report(
     report.push_str(&format!("time: {}\n", format_timestamp(SystemTime::now())));
     report.push_str(&format!("location: {}\n", location.unwrap_or("unknown")));
     report.push_str(&format!("message: {}\n", message));
+    if let Some(backtrace) = backtrace.filter(|text| !text.trim().is_empty()) {
+        report.push_str("\nbacktrace:\n");
+        report.push_str(backtrace.trim_end());
+        report.push('\n');
+    }
     let log_file = log_path
         .map(Path::to_path_buf)
         .unwrap_or_else(|| default_log_file(state_dir));
@@ -351,7 +407,11 @@ pub fn write_crash_report(
         report.push_str(tail.trim_end());
         report.push('\n');
     }
-    fs::write(&path, report).ok()?;
+    let config = tipple_config::load().unwrap_or_default();
+    let secrets = known_secrets(&config);
+    let workspace = std::env::current_dir().ok();
+    let redacted = redact_crash_text(&report, workspace.as_deref(), &secrets);
+    fs::write(&path, redacted).ok()?;
     Some(path)
 }
 
@@ -398,6 +458,7 @@ pub fn install_panic_hook() {
         let config = tipple_config::load().unwrap_or_default();
         let log_path = resolve_log_file(&config, &state_dir);
         let message = panic_message(info.payload());
+        let backtrace = std::backtrace::Backtrace::force_capture().to_string();
         let location = info
             .location()
             .map(|loc| format!("{}:{}:{}", loc.file(), loc.line(), loc.column()));
@@ -406,9 +467,13 @@ pub fn install_panic_hook() {
             Some(log_path.as_path()),
             &message,
             location.as_deref(),
+            Some(backtrace.as_str()),
         ) {
+            let secrets = known_secrets(&config);
+            let workspace = std::env::current_dir().ok();
+            let safe_message = redact_crash_text(&message, workspace.as_deref(), &secrets);
             eprintln!(
-                "tipple: panic: {message}\ntipple: crash report written to {}",
+                "tipple: panic: {safe_message}\ntipple: crash report written to {}",
                 path.display()
             );
         }
@@ -523,6 +588,7 @@ mod tests {
             Some(&log_path),
             "boom message",
             Some("src/main.rs:10:5"),
+            Some("   0: tipple_cli::run\n   1: main"),
         )
         .unwrap();
         let report = fs::read_to_string(&report_path).unwrap();
@@ -537,8 +603,37 @@ mod tests {
         assert!(report.contains("location: src/main.rs:10:5"));
         assert!(report.contains("message: boom message"));
         assert!(report.contains("recent log line"));
+        assert!(report.contains("backtrace:"));
+        assert!(report.contains("tipple_cli::run"));
         assert_eq!(last_crash_file(&dir), Some(report_path));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn crash_text_redacts_tokens_and_env_assignments() {
+        let text = "panic at \n  OPENAI_API_KEY=abc123def456\n  token ghp_abcdef1234567890\n  key sk-ant-api03-abcdefgh\n  aws AKIAIOSFODNN7EXAMPLE\n  slack xoxb-12345678-abcdef\n  Bearer zzz-token-value\n  plain ghp_only_partial";
+        let cleaned = redact_crash_text(text, None, &[]);
+        assert!(!cleaned.contains("abc123def456"));
+        assert!(cleaned.contains("OPENAI_API_KEY=[REDACTED]"));
+        assert!(!cleaned.contains("ghp_abcdef1234567890"));
+        assert!(!cleaned.contains("sk-ant-api03-abcdefgh"));
+        assert!(!cleaned.contains("AKIAIOSFODNN7EXAMPLE"));
+        assert!(!cleaned.contains("xoxb-12345678-abcdef"));
+        assert!(!cleaned.contains("zzz-token-value"));
+        assert!(cleaned.contains("ghp_only_partial"));
+    }
+
+    #[test]
+    fn crash_text_redacts_paths_outside_the_workspace() {
+        let workspace = PathBuf::from("/work/proj");
+        let text = "at /work/proj/part/cli/src/lib.rs:10:5\nat /home/alice/.ssh/id_rsa:2:1\nat ~/.config/tippletree/config.toml\nsee https://example.com/a/b for details";
+        let cleaned = redact_crash_text(text, Some(&workspace), &[]);
+        assert!(cleaned.contains("/work/proj/part/cli/src/lib.rs:10:5"));
+        assert!(!cleaned.contains("/home/alice"));
+        assert!(!cleaned.contains(".ssh/id_rsa"));
+        assert!(!cleaned.contains(".config/tippletree"));
+        assert!(cleaned.contains("[path]"));
+        assert!(cleaned.contains("https://example.com/a/b"));
     }
 
     #[test]

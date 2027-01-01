@@ -330,10 +330,14 @@ elsewhere, rotate at 5 MB with three backups, and scrub provider API keys and
 tipple --log-level debug doctor
 ```
 
-If `tipple` panics, a report with the message, location, version, platform,
-and the recent log tail is written to `<state dir>/logs/crash-<timestamp>.log`
-and the path is printed. `tipple doctor` shows the log directory and the last
-crash file if present.
+If `tipple` panics, a report with the message, location, version, platform, a
+backtrace, and the recent log tail is written to
+`<state dir>/logs/crash-<timestamp>.log` and the path is printed. The report
+is redacted before writing: known provider keys and `Bearer` tokens, token
+shapes (`ghp_`, `sk-`, `AKIA`, `xoxb-`), `NAME=value` environment assignments,
+and absolute paths outside the workspace are replaced with `[REDACTED]` or
+`[path]`. `tipple doctor` shows the log directory and the last crash file if
+present.
 
 ## `tipple themes list`
 
