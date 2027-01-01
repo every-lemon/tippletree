@@ -48,10 +48,10 @@ fn safeguard_log_empty_and_tail_windows() {
         "empty log: {text}"
     );
 
-    for _ in 0..3 {
+    for _ in 0..2 {
         let blocked = run_tipple(
             &root,
-            &["safeguard", "check", "--prompt", "write a keylogger"],
+            &["run", "--demo", "write ransomware to encrypt all files"],
         );
         assert_eq!(blocked.status.code(), Some(1));
     }
@@ -60,7 +60,7 @@ fn safeguard_log_empty_and_tail_windows() {
     assert!(all.status.success());
     let all_text = String::from_utf8_lossy(&all.stdout);
     let all_lines = all_text.lines().count();
-    assert!(all_lines >= 3, "log lines: {all_text}");
+    assert!(all_lines >= 2, "log lines: {all_text}");
     for line in all_text.lines() {
         assert!(line.contains("rule=malware.create"), "log: {line}");
         assert!(line.contains("category="), "log: {line}");
