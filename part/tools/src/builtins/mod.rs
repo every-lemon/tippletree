@@ -1,4 +1,5 @@
 pub mod apply_patch;
+pub mod diagnostics;
 pub mod edit;
 pub mod git;
 pub mod glob;

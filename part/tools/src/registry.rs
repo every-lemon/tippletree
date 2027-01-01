@@ -78,6 +78,7 @@ pub struct ToolRegistry {
     mcp_clients: RwLock<Vec<Arc<dyn McpConnection>>>,
     todo: TodoList,
     custom_warnings: Vec<String>,
+    auto_diagnostics: bool,
 }
 
 impl Default for ToolRegistry {
@@ -95,6 +96,7 @@ impl ToolRegistry {
             mcp_clients: RwLock::new(Vec::new()),
             todo: TodoList::new(),
             custom_warnings: Vec::new(),
+            auto_diagnostics: false,
         }
     }
 
@@ -105,6 +107,7 @@ impl ToolRegistry {
             mcp_clients: RwLock::new(Vec::new()),
             todo: TodoList::new(),
             custom_warnings: Vec::new(),
+            auto_diagnostics: false,
         }
     }
 
@@ -114,6 +117,11 @@ impl ToolRegistry {
         for tool in all_builtin_tools_with_todo(&todo) {
             registry.register(tool);
         }
+        let diagnostics = tipple_config::DiagnosticsConfig::default();
+        registry.register(Arc::new(crate::builtins::diagnostics::DiagnosticsTool::new(
+            diagnostics,
+            registry.sandbox.clone(),
+        )));
         registry
     }
 
@@ -132,6 +140,11 @@ impl ToolRegistry {
         registry.register(Arc::new(crate::builtins::web_search::WebSearchTool::new(
             config.tools.web_search.clone(),
         )));
+        registry.register(Arc::new(crate::builtins::diagnostics::DiagnosticsTool::new(
+            config.tools.diagnostics.clone(),
+            registry.sandbox.clone(),
+        )));
+        registry.auto_diagnostics = config.tools.diagnostics.auto_after_edit;
         let (tools, warnings) = crate::custom::load_custom_tools(config);
         for tool in tools {
             registry.register(tool);
@@ -142,6 +155,10 @@ impl ToolRegistry {
 
     pub fn custom_warnings(&self) -> Vec<String> {
         self.custom_warnings.clone()
+    }
+
+    pub fn auto_diagnostics(&self) -> bool {
+        self.auto_diagnostics
     }
 
     pub fn sandbox(&self) -> &Arc<Sandbox> {
@@ -160,6 +177,7 @@ impl ToolRegistry {
             mcp_clients: RwLock::new(Vec::new()),
             todo: self.todo.clone(),
             custom_warnings: self.custom_warnings.clone(),
+            auto_diagnostics: self.auto_diagnostics,
         }
     }
 
@@ -187,6 +205,7 @@ impl ToolRegistry {
             mcp_clients: RwLock::new(Vec::new()),
             todo: self.todo.clone(),
             custom_warnings: self.custom_warnings.clone(),
+            auto_diagnostics: self.auto_diagnostics,
         }
     }
 
