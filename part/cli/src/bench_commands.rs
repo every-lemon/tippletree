@@ -404,11 +404,14 @@ async fn run_command(options: RunOptions<'_>, demo: bool) -> Output {
     }
     if json {
         let body = serde_json::to_string_pretty(&run).unwrap_or_else(|_| "{}".to_string());
-        let mut out = format!("{body}\n");
-        for note in &notes {
-            out.push_str(&format!("{note}\n"));
-        }
-        return Output::ok(out);
+        return Output {
+            stdout: format!("{body}\n"),
+            stderr: notes
+                .iter()
+                .map(|note| format!("{note}\n"))
+                .collect::<String>(),
+            code: 0,
+        };
     }
     let mut text = format_run(&run);
     for note in &notes {
@@ -475,11 +478,14 @@ fn pick_command(role: Option<&str>, run_id: Option<&str>, apply: bool, json: boo
             "pass_rate": best.pass_rate(),
             "cost_usd": best.cost_usd,
         });
-        let mut out = format!("{payload}\n");
-        for note in &notes {
-            out.push_str(&format!("{note}\n"));
-        }
-        return Output::ok(out);
+        return Output {
+            stdout: format!("{payload}\n"),
+            stderr: notes
+                .iter()
+                .map(|note| format!("{note}\n"))
+                .collect::<String>(),
+            code: 0,
+        };
     }
     let mut out = format!(
         "role {role}: {} ({:.0}% pass on {})\n",

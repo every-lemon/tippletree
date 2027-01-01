@@ -231,10 +231,16 @@ impl tipple_safeguard::Confirmer for ApprovalConfirmer {
     }
 }
 
+struct PendingApproval {
+    sender: oneshot::Sender<ApprovalDecision>,
+    tool: String,
+    pattern: String,
+}
+
 pub struct ApprovalState {
     next_id: AtomicU64,
     events: std::sync::mpsc::Sender<AppEvent>,
-    pending: Mutex<HashMap<u64, oneshot::Sender<ApprovalDecision>>>,
+    pending: Mutex<HashMap<u64, PendingApproval>>,
 }
 
 impl ApprovalState {
@@ -249,7 +255,15 @@ impl ApprovalState {
     fn request(&self, tool: &str, input: &Value) -> oneshot::Receiver<ApprovalDecision> {
         let request_id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = oneshot::channel();
-        self.pending.lock().unwrap().insert(request_id, tx);
+        let pattern = crate::permissions::suggest_pattern(tool, &input.to_string());
+        self.pending.lock().unwrap().insert(
+            request_id,
+            PendingApproval {
+                sender: tx,
+                tool: tool.to_string(),
+                pattern,
+            },
+        );
         let _ = self.events.send(AppEvent::PermissionRequested {
             request_id,
             tool: tool.to_string(),
@@ -259,8 +273,20 @@ impl ApprovalState {
     }
 
     pub fn resolve(&self, request_id: u64, decision: ApprovalDecision) {
-        if let Some(tx) = self.pending.lock().unwrap().remove(&request_id) {
-            let _ = tx.send(decision);
+        if let Some(pending) = self.pending.lock().unwrap().remove(&request_id) {
+            let label = match decision {
+                ApprovalDecision::AllowOnce => "allow_once",
+                ApprovalDecision::AlwaysAllow => "always_allow",
+                ApprovalDecision::Deny => "deny",
+            };
+            let _ = tipple_tools::approval_telemetry::record_approval(
+                &tipple_config::paths().state_dir,
+                &pending.tool,
+                &pending.pattern,
+                label,
+                "tui",
+            );
+            let _ = pending.sender.send(decision);
         }
     }
 }
@@ -1113,6 +1139,15 @@ impl Worker {
                 provider: None,
                 model: None,
             },
+            Some(SubagentType::Testgen) => AgentSpec {
+                instructions: Some(
+                    "You are in test-generation mode. Write tests for existing code: read the target files and their uncovered paths, add or update test files only, run the tests to verify they pass, and never modify production source files.".to_string(),
+                ),
+                allowlist: None,
+                read_only: false,
+                provider: None,
+                model: None,
+            },
             _ => AgentSpec {
                 instructions: None,
                 allowlist: None,
@@ -1187,6 +1222,10 @@ impl Worker {
             (
                 "explore".to_string(),
                 "Read-only exploration agent".to_string(),
+            ),
+            (
+                "testgen".to_string(),
+                "Coverage-guided test-generation agent".to_string(),
             ),
         ];
         for custom in &self.custom_agents {

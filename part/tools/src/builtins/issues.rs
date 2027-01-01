@@ -100,7 +100,7 @@ impl Tool for IssueListTool {
             .map(str::to_string);
         match list_issues(&cwd, query.as_deref(), &options).await {
             Ok(issues) => Ok(ToolOutput::new(
-                format_issue_list(&issues),
+                crate::injection::annotate_untrusted(&format_issue_list(&issues), "issue_list"),
                 ToolDisplay::new(
                     ToolKind::Other,
                     format!("issue_list · {} issue(s)", issues.len()),
@@ -146,7 +146,10 @@ impl Tool for IssueShowTool {
         let options = options(&input);
         match get_issue(&cwd, &id, &options).await {
             Ok(detail) => Ok(ToolOutput::new(
-                format_issue_detail(&detail),
+                crate::injection::annotate_untrusted(
+                    &format_issue_detail(&detail),
+                    &format!("issue_show #{id}"),
+                ),
                 ToolDisplay::new(ToolKind::Other, format!("issue_show · #{id}")),
             )),
             Err(error) => Ok(ToolOutput::error(ToolKind::Other, "issue_show", error)),

@@ -17,6 +17,7 @@ tipple bench run core --models ollama/qwen2.5-coder:7b --demo --json
 
 - The suite argument resolves exactly like `tipple eval run`: a file path, a
   `.tippletree/evals/<name>.toml` suite, or a built-in (`core`, `prompts`).
+  It defaults to `core` when omitted.
 - `--models` takes a comma-separated list of `provider/model` routes. The
   provider part must be a known provider name; a bare model id uses
   `general.default_provider`.
@@ -26,6 +27,8 @@ tipple bench run core --models ollama/qwen2.5-coder:7b --demo --json
 - Each route is scored on cases passed, average case duration, tokens, and
   cost. Rank order is pass rate first, then lower cost, then faster runtime.
 - Runs are saved under `<state dir>/bench/<id>.json`; `--no-save` skips that.
+- `--json` prints only the run object on stdout; the `saved: …` and
+  `roles.<role>: set to …` notes go to stderr so the output stays parseable.
 
 ## Reading results
 

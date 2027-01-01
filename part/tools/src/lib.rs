@@ -1,3 +1,4 @@
+pub mod approval_telemetry;
 pub mod ast;
 pub mod audit;
 pub mod auto_pr;
@@ -17,6 +18,7 @@ pub mod failure_triage;
 pub mod fix_loop;
 pub mod git_ops;
 pub mod health;
+pub mod injection;
 pub mod issue_pr;
 pub mod issues;
 pub mod last_error;
@@ -41,6 +43,7 @@ pub mod semantic;
 pub mod shell_session;
 pub mod signing;
 pub mod snapshot;
+pub mod test_impact;
 pub mod test_runner;
 pub mod triage;
 pub mod types;
@@ -134,6 +137,9 @@ pub use signing::{
     setup_gpg_signing, setup_ssh_signing, signing_status, ProtectionStatus, SigningStatus,
 };
 pub use snapshot::{is_risky_command, RestoreReport, SnapshotLimits, SnapshotMeta, SnapshotStore};
+pub use test_impact::{
+    changed_files_from_git, impacted_tests, ChangedFileImpact, ImpactItem, ImpactReport,
+};
 pub use triage::{
     build_plan, choose_assignee, classify_labels, duplicate_score, format_triage_report, tokenize,
     triage_issues, DuplicateMatch, TriageDecision, TriageReport,

@@ -32,7 +32,7 @@ extra_args = ["--parallel", "1"]    # appended verbatim
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `runtime` | `"auto"` \| `"ollama"` \| `"llamacpp"` | `"auto"` | which local server to target; `auto` picks `llamacpp` when `model_path` is set or the endpoint uses port 8080, otherwise `ollama` |
+| `runtime` | `"auto"` \| `"ollama"` \| `"llamacpp"` | `"auto"` | which local server to target; `auto` picks `llamacpp` when `model_path` is set, the endpoint uses port 8080, or `[providers.llamacpp]` exists without `[providers.ollama]`, otherwise `ollama` (aliases `llama-cpp`, `llama.cpp`, `llama-server`, and `llama` are accepted) |
 | `base_url` | string | runtime default | server root (`http://host:port`); also seeds the matching provider endpoint |
 | `model` | string | unset | model id used by `tipple local status`, `tipple local use`, and `--alias` for llama.cpp |
 | `model_path` | string | unset | GGUF file `llama-server` loads; required to launch llama.cpp |
@@ -104,3 +104,12 @@ tipple run --provider ollama --model qwen2.5-coder:7b "add a test"
 Local routes can also back role routing or fallback chains through
 `[roles]`, for example a `planner` on a hosted model with the `coder` on
 `llamacpp/qwen2.5-coder`.
+
+Both local providers count as local for `--offline` (`[general] offline = true`
+or `TIPPLETREE_OFFLINE=1`), so offline sessions can still run against Ollama or a
+llama-server on localhost.
+
+`tipple local status` takes `--json` for scripts: it prints one JSON object
+with `runtime`, `runtime_label`, `endpoint`, `reachable`, `version`, `model`,
+`gpu_layers`, `ctx_size`, `threads`, `flash_attn`, `models`, `loaded`, and
+`error`, and still exits non-zero when the server is unreachable.
