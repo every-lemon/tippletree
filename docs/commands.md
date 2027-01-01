@@ -1447,6 +1447,32 @@ tipple snapshot list
 tipple snapshot restore 19a1b2c3-1234-00 --cwd .
 ```
 
+## `tipple preview`
+
+Start a dev server as a background job and hand back its URL. The `preview`
+builtin tool does the same from inside an agent turn (`start`, `list`, `stop`,
+`output`); either path records the preview under `<state dir>/previews` so
+both surfaces see the same previews.
+
+| Command | Meaning |
+| --- | --- |
+| `tipple preview list` | list previews with id, status, name, URL, port, and command |
+| `tipple preview start <command> [--port <port>] [--name <name>] [--cwd <dir>] [--timeout <secs>]` | start the dev server, wait until its port accepts connections, and print the URL |
+| `tipple preview stop <id>` | stop a preview and its background job |
+| `tipple preview output <id> [--lines <n>]` | show recent output from the preview server |
+
+The port is taken from `--port` or detected from common dev-server output
+(`http://localhost:5173`, `http://127.0.0.1:3000`, `0.0.0.0:8080`, `[::]:9000`).
+Start waits up to `--timeout` seconds (default `[tools.preview]
+ready_timeout_secs` = 20) for the port to open, fails early with the server's
+output if the process exits, and kills the job if it never listens.
+
+```sh
+tipple preview start "npm run dev" --name web
+tipple preview output preview-19a1b2c3-1234
+tipple preview stop preview-19a1b2c3-1234
+```
+
 ## `tipple bisect`
 
 Bisect git history in throwaway worktrees to find the commit that introduced a

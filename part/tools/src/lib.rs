@@ -25,6 +25,7 @@ pub mod output;
 pub mod packages;
 pub mod pr_narrative;
 pub mod pr_review;
+pub mod preview;
 pub mod quality;
 pub mod registry;
 pub mod remote;

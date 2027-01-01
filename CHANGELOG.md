@@ -144,6 +144,13 @@ First release of TippleTree, a terminal coding agent.
   `git_commit`; app-server `commit/scan` and `commit/create` with
   `commit/scanned` and `commit/finished` notifications; `[commit]` config
   (`scan_secrets`, `allow_secrets`, `stage_all`, `sign`).
+- Live preview: the `preview` agent tool and `tipple preview
+  list|start|stop|output` start a dev server as a background job, detect its
+  port from `--port` or common dev-server output (`http://localhost:5173`,
+  `0.0.0.0:8080`, `[::]:9000`), wait until the port accepts connections, and
+  hand back the URL; previews persist under `<state dir>/previews`, stop kills
+  the job, output tails server logs, failed starts return early with server
+  output, and `[tools.preview]` configures `ready_timeout_secs` and `host`.
 - Session replay export: `tipple sessions export <id> --format cast` (alias
   `asciinema`) writes an asciinema v2 `.cast` recording of the stored session
   from its recorded event timestamps, with colored user prompts, assistant
