@@ -443,6 +443,7 @@ mod tests {
 
     fn state(id: &str, messages: Vec<Message>) -> SessionState {
         SessionState {
+            schema_version: crate::store::SESSION_SCHEMA_VERSION,
             id: id.to_string(),
             created_at: 1,
             updated_at: 2,

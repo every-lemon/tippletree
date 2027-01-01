@@ -651,6 +651,32 @@ mod tests {
     }
 
     #[test]
+    fn transcript_text_reports_error_events() {
+        let events = vec![
+            AgentEvent::TextDelta {
+                text: "partial ".to_string(),
+            },
+            AgentEvent::Error {
+                message: "replay fixture exhausted: no recorded provider response remains"
+                    .to_string(),
+            },
+            AgentEvent::ToolOutput {
+                id: "call_1".to_string(),
+                name: "glob".to_string(),
+                content: "alpha.txt".to_string(),
+                is_error: false,
+                display: ToolDisplay::new(ToolKind::Glob, "glob"),
+            },
+        ];
+        let text = transcript_text(&events);
+        assert!(
+            text.starts_with("partial error: replay fixture exhausted"),
+            "{text}"
+        );
+        assert!(text.ends_with("alpha.txt\n"), "{text}");
+    }
+
+    #[test]
     fn fixtures_use_tagged_events_and_reject_other_versions() {
         let recorded = RecordedEvent::Text {
             text: "hi".to_string(),
