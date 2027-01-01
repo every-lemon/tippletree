@@ -137,10 +137,12 @@ pub fn run_program(program: &str, args: &[String]) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
+pub type SecretCommandRunner<'a> = &'a dyn Fn(&str, &[String]) -> Result<String, String>;
+
 pub fn lookup_secret_manager_with(
     config: &SecretsConfig,
     provider: &str,
-    runner: &dyn Fn(&str, &[String]) -> Result<String, String>,
+    runner: SecretCommandRunner<'_>,
 ) -> Result<Option<String>, String> {
     let key = provider.trim().to_ascii_lowercase();
     let Some(reference) = config

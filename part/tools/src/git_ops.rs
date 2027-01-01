@@ -490,11 +490,7 @@ pub fn parse_diff_hunks(diff: &str) -> Vec<GitDiffHunk> {
                 lines: Vec::new(),
             });
         } else if let Some(hunk) = current.as_mut() {
-            if line.starts_with("diff --git")
-                || line.starts_with("index ")
-                || line.starts_with("--- ")
-                || line.starts_with("+++ ")
-            {
+            if line.starts_with("diff --git") || line.starts_with("index ") {
                 if let Some(hunk) = current.take() {
                     hunks.push(hunk);
                 }
@@ -559,13 +555,11 @@ fn patch_for_hunk(path: &str, hunk: &GitDiffHunk, line_index: Option<usize>) -> 
                     lines[2] =
                         format!("@@ -{old_start},{old_count_new} +{new_start},{new_count_new} @@");
                     for line in &hunk.lines {
-                        if line == selected {
+                        if line == selected || line.starts_with(' ') {
                             lines.push(line.clone());
-                        } else if line.starts_with(' ') {
-                            lines.push(line.clone());
-                        } else if selected.starts_with('+') && line.starts_with('-') {
-                            lines.push(format!(" {}", &line[1..]));
-                        } else if selected.starts_with('-') && line.starts_with('+') {
+                        } else if (selected.starts_with('+') && line.starts_with('-'))
+                            || (selected.starts_with('-') && line.starts_with('+'))
+                        {
                             lines.push(format!(" {}", &line[1..]));
                         }
                     }
@@ -917,6 +911,26 @@ mod tests {
         git(&dir, &["config", "user.email", "test@example.com"]);
         git(&dir, &["config", "user.name", "Test"]);
         dir
+    }
+
+    #[test]
+    fn parse_diff_hunks_keeps_lines_starting_with_dashes() {
+        let diff = "diff --git a/q.sql b/q.sql\nindex 1111111..2222222 100644\n--- a/q.sql\n+++ b/q.sql\n@@ -1,2 +1,1 @@\n--- old comment\n select 1;\n";
+        let hunks = parse_diff_hunks(diff);
+        assert_eq!(hunks.len(), 1);
+        assert_eq!(hunks[0].header, "@@ -1,2 +1,1 @@");
+        assert_eq!(
+            hunks[0].lines,
+            vec!["--- old comment".to_string(), " select 1;".to_string()]
+        );
+        let added =
+            "diff --git a/q.rs b/q.rs\n--- a/q.rs\n+++ b/q.rs\n@@ -1,1 +1,2 @@\n keep\n+++ extra\n";
+        let hunks = parse_diff_hunks(added);
+        assert_eq!(hunks.len(), 1);
+        assert_eq!(
+            hunks[0].lines,
+            vec![" keep".to_string(), "+++ extra".to_string()]
+        );
     }
 
     #[test]

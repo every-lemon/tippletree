@@ -119,5 +119,8 @@ fn run_init(args: &InitArgs) -> Result<String, String> {
     for path in &skipped {
         out.push_str(&format!("kept existing {path}\n"));
     }
+    out.push_str(
+        "templates: see examples/ in https://github.com/every-lemon/tippletree for agents, commands, env recipes, and a commented config.toml\n",
+    );
     Ok(out)
 }

@@ -29,6 +29,7 @@ pub struct LoopConfig {
     pub hooks: tipple_config::HooksConfig,
     pub fallback_models: Vec<String>,
     pub roles: Option<tipple_config::ModelRolesConfig>,
+    pub routing: Option<tipple_config::RoutingConfig>,
     pub second_opinion: tipple_config::SecondOpinionConfig,
     pub role: Option<String>,
     pub role_tool: Option<String>,
@@ -74,6 +75,7 @@ impl LoopConfig {
             hooks: tipple_config::HooksConfig::default(),
             fallback_models: Vec::new(),
             roles: None,
+            routing: None,
             second_opinion: tipple_config::SecondOpinionConfig::default(),
             role: None,
             role_tool: None,
@@ -228,6 +230,11 @@ impl LoopConfig {
 
     pub fn with_model_roles(mut self, roles: &tipple_config::ModelRolesConfig) -> Self {
         self.roles = Some(roles.clone());
+        self
+    }
+
+    pub fn with_routing(mut self, routing: &tipple_config::RoutingConfig) -> Self {
+        self.routing = Some(routing.clone());
         self
     }
 

@@ -46,6 +46,10 @@ update staging. No XDG or home-directory paths are used.
 
 ## `config.toml`
 
+A fully commented sample listing every section and key with its default lives
+at `examples/config.toml`; see [examples.md](examples.md). `tipple init
+--global` writes a minimal starter file instead.
+
 ### `config_version`
 
 `config_version` is a top-level integer marking the schema version of the file
@@ -515,6 +519,57 @@ bell plus desktop notification with "Reply ready" whenever a turn finishes.
 The `NO_COLOR` environment variable (any non-empty value) switches the TUI to
 a monochrome theme that keeps bold and underline styling but emits no colour
 codes.
+
+### `[routing]`
+
+Policy tiers layer cost and quality choices on top of roles and per-tool
+overrides. A role or tool selects a tier through `[routing.role_tiers]`,
+`[routing.tool_tiers]`, `tier` on a role table, or `default_tier`. The first
+route in the tier is used unless a capability requirement rules it out, in
+which case the tier's `fallback` routes are tried before the role and general
+fallback chains.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `routing.enabled` | bool | `true` | enable policy tier resolution |
+| `routing.default_tier` | string | unset | tier used when no tool or role names one |
+| `routing.tiers.<name>` | table | `{}` | named tier with `model`, `provider`, `reasoning_effort`, and `fallback` like a role |
+| `routing.tiers.<name>.max_input_cost_per_million` | float | unset | reject routes priced above this input rate |
+| `routing.tiers.<name>.max_output_cost_per_million` | float | unset | reject routes priced above this output rate |
+| `routing.tiers.<name>.min_context_window` | integer | unset | reject routes with a smaller context window |
+| `routing.tiers.<name>.require_tools` | bool | `false` | require a provider that supports tool calling |
+| `routing.tiers.<name>.require_images` | bool | `false` | require a model that accepts image input |
+| `routing.role_tiers` | table | `{}` | map role name (`planner`, `coder`, `summariser`, `subagent`, `reviewer`) to a tier |
+| `routing.tool_tiers` | table | `{}` | map tool name to a tier |
+
+```toml
+[routing]
+default_tier = "quality"
+
+[routing.tiers.quality]
+provider = "anthropic"
+model = "claude-sonnet-4-5"
+require_tools = true
+require_images = true
+min_context_window = 100000
+
+[[routing.tiers.quality.fallback]]
+provider = "openai"
+model = "gpt-5"
+
+[routing.tiers.budget]
+provider = "anthropic"
+model = "claude-haiku-4-5"
+
+[routing.role_tiers]
+summariser = "budget"
+
+[routing.tool_tiers]
+task = "quality"
+```
+
+`tipple models routes` prints the resolved route chain per role and tool with
+the reason each route was chosen, including skipped capability mismatches.
 
 ### `[providers.<name>]`
 
@@ -1222,21 +1277,55 @@ turn stops with a notice naming the cap. Raise `[budget] session_usd` or
 The TUI `/usage` panel and `tipple usage` read the ledger to report totals
 for today, the last days, and by model and provider.
 
+### `[multi_repo]`
+
+Repositories used by `tipple multi`.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `repos` | array of strings | `[]` | repository directories (absolute, or relative to the current directory) |
+| `base` | string | unset | base branch for the pull requests opened in each repository |
+
+```toml
+[multi_repo]
+repos = ["../api", "../web"]
+base = "main"
+```
+
 ### `[workspace]`
 
 Points this machine at a shared team workspace folder (`tipple workspace`).
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `path` | string | unset | folder holding `workspace.toml`, `memory.md`, `permissions.toml`, and `sessions/` |
+| `path` | string | unset | folder holding `workspace.toml`, `memory.md`, `permissions.toml`, `members.toml`, and `sessions/` |
+| `user` | string | unset | member name used when checking workspace roles (falls back to `TIPPLE_WORKSPACE_USER`, then `$USER`) |
 
 ```toml
 [workspace]
 path = "/shared/team-workspace"
+user = "alice"
 ```
 
 `tipple workspace init <name>` writes this key for you; the default location
 is `$XDG_STATE_HOME/tippletree/workspaces/<name>`.
+
+### `[sync_server]`
+
+Sync hub settings written by `tipple sync connect <url> <token>`.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `url` | string | unset | hub base URL, e.g. `http://hub.local:8787` |
+| `token` | string | unset | bearer token the hub expects (or `TIPPLETREE_SYNC_TOKEN`) |
+| `workspace` | string | `default` | workspace name the records are stored under |
+
+```toml
+[sync_server]
+url = "http://hub.local:8787"
+token = "…"
+workspace = "team"
+```
 
 ### `[sync]`
 

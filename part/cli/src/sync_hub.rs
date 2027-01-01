@@ -1,0 +1,627 @@
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Record {
+    pub path: String,
+    pub content: String,
+    pub version: u64,
+    pub updated_at: u64,
+    pub hash: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Workspace {
+    pub name: String,
+    #[serde(default)]
+    pub records: BTreeMap<String, Record>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PutOutcome {
+    Stored(Record),
+    Conflict(Record),
+}
+
+pub fn now_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+pub fn hash_text(text: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in text.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
+fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.chars().all(|character| {
+            character.is_ascii_alphanumeric() || character == '-' || character == '_'
+        })
+}
+
+pub struct HubStore {
+    root: PathBuf,
+}
+
+impl HubStore {
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self { root: root.into() }
+    }
+
+    fn workspace_path(&self, workspace: &str) -> Result<PathBuf, String> {
+        if !valid_name(workspace) {
+            return Err(format!("invalid workspace name: {workspace}"));
+        }
+        Ok(self.root.join(format!("{workspace}.json")))
+    }
+
+    fn load(&self, workspace: &str) -> Result<Workspace, String> {
+        let path = self.workspace_path(workspace)?;
+        match fs::read_to_string(&path) {
+            Ok(text) => {
+                serde_json::from_str(&text).map_err(|err| format!("{}: {err}", path.display()))
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(Workspace {
+                name: workspace.to_string(),
+                records: BTreeMap::new(),
+            }),
+            Err(err) => Err(format!("{}: {err}", path.display())),
+        }
+    }
+
+    fn save(&self, workspace: &Workspace) -> Result<(), String> {
+        let path = self.workspace_path(&workspace.name)?;
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|err| format!("{}: {err}", parent.display()))?;
+        }
+        let text = serde_json::to_string_pretty(workspace).map_err(|err| err.to_string())?;
+        let tmp = path.with_extension("json.tmp");
+        fs::write(&tmp, text).map_err(|err| format!("{}: {err}", tmp.display()))?;
+        fs::rename(&tmp, &path).map_err(|err| format!("{}: {err}", path.display()))
+    }
+
+    pub fn records(&self, workspace: &str) -> Result<Vec<Record>, String> {
+        Ok(self.load(workspace)?.records.into_values().collect())
+    }
+
+    pub fn put(
+        &self,
+        workspace: &str,
+        path: &str,
+        content: &str,
+        base_version: Option<u64>,
+        updated_at: u64,
+    ) -> Result<PutOutcome, String> {
+        if path.trim().is_empty() {
+            return Err("record path is empty".to_string());
+        }
+        let mut workspace_data = self.load(workspace)?;
+        let current = workspace_data.records.get(path).cloned();
+        let current_version = current.as_ref().map(|record| record.version).unwrap_or(0);
+        if base_version.unwrap_or(0) != current_version {
+            let conflict = current.unwrap_or_else(|| Record {
+                path: path.to_string(),
+                content: String::new(),
+                version: 0,
+                updated_at: 0,
+                hash: String::new(),
+            });
+            return Ok(PutOutcome::Conflict(conflict));
+        }
+        let record = Record {
+            path: path.to_string(),
+            content: content.to_string(),
+            version: current_version + 1,
+            updated_at,
+            hash: hash_text(content),
+        };
+        workspace_data
+            .records
+            .insert(path.to_string(), record.clone());
+        self.save(&workspace_data)?;
+        Ok(PutOutcome::Stored(record))
+    }
+}
+
+pub struct HubRequest {
+    pub method: String,
+    pub path: String,
+    pub query: BTreeMap<String, String>,
+    pub headers: BTreeMap<String, String>,
+    pub body: Vec<u8>,
+}
+
+pub async fn serve(port: u16, token: String, storage: PathBuf) -> Result<(), String> {
+    let listener = TcpListener::bind(("127.0.0.1", port))
+        .await
+        .map_err(|err| format!("cannot bind port {port}: {err}"))?;
+    let store = Arc::new(HubStore::new(storage));
+    let token = Arc::new(token);
+    loop {
+        let (stream, _peer) = match listener.accept().await {
+            Ok(pair) => pair,
+            Err(err) => return Err(err.to_string()),
+        };
+        let store = store.clone();
+        let token = token.clone();
+        tokio::spawn(async move {
+            let _ = handle_connection(stream, store, token).await;
+        });
+    }
+}
+
+async fn handle_connection(
+    mut stream: TcpStream,
+    store: Arc<HubStore>,
+    token: Arc<String>,
+) -> Result<(), String> {
+    let request = read_request(&mut stream).await?;
+    let (status, body) = respond(&request, &store, &token);
+    write_response(&mut stream, status, &body).await
+}
+
+async fn read_request(stream: &mut TcpStream) -> Result<HubRequest, String> {
+    let mut buffer = Vec::new();
+    let mut chunk = [0u8; 1024];
+    let header_end = loop {
+        let read = stream
+            .read(&mut chunk)
+            .await
+            .map_err(|err| err.to_string())?;
+        if read == 0 {
+            return Err("connection closed".to_string());
+        }
+        buffer.extend_from_slice(&chunk[..read]);
+        if let Some(position) = find_subsequence(&buffer, b"\r\n\r\n") {
+            break position;
+        }
+        if buffer.len() > 65_536 {
+            return Err("request headers too large".to_string());
+        }
+    };
+    let head = String::from_utf8_lossy(&buffer[..header_end]).into_owned();
+    let mut lines = head.split("\r\n");
+    let first = lines.next().unwrap_or_default();
+    let mut parts = first.split_whitespace();
+    let method = parts.next().unwrap_or_default().to_string();
+    let target = parts.next().unwrap_or_default().to_string();
+    let (path, query) = split_target(&target);
+    let mut headers = BTreeMap::new();
+    for line in lines {
+        if let Some((key, value)) = line.split_once(':') {
+            headers.insert(key.trim().to_ascii_lowercase(), value.trim().to_string());
+        }
+    }
+    let mut body = buffer[header_end + 4..].to_vec();
+    let length = headers
+        .get("content-length")
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(0);
+    while body.len() < length {
+        let read = stream
+            .read(&mut chunk)
+            .await
+            .map_err(|err| err.to_string())?;
+        if read == 0 {
+            break;
+        }
+        body.extend_from_slice(&chunk[..read]);
+    }
+    body.truncate(length);
+    Ok(HubRequest {
+        method,
+        path,
+        query,
+        headers,
+        body,
+    })
+}
+
+fn find_subsequence(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return None;
+    }
+    (0..=haystack.len() - needle.len())
+        .find(|&index| &haystack[index..index + needle.len()] == needle)
+}
+
+fn split_target(target: &str) -> (String, BTreeMap<String, String>) {
+    let mut query = BTreeMap::new();
+    let (path, raw) = match target.split_once('?') {
+        Some((path, raw)) => (path.to_string(), raw),
+        None => (target.to_string(), ""),
+    };
+    for pair in raw.split('&') {
+        if let Some((key, value)) = pair.split_once('=') {
+            query.insert(key.to_string(), decode_component(value));
+        }
+    }
+    (path, query)
+}
+
+fn decode_component(value: &str) -> String {
+    value.replace("%20", " ").replace('+', " ")
+}
+
+fn respond(request: &HubRequest, store: &HubStore, token: &str) -> (u16, String) {
+    let expected = format!("Bearer {token}");
+    let authorized = request
+        .headers
+        .get("authorization")
+        .map(|value| value == &expected)
+        .unwrap_or(false);
+    if !authorized {
+        return (401, r#"{"status":"unauthorized"}"#.to_string());
+    }
+    if request.method == "GET" && request.path == "/v1/health" {
+        return (
+            200,
+            r#"{"status":"ok","service":"tippletree-sync"}"#.to_string(),
+        );
+    }
+    let workspace = request
+        .query
+        .get("workspace")
+        .cloned()
+        .unwrap_or_else(|| "default".to_string());
+    if request.method == "GET" && request.path == "/v1/records" {
+        return match store.records(&workspace) {
+            Ok(records) => (
+                200,
+                serde_json::json!({ "workspace": workspace, "records": records }).to_string(),
+            ),
+            Err(err) => (400, serde_json::json!({ "error": err }).to_string()),
+        };
+    }
+    if request.method == "PUT" && request.path == "/v1/records" {
+        let payload: serde_json::Value = match serde_json::from_slice(&request.body) {
+            Ok(value) => value,
+            Err(err) => {
+                return (
+                    400,
+                    serde_json::json!({ "error": err.to_string() }).to_string(),
+                )
+            }
+        };
+        let path = payload
+            .get("path")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default()
+            .to_string();
+        let content = payload
+            .get("content")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default()
+            .to_string();
+        let base_version = payload.get("base_version").and_then(|value| value.as_u64());
+        let updated_at = payload
+            .get("updated_at")
+            .and_then(|value| value.as_u64())
+            .unwrap_or_else(now_millis);
+        return match store.put(&workspace, &path, &content, base_version, updated_at) {
+            Ok(PutOutcome::Stored(record)) => (
+                200,
+                serde_json::json!({ "status": "stored", "record": record }).to_string(),
+            ),
+            Ok(PutOutcome::Conflict(record)) => (
+                409,
+                serde_json::json!({ "status": "conflict", "record": record }).to_string(),
+            ),
+            Err(err) => (400, serde_json::json!({ "error": err }).to_string()),
+        };
+    }
+    (404, r#"{"error":"not found"}"#.to_string())
+}
+
+async fn write_response(stream: &mut TcpStream, status: u16, body: &str) -> Result<(), String> {
+    let reason = match status {
+        200 => "OK",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        404 => "Not Found",
+        409 => "Conflict",
+        _ => "OK",
+    };
+    let response = format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream
+        .write_all(response.as_bytes())
+        .await
+        .map_err(|err| err.to_string())?;
+    stream.flush().await.map_err(|err| err.to_string())
+}
+
+#[derive(Debug, Clone)]
+pub struct HubClient {
+    host: String,
+    port: u16,
+    prefix: String,
+    token: String,
+    workspace: String,
+}
+
+impl HubClient {
+    pub fn new(url: &str, token: &str, workspace: &str) -> Result<Self, String> {
+        let trimmed = url.trim().trim_end_matches('/');
+        let rest = trimmed
+            .strip_prefix("http://")
+            .ok_or_else(|| format!("unsupported hub url (expected http://host:port): {url}"))?;
+        let (host_port, prefix) = match rest.split_once('/') {
+            Some((host_port, path)) => (host_port, format!("/{}", path.trim_end_matches('/'))),
+            None => (rest, String::new()),
+        };
+        let (host, port) = match host_port.rsplit_once(':') {
+            Some((host, port)) => (
+                host.to_string(),
+                port.parse::<u16>()
+                    .map_err(|_| format!("invalid hub port: {port}"))?,
+            ),
+            None => (host_port.to_string(), 80),
+        };
+        if host.is_empty() {
+            return Err(format!("invalid hub url: {url}"));
+        }
+        Ok(Self {
+            host,
+            port,
+            prefix,
+            token: token.to_string(),
+            workspace: workspace.to_string(),
+        })
+    }
+
+    pub async fn records(&self) -> Result<Vec<Record>, String> {
+        let (status, body) = self
+            .request(
+                "GET",
+                &format!("/v1/records?workspace={}", self.workspace),
+                None,
+            )
+            .await?;
+        if status != 200 {
+            return Err(format!("hub returned {status}: {body}"));
+        }
+        let value: serde_json::Value =
+            serde_json::from_str(&body).map_err(|err| err.to_string())?;
+        let records: Vec<Record> = value
+            .get("records")
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|err| err.to_string())?
+            .unwrap_or_default();
+        Ok(records)
+    }
+
+    pub async fn put(
+        &self,
+        path: &str,
+        content: &str,
+        base_version: Option<u64>,
+    ) -> Result<PutOutcome, String> {
+        let payload = serde_json::json!({
+            "path": path,
+            "content": content,
+            "base_version": base_version,
+            "updated_at": now_millis(),
+        });
+        let (status, body) = self
+            .request(
+                "PUT",
+                &format!("/v1/records?workspace={}", self.workspace),
+                Some(payload.to_string()),
+            )
+            .await?;
+        let value: serde_json::Value =
+            serde_json::from_str(&body).map_err(|err| format!("hub returned {status}: {err}"))?;
+        match status {
+            200 | 409 => {
+                let record: Record = value
+                    .get("record")
+                    .cloned()
+                    .ok_or_else(|| "hub response is missing the record".to_string())
+                    .and_then(|value| {
+                        serde_json::from_value(value).map_err(|err| err.to_string())
+                    })?;
+                if status == 409 {
+                    Ok(PutOutcome::Conflict(record))
+                } else {
+                    Ok(PutOutcome::Stored(record))
+                }
+            }
+            _ => Err(format!("hub returned {status}: {body}")),
+        }
+    }
+
+    async fn request(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<String>,
+    ) -> Result<(u16, String), String> {
+        let mut stream = TcpStream::connect((self.host.as_str(), self.port))
+            .await
+            .map_err(|err| format!("cannot reach hub {}:{}: {err}", self.host, self.port))?;
+        let payload = body.unwrap_or_default();
+        let request = format!(
+            "{method} {}{path} HTTP/1.1\r\nHost: {}:{}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+            self.prefix,
+            self.host,
+            self.port,
+            self.token,
+            payload.len()
+        );
+        stream
+            .write_all(request.as_bytes())
+            .await
+            .map_err(|err| err.to_string())?;
+        let mut response = Vec::new();
+        stream
+            .read_to_end(&mut response)
+            .await
+            .map_err(|err| err.to_string())?;
+        let text = String::from_utf8_lossy(&response).into_owned();
+        let (head, body) = text
+            .split_once("\r\n\r\n")
+            .ok_or_else(|| "malformed hub response".to_string())?;
+        let status = head
+            .split_whitespace()
+            .nth(1)
+            .and_then(|value| value.parse::<u16>().ok())
+            .unwrap_or(0);
+        Ok((status, body.to_string()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    fn temp_root(label: &str) -> PathBuf {
+        let id = COUNTER.fetch_add(1, Ordering::SeqCst);
+        let root =
+            std::env::temp_dir().join(format!("tipple-hub-{label}-{}-{id}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    #[test]
+    fn store_bumps_versions_and_detects_conflicts() {
+        let root = temp_root("store");
+        let store = HubStore::new(root.join("hub"));
+        let stored = store
+            .put("team", "settings/memory.md", "- a", None, 100)
+            .unwrap();
+        let version = match stored {
+            PutOutcome::Stored(record) => {
+                assert_eq!(record.version, 1);
+                record.version
+            }
+            PutOutcome::Conflict(_) => panic!("unexpected conflict"),
+        };
+        let second = store
+            .put("team", "settings/memory.md", "- b", Some(version), 200)
+            .unwrap();
+        match second {
+            PutOutcome::Stored(record) => {
+                assert_eq!(record.version, 2);
+                assert_eq!(record.content, "- b");
+            }
+            PutOutcome::Conflict(_) => panic!("unexpected conflict"),
+        }
+        let stale = store
+            .put("team", "settings/memory.md", "- c", Some(version), 300)
+            .unwrap();
+        match stale {
+            PutOutcome::Conflict(record) => {
+                assert_eq!(record.version, 2);
+                assert_eq!(record.content, "- b");
+            }
+            PutOutcome::Stored(_) => panic!("expected conflict"),
+        }
+        let reloaded = HubStore::new(root.join("hub")).records("team").unwrap();
+        assert_eq!(reloaded.len(), 1);
+        assert_eq!(reloaded[0].content, "- b");
+    }
+
+    #[test]
+    fn rejects_invalid_workspace_names() {
+        let store = HubStore::new(temp_root("names"));
+        assert!(store.records("../escape").is_err());
+        assert!(store.records("").is_err());
+    }
+
+    #[tokio::test]
+    async fn round_trip_two_clients_against_a_live_hub() {
+        let root = temp_root("live");
+        let port = {
+            let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            listener.local_addr().unwrap().port()
+        };
+        let token = "secret-token".to_string();
+        let storage = root.join("hub");
+        tokio::spawn(async move {
+            let _ = serve(port, token, storage).await;
+        });
+        let url = format!("http://127.0.0.1:{port}");
+        let client_a = HubClient::new(&url, "secret-token", "team").unwrap();
+        let client_b = HubClient::new(&url, "secret-token", "team").unwrap();
+
+        for _ in 0..50 {
+            if client_a.records().await.is_ok() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+
+        match client_a
+            .put("settings/memory.md", "- from a", None)
+            .await
+            .unwrap()
+        {
+            PutOutcome::Stored(record) => assert_eq!(record.version, 1),
+            PutOutcome::Conflict(_) => panic!("unexpected conflict"),
+        }
+        let from_b = client_b.records().await.unwrap();
+        assert_eq!(from_b.len(), 1);
+        assert_eq!(from_b[0].content, "- from a");
+
+        client_b
+            .put("settings/memory.md", "- from b", Some(1))
+            .await
+            .unwrap();
+        let from_a = client_a.records().await.unwrap();
+        assert_eq!(from_a[0].content, "- from b");
+        assert_eq!(from_a[0].version, 2);
+    }
+
+    #[tokio::test]
+    async fn hub_rejects_wrong_tokens() {
+        let root = temp_root("auth");
+        let port = {
+            let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            listener.local_addr().unwrap().port()
+        };
+        let storage = root.join("hub");
+        tokio::spawn(async move {
+            let _ = serve(port, "right".to_string(), storage).await;
+        });
+        let url = format!("http://127.0.0.1:{port}");
+        let wrong = HubClient::new(&url, "wrong", "team").unwrap();
+        let mut failure = String::new();
+        for _ in 0..50 {
+            match wrong.records().await {
+                Ok(_) => {
+                    failure = "authorized with a wrong token".to_string();
+                    break;
+                }
+                Err(err) if err.contains("401") => {
+                    failure.clear();
+                    break;
+                }
+                Err(_) => tokio::time::sleep(std::time::Duration::from_millis(50)).await,
+            }
+        }
+        assert!(failure.is_empty(), "{failure}");
+    }
+}
