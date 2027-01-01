@@ -28,13 +28,24 @@ directories) and returns JSON with every detected project: `manager`,
 | `requirements.txt` (no `pyproject.toml`) | `pip` | `requirements.txt` |
 
 Inputs: optional `project` (subdirectory relative to the workspace root) and
-`ecosystem` (`cargo`, `npm`, `pnpm`, `yarn`, `uv`, `pip`) to narrow the result.
+`ecosystem` to narrow the result. `ecosystem` accepts `cargo` (alias `rust`),
+`npm` (aliases `node`, `javascript`, `typescript`), `pnpm`, `yarn`, `uv`, and
+`pip` (alias `python`); anything else returns an `unsupported ecosystem`
+error.
 
 ### `package_add` and `package_remove`
 
 Both tools take `package` plus optional `project`, `ecosystem`, `dry_run`,
 `confirm`, and `timeout_ms` (`package_add` also takes `dev`); the default
 permission is `ask`, so every change surfaces a permission prompt.
+
+- `package` (required) is validated as a package spec.
+- `project` selects a workspace subdirectory; `ecosystem` picks the manager
+  with the same names as `package_projects`, and the error lists the matching
+  projects when more than one fits.
+- `timeout_ms` is the manager timeout and defaults to 180000 (three minutes).
+- `dev` (on `package_add`) adds the dependency to the development section;
+  the pip row ignores it.
 
 | Manager | Add | Add dev | Remove |
 | --- | --- | --- | --- |

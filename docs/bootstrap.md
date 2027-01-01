@@ -49,12 +49,19 @@ tools:
 | `dry_run` | Return the plan without running anything |
 | `confirm` | Must be `true` to run the installers |
 | `path` | Working directory for the installers (workspace subdirectory) |
-| `timeout_ms` | Per-installer timeout, default ten minutes |
+| `timeout_ms` | Per-installer timeout, default 600000 ms (ten minutes) |
+
+An unknown `runtime` returns an error starting with `unknown runtime` that
+names the valid choices (`rust`, `node`, `python`, `go`, `missing`, `all`), and a
+`path` outside the workspace is rejected with `path must stay inside the
+workspace`.
 
 With the default `missing` selection, runtimes that are already installed are
 skipped, so the plan only covers what the machine lacks. Installers that add
-new directories to `PATH` (rustup's `~/.cargo/bin`, nvm, uv) are picked up by
-`runtime_detect` in a fresh shell; the result carries a note saying so.
+new directories to `PATH` (rustup's `~/.cargo/bin`, nvm, uv's managed
+Pythons) are picked up by `runtime_detect` in a fresh shell; the Go tarball
+unpacks to `~/.local/go`, which `runtime_detect` does not scan, so add
+`~/.local/go/bin` to `PATH` yourself. The result carries a note saying so.
 
 ## Configuration
 
