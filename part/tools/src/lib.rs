@@ -1,7 +1,9 @@
+pub mod auto_pr;
 pub mod builtins;
 pub mod checkpoint;
 pub mod custom;
 pub mod git_ops;
+pub mod lsp_support;
 pub mod mcp;
 pub mod registry;
 pub mod rust_support;
@@ -10,6 +12,10 @@ pub mod types;
 pub mod util;
 
 pub use builtins::{all_builtin_tools, all_builtin_tools_with_todo};
+pub use auto_pr::{
+    create_auto_pr, default_base, format_report, read_conventions, slugify, AutoPrOptions,
+    AutoPrReport, PrConventions,
+};
 pub use builtins::todo::{TodoItem, TodoList, TodoStatus};
 pub use builtins::web_search::{WebSearchResult, WebSearchTool};
 pub use checkpoint::{CheckpointError, CheckpointRecord, CheckpointStore};
@@ -24,6 +30,9 @@ pub use git_ops::{
     run_git, status, stash_list, suggest_commit_message, worktrees, GitBlameLine, GitBranchInfo,
     GitConflictReport, GitRemoteInfo, GitStatusEntry, GitStatusReport, GitStashEntry,
     GitWorktreeInfo,
+};
+pub use lsp_support::{
+    detect_server, diagnostics_for_files, language_for_path, Language, LspClient, ServerSpec,
 };
 pub use rust_support::{
     detect_project, diagnostics_json, lsp_action, parse_cargo_messages, run_cargo,

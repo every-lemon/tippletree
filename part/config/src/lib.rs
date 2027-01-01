@@ -397,6 +397,30 @@ pub struct SessionsConfig {
     pub auto_prune_days: Option<u64>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AutoPrConfig {
+    pub enabled: bool,
+    pub branch_prefix: String,
+    pub draft: bool,
+    pub base: Option<String>,
+    pub labels: Vec<String>,
+    pub run_on_finish: bool,
+}
+
+impl Default for AutoPrConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            branch_prefix: "tipple/".to_string(),
+            draft: false,
+            base: None,
+            labels: Vec::new(),
+            run_on_finish: false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BudgetConfig {
@@ -542,6 +566,7 @@ pub struct Config {
     pub safeguard: SafeguardConfig,
     pub long_session: LongSessionConfig,
     pub sessions: SessionsConfig,
+    pub auto_pr: AutoPrConfig,
     pub budget: BudgetConfig,
     pub roles: ModelRolesConfig,
     #[serde(default)]
@@ -563,6 +588,7 @@ impl Default for Config {
             safeguard: SafeguardConfig::default(),
             long_session: LongSessionConfig::default(),
             sessions: SessionsConfig::default(),
+            auto_pr: AutoPrConfig::default(),
             budget: BudgetConfig::default(),
             roles: ModelRolesConfig::default(),
             keys: BTreeMap::new(),

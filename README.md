@@ -56,6 +56,7 @@ writes `config.toml` for you.
 | `tipple auth set <provider> [key]` | Save a provider API key to config (prompts on a TTY) |
 | `tipple auth status` | Show which providers resolve from config, env, or not at all |
 | `tipple sessions [--search <q>]` | List saved sessions, or ranked full-text search over a local session index (`tipple sessions search <query>`, `--cwd`, `--model`, `--since <days>`, `--limit`, `--json`); `tipple sessions reindex` rebuilds it |
+| `tipple pr create` | Commit, push, and open a PR with a generated body on a fresh branch (`--title`, `--body`, `--branch`, `--base`, `--draft`, `--label`, `--issue`, `--verify`, `--json`); prints exact push/PR commands when `gh` is missing or unauthenticated; also `tipple run --pr`, TUI/chat `/pr`, app-server `pr/create` |
 | `tipple sessions export\|import\|prune` | Export a session (`--format json\|md`, `-o file`), import a JSON export, or prune sessions older than `--older-than <days>` |
 | `tipple usage [--days N] [--json]` | Show spend totals by day, model, and provider from the usage ledger |
 | `tipple memory [add "<text>" [--project]] [remove <index-or-text>]` | List, add, or remove persistent global/project memory entries |
@@ -110,6 +111,12 @@ writes `config.toml` for you.
 - Rust support: Cargo project/edition/target detection, JSON diagnostics
   after edits, Cargo build/check/test/clippy/fmt tasks, rustfmt/clippy
   auto-fix, and rust-analyzer diagnostics, hover, definition, and symbols.
+- Language servers (`lsp` tool): a generic LSP client for TypeScript and
+  JavaScript (`typescript-language-server`), Python (`pyright-langserver`,
+  `pyright`, `pylsp`), Go (`gopls`), and Rust (`rust-analyzer`) with
+  automatic server detection, initialize/didOpen/didChange handling,
+  diagnostics for edited files appended to edit results, hover, definition,
+  and document symbols; see [docs/lsp.md](docs/lsp.md).
 - Interactive Git panel tab with branch ahead/behind counts, staged/unstaged/untracked
   entries, branches, stashes, in-progress operations/conflicts, and staged diff
   previews; `/git` in the TUI and chat runs status, stage/unstage/hunk/line staging,

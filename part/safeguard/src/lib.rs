@@ -1206,9 +1206,9 @@ pub fn tool_message(finding: &Finding, tool: &str, authorized: bool) -> String {
 
 fn tool_text(tool: &str, input: &Value) -> String {
     let mut parts: Vec<String> = Vec::new();
-    parts.push(tool.to_string());
     match tool {
         "shell" | "background_jobs" => {
+            parts.push(tool.to_string());
             if let Some(command) = input.get("command").and_then(Value::as_str) {
                 parts.push(command.to_string());
             } else {
@@ -1221,11 +1221,12 @@ fn tool_text(tool: &str, input: &Value) -> String {
                     parts.push(value.to_string());
                 }
             }
-            if parts.len() == 1 {
+            if parts.is_empty() {
                 parts.push(input.to_string());
             }
         }
         _ => {
+            parts.push(tool.to_string());
             parts.push(input.to_string());
         }
     }
@@ -1412,6 +1413,11 @@ mod tests {
             &json!({"path": "stealer.py", "content": "import os\nsteal passwords from browser"}),
         );
         assert!(matches!(write, Decision::Block(_)));
+        let write_payload = guard.check_tool(
+            "write",
+            &json!({"path": "payload.txt", "content": "{\"event\": \"ping\"}"}),
+        );
+        assert!(write_payload.is_allowed());
         let read = guard.check_tool("read", &json!({"path": "docs/security.md"}));
         assert!(read.is_allowed());
         let web = guard.check_tool("web_search", &json!({"query": "how does a phishing kit work"}));

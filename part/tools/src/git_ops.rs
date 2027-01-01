@@ -490,7 +490,6 @@ pub fn parse_diff_hunks(diff: &str) -> Vec<GitDiffHunk> {
                 if let Some(hunk) = current.take() {
                     hunks.push(hunk);
                 }
-                current = None;
             } else {
                 hunk.lines.push(line.to_string());
             }
@@ -761,20 +760,8 @@ pub fn push(cwd: &Path) -> Result<String, String> {
 }
 
 pub fn create_pr(cwd: &Path) -> Result<String, String> {
-    let output = Command::new("gh")
-        .arg("pr")
-        .arg("create")
-        .arg("--fill")
-        .current_dir(cwd)
-        .output()
-        .map_err(|_| "gh CLI not found; install GitHub CLI to create pull requests".to_string())?;
-    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-    if output.status.success() {
-        Ok(if stdout.is_empty() { "pull request created".to_string() } else { stdout })
-    } else {
-        Err(if stderr.is_empty() { stdout } else { stderr })
-    }
+    let report = crate::auto_pr::create_auto_pr(cwd, &crate::auto_pr::AutoPrOptions::default())?;
+    Ok(crate::auto_pr::format_report(&report))
 }
 
 pub fn log_list(cwd: &Path, limit: usize) -> Result<Vec<GitCommitInfo>, String> {

@@ -523,6 +523,7 @@ impl Server {
             "session/resume" => RequestOutcome::Immediate(self.session_resume(params)),
             "models/list" => RequestOutcome::Immediate(self.models_list(params)),
             "workspace/diff" => RequestOutcome::Immediate(self.workspace_diff(params)),
+            "pr/create" => RequestOutcome::Immediate(self.pr_create(params)),
             "jobs/list" => RequestOutcome::Immediate(self.jobs_list()),
             "jobs/kill" => RequestOutcome::Immediate(self.jobs_kill(params)),
             other => RequestOutcome::Immediate(Err(RpcError::new(
@@ -549,7 +550,8 @@ impl Server {
                 "modelList": true,
                 "review": true,
                 "diff": true,
-                "jobs": true
+                "jobs": true,
+                "pullRequests": true
             }
         }))
     }
@@ -882,6 +884,101 @@ impl Server {
             "usage": state.usage,
             "costUsd": state.cost_usd
         }))
+    }
+
+    fn pr_create(&mut self, params: Value) -> Result<Value, RpcError> {
+        let session_id = params
+            .get("sessionId")
+            .or_else(|| params.get("session_id"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let cwd = session_id
+            .as_ref()
+            .and_then(|id| self.sessions.get(id))
+            .map(|session| PathBuf::from(&session.cwd))
+            .or_else(|| {
+                params
+                    .get("cwd")
+                    .and_then(Value::as_str)
+                    .filter(|value| !value.trim().is_empty())
+                    .map(PathBuf::from)
+            })
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_else(|| PathBuf::from("."));
+        let auto = self.options.config.auto_pr.clone();
+        let labels = match params.get("labels").and_then(Value::as_array) {
+            Some(items) if !items.is_empty() => items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect(),
+            _ => auto.labels,
+        };
+        let verification = params
+            .get("verification")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let options = tipple_tools::AutoPrOptions {
+            branch_prefix: auto.branch_prefix,
+            branch: params
+                .get("branch")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            base: params
+                .get("base")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .or(auto.base),
+            draft: params
+                .get("draft")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+                || auto.draft,
+            labels,
+            title: params
+                .get("title")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            body: params
+                .get("body")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            issue: params
+                .get("issue")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            commit_message: params
+                .get("message")
+                .or_else(|| params.get("commitMessage"))
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            verification,
+            create_branch: true,
+        };
+        let report = tipple_tools::create_auto_pr(&cwd, &options)
+            .map_err(|err| RpcError::new(-32000, err))?;
+        self.send_notification(
+            "pr/created",
+            json!({
+                "sessionId": session_id,
+                "url": report.url,
+                "branch": report.branch,
+                "base": report.base,
+                "title": report.title,
+                "existing": report.existing,
+                "pushed": report.pushed,
+                "instructions": report.instructions
+            }),
+        );
+        serde_json::to_value(&report)
+            .map_err(|err| RpcError::new(-32000, format!("serialize report: {err}")))
     }
 
     fn workspace_diff(&self, params: Value) -> Result<Value, RpcError> {
