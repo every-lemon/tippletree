@@ -156,6 +156,13 @@ fn extract_zip_binary(asset_name: &str, bytes: &[u8]) -> Result<Vec<u8>, UpdateE
         if !is_binary_name(&name) {
             continue;
         }
+        if file
+            .unix_mode()
+            .map(|mode| mode & 0o170000 == 0o120000)
+            .unwrap_or(false)
+        {
+            continue;
+        }
         if file.size() > MAX_ARCHIVE_BYTES {
             return Err(UpdateError::Parse(format!(
                 "archive entry exceeds the {MAX_ARCHIVE_BYTES} byte limit"
@@ -246,10 +253,45 @@ mod tests {
     }
 
     #[test]
+    fn extract_binary_skips_entries_that_are_not_regular_files() {
+        let only_link = test_symlink_archive(None);
+        let err = extract_binary("tipple-linux-x86_64.tar.gz", &only_link).unwrap_err();
+        assert!(matches!(err, UpdateError::MissingAsset(_)), "{err}");
+        let link_then_file = test_symlink_archive(Some(b"binary-payload"));
+        let extracted = extract_binary("tipple-linux-x86_64.tar.gz", &link_then_file).unwrap();
+        assert_eq!(extracted, b"binary-payload");
+    }
+
+    #[test]
     fn extract_binary_rejects_an_oversized_entry() {
         let archive = oversized_archive();
         let err = extract_binary("tipple-linux-x86_64.tar.gz", &archive).unwrap_err();
         assert!(err.to_string().contains("exceeds"), "{err}");
+    }
+
+    fn test_symlink_archive(file: Option<&[u8]>) -> Vec<u8> {
+        use flate2::write::GzEncoder;
+        use flate2::Compression;
+        let mut builder = tar::Builder::new(Vec::new());
+        let mut header = tar::Header::new_gnu();
+        header.set_entry_type(tar::EntryType::Symlink);
+        header.set_size(0);
+        header.set_mode(0o777);
+        header.set_path("tipple").unwrap();
+        header.set_link_name("elsewhere").unwrap();
+        header.set_cksum();
+        builder.append(&header, std::io::empty()).unwrap();
+        if let Some(content) = file {
+            let mut header = tar::Header::new_gnu();
+            header.set_size(content.len() as u64);
+            header.set_mode(0o755);
+            header.set_cksum();
+            builder.append_data(&mut header, "tipple", content).unwrap();
+        }
+        let tar_bytes = builder.into_inner().unwrap();
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        std::io::Write::write_all(&mut encoder, &tar_bytes).unwrap();
+        encoder.finish().unwrap()
     }
 
     fn test_archive(entries: &[(&str, &[u8])]) -> Vec<u8> {

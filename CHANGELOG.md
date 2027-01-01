@@ -4,6 +4,11 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- `[[lsp.server]]` config entries are now honoured: the documented alias maps
+  to `lsp.servers` instead of being silently ignored, and examples/config.toml
+  covers every current config section (review_bots, routing, lsp, marketplace,
+  workspace, multi_repo, sync_server) with a test that keeps it complete.
+
 - Policy rules for git tools: git tools now map to policy actions, with
   `git_sync`/`git_commit`/`git_merge`/`git_rebase`/`git_stash`/`git_tag`/
   `git_branch`/`git_remote`/`git_worktree`/`git_reset`/`git_stage` checked as
@@ -44,6 +49,7 @@ First release of TippleTree, a terminal coding agent.
   the related docs pages, and `tipple init` prints where to find them.
 
 ### CLI
+- Policy docs: docs/policy.md now lists the git tools under the read, write, and exec actions and describes how their equivalent commands and path arguments are matched.
 - SSH remote profiles and file copy: `[remote.ssh_profiles.<name>]` hosts selected by `remote.ssh_profile`, `tipple remote copy [--from] <source> <destination>` over `scp -r` with the active profile, and default `BatchMode=yes` plus `StrictHostKeyChecking=accept-new` connection options unless the user supplies their own.
 - Container sandbox per task: `.tippletree/environment.toml` defines a per-repository container (image, Dockerfile build, existing container, or docker compose service) with a workspace bind mount, env, mounts, network, and timeout; the `shell` tool runs commands in a task container started on first use and removed on drop, and `tipple container status|run [--cwd <dir>] [--timeout-ms <n>] [--json]` inspects the environment and runs one command inside it with a clean error when Docker or its daemon is unavailable.
 - Remote targets scrub the environment: `tipple remote` runners (`local`, `docker`, `devcontainer`, `ssh`) and `rsync` sync spawn their child processes with the same blocked-variable filter as the `shell` tool, so provider keys and tokens are not inherited.

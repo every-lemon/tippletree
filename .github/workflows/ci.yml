@@ -3,10 +3,8 @@ name: CI
 on:
   pull_request:
     types: [opened, synchronize, reopened]
-  push:
-    branches: [main]
   schedule:
-    - cron: "0 4 * * *"
+    - cron: "17 4 * * *"
   workflow_dispatch:
 
 concurrency:
@@ -42,6 +40,8 @@ jobs:
         run: cargo test -p tipple-cli --test docs_reference
       - name: Core hardening check
         run: python3 scripts/check-core-panics.py
+      - name: Release notes extractor test
+        run: bash scripts/test-release-notes.sh
 
   cross:
     name: check ${{ matrix.target }}
