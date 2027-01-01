@@ -12,6 +12,7 @@ flags work before or after the subcommand.
 | `--agent <name>` | run as `general`, `plan`, `explore`, or a custom agent name (from `.tippletree/agents` or the config dir) |
 | `--demo` | use the offline scripted provider (same as `TIPPLETREE_DEMO=1`) |
 | `--theme <name>` | TUI colour theme: `dark`, `light`, `high-contrast`, `forest`, `sunset`, or any theme listed by `tipple themes list` |
+| `--log-level <level>` | enable file logging (`error`, `warn`, `info`, `debug`, or `off`) to `<state dir>/logs/tippletree.log`; off by default |
 | `-h`, `--help` | print help |
 
 `tipple` with no subcommand launches the interactive TUI when stdin/stdout
@@ -107,6 +108,23 @@ When a tool needs approval the server sends a `permission/request` and waits
 for `allow_once`, `always`, or `deny`; nothing is auto-allowed. See
 [server-protocol.md](server-protocol.md) for the full method and notification
 reference.
+
+## Logging and crash reports
+
+`--log-level <level>` or `[general] log_level` turns on structured file
+logging (timestamp, level, target, message). Logs go to
+`<state dir>/logs/tippletree.log` unless `[general] log_file` points
+elsewhere, rotate at 5 MB with three backups, and scrub provider API keys and
+`Bearer` tokens before writing.
+
+```sh
+tipple --log-level debug doctor
+```
+
+If `tipple` panics, a report with the message, location, version, platform,
+and the recent log tail is written to `<state dir>/logs/crash-<timestamp>.log`
+and the path is printed. `tipple doctor` shows the log directory and the last
+crash file if present.
 
 ## `tipple themes list`
 

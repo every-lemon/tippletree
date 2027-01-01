@@ -1,0 +1,121 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+fn temp_root(label: &str) -> PathBuf {
+    let root = std::env::temp_dir().join(format!(
+        "tipple-crash-{label}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(root.join("config")).unwrap();
+    fs::create_dir_all(root.join("state")).unwrap();
+    root
+}
+
+fn crash_files(logs: &Path) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = fs::read_dir(logs)
+        .map(|entries| {
+            entries
+                .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+                .filter(|path| {
+                    path.file_name()
+                        .and_then(|name| name.to_str())
+                        .map(|name| name.starts_with("crash-") && name.ends_with(".log"))
+                        .unwrap_or(false)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    files.sort();
+    files
+}
+
+#[test]
+fn crash_worker() {
+    if std::env::var_os("TIPPLETREE_CRASH_WORKER").is_none() {
+        return;
+    }
+    tipple_cli::logging::install_panic_hook();
+    panic!("simulated crash for diagnostics");
+}
+
+#[test]
+fn panic_hook_writes_report_and_prints_note() {
+    let root = temp_root("hook");
+    let logs = root.join("state").join("tippletree").join("logs");
+    fs::create_dir_all(&logs).unwrap();
+    fs::write(
+        logs.join("tippletree.log"),
+        "2027-01-01T00:00:00.000Z INFO  cli: recent log line before crash\n",
+    )
+    .unwrap();
+    let exe = std::env::current_exe().unwrap();
+    let output = Command::new(exe)
+        .args(["--exact", "crash_worker", "--nocapture"])
+        .env("TIPPLETREE_CRASH_WORKER", "1")
+        .env("HOME", &root)
+        .env("XDG_CONFIG_HOME", root.join("config"))
+        .env("XDG_STATE_HOME", root.join("state"))
+        .output()
+        .expect("run crash worker");
+    assert!(!output.status.success(), "worker should exit non-zero");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let crashes = crash_files(&logs);
+    assert_eq!(crashes.len(), 1, "stderr: {stderr}");
+    let crash_path = &crashes[0];
+    assert!(
+        stderr.contains(&crash_path.display().to_string()),
+        "stderr should point at the crash report: {stderr}"
+    );
+    assert!(stderr.contains("crash report written to"));
+    let report = fs::read_to_string(crash_path).unwrap();
+    assert!(report.contains("Tippletree crash report"));
+    assert!(report.contains("version: tippletree"));
+    assert!(report.contains("platform:"));
+    assert!(report.contains("location:"));
+    assert!(report.contains("message: simulated crash for diagnostics"));
+    assert!(report.contains("recent log line before crash"));
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn log_level_flag_writes_scrubbed_log_file() {
+    let root = temp_root("flag");
+    let secret = "sk-test-secret-should-not-leak";
+    let output = Command::new(env!("CARGO_BIN_EXE_tipple"))
+        .args(["--log-level", "debug", "themes", "list"])
+        .env("HOME", &root)
+        .env("XDG_CONFIG_HOME", root.join("config"))
+        .env("XDG_STATE_HOME", root.join("state"))
+        .env("OPENAI_API_KEY", secret)
+        .output()
+        .expect("run tipple");
+    assert_eq!(output.status.code(), Some(0));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(!stdout.contains("DEBUG"), "logs must not go to stdout");
+    let log_path = root
+        .join("state")
+        .join("tippletree")
+        .join("logs")
+        .join("tippletree.log");
+    let text = fs::read_to_string(&log_path).expect("log file written");
+    assert!(text.contains("INFO"));
+    assert!(text.contains("DEBUG"));
+    assert!(text.contains("cli:"));
+    assert!(!text.contains(secret));
+    let doctor = Command::new(env!("CARGO_BIN_EXE_tipple"))
+        .args(["doctor"])
+        .env("HOME", &root)
+        .env("XDG_CONFIG_HOME", root.join("config"))
+        .env("XDG_STATE_HOME", root.join("state"))
+        .output()
+        .expect("run doctor");
+    let doctor_out = String::from_utf8_lossy(&doctor.stdout);
+    assert!(doctor_out.contains("log dir:"));
+    assert!(doctor_out.contains("last crash: none"));
+    let _ = fs::remove_dir_all(&root);
+}

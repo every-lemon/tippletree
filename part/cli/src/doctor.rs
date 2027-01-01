@@ -16,6 +16,8 @@ pub struct DoctorStatus {
     pub budget_daily: Option<f64>,
     pub state_dir: String,
     pub state_writable: bool,
+    pub log_dir: String,
+    pub last_crash: Option<String>,
     pub update_reachable: Option<bool>,
     pub truecolor: bool,
     pub mouse: bool,
@@ -71,6 +73,11 @@ pub fn format_doctor(status: &DoctorStatus) -> String {
         "[ok] sandbox: tools default {}, built-in exec policy\n",
         status.tools_default
     ));
+    out.push_str(&format!("[info] log dir: {}\n", status.log_dir));
+    match &status.last_crash {
+        Some(crash) => out.push_str(&format!("[warn] last crash: {crash}\n")),
+        None => out.push_str("[info] last crash: none\n"),
+    }
     let budget_line = match (status.budget_session, status.budget_daily) {
         (None, None) => "no caps configured".to_string(),
         (session, daily) => {
@@ -188,6 +195,9 @@ pub fn collect_doctor() -> DoctorStatus {
         budget_daily: config.budget.daily_usd,
         state_dir: paths.state_dir.display().to_string(),
         state_writable: check_state_writable(&paths.state_dir),
+        log_dir: crate::logging::logs_dir(&paths.state_dir).display().to_string(),
+        last_crash: crate::logging::last_crash_file(&paths.state_dir)
+            .map(|path| path.display().to_string()),
         update_reachable: check_update_reachable(),
         truecolor,
         mouse: !term.is_empty() && term != "dumb",
@@ -222,6 +232,8 @@ mod tests {
             budget_daily: None,
             state_dir: "/home/u/.local/state/tippletree".to_string(),
             state_writable: true,
+            log_dir: "/home/u/.local/state/tippletree/logs".to_string(),
+            last_crash: None,
             update_reachable: Some(true),
             truecolor: true,
             mouse: true,
@@ -242,6 +254,8 @@ mod tests {
         assert!(report.contains("state dir"));
         assert!(report.contains("writable"));
         assert!(report.contains("sandbox: tools default ask"));
+        assert!(report.contains("log dir: /home/u/.local/state/tippletree/logs"));
+        assert!(report.contains("last crash: none"));
         assert!(report.contains("api.github.com reachable"));
         assert!(report.contains("truecolor yes"));
         assert!(report.contains("result: healthy"));
@@ -265,6 +279,14 @@ mod tests {
         let report = format_doctor(&status);
         assert!(report.contains("[fail] config"));
         assert!(report.contains("parse error"));
+    }
+
+    #[test]
+    fn last_crash_is_reported_when_present() {
+        let mut status = sample_status();
+        status.last_crash = Some("/home/u/.local/state/tippletree/logs/crash-1.log".to_string());
+        let report = format_doctor(&status);
+        assert!(report.contains("[warn] last crash: /home/u/.local/state/tippletree/logs/crash-1.log"));
     }
 
     #[test]

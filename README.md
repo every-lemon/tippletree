@@ -109,6 +109,10 @@ writes `config.toml` for you.
   `[tools] rules`, `d`/`Enter`/`Esc` deny — never defaults to allow).
   `/permissions` lists config rules and session grants, toggles decisions, and
   removes session grants; `Esc` cancels a running turn, `Ctrl+C` twice exits.
+- Optional diagnostics: `--log-level` or `[general] log_level` writes a
+  size-rotated, secret-scrubbed log to the state directory, panics leave a
+  `crash-*.log` report with a printed path, and `tipple doctor` lists the log
+  directory and last crash.
 - Transcript find (`Ctrl+F`, `n/N` to jump) and visual copy mode (`v` in
   transcript focus, copied with OSC 52 — no external clipboard tool).
 - Five built-in themes plus custom TOML themes loaded from

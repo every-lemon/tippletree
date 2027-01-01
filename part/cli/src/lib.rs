@@ -1,4 +1,5 @@
 pub mod doctor;
+pub mod logging;
 pub mod run;
 
 use std::io::{self, IsTerminal, Write};
@@ -44,6 +45,13 @@ pub struct Cli {
     pub theme: Option<String>,
     #[arg(long, help = "Working directory for the TUI workspace")]
     pub cwd: Option<PathBuf>,
+    #[arg(
+        long,
+        global = true,
+        value_name = "LEVEL",
+        help = "File logging level: error, warn, info, debug, or off (default off)"
+    )]
+    pub log_level: Option<String>,
     #[command(subcommand)]
     pub command: Option<Command>,
 }
@@ -1247,6 +1255,15 @@ fn config_command() -> Output {
     }
 }
 
+pub fn setup_logging(flag: Option<&str>) {
+    let config = tipple_config::load().unwrap_or_default();
+    let state_dir = tipple_config::paths().state_dir;
+    if let Some(path) = logging::init_from_config(flag, &config, &state_dir) {
+        logging::info("cli", format!("logging to {}", path.display()));
+    }
+    logging::debug("cli", "command dispatched");
+}
+
 pub fn execute(cli: Cli) -> Output {
     if cli.version {
         return Output::ok(tipple_core::version_string());
@@ -1261,6 +1278,7 @@ pub fn execute(cli: Cli) -> Output {
             return output;
         }
     }
+    setup_logging(cli.log_level.as_deref());
     if let Err(output) = enter_workspace(&cli.cwd) {
         return output;
     }
@@ -1342,6 +1360,7 @@ where
             if cli.demo {
                 std::env::set_var("TIPPLETREE_DEMO", "1");
             }
+            setup_logging(cli.log_level.as_deref());
             if let Some(theme) = &cli.theme {
                 if let Err(output) = apply_theme_override(theme) {
                     return output;
