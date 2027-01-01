@@ -252,7 +252,7 @@ fn memory_list(paths: &Paths) -> Output {
     }
     let mut text = String::new();
     for (index, entry) in entries.iter().enumerate() {
-        text.push_str(&format!("{index + 1}. {entry}\n"));
+        text.push_str(&format!("{}. {entry}\n", index + 1));
     }
     Output::ok(text)
 }
