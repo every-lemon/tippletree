@@ -78,7 +78,7 @@ pub struct DevcontainerSpec {
     pub mounts: Vec<String>,
 }
 
-fn find_in_path(program: &str) -> Option<PathBuf> {
+pub(crate) fn find_in_path(program: &str) -> Option<PathBuf> {
     if program.contains('/') {
         let path = PathBuf::from(program);
         return path.is_file().then_some(path);
@@ -397,7 +397,7 @@ fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
-fn fnv1a(bytes: &[u8]) -> u64 {
+pub(crate) fn fnv1a(bytes: &[u8]) -> u64 {
     let mut hash: u64 = 0xcbf29ce484222325;
     for byte in bytes {
         hash ^= u64::from(*byte);
@@ -406,11 +406,11 @@ fn fnv1a(bytes: &[u8]) -> u64 {
     hash
 }
 
-fn canonical(path: &Path) -> PathBuf {
+pub(crate) fn canonical(path: &Path) -> PathBuf {
     fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-fn relative_cwd(workspace: &Path, cwd: &Path) -> String {
+pub(crate) fn relative_cwd(workspace: &Path, cwd: &Path) -> String {
     let workspace_canonical = canonical(workspace);
     let cwd_canonical = canonical(cwd);
     match cwd_canonical.strip_prefix(&workspace_canonical) {
@@ -435,7 +435,7 @@ fn join_posix(root: &str, relative: &str) -> String {
     }
 }
 
-fn join_posix_absolute(root: &str, relative: &str) -> String {
+pub(crate) fn join_posix_absolute(root: &str, relative: &str) -> String {
     let base = root.trim();
     let base = if base.is_empty() {
         "/workspace"
@@ -449,7 +449,7 @@ fn join_posix_absolute(root: &str, relative: &str) -> String {
     }
 }
 
-fn combined_output(stdout: &[u8], stderr: &[u8]) -> String {
+pub(crate) fn combined_output(stdout: &[u8], stderr: &[u8]) -> String {
     let mut output = String::from_utf8_lossy(stdout).into_owned();
     let errors = String::from_utf8_lossy(stderr);
     if !errors.trim().is_empty() {
@@ -509,8 +509,18 @@ fn spawn_error(program: &str, err: std::io::Error) -> RemoteError {
     }
 }
 
+fn scrub_env(process: &mut Command) {
+    process.env_clear();
+    for (key, value) in std::env::vars() {
+        if tipple_sandbox::Sandbox::env_allowed(&key) {
+            process.env(key, value);
+        }
+    }
+}
+
 async fn run_local(cwd: &Path, command: &str, timeout_ms: u64) -> Result<RemoteRun, RemoteError> {
     let mut process = Command::new("bash");
+    scrub_env(&mut process);
     process
         .arg("-c")
         .arg(command)
@@ -543,6 +553,7 @@ async fn build_devcontainer_image(
     seed.extend_from_slice(spec.build_context.to_string_lossy().as_bytes());
     let tag = format!("tippletree-devcontainer-{:08x}", fnv1a(&seed) as u32);
     let mut inspect = Command::new(program);
+    scrub_env(&mut inspect);
     inspect
         .args(["image", "inspect", &tag])
         .stdin(Stdio::null())
@@ -555,6 +566,7 @@ async fn build_devcontainer_image(
         }
     }
     let mut build = Command::new(program);
+    scrub_env(&mut build);
     build
         .arg("build")
         .arg("-t")
@@ -599,6 +611,7 @@ async fn run_docker(
     if let Some(container) = container {
         let workdir = join_posix_absolute(&config.docker.workdir, &relative);
         let mut process = Command::new(program);
+        scrub_env(&mut process);
         process
             .args([
                 "exec", "-i", "-w", &workdir, container, "bash", "-lc", command,
@@ -677,6 +690,7 @@ async fn run_docker(
     args.push("-lc".to_string());
     args.push(command.to_string());
     let mut process = Command::new(program);
+    scrub_env(&mut process);
     process
         .args(&args)
         .stdin(Stdio::null())
@@ -867,6 +881,7 @@ pub async fn sync_workspace(
     };
     let timeout = timeout_ms.unwrap_or(ssh.timeout_ms);
     let mut process = Command::new("rsync");
+    scrub_env(&mut process);
     process
         .args(["-az", "--delete", "-e", &transport, &source, &remote_path])
         .stdin(Stdio::null())
@@ -914,6 +929,7 @@ async fn run_ssh(
     let remote_dir = join_posix(remote_root, &relative);
     let remote_command = format!("cd {} && bash -s", shell_quote(&remote_dir));
     let mut process = Command::new("ssh");
+    scrub_env(&mut process);
     process
         .args(ssh_base_args(&ssh, "-p"))
         .arg(&destination)
@@ -1084,6 +1100,37 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.to_string().contains("unknown target"));
+    }
+
+    #[tokio::test]
+    async fn local_commands_do_not_inherit_blocked_environment_variables() {
+        let root = temp_root("env-scrub");
+        std::env::set_var("TIPPLE_REMOTE_TEST_API_KEY", "sk-should-not-leak");
+        std::env::set_var("TIPPLE_REMOTE_TEST_PLAIN", "visible-value");
+        let run = run_command(
+            &RemoteConfig::default(),
+            Some("local"),
+            &root,
+            &root,
+            "env",
+            Some(5000),
+        )
+        .await
+        .unwrap();
+        assert!(!run.output.contains("sk-should-not-leak"), "{}", run.output);
+        assert!(
+            !run.output.contains("TIPPLE_REMOTE_TEST_API_KEY"),
+            "{}",
+            run.output
+        );
+        assert!(
+            run.output
+                .contains("TIPPLE_REMOTE_TEST_PLAIN=visible-value"),
+            "{}",
+            run.output
+        );
+        std::env::remove_var("TIPPLE_REMOTE_TEST_API_KEY");
+        std::env::remove_var("TIPPLE_REMOTE_TEST_PLAIN");
     }
 
     #[tokio::test]

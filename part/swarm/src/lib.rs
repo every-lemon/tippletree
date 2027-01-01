@@ -695,4 +695,81 @@ mod tests {
         assert_eq!(queue.list().unwrap().len(), 4);
         let _ = fs::remove_dir_all(&root);
     }
+
+    #[test]
+    fn error_display_matches_its_message() {
+        let messages = ["io failed", "missing task", "already claimed", "bad input"];
+        let errors = [
+            SwarmError::Io(messages[0].to_string()),
+            SwarmError::NotFound(messages[1].to_string()),
+            SwarmError::Conflict(messages[2].to_string()),
+            SwarmError::Invalid(messages[3].to_string()),
+        ];
+        for (error, message) in errors.iter().zip(messages) {
+            assert_eq!(error.to_string(), message);
+            let as_std: &dyn std::error::Error = error;
+            assert_eq!(as_std.to_string(), message);
+        }
+    }
+
+    #[test]
+    fn done_tasks_can_be_reclaimed_and_notes_survive_blank_updates() {
+        let root = temp_root("done");
+        let board = SwarmBoard::new(&root);
+        assert_eq!(board.root(), root.as_path());
+        let task = board.add("audit crate", "check swarm", None, None).unwrap();
+        let fetched = board.get("  T-1  ").unwrap().unwrap();
+        assert_eq!(fetched.title, "audit crate");
+        assert_eq!(fetched.description, "check swarm");
+        assert_eq!(fetched.notes, "");
+        assert_eq!(board.next_open().unwrap().unwrap().id, "T-1");
+
+        let completed = board.complete(&task.id, Some("  first pass  ")).unwrap();
+        assert_eq!(completed.notes, "first pass");
+        board.complete(&task.id, Some("   ")).unwrap();
+        assert_eq!(board.get(&task.id).unwrap().unwrap().notes, "first pass");
+        assert!(board.next_open().unwrap().is_none());
+
+        let taken = board.claim(&task.id, "alice", false).unwrap();
+        assert_eq!(taken.owner.as_deref(), Some("alice"));
+        assert_eq!(taken.status, TaskStatus::Claimed);
+        let same_owner = board.claim(&task.id, "alice", false).unwrap();
+        assert_eq!(same_owner.owner.as_deref(), Some("alice"));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn queue_next_skips_finished_items_and_keeps_enqueue_order() {
+        let root = temp_root("order");
+        let queue = MergeQueue::new(&root);
+        assert_eq!(queue.root(), root.as_path());
+        queue.enqueue("agent/a", None, None).unwrap();
+        queue.enqueue("agent/b", None, None).unwrap();
+        queue.enqueue("agent/c", None, None).unwrap();
+        assert_eq!(queue.next().unwrap().unwrap().id, "Q-1");
+
+        queue.complete("Q-2").unwrap();
+        assert_eq!(queue.next().unwrap().unwrap().id, "Q-1");
+        queue.cancel("Q-1").unwrap();
+        let remaining = queue.next().unwrap().unwrap();
+        assert_eq!(remaining.id, "Q-3");
+        assert_eq!(remaining.branch, "agent/c");
+        assert!(remaining.task_id.is_none());
+        assert!(remaining.owner.is_none());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn from_env_reads_the_swarm_dir_override() {
+        let root = temp_root("env");
+        let previous = std::env::var("TIPPLE_SWARM_DIR").ok();
+        std::env::set_var("TIPPLE_SWARM_DIR", &root);
+        assert_eq!(SwarmBoard::from_env().root(), root.as_path());
+        assert_eq!(MergeQueue::from_env().root(), root.as_path());
+        match previous {
+            Some(value) => std::env::set_var("TIPPLE_SWARM_DIR", value),
+            None => std::env::remove_var("TIPPLE_SWARM_DIR"),
+        }
+        let _ = fs::remove_dir_all(&root);
+    }
 }

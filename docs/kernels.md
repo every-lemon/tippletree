@@ -44,8 +44,10 @@ zero`, `NameError: name 'x' is not defined`) and keep the session alive.
 
 `timeout_ms` bounds one snippet (default 30000, maximum 600000). A snippet
 that exceeds it returns `timed out after N ms; session <name> was stopped` and
-the stuck interpreter is killed; the next `run` starts a fresh session. Other
-errors (exceptions, syntax errors) leave the session intact.
+the stuck interpreter is killed; the next `run` starts a fresh session. A
+session whose interpreter exits unexpectedly or returns an unframed response is
+also stopped so the next `run` spawns a fresh one instead of reusing a dead
+process. Other errors (exceptions, syntax errors) leave the session intact.
 
 ## Interpreter availability
 
@@ -59,5 +61,6 @@ captured and stays outside the session protocol.
 
 ## Limits
 
-Session output is capped at 20000 characters per call. Sessions live in the
-tool instance for the run; `close` sends end-of-input and kills the process.
+Session output is capped at 20000 characters per call, and one kernel response
+line is capped at 16 MiB. Sessions live in the tool instance for the run;
+`close` sends end-of-input and kills the process.

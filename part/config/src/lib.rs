@@ -11,6 +11,7 @@ pub mod commands;
 pub mod context;
 pub mod custom_tools;
 pub mod env_recipe;
+pub mod environment;
 pub mod frontmatter;
 pub mod hooks;
 pub mod import;
@@ -34,6 +35,11 @@ pub use context::{ConfigLoader, ContextBundle, ContextDocument, ContextLoader, C
 pub use env_recipe::{
     parse_env_recipes, EnvRecipe, EnvRecipes, ENV_RECIPE_DIR, ENV_RECIPE_FILE, MAX_RECIPES,
 };
+pub use environment::{
+    discover_environment, find_environment_file, load_environment_file, parse_environment,
+    EnvironmentFile, EnvironmentSpec, DEFAULT_TIMEOUT_MS, DEFAULT_WORKDIR, ENVIRONMENT_DIR,
+    ENVIRONMENT_FILE, MIN_TIMEOUT_MS,
+};
 pub use hooks::{HookEntry, HookEvent, HooksConfig, HOOK_EVENTS};
 pub use install::{
     find_manifest, install_plugin_repo, install_plugin_tree, install_skill_repo, list_plugins,
@@ -41,9 +47,9 @@ pub use install::{
     InstalledSkillOutcome, PluginSummary,
 };
 pub use plugins::{
-    effective_hooks, plugin_hooks, plugin_tool_specs, InstallRegistry, InstalledPlugin,
-    InstalledSkill, PluginHook, PluginManifest, PluginTool, PluginToolSpec, MANIFEST_FILE,
-    PLUGINS_DIR, REGISTRY_FILE, SKILLS_DIR,
+    effective_hooks, plugin_hooks, plugin_tool_specs, safe_relative_path, validate_extension_name,
+    InstallRegistry, InstalledPlugin, InstalledSkill, PluginHook, PluginManifest, PluginTool,
+    PluginToolSpec, MANIFEST_FILE, PLUGINS_DIR, REGISTRY_FILE, SKILLS_DIR,
 };
 pub use profiles::{
     apply_profile, clear_project_profile, find_project_profile, list_profiles, load_detailed_from,

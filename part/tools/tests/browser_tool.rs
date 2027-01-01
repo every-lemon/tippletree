@@ -283,7 +283,14 @@ async fn browser_reports_missing_selector_and_unknown_action_through_registry() 
             .await,
     );
     assert!(unknown.is_error);
-    assert!(unknown.content.contains("unknown action: scroll_to_bottom"));
+    assert!(
+        unknown
+            .content
+            .contains("invalid arguments for browser: action must be one of")
+            && unknown.content.contains("\"scroll_to_bottom\""),
+        "{}",
+        unknown.content
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -57,7 +57,7 @@ fn run_command(
     json: bool,
 ) -> Output {
     if !threshold.is_finite() || threshold < 0.0 {
-        return Output::error("tipple perf: --threshold must be a non-negative number".to_string());
+        return Output::usage("tipple perf: --threshold must be a non-negative number".to_string());
     }
     let label = save_label.unwrap_or("current");
     let run = build_run(label, iterations, filter);
