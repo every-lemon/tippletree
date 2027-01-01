@@ -166,6 +166,36 @@ pub struct PrReviewArgs {
     pub json: bool,
 }
 
+#[derive(Args, Debug)]
+pub struct CiArgs {
+    #[command(subcommand)]
+    pub action: CiAction,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum CiAction {
+    #[command(about = "Watch a pull request's CI checks and attempt fixes on failure")]
+    Watch(CiWatchArgs),
+}
+
+#[derive(Args, Debug, Default)]
+pub struct CiWatchArgs {
+    #[arg(help = "Pull request number")]
+    pub number: u64,
+    #[arg(long, help = "Check the current status once and exit")]
+    pub once: bool,
+    #[arg(long, help = "Report failures without attempting automatic fixes")]
+    pub no_fix: bool,
+    #[arg(long, help = "Override the poll interval in seconds")]
+    pub interval: Option<u64>,
+    #[arg(long, help = "Override the maximum fix attempts")]
+    pub max_attempts: Option<usize>,
+    #[arg(long, help = "Repository in owner/repo form")]
+    pub repo: Option<String>,
+    #[arg(long, help = "Emit the final report as JSON")]
+    pub json: bool,
+}
+
 #[derive(Args, Debug, Default)]
 pub struct PrCreateArgs {
     #[arg(long, help = "Pull request title")]
@@ -618,6 +648,8 @@ pub enum Command {
     Sessions(SessionsArgs),
     #[command(about = "Commit, push, and open a pull request for workspace changes")]
     Pr(PrArgs),
+    #[command(about = "Watch pull request CI checks and attempt fixes on failure")]
+    Ci(CiArgs),
     #[command(about = "Show usage totals by day, model, and provider")]
     Usage(UsageArgs),
     #[command(about = "List, add, or remove persistent memory entries")]
@@ -1152,6 +1184,95 @@ fn pr_review_command(args: PrReviewArgs, directory: &Path, config: &Config) -> O
         },
         Ok(report) => Output::ok(tipple_tools::format_review_report(&report)),
         Err(err) => Output::error(format!("tipple pr review: {err}")),
+    }
+}
+
+fn ci_command(args: CiArgs, cwd: Option<PathBuf>) -> Output {
+    let directory =
+        cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let config = match load_config() {
+        Ok(config) => config,
+        Err(output) => return output,
+    };
+    match args.action {
+        CiAction::Watch(watch) => ci_watch_command(watch, &directory, &config),
+    }
+}
+
+fn ci_watch_command(args: CiWatchArgs, directory: &Path, config: &Config) -> Output {
+    let watch = &config.ci_watch;
+    let mut options = tipple_tools::CiWatchOptions::from_config(watch);
+    options.repo = args.repo.clone();
+    options.once = args.once;
+    options.fix = !args.no_fix;
+    if let Some(interval) = args.interval {
+        options.poll_interval_secs = interval;
+    }
+    if let Some(max_attempts) = args.max_attempts {
+        options.max_attempts = max_attempts;
+    }
+    let mut progress = Vec::new();
+    let result = tipple_tools::watch_loop(directory, args.number, &options, &mut |name, value| {
+        match name {
+            "ci/status" => {
+                let state = value
+                    .get("state")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("unknown");
+                progress.push(format!("ci: PR #{} checks {state}", args.number));
+            }
+            "ci/failure" => {
+                let failing = value
+                    .get("failing")
+                    .and_then(serde_json::Value::as_array)
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(serde_json::Value::as_str)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    })
+                    .unwrap_or_default();
+                progress.push(format!("ci: failing checks: {failing}"));
+            }
+            "ci/fix" => {
+                let attempt = value
+                    .get("attempt")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0);
+                let message = value
+                    .get("message")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("");
+                progress.push(format!("ci: fix attempt {attempt}: {message}"));
+            }
+            _ => {}
+        }
+    });
+    let mut stdout = String::new();
+    for line in &progress {
+        stdout.push_str(line);
+        stdout.push('\n');
+    }
+    match result {
+        Ok(report) if args.json => match serde_json::to_string_pretty(&report) {
+            Ok(json) => Output::ok(format!("{stdout}{json}\n")),
+            Err(err) => Output::error(format!("tipple ci watch: {err}")),
+        },
+        Ok(report) => {
+            stdout.push_str(&tipple_tools::format_ci_report(&report));
+            let code = match report.state.as_str() {
+                "success" => 0,
+                "pending" => 0,
+                _ => 1,
+            };
+            Output {
+                stdout,
+                stderr: String::new(),
+                code,
+            }
+        }
+        Err(err) => Output::error(format!("tipple ci watch: {err}")),
     }
 }
 
@@ -2811,6 +2932,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Git(args)) => git_command(args, cli.cwd.clone()),
         Some(Command::Review(args)) => with_runtime(review_command(args)),
         Some(Command::Pr(args)) => pr_command(args, cli.cwd.clone()),
+        Some(Command::Ci(args)) => ci_command(args, cli.cwd.clone()),
         Some(Command::Serve(args)) => with_runtime(serve_command(args, agent, demo)),
         Some(Command::Keys(args)) => keys_command(args),
         Some(Command::Update(args)) => with_runtime(update_command(args)),
@@ -3597,6 +3719,37 @@ mod tests {
         {
             Some(Command::Run(args)) => assert!(args.pr),
             _ => panic!("expected run"),
+        }
+        match Cli::try_parse_from([
+            "tipple",
+            "ci",
+            "watch",
+            "7",
+            "--once",
+            "--no-fix",
+            "--interval",
+            "5",
+            "--max-attempts",
+            "4",
+            "--repo",
+            "acme/demo",
+            "--json",
+        ])
+        .expect("parse ci watch")
+        .command
+        {
+            Some(Command::Ci(args)) => match args.action {
+                CiAction::Watch(watch) => {
+                    assert_eq!(watch.number, 7);
+                    assert!(watch.once);
+                    assert!(watch.no_fix);
+                    assert_eq!(watch.interval, Some(5));
+                    assert_eq!(watch.max_attempts, Some(4));
+                    assert_eq!(watch.repo.as_deref(), Some("acme/demo"));
+                    assert!(watch.json);
+                }
+            },
+            _ => panic!("expected ci"),
         }
         match Cli::try_parse_from([
             "tipple",

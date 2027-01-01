@@ -1,5 +1,6 @@
 pub mod auto_pr;
 pub mod builtins;
+pub mod ci_watch;
 pub mod pr_review;
 pub mod checkpoint;
 pub mod custom;
@@ -18,6 +19,10 @@ pub use builtins::{all_builtin_tools, all_builtin_tools_with_todo};
 pub use auto_pr::{
     create_auto_pr, default_base, format_report, read_conventions, slugify, AutoPrOptions,
     AutoPrReport, PrConventions,
+};
+pub use ci_watch::{
+    format_ci_report, watch_loop, watch_once, CiCheck, CiWatchOptions, CiWatchReport,
+    FailureMapping,
 };
 pub use pr_review::{
     format_review_report, review_pr, PrReviewOptions, PrReviewReport, ReviewGroup, ReviewItem,
@@ -54,3 +59,6 @@ pub use review::{
 pub use types::{
     ToolContext, ToolDefinition, ToolDisplay, ToolError, ToolKind, ToolOutput, ToolSource,
 };
+
+#[cfg(test)]
+pub(crate) static TEST_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());

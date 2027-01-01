@@ -472,6 +472,36 @@ the TUI, and as the app-server `pr/review` request, which emits
 `pr/reviewStarted`, `pr/reviewItem`, `pr/reviewApplied`, and `pr/reviewFinished`
 notifications for progress in the web UI.
 
+## `tipple ci watch <number>`
+
+Watch a pull request's CI checks in the foreground. Success, pending, and
+no-check states are reported plainly; a repository with no workflows says so
+instead of polling. On a failure in `react_to` conclusions it fetches the
+failing job log, maps the failure to files and tests, and attempts a fix on
+the branch (a configured `fix_command`, or a built-in formatting/clippy
+heuristic), committing and pushing it when `auto_push_fixes` is on. It stops
+at `max_attempts`, or immediately when a fix makes no changes or no automatic
+fix is available.
+
+| Flag | Meaning |
+| --- | --- |
+| `--once` | check once and exit (still applies at most one fix with `--fix`) |
+| `--no-fix` | report failures without attempting fixes |
+| `--interval <secs>` | override the poll interval |
+| `--max-attempts <n>` | override the maximum fix attempts |
+| `--repo <owner/repo>` | repository (defaults to `origin`) |
+| `--json` | emit the final report as JSON |
+
+```sh
+tipple ci watch 42 --once
+tipple ci watch 42 --no-fix
+```
+
+Also available as `/ci watch <n> [--once] [--no-fix]` in `tipple chat` and the
+TUI (which shows the current watch state in the status bar), and as the
+app-server `ci/watch` request emitting `ci/status`, `ci/failure`, `ci/fix`, and
+`ci/result` notifications for the web UI.
+
 ## `tipple git <args>`
 
 Pass-through to the system `git` command in the workspace (or `--cwd`). The
@@ -502,6 +532,7 @@ tipple git log --oneline -5
 | `/git fetch`, `/git pull`, `/git push`, `/git pr` | sync remotes and create a pull request with optional `gh` |
 | `/pr [title]` | commit, push, and open a pull request through the auto-PR flow |
 | `/pr review <n> [--apply]` | read review comments, apply suggested fixes, reply, and re-request review |
+| `/ci watch <n> [--once] [--no-fix]` | watch a pull request's CI checks and attempt fixes on failure |
 | `/git log [n]`, `/git blame <path>` | inspect history or line authorship |
 | `/git conflicts`, `/git resolve <ours\|theirs> <path>` | inspect merge/rebase/cherry-pick conflicts and resolve a side |
 
