@@ -13,6 +13,7 @@ use crate::{Output, SyncAction, SyncArgs};
 
 const SETTINGS_PREFIX: &str = "settings/";
 const SESSIONS_PREFIX: &str = "sessions/";
+const POLICY_PREFIX: &str = "policy/";
 const STATE_FILE: &str = "sync-state.json";
 const CONFLICT_SUFFIX: &str = ".sync-conflict";
 const REDACTED: &str = "<redacted>";
@@ -978,6 +979,17 @@ fn safe_join(root: &Path, rel: &str) -> Result<PathBuf, String> {
 }
 
 fn local_target(paths: &Paths, rel: &str) -> Option<PathBuf> {
+    if let Some(rest) = rel.strip_prefix(POLICY_PREFIX) {
+        if rest.is_empty() || rest.contains('/') || rest == "." || rest == ".." {
+            return None;
+        }
+        return Some(
+            paths
+                .config_dir
+                .join(tipple_config::policy_layers::POLICY_DIR)
+                .join(rest),
+        );
+    }
     if let Some(rest) = rel.strip_prefix(SESSIONS_PREFIX) {
         if rest.contains('/') {
             return None;
@@ -1021,6 +1033,8 @@ fn collect_local(ctx: &SyncContext) -> Result<BTreeMap<String, Vec<u8>>, String>
                 &mut files,
             );
         }
+        let policy_dir = config_dir.join(tipple_config::policy_layers::POLICY_DIR);
+        collect_dir(&policy_dir, POLICY_PREFIX.trim_end_matches('/'), &mut files);
     }
     if ctx.include_sessions {
         if let Ok(entries) = fs::read_dir(&ctx.paths.sessions_dir) {
@@ -1264,6 +1278,29 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         root
+    }
+
+    #[test]
+    fn org_policy_records_round_trip_through_the_sync_dir() {
+        let root = temp_root("policy");
+        let ctx = test_context(&root, "unused");
+        let text = "[policy]\npreset = \"strict\"\n\n[[policy.rules]]\nname = \"no-env\"\naction = \"read\"\npattern = \"**/.env\"\ndecision = \"deny\"\n";
+        let policy_path = ctx.paths.config_dir.join("policy").join("org.toml");
+        fs::create_dir_all(policy_path.parent().unwrap()).unwrap();
+        fs::write(&policy_path, text).unwrap();
+        let local = collect_local(&ctx).unwrap();
+        assert_eq!(
+            local.get("policy/org.toml").map(|bytes| bytes.as_slice()),
+            Some(text.as_bytes())
+        );
+
+        let other = temp_root("policy-other");
+        let other_ctx = test_context(&other, "unused");
+        write_local_file(&other_ctx, "policy/org.toml", text.as_bytes()).unwrap();
+        let written = other_ctx.paths.config_dir.join("policy").join("org.toml");
+        assert_eq!(fs::read_to_string(&written).unwrap(), text);
+        assert!(local_target(&other_ctx.paths, "policy/../escape.toml").is_none());
+        assert!(local_target(&other_ctx.paths, "policy/nested/org.toml").is_none());
     }
 
     #[test]
