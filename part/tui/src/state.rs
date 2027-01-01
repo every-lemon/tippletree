@@ -34,7 +34,7 @@ pub const BUILTIN_AGENTS: [(&str, &str); 3] = [
 
 pub const LONG_TURN_MS: u64 = 1500;
 
-pub const COMMANDS: [(&str, &str); 33] = [
+pub const COMMANDS: [(&str, &str); 34] = [
     ("/agent", "Switch agent mode (general, plan, explore)"),
     ("/usage", "Show usage totals from the ledger"),
     ("/cwd", "Switch workspace directory"),
@@ -43,6 +43,10 @@ pub const COMMANDS: [(&str, &str); 33] = [
     ("/skill", "Run a skill by name (prompts when omitted)"),
     ("/checkpoints", "Browse and revert file checkpoints"),
     ("/copy", "Copy the last assistant reply"),
+    (
+        "/explain",
+        "Explain selected text, the draft, or the last command",
+    ),
     ("/undo", "Revert the most recent checkpoint"),
     ("/tool", "Expand the last tool output"),
     (
@@ -55,6 +59,7 @@ pub const COMMANDS: [(&str, &str); 33] = [
     ("/ci", "Watch pull request CI checks and attempt fixes"),
     ("/issue", "Load a tracker issue into context"),
     ("/commit", "Scan staged changes for secrets and commit"),
+    ("/audit", "Audit dependencies for known vulnerabilities"),
     ("/compact", "Compact the conversation now"),
     ("/model", "Switch the active model"),
     ("/sessions", "New fetch, resume, or delete sessions"),
@@ -772,6 +777,7 @@ pub enum SearchFocus {
     Query,
     Glob,
     Case,
+    Mode,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -779,6 +785,7 @@ pub struct WorkspaceSearch {
     pub query: String,
     pub include_glob: String,
     pub case_sensitive: bool,
+    pub semantic: bool,
     pub focus: SearchFocus,
     pub matches: Vec<SearchMatch>,
     pub groups: Vec<SearchGroup>,
@@ -798,6 +805,7 @@ impl WorkspaceSearch {
             query,
             include_glob: String::new(),
             case_sensitive: false,
+            semantic: false,
             focus: SearchFocus::Query,
             matches: Vec::new(),
             groups: Vec::new(),
@@ -846,6 +854,7 @@ pub struct SearchRequest {
     pub query: String,
     pub include_glob: String,
     pub case_sensitive: bool,
+    pub semantic: bool,
     pub limit: usize,
 }
 
@@ -1158,6 +1167,7 @@ pub enum Effect {
     },
     IssueCommand(String),
     CommitCommand(String),
+    AuditCommand(String),
     RefreshSessions,
     DeleteSession(String),
     SaveProvider {
@@ -1298,6 +1308,8 @@ pub struct TuiState {
     pub touched_files: Vec<String>,
     pub touched_selected: usize,
     pub notify: bool,
+    pub notify_sound: bool,
+    pub notify_command: String,
     pub focused: bool,
     pub turn_started_ms: u64,
     pub pending_completion: Option<String>,
@@ -1456,6 +1468,8 @@ impl TuiState {
             touched_files: Vec::new(),
             touched_selected: 0,
             notify: true,
+            notify_sound: true,
+            notify_command: String::new(),
             focused: true,
             turn_started_ms: 0,
             pending_completion: None,
@@ -1824,6 +1838,19 @@ impl TuiState {
                 &["commit", "secret", "scan", "save"],
             ),
             PaletteItem::new(
+                "cmd:/audit",
+                "Dependency audit",
+                "Audit dependencies for known vulnerabilities",
+                "/audit",
+                &[
+                    "audit",
+                    "security",
+                    "vulnerabilities",
+                    "cargo audit",
+                    "npm audit",
+                ],
+            ),
+            PaletteItem::new(
                 "cmd:/pr",
                 "Open pull request",
                 "Commit, push, and open a pull request",
@@ -1843,6 +1870,13 @@ impl TuiState {
                 "Copy the last assistant reply",
                 "Ctrl+Shift+Y",
                 &["copy", "clipboard", "reply"],
+            ),
+            PaletteItem::new(
+                "cmd:/explain",
+                "Explain selection",
+                "Explain selected text, the draft, or the last command",
+                "Ctrl+Shift+E",
+                &["explain", "selection", "command"],
             ),
             PaletteItem::new(
                 "cmd:/tool",
@@ -2162,6 +2196,92 @@ impl TuiState {
             }
             None => {
                 self.info = Some("no assistant reply to copy".to_string());
+            }
+        }
+    }
+
+    pub fn last_tool_command(&self) -> Option<String> {
+        for message in self.messages.iter().rev() {
+            for part in message.parts.iter().rev() {
+                if let Part::Tool(call) = part {
+                    let text = if call.summary.trim().is_empty() {
+                        call.output.trim()
+                    } else {
+                        call.summary.trim()
+                    };
+                    if !text.is_empty() {
+                        return Some(text.to_string());
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn submit_prompt(&mut self, prompt: String) -> Vec<Effect> {
+        if self
+            .history
+            .last()
+            .map(|last| last != &prompt)
+            .unwrap_or(true)
+        {
+            self.history.push(prompt.clone());
+        }
+        self.history_pos = None;
+        self.input.clear();
+        self.cursor = 0;
+        self.mention = None;
+        self.pasted_note = None;
+        self.turn_started_ms = self.elapsed_ms;
+        self.had_user_message = true;
+        self.messages.push(Message {
+            role: Role::User,
+            parts: vec![Part::Text(prompt.clone())],
+            streaming: false,
+            timestamp: now_millis(),
+        });
+        self.status = Status::Streaming;
+        self.scroll_from_bottom = 0;
+        self.safeguard_banner = None;
+        vec![Effect::Submit(prompt)]
+    }
+
+    fn explain_text(&mut self, text: &str) -> Vec<Effect> {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            self.info = Some("nothing selected to explain".to_string());
+            return Vec::new();
+        }
+        let prompt = explain_prompt(trimmed);
+        if self.is_streaming() {
+            self.set_input(&prompt);
+            self.info = Some("turn in progress: explanation prompt placed in composer".to_string());
+            return Vec::new();
+        }
+        self.info = Some("explaining selection".to_string());
+        self.submit_prompt(prompt)
+    }
+
+    fn explain_context(&mut self) -> Vec<Effect> {
+        if let Some(text) = self.visual_text() {
+            self.visual = None;
+            return self.explain_text(&text);
+        }
+        let draft = self.input.trim().to_string();
+        let source = if !draft.is_empty() {
+            Some(draft)
+        } else if let Some(command) = self.last_tool_command() {
+            Some(command)
+        } else {
+            self.last_code_block()
+        };
+        match source {
+            Some(text) => self.explain_text(&text),
+            None => {
+                self.info = Some(
+                    "nothing to explain: type text or select transcript blocks with v".to_string(),
+                );
+                Vec::new()
             }
         }
     }
@@ -2970,12 +3090,17 @@ impl TuiState {
                 tool,
                 input,
             } => {
+                let notice_tool = tool.clone();
                 self.approval = Some(ApprovalPrompt {
                     request_id,
                     tool,
                     input,
                 });
                 self.status = Status::Streaming;
+                if self.notify && !self.focused {
+                    self.pending_completion =
+                        Some(format!("TippleTree needs approval for {notice_tool}"));
+                }
             }
             AppEvent::ReviewRequested { request_id, change } => {
                 self.review = Some(ReviewPrompt::new(request_id, change));
@@ -3956,6 +4081,9 @@ impl TuiState {
             self.copy_last_reply();
             return Vec::new();
         }
+        if self.keymap.matches(Action::ExplainSelection, &key) {
+            return self.explain_context();
+        }
         if self.keymap.matches(Action::WorkspaceSearch, &key) {
             return self.open_workspace_search(String::new());
         }
@@ -4189,6 +4317,7 @@ impl TuiState {
             query: search.query.clone(),
             include_glob: search.include_glob.clone(),
             case_sensitive: search.case_sensitive,
+            semantic: search.semantic,
             limit: crate::search::MAX_SEARCH_RESULTS,
         })
     }
@@ -4206,7 +4335,8 @@ impl TuiState {
                 search.focus = match search.focus {
                     SearchFocus::Query => SearchFocus::Glob,
                     SearchFocus::Glob => SearchFocus::Case,
-                    SearchFocus::Case => SearchFocus::Query,
+                    SearchFocus::Case => SearchFocus::Mode,
+                    SearchFocus::Mode => SearchFocus::Query,
                 };
                 return Vec::new();
             }
@@ -4221,6 +4351,14 @@ impl TuiState {
                 return Vec::new();
             }
             KeyCode::Enter => {
+                if search.focus == SearchFocus::Mode {
+                    search.semantic = !search.semantic;
+                    let now = self.elapsed_ms;
+                    if let Some(search) = self.workspace_search.as_mut() {
+                        search.mark_dirty(now);
+                    }
+                    return Vec::new();
+                }
                 if search.focus == SearchFocus::Case {
                     search.case_sensitive = !search.case_sensitive;
                     let now = self.elapsed_ms;
@@ -4254,7 +4392,7 @@ impl TuiState {
                 let changed = match search.focus {
                     SearchFocus::Query => search.query.pop().is_some(),
                     SearchFocus::Glob => search.include_glob.pop().is_some(),
-                    SearchFocus::Case => false,
+                    SearchFocus::Case | SearchFocus::Mode => false,
                 };
                 if changed {
                     let now = self.elapsed_ms;
@@ -4280,6 +4418,14 @@ impl TuiState {
                     SearchFocus::Case => {
                         if ch == 'c' || ch == 'C' {
                             search.case_sensitive = !search.case_sensitive;
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    SearchFocus::Mode => {
+                        if ch == 's' || ch == 'S' || ch == ' ' {
+                            search.semantic = !search.semantic;
                             true
                         } else {
                             false
@@ -4780,7 +4926,7 @@ impl TuiState {
                 self.settings_selected = self.settings_selected.saturating_sub(1);
             }
             KeyCode::Down => {
-                self.settings_selected = (self.settings_selected + 1).min(9);
+                self.settings_selected = (self.settings_selected + 1).min(10);
             }
             KeyCode::Left | KeyCode::Right => {
                 if self.settings_selected == 0 {
@@ -4802,6 +4948,9 @@ impl TuiState {
                 } else if self.settings_selected == 4 {
                     self.notify = !self.notify;
                     self.prefs_dirty = true;
+                } else if self.settings_selected == 5 {
+                    self.notify_sound = !self.notify_sound;
+                    self.prefs_dirty = true;
                 }
             }
             KeyCode::Enter | KeyCode::Char(' ') => match self.settings_selected {
@@ -4822,8 +4971,12 @@ impl TuiState {
                     self.notify = !self.notify;
                     self.prefs_dirty = true;
                 }
-                5 | 6 | 7 => {}
-                8 => {
+                5 => {
+                    self.notify_sound = !self.notify_sound;
+                    self.prefs_dirty = true;
+                }
+                6 | 7 | 8 => {}
+                9 => {
                     self.settings_open = false;
                     return self.execute_command("/memory");
                 }
@@ -4941,6 +5094,13 @@ impl TuiState {
                     self.copy_selection(text);
                 }
                 self.visual = None;
+            }
+            KeyCode::Char('e') => {
+                let text = self.visual_text();
+                self.visual = None;
+                if let Some(text) = text {
+                    return self.explain_text(&text);
+                }
             }
             _ => {}
         }
@@ -5670,6 +5830,9 @@ impl TuiState {
             "/commit" => {
                 return vec![Effect::CommitCommand(argument.trim().to_string())];
             }
+            "/audit" => {
+                return vec![Effect::AuditCommand(argument.trim().to_string())];
+            }
             "/undo" => {
                 return vec![Effect::UndoLast];
             }
@@ -5678,6 +5841,12 @@ impl TuiState {
             }
             "/copy" => {
                 self.copy_last_reply();
+            }
+            "/explain" => {
+                if argument.is_empty() {
+                    return self.explain_context();
+                }
+                return self.explain_text(argument);
             }
             "/tool" => {
                 self.tools_expanded = true;
@@ -6310,6 +6479,19 @@ pub fn role_label_for_copy(role: Role) -> String {
     }
 }
 
+pub fn explain_prompt(text: &str) -> String {
+    let trimmed = text.trim();
+    if trimmed.starts_with("```") || trimmed.starts_with("~~~~") {
+        return format!("Explain this:\n\n{trimmed}");
+    }
+    let fence = if trimmed.contains("```") {
+        "~~~~"
+    } else {
+        "```"
+    };
+    format!("Explain this:\n\n{fence}\n{trimmed}\n{fence}")
+}
+
 pub fn extract_last_code_block(text: &str) -> Option<String> {
     let mut blocks: Vec<String> = Vec::new();
     let mut current: Option<String> = None;
@@ -6655,7 +6837,7 @@ mod tests {
         let mut state = TuiState::new();
         typed(&mut state, "/");
         assert!(state.palette_active());
-        assert_eq!(state.palette_matches().len(), 33);
+        assert_eq!(state.palette_matches().len(), 34);
         assert!(state
             .palette_matches()
             .iter()
@@ -7487,6 +7669,92 @@ mod tests {
     }
 
     #[test]
+    fn explain_prompt_fences_text_and_keeps_existing_blocks() {
+        assert_eq!(
+            explain_prompt("ls -la"),
+            "Explain this:\n\n```\nls -la\n```"
+        );
+        assert_eq!(
+            explain_prompt("```sh\nls\n```"),
+            "Explain this:\n\n```sh\nls\n```"
+        );
+        assert!(explain_prompt("a\n```\nb").contains("~~~~"));
+    }
+
+    #[test]
+    fn explain_hotkey_submits_prompt_for_draft() {
+        let mut state = TuiState::new();
+        typed(&mut state, "systemctl status nginx");
+        let hotkey = Event::Key(KeyEvent::new(
+            KeyCode::Char('E'),
+            KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+        ));
+        let effects = state.apply(hotkey);
+        assert!(matches!(
+            effects.first(),
+            Some(Effect::Submit(text))
+                if text.contains("Explain this") && text.contains("systemctl status nginx")
+        ));
+        assert_eq!(state.input, "");
+        assert!(state.is_streaming());
+    }
+
+    #[test]
+    fn explain_in_visual_mode_uses_selected_blocks() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(AppEvent::Delta("first block".to_string())));
+        state.apply(Event::App(AppEvent::ToolCallStarted {
+            name: "shell".to_string(),
+            summary: "ls -la".to_string(),
+        }));
+        state.apply(Event::App(AppEvent::ToolCallProgress("ls -la".to_string())));
+        state.apply(Event::App(AppEvent::ToolCallCompleted { ok: true }));
+        state.apply(Event::App(AppEvent::MessageCompleted));
+        state.apply(key(KeyCode::Tab));
+        state.apply(key(KeyCode::Char('v')));
+        state.apply(key(KeyCode::Char('k')));
+        let effects = state.apply(key(KeyCode::Char('e')));
+        assert!(state.visual.is_none());
+        assert!(matches!(
+            effects.first(),
+            Some(Effect::Submit(text)) if text.contains("first block") && text.contains("ls -la")
+        ));
+    }
+
+    #[test]
+    fn explain_without_selection_falls_back_to_last_tool_command() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(AppEvent::ToolCallStarted {
+            name: "shell".to_string(),
+            summary: "cargo build".to_string(),
+        }));
+        state.apply(Event::App(AppEvent::ToolCallProgress("ok".to_string())));
+        state.apply(Event::App(AppEvent::ToolCallCompleted { ok: true }));
+        state.apply(Event::App(AppEvent::MessageCompleted));
+        let effects = state.apply(Event::Key(KeyEvent::new(
+            KeyCode::Char('E'),
+            KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+        )));
+        assert!(matches!(
+            effects.first(),
+            Some(Effect::Submit(text)) if text.contains("cargo build")
+        ));
+    }
+
+    #[test]
+    fn explain_slash_command_uses_argument_or_context() {
+        let mut state = TuiState::new();
+        typed(&mut state, "/explain git rebase --onto");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(matches!(
+            effects.first(),
+            Some(Effect::Submit(text)) if text.contains("git rebase --onto")
+        ));
+    }
+
+    #[test]
     fn copy_last_code_block_extracts_fenced_content() {
         let mut state = TuiState::new();
         state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
@@ -7818,6 +8086,17 @@ mod tests {
     }
 
     #[test]
+    fn audit_command_emits_audit_command_effect() {
+        let mut state = TuiState::new();
+        typed(&mut state, "/audit");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(effects, vec![Effect::AuditCommand(String::new())]);
+        typed(&mut state, "/audit --fix");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(effects, vec![Effect::AuditCommand("--fix".to_string())]);
+    }
+
+    #[test]
     fn issue_command_emits_issue_command_effect() {
         let mut state = TuiState::new();
         typed(&mut state, "/issue 42");
@@ -8104,6 +8383,40 @@ mod tests {
         assert!(state.prefs_dirty);
         state.apply(key(KeyCode::Enter));
         assert!(state.notify);
+    }
+
+    #[test]
+    fn settings_toggle_notification_sound() {
+        let mut state = TuiState::new();
+        assert!(state.notify_sound);
+        state.settings_open = true;
+        state.settings_selected = 5;
+        state.apply(key(KeyCode::Enter));
+        assert!(!state.notify_sound);
+        assert!(state.prefs_dirty);
+        state.apply(key(KeyCode::Right));
+        assert!(state.notify_sound);
+    }
+
+    #[test]
+    fn permission_request_notifies_when_unfocused() {
+        let mut state = TuiState::new();
+        state.focused = false;
+        state.apply(Event::App(AppEvent::PermissionRequested {
+            request_id: 1,
+            tool: "shell".to_string(),
+            input: "{\"command\":\"ls\"}".to_string(),
+        }));
+        let notice = state.take_completion_notice().expect("expected notice");
+        assert!(notice.contains("shell"));
+        let mut focused = TuiState::new();
+        focused.focused = true;
+        focused.apply(Event::App(AppEvent::PermissionRequested {
+            request_id: 2,
+            tool: "shell".to_string(),
+            input: "{\"command\":\"ls\"}".to_string(),
+        }));
+        assert!(focused.take_completion_notice().is_none());
     }
 
     #[test]
@@ -8758,7 +9071,7 @@ mod tests {
             text: "remember this".to_string(),
         }];
         state.settings_open = true;
-        state.settings_selected = 8;
+        state.settings_selected = 9;
         state.apply(key(KeyCode::Enter));
         assert!(!state.settings_open);
         assert!(state.memory_overlay.is_some());

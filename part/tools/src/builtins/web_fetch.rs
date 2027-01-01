@@ -105,6 +105,13 @@ impl Tool for WebFetchTool {
     }
 
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        if ctx.offline {
+            return Ok(ToolOutput::error(
+                ToolKind::Other,
+                "web_fetch",
+                "offline mode: network access is disabled",
+            ));
+        }
         let raw_url = input
             .get("url")
             .and_then(Value::as_str)
@@ -197,6 +204,18 @@ mod tests {
         assert!(!text.contains("alert"));
         assert!(!text.contains("color:red"));
         assert!(!text.contains("<p>"));
+    }
+
+    #[tokio::test]
+    async fn offline_mode_refuses_fetch() {
+        let tool = WebFetchTool;
+        let ctx = ToolContext::new(".").with_offline(true);
+        let output = tool
+            .execute(json!({"url": "https://example.com"}), &ctx)
+            .await
+            .unwrap();
+        assert!(output.is_error);
+        assert!(output.content.contains("offline mode"));
     }
 
     #[tokio::test]

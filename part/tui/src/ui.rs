@@ -2862,6 +2862,10 @@ fn draw_settings_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
             "Notifications",
             if state.notify { "on" } else { "off" }.to_string(),
         ),
+        (
+            "Notification sound",
+            if state.notify_sound { "on" } else { "off" }.to_string(),
+        ),
         ("Permission mode", state.permission_mode.clone()),
         (
             "Hooks",
@@ -2972,7 +2976,7 @@ fn draw_visual_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
     }
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
-        " j/k extend · y or Enter copy (OSC 52) · Esc cancel",
+        " j/k extend · y or Enter copy (OSC 52) · e explain · Esc cancel",
         Style::default().fg(theme.muted),
     )));
     frame.render_widget(Paragraph::new(lines).block(block), overlay);
@@ -3060,7 +3064,11 @@ fn draw_search_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
     let block = Block::bordered()
         .border_style(Style::default().fg(fade_color(theme.accent, progress)))
         .title(Span::styled(
-            " Search workspace ",
+            if search.semantic {
+                " Search workspace · semantic "
+            } else {
+                " Search workspace "
+            },
             overlay_title_style(progress, theme.accent),
         ));
     let focus_style = |focused: bool| {
@@ -3113,6 +3121,18 @@ fn draw_search_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
             if search.case_sensitive { "on" } else { "off" }
         ),
         focus_style(search.focus == SearchFocus::Case),
+    )));
+    lines.push(Line::from(Span::styled(
+        format!(
+            " {}mode: {} [Enter toggles]",
+            if search.focus == SearchFocus::Mode {
+                "▸"
+            } else {
+                " "
+            },
+            if search.semantic { "semantic" } else { "text" }
+        ),
+        focus_style(search.focus == SearchFocus::Mode),
     )));
     lines.push(Line::from(""));
     if let Some(error) = &search.error {
@@ -3177,7 +3197,7 @@ fn draw_search_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
         )));
     }
     lines.push(Line::from(Span::styled(
-        "  Tab field · ↑↓ select · Enter open · Esc close",
+        "  Tab field · ↑↓ select · Enter open/toggle · Esc close",
         Style::default().fg(theme.muted),
     )));
     frame.render_widget(Paragraph::new(lines).block(block), rect);
@@ -3744,6 +3764,10 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
             ("Ctrl+B", "toggle side panel"),
             ("Ctrl+G", "cycle agent mode (general / plan / explore)"),
             ("Ctrl+Shift+Y", "copy the last assistant reply"),
+            (
+                "Ctrl+Shift+E",
+                "explain selected text, draft, or last command",
+            ),
             (
                 "Ctrl+,",
                 "open settings (theme, motion, wrap, notifications, modes)",

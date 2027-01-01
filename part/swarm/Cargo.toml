@@ -1,0 +1,11 @@
+[package]
+name = "tipple-swarm"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+tipple-config.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

@@ -24,6 +24,8 @@ pub struct LoopConfig {
     pub subagent_timeout_secs: u64,
     pub subagent_models: BTreeMap<String, String>,
     pub subagent_type_max_turns: BTreeMap<String, usize>,
+    pub teams: BTreeMap<String, tipple_config::TeamConfig>,
+    pub active_team: Option<String>,
     pub hooks: tipple_config::HooksConfig,
     pub fallback_models: Vec<String>,
     pub roles: Option<tipple_config::ModelRolesConfig>,
@@ -32,6 +34,8 @@ pub struct LoopConfig {
     pub role_tool: Option<String>,
     pub checkpoint_dir: Option<std::path::PathBuf>,
     pub snapshot_dir: Option<std::path::PathBuf>,
+    pub tool_output_dir: Option<std::path::PathBuf>,
+    pub tool_output_max_chars: Option<usize>,
     pub lint_auto_after_edit: Option<bool>,
     pub auto_continue_max: usize,
     pub ledger_path: Option<std::path::PathBuf>,
@@ -63,6 +67,8 @@ impl LoopConfig {
             subagent_timeout_secs: 300,
             subagent_models: BTreeMap::new(),
             subagent_type_max_turns: BTreeMap::new(),
+            teams: BTreeMap::new(),
+            active_team: None,
             hooks: tipple_config::HooksConfig::default(),
             fallback_models: Vec::new(),
             roles: None,
@@ -71,6 +77,8 @@ impl LoopConfig {
             role_tool: None,
             checkpoint_dir: None,
             snapshot_dir: None,
+            tool_output_dir: None,
+            tool_output_max_chars: None,
             lint_auto_after_edit: None,
             auto_continue_max: 2,
             ledger_path: None,
@@ -199,6 +207,16 @@ impl LoopConfig {
         self
     }
 
+    pub fn with_tool_output_dir(mut self, dir: impl Into<std::path::PathBuf>) -> Self {
+        self.tool_output_dir = Some(dir.into());
+        self
+    }
+
+    pub fn with_tool_output_max_chars(mut self, max_chars: usize) -> Self {
+        self.tool_output_max_chars = Some(max_chars);
+        self
+    }
+
     pub fn with_model_roles(mut self, roles: &tipple_config::ModelRolesConfig) -> Self {
         self.roles = Some(roles.clone());
         self
@@ -236,6 +254,19 @@ impl LoopConfig {
         let mode = mode.into();
         if !mode.trim().is_empty() {
             self.agent_mode = Some(mode);
+        }
+        self
+    }
+
+    pub fn with_teams(mut self, teams: &BTreeMap<String, tipple_config::TeamConfig>) -> Self {
+        self.teams = teams.clone();
+        self
+    }
+
+    pub fn with_active_team(mut self, team: impl Into<String>) -> Self {
+        let team = team.into();
+        if !team.trim().is_empty() {
+            self.active_team = Some(team.trim().to_string());
         }
         self
     }
