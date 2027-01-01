@@ -739,6 +739,13 @@ pub struct SessionsConfig {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct MultiRepoConfig {
+    pub repos: Vec<String>,
+    pub base: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct WorkspaceConfig {
     pub path: Option<String>,
 }
@@ -1410,6 +1417,7 @@ pub struct Config {
     pub sessions: SessionsConfig,
     pub sync: SyncConfig,
     pub workspace: WorkspaceConfig,
+    pub multi_repo: MultiRepoConfig,
     pub auto_pr: AutoPrConfig,
     pub pr_review: PrReviewConfig,
     pub ci_watch: CiWatchConfig,
@@ -1453,6 +1461,7 @@ impl Default for Config {
             sessions: SessionsConfig::default(),
             sync: SyncConfig::default(),
             workspace: WorkspaceConfig::default(),
+            multi_repo: MultiRepoConfig::default(),
             auto_pr: AutoPrConfig::default(),
             pr_review: PrReviewConfig::default(),
             ci_watch: CiWatchConfig::default(),

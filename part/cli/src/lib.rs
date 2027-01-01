@@ -20,6 +20,7 @@ pub mod local_commands;
 pub mod logging;
 pub mod man;
 pub mod mcp_commands;
+pub mod multi_commands;
 pub mod notify;
 pub mod run;
 pub mod safeguard_commands;
@@ -1886,6 +1887,8 @@ pub enum Command {
     Workspace(WorkspaceArgs),
     #[command(about = "List, validate, or scaffold TOML-defined custom tools")]
     Tools(ToolsArgs),
+    #[command(about = "Run one prompt across several repositories with linked pull requests")]
+    Multi(MultiArgs),
     #[command(about = "Generate shell completions")]
     Completions {
         #[arg(help = "Target shell")]
@@ -1998,6 +2001,21 @@ pub enum ToolsAction {
         #[arg(long, help = "Directory to write into instead of .tippletree/tools")]
         dir: Option<PathBuf>,
     },
+}
+
+#[derive(Args, Debug)]
+pub struct MultiArgs {
+    #[arg(help = "Prompt sent to every repository")]
+    pub prompt: Vec<String>,
+    #[arg(
+        long = "repo",
+        help = "Repository directory (repeatable; defaults to [multi_repo] repos)"
+    )]
+    pub repos: Vec<PathBuf>,
+    #[arg(long, help = "Do not open pull requests after each run")]
+    pub no_pr: bool,
+    #[arg(long, help = "Emit the summary as JSON")]
+    pub json: bool,
 }
 
 #[derive(Args, Debug)]
@@ -7663,6 +7681,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Sync(args)) => sync_commands::sync_command(args),
         Some(Command::Workspace(args)) => workspace_commands::workspace_command(args),
         Some(Command::Tools(args)) => tools_commands::tools_command(args),
+        Some(Command::Multi(args)) => multi_commands::multi_command(args),
         Some(Command::Update(args)) => with_runtime(update_command(args)),
         Some(Command::Config(args)) => config_command(args),
         Some(Command::Mcp(args)) => with_runtime(mcp_commands::mcp_command(args)),

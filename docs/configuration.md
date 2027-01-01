@@ -1222,6 +1222,21 @@ turn stops with a notice naming the cap. Raise `[budget] session_usd` or
 The TUI `/usage` panel and `tipple usage` read the ledger to report totals
 for today, the last days, and by model and provider.
 
+### `[multi_repo]`
+
+Repositories used by `tipple multi`.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `repos` | array of strings | `[]` | repository directories (absolute, or relative to the current directory) |
+| `base` | string | unset | base branch for the pull requests opened in each repository |
+
+```toml
+[multi_repo]
+repos = ["../api", "../web"]
+base = "main"
+```
+
 ### `[workspace]`
 
 Points this machine at a shared team workspace folder (`tipple workspace`).
