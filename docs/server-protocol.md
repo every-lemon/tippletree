@@ -146,6 +146,64 @@ Result:
 }
 ```
 
+### `session/live`
+
+Lists sessions currently hosted by this server with pid, host, model,
+provider, status (`idle` or `running`), transport (`web` or `stdio`), attach
+URL when available, and attached client count.
+
+Result:
+
+```json
+{
+  "sessions": [
+    {
+      "session_id": "abc123",
+      "pid": 4242,
+      "host": "workstation",
+      "provider": "openai",
+      "model": "gpt-5",
+      "status": "idle",
+      "transport": "web",
+      "url": "http://127.0.0.1:8787",
+      "attached_clients": 1
+    }
+  ]
+}
+```
+
+### `session/attach`
+
+Attaches another client to a live session (resuming it from the store when it
+is not loaded yet). Params carry the session id and optional `client` identity
+(`label`, `pid`, `host`). The result returns the session metadata, owner
+identity, the transcript snapshot, `lastWriterWins: true`, and the attached
+client count. A system note is appended to the session transcript and a
+`session/attached` notification is broadcast to the owner.
+
+Params:
+
+```json
+{ "sessionId": "abc123", "client": { "label": "attach", "pid": 9001, "host": "workstation" } }
+```
+
+### `session/detach`
+
+Detaches a client without stopping the session. Appends a detach note to the
+transcript and broadcasts `session/detached`.
+
+Params:
+
+```json
+{ "sessionId": "abc123", "client": { "label": "attach", "pid": 9001, "host": "workstation" } }
+```
+
+Result:
+
+```json
+{ "detached": true, "attachedClients": 0 }
+```
+
 ### `session/resume`
 
 Loads a saved session into the server and restores its message history, todos, and agent mode.
@@ -420,6 +478,9 @@ All turn notifications include `sessionId`.
 - `second_opinion/report` — `{ "sessionId": "...", "report": { "summary": "...", "findings": [], "blocking": false } }`
 - `second_opinion/warning` — `{ "sessionId": "...", "message": "reviewer timed out; trying next route" }`
 - `second_opinion/resolved` — `{ "sessionId": "...", "resolution": { "decision": "resolved" } }`
+- `session/attached` — `{ "sessionId": "...", "client": {}, "owner": { "pid": 1, "host": "..." }, "attachedClients": 1 }`
+- `session/detached` — `{ "sessionId": "...", "client": {}, "attachedClients": 0 }`
+- `session/writer` — `{ "sessionId": "...", "writer": "attach", "previous": "owner" }` when a different client's prompt takes over the session (last writer wins, with a transcript note)
 
 When a report has blocking findings the server sends a
 `second_opinion/request` JSON-RPC request with `requestId` and `report`, waits

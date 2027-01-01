@@ -1,4 +1,5 @@
 pub mod agent_commands;
+pub mod attach_commands;
 pub mod chat;
 pub mod config_commands;
 pub mod doctor;
@@ -277,6 +278,11 @@ pub enum HooksAction {
 
 #[derive(Subcommand, Debug)]
 pub enum SessionsAction {
+    #[command(about = "List saved sessions, optionally only live ones")]
+    List {
+        #[arg(long, help = "Only show sessions currently hosted by a running server")]
+        live: bool,
+    },
     #[command(about = "Export a session as JSON or markdown")]
     Export {
         #[arg(help = "Session id")]
@@ -333,6 +339,8 @@ pub struct SessionsArgs {
     pub model: Option<String>,
     #[arg(long, help = "Only search sessions updated within the last N days")]
     pub since: Option<u64>,
+    #[arg(long, help = "Only show sessions currently hosted by a running server")]
+    pub live: bool,
 }
 
 #[derive(Subcommand, Debug)]
@@ -751,6 +759,8 @@ pub enum Command {
     Jobs(JobsArgs),
     #[command(about = "Inspect the safeguard policy, check text, and read its audit log")]
     Safeguard(SafeguardArgs),
+    #[command(about = "Attach to a running session from another terminal")]
+    Attach(AttachArgs),
     #[command(about = "Run the second-opinion review gate on the working-tree diff")]
     Review(ReviewArgs),
     #[command(about = "Start the JSON-RPC app-server on stdin/stdout")]
@@ -762,6 +772,18 @@ pub enum Command {
         #[arg(help = "Target shell")]
         shell: Shell,
     },
+}
+
+#[derive(Args, Debug)]
+pub struct AttachArgs {
+    #[arg(help = "Session id (omit to list live sessions)")]
+    pub id: Option<String>,
+    #[arg(long, help = "Web server URL for the session (defaults to the live registry)")]
+    pub url: Option<String>,
+    #[arg(long, help = "Web server token (defaults to the live registry)")]
+    pub token: Option<String>,
+    #[arg(long, default_value = "attach", help = "Client label shown in the transcript")]
+    pub label: String,
 }
 
 #[derive(Args, Debug)]
@@ -2484,6 +2506,16 @@ async fn sessions_command(args: SessionsArgs) -> Output {
     let store = tipple_session::SessionStore::default_store();
     if let Some(action) = args.action {
         return match action {
+            SessionsAction::List { live } => {
+                if live {
+                    Output::ok(format_live_sessions(&tipple_server::live::list()))
+                } else {
+                    match store.list() {
+                        Ok(summaries) => Output::ok(format_sessions(&summaries)),
+                        Err(err) => Output::error(format!("tipple sessions: {err}")),
+                    }
+                }
+            }
             SessionsAction::Long { id } => resume_long_session_command(&id).await,
             SessionsAction::Export {
                 id,
@@ -2574,10 +2606,39 @@ async fn sessions_command(args: SessionsArgs) -> Output {
             Err(err) => Output::error(format!("tipple sessions: {err}")),
         };
     }
+    if args.live {
+        return Output::ok(format_live_sessions(&tipple_server::live::list()));
+    }
     match store.list() {
         Ok(summaries) => Output::ok(format_sessions(&summaries)),
         Err(err) => Output::error(format!("tipple sessions: {err}")),
     }
+}
+
+pub fn format_live_sessions(sessions: &[tipple_server::live::LiveSession]) -> String {
+    if sessions.is_empty() {
+        return "no live sessions\n".to_string();
+    }
+    let mut out = String::new();
+    out.push_str("id  status  pid  host  model  attached  transport\n");
+    for session in sessions {
+        out.push_str(&format!(
+            "{}  {}  {}  {}  {}/{}  {}  {}",
+            session.session_id,
+            session.status,
+            session.pid,
+            session.host,
+            session.provider,
+            session.model,
+            session.attached_clients,
+            session.transport
+        ));
+        if let Some(url) = &session.url {
+            out.push_str(&format!("  {url}"));
+        }
+        out.push('\n');
+    }
+    out
 }
 
 async fn resume_long_session_command(id: &str) -> Output {
@@ -2856,6 +2917,7 @@ async fn serve_command(args: ServeArgs, agent: Option<String>, demo: bool) -> Ou
         provider_factory,
         default_agent: Some(selection.name),
         jobs: tipple_jobs::JobRegistry::from_env(),
+        live: Default::default(),
         on_config_reload: Some(on_config_reload),
     };
     if args.web {
@@ -3373,6 +3435,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Git(args)) => git_command(args, cli.cwd.clone()),
         Some(Command::Jobs(args)) => jobs_command(args),
         Some(Command::Safeguard(args)) => safeguard_commands::safeguard_command(args),
+        Some(Command::Attach(args)) => attach_commands::attach_command(args),
         Some(Command::Review(args)) => with_runtime(review_command(args)),
         Some(Command::Pr(args)) => pr_command(args, cli.cwd.clone()),
         Some(Command::Ci(args)) => ci_command(args, cli.cwd.clone()),
