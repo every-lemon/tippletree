@@ -590,7 +590,7 @@ async fn stream_history_cancel(
                     ..
                 } => {
                     if decision == "block" {
-                        exit_code = 2;
+                        exit_code = 1;
                     }
                     if !json {
                         let _ = writeln!(
@@ -607,7 +607,7 @@ async fn stream_history_cancel(
             let friendly = tipple_tui::errors::classify_error(message, Some(&provider_name));
             let _ = friendly.class.exit_code();
             if message.contains("TippleTree Safeguard") {
-                exit_code = 2;
+                exit_code = 1;
             } else {
                 exit_code = friendly.class.exit_code();
             }
