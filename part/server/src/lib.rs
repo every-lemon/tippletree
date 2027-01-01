@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
+use tipple_config::workspace::{ensure_workspace_role, WorkspaceRole};
 use tipple_config::{AgentLoader, Config, Permission};
 use tipple_loop::{AgentEvent, AgentLoop, Cancellation, LoopConfig, LoopOutcome, SubagentType};
 use tipple_provider::{Message, Provider, ProviderError, ProviderRegistry};
@@ -1224,6 +1225,9 @@ impl Server {
     }
 
     fn session_prompt(&mut self, params: Value) -> RequestOutcome {
+        if let Err(err) = self.require_workspace_write("prompting this workspace") {
+            return RequestOutcome::Immediate(Err(err));
+        }
         if self.active.is_some() {
             return RequestOutcome::Immediate(Err(RpcError::new(
                 -32000,
@@ -1574,7 +1578,13 @@ impl Server {
         result
     }
 
+    fn require_workspace_write(&self, action: &str) -> Result<(), RpcError> {
+        ensure_workspace_role(&self.options.config, WorkspaceRole::Editor, action)
+            .map_err(|err| RpcError::new(-32000, err))
+    }
+
     fn pr_create(&mut self, params: Value) -> Result<Value, RpcError> {
+        self.require_workspace_write("opening a pull request")?;
         let session_id = params
             .get("sessionId")
             .or_else(|| params.get("session_id"))
@@ -1994,6 +2004,7 @@ impl Server {
     }
 
     fn commit_create(&mut self, params: Value) -> Result<Value, RpcError> {
+        self.require_workspace_write("creating a commit")?;
         let cwd = self.issue_cwd(&params);
         let options = self.commit_options(&params);
         let message = params.get("message").and_then(Value::as_str);
@@ -3450,6 +3461,50 @@ mod tests {
             .request(4, "jobs/kill", json!({"id": "job-nope"}))
             .await;
         assert!(missing.get("error").is_some());
+        drop(client);
+        let _ = server.await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn viewer_role_cannot_use_write_routes() {
+        let dir = temp_dir("viewer-role");
+        let workspace = dir.join("workspace");
+        std::fs::create_dir_all(&workspace).unwrap();
+        std::fs::write(
+            workspace.join("members.toml"),
+            "[[members]]\nname = \"carol\"\nrole = \"viewer\"\n",
+        )
+        .unwrap();
+        let mut config = Config::default();
+        config.workspace.path = Some(workspace.display().to_string());
+        config.workspace.user = Some("carol".to_string());
+        let provider: Arc<dyn Provider> = Arc::new(ScriptedProvider::new(vec![]));
+        let (mut client, server) = start_server(&dir, provider, config).await;
+        let init = client.request(1, "initialize", json!({})).await;
+        assert!(init.get("result").is_some());
+
+        let commit = client
+            .request(2, "commit/create", json!({"message": "viewer commit"}))
+            .await;
+        let commit_error = commit["error"]["message"].as_str().unwrap_or("");
+        assert!(
+            commit_error.contains("requires editor"),
+            "commit/create should require editor: {commit}"
+        );
+        let prompt = client
+            .request(
+                3,
+                "session/prompt",
+                json!({"sessionId": "missing", "input": "hi"}),
+            )
+            .await;
+        let prompt_error = prompt["error"]["message"].as_str().unwrap_or("");
+        assert!(
+            prompt_error.contains("requires editor"),
+            "session/prompt should require editor: {prompt}"
+        );
+
         drop(client);
         let _ = server.await;
         let _ = std::fs::remove_dir_all(&dir);
