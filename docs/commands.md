@@ -991,6 +991,57 @@ The same mode is available directly with `tipple run --agent testgen "..."`,
 `/agent testgen` in chat and the TUI, and `--agent testgen` on `tipple serve`.
 See [quality.md](quality.md#test-generation-mode).
 
+## `tipple test affected`
+
+Run only the tests that cover the files you changed. The command maps each
+changed path to test targets: Rust sources resolve to their cargo package and a
+matching integration test (`cargo test -p <package> --test <name>`) or the whole
+package when no specific target matches, JS/TS and Python modules resolve to
+test files sharing the module name, and changed test files or manifests target
+themselves. Docs and other non-code files are ignored. When a changed code file
+has no matching target, the full test suite runs instead so nothing is skipped.
+
+```sh
+tipple test affected                    # map working-tree changes and run the targets
+tipple test affected --dry-run          # print the selected targets
+tipple test affected --base main        # compare against a branch instead of the working tree
+tipple test affected --json             # structured targets and results
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--base <ref>` | include changes committed since this git ref |
+| `--dry-run` | print the selected targets without running them |
+| `--json` | print the selection and per-target results as JSON |
+| `--test-command <command>` | override the test command |
+
+## `tipple test loop`
+
+Coverage-guided fix loop over the files just edited. Each iteration runs the
+tests and the coverage command, prints the uncovered line ranges for the
+changed files only, and asks the `testgen` agent to close them. The loop stops
+when the target is reached, the tests fail, coverage stops improving, or the
+iteration limit is hit; the stop reason is printed and recorded as the exit
+code (0 only when the target is reached).
+
+```sh
+tipple test loop --target 85            # loop until overall coverage reaches 85%
+tipple test loop --max-iterations 2     # cap the number of iterations
+tipple test loop --file src/parser.rs   # report gaps for explicit files only
+tipple test loop --no-agent             # report uncovered ranges without calling a model
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `--base <ref>` | include changes committed since this git ref |
+| `--target <pct>` | stop once overall line coverage reaches this percentage |
+| `--max-iterations <n>` | cap the number of iterations (default 3) |
+| `--file <path>` | report gaps for this file instead of the changed files (repeatable) |
+| `--coverage-command <command>` | override the coverage command |
+| `--no-agent` | report uncovered ranges without running the test agent |
+| `--json` | print iterations, gaps, and the stop reason as JSON |
+| `--model`, `--provider` | override the model or provider for the test agent |
+
 ## `tipple approvals`
 
 Summarize recorded approval decisions and suggest policy rules from what you
