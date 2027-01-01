@@ -389,7 +389,7 @@ fn tool_target(tool: &str, args: &Value) -> Option<String> {
             .get("command")
             .and_then(Value::as_str)
             .map(str::to_string),
-        "read" | "write" | "edit" | "grep" | "glob" | "ls" | "notebook" | "ast_edit" => {
+        "read" | "write" | "edit" | "grep" | "glob" | "ls" | "notebook" => {
             args.get("path").and_then(Value::as_str).map(str::to_string)
         }
         "ast_edit" => Some(
