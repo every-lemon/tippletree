@@ -66,7 +66,10 @@ image limit.
 The tool speaks CDP over a minimal built-in WebSocket client: it performs the
 HTTP upgrade handshake, masks client frames, reassembles fragmented messages,
 answers ping frames, rejects frames over 64 MiB, and rejects a reassembled
-message past 64 MiB. Each command waits for the matching `id` reply within
-`timeout_ms` and ignores asynchronous protocol events. Errors from the
+message past 64 MiB. The TCP connect and the upgrade handshake each stop after
+five seconds, so an endpoint that accepts the socket and never answers fails
+with `browser handshake timed out` instead of hanging. Each command waits for
+the matching `id` reply within `timeout_ms` and ignores asynchronous protocol
+events. Errors from the
 browser (missing elements, script exceptions, failed commands) come back as
 tool errors without killing the session.
