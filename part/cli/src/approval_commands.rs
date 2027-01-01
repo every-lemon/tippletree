@@ -177,8 +177,8 @@ mod tests {
     #[test]
     fn json_output_serializes_records_and_suggestions() {
         let records = vec![
-            record("shell", "cargo *", "always"),
-            record("shell", "cargo *", "always"),
+            record("shell", "cargo *", "always_allow"),
+            record("shell", "cargo *", "always_allow"),
             record("read", "README.md", "deny"),
         ];
         let suggestions = vec![suggestion("shell", "cargo *")];
