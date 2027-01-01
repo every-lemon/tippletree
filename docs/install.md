@@ -33,10 +33,13 @@ TIPPLETREE_ARCHIVE=tipple-linux-aarch64.tar.gz sh scripts/install.sh
 ```
 
 The script is idempotent: running it again replaces the installed binary
-and refreshes the `tt` symlink. It also generates man pages with
-`tipple man --dir` into `~/.local/share/man/man1` (override with
-`MANDIR=/some/path`), so `man tipple` and `man tipple-run` work after install.
-It needs `curl`, `tar`, `sha256sum` (or `shasum`), and `install`.
+and refreshes the `tt` symlink. It installs the man pages shipped in the
+archive into `~/.local/share/man/man1` (override with `MANDIR=/some/path`),
+falling back to `tipple man --dir` for archives that do not carry them, so
+`man tipple` and `man tipple-run` work after install. Shell completions sit
+in the archive's `completions/` folder; copy the file for your shell into
+its completion directory. The script needs `curl`, `tar`, `mktemp`,
+`sha256sum` (or `shasum`), and `install`.
 
 ## Manual install
 
