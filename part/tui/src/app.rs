@@ -3,8 +3,6 @@ use std::io::{self, stdout, Write};
 use std::time::{Duration, Instant};
 
 use crossterm::event::{self as ct_event, Event as CtEvent, KeyEventKind};
-use ratatui::Terminal;
-
 use crate::backend::TermBackend;
 use crate::core::{CoreCommand, CoreRuntime};
 use crate::mock::MockFeed;
@@ -308,7 +306,7 @@ pub fn initial_theme() -> Option<String> {
 
 pub fn run() -> io::Result<()> {
     let mut guard = TerminalGuard::enter()?;
-    let mut terminal = Terminal::new(TermBackend::new()?)?;
+    let mut terminal = TermBackend::new()?;
     let result = event_loop(&mut terminal, &mut guard);
     guard.restore();
     result
@@ -317,7 +315,7 @@ pub fn run() -> io::Result<()> {
 fn handle_open_effects(
     effects: &[Effect],
     state: &mut TuiState,
-    terminal: &mut Terminal<TermBackend>,
+    terminal: &mut TermBackend,
     guard: &mut TerminalGuard,
 ) -> io::Result<()> {
     for effect in effects {
@@ -358,7 +356,7 @@ fn handle_open_effects(
 }
 
 fn event_loop(
-    terminal: &mut Terminal<TermBackend>,
+    terminal: &mut TermBackend,
     guard: &mut TerminalGuard,
 ) -> io::Result<()> {
     let prefs = load_prefs();

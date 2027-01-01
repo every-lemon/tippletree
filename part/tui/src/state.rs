@@ -1,8 +1,8 @@
 use crossterm::event::{
     KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
 };
-use ratatui::layout::Rect;
-use ratatui::text::Line;
+use crate::canvas::Rect;
+use crate::canvas::Line;
 
 use crate::fileopen::FileRef;
 use crate::keymap::{Action, Keymap};
@@ -872,7 +872,7 @@ pub struct MessageCacheKey {
 #[derive(Debug, Clone, Default)]
 pub struct CachedMessage {
     pub fingerprint: u64,
-    pub lines: Vec<Line<'static>>,
+    pub lines: Vec<Line>,
     pub hits: Vec<(usize, Hit)>,
 }
 

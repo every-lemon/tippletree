@@ -1,4 +1,4 @@
-use ratatui::style::Color;
+use crate::canvas::Color;
 use tipple_session::SessionState;
 
 use crate::state::{Message, Part, Role, ToolCall, ToolStatus, TuiState};
@@ -22,24 +22,23 @@ pub fn escape_html(text: &str) -> String {
 fn css_color(color: Color) -> String {
     match color {
         Color::Rgb(r, g, b) => format!("#{r:02x}{g:02x}{b:02x}"),
-        Color::Black => "#000000".to_string(),
-        Color::White => "#ffffff".to_string(),
-        Color::Red => "#ff5555".to_string(),
-        Color::Green => "#50fa7b".to_string(),
-        Color::Yellow => "#f1fa8c".to_string(),
-        Color::Blue => "#6272a4".to_string(),
-        Color::Magenta => "#ff79c6".to_string(),
-        Color::Cyan => "#8be9fd".to_string(),
-        Color::Gray => "#cccccc".to_string(),
-        Color::DarkGray => "#555555".to_string(),
-        Color::LightRed => "#ff8888".to_string(),
-        Color::LightGreen => "#88ff99".to_string(),
-        Color::LightYellow => "#ffff99".to_string(),
-        Color::LightBlue => "#88aaff".to_string(),
-        Color::LightMagenta => "#ff99dd".to_string(),
-        Color::LightCyan => "#99ffff".to_string(),
-        Color::Reset => "#cccccc".to_string(),
-        Color::Indexed(_) => "#cccccc".to_string(),
+        Color::Indexed(0) => "#000000".to_string(),
+        Color::Indexed(7) => "#cccccc".to_string(),
+        Color::Indexed(8) => "#555555".to_string(),
+        Color::Indexed(1) => "#ff5555".to_string(),
+        Color::Indexed(9) => "#ff8888".to_string(),
+        Color::Indexed(2) => "#50fa7b".to_string(),
+        Color::Indexed(10) => "#88ff99".to_string(),
+        Color::Indexed(3) => "#f1fa8c".to_string(),
+        Color::Indexed(11) => "#ffff99".to_string(),
+        Color::Indexed(4) => "#6272a4".to_string(),
+        Color::Indexed(12) => "#88aaff".to_string(),
+        Color::Indexed(5) => "#ff79c6".to_string(),
+        Color::Indexed(13) => "#ff99dd".to_string(),
+        Color::Indexed(6) => "#8be9fd".to_string(),
+        Color::Indexed(14) => "#99ffff".to_string(),
+        Color::Indexed(15) => "#ffffff".to_string(),
+        Color::Default | Color::Indexed(_) => "#cccccc".to_string(),
     }
 }
 

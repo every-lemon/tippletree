@@ -212,8 +212,10 @@ TUI preferences (sidebar width, mouse capture, reduced motion) are stored in
 
 The workspace is a dependency stack: `part/core` (providers, loop, tools,
 session, config) → `part/tui` and `part/cli` (the `tipple`/`tt` binary), with
-`part/updater` handling self-updates and `part/sandbox` providing process
-limits. See [docs/architecture.md](docs/architecture.md) for the layering
+`part/updater` handling self-updates, `part/sandbox` providing process limits,
+and `part/term` owning terminal rendering, layout, styles, input parsing, and
+widgets. The TUI uses `tipple-term` directly and keeps `crossterm` only as its
+input event backend. See [docs/architecture.md](docs/architecture.md) for the layering
 and port map, [docs/tui-design.md](docs/tui-design.md) for the TUI design,
 and [docs/install.md](docs/install.md) for installation and portable mode.
 

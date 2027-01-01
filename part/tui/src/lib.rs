@@ -1,4 +1,5 @@
 pub mod app;
+pub mod canvas;
 pub mod backend;
 pub mod core;
 pub mod demo;

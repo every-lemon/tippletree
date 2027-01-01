@@ -1,9 +1,7 @@
-use ratatui::buffer::Buffer;
-use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Color, Modifier, Style};
-use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Clear, Paragraph};
-use ratatui::Frame;
+use crate::canvas::{
+    Block, Buffer, Clear, Color, Constraint, Frame, Layout, Line, Modifier, Paragraph, Rect,
+    Span, Style,
+};
 
 use crate::state::{
     SearchFocus,
@@ -31,7 +29,7 @@ pub fn layout(area: Rect, composer_height: u16, sidebar_open: bool, sidebar_widt
         .min(area.height.saturating_sub(5).max(3));
     let vertical = Layout::vertical([
         Constraint::Length(1),
-        Constraint::Min(1),
+        Constraint::Fill(1),
         Constraint::Length(composer_height),
         Constraint::Length(1),
     ]);
@@ -42,7 +40,7 @@ pub fn layout(area: Rect, composer_height: u16, sidebar_open: bool, sidebar_widt
             .clamp(crate::state::SIDEBAR_MIN_PANE, area.width / 2)
             .min(area.width.saturating_sub(30));
         let horizontal =
-            Layout::horizontal([Constraint::Min(24), Constraint::Length(width)]);
+            Layout::horizontal([Constraint::Fill(1), Constraint::Length(width)]);
         let [left, right] = horizontal.areas(body);
         (left, Some(right))
     } else {
@@ -60,8 +58,11 @@ pub fn layout(area: Rect, composer_height: u16, sidebar_open: bool, sidebar_widt
 pub fn draw(frame: &mut Frame, state: &mut TuiState) {
     let area = frame.area();
     if area.width < 20 || area.height < 6 {
-        let line = Line::from("TippleTree: terminal too small");
-        frame.render_widget(Paragraph::new(line), area);
+        let lines = vec![
+            Line::from("TippleTree"),
+            Line::from("terminal too small"),
+        ];
+        frame.render_widget(Paragraph::new(lines), area);
         return;
     }
     let rects = layout(area, composer_height(state), state.sidebar_open, state.sidebar_width);
@@ -84,7 +85,7 @@ fn color_parts(color: Color) -> (f32, f32, f32) {
     }
 }
 
-fn shimmer_spans(text: &str, phase: f32, theme: &Theme) -> Vec<Span<'static>> {
+fn shimmer_spans(text: &str, phase: f32, theme: &Theme) -> Vec<Span> {
     let chars: Vec<char> = text.chars().collect();
     let sweep = phase * (chars.len() as f32 + 8.0) - 4.0;
     let base = color_parts(theme.shimmer_base);
@@ -306,9 +307,9 @@ fn refresh_message_cache(state: &mut TuiState, width: usize) {
 fn transcript_lines(
     state: &mut TuiState,
     width: usize,
-) -> (Vec<Line<'static>>, Vec<(usize, Hit)>) {
+) -> (Vec<Line>, Vec<(usize, Hit)>) {
     refresh_message_cache(state, width);
-    let mut lines: Vec<Line<'static>> = Vec::new();
+    let mut lines: Vec<Line> = Vec::new();
     let mut pending: Vec<(usize, Hit)> = Vec::new();
     for entry in &state.message_cache {
         for hit in &entry.hits {
@@ -323,7 +324,7 @@ fn transcript_window(
     state: &mut TuiState,
     width: usize,
     viewport: usize,
-) -> (Vec<Line<'static>>, Vec<(usize, Hit)>, usize) {
+) -> (Vec<Line>, Vec<(usize, Hit)>, usize) {
     refresh_message_cache(state, width);
     let total: usize = state
         .message_cache
@@ -334,7 +335,7 @@ fn transcript_window(
     let scroll = state.scroll_from_bottom.min(max_scroll);
     let start = max_scroll.saturating_sub(scroll);
     let end = (start + viewport).min(total);
-    let mut lines: Vec<Line<'static>> = Vec::with_capacity(end.saturating_sub(start));
+    let mut lines: Vec<Line> = Vec::with_capacity(end.saturating_sub(start));
     let mut hits: Vec<(usize, Hit)> = Vec::new();
     let mut offset = 0usize;
     for entry in &state.message_cache {
@@ -363,7 +364,7 @@ fn message_lines(
     state: &TuiState,
     is_last: bool,
     message_index: usize,
-) -> (Vec<Line<'static>>, Vec<(usize, Hit)>) {
+) -> (Vec<Line>, Vec<(usize, Hit)>) {
     let theme = state.theme;
     if message.role == Role::Divider {
         let text = format!("── {} ──", message.text());
@@ -381,7 +382,7 @@ fn message_lines(
     let prefix_style = role_style(message.role, &theme);
     let prefix_width = prefix.chars().count();
     let indent = " ".repeat(prefix_width);
-    let mut lines: Vec<Line<'static>> = Vec::new();
+    let mut lines: Vec<Line> = Vec::new();
     let mut hits: Vec<(usize, Hit)> = Vec::new();
     let mut used_prefix = false;
     let streaming_prefix = message.streaming && is_last && message.role == Role::Assistant;
@@ -426,7 +427,7 @@ fn message_lines(
                     .fg(theme.muted)
                     .add_modifier(Modifier::ITALIC);
                 let header = if streaming_prefix {
-                    let mut spans: Vec<Span<'static>> = if used_prefix {
+                    let mut spans: Vec<Span> = if used_prefix {
                         vec![Span::raw(indent.clone())]
                     } else {
                         let spans = shimmer_spans(prefix, phase, &theme);
@@ -543,13 +544,13 @@ fn message_lines(
 }
 
 fn attach_prefix(
-    line: Line<'static>,
+    line: Line,
     used_prefix: &mut bool,
     prefix: &str,
     prefix_style: Style,
     indent: &str,
-) -> Line<'static> {
-    let mut spans: Vec<Span<'static>> = Vec::new();
+) -> Line {
+    let mut spans: Vec<Span> = Vec::new();
     if !*used_prefix {
         spans.push(Span::styled(prefix.to_string(), prefix_style));
         *used_prefix = true;
@@ -560,7 +561,7 @@ fn attach_prefix(
     Line::from(spans)
 }
 
-fn append_cursor(lines: &mut Vec<Line<'static>>, accent: Color) {
+fn append_cursor(lines: &mut Vec<Line>, accent: Color) {
     let cursor = Span::styled(
         CURSOR_BLOCK.to_string(),
         Style::default().fg(accent).add_modifier(Modifier::BOLD),
@@ -614,7 +615,7 @@ fn tool_lines(
     prefix: &str,
     prefix_style: Style,
     indent: &str,
-) -> Vec<Line<'static>> {
+) -> Vec<Line> {
     let theme = state.theme;
     let (icon, icon_style) = status_icon(call.status, state);
     let expanded = state.tools_expanded || call.expanded;
@@ -776,7 +777,7 @@ pub fn wrap_text(text: &str, width: usize) -> Vec<String> {
 }
 
 fn push_styled(
-    spans: &mut Vec<Span<'static>>,
+    spans: &mut Vec<Span>,
     buf: &mut String,
     in_code: bool,
     in_bold: bool,
@@ -796,9 +797,9 @@ fn push_styled(
     spans.push(Span::styled(text, style));
 }
 
-fn inline_spans(text: &str, theme: &Theme) -> Vec<Span<'static>> {
+fn inline_spans(text: &str, theme: &Theme) -> Vec<Span> {
     let chars: Vec<char> = text.chars().collect();
-    let mut spans: Vec<Span<'static>> = Vec::new();
+    let mut spans: Vec<Span> = Vec::new();
     let mut buf = String::new();
     let mut in_code = false;
     let mut in_bold = false;
@@ -833,7 +834,7 @@ const KEYWORDS: [&str; 24] = [
     "true", "false",
 ];
 
-fn highlight_code(line: &str, theme: &Theme) -> Vec<Span<'static>> {
+fn highlight_code(line: &str, theme: &Theme) -> Vec<Span> {
     let chars: Vec<char> = line.chars().collect();
     let mut spans = Vec::new();
     let mut i = 0;
@@ -901,7 +902,7 @@ fn highlight_code(line: &str, theme: &Theme) -> Vec<Span<'static>> {
     spans
 }
 
-pub fn markdown_lines(text: &str, width: usize, theme: &Theme) -> Vec<Line<'static>> {
+pub fn markdown_lines(text: &str, width: usize, theme: &Theme) -> Vec<Line> {
     markdown_lines_opt(text, width, theme, true)
 }
 
@@ -918,9 +919,9 @@ fn markdown_lines_opt(
     width: usize,
     theme: &Theme,
     wrap: bool,
-) -> Vec<Line<'static>> {
+) -> Vec<Line> {
     let width = width.max(8);
-    let mut out: Vec<Line<'static>> = Vec::new();
+    let mut out: Vec<Line> = Vec::new();
     let mut in_code = false;
     for raw in text.split('\n') {
         let trimmed = raw.trim_end();
@@ -1027,12 +1028,12 @@ fn terminal_art() -> Vec<&'static str> {
         .collect()
 }
 
-fn splash_lines(state: &TuiState, width: u16) -> Vec<Line<'static>> {
+fn splash_lines(state: &TuiState, width: u16) -> Vec<Line> {
     let theme = state.theme;
     let title = "T I P P L E T R E E";
     let phase = state.shimmer_phase();
     let center = |text_width: usize| " ".repeat((width as usize).saturating_sub(text_width) / 2);
-    let mut lines: Vec<Line<'static>> = vec![Line::from("")];
+    let mut lines: Vec<Line> = vec![Line::from("")];
     let art = terminal_art();
     let art_width = art
         .iter()
@@ -1053,7 +1054,7 @@ fn splash_lines(state: &TuiState, width: u16) -> Vec<Line<'static>> {
         }
         lines.push(Line::from(""));
     }
-    let mut spans: Vec<Span<'static>> = vec![Span::raw(format!("{}✻  ", center(title.chars().count() + 6)))];
+    let mut spans: Vec<Span> = vec![Span::raw(format!("{}✻  ", center(title.chars().count() + 6)))];
     spans.extend(shimmer_spans(title, phase, &theme));
     spans.push(Span::raw("  ✻"));
     let subtitle = format!(
@@ -1113,7 +1114,7 @@ fn draw_transcript(frame: &mut Frame, state: &mut TuiState, area: Rect) {
         return;
     }
 
-    let mut lines: Vec<Line<'static>> = Vec::new();
+    let mut lines: Vec<Line> = Vec::new();
     if state.is_splash() {
         lines.extend(splash_lines(state, inner.width));
     }
@@ -1133,7 +1134,7 @@ fn draw_transcript(frame: &mut Frame, state: &mut TuiState, area: Rect) {
                     let text: String = line
                         .spans
                         .iter()
-                        .map(|span| span.content.as_ref())
+                        .map(|span| span.content.as_str())
                         .collect();
                     text.to_ascii_lowercase().contains(&query)
                 })
@@ -1170,7 +1171,7 @@ fn draw_transcript(frame: &mut Frame, state: &mut TuiState, area: Rect) {
     }
     lines.extend(body);
     if start < lines.len() && end > 0 {
-        let visible: Vec<Line<'static>> =
+        let visible: Vec<Line> =
             lines[start.min(lines.len())..end.min(lines.len())].to_vec();
         frame.render_widget(Paragraph::new(visible), inner);
     }
@@ -1287,9 +1288,9 @@ fn draw_composer(frame: &mut Frame, state: &TuiState, area: Rect) {
     } else {
         0
     };
-    let mut lines: Vec<Line<'static>> = Vec::new();
+    let mut lines: Vec<Line> = Vec::new();
     for (index, text_line) in text_lines.iter().enumerate().skip(offset).take(visible_rows) {
-        let mut spans: Vec<Span<'static>> = Vec::new();
+        let mut spans: Vec<Span> = Vec::new();
         if index == 0 {
             spans.push(Span::styled(PROMPT_SYMBOL, Style::default().fg(theme.foreground)));
         }
@@ -1470,9 +1471,9 @@ fn status_cost_style(state: &TuiState) -> Style {
     }
 }
 
-fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line<'static>> {
+fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line> {
     let theme = state.theme;
-    let mut lines: Vec<Line<'static>> = Vec::new();
+    let mut lines: Vec<Line> = Vec::new();
     match state.tab {
         SideTab::Files => {
             if !state.touched_files.is_empty() {
@@ -1726,7 +1727,7 @@ fn draw_sidebar(frame: &mut Frame, state: &TuiState, area: Rect) {
         return;
     }
     let active = state.tab;
-    let mut tab_spans: Vec<Span<'static>> = Vec::new();
+    let mut tab_spans: Vec<Span> = Vec::new();
     for tab in [SideTab::Files, SideTab::Diff, SideTab::Todo, SideTab::Usage] {
         let style = if tab == active {
             Style::default()
@@ -1750,7 +1751,7 @@ fn draw_sidebar(frame: &mut Frame, state: &TuiState, area: Rect) {
     let viewport = content_area.height as usize;
     let max_scroll = total.saturating_sub(viewport);
     let scroll = state.sidebar_scroll.min(max_scroll);
-    let visible: Vec<Line<'static>> = content
+    let visible: Vec<Line> = content
         .into_iter()
         .skip(scroll)
         .take(viewport)
@@ -1796,7 +1797,7 @@ fn draw_approval_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
     let details = crate::permissions::argument_details(&prompt.tool, &prompt.input);
     let width = area.width.saturating_sub(6).min(74);
     let wrap_width = width.saturating_sub(4).max(8) as usize;
-    let mut detail_lines: Vec<Line<'static>> = Vec::new();
+    let mut detail_lines: Vec<Line> = Vec::new();
     for (label, value) in details.iter().take(4) {
         let label_width = label.chars().count() + 2;
         let wrapped = wrap_text(value, wrap_width.saturating_sub(label_width).max(8));
@@ -1837,7 +1838,7 @@ fn draw_approval_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
             " Permission required ",
             overlay_title_style(progress, theme.warning),
         ));
-    let mut lines: Vec<Line<'static>> = Vec::new();
+    let mut lines: Vec<Line> = Vec::new();
     lines.push(Line::from(vec![
         Span::styled("tool: ", Style::default().fg(theme.muted)),
         Span::styled(
@@ -1957,7 +1958,7 @@ fn draw_session_picker(frame: &mut Frame, state: &TuiState, area: Rect) {
             overlay_title_style(progress, theme.accent),
         ));
     let selected = state.session_picker_index();
-    let mut lines: Vec<Line<'static>> = Vec::new();
+    let mut lines: Vec<Line> = Vec::new();
     let new_selected = selected == 0;
     lines.push(Line::from(Span::styled(
         format!(
@@ -2111,7 +2112,7 @@ fn draw_onboarding_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
         .get(onboarding.provider_index)
         .cloned()
         .unwrap_or_default();
-    let mut lines: Vec<Line<'static>> = Vec::new();
+    let mut lines: Vec<Line> = Vec::new();
     lines.push(Line::from(Span::styled(
         "  No provider key found. Let's set one up.",
         Style::default().fg(theme.foreground),
@@ -2249,7 +2250,7 @@ fn draw_settings_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
         ),
         ("Close", "Esc".to_string()),
     ];
-    let mut lines: Vec<Line<'static>> = Vec::new();
+    let mut lines: Vec<Line> = Vec::new();
     lines.push(Line::from(""));
     for (index, (label, value)) in rows.iter().enumerate() {
         let selected = index == state.settings_selected;
@@ -2307,7 +2308,7 @@ fn draw_visual_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
                 .fg(theme.accent)
                 .add_modifier(Modifier::BOLD),
         ));
-    let mut lines: Vec<Line<'static>> = Vec::new();
+    let mut lines: Vec<Line> = Vec::new();
     let mut budget = height.saturating_sub(4) as usize;
     for index in low..=high {
         if budget == 0 {
@@ -2354,7 +2355,7 @@ fn draw_rewind_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
                 " Rewind to a user message ",
                 overlay_title_style(progress, theme.accent),
             ));
-        let mut lines: Vec<Line<'static>> = Vec::new();
+        let mut lines: Vec<Line> = Vec::new();
         for (index, target) in picker.targets.iter().enumerate() {
             let selected = index == picker.selected;
             let style = if selected {
@@ -2431,7 +2432,7 @@ fn draw_search_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
             Style::default().fg(theme.foreground)
         }
     };
-    let mut lines: Vec<Line<'static>> = Vec::new();
+    let mut lines: Vec<Line> = Vec::new();
     lines.push(Line::from(Span::styled(
         format!(
             " {}: {}",
@@ -2551,7 +2552,7 @@ fn draw_error_card(frame: &mut Frame, state: &TuiState, area: Rect) {
                 .fg(theme.error)
                 .add_modifier(Modifier::BOLD),
         ));
-    let mut lines: Vec<Line<'static>> = vec![Line::from(Span::styled(
+    let mut lines: Vec<Line> = vec![Line::from(Span::styled(
         format!("  {}", card.headline),
         Style::default()
             .fg(theme.error)
@@ -2614,7 +2615,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
                 " Commands ",
                 overlay_title_style(progress, theme.accent),
             ));
-        let mut lines: Vec<Line<'static>> = Vec::new();
+        let mut lines: Vec<Line> = Vec::new();
         if matches.is_empty() {
             lines.push(Line::from(Span::styled(
                 " no matching command",
@@ -2664,7 +2665,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
                 " Files ",
                 overlay_title_style(progress, theme.accent),
             ));
-        let mut lines: Vec<Line<'static>> = Vec::new();
+        let mut lines: Vec<Line> = Vec::new();
         if matches.is_empty() {
             let hint = if state.workspace_files.is_empty() {
                 " no workspace files indexed"
@@ -2723,7 +2724,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
                 format!(" Skills · {query}▊ "),
                 overlay_title_style(progress, theme.accent),
             ));
-        let mut lines: Vec<Line<'static>> = Vec::new();
+        let mut lines: Vec<Line> = Vec::new();
         if matches.is_empty() {
             lines.push(Line::from(Span::styled(
                 "  no matching skills",
@@ -2766,7 +2767,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
                 " Checkpoints ",
                 overlay_title_style(progress, theme.accent),
             ));
-        let mut lines: Vec<Line<'static>> = Vec::new();
+        let mut lines: Vec<Line> = Vec::new();
         if overlay.entries.is_empty() {
             lines.push(Line::from(Span::styled(
                 "  no checkpoints yet",
@@ -2815,7 +2816,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
                 " Model switcher ",
                 overlay_title_style(progress, theme.accent),
             ));
-        let mut lines: Vec<Line<'static>> = Vec::new();
+        let mut lines: Vec<Line> = Vec::new();
         lines.push(Line::from(vec![
             Span::styled("filter: ", Style::default().fg(theme.muted)),
             Span::raw(picker.filter.clone()),
@@ -2889,7 +2890,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
             ("Esc", "clear, interrupt, then quit"),
             ("Ctrl+C", "cancel turn, press twice to quit"),
         ];
-        let mut lines: Vec<Line<'static>> = Vec::new();
+        let mut lines: Vec<Line> = Vec::new();
         for (key, description) in entries {
             lines.push(Line::from(vec![
                 Span::styled(format!("  {key:<16}"), Style::default().fg(theme.accent)),
@@ -2927,7 +2928,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
                 " Permissions ",
                 overlay_title_style(progress, theme.accent),
             ));
-        let mut lines: Vec<Line<'static>> = Vec::new();
+        let mut lines: Vec<Line> = Vec::new();
         lines.push(Line::from(Span::styled(
             "  config rules persist · session grants reset on a new session",
             Style::default().fg(theme.muted),
@@ -3017,7 +3018,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
                 " Memory ",
                 overlay_title_style(progress, theme.accent),
             ));
-        let mut lines: Vec<Line<'static>> = Vec::new();
+        let mut lines: Vec<Line> = Vec::new();
         if let Some(buffer) = &overlay.adding {
             lines.push(Line::from(vec![
                 Span::styled("  scope: ", Style::default().fg(theme.muted)),
@@ -3124,7 +3125,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
                 " Workspace ",
                 overlay_title_style(progress, theme.accent),
             ));
-        let mut lines: Vec<Line<'static>> = Vec::new();
+        let mut lines: Vec<Line> = Vec::new();
         lines.push(Line::from(vec![
             Span::styled("  in  ", Style::default().fg(theme.muted)),
             Span::styled(picker.current.clone(), Style::default().fg(theme.foreground)),
@@ -3220,7 +3221,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
                 " Command palette ",
                 overlay_title_style(progress, theme.accent),
             ));
-        let mut lines: Vec<Line<'static>> = Vec::new();
+        let mut lines: Vec<Line> = Vec::new();
         lines.push(Line::from(vec![
             Span::styled(
                 "  > ",
@@ -3285,12 +3286,15 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
 
 pub fn buffer_text(buf: &Buffer) -> String {
     let mut out = String::new();
-    let width = buf.area.width as usize;
-    for (index, cell) in buf.content.iter().enumerate() {
+    let width = buf.width();
+    if width == 0 {
+        return out;
+    }
+    for (index, cell) in buf.cells().iter().enumerate() {
         if index % width == 0 && index > 0 {
             out.push('\n');
         }
-        out.push_str(cell.symbol());
+        out.push(cell.ch);
     }
     out
 }
@@ -3299,14 +3303,11 @@ pub fn buffer_text(buf: &Buffer) -> String {
 mod tests {
     use super::*;
     use crate::state::{AppEvent, DiffLine, Event, FileEntry, TodoItem, TuiState};
-    use ratatui::backend::TestBackend;
-    use ratatui::Terminal;
-
     fn render(state: &mut TuiState, width: u16, height: u16) -> String {
-        let backend = TestBackend::new(width, height);
-        let mut terminal = Terminal::new(backend).unwrap();
-        terminal.draw(|frame| draw(frame, state)).unwrap();
-        buffer_text(terminal.backend().buffer())
+        let mut buffer = Buffer::new(width as usize, height as usize);
+        let mut frame = Frame::new(&mut buffer);
+        draw(&mut frame, state);
+        buffer_text(&buffer)
     }
 
     fn pressed(code: crossterm::event::KeyCode) -> Event {
@@ -4086,11 +4087,11 @@ mod tests {
     #[test]
     fn status_bar_cost_uses_warning_and_error_colors() {
         let mut state = TuiState::new();
-        assert_eq!(status_cost_style(&state).fg, Some(state.theme.muted));
+        assert_eq!(status_cost_style(&state).fg, state.theme.muted);
         state.budget_warning = true;
-        assert_eq!(status_cost_style(&state).fg, Some(state.theme.warning));
+        assert_eq!(status_cost_style(&state).fg, state.theme.warning);
         state.budget_exceeded = true;
-        assert_eq!(status_cost_style(&state).fg, Some(state.theme.error));
+        assert_eq!(status_cost_style(&state).fg, state.theme.error);
     }
 
     #[test]

@@ -1,6 +1,32 @@
 use crate::buffer::{char_width, Attrs, Color};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Modifier(u16);
+
+impl Modifier {
+    pub const BOLD: Self = Self(1 << 0);
+    pub const DIM: Self = Self(1 << 1);
+    pub const ITALIC: Self = Self(1 << 2);
+    pub const UNDERLINED: Self = Self(1 << 3);
+    pub const SLOW_BLINK: Self = Self(1 << 4);
+    pub const REVERSED: Self = Self(1 << 5);
+    pub const HIDDEN: Self = Self(1 << 6);
+    pub const CROSSED_OUT: Self = Self(1 << 7);
+
+    pub fn contains(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
+    }
+}
+
+impl std::ops::BitOr for Modifier {
+    type Output = Self;
+
+    fn bitor(self, rhs: Self) -> Self {
+        Self(self.0 | rhs.0)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Style {
     pub fg: Color,
     pub bg: Color,
@@ -40,6 +66,18 @@ impl Style {
 
     pub fn reverse(mut self) -> Self {
         self.attrs.reverse = true;
+        self
+    }
+
+    pub fn add_modifier(mut self, modifier: Modifier) -> Self {
+        self.attrs.bold |= modifier.contains(Modifier::BOLD);
+        self.attrs.dim |= modifier.contains(Modifier::DIM);
+        self.attrs.italic |= modifier.contains(Modifier::ITALIC);
+        self.attrs.underline |= modifier.contains(Modifier::UNDERLINED);
+        self.attrs.blink |= modifier.contains(Modifier::SLOW_BLINK);
+        self.attrs.reverse |= modifier.contains(Modifier::REVERSED);
+        self.attrs.hidden |= modifier.contains(Modifier::HIDDEN);
+        self.attrs.strikethrough |= modifier.contains(Modifier::CROSSED_OUT);
         self
     }
 
@@ -115,6 +153,13 @@ impl Line {
         Self::new(spans)
     }
 
+    pub fn style(mut self, style: Style) -> Self {
+        for span in &mut self.spans {
+            span.style = style.merge(span.style);
+        }
+        self
+    }
+
     pub fn text(&self) -> String {
         self.spans
             .iter()
@@ -128,6 +173,30 @@ impl Line {
 
     pub fn is_empty(&self) -> bool {
         self.spans.is_empty()
+    }
+}
+
+impl From<&str> for Line {
+    fn from(value: &str) -> Self {
+        Self::raw(value)
+    }
+}
+
+impl From<String> for Line {
+    fn from(value: String) -> Self {
+        Self::raw(value)
+    }
+}
+
+impl From<Span> for Line {
+    fn from(value: Span) -> Self {
+        Self::new(vec![value])
+    }
+}
+
+impl From<Vec<Span>> for Line {
+    fn from(value: Vec<Span>) -> Self {
+        Self::new(value)
     }
 }
 

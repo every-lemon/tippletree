@@ -21,7 +21,7 @@ The adapted Rust for each part lives in `part/<part>/`, replacing the earlier
 | `part/tools` | `tipple-tools` | Tool registry and built-in tools |
 | `part/session` | `tipple-session` | Conversation history and run-state persistence |
 | `part/term` | `tipple-term` | Terminal buffers, diff rendering, layout, styles, input, and widgets |
-| `part/tui` | `tipple-tui` | Interactive terminal interface rendered through `tipple-term` |
+| `part/tui` | `tipple-tui` | Interactive terminal interface composed from `tipple-term` widgets and layout |
 | `part/cli` | `tipple-cli` | The `tipple` binary and scripted use |
 | `part/updater` | `tipple-updater` | Release checks and self-update |
 | `part/sandbox` | `tipple-sandbox` | Execution sandboxing |
@@ -98,7 +98,8 @@ The adapted Rust for each part lives in `part/<part>/`, replacing the earlier
   the terminal UI references listed under `tui`.
 - Adapt: terminal enter/restore, cell buffers with wide-character support,
   diff-based rendering, layout, styles, input parsing, and reusable widgets.
-- Owns: terminal screen output and rendering lifecycle for `tipple-tui`.
+- Owns: terminal screen output, rendering lifecycle, and the widget/layout
+  surface used by every `tipple-tui` screen.
 
 ### tui
 
