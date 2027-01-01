@@ -109,11 +109,11 @@ pub fn select_binary_asset(assets: &[ReleaseAsset]) -> Option<&ReleaseAsset> {
     select_binary_asset_for(assets, &os, &arch)
 }
 
-pub fn select_binary_asset_for(
-    assets: &[ReleaseAsset],
+pub fn select_binary_asset_for<'a>(
+    assets: &'a [ReleaseAsset],
     os: &str,
     arch: &str,
-) -> Option<&ReleaseAsset> {
+) -> Option<&'a ReleaseAsset> {
     let mut archive_fallback = None;
     for asset in assets {
         let name = asset.name.to_ascii_lowercase();
@@ -143,11 +143,11 @@ pub fn select_checksum_asset(assets: &[ReleaseAsset]) -> Option<&ReleaseAsset> {
     select_checksum_asset_for(assets, &os, &arch)
 }
 
-pub fn select_checksum_asset_for(
-    assets: &[ReleaseAsset],
+pub fn select_checksum_asset_for<'a>(
+    assets: &'a [ReleaseAsset],
     os: &str,
     arch: &str,
-) -> Option<&ReleaseAsset> {
+) -> Option<&'a ReleaseAsset> {
     let mut fallback = None;
     for asset in assets {
         let name = asset.name.to_ascii_lowercase();
