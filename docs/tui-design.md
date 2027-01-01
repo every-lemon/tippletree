@@ -108,6 +108,7 @@ Bindings are configurable in `[keybindings]`; the defaults below match
 | Global | `Ctrl+,` | Open settings overlay |
 | Global | `Ctrl+L` | Clear the visible transcript |
 | Global | `Ctrl+Shift+Y` | Copy the last assistant reply |
+| Global | `Ctrl+Shift+E` | Explain selected text, the composer draft, or the last tool command |
 | Global | `Tab` | Toggle composer / transcript focus |
 | Global | `?` | Help overlay listing bindings |
 | Global | `Ctrl+M` or `/model` | Open the model switcher |
@@ -344,7 +345,11 @@ automatically. Idle frames render statically with no continuous redraw cost.
   assistant, tool, reasoning, and subagent output; click or `t` expands a
   tool card with args and output; streaming shows a caret; a vertical
   scrollbar tracks the visible window; `G` jumps to the newest output; copy
-  is available via `Ctrl+Shift+Y`, `/copy`, and visual mode.
+  is available via `Ctrl+Shift+Y`, `/copy`, and visual mode. Press
+  `Ctrl+Shift+E` (or `/explain [text]`, or `e` in visual mode) to send the
+  selected transcript blocks, composer draft, or last tool command to the
+  agent with an "Explain this" prompt; while a turn streams the prompt is
+  placed in the composer instead.
 - **Prompt composer**: multiline editing with `Shift+Enter`, Up/Down history,
   `/` fuzzy command palette with descriptions, `@` file autocomplete, image
   paste with chips, and a persistent hint row above the status bar.

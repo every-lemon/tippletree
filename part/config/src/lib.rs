@@ -39,8 +39,9 @@ pub use plugins::{
 };
 pub use profiles::{
     apply_profile, clear_project_profile, find_project_profile, list_profiles, load_detailed_from,
-    profile_path, profiles_dir, save_profile, valid_profile_name, write_project_profile,
-    LoadedConfig, PROFILES_DIR, PROJECT_DIR,
+    profile_path, profiles_dir, safe_mode_requested, save_profile, valid_profile_name,
+    write_project_profile, LoadedConfig, PROFILES_DIR, PROJECT_DIR, SAFE_MODE_ENV,
+    SAFE_MODE_MARKER,
 };
 pub use reload::{ConfigWatcher, ReloadOutcome};
 pub use secrets::{
@@ -311,6 +312,24 @@ impl Default for CoverageConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct AuditConfig {
+    pub auto_after_edit: bool,
+    pub command: String,
+    pub timeout: u64,
+}
+
+impl Default for AuditConfig {
+    fn default() -> Self {
+        Self {
+            auto_after_edit: false,
+            command: String::new(),
+            timeout: 180_000,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ShellConfig {
     pub persistent: bool,
 }
@@ -339,6 +358,26 @@ impl Default for DebugConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct ToolOutputConfig {
+    pub compress: bool,
+    pub max_chars: usize,
+    pub head_lines: usize,
+    pub tail_lines: usize,
+}
+
+impl Default for ToolOutputConfig {
+    fn default() -> Self {
+        Self {
+            compress: true,
+            max_chars: 20_000,
+            head_lines: 80,
+            tail_lines: 40,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ToolsConfig {
     pub default: Permission,
     pub permissions: BTreeMap<String, Permission>,
@@ -349,8 +388,10 @@ pub struct ToolsConfig {
     pub snapshot: SnapshotConfig,
     pub lint: LintConfig,
     pub coverage: CoverageConfig,
+    pub audit: AuditConfig,
     pub shell: ShellConfig,
     pub debug: DebugConfig,
+    pub tool_output: ToolOutputConfig,
 }
 
 impl Default for ToolsConfig {
@@ -365,8 +406,10 @@ impl Default for ToolsConfig {
             snapshot: SnapshotConfig::default(),
             lint: LintConfig::default(),
             coverage: CoverageConfig::default(),
+            audit: AuditConfig::default(),
             shell: ShellConfig::default(),
             debug: DebugConfig::default(),
+            tool_output: ToolOutputConfig::default(),
         }
     }
 }
@@ -511,6 +554,50 @@ impl Default for SubagentsConfig {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TeamMemberConfig {
+    pub name: String,
+    pub agent: String,
+    pub description: String,
+    pub model: Option<String>,
+    pub max_turns: Option<usize>,
+}
+
+impl Default for TeamMemberConfig {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            agent: "general".to_string(),
+            description: String::new(),
+            model: None,
+            max_turns: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TeamConfig {
+    pub description: String,
+    pub members: Vec<TeamMemberConfig>,
+}
+
+impl TeamConfig {
+    pub fn member(&self, name: &str) -> Option<&TeamMemberConfig> {
+        self.members
+            .iter()
+            .find(|member| member.name.eq_ignore_ascii_case(name))
+    }
+
+    pub fn member_names(&self) -> Vec<&str> {
+        self.members
+            .iter()
+            .map(|member| member.name.as_str())
+            .collect()
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SessionsConfig {
@@ -615,6 +702,18 @@ impl Default for SafeguardConfig {
             ],
             egress: EgressConfig::default(),
         }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SafeModeConfig {
+    pub enabled: bool,
+}
+
+impl Default for SafeModeConfig {
+    fn default() -> Self {
+        Self { enabled: false }
     }
 }
 
@@ -794,6 +893,59 @@ impl Default for CommitConfig {
     }
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TriageRuleConfig {
+    pub label: String,
+    pub keywords: Vec<String>,
+    pub paths: Vec<String>,
+    pub assignee: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TriageConfig {
+    pub rules: Vec<TriageRuleConfig>,
+    pub assignees: Vec<String>,
+    pub duplicate_threshold: f64,
+    pub comment: bool,
+    pub limit: usize,
+}
+
+impl Default for TriageConfig {
+    fn default() -> Self {
+        Self {
+            rules: Vec::new(),
+            assignees: Vec::new(),
+            duplicate_threshold: 0.5,
+            comment: true,
+            limit: 10,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ApprovalPushConfig {
+    pub enabled: bool,
+    pub provider: String,
+    pub url: String,
+    pub public_url: String,
+    pub timeout_secs: u64,
+}
+
+impl Default for ApprovalPushConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            provider: "ntfy".to_string(),
+            url: String::new(),
+            public_url: String::new(),
+            timeout_secs: 0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct IssuesConfig {
@@ -805,6 +957,7 @@ pub struct IssuesConfig {
     pub linear_team_id: Option<String>,
     pub linear_endpoint: Option<String>,
     pub labels: Vec<String>,
+    pub triage: TriageConfig,
 }
 
 impl Default for IssuesConfig {
@@ -818,6 +971,7 @@ impl Default for IssuesConfig {
             linear_team_id: None,
             linear_endpoint: None,
             labels: Vec::new(),
+            triage: TriageConfig::default(),
         }
     }
 }
@@ -909,9 +1063,12 @@ pub struct Config {
     pub mcp: McpConfig,
     pub compaction: CompactionConfig,
     pub subagents: SubagentsConfig,
+    #[serde(default)]
+    pub teams: BTreeMap<String, TeamConfig>,
     pub hooks: HooksConfig,
     pub review: ReviewConfig,
     pub safeguard: SafeguardConfig,
+    pub safe_mode: SafeModeConfig,
     pub second_opinion: SecondOpinionConfig,
     pub long_session: LongSessionConfig,
     pub sessions: SessionsConfig,
@@ -919,6 +1076,7 @@ pub struct Config {
     pub pr_review: PrReviewConfig,
     pub ci_watch: CiWatchConfig,
     pub commit: CommitConfig,
+    pub approval_push: ApprovalPushConfig,
     pub issues: IssuesConfig,
     pub budget: BudgetConfig,
     pub roles: ModelRolesConfig,
@@ -937,9 +1095,11 @@ impl Default for Config {
             mcp: McpConfig::default(),
             compaction: CompactionConfig::default(),
             subagents: SubagentsConfig::default(),
+            teams: BTreeMap::new(),
             hooks: HooksConfig::default(),
             review: ReviewConfig::default(),
             safeguard: SafeguardConfig::default(),
+            safe_mode: SafeModeConfig::default(),
             second_opinion: SecondOpinionConfig::default(),
             long_session: LongSessionConfig::default(),
             sessions: SessionsConfig::default(),
@@ -947,6 +1107,7 @@ impl Default for Config {
             pr_review: PrReviewConfig::default(),
             ci_watch: CiWatchConfig::default(),
             commit: CommitConfig::default(),
+            approval_push: ApprovalPushConfig::default(),
             issues: IssuesConfig::default(),
             budget: BudgetConfig::default(),
             roles: ModelRolesConfig::default(),
@@ -1570,6 +1731,31 @@ mod tests {
         let explore = loaded.subagents.types.get("explore").unwrap();
         assert_eq!(explore.model.as_deref(), Some("cheap-model"));
         assert_eq!(explore.max_turns, Some(3));
+    }
+
+    #[test]
+    fn team_config_parses() {
+        let defaults = Config::default();
+        assert!(defaults.teams.is_empty());
+        let dir = TempDir::new("teams");
+        let path = dir.path.join("config.toml");
+        fs::write(
+            &path,
+            "[teams.review]\ndescription = \"review crew\"\n\n[[teams.review.members]]\nname = \"scout\"\nagent = \"explore\"\ndescription = \"maps the codebase\"\n\n[[teams.review.members]]\nname = \"critic\"\ndescription = \"finds bugs\"\nmodel = \"claude-haiku-4-5\"\nmax_turns = 3\n",
+        )
+        .unwrap();
+        let loaded = load_from(&path).unwrap();
+        let team = loaded.teams.get("review").unwrap();
+        assert_eq!(team.description, "review crew");
+        assert_eq!(team.member_names(), vec!["scout", "critic"]);
+        let scout = team.member("scout").unwrap();
+        assert_eq!(scout.agent, "explore");
+        assert_eq!(scout.description, "maps the codebase");
+        assert_eq!(scout.max_turns, None);
+        let critic = team.member("CRITIC").unwrap();
+        assert_eq!(critic.agent, "general");
+        assert_eq!(critic.model.as_deref(), Some("claude-haiku-4-5"));
+        assert_eq!(critic.max_turns, Some(3));
     }
 
     #[test]

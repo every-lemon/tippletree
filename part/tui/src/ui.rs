@@ -2921,6 +2921,10 @@ fn draw_settings_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
             "Notifications",
             if state.notify { "on" } else { "off" }.to_string(),
         ),
+        (
+            "Notification sound",
+            if state.notify_sound { "on" } else { "off" }.to_string(),
+        ),
         ("Permission mode", state.permission_mode.clone()),
         (
             "Hooks",
@@ -3031,7 +3035,7 @@ fn draw_visual_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
     }
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
-        " j/k extend · y or Enter copy (OSC 52) · b bookmark · Esc cancel",
+        " j/k extend · y or Enter copy (OSC 52) · e explain · b bookmark · Esc cancel",
         Style::default().fg(theme.muted),
     )));
     frame.render_widget(Paragraph::new(lines).block(block), overlay);
@@ -3820,6 +3824,10 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
             ("Ctrl+B", "toggle side panel"),
             ("Ctrl+G", "cycle agent mode (general / plan / explore)"),
             ("Ctrl+Shift+Y", "copy the last assistant reply"),
+            (
+                "Ctrl+Shift+E",
+                "explain selected text, draft, or last command",
+            ),
             (
                 "Ctrl+,",
                 "open settings (theme, motion, wrap, notifications, modes)",

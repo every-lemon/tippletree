@@ -8,9 +8,13 @@ pub mod eval_commands;
 pub mod extension_commands;
 pub mod init_commands;
 pub mod logging;
+pub mod man;
 pub mod mcp_commands;
+pub mod notify;
 pub mod run;
 pub mod safeguard_commands;
+pub mod swarm_commands;
+pub mod team_commands;
 
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -47,6 +51,12 @@ pub struct Cli {
         help = "Use the offline scripted provider (same as TIPPLETREE_DEMO=1)"
     )]
     pub demo: bool,
+    #[arg(
+        long,
+        global = true,
+        help = "Safe mode for untrusted repositories: no network, no package installs, writes confined to the workspace"
+    )]
+    pub safe: bool,
     #[arg(
         long,
         global = true,
@@ -115,6 +125,12 @@ pub struct RunArgs {
         help = "Run as a subagent agent type (built-in or custom)"
     )]
     pub subagent: Option<String>,
+    #[arg(
+        long,
+        value_name = "TEAM",
+        help = "Run as the orchestrator of a configured agent team"
+    )]
+    pub team: Option<String>,
     #[arg(long, help = "Emit agent events as JSON lines")]
     pub json: bool,
     #[arg(long, help = "Include raw provider error detail on stderr")]
@@ -281,6 +297,17 @@ pub enum IssueAction {
         id: String,
         #[arg(help = "Assignee login")]
         assignee: String,
+    },
+    #[command(about = "Triage open issues: labels, duplicates, assignee, and a plan")]
+    Triage {
+        #[arg(help = "Issue numbers or identifiers to triage (default: all open)")]
+        ids: Vec<String>,
+        #[arg(long, help = "Apply labels, assignee, and the plan comment")]
+        apply: bool,
+        #[arg(long, help = "Do not comment the plan when applying")]
+        no_comment: bool,
+        #[arg(long, help = "Maximum issues to triage")]
+        limit: Option<usize>,
     },
 }
 
@@ -686,6 +713,11 @@ pub enum KeysAction {
         #[arg(help = "Key chord, e.g. ctrl+p or ctrl+shift+f")]
         chord: String,
     },
+    #[command(about = "List or apply a keybinding preset (vim, emacs, chrome, default)")]
+    Preset {
+        #[arg(help = "Preset name, or `list` (default)")]
+        name: Option<String>,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -964,6 +996,19 @@ pub struct UsageArgs {
     pub json: bool,
 }
 
+#[derive(Args, Debug)]
+pub struct AuditArgs {
+    #[arg(long, help = "Emit the audit result as JSON")]
+    pub json: bool,
+    #[arg(
+        long,
+        help = "Attempt to fix vulnerabilities automatically (npm audit fix, cargo audit fix)"
+    )]
+    pub fix: bool,
+    #[arg(long, help = "Override the dependency audit command")]
+    pub command: Option<String>,
+}
+
 #[derive(Subcommand, Debug)]
 pub enum MemoryAction {
     #[command(about = "Add a memory entry")]
@@ -1020,6 +1065,10 @@ pub enum Command {
     Commit(CommitArgs),
     #[command(about = "Show usage totals by day, model, and provider")]
     Usage(UsageArgs),
+    #[command(
+        about = "Audit dependencies for known vulnerabilities (cargo audit, npm audit, pip-audit)"
+    )]
+    Audit(AuditArgs),
     #[command(about = "List, add, or remove persistent memory entries")]
     Memory(MemoryArgs),
     #[command(about = "Check for and apply updates")]
@@ -1054,8 +1103,12 @@ pub enum Command {
     Git(GitArgs),
     #[command(about = "List, show, attach to, or kill background jobs")]
     Jobs(JobsArgs),
+    #[command(about = "Shared task board and merge queue for parallel agents")]
+    Swarm(SwarmArgs),
     #[command(about = "Inspect the safeguard policy, check text, and read its audit log")]
     Safeguard(SafeguardArgs),
+    #[command(about = "List and inspect configured agent teams")]
+    Team(TeamArgs),
     #[command(about = "List, show, or run environment recipes from .tippletree/env.md")]
     Env(EnvArgs),
     #[command(about = "Attach to a running session from another terminal")]
@@ -1066,11 +1119,29 @@ pub enum Command {
     Serve(ServeArgs),
     #[command(about = "List or set TUI keybindings")]
     Keys(KeysArgs),
+    #[command(about = "Send a desktop terminal notification with an optional bell")]
+    Notify(NotifyArgs),
     #[command(about = "Generate shell completions")]
     Completions {
         #[arg(help = "Target shell")]
         shell: Shell,
     },
+    #[command(about = "Print or install man pages for tipple and its subcommands")]
+    Man(ManArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct NotifyArgs {
+    #[arg(
+        long,
+        value_name = "TITLE",
+        help = "Notification title (default TippleTree)"
+    )]
+    pub title: Option<String>,
+    #[arg(help = "Notification body")]
+    pub message: Vec<String>,
+    #[arg(long, help = "Skip the terminal bell")]
+    pub no_bell: bool,
 }
 
 #[derive(Args, Debug)]
@@ -1112,6 +1183,19 @@ pub struct AttachArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct ManArgs {
+    #[arg(help = "Command path, e.g. `run` or `sessions export` (omit for tipple)")]
+    pub command: Vec<String>,
+    #[arg(
+        long,
+        help = "Write every man page into this directory as NAME.1 files"
+    )]
+    pub dir: Option<PathBuf>,
+    #[arg(long, help = "List the names of every available man page")]
+    pub list: bool,
+}
+
+#[derive(Args, Debug)]
 pub struct GitArgs {
     #[arg(
         trailing_var_arg = true,
@@ -1119,6 +1203,99 @@ pub struct GitArgs {
         help = "Arguments passed to git"
     )]
     pub args: Vec<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct SwarmArgs {
+    #[command(subcommand)]
+    pub action: Option<SwarmAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum SwarmAction {
+    #[command(about = "Show the shared task board")]
+    Board {
+        #[arg(long, help = "Emit the board as JSON")]
+        json: bool,
+    },
+    #[command(about = "Add a task to the shared board")]
+    Add {
+        #[arg(help = "Task title")]
+        title: String,
+        #[arg(long, default_value = "", help = "Task description")]
+        description: String,
+        #[arg(long, help = "Agent claiming the task immediately")]
+        owner: Option<String>,
+        #[arg(long, help = "Branch the task is worked on")]
+        branch: Option<String>,
+    },
+    #[command(about = "Claim a board task")]
+    Claim {
+        #[arg(help = "Board task id")]
+        id: String,
+        #[arg(long, help = "Agent claiming the task")]
+        owner: String,
+        #[arg(long, help = "Reassign a task claimed by another agent")]
+        force: bool,
+    },
+    #[command(about = "Mark a board task done")]
+    Done {
+        #[arg(help = "Board task id")]
+        id: String,
+        #[arg(long, help = "Completion note")]
+        notes: Option<String>,
+    },
+    #[command(about = "Release a board task back to open")]
+    Release {
+        #[arg(help = "Board task id")]
+        id: String,
+    },
+    #[command(about = "Show the next open board task")]
+    Next,
+    #[command(about = "Show the merge queue")]
+    Queue {
+        #[arg(long, help = "Emit the queue as JSON")]
+        json: bool,
+    },
+    #[command(about = "Add a branch to the merge queue")]
+    Push {
+        #[arg(help = "Branch to merge")]
+        branch: String,
+        #[arg(long, help = "Board task the branch finishes")]
+        task: Option<String>,
+        #[arg(long, help = "Agent that produced the branch")]
+        owner: Option<String>,
+    },
+    #[command(about = "Merge queued branches into the current branch")]
+    Merge {
+        #[arg(long, help = "Merge at most one queued branch")]
+        once: bool,
+    },
+    #[command(about = "Cancel a queued branch")]
+    Cancel {
+        #[arg(help = "Queue item id")]
+        id: String,
+    },
+}
+
+#[derive(Args, Debug)]
+pub struct TeamArgs {
+    #[command(subcommand)]
+    pub action: Option<TeamAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum TeamAction {
+    #[command(about = "List configured agent teams and their members")]
+    List {
+        #[arg(long, help = "Emit the roster as JSON")]
+        json: bool,
+    },
+    #[command(about = "Show one agent team in detail")]
+    Show {
+        #[arg(help = "Team name")]
+        name: String,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -2015,6 +2192,27 @@ async fn issue_command(args: IssueArgs, cwd: Option<PathBuf>) -> Output {
                 Err(err) => Output::error(format!("tipple issue: {err}")),
             }
         }
+        IssueAction::Triage {
+            ids,
+            apply,
+            no_comment,
+            limit,
+        } => {
+            let mut triage = config.issues.triage.clone();
+            if no_comment {
+                triage.comment = false;
+            }
+            match tipple_tools::triage_issues(&directory, &options, &triage, apply, &ids, limit)
+                .await
+            {
+                Ok(report) if args.json => match serde_json::to_string_pretty(&report) {
+                    Ok(json) => Output::ok(format!("{json}\n")),
+                    Err(err) => Output::error(format!("tipple issue: {err}")),
+                },
+                Ok(report) => Output::ok(tipple_tools::format_triage_report(&report)),
+                Err(err) => Output::error(format!("tipple issue: {err}")),
+            }
+        }
     }
 }
 
@@ -2421,10 +2619,34 @@ async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output
         loop_config(&provider_name, &model, max_turns)
             .with_model_roles(&config.roles)
             .with_second_opinion_config(&config.second_opinion)
+            .with_teams(&config.teams)
             .with_fallback_models(config.general.fallback_models.clone()),
         &tools,
         &selection,
     );
+    let loop_config = match args.team.as_deref() {
+        Some(team) => {
+            let available = config.teams.keys().cloned().collect::<Vec<_>>().join(", ");
+            match config
+                .teams
+                .keys()
+                .find(|name| name.eq_ignore_ascii_case(team.trim()))
+            {
+                Some(name) => loop_config.with_active_team(name.clone()),
+                None => {
+                    return Output::error(format!(
+                        "tipple: unknown team: {team} (available: {})",
+                        if available.is_empty() {
+                            "none".to_string()
+                        } else {
+                            available
+                        }
+                    ))
+                }
+            }
+        }
+        None => loop_config,
+    };
     let mut stdout = io::stdout().lock();
     let mut stderr = io::stderr().lock();
     let mut images = Vec::new();
@@ -3979,6 +4201,39 @@ async fn serve_command(args: ServeArgs, agent: Option<String>, demo: bool) -> Ou
     }
 }
 
+pub fn man_command(args: ManArgs) -> Output {
+    let root = Cli::command();
+    if args.list {
+        let names: Vec<String> = man::paths(&root)
+            .into_iter()
+            .map(|path| man::page_name(&path))
+            .collect();
+        return Output::ok(names.join("\n"));
+    }
+    if let Some(dir) = args.dir {
+        return match man::write_pages(&root, &dir) {
+            Ok(files) => Output::ok(
+                files
+                    .iter()
+                    .map(|file| file.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            ),
+            Err(err) => Output::error(format!(
+                "tipple man: cannot write to {}: {err}",
+                dir.display()
+            )),
+        };
+    }
+    match man::render_page(&root, &args.command) {
+        Some(page) => Output::ok(page),
+        None => Output::error(format!(
+            "tipple man: unknown command: {} (run `tipple man --list` for available pages)",
+            args.command.join(" ")
+        )),
+    }
+}
+
 pub fn format_keys(keymap: &tipple_tui::keymap::Keymap) -> String {
     let rows = keymap.rows();
     let name_width = rows.iter().map(|row| row.0.len()).max().unwrap_or(4).max(8);
@@ -4058,6 +4313,43 @@ fn keys_command(args: KeysArgs) -> Output {
                     parsed.display(),
                     spec.description
                 )),
+                Err(err) => Output::error(format!("tipple keys: {err}")),
+            }
+        }
+        Some(KeysAction::Preset { name }) => {
+            let requested = name.unwrap_or_else(|| "list".to_string());
+            let requested = requested.trim().to_ascii_lowercase();
+            if requested == "list" {
+                let mut out = String::new();
+                for preset in tipple_tui::keymap::PRESETS {
+                    out.push_str(&format!("{:<8} {}\n", preset.name, preset.description));
+                }
+                return Output::ok(out.trim_end().to_string());
+            }
+            let mut config = match load_config() {
+                Ok(config) => config,
+                Err(output) => return output,
+            };
+            if requested != "default" && tipple_tui::keymap::preset(&requested).is_none() {
+                let names: Vec<&str> = tipple_tui::keymap::PRESETS
+                    .iter()
+                    .map(|preset| preset.name)
+                    .collect();
+                return Output::error(format!(
+                    "tipple keys: unknown preset `{requested}` (available: {}, default)",
+                    names.join(", ")
+                ));
+            }
+            config.keys.clear();
+            if requested != "default" {
+                config.keys.insert("preset".to_string(), requested.clone());
+            }
+            match tipple_config::save(&config) {
+                Ok(()) => Output::ok(if requested == "default" {
+                    "keybindings reset to defaults".to_string()
+                } else {
+                    format!("keybindings preset = {requested}")
+                }),
                 Err(err) => Output::error(format!("tipple keys: {err}")),
             }
         }
@@ -4295,6 +4587,81 @@ fn usage_command(args: UsageArgs) -> Output {
         Output::ok(format_usage_json(&view, args.days.max(1)))
     } else {
         Output::ok(format_usage_report(&view, days))
+    }
+}
+
+async fn audit_command(args: AuditArgs, cwd: Option<PathBuf>) -> Output {
+    let directory =
+        cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let config = match load_config() {
+        Ok(config) => config,
+        Err(output) => return output,
+    };
+    if args.fix {
+        return match tipple_tools::audit::run_audit_fix(&directory, config.tools.audit.timeout)
+            .await
+        {
+            Ok(result) if args.json => match serde_json::to_string_pretty(&result) {
+                Ok(json) => Output::ok(format!("{json}\n")),
+                Err(err) => Output::error(format!("tipple audit: {err}")),
+            },
+            Ok(result) => {
+                let text = tipple_tools::audit::format_audit_fix(&result);
+                let ok = result
+                    .get("ok")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false);
+                if ok {
+                    Output::ok(format!("{text}\n"))
+                } else {
+                    Output::error(text)
+                }
+            }
+            Err(err) => Output::error(format!("tipple audit: {err}")),
+        };
+    }
+    let override_command = args
+        .command
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .or(if config.tools.audit.command.trim().is_empty() {
+            None
+        } else {
+            Some(config.tools.audit.command.clone())
+        });
+    match tipple_tools::audit::run_audit(
+        &directory,
+        override_command.as_deref(),
+        config.tools.audit.timeout,
+    )
+    .await
+    {
+        Ok(result) => {
+            let ok = result
+                .get("ok")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            let text = if args.json {
+                match serde_json::to_string_pretty(&result) {
+                    Ok(json) => format!("{json}\n"),
+                    Err(err) => return Output::error(format!("tipple audit: {err}")),
+                }
+            } else {
+                format!("{}\n", tipple_tools::audit::format_audit_report(&result))
+            };
+            if ok {
+                Output::ok(text)
+            } else {
+                Output {
+                    stdout: text,
+                    stderr: String::new(),
+                    code: 1,
+                }
+            }
+        }
+        Err(err) => Output::error(format!("tipple audit: {err}")),
     }
 }
 
@@ -4547,6 +4914,9 @@ pub fn execute(cli: Cli) -> Output {
     if cli.demo {
         std::env::set_var("TIPPLETREE_DEMO", "1");
     }
+    if cli.safe {
+        std::env::set_var(tipple_config::SAFE_MODE_ENV, "1");
+    }
     if let Some(theme) = &cli.theme {
         if let Err(output) = apply_theme_override(theme) {
             return output;
@@ -4574,6 +4944,7 @@ pub fn execute(cli: Cli) -> Output {
         },
 
         Some(Command::Usage(args)) => usage_command(args),
+        Some(Command::Audit(args)) => with_runtime(audit_command(args, cli.cwd.clone())),
         Some(Command::Memory(args)) => memory_command(args),
         Some(Command::Hooks(args)) => with_runtime(hooks_command(args)),
         Some(Command::Undo(args)) => undo_command(args),
@@ -4587,6 +4958,8 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Git(args)) => git_command(args, cli.cwd.clone()),
         Some(Command::Jobs(args)) => jobs_command(args),
         Some(Command::Safeguard(args)) => safeguard_commands::safeguard_command(args),
+        Some(Command::Swarm(args)) => swarm_commands::swarm_command(args, cli.cwd.as_deref()),
+        Some(Command::Team(args)) => team_commands::team_command(args),
         Some(Command::Env(args)) => env_commands::env_command(args),
         Some(Command::Attach(args)) => attach_commands::attach_command(args),
         Some(Command::Review(args)) => with_runtime(review_command(args)),
@@ -4600,6 +4973,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Config(args)) => config_command(args),
         Some(Command::Mcp(args)) => with_runtime(mcp_commands::mcp_command(args)),
         Some(Command::Agent(args)) => agent_commands::agent_command(args),
+        Some(Command::Notify(args)) => notify::notify_command(args),
         Some(Command::Doctor) => {
             let (report, code) = doctor::run();
             Output {
@@ -4614,6 +4988,7 @@ pub fn execute(cli: Cli) -> Output {
             clap_complete::generate(shell, &mut command, "tipple", &mut buffer);
             Output::ok(String::from_utf8_lossy(&buffer).into_owned())
         }
+        Some(Command::Man(args)) => man_command(args),
     }
 }
 
@@ -4657,6 +5032,9 @@ where
         Ok(cli) => {
             if cli.demo {
                 std::env::set_var("TIPPLETREE_DEMO", "1");
+            }
+            if cli.safe {
+                std::env::set_var(tipple_config::SAFE_MODE_ENV, "1");
             }
             setup_logging(cli.log_level.as_deref());
             if let Some(theme) = &cli.theme {
@@ -4840,6 +5218,71 @@ mod tests {
             assert_eq!(output.code, 0);
             assert!(output.stdout.contains("tipple"));
         }
+    }
+
+    #[test]
+    fn man_pages_cover_every_subcommand() {
+        let root = Cli::command();
+        let pages = man::pages(&root);
+        let names: Vec<String> = pages.iter().map(|(name, _)| name.clone()).collect();
+        for (name, page) in &pages {
+            assert!(
+                page.starts_with(&format!(".TH \"{}\" \"1\"", name.to_uppercase())),
+                "bad header for {name}"
+            );
+            assert!(page.contains(".SH SYNOPSIS"), "missing synopsis for {name}");
+            assert!(
+                !page.contains("[OPTIONS] <COMMAND>\n\n"),
+                "malformed page {name}"
+            );
+        }
+        fn check(command: &clap::Command, prefix: Vec<String>, names: &[String]) {
+            for sub in command.get_subcommands() {
+                if sub.is_hide_set() {
+                    continue;
+                }
+                let mut path = prefix.clone();
+                path.push(sub.get_name().to_string());
+                let page = man::page_name(&path);
+                assert!(names.contains(&page), "missing man page for {page}");
+                check(sub, path, names);
+            }
+        }
+        check(&root, Vec::new(), &names);
+    }
+
+    #[test]
+    fn man_command_prints_root_and_subcommand_pages() {
+        let root = run(["tipple", "man"]);
+        assert_eq!(root.code, 0);
+        assert!(root.stdout.contains(".TH \"TIPPLE\" \"1\""));
+        assert!(root.stdout.contains(".SH COMMANDS"));
+        let run_page = run(["tipple", "man", "run"]);
+        assert_eq!(run_page.code, 0);
+        assert!(run_page.stdout.contains("\\-\\-model"));
+        assert!(run_page.stdout.contains(".SH GLOBAL OPTIONS"));
+        let nested = run(["tipple", "man", "sessions", "export"]);
+        assert_eq!(nested.code, 0);
+        assert!(nested.stdout.contains("TIPPLE-SESSIONS-EXPORT"));
+        let unknown = run(["tipple", "man", "frobnicate"]);
+        assert_eq!(unknown.code, 1);
+        assert!(unknown.stderr.contains("unknown command"));
+    }
+
+    #[test]
+    fn man_list_and_dir_write_pages() {
+        let listed = run(["tipple", "man", "--list"]);
+        assert_eq!(listed.code, 0);
+        assert!(listed.stdout.contains("tipple-sessions-export"));
+        let dir = std::env::temp_dir().join(format!("tipple-cli-man-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let written = run(["tipple", "man", "--dir", dir.to_str().unwrap()]);
+        assert_eq!(written.code, 0);
+        assert!(written.stdout.contains("tipple.1"));
+        assert!(dir.join("tipple-run.1").is_file());
+        let content = std::fs::read_to_string(dir.join("tipple-run.1")).unwrap();
+        assert!(content.contains(".TH \"TIPPLE-RUN\" \"1\""));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -5136,6 +5579,18 @@ mod tests {
         let remapped = tipple_tui::keymap::Keymap::from_config(&overrides);
         let text = format_keys(&remapped);
         assert!(text.contains("ctrl+q"));
+    }
+
+    #[test]
+    fn keys_preset_list_shows_presets() {
+        let output = run(["tipple", "keys", "preset", "list"]);
+        assert_eq!(output.code, 0);
+        for preset in ["vim", "emacs", "chrome"] {
+            assert!(output.stdout.contains(preset), "missing {preset}");
+        }
+        let none = run(["tipple", "keys", "preset"]);
+        assert_eq!(none.code, 0);
+        assert!(none.stdout.contains("emacs"));
     }
 
     #[test]
@@ -5816,6 +6271,36 @@ mod tests {
     }
 
     #[test]
+    fn audit_args_parse_fix_json_and_command_flag() {
+        let parsed = Cli::try_parse_from([
+            "tipple",
+            "audit",
+            "--fix",
+            "--json",
+            "--command",
+            "my-audit --json",
+        ])
+        .expect("audit");
+        match parsed.command {
+            Some(Command::Audit(args)) => {
+                assert!(args.fix);
+                assert!(args.json);
+                assert_eq!(args.command.as_deref(), Some("my-audit --json"));
+            }
+            _ => panic!("expected audit args"),
+        }
+        let defaults = Cli::try_parse_from(["tipple", "audit"]).expect("audit default");
+        match defaults.command {
+            Some(Command::Audit(args)) => {
+                assert!(!args.fix);
+                assert!(!args.json);
+                assert!(args.command.is_none());
+            }
+            _ => panic!("expected audit args"),
+        }
+    }
+
+    #[test]
     fn usage_report_and_json_cover_totals_groups_and_days() {
         use tipple_tui::usage::{UsageDayView, UsageTotalsView, UsageView};
         let totals = UsageTotalsView {
@@ -6024,6 +6509,16 @@ mod tests {
             }
             _ => panic!("expected git command"),
         }
+    }
+
+    #[test]
+    fn safe_flag_parses_globally() {
+        let cli = Cli::try_parse_from(["tipple", "--safe", "run", "hello"]).unwrap();
+        assert!(cli.safe);
+        let cli = Cli::try_parse_from(["tipple", "run", "--safe", "hello"]).unwrap();
+        assert!(cli.safe);
+        let cli = Cli::try_parse_from(["tipple", "run", "hello"]).unwrap();
+        assert!(!cli.safe);
     }
 
     #[test]

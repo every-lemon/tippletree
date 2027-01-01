@@ -451,6 +451,7 @@ button { cursor: pointer; }
     panel: "changes",
     diff: null,
     pendingPermission: null,
+    approvalPhone: new Map(),
     pendingReviews: new Map(),
     initialized: false,
     promptSeq: 0
@@ -818,6 +819,10 @@ button { cursor: pointer; }
     const pre = el("pre", "");
     pre.textContent = JSON.stringify(params.input || {}, null, 2);
     card.appendChild(pre);
+    const phone = el("p", "session-meta", "");
+    phone.id = "approvalPhone";
+    card.appendChild(phone);
+    renderApprovalPhone(id);
     const actions = el("div", "modal-actions");
     const deny = el("button", "ghost danger", "Deny");
     deny.type = "button";
@@ -850,7 +855,31 @@ button { cursor: pointer; }
     }
   }
 
+  function renderApprovalPhone(requestId) {
+    const node = $("approvalPhone");
+    if (!node) return;
+    if (!state.pendingPermission || String(state.pendingPermission.id) !== String(requestId)) return;
+    const info = state.approvalPhone.get(String(requestId));
+    clear(node);
+    if (!info) return;
+    let label = "Forwarded for phone approval · ";
+    if (info.push === "sent") label = "Sent to phone · ";
+    if (info.push === "failed") label = "Phone push failed · ";
+    node.appendChild(el("span", "", label));
+    const link = el("a", "", "Open approval link");
+    link.href = info.url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    node.appendChild(link);
+    if (info.push === "failed" && info.error) {
+      node.appendChild(el("span", "", " (" + info.error + ")"));
+    }
+  }
+
   function closeModal() {
+    if (state.pendingPermission) {
+      state.approvalPhone.delete(String(state.pendingPermission.id));
+    }
     $("modalBackdrop").classList.add("hidden");
     state.pendingPermission = null;
   }
@@ -1106,6 +1135,34 @@ button { cursor: pointer; }
       case "permission/request":
         showPermission(message);
         break;
+      case "approval/pending": {
+        state.approvalPhone.set(String(params.requestId), {
+          approvalId: params.approvalId,
+          url: params.url,
+          push: "waiting"
+        });
+        renderApprovalPhone(params.requestId);
+        break;
+      }
+      case "approval/pushed": {
+        const key = String(params.requestId);
+        const info = state.approvalPhone.get(key);
+        if (info) {
+          info.push = params.ok ? "sent" : "failed";
+          info.error = params.error || "";
+        }
+        renderApprovalPhone(params.requestId);
+        break;
+      }
+      case "approval/resolved": {
+        const key = String(params.requestId);
+        state.approvalPhone.delete(key);
+        if (state.pendingPermission && String(state.pendingPermission.id) === key) {
+          closeModal();
+          addMessage("system", "Approval answered from " + (params.source || "web") + ": " + (params.decision || "deny"));
+        }
+        break;
+      }
       case "review/request":
         renderReviewRequest(message);
         break;
