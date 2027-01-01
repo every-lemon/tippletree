@@ -297,6 +297,45 @@ Result:
 }
 ```
 
+### `session/fork`
+
+Copies a session into an independent fork up to a user turn. Params carry
+`sessionId`, optional `atTurn` (defaults to the current end), and optional
+`label`. The result names the parent and the new session, the label, the turn
+kept, and the message count; a `session/forked` notification is broadcast. The
+parent transcript gets a `fork` custom event.
+
+Params:
+
+```json
+{ "sessionId": "abc123", "atTurn": 2, "label": "alt" }
+```
+
+Result:
+
+```json
+{
+  "parentId": "abc123",
+  "sessionId": "def456",
+  "label": "alt",
+  "atTurn": 2,
+  "keptMessages": 4
+}
+```
+
+### `session/forks`
+
+Lists forks whose origin is the given session. Params `{ "sessionId": "abc123" }`;
+the result is `{ "sessionId": "abc123", "forks": [ ... ] }` where each fork carries
+`id`, `label`, `title`, `originId`, `messageCount`, `updatedAt`, `lastAnswer`,
+`changedFiles`, `usage`, and `costUsd`.
+
+### `session/compare`
+
+Compares two sessions side by side. Params `{ "a": "abc123", "b": "def456" }`;
+the result is `{ "a": { ... }, "b": { ... } }` with `id`, `label`,
+`lastAnswer`, `changedFiles`, `usage`, and `costUsd` for each side.
+
 ### `workspace/diff`
 
 Returns the current workspace Git status and diff for the Changes panel.
@@ -619,6 +658,7 @@ All turn notifications include `sessionId`.
 - `session/attached` — `{ "sessionId": "...", "client": {}, "owner": { "pid": 1, "host": "..." }, "attachedClients": 1 }`
 - `session/detached` — `{ "sessionId": "...", "client": {}, "attachedClients": 0 }`
 - `session/writer` — `{ "sessionId": "...", "writer": "attach", "previous": "owner" }` when a different client's prompt takes over the session (last writer wins, with a transcript note)
+- `session/forked` — `{ "parentId": "...", "childId": "...", "label": "alt", "atTurn": 2, "keptMessages": 4 }`
 
 When a report has blocking findings the server sends a
 `second_opinion/request` JSON-RPC request with `requestId` and `report`, waits

@@ -458,6 +458,8 @@ mod tests {
             cwd: "/work".to_string(),
             model: "mock-model".to_string(),
             parent_id: None,
+            origin_id: None,
+            label: None,
             title: Some("same task".to_string()),
             agent_mode: None,
             messages,
