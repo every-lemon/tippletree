@@ -1908,4 +1908,49 @@ mod tests {
         assert!(matches!(job, Decision::Confirm(_)));
         let _ = fs::remove_dir_all(&dir);
     }
+
+    struct GuardRng(u64);
+
+    impl GuardRng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        fn below(&mut self, limit: usize) -> usize {
+            (self.next() % limit as u64) as usize
+        }
+    }
+
+    #[test]
+    fn property_evaluate_never_panics_and_stays_consistent() {
+        let alphabet: Vec<char> = "abc rm -rf /;|&$()é=*?[]\\'\"\n\t".chars().collect();
+        let mut rng = GuardRng(0x51af_e7d1_0000_0001);
+        for mode in ["standard", "strict"] {
+            let guard = Safeguard::from_config(&tipple_config::SafeguardConfig {
+                mode: mode.to_string(),
+                authorized_security_testing: false,
+                exempt_hosts: tipple_config::SafeguardConfig::default().exempt_hosts,
+                egress: Default::default(),
+            });
+            for _ in 0..200 {
+                let length = rng.below(40);
+                let text: String = (0..length)
+                    .map(|_| alphabet[rng.below(alphabet.len())])
+                    .collect();
+                for surface in [Surface::Prompt, Surface::Tool] {
+                    let decision = guard.evaluate(surface, Some("shell"), &text);
+                    assert_eq!(decision.is_allowed(), decision.finding().is_none());
+                    let repeated = guard.evaluate(surface, Some("shell"), &text);
+                    assert_eq!(decision.is_allowed(), repeated.is_allowed());
+                    if let Some(finding) = decision.finding() {
+                        assert!(!prompt_message(finding, false).is_empty());
+                        assert!(!tool_message(finding, "shell", true).is_empty());
+                    }
+                }
+            }
+        }
+    }
 }
