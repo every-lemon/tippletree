@@ -335,6 +335,12 @@ First release of TippleTree, a terminal coding agent.
 
 ### Core features
 
+- Notebook tool: the `notebook` tool reads Jupyter `.ipynb` cells and stored
+  outputs and executes code cells in order with the local `python3`, capturing
+  stdout, stderr, the trailing expression value, and tracebacks; outputs and
+  execution counts are written back to the notebook, execution stops at the
+  first failing cell, and cell subsets plus `write_back = false` are supported;
+  documented in docs/notebook.md.
 - Blame the commit (auto-bisect): `tipple bisect --test "<cmd>"` and the
   `bisect` agent tool bisect first-parent history in throwaway git worktrees
   without touching the user's branch, auto-find a good revision when omitted,
