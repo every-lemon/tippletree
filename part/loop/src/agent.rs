@@ -593,6 +593,9 @@ impl AgentLoop {
             });
 
             let git_context = crate::git_context::snapshot(&self.cwd).await;
+            let memory_prompt = tipple_config::MemoryStore::from_project_root(&self.cwd)
+                .prompt_default()
+                .unwrap_or_default();
             let mut effective_system = self.config.system.clone().or_else(|| {
                 Some(crate::config::default_system_prompt(
                     &tool_definitions
@@ -613,6 +616,12 @@ impl AgentLoop {
                 if let Some(system) = effective_system.as_mut() {
                     system.push_str("\n\n");
                     system.push_str(git_context);
+                }
+            }
+            if !memory_prompt.is_empty() {
+                if let Some(system) = effective_system.as_mut() {
+                    system.push_str("\n\n");
+                    system.push_str(&memory_prompt);
                 }
             }
             for context_text in &hook_context {
@@ -2616,6 +2625,38 @@ mod tests {
                 .iter()
                 .any(|block| matches!(block, Content::ToolResult { content, .. } if content.contains("src/lib.rs:1: error: fake")))
         }));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn memory_files_are_injected_into_system_prompt() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-loop-memory-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join(".tippletree")).unwrap();
+        std::fs::write(
+            dir.join(".tippletree").join("memory.md"),
+            "- this repo uses uv\n",
+        )
+        .unwrap();
+        let provider = Arc::new(MockProvider::new("anthropic", vec![text_events("ok")]));
+        let registry = Arc::new(ToolRegistry::new());
+        let agent = AgentLoop::new(
+            provider.clone(),
+            registry,
+            LoopConfig::new("model"),
+            &dir,
+        );
+        let cancel = Cancellation::new();
+        let (_rx, handle) = agent.run_in_background(vec![Message::user("hi")], cancel);
+        let _ = handle.await.unwrap();
+        let requests = provider.requests();
+        assert_eq!(requests.len(), 1);
+        let system = requests[0].system.clone().unwrap_or_default();
+        assert!(system.contains("Project memory:"));
+        assert!(system.contains("this repo uses uv"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

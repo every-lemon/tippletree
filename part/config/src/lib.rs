@@ -28,6 +28,12 @@ pub use skills::{
 pub const APP_NAME: &str = "tippletree";
 pub const PORTABLE_DIR: &str = "tippletree-data";
 
+pub mod memory;
+
+pub use memory::{
+    MemoryEntry, MemoryError, MemoryPaths, MemoryResolver, MemoryScope, MemoryStore,
+};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Permission {
