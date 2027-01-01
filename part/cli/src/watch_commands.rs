@@ -186,7 +186,7 @@ pub fn watch_command(args: WatchArgs) -> Output {
         return rerun_watch_command(&args, &command);
     }
     if command.trim().is_empty() {
-        return Output::error("tipple watch: provide a command to run".to_string());
+        return Output::usage("tipple watch: provide a command to run".to_string());
     }
     let cwd = std::env::current_dir().unwrap_or_else(|_| Path::new(".").to_path_buf());
     let max_attempts = args.max_attempts.max(1);
@@ -373,7 +373,7 @@ pub(crate) fn rerun_watch(
         snapshot = stable;
         runs += 1;
         if options.clear {
-            emit("\\x1b[2J\\x1b[H");
+            emit("\x1b[2J\x1b[H");
         }
         emit(&format!(
             "watch: change in {} · run {runs}: {}",
@@ -502,6 +502,46 @@ mod tests {
         );
         assert!(
             lines.iter().any(|line| line.contains("run 1 pass")),
+            "{lines:?}"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rerun_watch_clear_emits_the_ansi_clear_sequence() {
+        let root = temp_root("clear");
+        fs::write(root.join("a.txt"), "one").unwrap();
+        let writer_root = root.clone();
+        let writer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(60));
+            fs::write(writer_root.join("a.txt"), "two").unwrap();
+        });
+        let mut run = |_command: &str| CommandOutcome {
+            success: true,
+            code: Some(0),
+            output: String::new(),
+            timed_out: false,
+        };
+        let mut lines: Vec<String> = Vec::new();
+        let options = RerunOptions {
+            command: "true".to_string(),
+            root: root.clone(),
+            debounce_ms: 10,
+            poll_ms: 10,
+            max_runs: 1,
+            clear: true,
+        };
+        rerun_watch(&options, &mut run, &mut |line| lines.push(line.to_string()))
+            .expect("rerun watch");
+        writer.join().unwrap();
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.starts_with('\u{1b}') && line.contains("[2J")),
+            "{lines:?}"
+        );
+        assert!(
+            !lines.iter().any(|line| line.contains("\\x1b")),
             "{lines:?}"
         );
         let _ = fs::remove_dir_all(&root);

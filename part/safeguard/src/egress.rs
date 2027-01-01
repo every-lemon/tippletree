@@ -110,13 +110,18 @@ impl EgressPolicy {
     }
 }
 
+fn normalize_host(host: &str) -> String {
+    host.trim().trim_end_matches('.').to_ascii_lowercase()
+}
+
 fn host_matches(list: &[String], host: &str) -> bool {
-    let host = host.trim().to_ascii_lowercase();
+    let host = normalize_host(host);
     list.iter().any(|entry| {
+        let entry = normalize_host(entry);
         if let Some(suffix) = entry.strip_prefix("*.") {
             host.ends_with(&format!(".{suffix}")) || host == suffix
         } else {
-            *entry == host
+            entry == host
         }
     })
 }
@@ -469,7 +474,7 @@ pub fn host_of_url(url: &str) -> Option<String> {
     } else {
         authority.split(':').next().unwrap_or(authority).to_string()
     };
-    let host = host.trim().to_ascii_lowercase();
+    let host = normalize_host(&host);
     let bracketed_ipv6 = host.starts_with('[') && host.ends_with(']');
     if host.is_empty() || (!host.contains('.') && host != "localhost" && !bracketed_ipv6) {
         return None;
@@ -487,7 +492,7 @@ fn host_from_authority(authority: &str) -> Option<String> {
     } else {
         host.split(':').next().unwrap_or(host).to_string()
     };
-    let host = host.trim().to_ascii_lowercase();
+    let host = normalize_host(&host);
     if host.is_empty() {
         None
     } else {
@@ -1709,6 +1714,25 @@ mod tests {
         assert!(transfers[0].files.iter().any(|file| file == "notes.txt"));
         assert_eq!(transfers[0].host.as_deref(), Some("unknown-host.example"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn host_rules_ignore_trailing_dots_and_entry_case() {
+        let policy = EgressPolicy {
+            mode: EgressMode::Standard,
+            allow_hosts: vec!["api.GitHub.com".to_string(), "*.Example".to_string()],
+            deny_hosts: vec!["Evil.Example".to_string()],
+            secret_patterns: Vec::new(),
+            max_auto_approve_bytes: 0,
+        };
+        assert_eq!(
+            host_of_url("https://evil.example./collect").as_deref(),
+            Some("evil.example")
+        );
+        assert!(policy.host_denied("evil.example."));
+        assert!(policy.host_allowed("api.github.com."));
+        assert!(policy.host_allowed("cdn.example."));
+        assert!(!policy.host_allowed("notexample.com"));
     }
 
     #[test]

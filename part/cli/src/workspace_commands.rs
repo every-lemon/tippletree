@@ -233,13 +233,25 @@ fn write_members(root: &Path, members: &MembersFile) -> Result<(), String> {
 fn init(paths: &Paths, name: &str, dir: Option<PathBuf>) -> Output {
     let name = name.trim();
     if name.is_empty() {
-        return Output::error("tipple workspace: workspace name is empty".to_string());
+        return Output::usage("tipple workspace: workspace name is empty".to_string());
     }
     let user = match acting_user(paths) {
         Ok(user) => user,
         Err(err) => return Output::error(format!("tipple workspace: {err}")),
     };
     let root = dir.unwrap_or_else(|| paths.state_dir.join("workspaces").join(slug(name)));
+    if root.join(MEMBERS_FILE).is_file() {
+        let role = match role_for(&root, &user) {
+            Ok(role) => role,
+            Err(err) => return Output::error(format!("tipple workspace: {err}")),
+        };
+        if role < WorkspaceRole::Owner {
+            return Output::error(format!(
+                "tipple workspace: user `{user}` has role {} in this workspace; re-initializing an existing workspace requires owner",
+                role.as_str()
+            ));
+        }
+    }
     if let Err(err) = fs::create_dir_all(root.join(SESSIONS_DIR)) {
         return Output::error(format!("tipple workspace: {}: {err}", root.display()));
     }
@@ -333,7 +345,7 @@ fn share(paths: &Paths, session: &str) -> Output {
             character.is_ascii_alphanumeric() || character == '-' || character == '_'
         })
     {
-        return Output::error(format!("tipple workspace: invalid session id `{id}`"));
+        return Output::usage(format!("tipple workspace: invalid session id `{id}`"));
     }
     let source = paths.sessions_dir.join(format!("{id}.jsonl"));
     let bytes = match fs::read(&source) {
@@ -450,7 +462,7 @@ fn memory_add(paths: &Paths, text: &str) -> Output {
     };
     let entry = text.trim().trim_start_matches('-').trim().to_string();
     if entry.is_empty() {
-        return Output::error("tipple workspace: memory entry is empty".to_string());
+        return Output::usage("tipple workspace: memory entry is empty".to_string());
     }
     let mut entries = read_memory(&root);
     if entries.iter().any(|existing| existing == &entry) {
@@ -496,7 +508,7 @@ fn permissions_set(paths: &Paths, tool: &str, level: &str) -> Output {
         };
     let tool = tool.trim();
     if tool.is_empty() {
-        return Output::error("tipple workspace: tool name is empty".to_string());
+        return Output::usage("tipple workspace: tool name is empty".to_string());
     }
     let normalized = level.trim().to_ascii_lowercase();
     if parse_permission(&normalized).is_none() {
@@ -1190,5 +1202,105 @@ mod tests {
             "{}",
             output.stderr
         );
+    }
+
+    #[test]
+    fn viewer_writes_are_denied_everywhere_and_shared_files_stay_unchanged() {
+        let (paths, dir) = sample_paths("viewer-write");
+        write_roles(
+            &dir,
+            &[("alice", "owner"), ("bob", "editor"), ("carol", "viewer")],
+        );
+        fs::write(paths.sessions_dir.join("abc123.jsonl"), "{}\n").unwrap();
+        set_user(&paths, "carol");
+
+        let memory_before = fs::read_to_string(dir.join(MEMORY_FILE)).unwrap();
+        let permissions_before = fs::read_to_string(dir.join(PERMISSIONS_FILE)).unwrap();
+        let members_before = fs::read_to_string(dir.join(MEMBERS_FILE)).unwrap();
+
+        let attempts = [
+            share(&paths, "abc123"),
+            memory_add(&paths, "viewer writes memory"),
+            permissions_set(&paths, "shell", "allow"),
+            member_add(&paths, "dave", "owner"),
+            member_set(&paths, "bob", "owner"),
+            member_remove(&paths, "bob"),
+        ];
+        for output in attempts {
+            assert_eq!(output.code, 1, "stderr: {}", output.stderr);
+            assert!(
+                output.stderr.contains("requires"),
+                "stderr: {}",
+                output.stderr
+            );
+        }
+        assert_eq!(
+            fs::read_to_string(dir.join(MEMORY_FILE)).unwrap(),
+            memory_before
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join(PERMISSIONS_FILE)).unwrap(),
+            permissions_before
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join(MEMBERS_FILE)).unwrap(),
+            members_before
+        );
+        assert!(!dir.join(SESSIONS_DIR).join("abc123.jsonl").exists());
+        assert_eq!(status(&paths).code, 0);
+        assert_eq!(memory_list(&paths).code, 0);
+        assert_eq!(permissions_show(&paths).code, 0);
+    }
+
+    #[test]
+    fn editor_cannot_escalate_to_owner_paths() {
+        let (paths, dir) = sample_paths("editor-escalation");
+        write_roles(&dir, &[("alice", "owner"), ("bob", "editor")]);
+        set_user(&paths, "bob");
+        let members_before = fs::read_to_string(dir.join(MEMBERS_FILE)).unwrap();
+
+        let permissions = permissions_set(&paths, "shell", "allow");
+        assert_eq!(permissions.code, 1);
+        assert!(
+            permissions.stderr.contains("requires owner"),
+            "{}",
+            permissions.stderr
+        );
+        for output in [
+            member_add(&paths, "bob", "owner"),
+            member_set(&paths, "bob", "owner"),
+            member_remove(&paths, "alice"),
+        ] {
+            assert_eq!(output.code, 1);
+            assert!(
+                output.stderr.contains("requires owner"),
+                "{}",
+                output.stderr
+            );
+        }
+        let reinit = init(&paths, "acme", Some(dir.clone()));
+        assert_eq!(reinit.code, 1);
+        assert!(
+            reinit.stderr.contains("requires owner"),
+            "{}",
+            reinit.stderr
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join(MEMBERS_FILE)).unwrap(),
+            members_before
+        );
+        assert_eq!(share(&paths, "missing").code, 1);
+        assert_eq!(memory_add(&paths, "editor can add memory").code, 0);
+    }
+
+    #[test]
+    fn owner_reinitializing_an_existing_workspace_is_allowed() {
+        let (paths, dir) = sample_paths("owner-reinit");
+        write_roles(&dir, &[("alice", "owner"), ("bob", "editor")]);
+        set_user(&paths, "alice");
+        let output = init(&paths, "acme", Some(dir.clone()));
+        assert_eq!(output.code, 0, "{}", output.stderr);
+        let members = read_members(&dir).unwrap();
+        assert_eq!(members.members.len(), 2);
     }
 }

@@ -84,7 +84,7 @@ pub fn safeguard_command(args: SafeguardArgs) -> Output {
         } => {
             let joined = text.join(" ");
             if joined.trim().is_empty() {
-                return Output::error("tipple safeguard check: provide text to check".to_string());
+                return Output::usage("tipple safeguard check: provide text to check".to_string());
             }
             if injection {
                 let report = tipple_tools::injection::scan_injection(&joined);
@@ -98,7 +98,7 @@ pub fn safeguard_command(args: SafeguardArgs) -> Output {
                     return Output {
                         stdout: payload,
                         stderr: String::new(),
-                        code: if report.flagged { 2 } else { 0 },
+                        code: if report.flagged { 1 } else { 0 },
                     };
                 }
                 if report.flagged {
@@ -117,7 +117,7 @@ pub fn safeguard_command(args: SafeguardArgs) -> Output {
                                 .join("\n")
                         ),
                         stderr: String::new(),
-                        code: 2,
+                        code: 1,
                     };
                 }
                 return Output::ok("injection guard: clean".to_string());
@@ -149,7 +149,7 @@ pub fn safeguard_command(args: SafeguardArgs) -> Output {
                 return Output {
                     stdout: payload,
                     stderr: String::new(),
-                    code: 2,
+                    code: 1,
                 };
             }
             match &decision {
@@ -174,7 +174,7 @@ pub fn safeguard_command(args: SafeguardArgs) -> Output {
                     Output {
                         stdout: text,
                         stderr: String::new(),
-                        code: 2,
+                        code: 1,
                     }
                 }
             }
@@ -235,7 +235,7 @@ fn egress_check(
         None => {
             let joined = command.join(" ");
             if joined.trim().is_empty() {
-                return Output::error(
+                return Output::usage(
                     "tipple safeguard egress check: provide a command or --url".to_string(),
                 );
             }
@@ -259,7 +259,7 @@ fn egress_check(
             policy.mode.label()
         ));
     };
-    let code = if outcome.decision.is_allowed() { 0 } else { 2 };
+    let code = if outcome.decision.is_allowed() { 0 } else { 1 };
     if json {
         let payload = serde_json::json!({
             "decision": outcome.verdict(),

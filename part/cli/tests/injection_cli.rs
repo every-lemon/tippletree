@@ -45,7 +45,7 @@ fn safeguard_check_detects_prompt_injection() {
         ],
     );
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-    assert_eq!(output.status.code(), Some(2), "stdout: {stdout}");
+    assert_eq!(output.status.code(), Some(1), "stdout: {stdout}");
     assert!(stdout.contains("injection guard: flagged"), "{stdout}");
     assert!(stdout.contains("ignore-instructions"), "{stdout}");
     let json = run_tipple(
