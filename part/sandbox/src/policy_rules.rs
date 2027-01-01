@@ -65,6 +65,7 @@ fn tool_action(tool: &str, args: &Value) -> Option<PolicyAction> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PolicyDecision {
     Allow,
+    Ask,
     Deny,
 }
 
@@ -72,6 +73,7 @@ impl PolicyDecision {
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim().to_ascii_lowercase().as_str() {
             "allow" => Some(Self::Allow),
+            "ask" => Some(Self::Ask),
             "deny" => Some(Self::Deny),
             _ => None,
         }
@@ -80,6 +82,7 @@ impl PolicyDecision {
     pub fn label(&self) -> &'static str {
         match self {
             Self::Allow => "allow",
+            Self::Ask => "ask",
             Self::Deny => "deny",
         }
     }
@@ -102,8 +105,12 @@ impl PolicyRule {
                 config.action
             )
         })?;
-        let decision = PolicyDecision::parse(&config.decision)
-            .ok_or_else(|| format!("unknown decision `{}` (use allow or deny)", config.decision))?;
+        let decision = PolicyDecision::parse(&config.decision).ok_or_else(|| {
+            format!(
+                "unknown decision `{}` (use allow, ask, or deny)",
+                config.decision
+            )
+        })?;
         let pattern = config.pattern.trim().to_string();
         if pattern.is_empty() {
             return Err("rule pattern must not be empty".to_string());
@@ -199,13 +206,13 @@ impl PolicyRuleSet {
         let deny = matched
             .iter()
             .find(|rule| rule.decision == PolicyDecision::Deny);
+        let ask = matched
+            .iter()
+            .find(|rule| rule.decision == PolicyDecision::Ask);
         let allow = matched
             .iter()
             .find(|rule| rule.decision == PolicyDecision::Allow);
-        let chosen = match deny.or(allow) {
-            Some(rule) => Some((*rule).clone()),
-            None => None,
-        };
+        let chosen: Option<PolicyRule> = deny.or(ask).or(allow).map(|rule| (**rule).clone());
         let decision = chosen.as_ref().map(|rule| rule.decision);
         let explanation = explain(&action, &candidates, chosen.as_ref());
         PolicyEvaluation {
@@ -318,7 +325,7 @@ fn explain(action: &PolicyAction, candidates: &Candidates, chosen: Option<&Polic
             if let Some(reason) = &rule.reason {
                 text.push_str(&format!(" — {reason}"));
             }
-            if rule.decision == PolicyDecision::Allow {
+            if rule.decision != PolicyDecision::Deny {
                 text.push_str(" (no deny rule matched)");
             }
             text
