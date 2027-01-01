@@ -8,6 +8,7 @@ pub mod chat;
 pub mod checklist_commands;
 pub mod config_commands;
 pub mod conflict_commands;
+pub mod container_commands;
 pub mod dashboard;
 pub mod dashboard_serve;
 pub mod db_commands;
@@ -2337,6 +2338,10 @@ pub enum Command {
     Team(TeamArgs),
     #[command(about = "List, show, or run environment recipes from .tippletree/env.md")]
     Env(EnvArgs),
+    #[command(
+        about = "Inspect the per-repository container environment and run commands inside it"
+    )]
+    Container(ContainerArgs),
     #[command(about = "Inspect or clear local telemetry events")]
     Telemetry(TelemetryArgs),
     #[command(about = "Create a redacted diagnostic bug bundle")]
@@ -2719,6 +2724,21 @@ pub enum RemoteAction {
         #[arg(long, help = "Emit the sync result as JSON")]
         json: bool,
     },
+    #[command(about = "Copy files to or from the SSH host with scp")]
+    Copy {
+        #[arg(long, help = "Workspace directory (defaults to the working directory)")]
+        cwd: Option<PathBuf>,
+        #[arg(long, help = "Timeout in milliseconds")]
+        timeout_ms: Option<u64>,
+        #[arg(long, help = "Copy from the remote host to the local path")]
+        from: bool,
+        #[arg(long, help = "Emit the copy result as JSON")]
+        json: bool,
+        #[arg(help = "Source path (remote path with --from)")]
+        source: String,
+        #[arg(help = "Destination path (local path with --from)")]
+        destination: String,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -2948,6 +2968,38 @@ pub enum EgressAction {
         url: Option<String>,
         #[arg(long, help = "Emit the decision as JSON")]
         json: bool,
+    },
+}
+
+#[derive(Args, Debug)]
+pub struct ContainerArgs {
+    #[command(subcommand)]
+    pub action: Option<ContainerAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ContainerAction {
+    #[command(about = "Show the repository container environment and runtime availability")]
+    Status {
+        #[arg(long, help = "Workspace directory (defaults to the working directory)")]
+        cwd: Option<PathBuf>,
+        #[arg(long, help = "Emit the status as JSON")]
+        json: bool,
+    },
+    #[command(about = "Run a command inside a task container for this repository")]
+    Run {
+        #[arg(long, help = "Workspace directory (defaults to the working directory)")]
+        cwd: Option<PathBuf>,
+        #[arg(long, help = "Timeout in milliseconds")]
+        timeout_ms: Option<u64>,
+        #[arg(long, help = "Emit the run result as JSON")]
+        json: bool,
+        #[arg(
+            trailing_var_arg = true,
+            allow_hyphen_values = true,
+            help = "Command to run"
+        )]
+        command: Vec<String>,
     },
 }
 
@@ -7060,7 +7112,9 @@ fn policy_command(args: PolicyCheckArgs) -> Output {
                 .map(PathBuf::from)
                 .or_else(|| std::env::current_dir().ok())
                 .unwrap_or_else(|| PathBuf::from("."));
-            let mut evaluation = rules.evaluate(parsed, &target, &workspace);
+            let home = std::env::var_os("HOME").map(PathBuf::from);
+            let mut evaluation =
+                rules.evaluate_with_home(parsed, &target, &workspace, home.as_deref());
             if parsed == tipple_sandbox::PolicyAction::Exec
                 && evaluation.decision.is_none()
                 && config.policy.shell_allowlist_mode
@@ -8701,6 +8755,79 @@ async fn remote_command(args: RemoteArgs) -> Output {
                 Err(err) => Output::error(format!("tipple remote sync: {err}")),
             }
         }
+        Some(RemoteAction::Copy {
+            cwd,
+            timeout_ms,
+            from,
+            json,
+            source,
+            destination,
+        }) => {
+            let base = cwd
+                .as_deref()
+                .map(resolve_cli_cwd)
+                .unwrap_or_else(|| current.clone());
+            let resolve_local = |path: &str| {
+                let candidate = PathBuf::from(path);
+                if candidate.is_absolute() {
+                    candidate
+                } else {
+                    base.join(candidate)
+                }
+            };
+            let result = if from {
+                let local_path = resolve_local(&destination);
+                tipple_tools::remote::copy_from_remote(
+                    &config.remote,
+                    &source,
+                    &local_path,
+                    timeout_ms,
+                )
+                .await
+            } else {
+                let local_path = resolve_local(&source);
+                tipple_tools::remote::copy_to_remote(
+                    &config.remote,
+                    &local_path,
+                    &destination,
+                    timeout_ms,
+                )
+                .await
+            };
+            match result {
+                Ok(run) => {
+                    if json {
+                        let value = serde_json::json!({
+                            "direction": if from { "remote-to-local" } else { "local-to-remote" },
+                            "source": source,
+                            "destination": destination,
+                            "output": run.output,
+                            "exit_code": run.exit_code,
+                            "timed_out": run.timed_out,
+                        });
+                        Output {
+                            stdout: format!(
+                                "{}\n",
+                                serde_json::to_string_pretty(&value).unwrap_or_default()
+                            ),
+                            stderr: String::new(),
+                            code: run.exit_code,
+                        }
+                    } else {
+                        let mut stdout = run.output;
+                        if !stdout.is_empty() && !stdout.ends_with('\n') {
+                            stdout.push('\n');
+                        }
+                        Output {
+                            stdout,
+                            stderr: String::new(),
+                            code: run.exit_code,
+                        }
+                    }
+                }
+                Err(err) => Output::error(format!("tipple remote copy: {err}")),
+            }
+        }
     }
 }
 
@@ -8710,6 +8837,8 @@ fn remote_status_json(status: &tipple_tools::remote::RemoteStatus) -> String {
         "docker": status.docker_program,
         "ssh": status.ssh_program,
         "rsync": status.rsync_program,
+        "ssh_profile": status.ssh_profile,
+        "ssh_error": status.ssh_error,
         "devcontainer_config": status
             .devcontainer_config
             .as_ref()
@@ -8934,6 +9063,7 @@ fn command_label(command: Option<&Command>) -> &'static str {
         Some(Command::Jobs(_)) => "jobs",
         Some(Command::Safeguard(_)) => "safeguard",
         Some(Command::Env(_)) => "env",
+        Some(Command::Container(_)) => "container",
         Some(Command::Telemetry(_)) => "telemetry",
         Some(Command::Bug(_)) => "bug",
         Some(Command::Attach(_)) => "attach",
@@ -9057,6 +9187,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Swarm(args)) => swarm_commands::swarm_command(args, cli.cwd.as_deref()),
         Some(Command::Team(args)) => team_commands::team_command(args),
         Some(Command::Env(args)) => env_commands::env_command(args),
+        Some(Command::Container(args)) => with_runtime(container_commands::container_command(args)),
         Some(Command::Telemetry(args)) => telemetry_commands::telemetry_command(args),
         Some(Command::Bug(args)) => telemetry_commands::bug_command(args),
         Some(Command::Attach(args)) => attach_commands::attach_command(args),

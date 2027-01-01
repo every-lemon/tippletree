@@ -182,4 +182,4 @@ jobs:
           TAG="${GITHUB_REF_NAME}"
           gh release view "$TAG" >/dev/null 2>&1 || \
             gh release create "$TAG" --title "TippleTree ${TAG}" --generate-notes
-          gh release upload "$TAG" dist/* --clobber
+          gh release upload "$TAG" dist/*.tar.gz dist/*.zip dist/*.sha256 dist/SHA256SUMS --clobber

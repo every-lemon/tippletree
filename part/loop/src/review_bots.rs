@@ -267,3 +267,248 @@ pub fn format_report(report: &ReviewBotsReport) -> String {
 pub fn report_value(report: &ReviewBotsReport) -> Value {
     serde_json::to_value(report).unwrap_or_else(|_| json!({}))
 }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+    use tipple_provider::{
+        ChatRequest, ChatStream, ModelInfo, ProviderError, StopReason, StreamEvent,
+    };
+
+    fn bot(name: &str, focus: &str) -> ReviewBotConfig {
+        ReviewBotConfig {
+            name: name.to_string(),
+            focus: focus.to_string(),
+            prompt: None,
+            provider: None,
+            model: None,
+            timeout_secs: None,
+        }
+    }
+
+    fn finding(
+        severity: &str,
+        file: Option<&str>,
+        line: Option<usize>,
+        reason: &str,
+    ) -> SecondOpinionFinding {
+        SecondOpinionFinding {
+            severity: severity.to_string(),
+            file: file.map(str::to_string),
+            line,
+            reason: reason.to_string(),
+        }
+    }
+
+    struct JsonProvider {
+        reply: Mutex<String>,
+    }
+
+    #[async_trait::async_trait]
+    impl Provider for JsonProvider {
+        fn name(&self) -> &str {
+            "mock"
+        }
+
+        async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {
+            Ok(Vec::new())
+        }
+
+        async fn stream_chat(&self, _request: ChatRequest) -> Result<ChatStream, ProviderError> {
+            let text = self.reply.lock().unwrap().clone();
+            Ok(Box::pin(futures_util::stream::iter(vec![
+                Ok(StreamEvent::TextDelta { text }),
+                Ok(StreamEvent::Done {
+                    stop_reason: StopReason::EndTurn,
+                }),
+            ])))
+        }
+    }
+
+    #[test]
+    fn severity_rank_orders_known_and_unknown_values() {
+        assert_eq!(severity_rank(" CRITICAL "), 0);
+        assert_eq!(severity_rank("high"), 1);
+        assert_eq!(severity_rank("Medium"), 2);
+        assert_eq!(severity_rank("low"), 3);
+        assert_eq!(severity_rank("info"), 4);
+        assert_eq!(severity_rank(""), 4);
+    }
+
+    #[test]
+    fn focus_label_prefers_focus_then_bot_name() {
+        assert_eq!(focus_label(&bot("security", "  auth flows ")), "auth flows");
+        assert_eq!(focus_label(&bot("  lint bot ", "")), "lint bot");
+    }
+
+    #[test]
+    fn build_bot_prompt_uses_default_or_custom_instructions_and_caps_diff() {
+        let default_prompt = build_bot_prompt(&bot("security", "auth"), "diff");
+        assert!(
+            default_prompt.contains("You are the security review bot. Focus only on auth issues.")
+        );
+        assert!(default_prompt.contains("Do not edit files."));
+        assert!(default_prompt.contains("```diff\ndiff\n```"));
+
+        let mut custom = bot("lint", "style");
+        custom.prompt = Some("  Check naming only.  ".to_string());
+        let prompt = build_bot_prompt(&custom, &"x".repeat(30_000));
+        assert!(prompt.contains("Check naming only."));
+        assert!(!prompt.contains("Focus only on"));
+        assert!(prompt.contains(&"x".repeat(24_000)));
+        assert!(!prompt.contains(&"x".repeat(24_001)));
+    }
+
+    #[test]
+    fn merge_findings_dedupes_normalizes_and_sorts() {
+        let runs = vec![
+            ReviewBotRun {
+                bot: "security".to_string(),
+                focus: "security".to_string(),
+                provider: "mock".to_string(),
+                model: "m".to_string(),
+                summary: String::new(),
+                findings: vec![
+                    finding(
+                        "medium",
+                        Some("src/Lib.rs"),
+                        Some(10),
+                        "Drops the last item!",
+                    ),
+                    finding("low", None, None, "style issue"),
+                ],
+                error: None,
+                elapsed_ms: 1,
+            },
+            ReviewBotRun {
+                bot: "tests".to_string(),
+                focus: "tests".to_string(),
+                provider: "mock".to_string(),
+                model: "m".to_string(),
+                summary: String::new(),
+                findings: vec![finding(
+                    "high",
+                    Some(" src/lib.rs "),
+                    Some(10),
+                    "drops the last item",
+                )],
+                error: None,
+                elapsed_ms: 1,
+            },
+        ];
+        let merged = merge_findings(&runs);
+        assert_eq!(merged.len(), 2);
+        assert_eq!(merged[0].severity, "high");
+        assert_eq!(merged[0].file.as_deref(), Some("src/Lib.rs"));
+        assert_eq!(
+            merged[0].bots,
+            vec!["security".to_string(), "tests".to_string()]
+        );
+        assert_eq!(merged[1].severity, "low");
+        assert_eq!(merged[1].file, None);
+    }
+
+    #[test]
+    fn format_report_and_json_cover_success_failure_and_empty_cases() {
+        let empty = ReviewBotsReport {
+            bots: vec![ReviewBotRun {
+                bot: "security".to_string(),
+                focus: "security".to_string(),
+                provider: "mock".to_string(),
+                model: "m".to_string(),
+                summary: "looks good".to_string(),
+                findings: Vec::new(),
+                error: None,
+                elapsed_ms: 12,
+            }],
+            findings: Vec::new(),
+        };
+        let text = format_report(&empty);
+        assert!(text.contains("review bots (1):"));
+        assert!(text.contains("security [security]: looks good (0 finding(s), 12ms)"));
+        assert!(text.ends_with("no findings\n"));
+        assert_eq!(report_value(&empty)["bots"].as_array().unwrap().len(), 1);
+
+        let report = ReviewBotsReport {
+            bots: vec![ReviewBotRun {
+                bot: "missing".to_string(),
+                focus: "tests".to_string(),
+                provider: "none".to_string(),
+                model: "m".to_string(),
+                summary: String::new(),
+                findings: Vec::new(),
+                error: Some("provider none is not available".to_string()),
+                elapsed_ms: 3,
+            }],
+            findings: vec![
+                MergedFinding {
+                    severity: "high".to_string(),
+                    file: Some("src/lib.rs".to_string()),
+                    line: Some(4),
+                    reason: "bad".to_string(),
+                    bots: vec!["security".to_string()],
+                },
+                MergedFinding {
+                    severity: "low".to_string(),
+                    file: Some("README.md".to_string()),
+                    line: None,
+                    reason: "typo".to_string(),
+                    bots: vec!["docs".to_string()],
+                },
+                MergedFinding {
+                    severity: "medium".to_string(),
+                    file: None,
+                    line: None,
+                    reason: "vague".to_string(),
+                    bots: vec!["lint".to_string()],
+                },
+            ],
+        };
+        let text = format_report(&report);
+        assert!(text.contains("missing [tests]: failed (provider none is not available)"));
+        assert!(text.contains("[high] src/lib.rs:4 - bad (bots: security)"));
+        assert!(text.contains("[low] README.md - typo (bots: docs)"));
+        assert!(text.contains("[medium] (no file) - vague (bots: lint)"));
+    }
+
+    #[tokio::test]
+    async fn run_review_bots_reports_missing_provider_and_merges_successful_bot() {
+        let mut providers: BTreeMap<String, Arc<dyn Provider>> = BTreeMap::new();
+        providers.insert(
+            "mock".to_string(),
+            Arc::new(JsonProvider {
+                reply: Mutex::new(
+                    r#"{"summary":"found one issue","findings":[{"severity":"high","file":"src/lib.rs","line":3,"reason":"bad check"}]}"#
+                        .to_string(),
+                ),
+            }),
+        );
+        let mut success = bot("security", "security");
+        success.provider = Some("mock".to_string());
+        success.model = Some("reviewer".to_string());
+        let mut missing = bot("tests", "tests");
+        missing.provider = Some("missing".to_string());
+        let report = run_review_bots(
+            &[success, missing],
+            "diff",
+            &providers,
+            "mock",
+            "default-model",
+            2,
+            &["high".to_string()],
+        )
+        .await;
+        assert_eq!(report.bots.len(), 2);
+        assert!(report
+            .bots
+            .iter()
+            .any(|run| run.bot == "security" && run.error.is_none()));
+        assert!(report
+            .bots
+            .iter()
+            .any(|run| run.bot == "tests" && run.error.as_deref().unwrap().contains("missing")));
+        assert_eq!(report.findings.len(), 1);
+        assert_eq!(report.findings[0].severity, "high");
+        assert_eq!(report.findings[0].bots, vec!["security".to_string()]);
+    }
+}
