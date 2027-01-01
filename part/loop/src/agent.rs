@@ -1735,7 +1735,10 @@ impl AgentLoop {
                 }
                 let mut checkpoint_ids = Vec::new();
                 if self.session.is_some()
-                    && matches!(call.name.as_str(), "write" | "edit" | "apply_patch")
+                    && matches!(
+                        call.name.as_str(),
+                        "write" | "edit" | "apply_patch" | "patch"
+                    )
                 {
                     for path in checkpoint_paths(&call.name, &args, &self.cwd) {
                         if let Ok(record) = checkpoint_store.capture_before(
@@ -1846,7 +1849,10 @@ impl AgentLoop {
             let diagnostics_target = if self.tools.auto_diagnostics() {
                 let mut target = None;
                 for (index, (call, execution, _)) in hook_results.iter().enumerate() {
-                    if matches!(call.name.as_str(), "write" | "edit" | "apply_patch") {
+                    if matches!(
+                        call.name.as_str(),
+                        "write" | "edit" | "apply_patch" | "patch"
+                    ) {
                         if let Execution::Completed(output) = execution {
                             if !output.is_error {
                                 let files: Vec<String> =
@@ -1886,7 +1892,10 @@ impl AgentLoop {
             let rust_target = if self.cwd.join("Cargo.toml").exists() {
                 let mut target = None;
                 for (index, (call, execution, _)) in hook_results.iter().enumerate() {
-                    if matches!(call.name.as_str(), "write" | "edit" | "apply_patch") {
+                    if matches!(
+                        call.name.as_str(),
+                        "write" | "edit" | "apply_patch" | "patch"
+                    ) {
                         if let Execution::Completed(output) = execution {
                             if !output.is_error
                                 && checkpoint_paths(&call.name, &call.arguments(), &self.cwd)
@@ -1924,7 +1933,10 @@ impl AgentLoop {
             let lsp_target = {
                 let mut target = None;
                 for (index, (call, execution, _)) in hook_results.iter().enumerate() {
-                    if matches!(call.name.as_str(), "write" | "edit" | "apply_patch") {
+                    if matches!(
+                        call.name.as_str(),
+                        "write" | "edit" | "apply_patch" | "patch"
+                    ) {
                         if let Execution::Completed(output) = execution {
                             if !output.is_error {
                                 let files: Vec<String> =
@@ -1983,7 +1995,10 @@ impl AgentLoop {
             let lint_target = if lint_auto_after_edit {
                 let mut target = None;
                 for (index, (call, execution, _)) in hook_results.iter().enumerate() {
-                    if matches!(call.name.as_str(), "write" | "edit" | "apply_patch") {
+                    if matches!(
+                        call.name.as_str(),
+                        "write" | "edit" | "apply_patch" | "patch"
+                    ) {
                         if let Execution::Completed(output) = execution {
                             if !output.is_error {
                                 target = Some(index);
@@ -2019,7 +2034,10 @@ impl AgentLoop {
             let audit_target = if audit_auto_after_edit {
                 let mut target = None;
                 for (index, (call, execution, _)) in hook_results.iter().enumerate() {
-                    if matches!(call.name.as_str(), "write" | "edit" | "apply_patch") {
+                    if matches!(
+                        call.name.as_str(),
+                        "write" | "edit" | "apply_patch" | "patch"
+                    ) {
                         if let Execution::Completed(output) = execution {
                             if !output.is_error
                                 && checkpoint_paths(&call.name, &call.arguments(), &self.cwd)
@@ -2455,7 +2473,7 @@ fn checkpoint_paths(tool: &str, args: &Value, cwd: &std::path::Path) -> Vec<std:
         if let Some(path) = args.get("path").and_then(Value::as_str) {
             push(path);
         }
-    } else if tool == "apply_patch" {
+    } else if tool == "apply_patch" || tool == "patch" {
         if let Some(patch) = args.get("patch").and_then(Value::as_str) {
             for line in patch.lines() {
                 if let Some(rest) = line.strip_prefix("+++ ") {

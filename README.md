@@ -278,6 +278,11 @@ writes `config.toml` for you.
   loop to a fallback model, a short system note with the reason, original
   goal, last step, and open todos is written into the session and the running
   history so the next turn or model continues cleanly.
+- Patch tool: `patch` reviews a unified diff before writing (`apply` defaults
+  to `false` and returns per-file actions plus the resulting diff), refuses
+  the whole patch when any hunk conflicts or a file changed since it was last
+  read, and applies multi-file changes atomically with rollback if a write
+  fails partway; see [docs/patch.md](docs/patch.md).
 - Tool output compression: tool results over `[tools.tool_output] max_chars`
   (default 20,000) are saved to the state directory and replaced with a
   head/tail summary that names the stored id; the `tool_output` tool pages,
