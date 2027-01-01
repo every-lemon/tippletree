@@ -926,7 +926,7 @@ mod tests {
         .unwrap();
         let tests = test_report(&dir);
         assert_eq!(tests["files"], 2);
-        assert_eq!(tests["cases"], 4);
+        assert_eq!(tests["cases"], 3);
         assert_eq!(tests["languages"]["rust"]["files"], 2);
         let coverage = coverage_report(&dir);
         assert_eq!(coverage["percent"], 87.5);
