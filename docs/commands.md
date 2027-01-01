@@ -72,6 +72,16 @@ revert them too (`y` reverts, `n` keeps files). `tipple run --resume <id>
 --rewind <n>` gives the same truncation one-shot by dropping the last `n` user
 turns before running the new prompt.
 
+Crash recovery: when a session stopped mid-turn (a trailing user prompt with
+no reply, an assistant message whose tool calls never returned, or tool
+results with no model response), `tipple run --resume <id>` with no prompt
+resumes that turn from the exact message that was last persisted and prints
+`resuming interrupted turn in session <id>`. Orphaned tool calls are answered
+with an error tool result saying the run stopped before the tool returned so
+the model can retry if needed. Resuming with a new prompt repairs any
+orphaned tool calls first, and the same repair runs automatically in the TUI,
+chat, and app-server before the next turn.
+
 File references in the transcript (paths in `read`/`write`/`edit` tool
 cards, inline code that names an existing workspace file, and `@` mentions)
 are selectable: `[`/`]` cycle references and `Enter` or `o` opens the chosen
@@ -296,7 +306,7 @@ Custom agents and commands are listed with `tipple agent list` and
 | `--cwd <dir>` | working directory for tools and relative paths |
 | `--max-turns <n>` | maximum agent turns |
 | `--subagent <agent>` | run the prompt directly as a subagent agent type (built-in or custom) |
-| `--resume <session-id>` | prepend the history of a saved session |
+| `--resume <session-id>` | prepend the history of a saved session; with no prompt, resume an interrupted turn from its last persisted message |
 | `--json` | emit one JSON line per agent event instead of formatted text |
 | `--agent <name>` | run as a built-in or custom agent |
 | `--demo` | offline scripted provider |

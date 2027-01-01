@@ -567,6 +567,7 @@ impl AgentLoop {
         sink: &EventSink,
         cancel: &Cancellation,
     ) -> LoopOutcome {
+        tipple_session::repair_interrupted(&mut messages);
         let input_cost = self.config.input_cost_per_million;
         let output_cost = self.config.output_cost_per_million;
         let mut tool_definitions: Vec<ToolDef> = self
@@ -3493,6 +3494,84 @@ mod tests {
         };
         assert!(tool_content.contains("[lsp diagnostics]"));
         assert!(tool_content.contains("bad token"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn resumes_interrupted_turn_from_trailing_user_message() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-loop-recover-user-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let provider = Arc::new(MockProvider::new("anthropic", vec![text_events("recovered")]));
+        let registry = Arc::new(registry_with(&[]));
+        let agent = AgentLoop::new(provider.clone(), registry, LoopConfig::new("model"), dir.clone());
+        let cancel = Cancellation::new();
+        let history = vec![Message::user("unfinished prompt")];
+        let (mut rx, handle) = agent.run_in_background(history, cancel);
+        let outcome = handle.await.unwrap();
+        let _ = drain(&mut rx);
+        assert_eq!(outcome.stop_reason, StopReason::EndTurn);
+        let requests = provider.requests();
+        assert_eq!(requests.len(), 1);
+        let last_user = requests[0]
+            .messages
+            .iter()
+            .rev()
+            .find(|message| message.role == Role::User)
+            .unwrap();
+        assert_eq!(last_user.text(), "unfinished prompt");
+        assert!(outcome
+            .messages
+            .iter()
+            .any(|message| message.role == Role::Assistant && message.text().contains("recovered")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn repairs_dangling_tool_call_before_continuing() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-loop-recover-tools-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let provider = Arc::new(MockProvider::new("anthropic", vec![text_events("continued")]));
+        let registry = Arc::new(registry_with(&[]));
+        let agent = AgentLoop::new(provider.clone(), registry, LoopConfig::new("model"), dir.clone());
+        let cancel = Cancellation::new();
+        let history = vec![
+            Message::user("run ls"),
+            Message::new(
+                Role::Assistant,
+                vec![Content::ToolUse {
+                    id: "call_1".to_string(),
+                    name: "shell".to_string(),
+                    input: json!({"command": "ls"}),
+                }],
+            ),
+        ];
+        let (mut rx, handle) = agent.run_in_background(history, cancel);
+        let outcome = handle.await.unwrap();
+        let _ = drain(&mut rx);
+        let requests = provider.requests();
+        assert_eq!(requests.len(), 1);
+        let repaired = requests[0].messages.iter().any(|message| {
+            message.role == Role::Tool
+                && message.content.iter().any(|block| {
+                    matches!(
+                        block,
+                        Content::ToolResult { is_error: true, content, .. } if content.contains("interrupted")
+                    )
+                })
+        });
+        assert!(repaired);
+        assert!(outcome
+            .messages
+            .iter()
+            .any(|message| message.role == Role::Tool));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
