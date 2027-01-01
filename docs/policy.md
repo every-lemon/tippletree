@@ -104,6 +104,8 @@ the allow rule is skipped unless the pattern itself names an operator. So
 explicit pattern such as `cargo test && *` covers the chained form. `deny`
 rules still match the whole command string.
 
+An `exec` allow rule also inspects path-like arguments in the command. If any path matches a `read` or `write` deny rule, the shell call is denied. Paths that expand outside the workspace through `$HOME`, `${HOME}`, or `~`, and paths with unresolved variable expansions, ask for approval instead of running under an exec allow rule.
+
 Dry-run an action against the configured rules:
 
 ```sh

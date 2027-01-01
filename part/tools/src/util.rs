@@ -1,6 +1,54 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use tokio::io::{AsyncBufRead, AsyncBufReadExt};
+
+pub(crate) enum BoundedLine {
+    Line(String),
+    Skipped,
+    Eof,
+}
+
+pub(crate) async fn read_line_bounded<R: AsyncBufRead + Unpin>(
+    reader: &mut R,
+    max_bytes: usize,
+) -> std::io::Result<BoundedLine> {
+    let mut buffer: Vec<u8> = Vec::new();
+    let mut oversized = false;
+    loop {
+        let available = reader.fill_buf().await?;
+        if available.is_empty() {
+            if oversized || buffer.is_empty() {
+                return Ok(BoundedLine::Eof);
+            }
+            return Ok(BoundedLine::Line(
+                String::from_utf8_lossy(&buffer).into_owned(),
+            ));
+        }
+        if let Some(position) = available.iter().position(|byte| *byte == b'\n') {
+            if !oversized && buffer.len() + position <= max_bytes {
+                buffer.extend_from_slice(&available[..position]);
+                reader.consume(position + 1);
+                return Ok(BoundedLine::Line(
+                    String::from_utf8_lossy(&buffer).into_owned(),
+                ));
+            }
+            reader.consume(position + 1);
+            return Ok(BoundedLine::Skipped);
+        }
+        if !oversized {
+            if buffer.len() + available.len() > max_bytes {
+                oversized = true;
+                buffer.clear();
+            } else {
+                buffer.extend_from_slice(available);
+            }
+        }
+        let consumed = available.len();
+        reader.consume(consumed);
+    }
+}
+
 const SKIPPED_DIRS: [&str; 4] = [".git", "node_modules", "target", ".tipple"];
 
 pub fn truncate_output(text: &str, max_chars: usize) -> String {
