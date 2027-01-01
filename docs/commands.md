@@ -88,6 +88,26 @@ description and its shortcut hint, and runs through the same dispatch path as
 the matching keybinding or slash command. Press `Ctrl+,` for settings and
 `Ctrl+G` to cycle agent modes.
 
+## Error messages and exit codes
+
+Provider and loop errors are mapped to short actionable messages with the raw
+detail shown as a second line when `--verbose` is passed. `tipple run` prints
+a one-line stderr summary and exits with a class-specific code:
+
+| Class | Exit code |
+| --- | --- |
+| unknown / permission / cancelled | 1 |
+| missing API key | 2 |
+| authentication rejected | 3 |
+| rate limited | 4 |
+| context overflow | 5 |
+| network/DNS | 6 |
+| model not found | 7 |
+| quota or billing | 8 |
+
+The TUI shows the same mapping as an error card with a suggested action and,
+for missing/rejected keys, `a` opens auth help; `Esc` dismisses the card.
+
 ## `tipple serve`
 
 Starts the headless JSON-RPC 2.0 app-server on stdin/stdout, with no TUI and

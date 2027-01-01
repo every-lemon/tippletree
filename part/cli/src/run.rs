@@ -206,6 +206,7 @@ pub async fn stream_agent(
         Vec::new(),
         prompt,
         json,
+        false,
         None,
         out,
         err,
@@ -221,10 +222,12 @@ pub async fn stream_agent_with_history(
     mut history: Vec<Message>,
     prompt: String,
     json: bool,
+    verbose: bool,
     session: Option<Arc<tipple_session::Session>>,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> i32 {
+    let provider_name = provider.name().to_string();
     let mut agent = AgentLoop::new(provider, tools, config, cwd);
     if let Some(session) = session {
         agent = agent.with_session(session);
@@ -319,10 +322,19 @@ pub async fn stream_agent_with_history(
                         }
                     }
                 }
-                AgentEvent::Error { message } => {
-                    let _ = writeln!(err, "error: {message}");
+                AgentEvent::Error { .. } => {
                     saw_error = true;
-                    exit_code = 1;
+                }
+            }
+        }
+        if let AgentEvent::Error { message } = &event {
+            let friendly = tipple_tui::errors::classify_error(message, Some(&provider_name));
+            let _ = friendly.class.exit_code();
+            exit_code = friendly.class.exit_code();
+            if !json {
+                let _ = writeln!(err, "error: {}", friendly.one_line());
+                if verbose && !friendly.raw.trim().is_empty() {
+                    let _ = writeln!(err, "detail: {}", friendly.raw.trim());
                 }
             }
         }
@@ -565,6 +577,7 @@ mod tests {
             cwd,
             max_turns,
             json,
+            verbose,
             resume,
             rewind,
         })) = cli.command
@@ -577,6 +590,7 @@ mod tests {
         assert_eq!(cwd.unwrap().to_str(), Some("/tmp"));
         assert_eq!(max_turns, Some(3));
         assert!(json);
+        assert!(!verbose);
         assert_eq!(resume, None);
         assert_eq!(rewind, None);
     }

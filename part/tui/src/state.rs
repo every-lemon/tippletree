@@ -6,6 +6,7 @@ use ratatui::text::Line;
 
 use crate::fileopen::FileRef;
 use crate::keymap::{Action, Keymap};
+use crate::errors::FriendlyError;
 use crate::search::{group_matches, SearchGroup, SearchMatch, SearchOutput};
 use crate::mentions::{active_mention_token, fuzzy_filter, replace_mention_token};
 use crate::theme::{theme_by_name, theme_count, theme_index, theme_name_at, Theme};
@@ -951,6 +952,7 @@ pub struct TuiState {
     pub rewind_picker: Option<RewindPicker>,
     pub rewind_confirm: Option<RewindConfirm>,
     pub edit_rewind: Option<usize>,
+    pub error_card: Option<FriendlyError>,
     pub keymap: Keymap,
     pub session_tabs: Vec<SessionTab>,
     pub active_tab: usize,
@@ -1081,6 +1083,7 @@ impl TuiState {
             rewind_picker: None,
             rewind_confirm: None,
             edit_rewind: None,
+            error_card: None,
             keymap: Keymap::default(),
             session_tabs: vec![SessionTab::empty(1)],
             active_tab: 0,
@@ -2491,7 +2494,16 @@ impl TuiState {
                 self.scroll_from_bottom = 0;
             }
             AppEvent::TurnError(message) => {
-                self.messages.push(Message::new(Role::System, format!("error: {message}")));
+                let provider = self.provider.clone();
+                let friendly = crate::errors::classify_error(
+                    &message,
+                    Some(provider.as_str()),
+                );
+                self.messages.push(Message::new(
+                    Role::System,
+                    format!("error: {}", friendly.headline),
+                ));
+                self.error_card = Some(friendly);
                 self.status = Status::Idle;
                 self.approval = None;
                 self.scroll_from_bottom = 0;
@@ -2933,6 +2945,29 @@ impl TuiState {
             }
             self.quit = true;
             return vec![Effect::Quit];
+        }
+        if let Some(card) = self.error_card.clone() {
+            if card.action_key == Some('a')
+                && matches!(key.code, KeyCode::Char('a') | KeyCode::Char('A'))
+                && !key.modifiers.contains(KeyModifiers::CONTROL)
+                && !key.modifiers.contains(KeyModifiers::ALT)
+            {
+                self.error_card = None;
+                let provider = self.provider.clone();
+                let env_name = tipple_config::env_var_for_provider(&provider);
+                self.messages.push(Message::new(
+                    Role::System,
+                    format!(
+                        "auth help: run `tipple auth set {provider} <key>` or export {env_name}, then retry"
+                    ),
+                ));
+                self.scroll_from_bottom = 0;
+                return Vec::new();
+            }
+            if key.code == KeyCode::Esc && self.input.is_empty() {
+                self.error_card = None;
+                return Vec::new();
+            }
         }
         if self.keymap.matches(Action::NewTab, &key) {
             return self.open_new_tab();
@@ -7514,6 +7549,40 @@ mod tests {
         let _ = std::fs::remove_file(&custom);
     }
 
+    #[test]
+    fn turn_errors_set_friendly_error_card_and_auth_hint() {
+        let mut state = TuiState::new();
+        state.provider = "openai".to_string();
+        state.apply(Event::App(AppEvent::TurnError(
+            "provider configuration error: OPENAI_API_KEY is not set".to_string(),
+        )));
+        assert_eq!(state.status, Status::Idle);
+        let card = state.error_card.clone().expect("error card");
+        assert_eq!(card.class, crate::errors::ErrorClass::MissingKey);
+        assert!(card.action.contains("tipple auth set openai"));
+        assert_eq!(card.action_key, Some('a'));
+        assert!(state
+            .messages
+            .iter()
+            .any(|message| message.role == Role::System
+                && message.text().contains("no API key configured for openai")));
+        state.apply(key(KeyCode::Char('a')));
+        assert!(state.error_card.is_none());
+        assert!(state
+            .messages
+            .iter()
+            .any(|message| message.text().contains("auth help: run `tipple auth set openai")));
+        state.apply(Event::App(AppEvent::TurnError(
+            "provider context overflow: maximum context length".to_string(),
+        )));
+        let card = state.error_card.clone().unwrap();
+        assert_eq!(card.class, crate::errors::ErrorClass::ContextOverflow);
+        assert!(card.action.contains("/compact"));
+        state.apply(key(KeyCode::Esc));
+        assert!(state.error_card.is_none());
+    }
+
 }
+
 
 

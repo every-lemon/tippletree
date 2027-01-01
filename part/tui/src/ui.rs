@@ -2529,6 +2529,61 @@ fn draw_search_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
     frame.render_widget(Paragraph::new(lines).block(block), rect);
 }
 
+fn draw_error_card(frame: &mut Frame, state: &TuiState, area: Rect) {
+    let Some(card) = &state.error_card else {
+        return;
+    };
+    let theme = state.theme;
+    let width = area.width.saturating_sub(8).min(92);
+    let height = 7.min(area.height);
+    let rect = Rect::new(
+        area.x + area.width.saturating_sub(width) / 2,
+        area.y + area.height.saturating_sub(height + 2),
+        width,
+        height,
+    );
+    frame.render_widget(Clear, rect);
+    let block = Block::bordered()
+        .border_style(Style::default().fg(theme.error))
+        .title(Span::styled(
+            " Error ",
+            Style::default()
+                .fg(theme.error)
+                .add_modifier(Modifier::BOLD),
+        ));
+    let mut lines: Vec<Line<'static>> = vec![Line::from(Span::styled(
+        format!("  {}", card.headline),
+        Style::default()
+            .fg(theme.error)
+            .add_modifier(Modifier::BOLD),
+    ))];
+    if !card.action.trim().is_empty() {
+        lines.push(Line::from(Span::styled(
+            format!("  {}", card.action),
+            Style::default().fg(theme.foreground),
+        )));
+    }
+    if let (Some(key), Some(label)) = (card.action_key, &card.action_label) {
+        lines.push(Line::from(Span::styled(
+            format!("  press {key} for {label} · Esc dismiss"),
+            Style::default().fg(theme.accent),
+        )));
+    } else {
+        lines.push(Line::from(Span::styled(
+            "  Esc dismiss",
+            Style::default().fg(theme.muted),
+        )));
+    }
+    if !card.raw.trim().is_empty() {
+        let detail: String = card.raw.lines().next().unwrap_or("").chars().take(100).collect();
+        lines.push(Line::from(Span::styled(
+            format!("  detail: {detail}"),
+            Style::default().fg(theme.muted),
+        )));
+    }
+    frame.render_widget(Paragraph::new(lines).block(block), rect);
+}
+
 fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRects) {
     let theme = state.theme;
     let progress = state.overlay_progress();
@@ -2539,6 +2594,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
     draw_session_picker(frame, state, area);
     draw_rewind_overlay(frame, state, area);
     draw_search_overlay(frame, state, area);
+    draw_error_card(frame, state, area);
     if state.palette_active() && state.model_picker.is_none() && !state.help_open {
         let matches = state.palette_matches();
         let height = (matches.len().max(1) as u16) + 2;
