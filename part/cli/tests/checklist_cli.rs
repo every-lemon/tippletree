@@ -70,3 +70,47 @@ fn checklist_reports_missing_file() {
     assert!(stderr.contains("no review checklist"), "{stderr}");
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn checklist_reads_an_explicit_directory_and_rejects_a_file() {
+    let root = temp_root("path");
+    let elsewhere = root.join("elsewhere");
+    fs::create_dir_all(elsewhere.join(".tipple")).unwrap();
+    fs::write(
+        elsewhere.join(".tipple").join("review.md"),
+        "- [ ] Deploy notes updated\n",
+    )
+    .unwrap();
+    let output = run_tipple(&root, &["checklist", elsewhere.to_str().unwrap()]);
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(output.status.success(), "stderr: {stderr}");
+    assert!(stdout.contains("review checklist (1 items)"), "{stdout}");
+    assert!(stdout.contains("- [R1] Deploy notes updated"), "{stdout}");
+    let file = elsewhere.join(".tipple").join("review.md");
+    let rejected = run_tipple(&root, &["checklist", file.to_str().unwrap()]);
+    assert!(!rejected.status.success());
+    let stderr = String::from_utf8_lossy(&rejected.stderr).into_owned();
+    assert!(stderr.contains("not a directory"), "{stderr}");
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn checklist_reports_an_empty_file() {
+    let root = temp_root("empty");
+    fs::write(
+        root.join("work").join(".tipple").join("review.md"),
+        "No checklist items yet\n",
+    )
+    .unwrap();
+    let output = run_tipple(&root, &["checklist"]);
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(output.status.success(), "stderr: {stderr}");
+    assert!(stdout.contains("review checklist is empty"), "{stdout}");
+    let json = run_tipple(&root, &["checklist", "--json"]);
+    let stdout = String::from_utf8_lossy(&json.stdout).into_owned();
+    let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert!(value["items"].as_array().unwrap().is_empty());
+    let _ = fs::remove_dir_all(&root);
+}
