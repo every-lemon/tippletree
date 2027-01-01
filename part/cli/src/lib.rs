@@ -1599,6 +1599,11 @@ pub enum Command {
     Watch(WatchArgs),
     #[command(about = "Shared task board and merge queue for parallel agents")]
     Swarm(SwarmArgs),
+    #[command(
+        name = "impact",
+        about = "Map changed files to the tests likely to be affected"
+    )]
+    Impact(ImpactArgs),
     #[command(about = "Inspect the safeguard policy, check text, and read its audit log")]
     Safeguard(SafeguardArgs),
     #[command(about = "List and inspect configured agent teams")]
@@ -2049,6 +2054,14 @@ pub enum BugAction {
         )]
         out: Option<PathBuf>,
     },
+}
+
+#[derive(Args, Debug)]
+pub struct ImpactArgs {
+    #[arg(help = "Changed files to map (defaults to working-tree changes from git)")]
+    pub files: Vec<String>,
+    #[arg(long, help = "Emit the impact report as JSON")]
+    pub json: bool,
 }
 
 #[derive(Args, Debug)]
@@ -2739,6 +2752,22 @@ fn map_command(args: MapArgs, cwd: Option<PathBuf>) -> Output {
         Output::ok(map.to_json())
     } else {
         Output::ok(map.format_text(args.limit, args.symbols))
+    }
+}
+
+fn impact_command(args: ImpactArgs, cwd: Option<PathBuf>) -> Output {
+    let base =
+        cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let files = if args.files.is_empty() {
+        tipple_tools::changed_files_from_git(&base)
+    } else {
+        args.files
+    };
+    let report = tipple_tools::impacted_tests(&base, &files);
+    if args.json {
+        Output::ok(report.to_json())
+    } else {
+        Output::ok(report.format_text())
     }
 }
 
@@ -6729,6 +6758,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Git(args)) => git_command(args, cli.cwd.clone()),
         Some(Command::Jobs(args)) => jobs_command(args),
         Some(Command::Map(args)) => map_command(args, cli.cwd.clone()),
+        Some(Command::Impact(args)) => impact_command(args, cli.cwd.clone()),
         Some(Command::Safeguard(args)) => safeguard_commands::safeguard_command(args),
         Some(Command::AuditLog(args)) => audit_commands::audit_command(args),
         Some(Command::Watch(args)) => watch_commands::watch_command(args),
@@ -6868,6 +6898,30 @@ mod tests {
     use super::*;
     use tipple_config::ProviderConfig;
     use tipple_provider::ModelInfo;
+
+    #[test]
+    fn impact_flags_parse() {
+        let cli =
+            Cli::try_parse_from(["tipple", "impact", "src/a.rs", "src/b.rs", "--json"]).unwrap();
+        match cli.command {
+            Some(Command::Impact(args)) => {
+                assert_eq!(
+                    args.files,
+                    vec!["src/a.rs".to_string(), "src/b.rs".to_string()]
+                );
+                assert!(args.json);
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+        let defaults = Cli::try_parse_from(["tipple", "impact"]).unwrap();
+        match defaults.command {
+            Some(Command::Impact(args)) => {
+                assert!(args.files.is_empty());
+                assert!(!args.json);
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
 
     #[test]
     fn map_flags_parse() {
