@@ -346,6 +346,17 @@ All turn notifications include `sessionId`.
 - `context/update` — `{ "sessionId": "...", "usedTokens": 12000, "windowTokens": 200000 }`
 - `jobs/update` — `{ "jobs": [ ... ] }` (not session-scoped; sent on `initialize` when jobs exist, after `background_jobs` tool calls, on turn completion, and while idle whenever job state changes)
 - `safeguard/blocked` — `{ "sessionId": "...", "rule": "...", "category": "...", "message": "...", "decision": "block"|"confirm", "tool": "shell"|null }` emitted when Safeguard blocks a prompt or tool call, or when an authorized-mode confirmation is denied. Authorized-mode confirmations arrive through the normal `permission/request` flow with `tool: "safeguard"`.
+- `second_opinion/started` — `{ "sessionId": "...", "provider": "anthropic", "model": "claude-sonnet-4-5" }`
+- `second_opinion/report` — `{ "sessionId": "...", "report": { "summary": "...", "findings": [], "blocking": false } }`
+- `second_opinion/warning` — `{ "sessionId": "...", "message": "reviewer timed out; trying next route" }`
+- `second_opinion/resolved` — `{ "sessionId": "...", "resolution": { "decision": "resolved" } }`
+
+When a report has blocking findings the server sends a
+`second_opinion/request` JSON-RPC request with `requestId` and `report`, waits
+for a response, then emits `second_opinion/resolved`, `turn/complete`, and the
+original `session/prompt` result. Clients answer with
+`{ "decision": "resolved" }` or
+`{ "decision": "override", "reason": "..." }`.
 
 The `tipple serve --web` HTTP bridge streams these messages over SSE at
 `GET /api/events` and accepts JSON-RPC at `POST /api/rpc`; see

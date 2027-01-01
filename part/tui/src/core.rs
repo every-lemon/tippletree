@@ -35,6 +35,10 @@ pub enum CoreCommand {
         request_id: u64,
         response: tipple_tools::ReviewResponse,
     },
+    ResolveSecondOpinion {
+        request_id: u64,
+        override_reason: Option<String>,
+    },
     SwitchModel { provider: String, model: String },
     RenameSession { id: String, title: String },
     SetAgent(String),
@@ -77,6 +81,39 @@ pub struct ReviewState {
     next_id: AtomicU64,
     events: std::sync::mpsc::Sender<AppEvent>,
     pending: Mutex<HashMap<u64, oneshot::Sender<ReviewResponse>>>,
+}
+
+pub struct SecondOpinionState {
+    next_id: AtomicU64,
+    events: std::sync::mpsc::Sender<AppEvent>,
+    pending: Mutex<HashMap<u64, oneshot::Sender<Option<String>>>>,
+}
+
+impl SecondOpinionState {
+    fn new(events: std::sync::mpsc::Sender<AppEvent>) -> Self {
+        Self {
+            next_id: AtomicU64::new(1),
+            events,
+            pending: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn request(&self, report: tipple_loop::SecondOpinionReport) -> oneshot::Receiver<Option<String>> {
+        let request_id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        let (tx, rx) = oneshot::channel();
+        self.pending.lock().unwrap().insert(request_id, tx);
+        let _ = self.events.send(AppEvent::SecondOpinionRequested {
+            request_id,
+            report,
+        });
+        rx
+    }
+
+    pub fn resolve(&self, request_id: u64, override_reason: Option<String>) {
+        if let Some(tx) = self.pending.lock().unwrap().remove(&request_id) {
+            let _ = tx.send(override_reason);
+        }
+    }
 }
 
 impl ReviewState {
@@ -511,6 +548,15 @@ pub fn agent_event_to_app_events(event: AgentEvent) -> Vec<AppEvent> {
         AgentEvent::ModelFallback { from, to, reason } => {
             vec![AppEvent::ModelFallback { from, to, reason }]
         }
+        AgentEvent::SecondOpinionStarted { provider, model } => {
+            vec![AppEvent::SecondOpinionStarted { provider, model }]
+        }
+        AgentEvent::SecondOpinionReport { report } => {
+            vec![AppEvent::SecondOpinionReport(report)]
+        }
+        AgentEvent::SecondOpinionWarning { message } => {
+            vec![AppEvent::SecondOpinionWarning(message)]
+        }
         AgentEvent::AutoContinue { .. } => Vec::new(),
         AgentEvent::BudgetWarning {
             scope,
@@ -626,6 +672,9 @@ fn subagent_text(event: &AgentEvent) -> String {
         AgentEvent::SafeguardBlocked {
             rule, decision, ..
         } => format!("\n⚠ safeguard {decision}: {rule}\n"),
+        AgentEvent::SecondOpinionStarted { .. }
+        | AgentEvent::SecondOpinionReport { .. }
+        | AgentEvent::SecondOpinionWarning { .. } => String::new(),
         AgentEvent::TodoUpdated { .. }
         | AgentEvent::ModelFallback { .. }
         | AgentEvent::AutoContinue { .. }
@@ -695,6 +744,7 @@ struct Worker {
     events: std::sync::mpsc::Sender<AppEvent>,
     approvals: Arc<ApprovalState>,
     reviews: Arc<ReviewState>,
+    second_opinions: Arc<SecondOpinionState>,
     commands: CommandResolver,
     titles: HashMap<String, String>,
     agent: String,
@@ -726,6 +776,7 @@ impl Worker {
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let approvals = Arc::new(ApprovalState::new(events.clone()));
         let reviews = Arc::new(ReviewState::new(events.clone()));
+        let second_opinions = Arc::new(SecondOpinionState::new(events.clone()));
         let permissions = Arc::new(Mutex::new(PermissionRuntime::new(&config, cwd.clone())));
         let commands = CommandLoader::from_env(&cwd).resolver();
         let agent_report = AgentLoader::from_env(&cwd).load();
@@ -742,6 +793,7 @@ impl Worker {
             events,
             approvals,
             reviews,
+            second_opinions,
             commands,
             titles: HashMap::new(),
             agent: "general".to_string(),
@@ -897,6 +949,7 @@ impl Worker {
                     turns: 0,
                     stop_reason: tipple_provider::StopReason::EndTurn,
                     permission_required: None,
+                    second_opinion: None,
                     session_id: Some(outcome.state.session_id),
                 })
             });
@@ -1040,7 +1093,9 @@ impl Worker {
                 tipple_safeguard::ConfirmerRef::new(Arc::new(ApprovalConfirmer {
                     approvals: self.approvals.clone(),
                 })),
-            );
+            )
+            .with_second_opinion_config(&self.config.second_opinion)
+            .with_fallback_models(self.config.general.fallback_models.clone());
         let spec = self.resolve_agent_spec(name);
         if let Some(extra) = spec.instructions {
             let base = tipple_loop::default_system_prompt(&tools.names());
@@ -1317,6 +1372,28 @@ impl Worker {
         }
         self.history = outcome.messages;
         self.refresh_workspace();
+        if let Some(report) = outcome.second_opinion {
+            if report.blocking {
+                let log_report = report.clone();
+                let rx = self.second_opinions.request(report);
+                let events = self.events.clone();
+                tokio::spawn(async move {
+                    if let Ok(decision) = rx.await {
+                        let message = match decision {
+                            Some(reason) => match tipple_loop::log_override(&log_report, &reason) {
+                                Ok(path) => format!(
+                                    "second opinion override logged to {}: {reason}",
+                                    path.display()
+                                ),
+                                Err(error) => format!("cannot log second opinion override: {error}"),
+                            },
+                            None => "second opinion findings acknowledged as resolved".to_string(),
+                        };
+                        let _ = events.send(AppEvent::Info(message));
+                    }
+                });
+            }
+        }
         self.emit(AppEvent::MessageCompleted);
     }
 
@@ -1816,6 +1893,14 @@ async fn run_worker(
                         }) => {
                             worker.reviews.resolve(request_id, response);
                         }
+                        Some(CoreCommand::ResolveSecondOpinion {
+                            request_id,
+                            override_reason,
+                        }) => {
+                            worker
+                                .second_opinions
+                                .resolve(request_id, override_reason);
+                        }
                         Some(CoreCommand::SwitchModel { provider, model }) => {
                             worker.switch_model(provider, model);
                         }
@@ -1890,6 +1975,14 @@ async fn run_worker(
                     response,
                 }) => {
                     worker.reviews.resolve(request_id, response);
+                }
+                Some(CoreCommand::ResolveSecondOpinion {
+                    request_id,
+                    override_reason,
+                }) => {
+                    worker
+                        .second_opinions
+                        .resolve(request_id, override_reason);
                 }
                 Some(CoreCommand::SwitchModel { provider, model }) => {
                     worker.switch_model(provider, model);

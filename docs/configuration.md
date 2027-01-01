@@ -426,6 +426,22 @@ See [long-session.md](long-session.md) for logs, reports, and resuming.
 
 See [review.md](review.md) for controls.
 
+### `[second_opinion]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `enabled` | bool | `false` | review completed diffs with a different model route |
+| `provider` | string | unset | reviewer provider (defaults to the role/session route) |
+| `model` | string | unset | reviewer model (must differ from the writer model to run) |
+| `trigger` | string | `"always"` | `always`, `diff_threshold`, or `commit_or_pr` |
+| `min_diff_lines` | integer | `40` | threshold for `diff_threshold` |
+| `blocking_severities` | array | `["critical", "high"]` | severities that require resolution or a logged override |
+| `timeout_secs` | integer | `45` | per-route reviewer timeout before falling back |
+| `fallback` | array | `[]` | optional `[[second_opinion.fallback]]` routes with `model`/`provider` |
+
+Reviewer routes reuse `[roles.reviewer]` and `[general].fallback_models`.
+See [review.md](review.md#second-opinion-review-gate) for controls.
+
 ### `[subagents]`
 
 | Key | Type | Default | Meaning |
