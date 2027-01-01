@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use std::time::Duration;
 
-use futures_util::future::join_all;
 use futures_util::stream::StreamExt;
+use futures_util::stream::{self, StreamExt};
 use serde_json::{json, Value};
 use tipple_config::Config as TippleConfig;
 use tipple_provider::{
@@ -69,6 +69,8 @@ impl PendingToolCall {
 fn route_fallback_eligible(error: &ProviderError) -> bool {
     !error.is_auth() && (error.is_context_overflow() || error.retryable())
 }
+
+const MAX_PARALLEL_READ_CALLS: usize = 4;
 
 pub struct AgentLoop {
     provider: Arc<dyn Provider>,
@@ -1818,18 +1820,28 @@ impl AgentLoop {
                         }
                     }
                 }
+                let call_index = futures.len();
                 futures.push(async move {
                     let execution = registry.execute(&call.name, args, &context).await;
-                    (call, execution, checkpoint_ids)
+                    (call_index, call, execution, checkpoint_ids)
                 });
             }
+            let total_calls = futures.len();
             let results = tokio::select! {
                 biased;
                 _ = cancel.cancelled() => {
                     stop_reason = StopReason::Cancelled;
                     break 'turns;
                 }
-                results = join_all(futures) => results,
+                results = async {
+                    let mut ordered: Vec<Option<(_, _, _)>> =
+                        (0..total_calls).map(|_| None).collect();
+                    let mut stream = stream::iter(futures).buffer_unordered(MAX_PARALLEL_READ_CALLS);
+                    while let Some((index, call, execution, checkpoint_ids)) = stream.next().await {
+                        ordered[index] = Some((call, execution, checkpoint_ids));
+                    }
+                    ordered.into_iter().flatten().collect::<Vec<_>>()
+                } => results,
             };
             hook_results.extend(results);
 
@@ -4904,5 +4916,88 @@ mod tests {
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         assert_eq!(outcome.stop_reason, StopReason::EndTurn);
         assert!(!audit.exists());
+    }
+
+    struct ConcurrencyTool {
+        name: &'static str,
+        active: Arc<AtomicUsize>,
+        max_active: Arc<AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl Tool for ConcurrencyTool {
+        fn name(&self) -> &str {
+            self.name
+        }
+
+        fn description(&self) -> &str {
+            "tracks concurrent executions"
+        }
+
+        fn input_schema(&self) -> Value {
+            json!({"type": "object"})
+        }
+
+        async fn execute(&self, input: Value, _ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+            let now = self.active.fetch_add(1, Ordering::SeqCst) + 1;
+            self.max_active.fetch_max(now, Ordering::SeqCst);
+            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+            self.active.fetch_sub(1, Ordering::SeqCst);
+            Ok(ToolOutput::new(
+                format!("{}:{}", self.name, input),
+                ToolDisplay::new(ToolKind::Other, self.name),
+            ))
+        }
+    }
+
+    #[tokio::test]
+    async fn bounds_parallel_tool_calls_and_preserves_result_order() {
+        let active = Arc::new(AtomicUsize::new(0));
+        let max_active = Arc::new(AtomicUsize::new(0));
+        let mut registry = ToolRegistry::new();
+        registry.register(Arc::new(ConcurrencyTool {
+            name: "read",
+            active: active.clone(),
+            max_active: max_active.clone(),
+        }));
+        registry.set_permission("read", Permission::Allow);
+        let registry = Arc::new(registry);
+        let mut turn = Vec::new();
+        for index in 0..6 {
+            turn.push(Ok(StreamEvent::ToolCallDone {
+                id: format!("call_{index}"),
+                name: "read".to_string(),
+                arguments: json!({"i": index}),
+            }));
+        }
+        turn.push(Ok(StreamEvent::Done {
+            stop_reason: StopReason::ToolUse,
+        }));
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![turn, text_events("done")],
+        ));
+        let agent = AgentLoop::new(provider, registry, LoopConfig::new("model"), ".");
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("many")], cancel);
+        let outcome = tokio::time::timeout(std::time::Duration::from_secs(5), handle)
+            .await
+            .expect("bounded tool execution timed out")
+            .unwrap();
+        let events = drain(&mut rx);
+        assert!(max_active.load(Ordering::SeqCst) <= MAX_PARALLEL_READ_CALLS);
+        let outputs: Vec<String> = events
+            .iter()
+            .filter_map(|event| match event {
+                AgentEvent::ToolOutput { id, content, .. } => Some((id.clone(), content.clone())),
+                _ => None,
+            })
+            .map(|(_, content)| content)
+            .collect();
+        assert_eq!(outputs.len(), 6);
+        for (index, content) in outputs.iter().enumerate() {
+            assert!(content.contains(&format!("\"i\":{index}")), "{content}");
+        }
+        assert_eq!(outcome.turns, 2);
     }
 }
