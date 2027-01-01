@@ -5000,8 +5000,9 @@ mod tests {
             .map(|line| {
                 line.spans
                     .iter()
-                    .map(|span| span.content.as_ref())
-                    .collect::<String>()
+                    .map(|span| span.content.to_string())
+                    .collect::<Vec<_>>()
+                    .join("")
             })
             .collect();
         let joined = rendered.join("\n");
