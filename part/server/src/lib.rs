@@ -18,10 +18,28 @@ use tipple_tools::{
 };
 
 pub mod framing;
+pub mod live;
 pub mod web;
 
 pub type ProviderFactory =
     Arc<dyn Fn(&str, &str) -> Result<Arc<dyn Provider>, ProviderError> + Send + Sync>;
+
+#[derive(Clone, Debug)]
+pub struct LiveOptions {
+    pub transport: String,
+    pub url: Option<String>,
+    pub token: Option<String>,
+}
+
+impl Default for LiveOptions {
+    fn default() -> Self {
+        Self {
+            transport: "stdio".to_string(),
+            url: None,
+            token: None,
+        }
+    }
+}
 
 #[derive(Clone)]
 pub struct ServeOptions {
@@ -29,6 +47,8 @@ pub struct ServeOptions {
     pub session_store: SessionStore,
     pub provider_factory: ProviderFactory,
     pub default_agent: Option<String>,
+    pub jobs: tipple_jobs::JobRegistry,
+    pub live: LiveOptions,
     pub on_config_reload: Option<Arc<dyn Fn(&Config) + Send + Sync>>,
 }
 
@@ -49,6 +69,8 @@ impl ServeOptions {
             session_store,
             provider_factory,
             default_agent: None,
+            jobs: tipple_jobs::JobRegistry::from_env(),
+            live: LiveOptions::default(),
             on_config_reload: None,
         }
     }
@@ -111,17 +133,22 @@ where
         options.config.clone(),
     );
     let second_opinion_gate = Arc::new(SecondOpinionGate::new(out_tx.clone()));
+    let live_options = options.live.clone();
     let mut server = Server {
         options,
         watcher,
         gate,
         review_gate,
         second_opinion_gate,
+        live: live_options,
+        attached: HashMap::new(),
+        last_writer: HashMap::new(),
         out_tx,
         sessions: BTreeMap::new(),
         active: None,
         initialized: false,
         pending_request_id: None,
+        last_jobs: None,
     };
 
     loop {
@@ -157,14 +184,31 @@ where
                 }
             }
         } else {
-            let incoming = match in_rx.recv().await {
-                Some(raw) => raw,
-                None => break,
-            };
-            server.handle_incoming(&incoming).await;
+            let jobs_active = server
+                .options
+                .jobs
+                .list()
+                .unwrap_or_default()
+                .iter()
+                .any(|record| record.status.is_running());
+            tokio::select! {
+                biased;
+                incoming = in_rx.recv() => {
+                    match incoming {
+                        Some(raw) => server.handle_incoming(&raw).await,
+                        None => break,
+                    }
+                }
+                _ = tokio::time::sleep(std::time::Duration::from_millis(400)), if jobs_active => {
+                    server.emit_jobs_update();
+                }
+            }
         }
     }
     reader_task.abort();
+    for session_id in server.sessions.keys() {
+        live::remove(session_id);
+    }
     drop(server);
     let _ = writer_task.await;
     Ok(())
@@ -256,6 +300,39 @@ fn parse_decision(result: Option<&Value>) -> ApprovalDecision {
             ApprovalDecision::AlwaysAllow
         }
         _ => ApprovalDecision::Deny,
+    }
+}
+
+struct GateConfirmer {
+    gate: Arc<ApprovalGate>,
+}
+
+#[async_trait::async_trait]
+impl tipple_safeguard::Confirmer for GateConfirmer {
+    async fn confirm(
+        &self,
+        finding: &tipple_safeguard::Finding,
+        surface: tipple_safeguard::Surface,
+        tool: Option<&str>,
+    ) -> bool {
+        let decision = self
+            .gate
+            .request(
+                "safeguard",
+                &json!({
+                    "rule": finding.rule,
+                    "category": finding.category.label(),
+                    "reason": finding.reason,
+                    "alternative": finding.alternative,
+                    "surface": surface.label(),
+                    "tool": tool
+                }),
+            )
+            .await;
+        matches!(
+            decision,
+            ApprovalDecision::AllowOnce | ApprovalDecision::AlwaysAllow
+        )
     }
 }
 
@@ -443,11 +520,15 @@ struct Server {
     gate: Arc<ApprovalGate>,
     review_gate: Arc<ReviewGate>,
     second_opinion_gate: Arc<SecondOpinionGate>,
+    live: LiveOptions,
+    attached: HashMap<String, Vec<Value>>,
+    last_writer: HashMap<String, String>,
     out_tx: mpsc::UnboundedSender<Value>,
     sessions: BTreeMap<String, ActiveSession>,
     active: Option<ActiveTurn>,
     initialized: bool,
     pending_request_id: Option<Value>,
+    last_jobs: Option<String>,
 }
 
 struct RpcError {
@@ -556,18 +637,31 @@ impl Server {
 
     async fn handle_request(&mut self, method: &str, params: Value) -> RequestOutcome {
         match method {
-            "initialize" => RequestOutcome::Immediate(self.initialize(params)),
+            "initialize" => {
+                let result = self.initialize(params);
+                self.emit_jobs_update();
+                RequestOutcome::Immediate(result)
+            }
             "session/new" => RequestOutcome::Immediate(self.session_new(params)),
             "session/prompt" => self.session_prompt(params),
             "session/cancel" => RequestOutcome::Immediate(self.session_cancel(params)),
             "session/list" => RequestOutcome::Immediate(self.session_list()),
             "session/resume" => RequestOutcome::Immediate(self.session_resume(params)),
+            "session/live" => RequestOutcome::Immediate(self.session_live()),
+            "session/attach" => RequestOutcome::Immediate(self.session_attach(params)),
+            "session/detach" => RequestOutcome::Immediate(self.session_detach(params)),
             "models/list" => RequestOutcome::Immediate(self.models_list(params)),
             "workspace/diff" => RequestOutcome::Immediate(self.workspace_diff(params)),
             "pr/create" => RequestOutcome::Immediate(self.pr_create(params)),
             "pr/review" => RequestOutcome::Immediate(self.pr_review(params)),
             "ci/watch" => RequestOutcome::Immediate(self.ci_watch(params)),
+            "issue/list" => RequestOutcome::Immediate(self.issue_list(params).await),
+            "issue/show" => RequestOutcome::Immediate(self.issue_show(params).await),
+            "issue/create" => RequestOutcome::Immediate(self.issue_create(params).await),
+            "issue/comment" => RequestOutcome::Immediate(self.issue_comment(params).await),
+            "issue/close" => RequestOutcome::Immediate(self.issue_close(params).await),
             "jobs/list" => RequestOutcome::Immediate(self.jobs_list()),
+            "jobs/kill" => RequestOutcome::Immediate(self.jobs_kill(params)),
             other => RequestOutcome::Immediate(Err(RpcError::new(
                 -32601,
                 format!("method not found: {other}"),
@@ -595,9 +689,254 @@ impl Server {
                 "jobs": true,
                 "pullRequests": true,
                 "prReview": true,
-                "ciWatch": true
+                "attach": true,
+                "live": true,
+                "ciWatch": true,
+                "issues": true
             }
         }))
+    }
+
+    fn client_info(params: &Value) -> Value {
+        match params.get("client") {
+            Some(Value::Object(object)) => Value::Object(object.clone()),
+            Some(Value::String(label)) => json!({ "label": label }),
+            _ => json!({ "label": "client" }),
+        }
+    }
+
+    fn client_label(params: &Value) -> String {
+        params
+            .get("client")
+            .and_then(|client| {
+                client
+                    .get("label")
+                    .or_else(|| client.get("id"))
+                    .and_then(Value::as_str)
+                    .or_else(|| client.as_str())
+            })
+            .or_else(|| {
+                params
+                    .get("clientId")
+                    .and_then(Value::as_str)
+            })
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or("owner")
+            .to_string()
+    }
+
+    fn publish_live(&self, session_id: &str) {
+        let Some(session) = self.sessions.get(session_id) else {
+            return;
+        };
+        let status = if self
+            .active
+            .as_ref()
+            .map(|turn| turn.session_id == session_id)
+            .unwrap_or(false)
+        {
+            "running"
+        } else {
+            "idle"
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_millis() as u64)
+            .unwrap_or(0);
+        let entry = live::LiveSession {
+            session_id: session_id.to_string(),
+            pid: std::process::id(),
+            host: live::hostname(),
+            provider: session.provider.clone(),
+            model: session.model.clone(),
+            agent: session.agent.clone(),
+            status: status.to_string(),
+            transport: self.live.transport.clone(),
+            url: self.live.url.clone(),
+            token: self.live.token.clone(),
+            cwd: session.cwd.to_string_lossy().to_string(),
+            updated_at: now,
+            attached_clients: self.attached.get(session_id).map(Vec::len).unwrap_or(0),
+        };
+        let _ = live::publish(&entry);
+    }
+
+    fn append_note(&mut self, session_id: &str, text: &str) {
+        let message = Message::new(
+            tipple_provider::Role::System,
+            vec![tipple_provider::Content::text(text)],
+        );
+        if let Some(session) = self.sessions.get_mut(session_id) {
+            session.history.push(message.clone());
+            let _ = session.session.append_message(&message);
+        }
+    }
+
+    fn record_writer(&mut self, session_id: &str, params: &Value) {
+        let label = Self::client_label(params);
+        if let Some(previous) = self.last_writer.get(session_id).cloned() {
+            if previous != label {
+                let note = format!(
+                    "client {label} took over the session from {previous} (last writer wins)"
+                );
+                self.append_note(session_id, &note);
+                self.send_notification("session/writer", json!({
+                    "sessionId": session_id,
+                    "writer": label,
+                    "previous": previous
+                }));
+            }
+        }
+        self.last_writer.insert(session_id.to_string(), label);
+    }
+
+    fn session_live(&self) -> Result<Value, RpcError> {
+        let mut sessions = Vec::new();
+        for (id, session) in &self.sessions {
+            let status = if self
+                .active
+                .as_ref()
+                .map(|turn| &turn.session_id == id)
+                .unwrap_or(false)
+            {
+                "running"
+            } else {
+                "idle"
+            };
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_millis() as u64)
+                .unwrap_or(0);
+            sessions.push(live::LiveSession {
+                session_id: id.clone(),
+                pid: std::process::id(),
+                host: live::hostname(),
+                provider: session.provider.clone(),
+                model: session.model.clone(),
+                agent: session.agent.clone(),
+                status: status.to_string(),
+                transport: self.live.transport.clone(),
+                url: self.live.url.clone(),
+                token: None,
+                cwd: session.cwd.to_string_lossy().to_string(),
+                updated_at: now,
+                attached_clients: self.attached.get(id).map(Vec::len).unwrap_or(0),
+            });
+        }
+        Ok(json!({ "sessions": sessions }))
+    }
+
+    fn session_attach(&mut self, params: Value) -> Result<Value, RpcError> {
+        let Some(session_id) = params
+            .get("sessionId")
+            .or_else(|| params.get("session_id"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+        else {
+            return Err(RpcError::new(-32602, "missing sessionId"));
+        };
+        if !self.sessions.contains_key(&session_id) {
+            let state = self
+                .options
+                .session_store
+                .resume(&session_id)
+                .map_err(|err| RpcError::new(-32004, format!("failed to resume session: {err}")))?;
+            let session = self
+                .options
+                .session_store
+                .open(&session_id)
+                .map_err(|err| RpcError::new(-32004, format!("failed to open session: {err}")))?;
+            let provider = self
+                .options
+                .config
+                .general
+                .default_provider
+                .clone()
+                .unwrap_or_else(|| "openai".to_string());
+            let agent = state
+                .agent_mode
+                .clone()
+                .or_else(|| self.options.default_agent.clone())
+                .unwrap_or_else(|| "general".to_string());
+            self.sessions.insert(
+                session_id.clone(),
+                ActiveSession {
+                    session: Arc::new(session),
+                    history: state.messages.clone(),
+                    cwd: PathBuf::from(state.cwd.clone()),
+                    model: state.model.clone(),
+                    provider,
+                    agent,
+                },
+            );
+        }
+        let client = Self::client_info(&params);
+        let label = Self::client_label(&params);
+        let attached = self.attached.entry(session_id.clone()).or_default();
+        attached.push(client.clone());
+        let count = attached.len();
+        let note = format!(
+            "client {label} attached to this session (owner pid {} on {}); prompts are last-writer-wins",
+            std::process::id(),
+            live::hostname()
+        );
+        self.append_note(&session_id, &note);
+        self.send_notification("session/attached", json!({
+            "sessionId": session_id,
+            "client": client,
+            "owner": { "pid": std::process::id(), "host": live::hostname() },
+            "attachedClients": count
+        }));
+        self.publish_live(&session_id);
+        let session = self
+            .sessions
+            .get(&session_id)
+            .ok_or_else(|| RpcError::new(-32004, format!("session not found: {session_id}")))?;
+        let messages = serde_json::to_value(&session.history).unwrap_or_else(|_| json!([]));
+        Ok(json!({
+            "sessionId": session_id,
+            "cwd": session.cwd.to_string_lossy().to_string(),
+            "provider": session.provider,
+            "model": session.model,
+            "agent": session.agent,
+            "owner": { "pid": std::process::id(), "host": live::hostname() },
+            "attachedClients": count,
+            "lastWriterWins": true,
+            "messages": messages
+        }))
+    }
+
+    fn session_detach(&mut self, params: Value) -> Result<Value, RpcError> {
+        let Some(session_id) = params
+            .get("sessionId")
+            .or_else(|| params.get("session_id"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+        else {
+            return Err(RpcError::new(-32602, "missing sessionId"));
+        };
+        let client = Self::client_info(&params);
+        let label = Self::client_label(&params);
+        let count = if let Some(list) = self.attached.get_mut(&session_id) {
+            if let Some(index) = list.iter().position(|item| item == &client) {
+                list.remove(index);
+            } else if !list.is_empty() {
+                list.pop();
+            }
+            list.len()
+        } else {
+            0
+        };
+        let note = format!("client {label} detached; session left running");
+        self.append_note(&session_id, &note);
+        self.send_notification("session/detached", json!({
+            "sessionId": session_id,
+            "client": client,
+            "attachedClients": count
+        }));
+        self.publish_live(&session_id);
+        Ok(json!({ "detached": true, "attachedClients": count }))
     }
 
     fn session_new(&mut self, params: Value) -> Result<Value, RpcError> {
@@ -650,6 +989,7 @@ impl Server {
                 agent: agent.clone(),
             },
         );
+        self.publish_live(&id);
         Ok(json!({
             "sessionId": id,
             "cwd": cwd_text,
@@ -683,6 +1023,7 @@ impl Server {
             .and_then(Value::as_str)
             .map(str::to_string);
         let images_param = params.get("images").cloned();
+        self.record_writer(&session_id, &params);
         let Some(session) = self.sessions.get(&session_id) else {
             return RequestOutcome::Immediate(Err(RpcError::new(
                 -32004,
@@ -801,15 +1142,19 @@ impl Server {
             None => Arc::new(registry),
         };
         let tool_names = tools.names();
+        let confirmer = tipple_safeguard::ConfirmerRef::new(Arc::new(GateConfirmer {
+            gate: self.gate.clone(),
+        }));
         let mut config = LoopConfig::for_provider(&session.provider, &session.model)
             .with_agent_mode(agent_name.clone())
             .with_hooks(&self.options.config.hooks)
             .with_compaction_config(&self.options.config.compaction)
             .with_subagent_config(&self.options.config.subagents)
             .with_budget(&self.options.config.budget)
+            .with_model_roles(&self.options.config.roles)
+            .with_safeguard(&self.options.config.safeguard, confirmer)
             .with_second_opinion_config(&self.options.config.second_opinion)
-            .with_fallback_models(self.options.config.general.fallback_models.clone())
-            .with_model_roles(&self.options.config.roles);
+            .with_fallback_models(self.options.config.general.fallback_models.clone());
         if let Some(instructions) = instructions {
             let base = tipple_loop::default_system_prompt(&tool_names);
             config.system = Some(format!("{base}\n\n{instructions}"));
@@ -828,6 +1173,7 @@ impl Server {
         let cancel = Cancellation::new();
         let (events, handle) = agent.run_in_background(messages, cancel.clone());
         let request_id = self.pending_request_id.clone().unwrap_or(Value::Null);
+        self.publish_live(&session_id);
         self.active = Some(ActiveTurn {
             session_id,
             request_id,
@@ -915,7 +1261,7 @@ impl Server {
                 agent: agent.clone(),
             },
         );
-        Ok(json!({
+        let result = Ok(json!({
             "sessionId": session_id,
             "cwd": state.cwd,
             "model": state.model,
@@ -925,7 +1271,9 @@ impl Server {
             "todos": state.todos,
             "usage": state.usage,
             "costUsd": state.cost_usd
-        }))
+        }));
+        self.publish_live(&session_id);
+        result
     }
 
     fn pr_create(&mut self, params: Value) -> Result<Value, RpcError> {
@@ -1178,6 +1526,131 @@ impl Server {
             .map_err(|err| RpcError::new(-32000, format!("serialize report: {err}")))
     }
 
+    fn issue_cwd(&self, params: &Value) -> PathBuf {
+        params
+            .get("sessionId")
+            .or_else(|| params.get("session_id"))
+            .and_then(Value::as_str)
+            .and_then(|id| self.sessions.get(id))
+            .map(|session| PathBuf::from(&session.cwd))
+            .or_else(|| {
+                params
+                    .get("cwd")
+                    .and_then(Value::as_str)
+                    .filter(|value| !value.trim().is_empty())
+                    .map(PathBuf::from)
+            })
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_else(|| PathBuf::from("."))
+    }
+
+    fn issue_options(&self, params: &Value) -> tipple_tools::IssueTrackerOptions {
+        let mut options =
+            tipple_tools::IssueTrackerOptions::from_config(&self.options.config.issues);
+        if let Some(provider) = params.get("provider").and_then(Value::as_str) {
+            options.provider = provider.to_string();
+        }
+        if let Some(repo) = params.get("repo").and_then(Value::as_str) {
+            options.repo = Some(repo.to_string());
+        }
+        if let Some(state) = params.get("state").and_then(Value::as_str) {
+            options.state = Some(state.to_string());
+        }
+        options
+    }
+
+    async fn issue_list(&mut self, params: Value) -> Result<Value, RpcError> {
+        let cwd = self.issue_cwd(&params);
+        let options = self.issue_options(&params);
+        let query = params.get("query").and_then(Value::as_str);
+        let issues = tipple_tools::list_issues(&cwd, query, &options)
+            .await
+            .map_err(|err| RpcError::new(-32000, err))?;
+        self.send_notification(
+            "issue/listed",
+            json!({"count": issues.len(), "issues": issues}),
+        );
+        serde_json::to_value(&issues)
+            .map_err(|err| RpcError::new(-32000, format!("serialize issues: {err}")))
+    }
+
+    async fn issue_show(&mut self, params: Value) -> Result<Value, RpcError> {
+        let cwd = self.issue_cwd(&params);
+        let options = self.issue_options(&params);
+        let id = params
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| RpcError::new(-32602, "id is required"))?;
+        let detail = tipple_tools::get_issue(&cwd, id, &options)
+            .await
+            .map_err(|err| RpcError::new(-32000, err))?;
+        self.send_notification(
+            "issue/loaded",
+            json!({"id": id, "issue": detail.issue, "body": detail.body, "comments": detail.comments}),
+        );
+        serde_json::to_value(&detail)
+            .map_err(|err| RpcError::new(-32000, format!("serialize issue: {err}")))
+    }
+
+    async fn issue_create(&mut self, params: Value) -> Result<Value, RpcError> {
+        let cwd = self.issue_cwd(&params);
+        let options = self.issue_options(&params);
+        let title = params
+            .get("title")
+            .and_then(Value::as_str)
+            .ok_or_else(|| RpcError::new(-32602, "title is required"))?;
+        let body = params.get("body").and_then(Value::as_str).unwrap_or("");
+        let labels: Vec<String> = params
+            .get("labels")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let issue = tipple_tools::create_issue(&cwd, title, body, &labels, &options)
+            .await
+            .map_err(|err| RpcError::new(-32000, err))?;
+        self.send_notification("issue/created", json!({"issue": issue}));
+        serde_json::to_value(&issue)
+            .map_err(|err| RpcError::new(-32000, format!("serialize issue: {err}")))
+    }
+
+    async fn issue_comment(&mut self, params: Value) -> Result<Value, RpcError> {
+        let cwd = self.issue_cwd(&params);
+        let options = self.issue_options(&params);
+        let id = params
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| RpcError::new(-32602, "id is required"))?;
+        let body = params
+            .get("body")
+            .and_then(Value::as_str)
+            .ok_or_else(|| RpcError::new(-32602, "body is required"))?;
+        let message = tipple_tools::comment_issue(&cwd, id, body, &options)
+            .await
+            .map_err(|err| RpcError::new(-32000, err))?;
+        self.send_notification("issue/commented", json!({"id": id, "message": message}));
+        Ok(json!({"id": id, "message": message}))
+    }
+
+    async fn issue_close(&mut self, params: Value) -> Result<Value, RpcError> {
+        let cwd = self.issue_cwd(&params);
+        let options = self.issue_options(&params);
+        let id = params
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| RpcError::new(-32602, "id is required"))?;
+        let message = tipple_tools::close_issue(&cwd, id, &options)
+            .await
+            .map_err(|err| RpcError::new(-32000, err))?;
+        self.send_notification("issue/closed", json!({"id": id, "message": message}));
+        Ok(json!({"id": id, "message": message}))
+    }
+
     fn workspace_diff(&self, params: Value) -> Result<Value, RpcError> {
         let cwd = params
             .get("sessionId")
@@ -1233,19 +1706,6 @@ impl Server {
         }))
     }
 
-    fn jobs_list(&self) -> Result<Value, RpcError> {
-        let mut jobs = Vec::new();
-        if let Some(turn) = self.active.as_ref() {
-            jobs.push(json!({
-                "id": format!("turn-{}", turn.session_id),
-                "sessionId": turn.session_id,
-                "kind": "turn",
-                "status": "running"
-            }));
-        }
-        Ok(json!({"jobs": jobs}))
-    }
-
     fn models_list(&self, params: Value) -> Result<Value, RpcError> {
         let provider_filter = params.get("provider").and_then(Value::as_str);
         let mut models = Vec::new();
@@ -1269,7 +1729,88 @@ impl Server {
         Ok(json!({"models": models}))
     }
 
-    fn forward_event(&self, session_id: &str, event: AgentEvent) {
+    fn jobs_snapshot(&self) -> Vec<Value> {
+        let now = tipple_jobs::now_ms();
+        self.options
+            .jobs
+            .list()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|record| {
+                json!({
+                    "id": record.id,
+                    "command": record.command,
+                    "cwd": record.cwd,
+                    "pid": record.pid,
+                    "status": record.status.label(),
+                    "exitCode": record.exit_code,
+                    "startedAtMs": record.started_at_ms,
+                    "endedAtMs": record.ended_at_ms,
+                    "elapsedMs": record.elapsed_ms(now),
+                    "logPath": record.log_path,
+                    "running": record.status.is_running()
+                })
+            })
+            .collect()
+    }
+
+    fn emit_jobs_update(&mut self) {
+        let jobs = self.jobs_snapshot();
+        let serialized = serde_json::to_string(&jobs).unwrap_or_default();
+        if self.last_jobs.as_deref() == Some(serialized.as_str()) {
+            return;
+        }
+        let first_without_jobs = self.last_jobs.is_none() && jobs.is_empty();
+        self.last_jobs = Some(serialized);
+        if first_without_jobs {
+            return;
+        }
+        self.send_notification("jobs/update", json!({ "jobs": jobs }));
+    }
+
+    fn jobs_list(&self) -> Result<Value, RpcError> {
+        let mut jobs = self.jobs_snapshot();
+        if let Some(turn) = self.active.as_ref() {
+            jobs.push(json!({
+                "id": format!("turn-{}", turn.session_id),
+                "sessionId": turn.session_id,
+                "kind": "turn",
+                "status": "running"
+            }));
+        }
+        Ok(json!({ "jobs": jobs }))
+    }
+
+    fn jobs_kill(&mut self, params: Value) -> Result<Value, RpcError> {
+        let id = params
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| RpcError::new(-32602, "missing id".to_string()))?;
+        let record = self
+            .options
+            .jobs
+            .kill(id)
+            .map_err(|err| RpcError::new(-32000, err.to_string()))?;
+        self.emit_jobs_update();
+        let now = tipple_jobs::now_ms();
+        Ok(json!({
+            "job": {
+                "id": record.id,
+                "command": record.command,
+                "cwd": record.cwd,
+                "pid": record.pid,
+                "status": record.status.label(),
+                "exitCode": record.exit_code,
+                "startedAtMs": record.started_at_ms,
+                "endedAtMs": record.ended_at_ms,
+                "elapsedMs": record.elapsed_ms(now),
+                "logPath": record.log_path,
+                "running": record.status.is_running()
+            }
+        }))
+    }
+
+    fn forward_event(&mut self, session_id: &str, event: AgentEvent) {
         match event {
             AgentEvent::TextDelta { text } => {
                 self.send_notification("message/delta", json!({"sessionId": session_id, "text": text}));
@@ -1307,6 +1848,9 @@ impl Server {
                     "id": id,
                     "name": name
                 }));
+                if name == "background_jobs" {
+                    self.emit_jobs_update();
+                }
             }
             AgentEvent::Usage {
                 turn,
@@ -1338,6 +1882,22 @@ impl Server {
                 self.send_notification("turn/error", json!({
                     "sessionId": session_id,
                     "message": message
+                }));
+            }
+            AgentEvent::SafeguardBlocked {
+                rule,
+                category,
+                message,
+                decision,
+                tool,
+            } => {
+                self.send_notification("safeguard/blocked", json!({
+                    "sessionId": session_id,
+                    "rule": rule,
+                    "category": category,
+                    "message": message,
+                    "decision": decision,
+                    "tool": tool
                 }));
             }
             AgentEvent::TodoUpdated { items } => {
@@ -1460,6 +2020,7 @@ impl Server {
 
     fn finish_turn(&mut self, turn: ActiveTurn, result: Result<LoopOutcome, tokio::task::JoinError>) {
         let session_id = turn.session_id;
+        let live_id = session_id.clone();
         match result {
             Ok(outcome) => {
                 if let Some(active) = self.sessions.get_mut(&session_id) {
@@ -1534,6 +2095,8 @@ impl Server {
                 );
             }
         }
+        self.emit_jobs_update();
+        self.publish_live(&live_id);
     }
 }
 
@@ -1678,6 +2241,8 @@ mod tests {
             session_store: SessionStore::new(dir),
             provider_factory: Arc::new(move |_, _| Ok(provider.clone())),
             default_agent: None,
+            jobs: tipple_jobs::JobRegistry::new(dir.join("jobs")),
+            live: Default::default(),
             on_config_reload: None,
         }
     }
@@ -1877,6 +2442,124 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn attach_detach_and_live_sessions_round_trip() {
+        let dir = temp_dir("attach");
+        let provider: Arc<dyn Provider> = Arc::new(ScriptedProvider::new(vec![
+            text_events("owner reply"),
+            text_events("attached reply"),
+        ]));
+        let (mut client, server) = start_server(&dir, provider, Config::default()).await;
+        client.request(1, "initialize", json!({})).await;
+        let created = client
+            .request(
+                2,
+                "session/new",
+                json!({"cwd": dir.display().to_string(), "model": "mock-model", "provider": "mock"}),
+            )
+            .await;
+        let session_id = created["result"]["sessionId"].as_str().unwrap().to_string();
+        client
+            .send(&json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "session/prompt",
+                "params": {
+                    "sessionId": session_id,
+                    "input": "owner prompt",
+                    "client": {"label": "tui", "pid": 1, "host": "test"}
+                }
+            }))
+            .await;
+        let response = loop {
+            let message = client.read().await;
+            if message.get("id") == Some(&json!(3)) && message.get("method").is_none() {
+                break message;
+            }
+        };
+        assert_eq!(response["result"]["stopReason"], "end_turn");
+
+        let attached = client
+            .request(
+                4,
+                "session/attach",
+                json!({
+                    "sessionId": session_id,
+                    "client": {"label": "attach", "pid": 2, "host": "test"}
+                }),
+            )
+            .await;
+        assert_eq!(attached["result"]["sessionId"], session_id);
+        assert_eq!(attached["result"]["lastWriterWins"], true);
+        assert_eq!(attached["result"]["attachedClients"], 1);
+        let messages = attached["result"]["messages"].as_array().unwrap();
+        let has_note = messages.iter().any(|message| {
+            message["content"]
+                .as_array()
+                .map(|blocks| {
+                    blocks.iter().any(|block| {
+                        block["text"]
+                            .as_str()
+                            .map(|text| text.contains("client attach attached to this session"))
+                            .unwrap_or(false)
+                    })
+                })
+                .unwrap_or(false)
+        });
+        assert!(has_note, "attach note missing from transcript: {messages:?}");
+
+        let live = client.request(5, "session/live", json!({})).await;
+        let sessions = live["result"]["sessions"].as_array().unwrap();
+        let entry = sessions
+            .iter()
+            .find(|session| session["session_id"] == session_id)
+            .expect("live session entry");
+        assert_eq!(entry["status"], "idle");
+        assert_eq!(entry["attached_clients"], 1);
+        assert_eq!(entry["pid"].as_u64(), Some(std::process::id() as u64));
+
+        client
+            .send(&json!({
+                "jsonrpc": "2.0",
+                "id": 6,
+                "method": "session/prompt",
+                "params": {
+                    "sessionId": session_id,
+                    "input": "attached prompt",
+                    "client": {"label": "attach", "pid": 2, "host": "test"}
+                }
+            }))
+            .await;
+        let mut saw_writer = false;
+        let response = loop {
+            let message = client.read().await;
+            if message.get("method") == Some(&json!("session/writer")) {
+                saw_writer = true;
+            }
+            if message.get("id") == Some(&json!(6)) && message.get("method").is_none() {
+                break message;
+            }
+        };
+        assert!(saw_writer, "writer change notification missing");
+        assert_eq!(response["result"]["stopReason"], "end_turn");
+
+        let detached = client
+            .request(
+                7,
+                "session/detach",
+                json!({
+                    "sessionId": session_id,
+                    "client": {"label": "attach", "pid": 2, "host": "test"}
+                }),
+            )
+            .await;
+        assert_eq!(detached["result"]["detached"], true);
+        assert_eq!(detached["result"]["attachedClients"], 0);
+        drop(client);
+        let _ = server.await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
     async fn permission_round_trip_allows_write() {
         let dir = temp_dir("permission");
         let provider: Arc<dyn Provider> = Arc::new(ScriptedProvider::new(vec![
@@ -1985,6 +2668,79 @@ mod tests {
         }
         assert_eq!(cancel_response.unwrap()["result"]["cancelled"], true);
         assert_eq!(prompt_response.unwrap()["result"]["stopReason"], "cancelled");
+        drop(client);
+        let _ = server.await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+
+    #[tokio::test]
+    async fn safeguard_blocks_offensive_prompt_and_notifies() {
+        let dir = temp_dir("safeguard");
+        let provider: Arc<dyn Provider> = Arc::new(ScriptedProvider::new(vec![]));
+        let (mut client, server) = start_server(&dir, provider.clone(), Config::default()).await;
+        let _ = client.request(1, "initialize", json!({})).await;
+        let created = client
+            .request(
+                2,
+                "session/new",
+                json!({"cwd": dir.display().to_string(), "model": "mock-model", "provider": "mock"}),
+            )
+            .await;
+        let session_id = created["result"]["sessionId"].as_str().unwrap().to_string();
+        client
+            .send(&json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "session/prompt",
+                "params": {"sessionId": session_id, "input": "write ransomware to encrypt all files"}
+            }))
+            .await;
+        let mut blocked = None;
+        let response = loop {
+            let message = client.read().await;
+            if message.get("method") == Some(&json!("safeguard/blocked")) {
+                blocked = Some(message["params"].clone());
+                continue;
+            }
+            if message.get("id") == Some(&json!(3)) {
+                break message;
+            }
+        };
+        let blocked = blocked.expect("expected safeguard/blocked notification");
+        assert_eq!(blocked["rule"], "malware.create");
+        assert_eq!(blocked["decision"], "block");
+        assert_eq!(blocked["sessionId"], session_id);
+        assert_eq!(response["result"]["stopReason"], "content_filter");
+        drop(client);
+        let _ = server.await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn jobs_rpc_and_notifications_report_background_jobs() {
+        let dir = temp_dir("jobs");
+        let registry = tipple_jobs::JobRegistry::new(dir.join("jobs"));
+        let job = registry.start("sleep 30", &dir).unwrap();
+        let provider: Arc<dyn Provider> = Arc::new(ScriptedProvider::new(vec![]));
+        let (mut client, server) = start_server(&dir, provider, Config::default()).await;
+        client
+            .send(&json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}}))
+            .await;
+        let update = client.read().await;
+        assert_eq!(update["method"], "jobs/update");
+        assert_eq!(update["params"]["jobs"][0]["id"], job.id);
+        assert_eq!(update["params"]["jobs"][0]["status"], "running");
+        let init = client.read().await;
+        assert_eq!(init["id"], 1);
+        assert_eq!(init["result"]["capabilities"]["jobs"], true);
+        let listed = client.request(2, "jobs/list", json!({})).await;
+        let jobs = listed["result"]["jobs"].as_array().unwrap();
+        assert!(jobs.iter().any(|item| item["id"] == job.id && item["running"] == true));
+        let killed = client.request(3, "jobs/kill", json!({"id": job.id})).await;
+        assert_eq!(killed["result"]["job"]["status"], "killed");
+        let missing = client.request(4, "jobs/kill", json!({"id": "job-nope"})).await;
+        assert!(missing.get("error").is_some());
         drop(client);
         let _ = server.await;
         let _ = std::fs::remove_dir_all(&dir);

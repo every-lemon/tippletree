@@ -305,14 +305,17 @@ mod tests {
             subagents: Default::default(),
             hooks: Default::default(),
             review: Default::default(),
+            safeguard: Default::default(),
             second_opinion: Default::default(),
             auto_pr: Default::default(),
             pr_review: Default::default(),
             ci_watch: Default::default(),
+            issues: Default::default(),
             long_session: Default::default(),
             sessions: Default::default(),
             budget: Default::default(),
             roles: Default::default(),
+            semantic_search: Default::default(),
             keys: Default::default(),
         };
         for (name, entry) in providers {

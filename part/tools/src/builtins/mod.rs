@@ -1,9 +1,12 @@
 pub mod apply_patch;
+pub mod ast;
 pub mod diagnostics;
 pub mod edit;
 pub mod git;
 pub mod glob;
+pub mod issues;
 pub mod grep;
+pub mod jobs;
 pub mod lsp;
 pub mod memory;
 pub mod quality;
@@ -58,6 +61,7 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(git::GitRebaseTool),
         Arc::new(git::GitWorktreeTool),
         Arc::new(git::GitPrTool),
+        Arc::new(jobs::BackgroundJobsTool::new()),
         Arc::new(rust::RustProjectTool),
         Arc::new(rust::RustCheckTool),
         Arc::new(rust::CargoTaskTool),
@@ -67,5 +71,14 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(snapshot::SnapshotTool::default()),
         Arc::new(quality::LintTool),
         Arc::new(quality::CoverageTool),
+        Arc::new(ast::AstSearchTool),
+        Arc::new(ast::AstEditTool),
+        Arc::new(issues::IssueListTool),
+        Arc::new(issues::IssueShowTool),
+        Arc::new(issues::IssueCreateTool),
+        Arc::new(issues::IssueCommentTool),
+        Arc::new(issues::IssueCloseTool),
+        Arc::new(issues::IssueLabelTool),
+        Arc::new(issues::IssueAssignTool),
     ]
 }

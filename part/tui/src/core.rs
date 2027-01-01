@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
-use serde_json::Value;
+use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot};
 use tipple_config::{
     AgentDefinition, AgentLoader, CommandLoader, CommandResolver, Config, HookEvent, Permission,
@@ -62,6 +62,7 @@ pub enum CoreCommand {
     CreatePr { title: Option<String> },
     ReviewPr { number: u64, apply: bool },
     WatchCi { number: u64, once: bool, fix: bool },
+    IssueCommand(String),
     RefreshSessions,
     DeleteSession(String),
     SaveProvider {
@@ -152,6 +153,36 @@ impl ChangeReviewer for ReviewState {
         let rx = self.request(change);
         rx.await
             .unwrap_or_else(|_| ReviewResponse::reject_all(change.hunks.len()))
+    }
+}
+
+struct ApprovalConfirmer {
+    approvals: Arc<ApprovalState>,
+}
+
+#[async_trait::async_trait]
+impl tipple_safeguard::Confirmer for ApprovalConfirmer {
+    async fn confirm(
+        &self,
+        finding: &tipple_safeguard::Finding,
+        surface: tipple_safeguard::Surface,
+        tool: Option<&str>,
+    ) -> bool {
+        let rx = self.approvals.request(
+            "safeguard",
+            &json!({
+                "rule": finding.rule,
+                "category": finding.category.label(),
+                "reason": finding.reason,
+                "alternative": finding.alternative,
+                "surface": surface.label(),
+                "tool": tool
+            }),
+        );
+        match rx.await {
+            Ok(ApprovalDecision::AllowOnce) | Ok(ApprovalDecision::AlwaysAllow) => true,
+            _ => false,
+        }
     }
 }
 
@@ -595,6 +626,19 @@ pub fn agent_event_to_app_events(event: AgentEvent) -> Vec<AppEvent> {
                 vec![AppEvent::TurnError(message)]
             }
         }
+        AgentEvent::SafeguardBlocked {
+            rule,
+            category,
+            message,
+            decision,
+            tool,
+        } => vec![AppEvent::SafeguardBlocked {
+            rule,
+            category,
+            message,
+            decision,
+            tool,
+        }],
     }
 }
 
@@ -633,6 +677,9 @@ fn subagent_text(event: &AgentEvent) -> String {
         AgentEvent::Usage { .. }
         | AgentEvent::ContextUsage { .. }
         | AgentEvent::TurnStarted { .. } => String::new(),
+        AgentEvent::SafeguardBlocked {
+            rule, decision, ..
+        } => format!("\n⚠ safeguard {decision}: {rule}\n"),
         AgentEvent::SecondOpinionStarted { .. }
         | AgentEvent::SecondOpinionReport { .. }
         | AgentEvent::SecondOpinionWarning { .. } => String::new(),
@@ -1058,6 +1105,12 @@ impl Worker {
     fn agent_loop_config(&self, name: &str, tools: &ToolRegistry) -> LoopConfig {
         let mut loop_config = LoopConfig::for_provider(&self.provider, &self.model)
             .with_model_roles(&self.config.roles)
+            .with_safeguard(
+                &self.config.safeguard,
+                tipple_safeguard::ConfirmerRef::new(Arc::new(ApprovalConfirmer {
+                    approvals: self.approvals.clone(),
+                })),
+            )
             .with_second_opinion_config(&self.config.second_opinion)
             .with_fallback_models(self.config.general.fallback_models.clone());
         let spec = self.resolve_agent_spec(name);
@@ -1542,6 +1595,37 @@ impl Worker {
         self.refresh_workspace();
     }
 
+    fn issue_command(&mut self, raw: String) {
+        let options = tipple_tools::IssueTrackerOptions::from_config(&self.config.issues);
+        let trimmed = raw.trim().to_string();
+        let cwd = self.cwd.clone();
+        let result = tokio::task::block_in_place(|| {
+            let handle = tokio::runtime::Handle::current();
+            handle.block_on(async {
+                if let Some(rest) = trimmed.strip_prefix("list") {
+                    let query = rest.trim();
+                    let query = if query.is_empty() { None } else { Some(query) };
+                    tipple_tools::list_issues(&cwd, query, &options)
+                        .await
+                        .map(|issues| tipple_tools::format_issue_list(&issues))
+                } else {
+                    let id = trimmed.trim_start_matches('#');
+                    tipple_tools::get_issue(&cwd, id, &options)
+                        .await
+                        .map(|detail| tipple_tools::format_issue_detail(&detail))
+                }
+            })
+        });
+        match result {
+            Ok(text) => {
+                self.history
+                    .push(Message::user(format!("Issue context:\n{text}")));
+                self.emit(AppEvent::IssueLoaded { text });
+            }
+            Err(error) => self.emit(AppEvent::Info(format!("issue error: {error}"))),
+        }
+    }
+
     fn run_git_command(&mut self, command: &str) {
         match crate::git_panel::run_git_command(&self.cwd, command) {
             Ok(text) => self.emit(AppEvent::Info(text.trim_end().to_string())),
@@ -1986,6 +2070,7 @@ async fn run_worker(
                         | Some(CoreCommand::CreatePr { .. })
                         | Some(CoreCommand::ReviewPr { .. })
                         | Some(CoreCommand::WatchCi { .. })
+                        | Some(CoreCommand::IssueCommand(_))
                         | Some(CoreCommand::RefreshSessions)
                         | Some(CoreCommand::DeleteSession(_))
                         | Some(CoreCommand::SaveProvider { .. })
@@ -2064,6 +2149,7 @@ async fn run_worker(
                 Some(CoreCommand::WatchCi { number, once, fix }) => {
                     worker.watch_ci(number, once, fix)
                 }
+                Some(CoreCommand::IssueCommand(raw)) => worker.issue_command(raw),
                 Some(CoreCommand::RefreshSessions) => worker.refresh_sessions(),
                 Some(CoreCommand::DeleteSession(id)) => worker.delete_session(&id),
                 Some(CoreCommand::SaveProvider {

@@ -1,4 +1,5 @@
 pub mod agent_commands;
+pub mod attach_commands;
 pub mod chat;
 pub mod config_commands;
 pub mod doctor;
@@ -8,6 +9,7 @@ pub mod init_commands;
 pub mod logging;
 pub mod mcp_commands;
 pub mod run;
+pub mod safeguard_commands;
 
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -174,6 +176,69 @@ pub struct PrReviewArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct IssueArgs {
+    #[command(subcommand)]
+    pub action: IssueAction,
+    #[arg(long, global = true, help = "Issue tracker provider: github or linear")]
+    pub provider: Option<String>,
+    #[arg(long, global = true, help = "Repository in owner/repo form (GitHub)")]
+    pub repo: Option<String>,
+    #[arg(long, global = true, help = "Emit the result as JSON")]
+    pub json: bool,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum IssueAction {
+    #[command(about = "List or search issues")]
+    List {
+        #[arg(help = "Search text")]
+        query: Vec<String>,
+        #[arg(long, help = "Filter state: open, closed, or all")]
+        state: Option<String>,
+    },
+    #[command(about = "Show one issue with comments")]
+    Show {
+        #[arg(help = "Issue number or identifier")]
+        id: String,
+    },
+    #[command(about = "Create an issue")]
+    Create {
+        #[arg(help = "Issue title")]
+        title: String,
+        #[arg(long, help = "Issue body")]
+        body: Option<String>,
+        #[arg(long = "label", help = "Label to add (repeatable)")]
+        labels: Vec<String>,
+    },
+    #[command(about = "Comment on an issue")]
+    Comment {
+        #[arg(help = "Issue number or identifier")]
+        id: String,
+        #[arg(help = "Comment body")]
+        text: Vec<String>,
+    },
+    #[command(about = "Close an issue")]
+    Close {
+        #[arg(help = "Issue number or identifier")]
+        id: String,
+    },
+    #[command(about = "Add labels to an issue")]
+    Label {
+        #[arg(help = "Issue number or identifier")]
+        id: String,
+        #[arg(help = "Labels to add")]
+        labels: Vec<String>,
+    },
+    #[command(about = "Assign an issue to a user")]
+    Assign {
+        #[arg(help = "Issue number or identifier")]
+        id: String,
+        #[arg(help = "Assignee login")]
+        assignee: String,
+    },
+}
+
+#[derive(Args, Debug)]
 pub struct CiArgs {
     #[command(subcommand)]
     pub action: CiAction,
@@ -276,6 +341,11 @@ pub enum HooksAction {
 
 #[derive(Subcommand, Debug)]
 pub enum SessionsAction {
+    #[command(about = "List saved sessions, optionally only live ones")]
+    List {
+        #[arg(long, help = "Only show sessions currently hosted by a running server")]
+        live: bool,
+    },
     #[command(about = "Export a session as JSON or markdown")]
     Export {
         #[arg(help = "Session id")]
@@ -332,6 +402,8 @@ pub struct SessionsArgs {
     pub model: Option<String>,
     #[arg(long, help = "Only search sessions updated within the last N days")]
     pub since: Option<u64>,
+    #[arg(long, help = "Only show sessions currently hosted by a running server")]
+    pub live: bool,
 }
 
 #[derive(Subcommand, Debug)]
@@ -716,6 +788,8 @@ pub enum Command {
     Pr(PrArgs),
     #[command(about = "Watch pull request CI checks and attempt fixes on failure")]
     Ci(CiArgs),
+    #[command(about = "List, show, create, comment, label, assign, or close issues")]
+    Issue(IssueArgs),
     #[command(about = "Show usage totals by day, model, and provider")]
     Usage(UsageArgs),
     #[command(about = "List, add, or remove persistent memory entries")]
@@ -748,6 +822,12 @@ pub enum Command {
     Themes(ThemesArgs),
     #[command(about = "Run git commands in the workspace")]
     Git(GitArgs),
+    #[command(about = "List, show, attach to, or kill background jobs")]
+    Jobs(JobsArgs),
+    #[command(about = "Inspect the safeguard policy, check text, and read its audit log")]
+    Safeguard(SafeguardArgs),
+    #[command(about = "Attach to a running session from another terminal")]
+    Attach(AttachArgs),
     #[command(about = "Run the second-opinion review gate on the working-tree diff")]
     Review(ReviewArgs),
     #[command(about = "Start the JSON-RPC app-server on stdin/stdout")]
@@ -778,9 +858,80 @@ pub struct SearchArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct AttachArgs {
+    #[arg(help = "Session id (omit to list live sessions)")]
+    pub id: Option<String>,
+    #[arg(long, help = "Web server URL for the session (defaults to the live registry)")]
+    pub url: Option<String>,
+    #[arg(long, help = "Web server token (defaults to the live registry)")]
+    pub token: Option<String>,
+    #[arg(long, default_value = "attach", help = "Client label shown in the transcript")]
+    pub label: String,
+}
+
+#[derive(Args, Debug)]
 pub struct GitArgs {
     #[arg(trailing_var_arg = true, allow_hyphen_values = true, help = "Arguments passed to git")]
     pub args: Vec<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct SafeguardArgs {
+    #[command(subcommand)]
+    pub action: Option<SafeguardAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum SafeguardAction {
+    #[command(about = "Show safeguard mode, exempt hosts, and audit log summary")]
+    Status,
+    #[command(about = "Check a command or prompt against the safeguard policy")]
+    Check {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, help = "Text to classify")]
+        text: Vec<String>,
+        #[arg(long, help = "Check as a user prompt instead of a shell command")]
+        prompt: bool,
+        #[arg(long, help = "Emit the decision as JSON")]
+        json: bool,
+    },
+    #[command(about = "Show the safeguard audit log")]
+    Log {
+        #[arg(long, default_value_t = 20, help = "Maximum entries to show")]
+        tail: usize,
+        #[arg(long, help = "Emit raw JSON lines")]
+        json: bool,
+    },
+}
+
+#[derive(Args, Debug)]
+pub struct JobsArgs {
+    #[command(subcommand)]
+    pub action: Option<JobsAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum JobsAction {
+    #[command(about = "List background jobs")]
+    List,
+    #[command(about = "Show one job's details and output tail")]
+    Show {
+        #[arg(help = "Job id")]
+        id: String,
+        #[arg(long, default_value_t = 30, help = "Output lines to show")]
+        tail: usize,
+    },
+    #[command(about = "Follow a job's output until it finishes")]
+    Attach {
+        #[arg(help = "Job id")]
+        id: String,
+        #[arg(long, default_value_t = 20, help = "Output lines to show before following")]
+        lines: usize,
+    },
+    #[command(about = "Stop a running background job")]
+    Kill {
+        #[arg(help = "Job id")]
+        id: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1214,6 +1365,166 @@ async fn chat_command(args: ChatArgs, agent: Option<String>, demo: bool) -> Outp
     }
 }
 
+fn format_jobs_elapsed(ms: u64) -> String {
+    let secs = ms / 1000;
+    if secs < 60 {
+        format!("{}.{}s", secs, (ms % 1000) / 100)
+    } else if secs < 3600 {
+        format!("{}m{}s", secs / 60, secs % 60)
+    } else {
+        format!("{}h{}m", secs / 3600, (secs % 3600) / 60)
+    }
+}
+
+fn format_jobs_list(records: &[tipple_jobs::JobRecord]) -> String {
+    if records.is_empty() {
+        return "no background jobs".to_string();
+    }
+    let now = tipple_jobs::now_ms();
+    let mut lines = vec![format!("{:<22} {:<12} {:<8} {:<8} {}", "ID", "STATUS", "ELAPSED", "PID", "COMMAND")];
+    for record in records {
+        let status = match record.status {
+            tipple_jobs::JobStatus::Exited => match record.exit_code {
+                Some(code) => format!("exited({code})"),
+                None => "exited".to_string(),
+            },
+            other => other.label().to_string(),
+        };
+        lines.push(format!(
+            "{:<22} {:<12} {:<8} {:<8} {}",
+            record.id,
+            status,
+            format_jobs_elapsed(record.elapsed_ms(now)),
+            record.pid,
+            record.command
+        ));
+    }
+    lines.join("\n")
+}
+
+fn format_job_show(record: &tipple_jobs::JobRecord, output_tail: &str) -> String {
+    let now = tipple_jobs::now_ms();
+    let status = match record.status {
+        tipple_jobs::JobStatus::Exited => match record.exit_code {
+            Some(code) => format!("exited (code {code})"),
+            None => "exited".to_string(),
+        },
+        other => other.label().to_string(),
+    };
+    let mut text = format!(
+        "id: {}\nstatus: {}\ncommand: {}\ncwd: {}\npid: {}\nelapsed: {}\nlog: {}\n",
+        record.id,
+        status,
+        record.command,
+        record.cwd,
+        record.pid,
+        format_jobs_elapsed(record.elapsed_ms(now)),
+        record.log_path
+    );
+    if output_tail.trim().is_empty() {
+        text.push_str("output: (empty)");
+    } else {
+        text.push_str("--- output ---\n");
+        text.push_str(output_tail.trim_end_matches('\n'));
+    }
+    text
+}
+
+fn tail_job_lines(raw: &str, lines: usize) -> String {
+    let all: Vec<&str> = raw.lines().collect();
+    let start = all.len().saturating_sub(lines.max(1));
+    all[start..].join("\n")
+}
+
+fn attach_job(registry: &tipple_jobs::JobRegistry, id: &str, lines: usize) -> Output {
+    match registry.get(id) {
+        Ok(Some(_)) => {}
+        Ok(None) => return Output::error(format!("tipple jobs: no background job with id {id}")),
+        Err(err) => return Output::error(format!("tipple jobs: {err}")),
+    }
+    let stdout = std::io::stdout();
+    let mut handle = stdout.lock();
+    let raw = match registry.tail(id, 512 * 1024) {
+        Ok(text) => text,
+        Err(err) => return Output::error(format!("tipple jobs: {err}")),
+    };
+    let prefix = tail_job_lines(&raw, lines);
+    if !prefix.is_empty() {
+        let _ = writeln!(handle, "{prefix}");
+        let _ = handle.flush();
+    }
+    let mut offset = std::fs::metadata(registry.log_path(id))
+        .map(|meta| meta.len())
+        .unwrap_or(0);
+    loop {
+        match registry.tail_after(id, offset, 64 * 1024) {
+            Ok((chunk, new_offset)) => {
+                if !chunk.is_empty() {
+                    let _ = handle.write_all(chunk.as_bytes());
+                    let _ = handle.flush();
+                }
+                offset = new_offset;
+            }
+            Err(err) => return Output::error(format!("tipple jobs: {err}")),
+        }
+        let record = match registry.get(id) {
+            Ok(Some(record)) => record,
+            Ok(None) => break,
+            Err(err) => return Output::error(format!("tipple jobs: {err}")),
+        };
+        if !record.status.is_running() {
+            if let Ok((rest, _)) = registry.tail_after(id, offset, 64 * 1024) {
+                if !rest.is_empty() {
+                    let _ = handle.write_all(rest.as_bytes());
+                    let _ = handle.flush();
+                }
+            }
+            let status = match record.exit_code {
+                Some(code) => format!("{} (code {code})", record.status.label()),
+                None => record.status.label().to_string(),
+            };
+            let _ = writeln!(handle, "\njob {} {}", record.id, status);
+            let _ = handle.flush();
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    Output::ok(String::new())
+}
+
+fn jobs_command(args: JobsArgs) -> Output {
+    let registry = tipple_jobs::JobRegistry::from_env();
+    match args.action.unwrap_or(JobsAction::List) {
+        JobsAction::List => match registry.list() {
+            Ok(records) => Output::ok(format_jobs_list(&records)),
+            Err(err) => Output::error(format!("tipple jobs: {err}")),
+        },
+        JobsAction::Show { id, tail } => match registry.get(&id) {
+            Ok(Some(record)) => {
+                let raw = registry.tail(&id, 512 * 1024).unwrap_or_default();
+                Output::ok(format_job_show(&record, &tail_job_lines(&raw, tail)))
+            }
+            Ok(None) => Output::error(format!("tipple jobs: no background job with id {id}")),
+            Err(err) => Output::error(format!("tipple jobs: {err}")),
+        },
+        JobsAction::Attach { id, lines } => attach_job(&registry, &id, lines),
+        JobsAction::Kill { id } => match registry.kill(&id) {
+            Ok(record) => Output::ok(format!(
+                "job {} {}",
+                record.id,
+                match record.exit_code {
+                    Some(code) => format!("{} (code {code})", record.status.label()),
+                    None => record.status.label().to_string(),
+                }
+            )),
+            Err(tipple_jobs::JobError::NotFound(_)) => {
+                Output::error(format!("tipple jobs: no background job with id {id}"))
+            }
+            Err(err) => Output::error(format!("tipple jobs: {err}")),
+        },
+    }
+}
+
 fn pr_command(args: PrArgs, cwd: Option<PathBuf>) -> Output {
     let directory =
         cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
@@ -1275,6 +1586,104 @@ fn pr_review_command(args: PrReviewArgs, directory: &Path, config: &Config) -> O
         },
         Ok(report) => Output::ok(tipple_tools::format_review_report(&report)),
         Err(err) => Output::error(format!("tipple pr review: {err}")),
+    }
+}
+
+async fn issue_command(args: IssueArgs, cwd: Option<PathBuf>) -> Output {
+    let directory =
+        cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let config = match load_config() {
+        Ok(config) => config,
+        Err(output) => return output,
+    };
+    let mut options = tipple_tools::IssueTrackerOptions::from_config(&config.issues);
+    if let Some(provider) = &args.provider {
+        options.provider = provider.clone();
+    }
+    if let Some(repo) = &args.repo {
+        options.repo = Some(repo.clone());
+    }
+    match args.action {
+        IssueAction::List { query, state } => {
+            options.state = state;
+            let query_text = query.join(" ");
+            let query = if query_text.trim().is_empty() {
+                None
+            } else {
+                Some(query_text)
+            };
+            match tipple_tools::list_issues(&directory, query.as_deref(), &options).await {
+                Ok(issues) if args.json => match serde_json::to_string_pretty(&issues) {
+                    Ok(json) => Output::ok(format!("{json}\n")),
+                    Err(err) => Output::error(format!("tipple issue: {err}")),
+                },
+                Ok(issues) => Output::ok(tipple_tools::format_issue_list(&issues)),
+                Err(err) => Output::error(format!("tipple issue: {err}")),
+            }
+        }
+        IssueAction::Show { id } => match tipple_tools::get_issue(&directory, &id, &options).await {
+            Ok(detail) if args.json => match serde_json::to_string_pretty(&detail) {
+                Ok(json) => Output::ok(format!("{json}\n")),
+                Err(err) => Output::error(format!("tipple issue: {err}")),
+            },
+            Ok(detail) => Output::ok(tipple_tools::format_issue_detail(&detail)),
+            Err(err) => Output::error(format!("tipple issue: {err}")),
+        },
+        IssueAction::Create { title, body, labels } => {
+            let body = body.unwrap_or_default();
+            match tipple_tools::create_issue(&directory, &title, &body, &labels, &options).await {
+                Ok(issue) if args.json => match serde_json::to_string_pretty(&issue) {
+                    Ok(json) => Output::ok(format!("{json}\n")),
+                    Err(err) => Output::error(format!("tipple issue: {err}")),
+                },
+                Ok(issue) => Output::ok(format!(
+                    "created issue {} {}\n",
+                    issue
+                        .number
+                        .map(|number| format!("#{number}"))
+                        .unwrap_or_else(|| issue.id.clone()),
+                    issue.url.clone().unwrap_or_default()
+                )),
+                Err(err) => Output::error(format!("tipple issue: {err}")),
+            }
+        }
+        IssueAction::Comment { id, text } => {
+            let body = text.join(" ");
+            match tipple_tools::comment_issue(&directory, &id, &body, &options).await {
+                Ok(message) if args.json => {
+                    Output::ok(format!("{}\n", serde_json::json!({"message": message})))
+                }
+                Ok(message) => Output::ok(format!("{message}\n")),
+                Err(err) => Output::error(format!("tipple issue: {err}")),
+            }
+        }
+        IssueAction::Close { id } => {
+            match tipple_tools::close_issue(&directory, &id, &options).await {
+                Ok(message) if args.json => {
+                    Output::ok(format!("{}\n", serde_json::json!({"message": message})))
+                }
+                Ok(message) => Output::ok(format!("{message}\n")),
+                Err(err) => Output::error(format!("tipple issue: {err}")),
+            }
+        }
+        IssueAction::Label { id, labels } => {
+            match tipple_tools::label_issue(&directory, &id, &labels, &options).await {
+                Ok(message) if args.json => {
+                    Output::ok(format!("{}\n", serde_json::json!({"message": message})))
+                }
+                Ok(message) => Output::ok(format!("{message}\n")),
+                Err(err) => Output::error(format!("tipple issue: {err}")),
+            }
+        }
+        IssueAction::Assign { id, assignee } => {
+            match tipple_tools::assign_issue(&directory, &id, &assignee, &options).await {
+                Ok(message) if args.json => {
+                    Output::ok(format!("{}\n", serde_json::json!({"message": message})))
+                }
+                Ok(message) => Output::ok(format!("{message}\n")),
+                Err(err) => Output::error(format!("tipple issue: {err}")),
+            }
+        }
     }
 }
 
@@ -2278,6 +2687,16 @@ async fn sessions_command(args: SessionsArgs) -> Output {
     let store = tipple_session::SessionStore::default_store();
     if let Some(action) = args.action {
         return match action {
+            SessionsAction::List { live } => {
+                if live {
+                    Output::ok(format_live_sessions(&tipple_server::live::list()))
+                } else {
+                    match store.list() {
+                        Ok(summaries) => Output::ok(format_sessions(&summaries)),
+                        Err(err) => Output::error(format!("tipple sessions: {err}")),
+                    }
+                }
+            }
             SessionsAction::Long { id } => resume_long_session_command(&id).await,
             SessionsAction::Export {
                 id,
@@ -2368,10 +2787,39 @@ async fn sessions_command(args: SessionsArgs) -> Output {
             Err(err) => Output::error(format!("tipple sessions: {err}")),
         };
     }
+    if args.live {
+        return Output::ok(format_live_sessions(&tipple_server::live::list()));
+    }
     match store.list() {
         Ok(summaries) => Output::ok(format_sessions(&summaries)),
         Err(err) => Output::error(format!("tipple sessions: {err}")),
     }
+}
+
+pub fn format_live_sessions(sessions: &[tipple_server::live::LiveSession]) -> String {
+    if sessions.is_empty() {
+        return "no live sessions\n".to_string();
+    }
+    let mut out = String::new();
+    out.push_str("id  status  pid  host  model  attached  transport\n");
+    for session in sessions {
+        out.push_str(&format!(
+            "{}  {}  {}  {}  {}/{}  {}  {}",
+            session.session_id,
+            session.status,
+            session.pid,
+            session.host,
+            session.provider,
+            session.model,
+            session.attached_clients,
+            session.transport
+        ));
+        if let Some(url) = &session.url {
+            out.push_str(&format!("  {url}"));
+        }
+        out.push('\n');
+    }
+    out
 }
 
 async fn resume_long_session_command(id: &str) -> Output {
@@ -2649,6 +3097,8 @@ async fn serve_command(args: ServeArgs, agent: Option<String>, demo: bool) -> Ou
         session_store: tipple_session::SessionStore::from_paths(&tipple_config::paths()),
         provider_factory,
         default_agent: Some(selection.name),
+        jobs: tipple_jobs::JobRegistry::from_env(),
+        live: Default::default(),
         on_config_reload: Some(on_config_reload),
     };
     if args.web {
@@ -3266,9 +3716,13 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Eval(args)) => with_runtime(eval_commands::eval_command(args, demo)),
         Some(Command::Themes(args)) => themes_command(args),
         Some(Command::Git(args)) => git_command(args, cli.cwd.clone()),
+        Some(Command::Jobs(args)) => jobs_command(args),
+        Some(Command::Safeguard(args)) => safeguard_commands::safeguard_command(args),
+        Some(Command::Attach(args)) => attach_commands::attach_command(args),
         Some(Command::Review(args)) => with_runtime(review_command(args)),
         Some(Command::Pr(args)) => pr_command(args, cli.cwd.clone()),
         Some(Command::Ci(args)) => ci_command(args, cli.cwd.clone()),
+        Some(Command::Issue(args)) => with_runtime(issue_command(args, cli.cwd.clone())),
         Some(Command::Serve(args)) => with_runtime(serve_command(args, agent, demo)),
         Some(Command::Keys(args)) => keys_command(args),
         Some(Command::Update(args)) => with_runtime(update_command(args)),
@@ -4122,6 +4576,57 @@ mod tests {
                 _ => panic!("expected pr review"),
             },
             _ => panic!("expected pr"),
+        }
+    }
+
+    #[test]
+    fn issue_commands_parse() {
+        match Cli::try_parse_from([
+            "tipple",
+            "issue",
+            "--json",
+            "--provider",
+            "linear",
+            "list",
+            "parser",
+            "--state",
+            "open",
+        ])
+        .expect("parse issue list")
+        .command
+        {
+            Some(Command::Issue(args)) => {
+                assert!(args.json);
+                assert_eq!(args.provider.as_deref(), Some("linear"));
+                match args.action {
+                    IssueAction::List { query, state } => {
+                        assert_eq!(query, vec!["parser".to_string()]);
+                        assert_eq!(state.as_deref(), Some("open"));
+                    }
+                    _ => panic!("expected issue list"),
+                }
+            }
+            _ => panic!("expected issue"),
+        }
+        match Cli::try_parse_from([
+            "tipple",
+            "issue",
+            "comment",
+            "42",
+            "fixed",
+            "now",
+        ])
+        .expect("parse issue comment")
+        .command
+        {
+            Some(Command::Issue(args)) => match args.action {
+                IssueAction::Comment { id, text } => {
+                    assert_eq!(id, "42");
+                    assert_eq!(text.join(" "), "fixed now");
+                }
+                _ => panic!("expected issue comment"),
+            },
+            _ => panic!("expected issue"),
         }
     }
 

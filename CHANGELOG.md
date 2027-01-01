@@ -15,6 +15,16 @@ First release of TippleTree, a terminal coding agent.
 - `tipple` interactive TUI, `tipple models`, `tipple auth set|status`,
   `tipple config`, `tipple doctor`, `tipple update [--check-only]`, and
   `tipple completions`.
+- Issue tracker tools: GitHub Issues (authenticated `gh`, else the REST API with
+  `GITHUB_TOKEN`/`[issues] github_token`) and Linear (GraphQL with
+  `LINEAR_API_KEY`/`[issues] linear_api_key`): list/search, read one with
+  comments, create, comment, label, assign, and close via agent tools
+  (`issue_list`, `issue_show`, `issue_create`, `issue_comment`, `issue_close`,
+  `issue_label`, `issue_assign`), `tipple issue list|show|create|comment|close|label|assign`,
+  chat/TUI `/issue <n>` (loads into context), and app-server `issue/*` methods
+  with `issue/listed`, `issue/loaded`, `issue/created`, `issue/commented`, and
+  `issue/closed` notifications; `[issues]` config with redacted secrets and
+  friendly missing-auth errors.
 - CI watch loop: `tipple ci watch <number>` (plus chat/TUI `/ci watch <n>` with a
   TUI status-bar indicator and app-server `ci/watch` with `ci/status`,
   `ci/failure`, `ci/fix`, `ci/result` notifications) polls a PR's check runs,
@@ -57,6 +67,7 @@ First release of TippleTree, a terminal coding agent.
 - Long Session mode (`[long_session]`, `tipple run --long`, `tipple sessions long <id>`): bounded autonomous runs with start time, minimum/maximum duration, tick cadence, check-ins, per-turn/total budget caps, goal/no-progress/error-loop stops, persistent JSONL logs and markdown reports, resumable state, and a TUI status-bar countdown.
 - `tipple init [path] [--global] [--force]` scaffolds project `.tippletree/` directories, `memory.md`, and `TIPPLE.md` (or global config files) without overwriting existing files unless forced; the context loader prefers `TIPPLE.md` and still reads legacy `TIPPLETREE.md` and `AGENTS.md` files when absent.
 - Review mode (`[review]`): hunk-by-hunk approve / reject / edit of pending `write`/`edit` changes before they land, with a TUI overlay and an interactive `tipple chat` gate, plus `auto_approve` to skip the prompt.
+- Attach to running sessions: `tipple sessions list --live` shows active sessions (pid, host, model, status, attached clients) from a live registry written by servers; `tipple attach <id>` connects over the `tipple serve --web` bridge to stream the transcript and turn events, accept prompts into the same session (last-writer-wins with a transcript note), and `/detach` leaving the session running; app-server adds `session/live`, `session/attach`, `session/detach` and `session/attached`/`session/detached`/`session/writer` notifications.
 - Second-opinion review gate (`[second_opinion]`): configurable reviewer route (via model roles/fallback chain), trigger modes (`always`, `diff_threshold`, `commit_or_pr`), structured severity/file/line findings appended to transcripts and emitted as app-server events, TUI/web dialogs for resolving or overriding blocking findings with a logged reason, `tipple run --override-second-opinion`, and manual `tipple review --diff`; unavailable or timed-out reviewer routes degrade to warnings.
 - Lifecycle hooks (`[[hooks.entries]]`) for session start, prompt submit, pre/post tool use, permission decisions, and agent stop, with JSON stdin payloads, tool matchers, exit-code pass/block/warn semantics, stdout context injection, timeouts and output caps, and `tipple hooks test <event> [--tool <name>]`.
 - File checkpoints: `tipple undo [--list|--all] [--session <id>]`.
@@ -85,6 +96,22 @@ First release of TippleTree, a terminal coding agent.
   logs directory, and doctor reporting of the log dir and last crash.
 - `tipple themes list` showing built-in and custom themes with their source,
   plus the `themes` starter template written on first use.
+- TippleTree Safeguard: a built-in, deterministic safety layer that blocks
+  offensive security work (password/hash cracking, exploitation tooling,
+  third-party network scanning, malware/ransomware, credential theft and
+  phishing, DDoS) at the user prompt and every tool call; rule-named
+  explanations with legitimate alternatives; base64/hex/leet/Unicode/
+  split-word obfuscation normalization; `[safeguard]` config (`mode`,
+  `authorized_security_testing`, `exempt_hosts`), audit log under the state
+  dir, `tipple safeguard status|check|log`, TUI banner plus confirmation
+  dialog, and app-server `safeguard/blocked` events.
+- Background jobs: shell commands that outlive a turn and a restart, with a
+  file-per-job registry under `<state dir>/jobs/` (id, command, cwd, pid,
+  start/end time, status, exit code, output log), `tipple jobs
+  list|show|attach|kill`, the model-facing `background_jobs` tool
+  (`start`/`list`/`output`/`wait`/`kill`), a TUI Jobs side-panel tab
+  (key `7`) with a running-jobs status-bar chip, and app-server
+  `jobs/list`, `jobs/kill`, and `jobs/update` events.
 
 ### TUI
 
@@ -103,8 +130,8 @@ First release of TippleTree, a terminal coding agent.
   `/help`, `/quit`.
 - Session picker with titles, rename (`r`), delete (`d`), search with
   snippets, and export/import (`e` / `i`).
-- Side panel (`Ctrl+B`) with Files, Diff, Todo, and Usage tabs, refreshed
-  after workspace mutations.
+- Side panel (`Ctrl+B`) with Files, Diff, Todo, Usage, Git, Sessions, and Jobs
+  tabs, refreshed after workspace mutations, plus a background-jobs status chip.
 - Settings overlay (`Ctrl+,`): theme, mouse capture, reduced motion,
   word wrap, notifications, permission mode legend, hooks and skills counts.
 - Transcript find (`Ctrl+F`), visual copy mode (`y` via OSC 52), copy last
@@ -141,6 +168,12 @@ First release of TippleTree, a terminal coding agent.
 
 ### Core features
 
+- Tree-sitter structural search and AST-aware editing: `ast_search` runs
+  tree-sitter S-expression queries over Rust, TypeScript/JavaScript, Python,
+  and Go files returning capture matches with file, line, column, and text;
+  `ast_edit` replaces captured nodes from templates with sibling-capture
+  placeholders or renames identifiers across files, with a preview option;
+  documented in docs/ast.md.
 - Lint and coverage loops: `lint` and `coverage` built-in tools auto-detect
   the project's linter (cargo clippy, eslint, ruff, go vet) and coverage
   runner (cargo llvm-cov, go cover, jest coverage, pytest-cov), parse their

@@ -122,7 +122,7 @@ Bindings are configurable in `[keybindings]`; the defaults below match
 | Transcript | `g` / `G` | Jump to top / re-attach tail |
 | Transcript | `r` / `t` / `s` | Toggle reasoning / tool cards / subagent details |
 | Transcript | `v` / `c` / `o` | Visual copy mode / copy code block / open selected file |
-| Side panel | `1`–`6` | Switch Files / Diff / Todo / Usage / Git / Sessions tab |
+| Side panel | `1`–`7` | Switch Files / Diff / Todo / Usage / Git / Sessions / Jobs tab |
 | Side panel | Up/Down or `j`/`k`, `Enter` | Navigate / open the selected item |
 | Approval dialog | `y` / `a` / `n` or `Esc` | Approve once / always allow / deny |
 | Question dialog | `1`–`9`, `Enter` | Pick a numbered choice or answer free-form |

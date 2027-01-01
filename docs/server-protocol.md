@@ -42,7 +42,8 @@ Result:
     "jobs": true,
     "pullRequests": true,
     "prReview": true,
-    "ciWatch": true
+    "ciWatch": true,
+    "issues": true
   }
 }
 ```
@@ -144,6 +145,64 @@ Result:
     }
   ]
 }
+```
+
+### `session/live`
+
+Lists sessions currently hosted by this server with pid, host, model,
+provider, status (`idle` or `running`), transport (`web` or `stdio`), attach
+URL when available, and attached client count.
+
+Result:
+
+```json
+{
+  "sessions": [
+    {
+      "session_id": "abc123",
+      "pid": 4242,
+      "host": "workstation",
+      "provider": "openai",
+      "model": "gpt-5",
+      "status": "idle",
+      "transport": "web",
+      "url": "http://127.0.0.1:8787",
+      "attached_clients": 1
+    }
+  ]
+}
+```
+
+### `session/attach`
+
+Attaches another client to a live session (resuming it from the store when it
+is not loaded yet). Params carry the session id and optional `client` identity
+(`label`, `pid`, `host`). The result returns the session metadata, owner
+identity, the transcript snapshot, `lastWriterWins: true`, and the attached
+client count. A system note is appended to the session transcript and a
+`session/attached` notification is broadcast to the owner.
+
+Params:
+
+```json
+{ "sessionId": "abc123", "client": { "label": "attach", "pid": 9001, "host": "workstation" } }
+```
+
+### `session/detach`
+
+Detaches a client without stopping the session. Appends a detach note to the
+transcript and broadcasts `session/detached`.
+
+Params:
+
+```json
+{ "sessionId": "abc123", "client": { "label": "attach", "pid": 9001, "host": "workstation" } }
+```
+
+Result:
+
+```json
+{ "detached": true, "attachedClients": 0 }
 ```
 
 ### `session/resume`
@@ -316,6 +375,25 @@ Notifications emitted while watching:
 - `ci/fix` — `{ sessionId, number, attempt, command, changed, commit, pushed, message }`
 - `ci/result` — `{ sessionId, report }`
 
+### `issue/list`, `issue/show`, `issue/create`, `issue/comment`, `issue/close`
+
+Issue tracker operations for GitHub Issues (authenticated `gh` or REST token)
+and Linear (API key). `provider`, `repo`, and `state` may override `[issues]`
+config.
+
+```json
+{ "id": 1, "method": "issue/list", "params": { "query": "parser", "state": "open" } }
+{ "id": 2, "method": "issue/show", "params": { "id": "42" } }
+{ "id": 3, "method": "issue/create", "params": { "title": "Parser crash", "body": "...", "labels": ["bug"] } }
+{ "id": 4, "method": "issue/comment", "params": { "id": "42", "body": "Fixed in #57" } }
+{ "id": 5, "method": "issue/close", "params": { "id": "42" } }
+```
+
+Notifications: `issue/listed`, `issue/loaded`, `issue/created`,
+`issue/commented`, and `issue/closed` carry the issue payload or message so the
+web UI can show progress. Missing credentials return a friendly error that
+names the env var or config key to set.
+
 ### `jobs/list`
 
 Lists background work visible to the server (currently the active turn and
@@ -354,6 +432,44 @@ Result:
 }
 ```
 
+### `jobs/list`
+
+Lists background jobs from the state-dir registry, newest first.
+
+Result:
+
+```json
+{
+  "jobs": [
+    {
+      "id": "job-18e5-1a2b",
+      "command": "cargo test --workspace",
+      "cwd": "/work/repo",
+      "pid": 4210,
+      "status": "running",
+      "exitCode": null,
+      "startedAtMs": 1798000000000,
+      "endedAtMs": null,
+      "elapsedMs": 1250,
+      "logPath": "/state/tippletree/jobs/job-18e5-1a2b.log",
+      "running": true
+    }
+  ]
+}
+```
+
+### `jobs/kill`
+
+Stops a running job (SIGTERM to the process group, then SIGKILL).
+
+Params:
+
+```json
+{ "id": "job-18e5-1a2b" }
+```
+
+Result: `{ "job": { ... } }` with `status: "killed"`.
+
 ## Notifications
 
 All turn notifications include `sessionId`.
@@ -376,10 +492,15 @@ All turn notifications include `sessionId`.
 - `budget/warning` / `budget/exceeded` — `{ "sessionId": "...", "scope": "session", "spentUsd": 0.8, "capUsd": 1.0 }`
 - `context/compacted` — `{ "sessionId": "...", "savedTokens": 1200 }`
 - `context/update` — `{ "sessionId": "...", "usedTokens": 12000, "windowTokens": 200000 }`
+- `jobs/update` — `{ "jobs": [ ... ] }` (not session-scoped; sent on `initialize` when jobs exist, after `background_jobs` tool calls, on turn completion, and while idle whenever job state changes)
+- `safeguard/blocked` — `{ "sessionId": "...", "rule": "...", "category": "...", "message": "...", "decision": "block"|"confirm", "tool": "shell"|null }` emitted when Safeguard blocks a prompt or tool call, or when an authorized-mode confirmation is denied. Authorized-mode confirmations arrive through the normal `permission/request` flow with `tool: "safeguard"`.
 - `second_opinion/started` — `{ "sessionId": "...", "provider": "anthropic", "model": "claude-sonnet-4-5" }`
 - `second_opinion/report` — `{ "sessionId": "...", "report": { "summary": "...", "findings": [], "blocking": false } }`
 - `second_opinion/warning` — `{ "sessionId": "...", "message": "reviewer timed out; trying next route" }`
 - `second_opinion/resolved` — `{ "sessionId": "...", "resolution": { "decision": "resolved" } }`
+- `session/attached` — `{ "sessionId": "...", "client": {}, "owner": { "pid": 1, "host": "..." }, "attachedClients": 1 }`
+- `session/detached` — `{ "sessionId": "...", "client": {}, "attachedClients": 0 }`
+- `session/writer` — `{ "sessionId": "...", "writer": "attach", "previous": "owner" }` when a different client's prompt takes over the session (last writer wins, with a transcript note)
 
 When a report has blocking findings the server sends a
 `second_opinion/request` JSON-RPC request with `requestId` and `report`, waits

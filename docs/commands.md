@@ -505,6 +505,42 @@ TUI (which shows the current watch state in the status bar), and as the
 app-server `ci/watch` request emitting `ci/status`, `ci/failure`, `ci/fix`, and
 `ci/result` notifications for the web UI.
 
+## `tipple issue <action>`
+
+Work with issues on GitHub Issues (via an authenticated `gh`, or the REST API
+when a token is available) or Linear (GraphQL with `LINEAR_API_KEY` /
+`[issues] linear_api_key`). Issue operations are also first-class agent tools
+(`issue_list`, `issue_show`, `issue_create`, `issue_comment`, `issue_close`,
+`issue_label`, `issue_assign`) so mutating calls follow the normal permission
+rules.
+
+| Command | Meaning |
+| --- | --- |
+| `tipple issue list [query] [--state open\|closed\|all]` | list or search issues |
+| `tipple issue show <number-or-identifier>` | read one issue with its comments |
+| `tipple issue create <title> [--body <text>] [--label <name>]` | create an issue |
+| `tipple issue comment <id> <text>` | add a comment |
+| `tipple issue close <id>` | close an issue |
+| `tipple issue label <id> <label>...` | add labels (GitHub) |
+| `tipple issue assign <id> <login>` | assign an issue (GitHub) |
+
+Global flags: `--provider github|linear`, `--repo owner/name`, `--json`.
+
+```sh
+tipple issue list --state open
+tipple issue show 42
+tipple issue create "Parser crash on empty input" --label bug
+tipple issue comment 42 "Fixed in #57"
+tipple issue --provider linear show ENG-12
+```
+
+In `tipple chat` and the TUI, `/issue <n>` loads an issue into the transcript
+and conversation context, `/issue list [query]` lists issues, and
+`/issue create <title>` creates one. The app-server exposes `issue/list`,
+`issue/show`, `issue/create`, `issue/comment`, and `issue/close` with
+`issue/listed`, `issue/loaded`, `issue/created`, `issue/commented`, and
+`issue/closed` notifications for the web UI.
+
 ## `tipple git <args>`
 
 Pass-through to the system `git` command in the workspace (or `--cwd`). The
@@ -536,6 +572,7 @@ tipple git log --oneline -5
 | `/pr [title]` | commit, push, and open a pull request through the auto-PR flow |
 | `/pr review <n> [--apply]` | read review comments, apply suggested fixes, reply, and re-request review |
 | `/ci watch <n> [--once] [--no-fix]` | watch a pull request's CI checks and attempt fixes on failure |
+| `/issue <n>` | load a tracker issue into the transcript and context (`/issue list [query]`, `/issue create <title>`) |
 | `/git log [n]`, `/git blame <path>` | inspect history or line authorship |
 | `/git conflicts`, `/git resolve <ours\|theirs> <path>` | inspect merge/rebase/cherry-pick conflicts and resolve a side |
 
@@ -621,6 +658,28 @@ and updates the index as new messages are written.
 | `--cwd <dir>` | only sessions from that working directory |
 | `--model <model>` | only sessions using that model |
 | `--since <days>` | only sessions updated in the last N days |
+| `--live` | only sessions currently hosted by a running server (`tipple sessions list --live` is equivalent) |
+
+### `tipple attach [<session-id>]`
+
+Attach to a running session hosted by `tipple serve --web` from another
+terminal. With no id, lists live sessions (id, status, pid, host, model,
+attached clients, transport, URL). With an id, prints the session transcript,
+streams live turn events over the web server's SSE feed, and sends prompts
+into the same session:
+
+```sh
+tipple sessions list --live
+tipple attach abc123
+```
+
+The banner names the session owner (`host`, `pid`), and the attached client
+sends its own label with every prompt. Prompts are serialized by the server
+and last-writer-wins: when a prompt comes from a different client than the
+previous one, a `session/writer` note is appended to the transcript. `/detach`
+(or closing stdin) leaves the session and its turn running. Attach needs the
+session to be live over `tipple serve --web`; remote SSH attach is not
+supported yet and reports a clear error.
 
 ### `tipple sessions search <query>...`
 
@@ -915,8 +974,52 @@ Generate shell completions for `bash`, `zsh`, `fish`, `elvish`, or
 tipple completions zsh > ~/.zfunc/_tipple
 ```
 
+## `tipple jobs`
+
+List, inspect, follow, and stop background shell jobs that outlive a turn.
+Job records and output logs live under `<state dir>/jobs/`; see
+[jobs.md](jobs.md) for the registry layout and the model-facing
+`background_jobs` tool.
+
+```sh
+tipple jobs list
+tipple jobs show <id> [--tail N]
+tipple jobs attach <id> [--lines N]
+tipple jobs kill <id>
+```
+
+`show` prints the job metadata and the last `--tail` lines of output
+(default 30). `attach` prints the last `--lines` lines (default 20) and
+then follows the log until the job exits, finishing with its final status.
+
+In the TUI, key `7` (or the command palette's **Panel: Jobs**) opens the Jobs
+side-panel tab and a `● N jobs` chip appears in the status bar while jobs are
+running.
+
+## `tipple safeguard`
+
+Inspect and exercise the built-in Safeguard policy for offensive security
+requests.
+
+```sh
+tipple safeguard status
+tipple safeguard check nmap -sV 203.0.113.10
+tipple safeguard check --prompt "crack this password hash"
+tipple safeguard check --prompt --json "write a keylogger"
+tipple safeguard log --tail 50
+```
+
+`status` prints the mode, authorized-security-testing flag, exempt hosts,
+audit log path, and block/confirm/override counts. `check` classifies a
+shell command by default (`--prompt` treats the text as a user prompt) and
+exits `0` when allowed or `2` when blocked or confirmation is required;
+`--json` prints the decision payload. `log` shows the newest audit entries
+from `<state dir>/safeguard/audit.jsonl`.
+
 ## Related docs
 
+- [Safeguard](safeguard.md)
+- [Background jobs](jobs.md)
 - [Configuration reference](configuration.md)
 - [Plugins and skill installs](plugins.md)
 - [Eval suites](evals.md)

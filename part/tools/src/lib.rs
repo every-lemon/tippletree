@@ -1,6 +1,8 @@
 pub mod auto_pr;
+pub mod ast;
 pub mod builtins;
 pub mod ci_watch;
+pub mod issues;
 pub mod pr_review;
 pub mod checkpoint;
 pub mod custom;
@@ -24,6 +26,11 @@ pub use auto_pr::{
 pub use ci_watch::{
     format_ci_report, watch_loop, watch_once, CiCheck, CiWatchOptions, CiWatchReport,
     FailureMapping,
+};
+pub use issues::{
+    assign_issue, close_issue, comment_issue, create_issue, format_issue_detail, format_issue_list,
+    get_issue, label_issue, list_issues, IssueComment, IssueDetail, IssueSummary,
+    IssueTrackerOptions,
 };
 pub use pr_review::{
     format_review_report, review_pr, PrReviewOptions, PrReviewReport, ReviewGroup, ReviewItem,

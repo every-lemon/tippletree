@@ -78,6 +78,19 @@ pub fn validate_config(
         ));
     }
 
+    if !matches!(
+        config.safeguard.mode.trim().to_ascii_lowercase().as_str(),
+        "strict" | "standard" | "off"
+    ) {
+        issues.push(ConfigIssue::error(
+            "safeguard.mode",
+            format!(
+                "unknown safeguard mode '{}' (use strict, standard, or off)",
+                config.safeguard.mode
+            ),
+        ));
+    }
+
     if let Some(provider) = config
         .general
         .default_provider
@@ -340,6 +353,12 @@ pub fn redacted_config(config: &Config) -> Config {
     }
     if redacted.tools.web_search.api_key.is_some() {
         redacted.tools.web_search.api_key = Some("<redacted>".to_string());
+    }
+    if redacted.issues.github_token.is_some() {
+        redacted.issues.github_token = Some("<redacted>".to_string());
+    }
+    if redacted.issues.linear_api_key.is_some() {
+        redacted.issues.linear_api_key = Some("<redacted>".to_string());
     }
     for server in redacted.mcp.servers.values_mut() {
         if server.bearer_token.is_some() {
@@ -718,6 +737,62 @@ pub fn apply_config_set(
                 config.ci_watch.fix_command = Some(value.trim().to_string());
                 Ok(format!("ci_watch.fix_command = {}", value.trim()))
             }
+        }
+        "issues.provider" => {
+            let provider = value.trim().to_ascii_lowercase();
+            if !matches!(provider.as_str(), "github" | "linear") {
+                return Err(format!(
+                    "{key}: expected github or linear, got `{value}`"
+                ));
+            }
+            config.issues.provider = provider.clone();
+            Ok(format!("issues.provider = {provider}"))
+        }
+        "issues.repo" => {
+            if is_unset(value) {
+                config.issues.repo = None;
+                Ok("issues.repo = (unset)".to_string())
+            } else {
+                config.issues.repo = Some(value.trim().to_string());
+                Ok(format!("issues.repo = {}", value.trim()))
+            }
+        }
+        "issues.github_token" => {
+            if is_unset(value) {
+                config.issues.github_token = None;
+                Ok("issues.github_token = (unset)".to_string())
+            } else {
+                config.issues.github_token = Some(value.trim().to_string());
+                Ok("issues.github_token = <redacted>".to_string())
+            }
+        }
+        "issues.linear_api_key" => {
+            if is_unset(value) {
+                config.issues.linear_api_key = None;
+                Ok("issues.linear_api_key = (unset)".to_string())
+            } else {
+                config.issues.linear_api_key = Some(value.trim().to_string());
+                Ok("issues.linear_api_key = <redacted>".to_string())
+            }
+        }
+        "issues.linear_team_id" => {
+            if is_unset(value) {
+                config.issues.linear_team_id = None;
+                Ok("issues.linear_team_id = (unset)".to_string())
+            } else {
+                config.issues.linear_team_id = Some(value.trim().to_string());
+                Ok(format!("issues.linear_team_id = {}", value.trim()))
+            }
+        }
+        "issues.labels" => {
+            let labels: Vec<String> = value
+                .split(',')
+                .map(str::trim)
+                .filter(|label| !label.is_empty() && *label != "none")
+                .map(str::to_string)
+                .collect();
+            config.issues.labels = labels.clone();
+            Ok(format!("issues.labels = {}", labels.join(", ")))
         }
         "sessions.auto_prune_days" => {
             if is_unset(value) {

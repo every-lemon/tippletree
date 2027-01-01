@@ -38,7 +38,7 @@ pub const BUILTIN_AGENTS: [(&str, &str); 3] = [
 
 pub const LONG_TURN_MS: u64 = 1500;
 
-pub const COMMANDS: [(&str, &str); 31] = [
+pub const COMMANDS: [(&str, &str); 32] = [
     ("/agent", "Switch agent mode (general, plan, explore)"),
     ("/usage", "Show usage totals from the ledger"),
     ("/cwd", "Switch workspace directory"),
@@ -54,6 +54,7 @@ pub const COMMANDS: [(&str, &str); 31] = [
     ("/git", "Git actions: status, stage, branch, commit, stash"),
     ("/pr", "Commit, push, and open a pull request"),
     ("/ci", "Watch pull request CI checks and attempt fixes"),
+    ("/issue", "Load a tracker issue into context"),
     ("/compact", "Compact the conversation now"),
     ("/model", "Switch the active model"),
     ("/sessions", "New fetch, resume, or delete sessions"),
@@ -222,17 +223,19 @@ pub enum SideTab {
     Usage,
     Git,
     Sessions,
+    Jobs,
 }
 
 impl SideTab {
     pub fn from_index(index: usize) -> Self {
-        match index % 6 {
+        match index % 7 {
             0 => SideTab::Files,
             1 => SideTab::Diff,
             2 => SideTab::Todo,
             3 => SideTab::Usage,
             4 => SideTab::Git,
-            _ => SideTab::Sessions,
+            5 => SideTab::Sessions,
+            _ => SideTab::Jobs,
         }
     }
 
@@ -244,6 +247,7 @@ impl SideTab {
             SideTab::Usage => 3,
             SideTab::Git => 4,
             SideTab::Sessions => 5,
+            SideTab::Jobs => 6,
         }
     }
 
@@ -255,8 +259,25 @@ impl SideTab {
             SideTab::Usage => "Usage",
             SideTab::Git => "Git",
             SideTab::Sessions => "Sessions",
+            SideTab::Jobs => "Jobs",
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JobView {
+    pub id: String,
+    pub command: String,
+    pub status: String,
+    pub pid: u32,
+    pub elapsed_ms: u64,
+    pub running: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JobOutput {
+    pub id: String,
+    pub lines: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -947,6 +968,7 @@ pub enum AppEvent {
     },
     CiWatchStatus(Option<String>),
     CiWatchFinished(String),
+    IssueLoaded { text: String },
     UpdateAvailable(String),
     BudgetWarning {
         scope: String,
@@ -961,6 +983,17 @@ pub enum AppEvent {
     UsageLedger(crate::usage::UsageView),
     PermissionsLoaded(Vec<PermissionEntry>),
     McpStatus(usize),
+    JobsUpdated {
+        jobs: Vec<JobView>,
+        output: Option<JobOutput>,
+    },
+    SafeguardBlocked {
+        rule: String,
+        category: String,
+        message: String,
+        decision: String,
+        tool: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1004,11 +1037,13 @@ pub enum Effect {
     CreatePr { title: Option<String> },
     ReviewPr { number: u64, apply: bool },
     WatchCi { number: u64, once: bool, fix: bool },
+    IssueCommand(String),
     RefreshSessions,
     DeleteSession(String),
     SaveProvider { provider: String, api_key: String, model: String },
     SaveTheme { theme: String },
     RefreshUsage,
+    RefreshJobs,
     ChangeWorkspace(String),
     RefreshPermissions,
     TogglePermission(PermissionEntry),
@@ -1046,6 +1081,9 @@ pub struct TuiState {
     pub files: Vec<FileEntry>,
     pub diff: Vec<DiffLine>,
     pub todos: Vec<TodoItem>,
+    pub jobs: Vec<JobView>,
+    pub jobs_output: Option<JobOutput>,
+    pub safeguard_banner: Option<String>,
     pub scroll_from_bottom: usize,
     pub status: Status,
     pub provider: String,
@@ -1191,6 +1229,9 @@ impl TuiState {
             files: Vec::new(),
             diff: Vec::new(),
             todos: Vec::new(),
+            jobs: Vec::new(),
+            jobs_output: None,
+            safeguard_banner: None,
             scroll_from_bottom: 0,
             status: Status::Idle,
             provider: "anthropic".to_string(),
@@ -1550,6 +1591,8 @@ impl TuiState {
             PaletteItem::new("tab.diff", "Panel: Diff", "Side panel workspace changes", "2", &["panel", "tab", "diff", "sidebar"]),
             PaletteItem::new("tab.todo", "Panel: Todo", "Side panel todo list", "3", &["panel", "tab", "todo", "sidebar"]),
             PaletteItem::new("tab.usage", "Panel: Usage", "Side panel usage ledger", "4", &["panel", "tab", "usage", "sidebar"]),
+            PaletteItem::new("tab.sessions", "Panel: Sessions", "Side panel session list", "6", &["panel", "tab", "sessions", "sidebar"]),
+            PaletteItem::new("tab.jobs", "Panel: Jobs", "Side panel background jobs", "7", &["panel", "tab", "jobs", "background", "sidebar"]),
         ];
         let agent_rows: Vec<(String, String)> = if self.agents.is_empty() {
             BUILTIN_AGENTS
@@ -1674,11 +1717,15 @@ impl TuiState {
                 "diff" => SideTab::Diff,
                 "todo" => SideTab::Todo,
                 "git" => SideTab::Git,
+                "jobs" => SideTab::Jobs,
                 _ => SideTab::Usage,
             };
             self.sidebar_open = true;
             if self.tab == SideTab::Usage {
                 return vec![Effect::RefreshUsage];
+            }
+            if self.tab == SideTab::Jobs {
+                return vec![Effect::RefreshJobs];
             }
             return Vec::new();
         }
@@ -2794,6 +2841,10 @@ impl TuiState {
                 self.messages.push(Message::new(Role::System, summary));
                 self.scroll_from_bottom = 0;
             }
+            AppEvent::IssueLoaded { text } => {
+                self.messages.push(Message::new(Role::System, text));
+                self.scroll_from_bottom = 0;
+            }
             AppEvent::UpdateAvailable(notice) => {
                 self.update_notice = Some(notice);
             }
@@ -2854,6 +2905,31 @@ impl TuiState {
                         overlay.selected = overlay.selected.min(self.permissions.len() - 1);
                     }
                 }
+            }
+            AppEvent::JobsUpdated { jobs, output } => {
+                self.jobs = jobs;
+                self.jobs_output = output;
+            }
+            AppEvent::SafeguardBlocked {
+                rule,
+                category,
+                message,
+                decision,
+                tool,
+            } => {
+                let scope = tool
+                    .map(|name| format!("tool {name}"))
+                    .unwrap_or_else(|| "prompt".to_string());
+                let label = if decision == "confirm" {
+                    "needs confirmation"
+                } else {
+                    "blocked"
+                };
+                self.safeguard_banner = Some(format!(
+                    "Safeguard {label}: {rule} ({category}) · {scope}"
+                ));
+                self.messages.push(Message::new(Role::System, message));
+                self.scroll_from_bottom = 0;
             }
             AppEvent::CheckpointsReverted { count, paths } => {
                 self.checkpoints = self.checkpoints.saturating_sub(count);
@@ -3884,6 +3960,10 @@ impl TuiState {
         if self.keymap.matches(Action::SessionsTab, &key) {
             self.tab = SideTab::Sessions;
             return Vec::new();
+        }
+        if self.keymap.matches(Action::JobsTab, &key) {
+            self.tab = SideTab::Jobs;
+            return vec![Effect::RefreshJobs];
         }
         if self.keymap.matches(Action::VisualMode, &key) {
             let total = self.copy_blocks().len();
@@ -5030,6 +5110,15 @@ impl TuiState {
                 let fix = !parts.iter().any(|token| *token == "--no-fix");
                 return vec![Effect::WatchCi { number, once, fix }];
             }
+            "/issue" => {
+                let argument = argument.trim();
+                if argument.is_empty() {
+                    self.info =
+                        Some("usage: /issue <n> | /issue list [query]".to_string());
+                    return Vec::new();
+                }
+                return vec![Effect::IssueCommand(argument.to_string())];
+            }
             "/undo" => {
                 return vec![Effect::UndoLast];
             }
@@ -5257,6 +5346,7 @@ impl TuiState {
                         });
                         self.status = Status::Streaming;
                         self.scroll_from_bottom = 0;
+                        self.safeguard_banner = None;
                         effects.push(Effect::Submit(text));
                         return effects;
                     }
@@ -5352,10 +5442,13 @@ impl TuiState {
                         if row == tab_row && sidebar.width > 2 {
                             let inner_x = col.saturating_sub(sidebar.x + 1);
                             let inner_w = sidebar.width.saturating_sub(2).max(1);
-                            let index = (inner_x as usize * 6 / inner_w as usize).min(5);
+                            let index = (inner_x as usize * 7 / inner_w as usize).min(6);
                             self.tab = SideTab::from_index(index);
                             if self.tab == SideTab::Usage {
                                 return vec![Effect::RefreshUsage];
+                            }
+                            if self.tab == SideTab::Jobs {
+                                return vec![Effect::RefreshJobs];
                             }
                         }
                         return Vec::new();
@@ -5918,6 +6011,31 @@ mod tests {
     }
 
     #[test]
+    fn safeguard_blocked_event_sets_banner_and_system_message() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::SafeguardBlocked {
+            rule: "malware.create".to_string(),
+            category: "malware and ransomware".to_string(),
+            message: "TippleTree Safeguard blocked tool shell: rule malware.create".to_string(),
+            decision: "block".to_string(),
+            tool: Some("shell".to_string()),
+        }));
+        let banner = state.safeguard_banner.clone().unwrap();
+        assert!(banner.contains("Safeguard blocked"));
+        assert!(banner.contains("malware.create"));
+        assert!(banner.contains("tool shell"));
+        assert!(state
+            .messages
+            .iter()
+            .any(|message| message.text().contains("Safeguard blocked tool shell")));
+        let effects = state.apply(key(KeyCode::Char('h')));
+        assert!(effects.is_empty());
+        typed(&mut state, "fix the tests");
+        state.apply(key(KeyCode::Enter));
+        assert!(state.safeguard_banner.is_none());
+    }
+
+    #[test]
     fn ctrl_b_toggles_sidebar() {
         let mut state = TuiState::new();
         assert!(!state.sidebar_open);
@@ -5926,11 +6044,41 @@ mod tests {
     }
 
     #[test]
+    fn jobs_tab_key_requests_jobs_and_updates_panel_state() {
+        let mut state = TuiState::new();
+        state.apply(key(KeyCode::Tab));
+        let effects = state.apply(key(KeyCode::Char('7')));
+        assert_eq!(state.tab, SideTab::Jobs);
+        assert_eq!(effects, vec![Effect::RefreshJobs]);
+        state.apply(Event::App(AppEvent::JobsUpdated {
+            jobs: vec![JobView {
+                id: "job-1".to_string(),
+                command: "sleep 30".to_string(),
+                status: "running".to_string(),
+                pid: 7,
+                elapsed_ms: 1200,
+                running: true,
+            }],
+            output: Some(JobOutput {
+                id: "job-1".to_string(),
+                lines: vec!["line".to_string()],
+            }),
+        }));
+        assert_eq!(state.jobs.len(), 1);
+        assert_eq!(state.jobs[0].status, "running");
+        assert_eq!(state.jobs_output.as_ref().unwrap().lines, vec!["line".to_string()]);
+        state.tab = SideTab::Files;
+        let effects = state.run_palette_action("tab.jobs");
+        assert_eq!(effects, vec![Effect::RefreshJobs]);
+        assert_eq!(state.tab, SideTab::Jobs);
+    }
+
+    #[test]
     fn slash_opens_palette_and_filters() {
         let mut state = TuiState::new();
         typed(&mut state, "/");
         assert!(state.palette_active());
-        assert_eq!(state.palette_matches().len(), 31);
+        assert_eq!(state.palette_matches().len(), 32);
         assert!(state
             .palette_matches()
             .iter()
@@ -6943,6 +7091,30 @@ mod tests {
             .messages
             .iter()
             .any(|message| message.text().contains("PR #42 CI: success")));
+    }
+
+    #[test]
+    fn issue_command_emits_issue_command_effect() {
+        let mut state = TuiState::new();
+        typed(&mut state, "/issue 42");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(effects, vec![Effect::IssueCommand("42".to_string())]);
+        typed(&mut state, "/issue list cache");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(
+            effects,
+            vec![Effect::IssueCommand("list cache".to_string())]
+        );
+        typed(&mut state, "/issue");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(effects.is_empty());
+        state.apply(Event::App(AppEvent::IssueLoaded {
+            text: "#42 Fix parser".to_string(),
+        }));
+        assert!(state
+            .messages
+            .iter()
+            .any(|message| message.text().contains("Fix parser")));
     }
 
     #[test]

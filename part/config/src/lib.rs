@@ -538,6 +538,29 @@ impl Default for LongSessionConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct SafeguardConfig {
+    pub mode: String,
+    pub authorized_security_testing: bool,
+    pub exempt_hosts: Vec<String>,
+}
+
+impl Default for SafeguardConfig {
+    fn default() -> Self {
+        Self {
+            mode: "standard".to_string(),
+            authorized_security_testing: false,
+            exempt_hosts: vec![
+                "localhost".to_string(),
+                "127.0.0.1".to_string(),
+                "::1".to_string(),
+                "scanme.nmap.org".to_string(),
+            ],
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ReviewConfig {
     pub enabled: bool,
     pub auto_approve: bool,
@@ -635,6 +658,34 @@ impl Default for CiWatchConfig {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IssuesConfig {
+    pub provider: String,
+    pub repo: Option<String>,
+    pub github_token: Option<String>,
+    pub github_api: Option<String>,
+    pub linear_api_key: Option<String>,
+    pub linear_team_id: Option<String>,
+    pub linear_endpoint: Option<String>,
+    pub labels: Vec<String>,
+}
+
+impl Default for IssuesConfig {
+    fn default() -> Self {
+        Self {
+            provider: "github".to_string(),
+            repo: None,
+            github_token: None,
+            github_api: None,
+            linear_api_key: None,
+            linear_team_id: None,
+            linear_endpoint: None,
+            labels: Vec::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ModelRouteConfig {
@@ -724,12 +775,14 @@ pub struct Config {
     pub subagents: SubagentsConfig,
     pub hooks: HooksConfig,
     pub review: ReviewConfig,
+    pub safeguard: SafeguardConfig,
     pub second_opinion: SecondOpinionConfig,
     pub long_session: LongSessionConfig,
     pub sessions: SessionsConfig,
     pub auto_pr: AutoPrConfig,
     pub pr_review: PrReviewConfig,
     pub ci_watch: CiWatchConfig,
+    pub issues: IssuesConfig,
     pub budget: BudgetConfig,
     pub roles: ModelRolesConfig,
     pub semantic_search: SemanticSearchConfig,
@@ -749,12 +802,14 @@ impl Default for Config {
             subagents: SubagentsConfig::default(),
             hooks: HooksConfig::default(),
             review: ReviewConfig::default(),
+            safeguard: SafeguardConfig::default(),
             second_opinion: SecondOpinionConfig::default(),
             long_session: LongSessionConfig::default(),
             sessions: SessionsConfig::default(),
             auto_pr: AutoPrConfig::default(),
             pr_review: PrReviewConfig::default(),
             ci_watch: CiWatchConfig::default(),
+            issues: IssuesConfig::default(),
             budget: BudgetConfig::default(),
             roles: ModelRolesConfig::default(),
             semantic_search: SemanticSearchConfig::default(),

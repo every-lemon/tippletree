@@ -84,6 +84,30 @@ pub fn draw(frame: &mut Frame, state: &mut TuiState) {
     state.hits.clear();
     draw_tab_bar(frame, state, rects.tab_bar);
     draw_transcript(frame, state, rects.transcript);
+    if let Some(banner) = &state.safeguard_banner {
+        if rects.transcript.height > 0 {
+            let banner_area = Rect::new(
+                rects.transcript.x,
+                rects.transcript.y + rects.transcript.height - 1,
+                rects.transcript.width,
+                1,
+            );
+            let text: String = format!(" ⚠ {banner} ")
+                .chars()
+                .take(rects.transcript.width as usize)
+                .collect();
+            frame.render_widget(
+                Paragraph::new(Span::styled(
+                    text,
+                    Style::default()
+                        .fg(state.theme.background)
+                        .bg(state.theme.warning)
+                        .add_modifier(Modifier::BOLD),
+                )),
+                banner_area,
+            );
+        }
+    }
     draw_composer(frame, state, rects.composer);
     draw_status_bar(frame, state, rects.status_bar);
     if let Some(sidebar) = rects.sidebar {
@@ -1514,6 +1538,7 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
     let theme = state.theme;
     let compact = area.width < 110;
     let sep = if compact { " " } else { "  " };
+    let running_jobs = state.jobs.iter().filter(|job| job.running).count();
     let bg = Style::default().bg(theme.background).fg(theme.foreground);
     frame.render_widget(Block::default().style(bg), area);
     let (state_span, state_color) = if state.is_streaming() {
@@ -1712,6 +1737,21 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
             Span::styled(
                 format!("↩ {} undo  ", state.checkpoints),
                 Style::default().fg(theme.warning),
+            ),
+        ));
+    }
+    if running_jobs > 0 {
+        left_segments.push((
+            75,
+            Span::styled(
+                format!(
+                    "● {} job{}  ",
+                    running_jobs,
+                    if running_jobs == 1 { "" } else { "s" }
+                ),
+                Style::default()
+                    .fg(theme.accent)
+                    .add_modifier(Modifier::BOLD),
             ),
         ));
     }
@@ -2058,6 +2098,75 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line> {
                 }
             }
         }
+        SideTab::Jobs => {
+            if state.jobs.is_empty() {
+                lines.push(Line::from(Span::styled(
+                    "  no background jobs",
+                    Style::default().fg(theme.muted),
+                )));
+                lines.push(Line::from(Span::styled(
+                    "  the model starts them with background_jobs",
+                    Style::default().fg(theme.muted),
+                )));
+            }
+            for job in &state.jobs {
+                let glyph = if job.running { "●" } else { "○" };
+                let color = if job.running {
+                    theme.accent
+                } else if job.status.starts_with("exited") {
+                    theme.success
+                } else if job.status == "killed" {
+                    theme.warning
+                } else {
+                    theme.muted
+                };
+                lines.push(Line::from(vec![
+                    Span::styled(format!(" {glyph} "), Style::default().fg(color)),
+                    Span::styled(format!("{:<18}", job.id), Style::default().fg(theme.foreground)),
+                    Span::styled(
+                        format!("{}  {:.1}s", job.status, job.elapsed_ms as f64 / 1000.0),
+                        Style::default().fg(color),
+                    ),
+                ]));
+                for (index, chunk) in wrap_text(&job.command, width.saturating_sub(4).max(4))
+                    .into_iter()
+                    .enumerate()
+                {
+                    if index == 0 {
+                        lines.push(Line::from(Span::styled(
+                            format!("   {chunk}"),
+                            Style::default().fg(theme.muted),
+                        )));
+                    } else {
+                        lines.push(Line::from(Span::styled(
+                            format!("   {chunk}"),
+                            Style::default().fg(theme.muted),
+                        )));
+                    }
+                }
+            }
+            if let Some(output) = &state.jobs_output {
+                lines.push(Line::from(""));
+                lines.push(Line::from(Span::styled(
+                    format!("  output · {}", output.id),
+                    Style::default().fg(theme.accent).add_modifier(Modifier::BOLD),
+                )));
+                if output.lines.is_empty() {
+                    lines.push(Line::from(Span::styled(
+                        "  (no output yet)",
+                        Style::default().fg(theme.muted),
+                    )));
+                }
+                for raw in &output.lines {
+                    for chunk in wrap_text(raw, width.max(4)) {
+                        lines.push(Line::from(Span::styled(
+                            format!(" {chunk}"),
+                            Style::default().fg(theme.foreground),
+                        )));
+                    }
+                }
+            }
+        }
         SideTab::Usage => {
             let cost = state.cost_micros as f64 / 1_000_000.0;
             let rows = [
@@ -2187,6 +2296,10 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line> {
     lines
 }
 
+fn tabs_row_width(labels: &[&str]) -> usize {
+    labels.iter().map(|label| label.chars().count() + 1).sum()
+}
+
 fn draw_sidebar(frame: &mut Frame, state: &TuiState, area: Rect) {
     let theme = state.theme;
     frame.render_widget(Clear, area);
@@ -2217,16 +2330,33 @@ fn draw_sidebar(frame: &mut Frame, state: &TuiState, area: Rect) {
     if inner.height <= 1 {
         return;
     }
-    let mut tab_spans: Vec<Span> = Vec::new();
-    for tab in [
+    let tabs = [
         SideTab::Files,
         SideTab::Diff,
         SideTab::Todo,
         SideTab::Usage,
         SideTab::Git,
         SideTab::Sessions,
-    ] {
-        let style = if tab == active {
+        SideTab::Jobs,
+    ];
+    let full_labels: Vec<&str> = tabs.iter().map(|tab| tab.label()).collect();
+    let short_labels: Vec<&str> = tabs
+        .iter()
+        .map(|tab| match tab {
+            SideTab::Sessions => "Sess",
+            other => other.label(),
+        })
+        .collect();
+    let labels = if tabs_row_width(&full_labels) <= inner.width as usize {
+        &full_labels
+    } else if tabs_row_width(&short_labels) <= inner.width as usize {
+        &short_labels
+    } else {
+        &full_labels
+    };
+    let mut tab_spans: Vec<Span> = Vec::new();
+    for (tab, label) in tabs.iter().zip(labels.iter()) {
+        let style = if *tab == active {
             Style::default()
                 .fg(theme.selected_fg)
                 .bg(theme.accent)
@@ -2234,11 +2364,30 @@ fn draw_sidebar(frame: &mut Frame, state: &TuiState, area: Rect) {
         } else {
             Style::default().fg(theme.foreground)
         };
-        tab_spans.push(Span::styled(format!(" {} ", tab.label()), style));
+        tab_spans.push(Span::styled((*label).to_string(), style));
         tab_spans.push(Span::styled("│", Style::default().fg(theme.muted)));
     }
+    let tab_line = if tabs_row_width(labels) > inner.width as usize {
+        Line::from(Span::styled(
+            truncate_display(
+                &format!(
+                    " ▸ {} {}/{} ",
+                    active.label(),
+                    active.index() + 1,
+                    tabs.len()
+                ),
+                inner.width as usize,
+            ),
+            Style::default()
+                .fg(theme.selected_fg)
+                .bg(theme.accent)
+                .add_modifier(Modifier::BOLD),
+        ))
+    } else {
+        Line::from(tab_spans)
+    };
     let tab_area = Rect::new(inner.x, inner.y + 1, inner.width, 1);
-    frame.render_widget(Paragraph::new(Line::from(tab_spans)), tab_area);
+    frame.render_widget(Paragraph::new(tab_line), tab_area);
     if inner.height <= 2 {
         return;
     }
@@ -4616,6 +4765,59 @@ mod tests {
         assert!(text.contains("src/lib.rs"));
         assert!(text.contains("staged diff"));
         assert!(text.contains("added staged line"));
+    }
+
+    #[test]
+    fn jobs_panel_lists_jobs_and_status_bar_shows_running_chip() {
+        let mut state = TuiState::new();
+        state.sidebar_open = true;
+        state.tab = SideTab::Jobs;
+        state.apply(Event::App(AppEvent::JobsUpdated {
+            jobs: vec![
+                crate::state::JobView {
+                    id: "job-1".to_string(),
+                    command: "cargo test --workspace".to_string(),
+                    status: "running".to_string(),
+                    pid: 42,
+                    elapsed_ms: 2500,
+                    running: true,
+                },
+                crate::state::JobView {
+                    id: "job-2".to_string(),
+                    command: "echo done".to_string(),
+                    status: "exited(0)".to_string(),
+                    pid: 41,
+                    elapsed_ms: 900,
+                    running: false,
+                },
+            ],
+            output: Some(crate::state::JobOutput {
+                id: "job-1".to_string(),
+                lines: vec!["running tests".to_string()],
+            }),
+        }));
+        let text = render(&mut state, 140, 30);
+        assert!(text.contains("Jobs"));
+        assert!(text.contains("job-1"));
+        assert!(text.contains("cargo test --workspace"));
+        assert!(text.contains("exited(0)"));
+        assert!(text.contains("running tests"));
+        assert!(text.contains("1 job"));
+    }
+
+    #[test]
+    fn safeguard_banner_renders_over_the_transcript() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::SafeguardBlocked {
+            rule: "crack.tool".to_string(),
+            category: "password and hash cracking".to_string(),
+            message: "TippleTree Safeguard blocked tool shell".to_string(),
+            decision: "block".to_string(),
+            tool: Some("shell".to_string()),
+        }));
+        let text = render(&mut state, 120, 30);
+        assert!(text.contains("Safeguard blocked"));
+        assert!(text.contains("crack.tool"));
     }
 
     #[test]
