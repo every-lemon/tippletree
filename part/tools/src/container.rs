@@ -65,6 +65,24 @@ pub struct ContainerStatus {
     pub runtime_error: Option<String>,
 }
 
+fn scrub_env(command: &mut Command) {
+    command.env_clear();
+    for (key, value) in std::env::vars() {
+        if tipple_sandbox::Sandbox::env_allowed(&key) {
+            command.env(key, value);
+        }
+    }
+}
+
+fn scrub_std_env(command: &mut std::process::Command) {
+    command.env_clear();
+    for (key, value) in std::env::vars() {
+        if tipple_sandbox::Sandbox::env_allowed(&key) {
+            command.env(key, value);
+        }
+    }
+}
+
 fn no_runtime_message() -> String {
     "docker was not found on PATH; install Docker or set container to an existing container"
         .to_string()
@@ -74,6 +92,7 @@ pub async fn probe_runtime() -> Result<String, ContainerError> {
     let program =
         find_in_path("docker").ok_or_else(|| ContainerError::NoRuntime(no_runtime_message()))?;
     let mut command = Command::new(&program);
+    scrub_env(&mut command);
     command
         .arg("info")
         .stdin(Stdio::null())
@@ -228,6 +247,7 @@ async fn run_command(
     label: &str,
 ) -> Result<ContainerRun, ContainerError> {
     let mut command = Command::new(program);
+    scrub_env(&mut command);
     command
         .args(args)
         .current_dir(cwd)
@@ -507,7 +527,9 @@ impl TaskContainer {
         if !self.cleanup {
             return;
         }
-        let _ = std::process::Command::new(&self.program)
+        let mut command = std::process::Command::new(&self.program);
+        scrub_std_env(&mut command);
+        let _ = command
             .arg("rm")
             .arg("-f")
             .arg(&self.name)
@@ -555,6 +577,51 @@ mod tests {
             fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
         }
         (script, log)
+    }
+
+    #[tokio::test]
+    async fn docker_commands_do_not_inherit_blocked_environment_variables() {
+        let root = scratch("env-scrub");
+        let dump = root.join("env.log");
+        let script = root.join("docker");
+        fs::write(
+            &script,
+            format!("#!/bin/sh\nenv > \"{}\"\nexit 0\n", dump.display()),
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        std::env::set_var("TIPPLE_CONTAINER_TEST_API_KEY", "sk-should-not-leak");
+        std::env::set_var("TIPPLE_CONTAINER_TEST_PLAIN", "visible-value");
+        let program = script.display().to_string();
+        let run = run_command(
+            &program,
+            &["info".to_string()],
+            &root,
+            5000,
+            "fake-container",
+        )
+        .await
+        .unwrap();
+        assert_eq!(run.exit_code, 0, "{}", run.output);
+        let dumped = fs::read_to_string(&dump).unwrap();
+        assert!(
+            !dumped.contains("sk-should-not-leak"),
+            "blocked variable leaked: {dumped}"
+        );
+        assert!(
+            !dumped.contains("TIPPLE_CONTAINER_TEST_API_KEY"),
+            "{dumped}"
+        );
+        assert!(
+            dumped.contains("TIPPLE_CONTAINER_TEST_PLAIN=visible-value"),
+            "{dumped}"
+        );
+        std::env::remove_var("TIPPLE_CONTAINER_TEST_API_KEY");
+        std::env::remove_var("TIPPLE_CONTAINER_TEST_PLAIN");
     }
 
     fn file_for(root: &Path, spec_text: &str) -> EnvironmentFile {
