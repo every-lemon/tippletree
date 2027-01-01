@@ -17,11 +17,13 @@ tipple sync records
 | `tipple sync connect <url> <token> [--workspace <name>]` | point this machine at a hub and store it in `[sync_server]` |
 | `tipple sync upload` | send local settings and session records to the hub |
 | `tipple sync download` | apply hub records locally, reporting conflicts |
-| `tipple sync records [--json]` | list every record stored in the workspace with version, update time, and hash |
-| `tipple sync conflicts [--json]` | list the hub's conflict history (last 200 lost updates) |
+| `tipple sync --json records` | list every record stored in the workspace with version, update time, and hash (`--json` is a `tipple sync` flag and goes before the subcommand) |
+| `tipple sync --json conflicts` | list the hub's conflict history (last 200 lost updates) |
 
-The hub exposes `GET /v1/health`, `GET /v1/records`, `PUT /v1/records/<key>`,
-and `GET /v1/conflicts`. When no git `[sync] remote` is configured, `tipple
-sync`, `pull`, `push`, and `status` use the hub; a configured git remote always
-wins. See [commands.md](commands.md#tipple-sync) for the full sync surface and
+The hub exposes `GET /v1/health`, `GET /v1/records?workspace=<name>`,
+`GET /v1/conflicts?workspace=<name>`, and `PUT /v1/records?workspace=<name>`
+with a JSON body carrying `path`, `content`, and `base_version`. When no git
+`[sync] remote` is configured, `tipple sync`, `pull`, `push`, and `status` use
+the hub; a configured git remote always wins. See
+[commands.md](commands.md#tipple-sync) for the full sync surface and
 [configuration.md](configuration.md) for `[sync_server]`.

@@ -505,7 +505,7 @@ impl ChatRuntime {
             Ok(state) => match self.store.open(id) {
                 Ok(session) => {
                     self.session = Some(Arc::new(session));
-                    self.history = state.messages;
+                    self.history = repaired_history(state.messages);
                     if !state.model.trim().is_empty() {
                         self.model = state.model.clone();
                     }
@@ -1413,6 +1413,11 @@ pub fn default_max_turns(max_turns: Option<usize>) -> usize {
     max_turns.unwrap_or(DEFAULT_MAX_TURNS)
 }
 
+fn repaired_history(mut messages: Vec<Message>) -> Vec<Message> {
+    tipple_session::repair_interrupted(&mut messages);
+    messages
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1840,5 +1845,38 @@ mod tests {
         ));
         assert_eq!(code, 0);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resumed_history_repairs_dangling_tool_calls() {
+        let dangling = vec![
+            Message::user("list files"),
+            Message::new(
+                tipple_provider::Role::Assistant,
+                vec![tipple_provider::Content::tool_use(
+                    "call_1",
+                    "shell",
+                    serde_json::json!({"command": "ls"}),
+                )],
+            ),
+        ];
+        let repaired = repaired_history(dangling);
+        assert_eq!(repaired.len(), 3);
+        let last = repaired.last().unwrap();
+        assert_eq!(last.role, tipple_provider::Role::Tool);
+        match &last.content[0] {
+            tipple_provider::Content::ToolResult {
+                tool_use_id,
+                is_error,
+                content,
+                ..
+            } => {
+                assert_eq!(tool_use_id, "call_1");
+                assert!(*is_error);
+                assert!(content.contains("interrupted"));
+            }
+            other => panic!("unexpected block: {other:?}"),
+        }
+        assert_eq!(repaired_history(repaired).len(), 3);
     }
 }

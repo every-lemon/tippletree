@@ -174,6 +174,13 @@ pub fn old_sibling(target: &Path) -> PathBuf {
     parent.join(format!("{name}.old"))
 }
 
+fn clear_old_sibling(fs: &dyn FileSystem, target: &Path) {
+    let old = old_sibling(target);
+    if fs.exists(&old) {
+        let _ = fs.remove_file(&old);
+    }
+}
+
 pub fn verify_staged(
     fs: &dyn FileSystem,
     staged: &Path,
@@ -208,6 +215,7 @@ pub fn replace_binary(
             return Err(err);
         }
         let old = old_sibling(target);
+        clear_old_sibling(fs, target);
         if let Err(aside_err) = fs.rename(target, &old) {
             let _ = fs.remove_file(&temp);
             return Err(aside_err);
@@ -233,6 +241,7 @@ pub fn restore_backup(
                 return Err(err);
             }
             let old = old_sibling(target);
+            clear_old_sibling(fs, target);
             fs.rename(target, &old)?;
             if let Err(restore_err) = fs.rename(backup, target) {
                 let _ = fs.rename(&old, target);
@@ -253,6 +262,7 @@ pub fn finalize_verify(
 ) -> Result<String, UpdateError> {
     if healthy {
         let _ = fs.remove_file(backup);
+        clear_old_sibling(fs, target);
         cleanup_staging(fs, staging_dir);
         Ok("update verified".to_string())
     } else {
@@ -504,40 +514,42 @@ mod tests {
         assert!(!fs.0.contains(&temp_sibling(&target)));
     }
 
+    struct NoOverwriteFs(MemoryFs);
+
+    impl FileSystem for NoOverwriteFs {
+        fn exists(&self, path: &Path) -> bool {
+            self.0.exists(path)
+        }
+        fn read(&self, path: &Path) -> Result<Vec<u8>, UpdateError> {
+            self.0.read(path)
+        }
+        fn write(&self, path: &Path, bytes: &[u8]) -> Result<(), UpdateError> {
+            self.0.write(path, bytes)
+        }
+        fn rename(&self, from: &Path, to: &Path) -> Result<(), UpdateError> {
+            if self.0.exists(to) {
+                return Err(UpdateError::Io(
+                    "Access is denied. (os error 5)".to_string(),
+                ));
+            }
+            self.0.rename(from, to)
+        }
+        fn remove_file(&self, path: &Path) -> Result<(), UpdateError> {
+            self.0.remove_file(path)
+        }
+        fn remove_dir_all(&self, path: &Path) -> Result<(), UpdateError> {
+            self.0.remove_dir_all(path)
+        }
+        fn create_dir_all(&self, path: &Path) -> Result<(), UpdateError> {
+            self.0.create_dir_all(path)
+        }
+        fn set_executable(&self, path: &Path) -> Result<(), UpdateError> {
+            self.0.set_executable(path)
+        }
+    }
+
     #[test]
     fn replace_binary_swaps_running_exe_aside_when_overwrite_is_denied() {
-        struct NoOverwriteFs(MemoryFs);
-        impl FileSystem for NoOverwriteFs {
-            fn exists(&self, path: &Path) -> bool {
-                self.0.exists(path)
-            }
-            fn read(&self, path: &Path) -> Result<Vec<u8>, UpdateError> {
-                self.0.read(path)
-            }
-            fn write(&self, path: &Path, bytes: &[u8]) -> Result<(), UpdateError> {
-                self.0.write(path, bytes)
-            }
-            fn rename(&self, from: &Path, to: &Path) -> Result<(), UpdateError> {
-                if self.0.exists(to) {
-                    return Err(UpdateError::Io(
-                        "Access is denied. (os error 5)".to_string(),
-                    ));
-                }
-                self.0.rename(from, to)
-            }
-            fn remove_file(&self, path: &Path) -> Result<(), UpdateError> {
-                self.0.remove_file(path)
-            }
-            fn remove_dir_all(&self, path: &Path) -> Result<(), UpdateError> {
-                self.0.remove_dir_all(path)
-            }
-            fn create_dir_all(&self, path: &Path) -> Result<(), UpdateError> {
-                self.0.create_dir_all(path)
-            }
-            fn set_executable(&self, path: &Path) -> Result<(), UpdateError> {
-                self.0.set_executable(path)
-            }
-        }
         let target = PathBuf::from("/bin/tipple.exe");
         let staged = PathBuf::from("/state/updates/tipple.staged");
         let backup = PathBuf::from("/bin/tipple.backup");
@@ -554,6 +566,39 @@ mod tests {
         restore_backup(&fs, &target, &backup).unwrap();
         assert_eq!(fs.0.get(&target).unwrap(), b"old-binary");
         assert!(!fs.0.contains(&old_sibling(&target)));
+    }
+
+    #[test]
+    fn leftover_old_binary_is_cleared_before_the_swap() {
+        let target = PathBuf::from("/bin/tipple.exe");
+        let staged = PathBuf::from("/state/updates/tipple.staged");
+        let backup = PathBuf::from("/bin/tipple.backup");
+        let fs = NoOverwriteFs(mem_fs(&target, &staged, &backup));
+        fs.0.put(old_sibling(&target), b"stale-binary");
+        replace_binary(&fs, &target, &staged, &backup).unwrap();
+        assert_eq!(fs.0.get(&target).unwrap(), b"new-binary");
+        assert!(!fs.0.contains(&old_sibling(&target)));
+
+        let fs = NoOverwriteFs(MemoryFs::default());
+        fs.0.put(target.clone(), b"new-binary");
+        fs.0.put(backup.clone(), b"old-binary");
+        fs.0.put(old_sibling(&target), b"stale-binary");
+        restore_backup(&fs, &target, &backup).unwrap();
+        assert_eq!(fs.0.get(&target).unwrap(), b"old-binary");
+        assert!(!fs.0.contains(&old_sibling(&target)));
+    }
+
+    #[test]
+    fn healthy_verification_removes_a_leftover_old_binary() {
+        let target = PathBuf::from("/bin/tipple");
+        let backup = PathBuf::from("/bin/tipple.backup");
+        let staging = PathBuf::from("/state/updates");
+        let fs = MemoryFs::default();
+        fs.put(target.clone(), b"new-binary");
+        fs.put(old_sibling(&target), b"stale-binary");
+        let result = finalize_verify(&fs, true, &target, &backup, &staging).unwrap();
+        assert_eq!(result, "update verified");
+        assert!(!fs.contains(&old_sibling(&target)));
     }
 
     #[test]

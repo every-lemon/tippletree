@@ -7,6 +7,14 @@ First release of TippleTree, a terminal coding agent.
 - Faster prompt-injection scanning: `normalize` and `has_hidden_characters`
   take an ASCII fast path, so `tipple perf run` measures `injection_scan` at
   248 us/iter instead of 284 us/iter (-12.7%) with identical findings.
+- Updater version comparison follows semver prerelease precedence: numeric
+  identifiers compare numerically (`rc.10` > `rc.2`), numeric identifiers rank
+  below alphanumeric ones, and shorter lists rank lower when prefixes match;
+  `Version::parse` rejects empty prerelease identifiers.
+
+- Worklog reads now skip a malformed or torn line in `entries.jsonl` instead
+  of failing the whole read, matching the usage ledger and session store; the
+  active timer still reports a corrupt state.
 - `[[lsp.server]]` config entries are now honoured: the documented alias maps
   to `lsp.servers` instead of being silently ignored, and examples/config.toml
   covers every current config section (review_bots, routing, lsp, marketplace,
@@ -53,6 +61,7 @@ First release of TippleTree, a terminal coding agent.
   the related docs pages, and `tipple init` prints where to find them.
 
 ### CLI
+- `http_request` redirects re-check the web host policy on every hop instead of following internal targets after a public redirect, and stop after five hops with a clear error.
 - Container sandbox commands scrub the environment: `docker info`, `docker run`/`exec`/`rm`/`build`, and container cleanup spawn with the same blocked-variable filter as the `shell` and `remote` tools, so provider keys and tokens are not inherited by the docker CLI.
 - Policy docs: docs/policy.md now lists the git tools under the read, write, and exec actions and describes how their equivalent commands and path arguments are matched.
 - SSH remote profiles and file copy: `[remote.ssh_profiles.<name>]` hosts selected by `remote.ssh_profile`, `tipple remote copy [--from] <source> <destination>` over `scp -r` with the active profile, and default `BatchMode=yes` plus `StrictHostKeyChecking=accept-new` connection options unless the user supplies their own.
@@ -60,6 +69,7 @@ First release of TippleTree, a terminal coding agent.
 - Remote targets scrub the environment: `tipple remote` runners (`local`, `docker`, `devcontainer`, `ssh`) and `rsync` sync spawn their child processes with the same blocked-variable filter as the `shell` tool, so provider keys and tokens are not inherited.
 - Browser DevTools connect timeouts: the websocket client bounds the TCP connect and the HTTP upgrade handshake at five seconds each, so an endpoint that accepts the socket and never replies fails with `browser connection failed: timed out` or `browser handshake timed out` instead of hanging the browser tool.
 - Golden eval suite: `tipple eval run golden --demo` adds deterministic offline tasks for compaction preview, session replay export, the review-first `patch` tool, persistent `kernel` sessions, the failure ladder, review-bot fan-out through a local mock provider, and `tipple impact` test selection.
+- Windows update self-replace: when the installed `tipple.exe` cannot be overwritten in place, the updater moves the running binary to `tipple.old`, installs the staged binary, restores the previous binary if the install fails, and clears a leftover `tipple.old` from an earlier update both before the swap and after a healthy verification.
 - Windows release asset staging: `tipple update` recognizes the `tipple-windows-x86_64.zip` asset, extracts `tipple.exe` from the zip instead of staging the archive bytes as the binary, and still reads the `tipple` entry from `.tar.gz`/`.tgz` archives.
 - Policy rules cover the `ast_edit` tool (write rules for edits, read rules for previews unless `write` is false), and `notebook` reads map to read rules while execute and write-back map to write rules.
  origin/main
@@ -518,7 +528,7 @@ First release of TippleTree, a terminal coding agent.
 
 ### TUI
 
-- Concurrent tool approval requests are queued instead of overwriting the approval overlay; answering one shows the next pending request in turn.
+- Concurrent tool approval requests are queued instead of overwriting the approval overlay; answering one shows the next pending request in turn, and Ctrl+C cancels the turn and clears queued prompts.
 - Notifications and sound: the TUI sends an OSC 777 desktop notification and
   rings the terminal bell when a long turn finishes or a tool approval is
   requested while the terminal is unfocused; `tui.toml` gains `notify_sound`
