@@ -333,7 +333,7 @@ mod tests {
         let tool = ShellTool::new();
         let output = tool
             .execute(
-                json!({"command": "printf 'error[E0425]: missing value\\n'; exit 101"}),
+                json!({"command": "sh -c 'echo error[E0425]: missing value >&2; exit 101'"}),
                 &ctx,
             )
             .await
