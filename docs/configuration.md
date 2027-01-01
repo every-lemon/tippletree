@@ -78,6 +78,7 @@ validates the value before saving:
 | `general.editor` | editor command, e.g. `"code --wait"` |
 | `general.check_for_updates` | `true` or `false` |
 | `general.offline` | `true` or `false` |
+| `general.update_channel` | `stable`, `beta`, or `nightly` |
 | `general.max_concurrent` | integer at least 1 |
 | `general.log_level` | `error`, `warn`, `info`, `debug`, or `off` |
 | `general.log_file` | log file path |
@@ -232,6 +233,7 @@ separate indexes, and each refresh records the current git `HEAD`.
 | `editor` | string | `$EDITOR`, else `nvim`/`vim`/`nano`/`vi` | editor command used by `/open`, `o`/`Enter` on transcript file references, and the Files panel touched list; e.g. `"code --wait"` |
 | `max_concurrent` | integer | `2` | global default concurrent request limit per provider |
 | `offline` | bool | `false` | offline mode: refuse network tools and update checks, and allow only local model providers (`ollama` or a localhost base URL); `TIPPLETREE_OFFLINE=1` or `--offline` also enables it |
+| `update_channel` | string | `"stable"` | release channel for `tipple update` and the TUI notice: `stable`, `beta` (pre-releases, excluding nightly/alpha), or `nightly` (every published release) |
 
 ```toml
 [general]
@@ -242,6 +244,7 @@ fallback_models = ["claude-haiku-4-5"]
 check_for_updates = true
 max_concurrent = 2
 offline = false
+update_channel = "stable"
 ```
 
 The TUI asks the GitHub releases API for the latest tag at most once a day,
@@ -249,6 +252,11 @@ caches the answer in the state directory (never blocking startup), and shows
 `update available: vX.Y.Z — run tipple update` in the status bar when a newer
 release exists. Offline checks fail silently and are retried the next day.
 Set `check_for_updates = false` to turn the check off.
+
+`update_channel` chooses which GitHub releases the updater considers: `stable`
+uses published releases only, `beta` additionally accepts `-beta`/`-rc`
+pre-releases, and `nightly` accepts nightly pre-releases too. Override it per
+run with `tipple update --channel beta`.
 
 With `offline = true` (or `--offline` / `TIPPLETREE_OFFLINE=1`), TippleTree
 does not call the network: `web_search`, `web_fetch`, and issue-tracker tools
