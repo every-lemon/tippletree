@@ -4729,6 +4729,18 @@ fn changelog_command(args: ChangelogArgs, cwd: Option<PathBuf>) -> Output {
     options.date = args.date.clone().or(options.date);
     options.repo_url = args.repo_url.clone().or(options.repo_url);
     options.include_merges = args.include_merges;
+    let unreleased = options
+        .version
+        .as_deref()
+        .map(str::trim)
+        .map(|value| value.is_empty() || value.eq_ignore_ascii_case("unreleased"))
+        .unwrap_or(true);
+    if args.date.is_some() && unreleased {
+        return Output::error(
+            "tipple changelog: --date needs --version (the Unreleased heading has no date)"
+                .to_string(),
+        );
+    }
     let write_path = match &args.output {
         Some(path) => Some(path.clone()),
         None if args.write => Some(directory.join(&options.file)),
