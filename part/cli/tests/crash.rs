@@ -83,6 +83,44 @@ fn panic_hook_writes_report_and_prints_note() {
 }
 
 #[test]
+fn crash_worker_leaks() {
+    if std::env::var_os("TIPPLETREE_CRASH_LEAK_WORKER").is_none() {
+        return;
+    }
+    tipple_cli::logging::install_panic_hook();
+    let token = std::env::var("CRASH_TEST_TOKEN").unwrap_or_default();
+    panic!("leaked token {token} at /home/someone/.ssh/id_rsa with OPENAI_API_KEY=shhhsecret123");
+}
+
+#[test]
+fn panic_report_redacts_tokens_env_and_outside_paths() {
+    let root = temp_root("redact");
+    let logs = root.join("state").join("tippletree").join("logs");
+    fs::create_dir_all(&logs).unwrap();
+    let exe = std::env::current_exe().unwrap();
+    let output = Command::new(exe)
+        .args(["--exact", "crash_worker_leaks", "--nocapture"])
+        .env("TIPPLETREE_CRASH_LEAK_WORKER", "1")
+        .env("CRASH_TEST_TOKEN", "ghp_abcdef1234567890abcdef")
+        .env("HOME", &root)
+        .env("XDG_CONFIG_HOME", root.join("config"))
+        .env("XDG_STATE_HOME", root.join("state"))
+        .output()
+        .expect("run crash worker");
+    assert!(!output.status.success(), "worker should exit non-zero");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let crashes = crash_files(&logs);
+    assert_eq!(crashes.len(), 1, "stderr: {stderr}");
+    let report = fs::read_to_string(&crashes[0]).unwrap();
+    assert!(!report.contains("ghp_abcdef1234567890abcdef"), "{report}");
+    assert!(!report.contains("/home/someone"), "{report}");
+    assert!(!report.contains("shhhsecret123"), "{report}");
+    assert!(report.contains("backtrace:"));
+    assert!(!stderr.contains("ghp_abcdef1234567890abcdef"), "{stderr}");
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn log_level_flag_writes_scrubbed_log_file() {
     let root = temp_root("flag");
     let secret = "sk-test-secret-should-not-leak";
