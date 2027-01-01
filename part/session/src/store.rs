@@ -1186,11 +1186,10 @@ impl Session {
             if line.trim().is_empty() {
                 continue;
             }
-            let Ok(value) = serde_json::from_str::<Value>(line) else {
-                kept_lines.push(line.to_string());
-                continue;
-            };
-            let is_message = value.get("type").and_then(Value::as_str) == Some("message");
+            let is_message = matches!(
+                serde_json::from_str::<RawLine>(line),
+                Ok(RawLine::Message { .. })
+            );
             if is_message {
                 seen_messages += 1;
                 if seen_messages > keep {
@@ -1222,25 +1221,20 @@ impl Session {
             if line.trim().is_empty() {
                 continue;
             }
-            let Ok(value) = serde_json::from_str::<Value>(line) else {
+            let Ok(RawLine::Message { message, .. }) = serde_json::from_str::<RawLine>(line) else {
                 kept_lines.push(line.to_string());
                 continue;
             };
-            let is_message = value.get("type").and_then(Value::as_str) == Some("message");
-            if is_message {
-                if cutoff {
+            if cutoff {
+                removed += 1;
+                continue;
+            }
+            if message.role == Role::User {
+                seen_users += 1;
+                if seen_users > keep_user_messages {
+                    cutoff = true;
                     removed += 1;
                     continue;
-                }
-                let is_user =
-                    value.pointer("/message/role").and_then(Value::as_str) == Some("user");
-                if is_user {
-                    seen_users += 1;
-                    if seen_users > keep_user_messages {
-                        cutoff = true;
-                        removed += 1;
-                        continue;
-                    }
                 }
             }
             kept_lines.push(line.to_string());
@@ -1263,19 +1257,9 @@ impl Session {
             if line.trim().is_empty() {
                 continue;
             }
-            let Ok(value) = serde_json::from_str::<Value>(line) else {
+            let Ok(RawLine::Message { ts, message }) = serde_json::from_str::<RawLine>(line) else {
                 continue;
             };
-            if value.get("type").and_then(Value::as_str) != Some("message") {
-                continue;
-            }
-            let Some(raw) = value.get("message") else {
-                continue;
-            };
-            let Ok(message) = serde_json::from_value::<Message>(raw.clone()) else {
-                continue;
-            };
-            let ts = value.get("ts").and_then(Value::as_u64).unwrap_or(0);
             if message.role == Role::User {
                 turns.push(SessionTurn {
                     index: turns.len() + 1,
@@ -1305,19 +1289,14 @@ impl Session {
             if line.trim().is_empty() {
                 continue;
             }
-            let Ok(value) = serde_json::from_str::<Value>(line) else {
+            let Ok(RawLine::Message { ts, message }) = serde_json::from_str::<RawLine>(line) else {
                 kept.push(line.to_string());
                 continue;
             };
-            let is_message = value.get("type").and_then(Value::as_str) == Some("message");
-            if !is_message {
-                kept.push(line.to_string());
-                continue;
-            }
-            let is_user = value.pointer("/message/role").and_then(Value::as_str) == Some("user");
+            let is_user = message.role == Role::User;
             if cut.is_none() && (keep_turns == 0 || (is_user && user_count == keep_turns)) {
                 cut = Some(message_index);
-                cutoff_ts = value.get("ts").and_then(Value::as_u64);
+                cutoff_ts = Some(ts);
             }
             message_index += 1;
             if cut.is_some() {
