@@ -454,7 +454,7 @@ impl ReplayOutcome {
         serde_json::json!({
             "text": self.text,
             "transcript": self.transcript,
-            "events": self.events.len(),
+            "events": self.events,
         })
     }
 }
