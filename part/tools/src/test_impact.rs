@@ -16,14 +16,14 @@ pub struct ImpactItem {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ChangedFile {
+pub struct ChangedFileImpact {
     pub path: String,
     pub tests: Vec<ImpactItem>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImpactReport {
-    pub changed: Vec<ChangedFile>,
+    pub changed: Vec<ChangedFileImpact>,
     pub tests: Vec<String>,
     pub mapped_files: usize,
 }
@@ -136,7 +136,7 @@ pub fn impact_from_map(workspace: &Path, map: &RepoMap, changed: &[String]) -> I
                 reasons: why.into_iter().collect(),
             });
         }
-        changed_files.push(ChangedFile {
+        changed_files.push(ChangedFileImpact {
             path: path.clone(),
             tests: items,
         });

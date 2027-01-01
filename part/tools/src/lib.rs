@@ -119,7 +119,7 @@ pub use signing::{
 };
 pub use snapshot::{is_risky_command, RestoreReport, SnapshotLimits, SnapshotMeta, SnapshotStore};
 pub use test_impact::{
-    changed_files_from_git, impacted_tests, ChangedFile, ImpactItem, ImpactReport,
+    changed_files_from_git, impacted_tests, ChangedFileImpact, ImpactItem, ImpactReport,
 };
 pub use triage::{
     build_plan, choose_assignee, classify_labels, duplicate_score, format_triage_report, tokenize,
