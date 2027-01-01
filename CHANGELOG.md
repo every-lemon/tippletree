@@ -352,6 +352,12 @@ First release of TippleTree, a terminal coding agent.
   bound attempts with `--max-steps` and per-commit `--timeout-ms`, and return
   the culprit commit, patch excerpt, command steps, and `git revert` hint;
   documented in docs/bisect.md.
+- Handoff notes: when a run stops at `max_turns` or a provider error switches
+  the loop to a fallback model, the loop appends a short system note (reason,
+  original goal, last tool result or assistant step, open todos) to the
+  session and the running history, so the next turn or model continues from
+  the right state instead of restarting; new `part/loop/src/handoff.rs` and
+  documented in docs/architecture.md.
 - Undo-aware sessions: `tipple rewind --list` lists a session's turns and
   `tipple rewind --turn <n>` rewinds it to the end of turn `n` in one step,
   dropping later messages, reverting every file checkpoint captured after that
