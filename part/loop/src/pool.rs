@@ -173,16 +173,16 @@ pub struct WorkerPoolHandle {
 
 impl WorkerPoolHandle {
     fn new(specs: &[WorkerSpec]) -> Self {
-        let mut shared = PoolShared {
-            cancelled: Mutex::new(HashSet::new()),
-            signals: Mutex::new(HashMap::new()),
-            steer: Mutex::new(HashMap::new()),
-            known: HashSet::new(),
-        };
+        let mut signals = HashMap::new();
         for spec in specs {
-            shared.known.insert(spec.id.clone());
-            shared.signals.insert(spec.id.clone(), Cancellation::new());
+            signals.insert(spec.id.clone(), Cancellation::new());
         }
+        let shared = PoolShared {
+            cancelled: Mutex::new(HashSet::new()),
+            signals: Mutex::new(signals),
+            steer: Mutex::new(HashMap::new()),
+            known: specs.iter().map(|spec| spec.id.clone()).collect(),
+        };
         Self {
             shared: Arc::new(shared),
         }
