@@ -316,6 +316,6 @@ mod tests {
     fn ansi_text_emits_wide_glyphs_once() {
         let mut buffer = Buffer::new(4, 1);
         assert!(buffer.set(0, 0, Cell::new('東')));
-        assert_eq!(ansi_text(&buffer), "東 \n");
+        assert_eq!(ansi_text(&buffer), "\u{1b}[0m東 \u{1b}[0m\n");
     }
 }
