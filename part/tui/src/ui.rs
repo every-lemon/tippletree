@@ -6554,6 +6554,9 @@ mod tests {
             input: r#"{"path":"src/lib.rs"}"#.to_string(),
         }));
         let text = render(&mut state, 140, 36);
+        assert!(text.contains("shell"));
+        state.apply(pressed(crossterm::event::KeyCode::Char('y')));
+        let text = render(&mut state, 140, 36);
         assert!(text.contains("read"));
         assert!(text.contains("path: src/lib.rs"));
         assert!(text.contains("read: src/lib.rs"));
