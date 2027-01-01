@@ -14,6 +14,7 @@ pub mod commit_style;
 pub mod conventions;
 pub mod custom;
 pub mod dap;
+pub mod db;
 pub mod failure_log;
 pub mod failure_triage;
 pub mod fix_loop;
