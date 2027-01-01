@@ -82,7 +82,9 @@ impl MockFeed {
             "test result: ok. 42 passed; 0 failed\n".to_string(),
         )));
         steps.push(Step::Wait(120));
-        steps.push(Step::Emit(AppEvent::ToolCallCompleted { ok: turn % 3 != 2 }));
+        steps.push(Step::Emit(AppEvent::ToolCallCompleted {
+            ok: turn % 3 != 2,
+        }));
         steps.push(Step::Emit(AppEvent::Delta(format!(
             "> prompt: {}\n\n",
             summarize(prompt)
@@ -115,9 +117,7 @@ impl MockFeed {
                 self.waited_ms = 0;
             }
             Effect::Compact => {
-                self.steps = vec![Step::Emit(AppEvent::Info(
-                    "nothing to compact".to_string(),
-                ))];
+                self.steps = vec![Step::Emit(AppEvent::Info("nothing to compact".to_string()))];
                 self.index = 0;
                 self.waited_ms = 0;
             }

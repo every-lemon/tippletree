@@ -165,11 +165,7 @@ pub fn parse_command(text: &str, source: &Path) -> Result<CommandTemplate, Strin
     }
     Ok(CommandTemplate {
         name,
-        description: front
-            .scalar("description")
-            .unwrap_or("")
-            .trim()
-            .to_string(),
+        description: front.scalar("description").unwrap_or("").trim().to_string(),
         agent: non_empty(front.scalar("agent")),
         model: non_empty(front.scalar("model")),
         template: body.trim().to_string(),
@@ -399,7 +395,10 @@ mod tests {
             resolver.resolve("/missing arg").unwrap_err(),
             CommandError::Unknown("missing".to_string())
         );
-        assert_eq!(resolver.resolve("/").unwrap_err(), CommandError::MissingName);
+        assert_eq!(
+            resolver.resolve("/").unwrap_err(),
+            CommandError::MissingName
+        );
     }
 
     #[test]
@@ -408,8 +407,16 @@ mod tests {
         let home = root.path.join("home");
         let cwd = root.path.join("project");
         let project = cwd.join(".tippletree").join("commands");
-        write_command(&project, "a.md", "---\nname: same\ndescription: first\n---\none\n");
-        write_command(&project, "b.md", "---\nname: same\ndescription: second\n---\ntwo\n");
+        write_command(
+            &project,
+            "a.md",
+            "---\nname: same\ndescription: first\n---\none\n",
+        );
+        write_command(
+            &project,
+            "b.md",
+            "---\nname: same\ndescription: second\n---\ntwo\n",
+        );
         let report = CommandLoader::new(&home, &cwd).load();
         assert_eq!(report.commands.len(), 1);
         assert_eq!(report.commands[0].description, "first");

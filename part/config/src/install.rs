@@ -54,10 +54,7 @@ fn unique_temp_dir(label: &str) -> PathBuf {
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_nanos())
         .unwrap_or(0);
-    std::env::temp_dir().join(format!(
-        "tipple-{label}-{}-{nanos}",
-        std::process::id()
-    ))
+    std::env::temp_dir().join(format!("tipple-{label}-{}-{nanos}", std::process::id()))
 }
 
 fn git_failure(args: &[&str], stderr: &str) -> String {
@@ -96,15 +93,16 @@ fn run_git(args: &[&str], cwd: Option<&Path>) -> Result<String, String> {
         }
     })?;
     if !output.status.success() {
-        return Err(git_failure(
-            args,
-            &String::from_utf8_lossy(&output.stderr),
-        ));
+        return Err(git_failure(args, &String::from_utf8_lossy(&output.stderr)));
     }
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
-fn clone_repo(url: &str, git_ref: Option<&str>, label: &str) -> Result<(TempClone, String), String> {
+fn clone_repo(
+    url: &str,
+    git_ref: Option<&str>,
+    label: &str,
+) -> Result<(TempClone, String), String> {
     let url = url.trim();
     if url.is_empty() {
         return Err("repository URL cannot be empty".to_string());
@@ -196,8 +194,8 @@ struct DiscoveredSkill {
 fn discover_skills(repo_root: &Path) -> Result<Vec<DiscoveredSkill>, String> {
     let root_file = repo_root.join("SKILL.md");
     if root_file.is_file() {
-        let definition = load_skill_file(&root_file)
-            .map_err(|err| format!("{}: {err}", root_file.display()))?;
+        let definition =
+            load_skill_file(&root_file).map_err(|err| format!("{}: {err}", root_file.display()))?;
         return Ok(vec![DiscoveredSkill {
             definition,
             root: repo_root.to_path_buf(),
@@ -212,8 +210,8 @@ fn discover_skills(repo_root: &Path) -> Result<Vec<DiscoveredSkill>, String> {
         search_dirs.push(repo_root.to_path_buf());
     }
     for dir in search_dirs {
-        let entries = fs::read_dir(&dir)
-            .map_err(|err| format!("cannot read {}: {err}", dir.display()))?;
+        let entries =
+            fs::read_dir(&dir).map_err(|err| format!("cannot read {}: {err}", dir.display()))?;
         let mut candidates: Vec<PathBuf> = entries
             .filter_map(|entry| entry.ok())
             .map(|entry| entry.path())
@@ -223,8 +221,8 @@ fn discover_skills(repo_root: &Path) -> Result<Vec<DiscoveredSkill>, String> {
         candidates.sort();
         for candidate in candidates {
             let file = candidate.join("SKILL.md");
-            let definition = load_skill_file(&file)
-                .map_err(|err| format!("{}: {err}", file.display()))?;
+            let definition =
+                load_skill_file(&file).map_err(|err| format!("{}: {err}", file.display()))?;
             found.push(DiscoveredSkill {
                 definition,
                 root: candidate,
@@ -337,7 +335,12 @@ fn update_one_skill(
     let skill = discovered
         .into_iter()
         .find(|skill| skill.definition.name == name)
-        .ok_or_else(|| format!("repository {} no longer defines skill `{name}`", record.source))?;
+        .ok_or_else(|| {
+            format!(
+                "repository {} no longer defines skill `{name}`",
+                record.source
+            )
+        })?;
     let dest = skills_root(config_dir).join(name);
     replace_dir(&skill.root, &dest, "skill-copy")?;
     let mut registry = InstallRegistry::load(config_dir);
@@ -476,12 +479,10 @@ pub fn list_plugins(config_dir: &Path) -> Vec<PluginSummary> {
         let manifest = PluginManifest::load(&plugin_dir);
         match manifest {
             Ok(manifest) => {
-                let skills_dir = manifest
-                    .skills_dir(&plugin_dir)
-                    .and_then(|dir| match dir {
-                        Ok(dir) if dir.is_dir() => Some(dir),
-                        _ => None,
-                    });
+                let skills_dir = manifest.skills_dir(&plugin_dir).and_then(|dir| match dir {
+                    Ok(dir) if dir.is_dir() => Some(dir),
+                    _ => None,
+                });
                 let hook_count = manifest.hook_entries(&plugin_dir).len();
                 summaries.push(PluginSummary {
                     name: name.clone(),

@@ -118,7 +118,12 @@ fn git_ok(cwd: &Path, args: &[&str]) -> bool {
 pub fn default_base(cwd: &Path) -> String {
     if let Ok((true, stdout, _)) = capture(
         "git",
-        &["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"],
+        &[
+            "symbolic-ref",
+            "--quiet",
+            "--short",
+            "refs/remotes/origin/HEAD",
+        ],
         cwd,
     ) {
         if let Some(name) = stdout.trim().strip_prefix("origin/") {
@@ -181,12 +186,7 @@ fn commit_subject(title: &str, conventions: &PrConventions) -> String {
             let start = template.find('<').unwrap_or(0);
             let end = template.rfind('>').unwrap_or(template.len());
             if end > start {
-                return format!(
-                    "{}{}{}",
-                    &template[..start],
-                    summary,
-                    &template[end + 1..]
-                );
+                return format!("{}{}{}", &template[..start], summary, &template[end + 1..]);
             }
             format!("{template} {summary}")
         }
@@ -196,14 +196,27 @@ fn commit_subject(title: &str, conventions: &PrConventions) -> String {
 }
 
 fn unique_branch(cwd: &Path, desired: &str) -> String {
-    if !git_ok(cwd, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{desired}")]) {
+    if !git_ok(
+        cwd,
+        &[
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            &format!("refs/heads/{desired}"),
+        ],
+    ) {
         return desired.to_string();
     }
     for suffix in 2..100 {
         let candidate = format!("{desired}-{suffix}");
         if !git_ok(
             cwd,
-            &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{candidate}")],
+            &[
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                &format!("refs/heads/{candidate}"),
+            ],
         ) {
             return candidate;
         }
@@ -246,9 +259,8 @@ fn instructions_text(
 fn extract_url(text: &str) -> Option<String> {
     for token in text.split_whitespace() {
         if let Some(index) = token.find("https://") {
-            let candidate = token[index..].trim_end_matches(|ch: char| {
-                matches!(ch, '.' | ',' | ')' | ']' | '"' | '\'')
-            });
+            let candidate = token[index..]
+                .trim_end_matches(|ch: char| matches!(ch, '.' | ',' | ')' | ']' | '"' | '\''));
             if !candidate.is_empty() {
                 return Some(candidate.to_string());
             }
@@ -258,8 +270,11 @@ fn extract_url(text: &str) -> Option<String> {
 }
 
 fn changed_files(cwd: &Path, base: &str) -> Vec<String> {
-    if let Ok((true, stdout, _)) = capture("git", &["diff", "--name-only", &format!("{base}...HEAD")], cwd)
-    {
+    if let Ok((true, stdout, _)) = capture(
+        "git",
+        &["diff", "--name-only", &format!("{base}...HEAD")],
+        cwd,
+    ) {
         return stdout
             .lines()
             .map(str::trim)
@@ -314,7 +329,12 @@ fn build_body(
             body.push_str(&format!("- {}\n", step.trim()));
         }
     }
-    if let Some(issue) = options.issue.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+    if let Some(issue) = options
+        .issue
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
         let reference = issue.trim_start_matches('#');
         body.push_str(&format!("\nCloses #{reference}\n"));
     }
@@ -359,7 +379,11 @@ pub fn create_auto_pr(cwd: &Path, options: &AutoPrOptions) -> Result<AutoPrRepor
             }
         });
     let slug = slugify(&title);
-    let branch = match options.branch.clone().filter(|value| !value.trim().is_empty()) {
+    let branch = match options
+        .branch
+        .clone()
+        .filter(|value| !value.trim().is_empty())
+    {
         Some(name) => name.trim().to_string(),
         None => {
             if current.as_deref() == Some(base.as_str()) || current.is_none() {
@@ -398,7 +422,15 @@ pub fn create_auto_pr(cwd: &Path, options: &AutoPrOptions) -> Result<AutoPrRepor
         );
     }
     if branch != current.as_deref().unwrap_or_default() {
-        if git_ok(&repo, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]) {
+        if git_ok(
+            &repo,
+            &[
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                &format!("refs/heads/{branch}"),
+            ],
+        ) {
             let switched = capture("git", &["checkout", &branch], &repo);
             match switched {
                 Ok((true, _, _)) => {}
@@ -453,7 +485,13 @@ fn finish(
     } else {
         let range = format!("{base}..HEAD");
         let ahead = capture("git", &["rev-list", "--count", &range], repo)
-            .map(|(ok, stdout, _)| if ok { stdout.trim().parse::<usize>().unwrap_or(0) } else { 0 })
+            .map(|(ok, stdout, _)| {
+                if ok {
+                    stdout.trim().parse::<usize>().unwrap_or(0)
+                } else {
+                    0
+                }
+            })
             .unwrap_or(0);
         if ahead == 0 {
             return Err("nothing to commit or open a pull request for".to_string());
@@ -461,10 +499,19 @@ fn finish(
     }
     let files = changed_files(repo, base);
     let files = if files.is_empty() { dirty_paths } else { files };
-    let body = match options.body.clone().filter(|value| !value.trim().is_empty()) {
+    let body = match options
+        .body
+        .clone()
+        .filter(|value| !value.trim().is_empty())
+    {
         Some(body) => {
             let mut text = body;
-            if let Some(issue) = options.issue.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+            if let Some(issue) = options
+                .issue
+                .as_deref()
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+            {
                 let reference = issue.trim_start_matches('#');
                 if !text.contains(&format!("#{reference}")) {
                     text.push_str(&format!("\n\nCloses #{reference}"));
@@ -627,8 +674,16 @@ pub fn format_report(report: &AutoPrReport) -> String {
         "branch {} -> {}  {}  {}\n",
         report.branch,
         report.base,
-        if report.committed { "committed" } else { "no new commit" },
-        if report.pushed { "pushed" } else { "not pushed" }
+        if report.committed {
+            "committed"
+        } else {
+            "no new commit"
+        },
+        if report.pushed {
+            "pushed"
+        } else {
+            "not pushed"
+        }
     ));
     if let Some(instructions) = &report.instructions {
         out.push_str(instructions);
@@ -717,7 +772,10 @@ mod tests {
 
     #[test]
     fn slug_and_summary_are_stable() {
-        assert_eq!(slugify("Added for session search index"), "session-search-index");
+        assert_eq!(
+            slugify("Added for session search index"),
+            "session-search-index"
+        );
         assert_eq!(slugify("  "), "changes");
         let conventions = PrConventions {
             commit_template: Some("Added for <3-5 word thing>".to_string()),
@@ -727,7 +785,10 @@ mod tests {
             commit_subject("render cache fixes", &conventions),
             "Added for render cache fixes"
         );
-        assert_eq!(commit_subject("render cache fixes", &PrConventions::default()), "Added for render cache fixes");
+        assert_eq!(
+            commit_subject("render cache fixes", &PrConventions::default()),
+            "Added for render cache fixes"
+        );
     }
 
     #[test]
@@ -737,7 +798,9 @@ mod tests {
         repo.write_gh(
             "#!/bin/sh\nif [ \"$1\" = \"auth\" ]; then exit 0; fi\nif [ \"$1\" = \"pr\" ]; then echo \"https://github.com/acme/demo/pull/7\"; exit 0; fi\nexit 1\n",
         );
-        let _guard = crate::TEST_ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        let _guard = crate::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
         std::env::set_var("TIPPLETREE_GH_BIN", repo.gh.to_str().unwrap());
         let options = AutoPrOptions {
             title: Some("Add change file".to_string()),
@@ -751,13 +814,18 @@ mod tests {
         assert_eq!(report.base, "main");
         assert!(report.committed);
         assert!(report.pushed);
-        assert_eq!(report.url.as_deref(), Some("https://github.com/acme/demo/pull/7"));
+        assert_eq!(
+            report.url.as_deref(),
+            Some("https://github.com/acme/demo/pull/7")
+        );
         assert!(report.body.contains("## Summary"));
         assert!(report.body.contains("## Verification"));
         assert!(report.body.contains("cargo test --workspace"));
         assert!(report.body.contains("Closes #12"));
         let branches = git_ops::branches(&repo.dir).unwrap();
-        assert!(branches.iter().any(|branch| branch.name == "tipple/add-change-file"));
+        assert!(branches
+            .iter()
+            .any(|branch| branch.name == "tipple/add-change-file"));
         let current = git_ops::current_branch(&repo.dir).unwrap();
         assert_eq!(current, "tipple/add-change-file");
         let remote_refs = Command::new("git")
@@ -774,7 +842,9 @@ mod tests {
         let repo = TestRepo::new("unauth");
         repo.prepare_change();
         repo.write_gh("#!/bin/sh\nexit 1\n");
-        let _guard = crate::TEST_ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        let _guard = crate::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
         std::env::set_var("TIPPLETREE_GH_BIN", repo.gh.to_str().unwrap());
         let options = AutoPrOptions {
             title: Some("Add change file".to_string()),
@@ -796,7 +866,9 @@ mod tests {
         repo.write_gh(
             "#!/bin/sh\nif [ \"$1\" = \"auth\" ]; then exit 0; fi\necho \"a pull request for branch already exists: https://github.com/acme/demo/pull/9\" >&2\nexit 1\n",
         );
-        let _guard = crate::TEST_ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        let _guard = crate::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
         std::env::set_var("TIPPLETREE_GH_BIN", repo.gh.to_str().unwrap());
         let options = AutoPrOptions {
             title: Some("Add change file".to_string()),
@@ -804,15 +876,23 @@ mod tests {
         };
         let report = create_auto_pr(&repo.dir, &options).unwrap();
         assert!(report.existing);
-        assert_eq!(report.url.as_deref(), Some("https://github.com/acme/demo/pull/9"));
+        assert_eq!(
+            report.url.as_deref(),
+            Some("https://github.com/acme/demo/pull/9")
+        );
     }
 
     #[test]
     fn missing_gh_binary_returns_instructions_after_push() {
         let repo = TestRepo::new("missing");
         repo.prepare_change();
-        let _guard = crate::TEST_ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
-        std::env::set_var("TIPPLETREE_GH_BIN", repo.dir.join("no-such-gh").to_str().unwrap());
+        let _guard = crate::TEST_ENV_LOCK
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        std::env::set_var(
+            "TIPPLETREE_GH_BIN",
+            repo.dir.join("no-such-gh").to_str().unwrap(),
+        );
         let options = AutoPrOptions {
             title: Some("Add change file".to_string()),
             ..AutoPrOptions::default()
@@ -849,6 +929,9 @@ mod tests {
             conventions.commit_template.as_deref(),
             Some("Changed for <3-5 word thing>")
         );
-        assert_eq!(conventions.body_footer.as_deref(), Some("house rules footer"));
+        assert_eq!(
+            conventions.body_footer.as_deref(),
+            Some("house rules footer")
+        );
     }
 }

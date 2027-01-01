@@ -21,11 +21,16 @@ fn resolve_path(ctx: &ToolContext, path: &str) -> Result<PathBuf, ToolError> {
     }
     let candidate = Path::new(trimmed);
     if candidate.is_absolute()
-        || candidate
-            .components()
-            .any(|component| matches!(component, Component::ParentDir | Component::RootDir | Component::Prefix(_)))
+        || candidate.components().any(|component| {
+            matches!(
+                component,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        })
     {
-        return Err(ToolError::InvalidArgs("path must stay inside the workspace".to_string()));
+        return Err(ToolError::InvalidArgs(
+            "path must stay inside the workspace".to_string(),
+        ));
     }
     let resolved = workspace_root(ctx).join(candidate);
     if let Some(sandbox) = &ctx.sandbox {
@@ -37,7 +42,13 @@ fn resolve_path(ctx: &ToolContext, path: &str) -> Result<PathBuf, ToolError> {
 }
 
 fn preview_content(content: String) -> String {
-    content.lines().next().unwrap_or("").chars().take(120).collect()
+    content
+        .lines()
+        .next()
+        .unwrap_or("")
+        .chars()
+        .take(120)
+        .collect()
 }
 
 fn json_output(result: Value, title: &str) -> ToolOutput {
@@ -187,7 +198,8 @@ impl Tool for AstEditTool {
                 for target in targets {
                     match ast::rename_identifier(&target, from, to, write) {
                         Ok(result) => {
-                            renamed += result.get("renamed").and_then(Value::as_u64).unwrap_or(0) as usize;
+                            renamed +=
+                                result.get("renamed").and_then(Value::as_u64).unwrap_or(0) as usize;
                             if result.get("renamed").and_then(Value::as_u64).unwrap_or(0) > 0 {
                                 files.push(result);
                             }

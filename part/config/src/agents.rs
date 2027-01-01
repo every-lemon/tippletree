@@ -191,11 +191,7 @@ pub fn parse_agent(text: &str, source: &Path) -> Result<AgentDefinition, String>
     }
     Ok(AgentDefinition {
         name,
-        description: front
-            .scalar("description")
-            .unwrap_or("")
-            .trim()
-            .to_string(),
+        description: front.scalar("description").unwrap_or("").trim().to_string(),
         model: front
             .scalar("model")
             .map(str::trim)
@@ -237,10 +233,8 @@ mod tests {
     impl TempDir {
         fn new(label: &str) -> Self {
             let id = COUNTER.fetch_add(1, Ordering::SeqCst);
-            let path = std::env::temp_dir().join(format!(
-                "tipple-agents-{label}-{}-{id}",
-                std::process::id()
-            ));
+            let path = std::env::temp_dir()
+                .join(format!("tipple-agents-{label}-{}-{id}", std::process::id()));
             let _ = fs::remove_dir_all(&path);
             fs::create_dir_all(&path).unwrap();
             Self { path }
@@ -323,9 +317,18 @@ mod tests {
         assert_eq!(report.agents.len(), 1);
         assert_eq!(report.agents[0].name, "good");
         assert_eq!(report.warnings.len(), 3);
-        assert!(report.warnings.iter().any(|warning| warning.contains("broken.md")));
-        assert!(report.warnings.iter().any(|warning| warning.contains("badperm.md")));
-        assert!(report.warnings.iter().any(|warning| warning.contains("badmode.md")));
+        assert!(report
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("broken.md")));
+        assert!(report
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("badperm.md")));
+        assert!(report
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("badmode.md")));
     }
 
     #[test]
@@ -334,8 +337,16 @@ mod tests {
         let home = root.path.join("home");
         let cwd = root.path.join("project");
         let project = cwd.join(".tippletree").join("agents");
-        write_agent(&project, "a.md", "---\nname: same\ndescription: first\n---\none\n");
-        write_agent(&project, "b.md", "---\nname: same\ndescription: second\n---\ntwo\n");
+        write_agent(
+            &project,
+            "a.md",
+            "---\nname: same\ndescription: first\n---\none\n",
+        );
+        write_agent(
+            &project,
+            "b.md",
+            "---\nname: same\ndescription: second\n---\ntwo\n",
+        );
         let report = AgentLoader::new(&home, &cwd).load();
         assert_eq!(report.agents.len(), 1);
         assert_eq!(report.agents[0].description, "first");

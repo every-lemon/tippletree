@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use crate::profiles::{load_detailed_from, project_profile_candidates, profiles_dir, LoadedConfig};
+use crate::profiles::{load_detailed_from, profiles_dir, project_profile_candidates, LoadedConfig};
 use crate::{paths, Config, Paths};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -158,10 +158,8 @@ mod tests {
 
     fn temp_paths(label: &str) -> (PathBuf, Paths) {
         let id = COUNTER.fetch_add(1, Ordering::SeqCst);
-        let root = std::env::temp_dir().join(format!(
-            "tipple-reload-{label}-{}-{id}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("tipple-reload-{label}-{}-{id}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let config_dir = root.join("config").join("tippletree");
         let state_dir = root.join("state").join("tippletree");
@@ -218,7 +216,11 @@ mod tests {
         let (root, paths) = temp_paths("profile");
         fs::write(&paths.config_file, "[general]\ntheme = \"forest\"\n").unwrap();
         fs::create_dir_all(profiles_dir(&paths)).unwrap();
-        fs::write(profiles_dir(&paths).join("night.toml"), "[general]\ntheme = \"dark\"\n").unwrap();
+        fs::write(
+            profiles_dir(&paths).join("night.toml"),
+            "[general]\ntheme = \"dark\"\n",
+        )
+        .unwrap();
         let cwd = root.join("work");
         let mut watcher = ConfigWatcher::with_paths(paths.clone(), cwd.clone());
         assert_eq!(watcher.poll(), ReloadOutcome::Unchanged);

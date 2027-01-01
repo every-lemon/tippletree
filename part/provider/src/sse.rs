@@ -206,7 +206,9 @@ mod tests {
     #[test]
     fn drops_oversized_unterminated_buffer_and_recovers() {
         let mut parser = SseParser::new();
-        assert!(parser.push_bytes(&vec![b'a'; MAX_SSE_BUFFER_BYTES + 1]).is_empty());
+        assert!(parser
+            .push_bytes(&vec![b'a'; MAX_SSE_BUFFER_BYTES + 1])
+            .is_empty());
         let events = parser.push_str("data: ok\n\n");
         assert_eq!(
             events,

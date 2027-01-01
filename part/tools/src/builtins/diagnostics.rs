@@ -21,7 +21,10 @@ impl DiagnosticsTool {
         Self { config, sandbox }
     }
 
-    fn matched_entries(&self, files: &[String]) -> Result<Vec<(String, String, u64, Option<String>)>, ToolError> {
+    fn matched_entries(
+        &self,
+        files: &[String],
+    ) -> Result<Vec<(String, String, u64, Option<String>)>, ToolError> {
         let normalized: Vec<String> = files
             .iter()
             .map(|file| normalize_file(file, self.sandbox.workspace_root()))
@@ -38,8 +41,9 @@ impl DiagnosticsTool {
                     "diagnostics entry is missing a command".to_string(),
                 ));
             }
-            let pattern = Pattern::new(&entry.glob)
-                .map_err(|err| ToolError::InvalidArgs(format!("invalid diagnostics glob: {err}")))?;
+            let pattern = Pattern::new(&entry.glob).map_err(|err| {
+                ToolError::InvalidArgs(format!("invalid diagnostics glob: {err}"))
+            })?;
             if normalized.iter().any(|file| pattern.matches(file)) {
                 matched.push((
                     entry.command.trim().to_string(),
@@ -88,26 +92,24 @@ impl DiagnosticsTool {
             .map_err(|err| ToolError::Io(format!("failed to start diagnostics command: {err}")))?;
         let pid = child.id();
         let timeout = if timeout_ms == 0 { 60_000 } else { timeout_ms };
-        let output = match tokio::time::timeout(
-            Duration::from_millis(timeout),
-            child.wait_with_output(),
-        )
-        .await
-        {
-            Ok(Ok(output)) => output,
-            Ok(Err(err)) => {
-                return Ok((format!("diagnostics command failed: {err}"), true));
-            }
-            Err(_) => {
-                if let Some(pid) = pid {
-                    kill_process_group(pid);
+        let output =
+            match tokio::time::timeout(Duration::from_millis(timeout), child.wait_with_output())
+                .await
+            {
+                Ok(Ok(output)) => output,
+                Ok(Err(err)) => {
+                    return Ok((format!("diagnostics command failed: {err}"), true));
                 }
-                return Ok((
-                    format!("diagnostics command timed out after {timeout} ms"),
-                    true,
-                ));
-            }
-        };
+                Err(_) => {
+                    if let Some(pid) = pid {
+                        kill_process_group(pid);
+                    }
+                    return Ok((
+                        format!("diagnostics command timed out after {timeout} ms"),
+                        true,
+                    ));
+                }
+            };
         let mut content = String::from_utf8_lossy(&output.stdout).into_owned();
         let stderr = String::from_utf8_lossy(&output.stderr);
         if !stderr.trim().is_empty() {
@@ -237,21 +239,19 @@ impl Tool for DiagnosticsTool {
         let entries = self.matched_entries(&files)?;
         if entries.is_empty() {
             let content = "no diagnostics matched the changed files".to_string();
-            let display = ToolDisplay::new(ToolKind::Other, "diagnostics")
-                .with_preview(content.clone());
+            let display =
+                ToolDisplay::new(ToolKind::Other, "diagnostics").with_preview(content.clone());
             return Ok(ToolOutput::new(content, display));
         }
         let mut sections = Vec::new();
         let mut is_error = false;
         for (command, _glob, timeout, cwd) in entries {
             let argv = split_arguments(&command);
-            let (content, command_error) = match self
-                .run_command(&argv, timeout, cwd.as_deref())
-                .await
-            {
-                Ok(result) => result,
-                Err(err) => (err.to_string(), true),
-            };
+            let (content, command_error) =
+                match self.run_command(&argv, timeout, cwd.as_deref()).await {
+                    Ok(result) => result,
+                    Err(err) => (err.to_string(), true),
+                };
             is_error = is_error || command_error;
             let status = if command_error { "failed" } else { "ok" };
             sections.push(format!("$ {command} ({status})\n{content}"));
@@ -292,7 +292,11 @@ mod tests {
         dir
     }
 
-    fn make_tool(dir: &std::path::Path, entries: Vec<DiagnosticsEntryConfig>, max_output_bytes: usize) -> DiagnosticsTool {
+    fn make_tool(
+        dir: &std::path::Path,
+        entries: Vec<DiagnosticsEntryConfig>,
+        max_output_bytes: usize,
+    ) -> DiagnosticsTool {
         let sandbox = Arc::new(Sandbox::new(dir));
         DiagnosticsTool::new(
             DiagnosticsConfig {
@@ -318,7 +322,11 @@ mod tests {
         let dir = temp_dir("match");
         let tool = make_tool(
             &dir,
-            vec![entry("**/*.rs", "sh -c 'printf \"\\033[31msrc/lib.rs:1: error\\033[0m\\n\"'", 2_000)],
+            vec![entry(
+                "**/*.rs",
+                "sh -c 'printf \"\\033[31msrc/lib.rs:1: error\\033[0m\\n\"'",
+                2_000,
+            )],
             1024,
         );
         let ctx = ToolContext::new(&dir);
@@ -337,7 +345,11 @@ mod tests {
         let dir = temp_dir("cap");
         let tool = make_tool(
             &dir,
-            vec![entry("**/*.rs", "sh -c 'printf \"abcdefghijklmnopqrstuvwxyz\\n\"'", 2_000)],
+            vec![entry(
+                "**/*.rs",
+                "sh -c 'printf \"abcdefghijklmnopqrstuvwxyz\\n\"'",
+                2_000,
+            )],
             40,
         );
         let ctx = ToolContext::new(&dir);
@@ -353,11 +365,7 @@ mod tests {
     #[tokio::test]
     async fn times_out_command() {
         let dir = temp_dir("timeout");
-        let tool = make_tool(
-            &dir,
-            vec![entry("**/*.rs", "sh -c 'sleep 2'", 100)],
-            1024,
-        );
+        let tool = make_tool(&dir, vec![entry("**/*.rs", "sh -c 'sleep 2'", 100)], 1024);
         let ctx = ToolContext::new(&dir);
         let output = tool
             .execute(json!({"files": ["src/lib.rs"]}), &ctx)

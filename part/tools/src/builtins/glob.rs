@@ -4,10 +4,10 @@ use glob::Pattern;
 use serde_json::{json, Value};
 
 use crate::registry::Tool;
-use tipple_config::Permission;
 use crate::types::{ToolContext, ToolDisplay, ToolError, ToolKind, ToolOutput};
-use tipple_sandbox::PathMode;
 use crate::util::{first_lines, path_to_display, walk_files};
+use tipple_config::Permission;
+use tipple_sandbox::PathMode;
 
 const MAX_RESULTS: usize = 1000;
 
@@ -43,8 +43,8 @@ impl Tool for GlobTool {
             .get("pattern")
             .and_then(Value::as_str)
             .ok_or_else(|| ToolError::InvalidArgs("missing pattern".to_string()))?;
-        let pattern = Pattern::new(pattern_text)
-            .map_err(|err| ToolError::InvalidArgs(err.to_string()))?;
+        let pattern =
+            Pattern::new(pattern_text).map_err(|err| ToolError::InvalidArgs(err.to_string()))?;
         let root_text = input
             .get("path")
             .and_then(Value::as_str)

@@ -69,7 +69,11 @@ impl Drop for MockServer {
     }
 }
 
-fn handle_connection(mut stream: TcpStream, protocol: Protocol, index: usize) -> std::io::Result<()> {
+fn handle_connection(
+    mut stream: TcpStream,
+    protocol: Protocol,
+    index: usize,
+) -> std::io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(2)))?;
     let mut buffer = Vec::new();
     let mut chunk = [0u8; 4096];
@@ -179,7 +183,9 @@ fn openai_sse(index: usize) -> String {
                 }]
             })
         ));
-        events.push_str("data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n");
+        events.push_str(
+            "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n",
+        );
         events.push_str("data: [DONE]\n\n");
     } else {
         events.push_str("data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"OpenAI mock complete\"}}]}\n\n");
@@ -293,7 +299,11 @@ fn anthropic_stream_writes_file_and_persists_session() {
     let written = std::fs::read_to_string(workspace.work_dir().join("smoke.txt")).unwrap();
     assert_eq!(written, "written by the anthropic mock\n");
     let sessions = workspace.sessions();
-    assert_eq!(sessions.len(), 1, "expected a session file in the state dir");
+    assert_eq!(
+        sessions.len(),
+        1,
+        "expected a session file in the state dir"
+    );
     let contents = std::fs::read_to_string(&sessions[0]).unwrap();
     assert!(contents.contains("write the smoke file"));
 }
@@ -349,8 +359,8 @@ fn json_mode_emits_event_stream_lines() {
     let out = stdout(&output);
     let mut kinds: Vec<String> = Vec::new();
     for line in out.lines().filter(|line| !line.trim().is_empty()) {
-        let value: serde_json::Value =
-            serde_json::from_str(line).unwrap_or_else(|err| panic!("bad event line: {line} ({err})"));
+        let value: serde_json::Value = serde_json::from_str(line)
+            .unwrap_or_else(|err| panic!("bad event line: {line} ({err})"));
         if let Some(map) = value.as_object() {
             if let Some((key, _)) = map.iter().next() {
                 kinds.push(key.clone());
@@ -359,7 +369,10 @@ fn json_mode_emits_event_stream_lines() {
     }
     assert!(kinds.contains(&"TextDelta".to_string()), "kinds: {kinds:?}");
     assert!(kinds.contains(&"ToolStart".to_string()), "kinds: {kinds:?}");
-    assert!(kinds.contains(&"ToolOutput".to_string()), "kinds: {kinds:?}");
+    assert!(
+        kinds.contains(&"ToolOutput".to_string()),
+        "kinds: {kinds:?}"
+    );
     assert!(kinds.contains(&"Done".to_string()), "kinds: {kinds:?}");
     assert!(workspace.work_dir().join("smoke.txt").is_file());
 }
@@ -437,9 +450,7 @@ fn undo_lists_and_reverts_the_latest_checkpoint() {
 #[test]
 fn skills_list_and_show_work_from_project_and_user_dirs() {
     let workspace = Workspace::new("skills");
-    let user_skill = workspace
-        .config_dir()
-        .join("tippletree/skills/deploy");
+    let user_skill = workspace.config_dir().join("tippletree/skills/deploy");
     std::fs::create_dir_all(&user_skill).unwrap();
     std::fs::write(
         user_skill.join("SKILL.md"),
@@ -465,9 +476,15 @@ fn skills_list_and_show_work_from_project_and_user_dirs() {
         .expect("run tipple skills");
     assert_eq!(listed.status.code(), Some(0), "stderr: {}", stderr(&listed));
     let listing = stdout(&listed);
-    assert!(listing.contains("reviewer  Review a diff"), "listing: {listing}");
+    assert!(
+        listing.contains("reviewer  Review a diff"),
+        "listing: {listing}"
+    );
     assert!(listing.contains("[project]"), "listing: {listing}");
-    assert!(listing.contains("deploy  Ship a release"), "listing: {listing}");
+    assert!(
+        listing.contains("deploy  Ship a release"),
+        "listing: {listing}"
+    );
     assert!(listing.contains("[user]"), "listing: {listing}");
 
     let mut show = Command::new(env!("CARGO_BIN_EXE_tipple"));
@@ -541,13 +558,26 @@ fn sessions_search_export_import_and_prune() {
         "-o",
         dump.to_str().unwrap(),
     ]);
-    assert_eq!(export_json.status.code(), Some(0), "stderr: {}", stderr(&export_json));
+    assert_eq!(
+        export_json.status.code(),
+        Some(0),
+        "stderr: {}",
+        stderr(&export_json)
+    );
     let imported = workspace.command(&["sessions", "import", dump.to_str().unwrap()]);
-    assert_eq!(imported.status.code(), Some(0), "stderr: {}", stderr(&imported));
+    assert_eq!(
+        imported.status.code(),
+        Some(0),
+        "stderr: {}",
+        stderr(&imported)
+    );
     assert!(stdout(&imported).starts_with("imported session "));
 
     let after_import = stdout(&workspace.command(&["sessions"]));
-    assert!(after_import.lines().count() >= 2, "sessions: {after_import}");
+    assert!(
+        after_import.lines().count() >= 2,
+        "sessions: {after_import}"
+    );
 
     let pruned = workspace.command(&["sessions", "prune", "--older-than", "0"]);
     assert_eq!(pruned.status.code(), Some(0), "stderr: {}", stderr(&pruned));

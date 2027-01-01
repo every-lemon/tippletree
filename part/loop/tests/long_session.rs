@@ -4,9 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use futures_util::StreamExt;
 use tipple_config::{Config, LongSessionConfig, Permission};
-use tipple_loop::{
-    run_long_session, AgentLoop, Cancellation, LongSessionOptions, LoopConfig,
-};
+use tipple_loop::{run_long_session, AgentLoop, Cancellation, LongSessionOptions, LoopConfig};
 use tipple_provider::{
     ChatRequest, ChatStream, ModelInfo, Provider, ProviderError, StopReason, StreamEvent,
     TokenUsage,
@@ -122,14 +120,7 @@ async fn goal_marker_stops_and_writes_report() {
         session: None,
     };
     let (sink, _rx) = tokio::sync::mpsc::unbounded_channel();
-    let outcome = run_long_session(
-        agent,
-        Vec::new(),
-        options,
-        sink,
-        Cancellation::new(),
-    )
-    .await;
+    let outcome = run_long_session(agent, Vec::new(), options, sink, Cancellation::new()).await;
     assert_eq!(outcome.state.stop_reason.as_deref(), Some("goal_met"));
     assert_eq!(outcome.state.ticks, 1);
     assert!(outcome.report_path.is_file());
@@ -221,14 +212,7 @@ async fn resumed_session_continues_from_saved_state() {
         session: None,
     };
     let (sink, _rx) = tokio::sync::mpsc::unbounded_channel();
-    let second = run_long_session(
-        agent,
-        first.history,
-        options,
-        sink,
-        Cancellation::new(),
-    )
-    .await;
+    let second = run_long_session(agent, first.history, options, sink, Cancellation::new()).await;
     assert_eq!(second.state.stop_reason.as_deref(), Some("goal_met"));
     assert!(second.state.ticks >= first.state.ticks + 1);
     let _ = std::fs::remove_dir_all(&dir);

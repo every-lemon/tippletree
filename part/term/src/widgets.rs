@@ -49,7 +49,11 @@ fn wrap_chars(chars: &[StyledChar], max_width: usize) -> Vec<Vec<StyledChar>> {
                 let line = current[..position].to_vec();
                 lines.push(trim_end_spaces(line));
                 current = tail;
-                while current.first().map(|value| value.ch == ' ').unwrap_or(false) {
+                while current
+                    .first()
+                    .map(|value| value.ch == ' ')
+                    .unwrap_or(false)
+                {
                     current.remove(0);
                 }
                 current_width = chars_width(&current);
@@ -124,7 +128,13 @@ fn fill_rect(buffer: &mut Buffer, area: Rect, style: Style) {
     }
 }
 
-fn draw_chars(buffer: &mut Buffer, area: Rect, start_column: usize, row: u16, chars: &[StyledChar]) {
+fn draw_chars(
+    buffer: &mut Buffer,
+    area: Rect,
+    start_column: usize,
+    row: u16,
+    chars: &[StyledChar],
+) {
     if row >= area.height {
         return;
     }
@@ -152,10 +162,7 @@ fn draw_text(buffer: &mut Buffer, area: Rect, row: u16, text: &str, style: Style
     if row >= area.height || area.width == 0 {
         return;
     }
-    let chars: Vec<StyledChar> = text
-        .chars()
-        .map(|ch| StyledChar { ch, style })
-        .collect();
+    let chars: Vec<StyledChar> = text.chars().map(|ch| StyledChar { ch, style }).collect();
     let truncated = truncate_chars(&chars, area.width as usize);
     draw_chars(buffer, area, 0, row, &truncated);
 }
@@ -369,7 +376,10 @@ impl List {
         S: Into<String>,
     {
         Self {
-            items: items.into_iter().map(|item| Line::raw(item.into())).collect(),
+            items: items
+                .into_iter()
+                .map(|item| Line::raw(item.into()))
+                .collect(),
             selected: None,
             scroll: 0,
             style: Style::default(),
@@ -637,17 +647,17 @@ impl Scrollbar {
         for index in 0..length {
             let thumb = index >= start && index < start + thumb_length;
             let ch = if self.direction == Direction::Vertical {
-                if thumb { '█' } else { '░' }
+                if thumb {
+                    '█'
+                } else {
+                    '░'
+                }
             } else if thumb {
                 '█'
             } else {
                 '░'
             };
-            let style = if thumb {
-                self.thumb_style
-            } else {
-                self.style
-            };
+            let style = if thumb { self.thumb_style } else { self.style };
             let mut cell = Cell::new(ch);
             cell = apply_style(cell, style);
             match self.direction {
@@ -824,7 +834,11 @@ impl TextArea {
         let cursor_row = lines.len().saturating_sub(1);
         let cursor_column = lines.last().map(Vec::len).unwrap_or(0);
         Self {
-            lines: if lines.is_empty() { vec![Vec::new()] } else { lines },
+            lines: if lines.is_empty() {
+                vec![Vec::new()]
+            } else {
+                lines
+            },
             cursor_row,
             cursor_column,
             style: Style::default(),
@@ -955,7 +969,10 @@ impl TextArea {
                 );
                 column += width;
             }
-            if row == self.cursor_row && self.cursor_column >= line.len() && column < area.width as usize {
+            if row == self.cursor_row
+                && self.cursor_column >= line.len()
+                && column < area.width as usize
+            {
                 let mut cell = Cell::new(' ');
                 cell = apply_style(cell, self.style.reverse());
                 buffer.set(

@@ -75,10 +75,7 @@ impl ProviderRegistry {
         Self::from_config_with_env(config, &|key| std::env::var(key).ok())
     }
 
-    pub fn from_config_with_env(
-        config: &Config,
-        lookup: &dyn Fn(&str) -> Option<String>,
-    ) -> Self {
+    pub fn from_config_with_env(config: &Config, lookup: &dyn Fn(&str) -> Option<String>) -> Self {
         let secret_store = tipple_config::default_store();
         let mut adapters: BTreeMap<String, Arc<dyn Provider>> = BTreeMap::new();
         let mut names: BTreeSet<String> = known_providers()
@@ -93,23 +90,25 @@ impl ProviderRegistry {
                 .or_else(|| config.providers.get(&name.to_lowercase()));
             let api_key = resolve_api_key_with_store(config, &name, lookup, secret_store.as_ref())
                 .or_else(|| {
-                if name == "azure" {
-                    lookup("AZURE_OPENAI_API_KEY")
-                        .map(|value| value.trim().to_string())
-                        .filter(|value| !value.is_empty())
-                } else {
-                    None
-                }
-            });
-            let base_url = entry.and_then(|provider| provider.base_url.clone()).or_else(|| {
-                if name == "azure" {
-                    lookup("AZURE_OPENAI_ENDPOINT")
-                        .map(|value| value.trim().to_string())
-                        .filter(|value| !value.is_empty())
-                } else {
-                    None
-                }
-            });
+                    if name == "azure" {
+                        lookup("AZURE_OPENAI_API_KEY")
+                            .map(|value| value.trim().to_string())
+                            .filter(|value| !value.is_empty())
+                    } else {
+                        None
+                    }
+                });
+            let base_url = entry
+                .and_then(|provider| provider.base_url.clone())
+                .or_else(|| {
+                    if name == "azure" {
+                        lookup("AZURE_OPENAI_ENDPOINT")
+                            .map(|value| value.trim().to_string())
+                            .filter(|value| !value.is_empty())
+                    } else {
+                        None
+                    }
+                });
             let prompt_cache = entry.map(|provider| provider.prompt_cache).unwrap_or(true);
             if name == "anthropic" {
                 if let Some(api_key) = api_key {
@@ -157,9 +156,8 @@ impl ProviderRegistry {
                 continue;
             }
             if name == "gemini-openai" {
-                let key = api_key.or_else(|| {
-                    lookup("GEMINI_API_KEY").filter(|value| !value.trim().is_empty())
-                });
+                let key = api_key
+                    .or_else(|| lookup("GEMINI_API_KEY").filter(|value| !value.trim().is_empty()));
                 if key.is_none() && base_url.is_none() {
                     continue;
                 }
@@ -191,7 +189,10 @@ impl ProviderRegistry {
                 )
             })
             .collect();
-        Self { config: config.clone(), adapters }
+        Self {
+            config: config.clone(),
+            adapters,
+        }
     }
 
     pub fn config(&self) -> &Config {
@@ -292,7 +293,7 @@ impl ProviderRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tipple_config::{ProviderConfig, ToolsConfig, GeneralConfig};
+    use tipple_config::{GeneralConfig, ProviderConfig, ToolsConfig};
 
     fn config_with(providers: Vec<(&str, ProviderConfig)>) -> Config {
         let mut config = Config {
@@ -310,6 +311,7 @@ mod tests {
             auto_pr: Default::default(),
             pr_review: Default::default(),
             ci_watch: Default::default(),
+            commit: Default::default(),
             issues: Default::default(),
             long_session: Default::default(),
             sessions: Default::default(),

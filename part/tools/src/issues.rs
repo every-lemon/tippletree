@@ -361,10 +361,7 @@ fn github_summary_from_gh(value: &Value) -> Option<IssueSummary> {
         author,
         labels,
         assignees,
-        url: value
-            .get("url")
-            .and_then(Value::as_str)
-            .map(str::to_string),
+        url: value.get("url").and_then(Value::as_str).map(str::to_string),
         updated_at: value
             .get("updatedAt")
             .and_then(Value::as_str)
@@ -438,7 +435,10 @@ pub fn format_issue_detail(detail: &IssueDetail) -> String {
     if !detail.comments.is_empty() {
         out.push_str("\ncomments:\n");
         for comment in &detail.comments {
-            let author = comment.author.clone().unwrap_or_else(|| "ghost".to_string());
+            let author = comment
+                .author
+                .clone()
+                .unwrap_or_else(|| "ghost".to_string());
             out.push_str(&format!("- {author}: {}\n", comment.body.trim()));
         }
     }
@@ -787,9 +787,7 @@ async fn github_comment(
     if gh_authenticated(cwd) {
         gh_ok(
             cwd,
-            &[
-                "issue", "comment", &number, "--repo", &repo, "--body", body,
-            ],
+            &["issue", "comment", &number, "--repo", &repo, "--body", body],
         )?;
         return Ok(format!("commented on issue #{number}"));
     }
@@ -944,7 +942,8 @@ async fn linear_graphql(
 ) -> Result<Value, String> {
     let Some(key) = linear_key(options) else {
         return Err(
-            "Linear is not authenticated: set LINEAR_API_KEY or `[issues] linear_api_key`".to_string(),
+            "Linear is not authenticated: set LINEAR_API_KEY or `[issues] linear_api_key`"
+                .to_string(),
         );
     };
     let endpoint = linear_endpoint(options);
@@ -1015,10 +1014,7 @@ fn linear_summary(node: &Value) -> IssueSummary {
             .map(str::to_string),
         labels,
         assignees,
-        url: node
-            .get("url")
-            .and_then(Value::as_str)
-            .map(str::to_string),
+        url: node.get("url").and_then(Value::as_str).map(str::to_string),
         updated_at: node
             .get("updatedAt")
             .and_then(Value::as_str)
@@ -1192,12 +1188,8 @@ async fn linear_close(id: &str, options: &IssueTrackerOptions) -> Result<String,
         .and_then(|state| state.get("id").and_then(Value::as_str).map(str::to_string))
         .ok_or_else(|| "Linear team has no completed workflow state".to_string())?;
     let mutation = "mutation IssueUpdate($id: String!, $stateId: String!) { issueUpdate(id: $id, input: { stateId: $stateId }) { success issue { id identifier state { name } } } }";
-    let updated = linear_graphql(
-        mutation,
-        json!({"id": uuid, "stateId": completed}),
-        options,
-    )
-    .await?;
+    let updated =
+        linear_graphql(mutation, json!({"id": uuid, "stateId": completed}), options).await?;
     let success = updated
         .pointer("/data/issueUpdate/success")
         .and_then(Value::as_bool)
@@ -1236,10 +1228,8 @@ mod tests {
     impl Fixture {
         fn new(auth: bool) -> Self {
             let id = DIRS.fetch_add(1, Ordering::SeqCst);
-            let root = std::env::temp_dir().join(format!(
-                "tipple-issues-{}-{id}",
-                std::process::id()
-            ));
+            let root =
+                std::env::temp_dir().join(format!("tipple-issues-{}-{id}", std::process::id()));
             let _ = std::fs::remove_dir_all(&root);
             let repo = root.join("repo");
             let fixtures = root.join("fixtures");
@@ -1437,7 +1427,9 @@ mod tests {
         let rt = runtime();
         let options = fixture.options();
         rt.block_on(async {
-            let error = list_issues(&fixture.repo, None, &options).await.unwrap_err();
+            let error = list_issues(&fixture.repo, None, &options)
+                .await
+                .unwrap_err();
             assert!(error.contains("GitHub is not authenticated"));
             assert!(error.contains("gh auth login"));
             let linear = IssueTrackerOptions {

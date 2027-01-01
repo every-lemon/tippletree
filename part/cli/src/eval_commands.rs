@@ -10,9 +10,7 @@ use tipple_config::Config;
 use tipple_loop::{AgentEvent, AgentLoop, Cancellation};
 use tipple_provider::Provider;
 
-use crate::run::{
-    apply_agent_instructions, loop_config, tool_registry_in,
-};
+use crate::run::{apply_agent_instructions, loop_config, tool_registry_in};
 use crate::{EvalAction, EvalArgs, Output};
 
 const BUILTIN_SUITES: [(&str, &str); 2] = [
@@ -154,7 +152,9 @@ pub fn validate_suite(suite: &EvalSuite, label: &str) -> Result<(), String> {
             return Err(format!("{label}: case `{name}` needs at least one check"));
         }
         if case.max_turns == Some(0) {
-            return Err(format!("{label}: case `{name}` max_turns must be at least 1"));
+            return Err(format!(
+                "{label}: case `{name}` max_turns must be at least 1"
+            ));
         }
         for path in case.files.keys() {
             validate_relative("seed file", path, name)?;
@@ -286,7 +286,8 @@ fn evaluate_check(check: &EvalCheck, workspace: &Path, output: &str) -> CheckRes
                 detail: format!("cannot read {path}: {err}"),
             },
         },
-        EvalCheck::FileNotContains { path, text } => match fs::read_to_string(workspace.join(path)) {
+        EvalCheck::FileNotContains { path, text } => match fs::read_to_string(workspace.join(path))
+        {
             Ok(body) if !body.contains(text) => CheckResult {
                 passed: true,
                 detail: format!("{path} does not contain `{text}`"),
@@ -461,11 +462,7 @@ fn prepare_provider(
     let provider = registry
         .resolve(&provider_name)
         .map_err(|err| err.to_string())?;
-    let model = crate::run::select_model(
-        config,
-        &provider_name,
-        model.or(suite.model.as_deref()),
-    );
+    let model = crate::run::select_model(config, &provider_name, model.or(suite.model.as_deref()));
     Ok(PreparedProvider {
         name: provider_name,
         model,
@@ -827,7 +824,10 @@ mod tests {
         assert!(suite("[[cases]]\nname = \"x\"\nprompt = \"\"\n[[cases.checks]]\ntype = \"file_exists\"\npath = \"a\"\n").is_err());
         assert!(suite("[[cases]]\nname = \"x\"\nprompt = \"p\"\n[cases.files]\n\"../x\" = \"y\"\n[[cases.checks]]\ntype = \"file_exists\"\npath = \"a\"\n").is_err());
         assert!(suite("[[cases]]\nname = \"x\"\nprompt = \"p\"\n[[cases.checks]]\ntype = \"file_exists\"\npath = \"/etc/passwd\"\n").is_err());
-        assert!(suite("[[cases]]\nname = \"x\"\nprompt = \"p\"\n[[cases.checks]]\ntype = \"unknown_check\"\n").is_err());
+        assert!(suite(
+            "[[cases]]\nname = \"x\"\nprompt = \"p\"\n[[cases.checks]]\ntype = \"unknown_check\"\n"
+        )
+        .is_err());
     }
 
     #[test]
@@ -895,7 +895,10 @@ mod tests {
     #[test]
     fn resolves_builtin_and_project_suites() {
         let cwd = std::env::current_dir().unwrap();
-        assert_eq!(format_suite_list(&cwd).matches("built-in suites").count(), 1);
+        assert_eq!(
+            format_suite_list(&cwd).matches("built-in suites").count(),
+            1
+        );
         let (name, text) = resolve_suite("core").unwrap();
         assert_eq!(name, "core");
         assert!(text.contains("write-file"));

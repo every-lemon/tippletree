@@ -117,9 +117,7 @@ pub fn parse_document(text: &str) -> Result<(FrontMatter, String), String> {
             frontmatter.lists.insert(key.to_string(), items);
             current_key = None;
         } else {
-            frontmatter
-                .scalars
-                .insert(key.to_string(), unquote(value));
+            frontmatter.scalars.insert(key.to_string(), unquote(value));
             current_key = None;
         }
     }
@@ -167,7 +165,11 @@ mod tests {
         assert_eq!(front.scalar("name"), Some("reviewer"));
         assert_eq!(front.list("tools").unwrap(), vec!["read", "grep"]);
         assert_eq!(
-            front.map("permissions").unwrap().get("shell").map(String::as_str),
+            front
+                .map("permissions")
+                .unwrap()
+                .get("shell")
+                .map(String::as_str),
             Some("deny")
         );
         assert_eq!(body, "Body here");

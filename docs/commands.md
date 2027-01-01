@@ -544,6 +544,36 @@ and conversation context, `/issue list [query]` lists issues, and
 `issue/listed`, `issue/loaded`, `issue/created`, `issue/commented`, and
 `issue/closed` notifications for the web UI.
 
+## `tipple commit`
+
+Scan staged changes for secrets, then commit. The scan runs on every commit by
+default and blocks when it finds credentials (AWS access keys, GitHub, Slack,
+Stripe, OpenAI, Anthropic, Google API keys, npm tokens, JWTs, private key
+blocks, and high-entropy `password`/`token`/`secret`/`api_key` assignments).
+Values are always masked in output; add `tipple:allow-secret` to a line to
+skip it, or pass `--allow-secrets` to commit anyway.
+
+| Command | Meaning |
+| --- | --- |
+| `tipple commit` | commit staged changes with a generated message |
+| `tipple commit -m <message>` | commit with an explicit message |
+| `tipple commit --all` | stage all changes first |
+| `tipple commit --scan-only` | print findings and exit without committing |
+| `tipple commit --allow-secrets` | commit even with findings |
+| `tipple commit --sign` | create a signed commit (`git commit -S`) |
+| `tipple commit --json` | emit the outcome as JSON |
+
+```sh
+tipple commit --all -m "Fix parser crash"
+tipple commit --scan-only
+```
+
+In `tipple chat` and the TUI, `/commit [--all] [--allow-secrets] [message]`
+runs the same flow. Agent tools: `secret_scan` scans the staged diff or given
+paths, and `git_commit` refuses to commit when the scan finds secrets unless
+`allow_secrets` is set. The app-server exposes `commit/scan` and `commit/create`
+with `commit/scanned` and `commit/finished` notifications.
+
 ## `tipple git <args>`
 
 Pass-through to the system `git` command in the workspace (or `--cwd`). The

@@ -140,11 +140,7 @@ impl MemoryStore {
         })
     }
 
-    pub fn remove(
-        &self,
-        scope: Option<MemoryScope>,
-        text: &str,
-    ) -> Result<usize, MemoryError> {
+    pub fn remove(&self, scope: Option<MemoryScope>, text: &str) -> Result<usize, MemoryError> {
         let normalized = normalize_entry(text);
         if normalized.is_empty() {
             return Err(MemoryError::Invalid("entry is empty".to_string()));
@@ -301,10 +297,8 @@ mod tests {
 
     fn temp_store(label: &str) -> (MemoryStore, PathBuf) {
         let id = COUNTER.fetch_add(1, Ordering::SeqCst);
-        let dir = std::env::temp_dir().join(format!(
-            "tipple-memory-{label}-{}-{id}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("tipple-memory-{label}-{}-{id}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let paths = MemoryPaths {
@@ -320,12 +314,16 @@ mod tests {
         let added = store.add(MemoryScope::Global, "prefers tabs").unwrap();
         assert_eq!(added.scope, MemoryScope::Global);
         store.add(MemoryScope::Global, "prefers tabs").unwrap();
-        store.add(MemoryScope::Project, "this repo uses uv").unwrap();
+        store
+            .add(MemoryScope::Project, "this repo uses uv")
+            .unwrap();
         let entries = store.list().unwrap();
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].scope, MemoryScope::Global);
         assert_eq!(entries[1].scope, MemoryScope::Project);
-        let removed = store.remove(Some(MemoryScope::Project), "this repo uses uv").unwrap();
+        let removed = store
+            .remove(Some(MemoryScope::Project), "this repo uses uv")
+            .unwrap();
         assert_eq!(removed, 1);
         assert_eq!(store.list().unwrap().len(), 1);
         let removed = store.remove(None, "prefers tabs").unwrap();
@@ -368,11 +366,14 @@ mod tests {
         .unwrap();
         let entries = store.list_scope(MemoryScope::Project).unwrap();
         let texts: Vec<String> = entries.into_iter().map(|entry| entry.text).collect();
-        assert_eq!(texts, vec![
-            "valid one".to_string(),
-            "valid two".to_string(),
-            "star entry".to_string()
-        ]);
+        assert_eq!(
+            texts,
+            vec![
+                "valid one".to_string(),
+                "valid two".to_string(),
+                "star entry".to_string()
+            ]
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -380,7 +381,9 @@ mod tests {
     fn prompt_notes_sources_and_respects_bounds() {
         let (store, dir) = temp_store("prompt");
         store.add(MemoryScope::Global, "prefers tabs").unwrap();
-        store.add(MemoryScope::Project, "this repo uses uv").unwrap();
+        store
+            .add(MemoryScope::Project, "this repo uses uv")
+            .unwrap();
         let prompt = store.prompt_default().unwrap();
         assert!(prompt.contains("Global memory:"));
         assert!(prompt.contains("Project memory:"));

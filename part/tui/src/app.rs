@@ -2,7 +2,6 @@ use std::collections::HashMap;
 use std::io::{self, stdout, IsTerminal, Write};
 use std::time::{Duration, Instant};
 
-use crossterm::event::{self as ct_event, Event as CtEvent, KeyEventKind};
 use crate::backend::TermBackend;
 use crate::core::{CoreCommand, CoreRuntime};
 use crate::mock::MockFeed;
@@ -10,6 +9,7 @@ use crate::prefs::{load_prefs, save_prefs, TuiPrefs};
 use crate::state::{AppEvent, Effect, Event, JobOutput, JobView, SideTab, TuiState};
 use crate::terminal::TerminalGuard;
 use crate::ui;
+use crossterm::event::{self as ct_event, Event as CtEvent, KeyEventKind};
 
 pub enum Backend {
     Core(CoreRuntime),
@@ -106,6 +106,7 @@ impl Backend {
                             CoreCommand::WatchCi { number, once, fix }
                         }
                         Effect::IssueCommand(raw) => CoreCommand::IssueCommand(raw),
+                        Effect::CommitCommand(raw) => CoreCommand::CommitCommand(raw),
                         Effect::RefreshSessions => CoreCommand::RefreshSessions,
                         Effect::DeleteSession(id) => CoreCommand::DeleteSession(id),
                         Effect::SaveProvider {
@@ -126,9 +127,7 @@ impl Backend {
                         }
                         Effect::RefreshPermissions => CoreCommand::RefreshPermissions,
                         Effect::TogglePermission(entry) => CoreCommand::TogglePermission(entry),
-                        Effect::RemoveSessionGrant(entry) => {
-                            CoreCommand::RemoveSessionGrant(entry)
-                        }
+                        Effect::RemoveSessionGrant(entry) => CoreCommand::RemoveSessionGrant(entry),
                         Effect::OpenFile { .. } => continue,
                     };
                     runtime.send(command);
@@ -303,9 +302,7 @@ pub fn drive(
     } else {
         false
     };
-    if refresh
-        || (drained && state.tab == SideTab::Usage && state.sidebar_open)
-    {
+    if refresh || (drained && state.tab == SideTab::Usage && state.sidebar_open) {
         refresh_usage(state);
     }
     if refresh_jobs_now || (drained && state.tab == SideTab::Jobs && state.sidebar_open) {
@@ -334,7 +331,13 @@ pub fn osc_title_sequence(title: &str) -> String {
 pub fn osc_notify_sequence(text: &str) -> String {
     let clean: String = text
         .chars()
-        .map(|ch| if ch == ';' || ch.is_control() { ' ' } else { ch })
+        .map(|ch| {
+            if ch == ';' || ch.is_control() {
+                ' '
+            } else {
+                ch
+            }
+        })
         .collect();
     format!("\x1b]777;notify;TippleTree;{clean}\x07")
 }
@@ -472,10 +475,7 @@ fn apply_config_watch(
     }
 }
 
-fn event_loop(
-    terminal: &mut TermBackend,
-    guard: &mut TerminalGuard,
-) -> io::Result<()> {
+fn event_loop(terminal: &mut TermBackend, guard: &mut TerminalGuard) -> io::Result<()> {
     let prefs = load_prefs();
     let mut state = TuiState::new();
     state.sidebar_width = prefs.sidebar_width;
@@ -524,22 +524,20 @@ fn event_loop(
                 }
                 let (tx, rx) = std::sync::mpsc::channel();
                 update_rx = Some(rx);
-                std::thread::spawn(move || {
-                    match crate::update::check_for_update(current) {
-                        Ok(cache) => {
-                            let notice = crate::update::notice_for(&cache, current);
-                            let _ = crate::update::save_cache(&state_dir, &cache);
-                            if let Some(notice) = notice {
-                                let _ = tx.send(AppEvent::UpdateAvailable(notice));
-                            }
+                std::thread::spawn(move || match crate::update::check_for_update(current) {
+                    Ok(cache) => {
+                        let notice = crate::update::notice_for(&cache, current);
+                        let _ = crate::update::save_cache(&state_dir, &cache);
+                        if let Some(notice) = notice {
+                            let _ = tx.send(AppEvent::UpdateAvailable(notice));
                         }
-                        Err(_) => {
-                            let cache = crate::update::UpdateCache {
-                                checked_at: crate::update::now_millis(),
-                                latest: None,
-                            };
-                            let _ = crate::update::save_cache(&state_dir, &cache);
-                        }
+                    }
+                    Err(_) => {
+                        let cache = crate::update::UpdateCache {
+                            checked_at: crate::update::now_millis(),
+                            latest: None,
+                        };
+                        let _ = crate::update::save_cache(&state_dir, &cache);
                     }
                 });
             }
@@ -746,9 +744,7 @@ mod tests {
         }
         assert_eq!(session.state.messages.len(), 4);
         assert_eq!(session.state.messages[3].role, crate::state::Role::Divider);
-        assert!(session.state.messages[2]
-            .text()
-            .contains("mocked plan"));
+        assert!(session.state.messages[2].text().contains("mocked plan"));
         assert_eq!(session.state.status, Status::Idle);
     }
 
@@ -774,7 +770,9 @@ mod tests {
     #[test]
     fn ctrl_c_twice_exits_while_streaming() {
         let mut state = TuiState::new();
-        state.apply(Event::App(AppEvent::MessageStarted(crate::state::Role::Assistant)));
+        state.apply(Event::App(AppEvent::MessageStarted(
+            crate::state::Role::Assistant,
+        )));
         state.apply(Event::App(AppEvent::Delta("partial".to_string())));
         let effects = state.apply(Event::Key(KeyEvent::new(
             KeyCode::Char('c'),
@@ -849,11 +847,11 @@ mod tests {
 
     #[test]
     fn osc_sequences_are_terminal_safe() {
-        assert_eq!(osc_title_sequence("TippleTree · demo"), "\x1b]2;TippleTree · demo\x07");
         assert_eq!(
-            osc_title_sequence("bad\x07title"),
-            "\x1b]2;badtitle\x07"
+            osc_title_sequence("TippleTree · demo"),
+            "\x1b]2;TippleTree · demo\x07"
         );
+        assert_eq!(osc_title_sequence("bad\x07title"), "\x1b]2;badtitle\x07");
         assert_eq!(
             osc_notify_sequence("done; now"),
             "\x1b]777;notify;TippleTree;done  now\x07"

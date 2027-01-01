@@ -69,7 +69,11 @@ fn text_events(text: &str) -> Vec<Result<StreamEvent, ProviderError>> {
     ]
 }
 
-fn tool_events(id: &str, name: &str, input: serde_json::Value) -> Vec<Result<StreamEvent, ProviderError>> {
+fn tool_events(
+    id: &str,
+    name: &str,
+    input: serde_json::Value,
+) -> Vec<Result<StreamEvent, ProviderError>> {
     vec![
         Ok(StreamEvent::ToolCallDone {
             id: id.to_string(),
@@ -233,7 +237,11 @@ async fn pre_tool_use_deny_blocks_tool_and_reports_reason() {
 #[tokio::test]
 async fn pre_tool_use_timeout_denies_tool() {
     let dir = temp_workspace("timeout");
-    let slow_command = write_script(&dir, "slow.sh", "sleep 3\necho '{\"decision\":\"allow\"}'\n");
+    let slow_command = write_script(
+        &dir,
+        "slow.sh",
+        "sleep 3\necho '{\"decision\":\"allow\"}'\n",
+    );
     let hooks = HooksConfig {
         entries: vec![hook(HookEvent::PreToolUse, "write", slow_command, 100)],
     };
@@ -304,12 +312,20 @@ async fn broken_hook_warns_for_session_start_and_denies_pre_tool_use() {
 #[tokio::test]
 async fn pre_tool_use_exit_one_warns_and_continues() {
     let dir = temp_workspace("warn");
-    let warn_command = write_script(&dir, "warn.sh", "cat >/dev/null\necho warn-message >&2\nexit 1\n");
+    let warn_command = write_script(
+        &dir,
+        "warn.sh",
+        "cat >/dev/null\necho warn-message >&2\nexit 1\n",
+    );
     let hooks = HooksConfig {
         entries: vec![hook(HookEvent::PreToolUse, "write", warn_command, 2_000)],
     };
     let provider = Arc::new(MockProvider::new(vec![
-        tool_events("call_1", "write", json!({"path": "warned.txt", "content": "ok"})),
+        tool_events(
+            "call_1",
+            "write",
+            json!({"path": "warned.txt", "content": "ok"}),
+        ),
         text_events("finished"),
     ]));
     let agent = AgentLoop::new(
@@ -347,7 +363,11 @@ async fn exit_two_blocks_tool_and_reports_stderr_reason() {
         entries: vec![hook(HookEvent::PreToolUse, "write", command, 2_000)],
     };
     let provider = Arc::new(MockProvider::new(vec![
-        tool_events("call_1", "write", json!({"path": "nope.txt", "content": "no"})),
+        tool_events(
+            "call_1",
+            "write",
+            json!({"path": "nope.txt", "content": "no"}),
+        ),
         text_events("finished"),
     ]));
     let agent = AgentLoop::new(
@@ -412,7 +432,11 @@ async fn matcher_filters_hooks_by_tool_name() {
         entries: vec![hook(HookEvent::PreToolUse, "shell*", command, 2_000)],
     };
     let provider = Arc::new(MockProvider::new(vec![
-        tool_events("call_1", "write", json!({"path": "matched.txt", "content": "ok"})),
+        tool_events(
+            "call_1",
+            "write",
+            json!({"path": "matched.txt", "content": "ok"}),
+        ),
         text_events("done"),
     ]));
     let agent = AgentLoop::new(
@@ -444,7 +468,11 @@ async fn hook_payload_and_environment_shape() {
         entries: vec![hook(HookEvent::PreToolUse, "write", command, 2_000)],
     };
     let provider = Arc::new(MockProvider::new(vec![
-        tool_events("call_1", "write", json!({"path": "payload.txt", "content": "ok"})),
+        tool_events(
+            "call_1",
+            "write",
+            json!({"path": "payload.txt", "content": "ok"}),
+        ),
         text_events("done"),
     ]));
     let agent = AgentLoop::new(
@@ -463,7 +491,10 @@ async fn hook_payload_and_environment_shape() {
     assert_eq!(payload["tool_name"], "write");
     assert_eq!(payload["tool_args"]["path"], "payload.txt");
     assert!(payload["session_id"].is_null() || payload["session_id"].is_string());
-    assert!(payload["cwd"].as_str().unwrap().contains("tipple-hooks-payload"));
+    assert!(payload["cwd"]
+        .as_str()
+        .unwrap()
+        .contains("tipple-hooks-payload"));
     assert!(payload["recent_context"].is_array());
     let env = std::fs::read_to_string(&env_file).unwrap();
     assert!(env.starts_with("pre_tool_use|write|"));
@@ -482,7 +513,11 @@ async fn permission_decision_hook_blocks_tool() {
         entries: vec![hook(HookEvent::PermissionDecision, "write", command, 2_000)],
     };
     let provider = Arc::new(MockProvider::new(vec![
-        tool_events("call_1", "write", json!({"path": "denied.txt", "content": "no"})),
+        tool_events(
+            "call_1",
+            "write",
+            json!({"path": "denied.txt", "content": "no"}),
+        ),
         text_events("done"),
     ]));
     let agent = AgentLoop::new(

@@ -108,9 +108,9 @@ impl WebPolicy {
 
     pub fn check_url(&self, raw_url: &str) -> Result<(), crate::error::SandboxError> {
         let url = raw_url.trim();
-        let (scheme, rest) = url
-            .split_once("://")
-            .ok_or_else(|| crate::error::SandboxError::InvalidPath("missing url scheme".to_string()))?;
+        let (scheme, rest) = url.split_once("://").ok_or_else(|| {
+            crate::error::SandboxError::InvalidPath("missing url scheme".to_string())
+        })?;
         let scheme = scheme.to_ascii_lowercase();
         if scheme != "http" && scheme != "https" {
             return Err(crate::error::SandboxError::Network(format!(
