@@ -203,17 +203,98 @@ fn resolve_engine(connection: &str, ctx: &ToolContext) -> Result<Engine, ToolErr
     Ok(Engine::Sqlite(resolved))
 }
 
+fn strip_sql_literals(sql: &str) -> String {
+    let chars: Vec<char> = sql.chars().collect();
+    let mut out = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let ch = chars[i];
+        if ch == '\'' || ch == '"' || ch == '[' {
+            let close = if ch == '[' { ']' } else { ch };
+            i += 1;
+            while i < chars.len() {
+                if chars[i] == close {
+                    if close != ']' && i + 1 < chars.len() && chars[i + 1] == close {
+                        i += 2;
+                        continue;
+                    }
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            out.push(' ');
+            continue;
+        }
+        if ch == '-' && i + 1 < chars.len() && chars[i + 1] == '-' {
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
+            }
+            out.push(' ');
+            continue;
+        }
+        if ch == '/' && i + 1 < chars.len() && chars[i + 1] == '*' {
+            i += 2;
+            while i + 1 < chars.len() && !(chars[i] == '*' && chars[i + 1] == '/') {
+                i += 1;
+            }
+            i = (i + 2).min(chars.len());
+            out.push(' ');
+            continue;
+        }
+        out.push(ch);
+        i += 1;
+    }
+    out
+}
+
+fn sql_words(sql: &str) -> Vec<String> {
+    sql.split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '_'))
+        .filter(|word| !word.is_empty())
+        .map(|word| word.to_ascii_lowercase())
+        .collect()
+}
+
+fn statement_is_read_only(statement: &str) -> bool {
+    let words = sql_words(statement);
+    let Some(first) = words.first().map(String::as_str) else {
+        return false;
+    };
+    match first {
+        "select" | "values" | "explain" => true,
+        "with" => !words.iter().any(|word| {
+            matches!(
+                word.as_str(),
+                "insert" | "update" | "delete" | "replace" | "create" | "drop" | "alter"
+            )
+        }),
+        "pragma" => {
+            if statement.contains('=') {
+                return false;
+            }
+            !matches!(
+                words.get(1).map(String::as_str),
+                Some("optimize" | "incremental_vacuum" | "wal_checkpoint" | "shrink_memory")
+            )
+        }
+        _ => false,
+    }
+}
+
 fn is_read_only_sql(sql: &str) -> bool {
-    let trimmed = sql.trim_start_matches(|ch: char| ch == '(' || ch.is_whitespace());
-    let first: String = trimmed
-        .chars()
-        .take_while(|ch| ch.is_ascii_alphabetic())
-        .collect::<String>()
-        .to_ascii_uppercase();
-    matches!(
-        first.as_str(),
-        "SELECT" | "PRAGMA" | "EXPLAIN" | "WITH" | "VALUES"
-    )
+    let cleaned = strip_sql_literals(sql);
+    let mut saw_statement = false;
+    for statement in cleaned.split(';') {
+        let trimmed = statement.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        saw_statement = true;
+        if !statement_is_read_only(trimmed) {
+            return false;
+        }
+    }
+    saw_statement
 }
 
 async fn run_python(
@@ -700,6 +781,16 @@ mod tests {
         assert!(!is_read_only_sql("DELETE FROM t"));
         assert!(!is_read_only_sql("INSERT INTO t VALUES (1)"));
         assert!(!is_read_only_sql("DROP TABLE t"));
+        assert!(!is_read_only_sql(
+            "WITH gone AS (SELECT id FROM t) DELETE FROM t WHERE id IN (SELECT id FROM gone)"
+        ));
+        assert!(!is_read_only_sql("SELECT 1; DELETE FROM t"));
+        assert!(!is_read_only_sql("PRAGMA journal_mode=WAL"));
+        assert!(!is_read_only_sql("PRAGMA optimize"));
+        assert!(is_read_only_sql("SELECT replace(name, 'a', 'b') FROM t"));
+        assert!(is_read_only_sql("SELECT 'delete from t' AS note"));
+        assert!(is_read_only_sql("-- delete rows\nSELECT * FROM t"));
+        assert!(is_read_only_sql("/* update */ SELECT * FROM t;"));
     }
 
     #[test]
