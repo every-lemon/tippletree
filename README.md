@@ -47,13 +47,14 @@ writes `config.toml` for you.
 | `tipple init [path] [--global] [--force]` | Scaffold `.tippletree/` (agents, commands, skills, memory, env) and `TIPPLE.md`, or global config files |
 | `tipple env list\|show <name>\|run <name> [--dry-run]` | List, show, or run environment recipes from `.tippletree/env.md`; recipes are also listed in the agent system prompt |
 | `tipple [--theme <name>] [--cwd <path>]` | Launch the interactive TUI (alternate screen, mouse, themes); `--theme` or `TIPPLE_TREE_THEME` picks `dark`, `light`, `high-contrast`, `forest`, `sunset`, or a custom theme, and `--cwd` starts in a workspace |
-| `tipple run [prompt]` | One-shot agent run; flags `--model`, `--provider`, `--cwd`, `--max-turns`, `--subagent <agent>`, `--image <path>` (repeatable), `--resume <session>`, `--agent <name>`, `--demo`, `--json`, `--override-second-opinion <reason>` |
+| `tipple run [prompt]` | One-shot agent run; flags `--model`, `--provider`, `--cwd`, `--max-turns`, `--subagent <agent>`, `--team <team>`, `--image <path>` (repeatable), `--resume <session>`, `--agent <name>`, `--demo`, `--json`, `--override-second-opinion <reason>` |
 | `tipple run --resume <id>` (no prompt) | Crash recovery: resume an interrupted turn from its last persisted message, repairing orphaned tool calls |
 | `tipple review --diff [--override-reason <reason>]` | Run the second-opinion review gate manually on the working-tree diff |
 | `tipple run --long` / `tipple sessions long <id>` | Bounded autonomous long sessions with start/min/max timing, budgets, tick cadence, stop reasons, persistent log/report, and resumable state |
 | `tipple chat` (`tipple -i`) | Line-based interactive chat: streaming output, multiline input, slash commands (`/model`, `/agent`, `/compact`, `/sessions`, `/resume`, `/new`, `/help`, `/quit`), persisted sessions, `--resume <id>` |
 | `tipple serve [--model <name>] [--provider <p>] [--agent <name>]` | Headless JSON-RPC 2.0 app-server on stdin/stdout for editor integrations; honours `--cwd` and `--demo`, streams turn notifications, relays permission requests, and exits cleanly when stdin closes |
 | `tipple serve --web [--host <addr>] [--port <port>] [--token <token>]` | Serve the embedded, token-authenticated browser UI from the same app-server over HTTP/SSE (`/ui`); defaults to `127.0.0.1:8787` |
+| Approval forwarding to a phone | `[approval_push]` pushes each `permission/request` to an ntfy topic or JSON webhook with a mobile `/approve` link; Approve once / Always allow / Deny on the phone answers the same approval gate, with `--timeout_secs` auto-deny and `approval/pending`, `approval/pushed`, `approval/resolved` events |
 | `tipple models [provider \| roles]` | List the provider catalog and configured default, or show the model role table and fallbacks |
 | `tipple mcp list\|add\|remove\|test` | Manage MCP servers and test stdio/HTTP connections; tools register as `mcp__<server>__<tool>` under normal permissions |
 | `tipple auth set <provider> [key]` | Store a provider API key in the OS keychain or secure fallback file (prompts on a TTY) |
@@ -62,11 +63,13 @@ writes `config.toml` for you.
 | `tipple pr create` | Commit, push, and open a PR with a generated body on a fresh branch (`--title`, `--body`, `--branch`, `--base`, `--draft`, `--label`, `--issue`, `--verify`, `--json`); prints exact push/PR commands when `gh` is missing or unauthenticated; also `tipple run --pr`, TUI/chat `/pr`, app-server `pr/create` |
 | `tipple pr review <number>` | PR review assistant: groups review/issue comments by file and line, skips bots and resolved threads, lists them as a dry run, and with `--apply` applies GitHub suggestion blocks, commits, pushes, replies in-thread, resolves threads, and re-requests review; also `/pr review <n>` in chat/TUI and app-server `pr/review` with progress notifications |
 | `tipple ci watch <number>` | Watch a PR's CI checks, report state changes, map failures to files/tests, and attempt fixes on the branch with a hard attempt cap (`--once`, `--no-fix`, `--interval`, `--max-attempts`, `--json`); says so plainly when the repo has no workflows; also chat/TUI `/ci watch <n>` (TUI status bar indicator) and app-server `ci/watch` with `ci/status`, `ci/failure`, `ci/fix`, `ci/result` notifications |
-| `tipple issue list\|show\|create\|comment\|close\|label\|assign` | GitHub Issues (authenticated `gh` or REST token) and Linear (GraphQL API key) tracking: list/search, read with comments, create, comment, label, assign, close; also agent tools (`issue_list`, `issue_show`, `issue_create`, `issue_comment`, `issue_close`, `issue_label`, `issue_assign`), chat/TUI `/issue <n>`, and app-server `issue/*` with `issue/*` notifications |
+| `tipple issue list\|show\|create\|comment\|close\|label\|assign\|triage` | GitHub Issues (authenticated `gh` or REST token) and Linear (GraphQL API key) tracking: list/search, read with comments, create, comment, label, assign, close, and triage (rule-based labels, duplicate detection, least-loaded assignment, and a proposed plan, dry run unless `--apply`); also agent tools (`issue_list`, `issue_show`, `issue_create`, `issue_comment`, `issue_close`, `issue_label`, `issue_assign`, `issue_triage`), chat/TUI `/issue <n>`, and app-server `issue/*` with `issue/*` notifications |
 | `tipple commit` | Secret scan plus commit: scans staged changes for keys, tokens, private keys, and high-entropy credentials and blocks on matches (`-m <message>`, `--all`, `--scan-only`, `--allow-secrets`, `--sign`, `--json`); also chat/TUI `/commit`, agent tools `secret_scan` and `git_commit`, and app-server `commit/scan`, `commit/create` |
 | `tipple sessions export\|import\|prune` | Export a session (`--format json\|md`, `-o file`), import a JSON export, or prune sessions older than `--older-than <days>` |
+| `tipple sessions diff <left> <right>` | Compare two sessions step by step (text, tool calls, tool results) with `changed`/`removed`/`added` entries, per-side token/cost headers, `--only-changes`, `--ignore-whitespace`, `--include-thinking`, `--max-chars`, `--json`, `-o file`; also app-server `session/diff` |
 | `tipple sessions list --live` / `tipple attach <id>` | List sessions hosted by running servers and attach to one from another terminal over the web bridge (live transcript/events, prompts into the same session, `/detach` leaves it running) |
 | `tipple usage [--days N] [--json]` | Show spend totals by day, model, and provider from the usage ledger |
+| `tipple audit` | Audit dependencies for known vulnerabilities (`cargo audit`, `npm audit`, `pip-audit`, or a configured command), sorted by severity with fixed versions and advisory links (`--fix`, `--command`, `--json`); also the `dependency_audit` agent tool, chat/TUI `/audit`, and `[tools.audit]` config |
 | `tipple memory [add "<text>" [--project]] [remove <index-or-text>]` | List, add, or remove persistent global/project memory entries |
 | `tipple config [show\|validate\|migrate\|set <key> <value>\|profile ...]` | Print config path/defaults, show redacted TOML, validate values, migrate/back up config, set a scalar key, or manage named profiles per project |
 | `tipple search --semantic <query>` | Search code semantically over a lazy local chunk index with offline token ranking or local Ollama/llama.cpp embeddings (`--rebuild`, `--json`) |
@@ -86,6 +89,7 @@ writes `config.toml` for you.
 | `tipple agent list\|show <name>` | List built-in and user-defined agents (config/project `agents/*.md`) or show one agent's metadata and prompt |
 | `tipple update [--check]` | Check GitHub Releases, download with SHA256SUMS verification, stage, atomically apply, and verify health (restores backup on failure) |
 | `tipple completions <shell>` | Generate bash/zsh/fish completions |
+| `tipple man [command...] [--dir <path>] [--list]` | Print or install roff man pages for `tipple` and every subcommand |
 | `tipple --version` | Print `tippletree 0.0.1` |
 
 ### TUI highlights
@@ -117,6 +121,11 @@ writes `config.toml` for you.
   jumps to the Diff tab for the current workspace changes and the Files
   tab refreshes after write/edit tools.
 - Role-based model routing (`[roles]` planner/coder/summariser/subagent plus per-tool overrides): per-role provider, model, reasoning effort, ordered fallback routes with backoff, auth-failure reporting, cost-aware summariser defaults, and `tipple models roles`.
+- Agent teams: named teammate rosters under `[teams.<name>]` (agent type, role,
+  model, turn budget) that the main agent orchestrates with `team_task` —
+  teammates keep their conversation between calls — and `team_parallel`;
+  `tipple run --team <name>` and `tipple team list|show`; see
+  [docs/teams.md](docs/teams.md).
 - Default TippleTree brand theme (Canopy Green, Deep Canopy, Ink, Snow) with
   splash bulb light-up, streaming pulse, tool spinner, completion flourish,
   and reduced-motion controls.
@@ -141,6 +150,12 @@ writes `config.toml` for you.
   `coverage` (cargo llvm-cov, go cover, jest, pytest-cov) tools with structured
   results and auto-detection, optional `[tools.lint] auto_after_edit` appending
   lint issues to edit results; see [docs/quality.md](docs/quality.md).
+- Dependency audit: `tipple audit` and the `dependency_audit` tool run
+  `cargo audit`, `npm audit`, or `pip-audit` and return vulnerabilities sorted
+  by severity with fixed versions and advisory links, with `--fix` for the
+  ecosystem fixer and `[tools.audit] auto_after_edit` appending `[audit]`
+  findings when an edit touches a dependency manifest; see
+  [docs/quality.md](docs/quality.md).
 - Package manager tools: `package_projects` (manifest, manager, lockfile
   and dependency detection), `package_add`, and `package_remove` for cargo,
   npm, pnpm, yarn, uv, and pip with dry-run planning, ask-permission
@@ -180,6 +195,10 @@ writes `config.toml` for you.
   `budget.warn_at` threshold (default 80%) and stop the turn at the cap.
   `tipple usage` prints the same breakdown and `tipple doctor` lists
   configured caps.
+- Offline mode: `--offline`, `TIPPLETREE_OFFLINE=1`, or `[general] offline = true`
+  blocks network tools (`web_search`, `web_fetch`, issue trackers), skips
+  update checks, and registers only local model providers (`ollama` or a
+  localhost `base_url`).
 - `/undo` reverts the latest file checkpoint; `/checkpoints` lists them
   (time, tool, path) and lets you pick one to revert to.
 - Skills: `/skill <name>` runs a loaded skill (fuzzy picker when the name is
@@ -262,6 +281,7 @@ markdown answer.
 - [docs/jobs.md](docs/jobs.md) — background jobs: tool, CLI, TUI panel, and app-server events
 - [docs/packages.md](docs/packages.md) — package manager tools for cargo, npm/pnpm/yarn, and pip/uv
 - [docs/safeguard.md](docs/safeguard.md) — the built-in Safeguard safety layer for offensive security requests
+- [docs/safe-mode.md](docs/safe-mode.md) — safe mode for untrusted repositories: no network, no installs, confined writes
 - [docs/env.md](docs/env.md) — environment recipes in `.tippletree/env.md` and `tipple env`
 - [CHANGELOG.md](CHANGELOG.md) — what shipped in 0.0.1
 - [docs/install.md](docs/install.md), [docs/architecture.md](docs/architecture.md),
@@ -281,6 +301,15 @@ normalized before classification. `[safeguard]` configures `mode`
 confirmation prompts, and `exempt_hosts`; every block and override is
 written to an audit log with `tipple safeguard status|check|log`. See
 [docs/safeguard.md](docs/safeguard.md).
+
+## Safe mode
+
+For untrusted repositories, **safe mode** turns off the network, blocks
+package installs, and confines writes to the workspace. Enable it per run with
+`tipple --safe ...`, globally with `tipple config set safe_mode.enabled true`
+or `TIPPLE_SAFE_MODE=1`, or per repository by committing an empty
+`.tippletree/safe-mode` marker file. Subagents inherit it. See
+[docs/safe-mode.md](docs/safe-mode.md).
 
 ## Configuration
 

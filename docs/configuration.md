@@ -28,6 +28,7 @@ every section has defaults, so an empty file behaves like no file at all.
 | `$XDG_STATE_HOME/tippletree/workspaces.json` | recent workspaces for the `/cwd` picker |
 | `$XDG_CONFIG_HOME/tippletree/memory.md` | global persistent memory entries (one `- entry` per line) |
 | `.tippletree/memory.md` in the workspace | project-scoped persistent memory entries |
+| `.tippletree/safe-mode` in the workspace or an ancestor | enable safe mode for every run in that repository (empty marker file) |
 | `.tippletree/env.md` in the workspace or an ancestor | environment recipes listed in the system prompt and runnable with `tipple env` |
 | `.tippletree/agents/`, `.tippletree/commands/`, `.tippletree/skills/` in the workspace | project-scoped definitions (project wins over global on name clashes) |
 | `TIPPLE.md` in the workspace or any ancestor, plus `~/.config/tippletree/TIPPLE.md` | context appended to the system prompt (legacy `TIPPLETREE.md` and `AGENTS.md` fallbacks are still read when `TIPPLE.md` is absent) |
@@ -83,6 +84,7 @@ validates the value before saving:
 | `remote.ssh.port` | SSH port (`none` clears) |
 | `remote.ssh.sync` | `true` or `false` |
 | `general.check_for_updates` | `true` or `false` |
+| `general.offline` | `true` or `false` |
 | `general.max_concurrent` | integer at least 1 |
 | `general.log_level` | `error`, `warn`, `info`, `debug`, or `off` |
 | `general.log_file` | log file path |
@@ -95,6 +97,7 @@ validates the value before saving:
 | `pr_review.max_comments` | integer at least 0 (`0` means no limit) |
 | `pr_review.ignore_users` | comma-separated author wildcard patterns (`none` clears) |
 | `ci_watch.enabled`, `ci_watch.auto_push_fixes` | `true` or `false` |
+| `safe_mode.enabled` | `true` or `false` |
 | `ci_watch.poll_interval_secs`, `ci_watch.max_attempts` | integer at least 0 |
 | `ci_watch.react_to` | comma-separated check conclusions (`none` clears) |
 | `ci_watch.fix_command` | shell command (`none`/`unset` clears) |
@@ -102,6 +105,7 @@ validates the value before saving:
 | `issues.repo`, `issues.linear_team_id` | repository `owner/name` or Linear team id (`none` clears) |
 | `issues.github_token`, `issues.linear_api_key` | token/key (`none` clears; stored value is redacted in output) |
 | `issues.labels` | comma-separated default labels (`none` clears) |
+| `issues.triage` | table: `rules`, `assignees`, `duplicate_threshold`, `comment`, `limit` (see [docs/triage.md](triage.md)) |
 | `tools.default` | `allow`, `ask`, or `deny` |
 | `keys.<action>` | key chord for a TUI action, e.g. `keys.quit ctrl+q` |
 
@@ -234,6 +238,7 @@ separate indexes, and each refresh records the current git `HEAD`.
 | `log_file` | string | `<state dir>/logs/tippletree.log` | log file path (relative paths resolve from the working directory) |
 | `editor` | string | `$EDITOR`, else `nvim`/`vim`/`nano`/`vi` | editor command used by `/open`, `o`/`Enter` on transcript file references, and the Files panel touched list; e.g. `"code --wait"` |
 | `max_concurrent` | integer | `2` | global default concurrent request limit per provider |
+| `offline` | bool | `false` | offline mode: refuse network tools and update checks, and allow only local model providers (`ollama` or a localhost base URL); `TIPPLETREE_OFFLINE=1` or `--offline` also enables it |
 
 ```toml
 [general]
@@ -243,6 +248,7 @@ default_model = "claude-sonnet-4-5"
 fallback_models = ["claude-haiku-4-5"]
 check_for_updates = true
 max_concurrent = 2
+offline = false
 ```
 
 The TUI asks the GitHub releases API for the latest tag at most once a day,
@@ -250,6 +256,13 @@ caches the answer in the state directory (never blocking startup), and shows
 `update available: vX.Y.Z — run tipple update` in the status bar when a newer
 release exists. Offline checks fail silently and are retried the next day.
 Set `check_for_updates = false` to turn the check off.
+
+With `offline = true` (or `--offline` / `TIPPLETREE_OFFLINE=1`), TippleTree
+does not call the network: `web_search`, `web_fetch`, and issue-tracker tools
+return an offline error, `tipple update` refuses to run, and only local model
+providers are registered (`ollama` and providers whose `base_url` host is
+`localhost` or `127.0.0.1`). Remote providers fail with an offline-mode
+message naming the blocked provider.
 
 ### `[roles]`
 
@@ -552,7 +565,7 @@ permission = "allow"
 
 See [snapshots.md](snapshots.md).
 
-#### Lint and coverage: `[tools.lint]` and `[tools.coverage]`
+#### Lint, coverage, and audit: `[tools.lint]`, `[tools.coverage]`, `[tools.audit]`
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -561,6 +574,9 @@ See [snapshots.md](snapshots.md).
 | `lint.timeout` | milliseconds | `120000` | linter timeout |
 | `coverage.command` | string | `""` | override the auto-detected coverage command |
 | `coverage.timeout` | milliseconds | `120000` | coverage run timeout |
+| `audit.auto_after_edit` | bool | `false` | append `[audit]` findings when an edit touches a dependency manifest |
+| `audit.command` | string | `""` | override the auto-detected dependency audit command |
+| `audit.timeout` | milliseconds | `180000` | dependency audit run timeout |
 
 See [quality.md](quality.md).
 
@@ -658,6 +674,17 @@ prompt note instead of a hard failure.
 
 See [long-session.md](long-session.md) for logs, reports, and resuming.
 
+### `[safe_mode]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `enabled` | bool | `false` | safe mode for untrusted repositories: no network, no package installs, writes confined to the workspace |
+
+Safe mode can also be enabled per run with `--safe`, with `TIPPLE_SAFE_MODE=1`,
+or with a `.tippletree/safe-mode` marker file in the repository. The CLI flag,
+environment variable, and marker only turn it on; they cannot turn it off when
+the config already enables it. See [safe-mode.md](safe-mode.md).
+
 ### `[review]`
 
 | Key | Type | Default | Meaning |
@@ -703,6 +730,21 @@ See [review.md](review.md#second-opinion-review-gate) for controls.
 
 See [subagents.md](subagents.md) for child sessions, permissions, events, and
 CLI usage.
+
+### `[teams.<name>]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `description` | string | `""` | what the team is for; shown to the orchestrator |
+| `members` | array of tables | `[]` | `[[teams.<name>.members]]` entries |
+| `members[].name` | string | required | teammate name the orchestrator addresses |
+| `members[].agent` | string | `general` | agent type: built-in or a custom `agents/*.md` agent |
+| `members[].description` | string | `""` | the teammate's role |
+| `members[].model` | string | unset | model override for this teammate |
+| `members[].max_turns` | integer | unset | turn budget override for this teammate |
+
+See [teams.md](teams.md) for the `team_task` and `team_parallel` tools and
+`tipple run --team`.
 
 ### `[compaction]`
 
@@ -840,7 +882,21 @@ Keys are read from this config or the environment (`GITHUB_TOKEN` / `GH_TOKEN`,
 provider = "github"
 linear_team_id = "team-uuid"
 labels = ["triage"]
+
+[issues.triage]
+assignees = ["alice", "bob"]
+duplicate_threshold = 0.5
+comment = true
+limit = 10
+
+[[issues.triage.rules]]
+label = "bug"
+keywords = ["crash", "panic", "regression"]
 ```
+
+`[issues.triage]` drives `tipple issue triage` and the `issue_triage` tool:
+rule-based labels, duplicate matches, least-loaded assignment, and a proposed
+plan (dry run unless `--apply`). See [docs/triage.md](triage.md).
 
 ### `[commit]`
 
@@ -860,6 +916,33 @@ scan_secrets = true
 stage_all = true
 sign = false
 ```
+
+### `[approval_push]`
+
+Forward `permission/request` approvals from `tipple serve --web` to a phone and
+let the phone approve or deny through the web client.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `enabled` | bool | `false` | send a push notification for each permission request |
+| `provider` | string | `"ntfy"` | `ntfy` (topic URL, headers + body) or `json` (JSON POST payload) |
+| `url` | string | `""` | ntfy topic URL such as `https://ntfy.sh/my-topic`, or a JSON webhook URL |
+| `public_url` | string | bind address | base URL reachable from the phone, used to build the approval link |
+| `timeout_secs` | integer | `0` | auto-deny after this many seconds; `0` waits forever |
+
+```toml
+[approval_push]
+enabled = true
+provider = "ntfy"
+url = "https://ntfy.sh/my-tippletree-topic"
+public_url = "http://192.168.1.20:8787"
+timeout_secs = 300
+```
+
+When no approval arrives before `timeout_secs`, the request is denied and the
+desktop client shows the resolution; the approval link and the phone page are
+served by the same `--web` server, so the phone must be able to reach
+`public_url`. Push delivery uses the `curl` binary.
 
 ### `[budget]`
 
@@ -925,6 +1008,7 @@ Read the diff and report concrete issues.
 | --- | --- |
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, … (`<PROVIDER>_API_KEY`) | provider credentials, overriding config.toml |
 | `TIPPLETREE_DEMO=1` | offline demo provider (same as `--demo`) |
+| `TIPPLE_SAFE_MODE=1` | enable safe mode (same as `--safe`; `true`, `yes`, and `on` also work) |
 | `TIPPLETREE_PROFILE=<name>` | use a config profile for this run (`none` disables profiles) |
 | `TIPPLETREE_KEYCHAIN=off` | force the secure file secret store instead of the OS keychain |
 | `TIPPLETREE_KEYCHAIN_PROGRAM` | keychain helper binary to invoke instead of `secret-tool`/`security` |
