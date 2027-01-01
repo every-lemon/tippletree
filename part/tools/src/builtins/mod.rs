@@ -2,25 +2,32 @@ pub mod apply_patch;
 pub mod ast;
 pub mod bisect;
 pub mod browser;
+pub mod bootstrap;
 pub mod build_fix;
+pub mod capability;
 pub mod commit;
 pub mod csv;
 pub mod debug;
 pub mod diagnostics;
+pub mod docs_lookup;
 pub mod edit;
 pub mod failure_triage;
 pub mod git;
 pub mod glob;
 pub mod grep;
+pub mod health;
 pub mod issues;
 pub mod jobs;
+pub mod knowledge;
 pub mod lsp;
 pub mod memory;
 pub mod notebook;
 pub mod packages;
+pub mod plan;
 pub mod quality;
 pub mod read;
 pub mod read_image;
+pub mod repo_map;
 pub mod runtimes;
 pub mod rust;
 pub mod semantic_search;
@@ -58,6 +65,7 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(semantic_search::SemanticSearchTool),
         Arc::new(apply_patch::ApplyPatchTool),
         Arc::new(todo::TodoTool::new(todo_list.clone())),
+        Arc::new(plan::PlanTool::new(todo_list.clone())),
         Arc::new(web_fetch::WebFetchTool),
         Arc::new(web_search::WebSearchTool::new(Default::default())),
         Arc::new(git::GitStatusTool),
@@ -68,6 +76,7 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(git::GitStageTool),
         Arc::new(git::GitCommitTool),
         Arc::new(commit::SecretScanTool),
+        Arc::new(capability::ProbeCapabilitiesTool),
         Arc::new(git::GitStashTool),
         Arc::new(git::GitResetTool),
         Arc::new(git::GitTagTool),
@@ -91,15 +100,19 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(quality::LintTool),
         Arc::new(quality::CoverageTool),
         Arc::new(quality::DependencyAuditTool),
+        Arc::new(health::RepoHealthTool),
         Arc::new(testing::TestRunTool),
         Arc::new(runtimes::RuntimeDetectTool),
+        Arc::new(bootstrap::ToolchainBootstrapTool),
         Arc::new(build_fix::FixBuildTool),
         Arc::new(packages::PackageProjectsTool),
         Arc::new(packages::PackageAddTool),
         Arc::new(packages::PackageRemoveTool),
         Arc::new(ast::AstSearchTool),
+        Arc::new(repo_map::RepoMapTool),
         Arc::new(ast::AstEditTool),
         Arc::new(browser::BrowserTool::new()),
+        Arc::new(docs_lookup::DocsLookupTool),
         Arc::new(csv::CsvTool),
         Arc::new(sql::SqlTool),
         Arc::new(notebook::NotebookTool),

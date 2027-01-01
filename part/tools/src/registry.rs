@@ -130,6 +130,11 @@ impl ToolRegistry {
         registry.register(Arc::new(crate::builtins::memory::MemoryTool::new(
             tipple_config::MemoryStore::from_project_root(registry.sandbox.workspace_root()),
         )));
+        registry.register(Arc::new(crate::builtins::knowledge::KnowledgeTool::new(
+            tipple_config::KnowledgeStore::from_project_root(registry.sandbox.workspace_root()),
+        )));
+        registry.register(Arc::new(crate::preview::PreviewTool::new()));
+        registry.register_plugin_tools();
         registry
     }
 
@@ -158,6 +163,13 @@ impl ToolRegistry {
         registry.register(Arc::new(crate::builtins::memory::MemoryTool::new(
             tipple_config::MemoryStore::from_project_root(&workspace_root),
         )));
+        registry.register(Arc::new(crate::builtins::knowledge::KnowledgeTool::new(
+            tipple_config::KnowledgeStore::from_project_root(&workspace_root),
+        )));
+        registry.register(Arc::new(crate::preview::PreviewTool::with_config(
+            config.tools.preview.clone(),
+        )));
+        registry.register_plugin_tools();
         registry.auto_diagnostics = config.tools.diagnostics.auto_after_edit;
         let (tools, warnings) = crate::custom::load_custom_tools(config);
         for tool in tools {
@@ -165,6 +177,21 @@ impl ToolRegistry {
         }
         registry.custom_warnings = warnings;
         registry
+    }
+
+    fn register_plugin_tools(&mut self) {
+        for spec in tipple_config::plugin_tool_specs(&tipple_config::paths().config_dir) {
+            let exists = self
+                .tools
+                .read()
+                .map(|tools| tools.contains_key(&spec.name))
+                .unwrap_or(true);
+            if !exists {
+                self.register(Arc::new(crate::wasm_plugin::WasmPluginTool::from_spec(
+                    &spec,
+                )));
+            }
+        }
     }
 
     pub fn custom_warnings(&self) -> Vec<String> {

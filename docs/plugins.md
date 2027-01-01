@@ -78,9 +78,39 @@ timeout = 10000
 | `description` | optional summary |
 | `skills` | optional relative directory holding `<skill>/SKILL.md` folders |
 | `hooks` | optional list of hook entry points |
+| `tools` | optional list of WASM `[[tools]]` entries (`name`, `description`, relative `wasm` file, optional `input_schema` table, `timeout_ms`) |
 
 Manifest paths must be relative and stay inside the plugin directory; `..`,
 absolute paths, and unknown hook events fail validation at install time.
+
+### WASM tools
+
+Plugins can ship sandboxed tools compiled to WebAssembly with a `[[tools]]`
+entry:
+
+```toml
+[[tools]]
+name = "hash_text"
+description = "Hash a string with SHA-256"
+wasm = "tools/hash_text.wasm"
+timeout_ms = 5000
+
+[tools.input_schema]
+type = "object"
+properties = { text = { type = "string" } }
+required = ["text"]
+```
+
+The module runs without network or filesystem imports, with fuel limiting
+derived from `timeout_ms`. It must export its linear memory as `memory`, an
+allocator `tipple_alloc(size: i32) -> i32`, and the entry point
+`tipple_tool(ptr: i32, len: i32) -> i32`. The host writes a UTF-8 JSON request
+`{"tool": "<name>", "input": <arguments>}` into the allocated buffer and
+reads the response from the returned pointer: a 4-byte little-endian length
+followed by UTF-8 JSON (or plain text). A JSON object with `output` (and
+optional `is_error`) or `error` sets the tool result; a plain string is used
+directly. Enabled plugins' tools are registered alongside built-in tools at
+startup; a tool name that already exists is left untouched.
 
 Each `[[hooks]]` entry names an `event` from the hook event list
 (`session_start`, `user_prompt_submit`, `pre_tool_use`, `post_tool_use`,

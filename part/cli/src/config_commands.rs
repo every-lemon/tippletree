@@ -174,6 +174,24 @@ pub fn validate_config(
     }
 
     if !matches!(
+        config.secrets.provider.trim().to_ascii_lowercase().as_str(),
+        "" | "auto" | "off" | "none" | "op" | "1password" | "onepassword" | "bw" | "bitwarden"
+    ) {
+        issues.push(ConfigIssue::error(
+            "secrets.provider",
+            format!(
+                "unknown secret manager `{}` (use auto, onepassword, bitwarden, or off)",
+                config.secrets.provider
+            ),
+        ));
+    }
+    for (provider, reference) in &config.secrets.refs {
+        if let Err(err) = tipple_config::parse_reference(reference) {
+            issues.push(ConfigIssue::error(format!("secrets.refs.{provider}"), err));
+        }
+    }
+
+    if !matches!(
         config.local.runtime.trim().to_ascii_lowercase().as_str(),
         "" | "auto" | "ollama" | "llamacpp" | "llama-cpp" | "llama.cpp" | "llama-server" | "llama"
     ) {
@@ -1011,6 +1029,27 @@ pub fn apply_config_set(
             config.compaction.keep_recent_turns = parsed;
             Ok(format!("compaction.keep_recent_turns = {parsed}"))
         }
+        "policy.preset" => {
+            let parsed = tipple_config::PolicyPreset::parse(value)
+                .ok_or_else(|| format!("invalid value for {key}: use strict, balanced, or yolo"))?;
+            config.policy.preset = parsed;
+            Ok(format!("policy.preset = {}", parsed.label()))
+        }
+        "audit.enabled" => {
+            let parsed = parse_bool(key, value)?;
+            config.audit.enabled = parsed;
+            Ok(format!("audit.enabled = {parsed}"))
+        }
+        "audit.path" => {
+            let trimmed = value.trim();
+            if trimmed.is_empty() {
+                config.audit.path = None;
+                Ok("audit.path = (unset)".to_string())
+            } else {
+                config.audit.path = Some(trimmed.to_string());
+                Ok(format!("audit.path = {trimmed}"))
+            }
+        }
         "subagents.enabled" => {
             let parsed = parse_bool(key, value)?;
             config.subagents.enabled = parsed;
@@ -1606,6 +1645,29 @@ mod tests {
         assert!(joined.contains("error: general.update_channel:"));
         assert!(joined.contains("error: general.editor: editor program"));
         assert!(has_errors(&issues));
+    }
+
+    #[test]
+    fn validation_checks_secret_manager_settings() {
+        let mut config = Config::default();
+        config.secrets.provider = "vault".to_string();
+        config.secrets.refs.insert(
+            "anthropic".to_string(),
+            "op://Private/Anthropic/credential".to_string(),
+        );
+        config
+            .secrets
+            .refs
+            .insert("openai".to_string(), "plain-token".to_string());
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        let joined = issues
+            .iter()
+            .map(ConfigIssue::line)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(joined.contains("error: secrets.provider: unknown secret manager"));
+        assert!(joined.contains("error: secrets.refs.openai: unsupported secret reference"));
+        assert!(!joined.contains("secrets.refs.anthropic"));
     }
 
     #[test]
