@@ -2,6 +2,7 @@ pub mod agent_commands;
 pub mod attach_commands;
 pub mod chat;
 pub mod config_commands;
+pub mod docs_commands;
 pub mod doctor;
 pub mod env_commands;
 pub mod eval_commands;
@@ -324,6 +325,42 @@ pub struct CommitArgs {
     #[arg(long, help = "Sign the commit")]
     pub sign: bool,
     #[arg(long, help = "Emit the result as JSON")]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct SigningArgs {
+    #[command(subcommand)]
+    pub action: Option<SigningAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum SigningAction {
+    #[command(about = "Show the commit signing configuration")]
+    Status {
+        #[arg(long, help = "Emit the status as JSON")]
+        json: bool,
+    },
+    #[command(about = "Configure commit signing (ssh key or gpg key id)")]
+    Setup {
+        #[arg(long, default_value = "ssh", help = "Signing format: ssh or gpg")]
+        format: String,
+        #[arg(long, help = "SSH key path or GPG key id")]
+        key: Option<String>,
+        #[arg(long, help = "Email for the allowed signers entry")]
+        email: Option<String>,
+        #[arg(long, help = "Emit the status as JSON")]
+        json: bool,
+    },
+}
+
+#[derive(Args, Debug)]
+pub struct ProtectArgs {
+    #[arg(help = "Branch to inspect (default: current branch)")]
+    pub branch: Option<String>,
+    #[arg(long, help = "Repository in owner/repo form")]
+    pub repo: Option<String>,
+    #[arg(long, help = "Emit the status as JSON")]
     pub json: bool,
 }
 
@@ -918,6 +955,12 @@ pub struct UpdateArgs {
         help = "Only check for a newer release"
     )]
     pub check: bool,
+    #[arg(
+        long,
+        value_name = "CHANNEL",
+        help = "Release channel: stable, beta, or nightly (overrides general.update_channel)"
+    )]
+    pub channel: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -943,6 +986,60 @@ pub struct AuditArgs {
     pub fix: bool,
     #[arg(long, help = "Override the dependency audit command")]
     pub command: Option<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct WorklogArgs {
+    #[command(subcommand)]
+    pub action: Option<WorklogAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum WorklogAction {
+    #[command(about = "Start a timer for a task")]
+    Start {
+        #[arg(help = "Task description")]
+        task: String,
+        #[arg(long, help = "Session id to attribute time to")]
+        session: Option<String>,
+    },
+    #[command(about = "Stop the running timer and record the entry")]
+    Stop,
+    #[command(about = "Log a completed entry without a timer")]
+    Add {
+        #[arg(help = "Task description")]
+        task: String,
+        #[arg(long, help = "Duration in minutes")]
+        minutes: f64,
+        #[arg(long, help = "Session id to attribute time to")]
+        session: Option<String>,
+        #[arg(long, help = "Optional note")]
+        note: Option<String>,
+    },
+    #[command(about = "List worklog entries")]
+    List {
+        #[arg(long, help = "Only entries for this session")]
+        session: Option<String>,
+        #[arg(long, help = "Only entries whose task contains this text")]
+        task: Option<String>,
+        #[arg(long, help = "Only entries ended within the last N days")]
+        since: Option<u64>,
+        #[arg(long, help = "Emit entries as JSON")]
+        json: bool,
+    },
+    #[command(about = "Show totals by task and session")]
+    Summary {
+        #[arg(long, help = "Only entries for this session")]
+        session: Option<String>,
+        #[arg(long, help = "Only entries whose task contains this text")]
+        task: Option<String>,
+        #[arg(long, help = "Only entries ended within the last N days")]
+        since: Option<u64>,
+        #[arg(long, help = "Emit the summary as JSON")]
+        json: bool,
+    },
+    #[command(about = "Show the running timer")]
+    Status,
 }
 
 #[derive(Subcommand, Debug)]
@@ -999,12 +1096,18 @@ pub enum Command {
     Issue(IssueArgs),
     #[command(about = "Scan staged changes for secrets, then commit")]
     Commit(CommitArgs),
+    #[command(about = "Show or configure commit signing (SSH or GPG)")]
+    Signing(SigningArgs),
+    #[command(about = "Check GitHub branch protection for the current branch")]
+    Protect(ProtectArgs),
     #[command(about = "Show usage totals by day, model, and provider")]
     Usage(UsageArgs),
     #[command(
         about = "Audit dependencies for known vulnerabilities (cargo audit, npm audit, pip-audit)"
     )]
     Audit(AuditArgs),
+    #[command(about = "Track time per session and task")]
+    Worklog(WorklogArgs),
     #[command(about = "List, add, or remove persistent memory entries")]
     Memory(MemoryArgs),
     #[command(about = "Check for and apply updates")]
@@ -1057,6 +1160,8 @@ pub enum Command {
     Serve(ServeArgs),
     #[command(about = "List or set TUI keybindings")]
     Keys(KeysArgs),
+    #[command(about = "Generate the reference docs and check them for drift")]
+    Docs(DocsArgs),
     #[command(about = "Send a desktop terminal notification with an optional bell")]
     Notify(NotifyArgs),
     #[command(about = "Generate shell completions")]
@@ -1080,6 +1185,40 @@ pub struct NotifyArgs {
     pub message: Vec<String>,
     #[arg(long, help = "Skip the terminal bell")]
     pub no_bell: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct DocsArgs {
+    #[command(subcommand)]
+    pub action: Option<DocsAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum DocsAction {
+    #[command(about = "Write the generated reference docs into the docs directory")]
+    Generate {
+        #[arg(
+            long,
+            default_value = "docs",
+            help = "Documentation directory to write into"
+        )]
+        dir: PathBuf,
+    },
+    #[command(
+        about = "Report stale reference docs, broken links, and undocumented or unknown commands"
+    )]
+    Check {
+        #[arg(
+            long,
+            default_value = "docs",
+            help = "Documentation directory to check"
+        )]
+        dir: PathBuf,
+        #[arg(long, help = "Emit the report as JSON")]
+        json: bool,
+    },
+    #[command(about = "List the generated reference documents")]
+    List,
 }
 
 #[derive(Args, Debug)]
@@ -2226,6 +2365,66 @@ fn commit_command(args: CommitArgs, cwd: Option<PathBuf>) -> Output {
     }
 }
 
+fn signing_command(args: SigningArgs, cwd: Option<PathBuf>) -> Output {
+    let directory =
+        cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    match args.action.unwrap_or(SigningAction::Status { json: false }) {
+        SigningAction::Status { json } => match tipple_tools::signing_status(&directory) {
+            Ok(status) if json => match serde_json::to_string_pretty(&status) {
+                Ok(json) => Output::ok(format!("{json}\n")),
+                Err(err) => Output::error(format!("tipple signing: {err}")),
+            },
+            Ok(status) => Output::ok(tipple_tools::format_signing_status(&status)),
+            Err(err) => Output::error(format!("tipple signing: {err}")),
+        },
+        SigningAction::Setup {
+            format,
+            key,
+            email,
+            json,
+        } => {
+            let result = match format.to_ascii_lowercase().as_str() {
+                "ssh" => {
+                    tipple_tools::setup_ssh_signing(&directory, key.as_deref(), email.as_deref())
+                }
+                "gpg" | "openpgp" => {
+                    let key = key
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty());
+                    match key {
+                        Some(key) => tipple_tools::setup_gpg_signing(&directory, key),
+                        None => Err("--key <gpg-key-id> is required for gpg signing".to_string()),
+                    }
+                }
+                other => Err(format!("unknown signing format `{other}` (use ssh or gpg)")),
+            };
+            match result {
+                Ok(status) if json => match serde_json::to_string_pretty(&status) {
+                    Ok(json) => Output::ok(format!("{json}\n")),
+                    Err(err) => Output::error(format!("tipple signing: {err}")),
+                },
+                Ok(status) => Output::ok(tipple_tools::format_signing_status(&status)),
+                Err(err) => Output::error(format!("tipple signing: {err}")),
+            }
+        }
+    }
+}
+
+fn protect_command(args: ProtectArgs, cwd: Option<PathBuf>) -> Output {
+    let directory =
+        cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    match tipple_tools::branch_protection(&directory, args.branch.as_deref(), args.repo.as_deref())
+    {
+        Ok(status) if args.json => match serde_json::to_string_pretty(&status) {
+            Ok(json) => Output::ok(format!("{json}\n")),
+            Err(err) => Output::error(format!("tipple protect: {err}")),
+        },
+        Ok(status) => Output::ok(tipple_tools::format_protection(&status)),
+        Err(err) => Output::error(format!("tipple protect: {err}")),
+    }
+}
+
 fn ci_command(args: CiArgs, cwd: Option<PathBuf>) -> Output {
     let directory =
         cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
@@ -2988,11 +3187,21 @@ fn update_error_notice(err: &tipple_updater::UpdateError) -> Option<String> {
 }
 
 async fn update_command(args: UpdateArgs) -> Output {
-    if tipple_config::offline_mode(&tipple_config::load().unwrap_or_default()) {
+    let config = tipple_config::load().unwrap_or_default();
+    if tipple_config::offline_mode(&config) {
         return Output::error(
             "tipple update: offline mode is enabled; network access is disabled".to_string(),
         );
     }
+    let channel_name = args
+        .channel
+        .clone()
+        .unwrap_or_else(|| config.general.update_channel.clone());
+    let Some(channel) = tipple_updater::UpdateChannel::parse(&channel_name) else {
+        return Output::error(format!(
+            "tipple update: unknown channel `{channel_name}` (use stable, beta, or nightly)"
+        ));
+    };
     let client = tipple_updater::GitHubClient::new();
     let installed = match std::env::current_exe() {
         Ok(path) => path,
@@ -3000,9 +3209,10 @@ async fn update_command(args: UpdateArgs) -> Output {
     };
     let staging_dir = tipple_config::paths().update_staging_dir;
     let mut stdout = io::stdout().lock();
-    let outcome = match tipple_updater::prepare_update(
+    let outcome = match tipple_updater::prepare_update_for_channel(
         &client,
         tipple_core::VERSION,
+        channel,
         args.check,
         &installed,
         &staging_dir,
@@ -4315,6 +4525,108 @@ pub fn format_usage_json(view: &tipple_tui::usage::UsageView, days: u64) -> Stri
     serde_json::to_string_pretty(&usage_json_value(view, days)).unwrap_or_default()
 }
 
+fn worklog_filter(
+    session: Option<String>,
+    task: Option<String>,
+    since: Option<u64>,
+) -> tipple_session::WorklogFilter {
+    let since_ms = since.map(|days| {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_millis() as u64)
+            .unwrap_or(0);
+        now.saturating_sub(days.saturating_mul(86_400_000))
+    });
+    tipple_session::WorklogFilter {
+        session_id: session,
+        task,
+        since: since_ms,
+    }
+}
+
+fn worklog_command(args: WorklogArgs) -> Output {
+    let store = tipple_session::WorklogStore::default_store();
+    match args.action {
+        None | Some(WorklogAction::Status) => match store.active() {
+            Ok(Some(timer)) => Output::ok(format!(
+                "running: {} (since {}, session={})\n",
+                timer.task,
+                tipple_session::format_timestamp(timer.started_at),
+                timer.session_id.as_deref().unwrap_or("unassigned")
+            )),
+            Ok(None) => Output::ok("no timer running\n".to_string()),
+            Err(err) => Output::error(format!("tipple worklog: {err}")),
+        },
+        Some(WorklogAction::Start { task, session }) => {
+            match store.start(&task, session.as_deref()) {
+                Ok(timer) => Output::ok(format!(
+                    "started timer for {} at {}\n",
+                    timer.task,
+                    tipple_session::format_timestamp(timer.started_at)
+                )),
+                Err(err) => Output::error(format!("tipple worklog: {err}")),
+            }
+        }
+        Some(WorklogAction::Stop) => match store.stop() {
+            Ok(entry) => Output::ok(format!("{}\n", tipple_session::format_entry_line(&entry))),
+            Err(err) => Output::error(format!("tipple worklog: {err}")),
+        },
+        Some(WorklogAction::Add {
+            task,
+            minutes,
+            session,
+            note,
+        }) => {
+            if !minutes.is_finite() || minutes <= 0.0 {
+                return Output::error("tipple worklog: minutes must be positive".to_string());
+            }
+            let duration_ms = (minutes * 60_000.0).round() as u64;
+            match store.add(&task, session.as_deref(), duration_ms, note.as_deref()) {
+                Ok(entry) => Output::ok(format!("{}\n", tipple_session::format_entry_line(&entry))),
+                Err(err) => Output::error(format!("tipple worklog: {err}")),
+            }
+        }
+        Some(WorklogAction::List {
+            session,
+            task,
+            since,
+            json,
+        }) => {
+            let filter = worklog_filter(session, task, since);
+            match store.filter(&filter) {
+                Ok(entries) if json => match serde_json::to_string_pretty(&entries) {
+                    Ok(json) => Output::ok(format!("{json}\n")),
+                    Err(err) => Output::error(format!("tipple worklog: {err}")),
+                },
+                Ok(entries) => Output::ok(tipple_session::format_entries(&entries)),
+                Err(err) => Output::error(format!("tipple worklog: {err}")),
+            }
+        }
+        Some(WorklogAction::Summary {
+            session,
+            task,
+            since,
+            json,
+        }) => {
+            let filter = worklog_filter(session, task, since);
+            match store.filter(&filter) {
+                Ok(entries) => {
+                    let summary = store.summary(&entries);
+                    if json {
+                        match serde_json::to_string_pretty(&summary) {
+                            Ok(json) => Output::ok(format!("{json}\n")),
+                            Err(err) => Output::error(format!("tipple worklog: {err}")),
+                        }
+                    } else {
+                        Output::ok(tipple_session::format_summary(&summary))
+                    }
+                }
+                Err(err) => Output::error(format!("tipple worklog: {err}")),
+            }
+        }
+    }
+}
+
 fn usage_command(args: UsageArgs) -> Output {
     let days = args.days.max(1) as usize;
     let view = match tipple_tui::usage::load_default(days) {
@@ -4683,6 +4995,7 @@ pub fn execute(cli: Cli) -> Output {
 
         Some(Command::Usage(args)) => usage_command(args),
         Some(Command::Audit(args)) => with_runtime(audit_command(args, cli.cwd.clone())),
+        Some(Command::Worklog(args)) => worklog_command(args),
         Some(Command::Memory(args)) => memory_command(args),
         Some(Command::Hooks(args)) => with_runtime(hooks_command(args)),
         Some(Command::Undo(args)) => undo_command(args),
@@ -4706,8 +5019,11 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Ci(args)) => ci_command(args, cli.cwd.clone()),
         Some(Command::Issue(args)) => with_runtime(issue_command(args, cli.cwd.clone())),
         Some(Command::Commit(args)) => commit_command(args, cli.cwd.clone()),
+        Some(Command::Signing(args)) => signing_command(args, cli.cwd.clone()),
+        Some(Command::Protect(args)) => protect_command(args, cli.cwd.clone()),
         Some(Command::Serve(args)) => with_runtime(serve_command(args, agent, demo)),
         Some(Command::Keys(args)) => keys_command(args),
+        Some(Command::Docs(args)) => docs_commands::docs_command(args),
         Some(Command::Update(args)) => with_runtime(update_command(args)),
         Some(Command::Config(args)) => config_command(args),
         Some(Command::Mcp(args)) => with_runtime(mcp_commands::mcp_command(args)),
@@ -5688,6 +6004,40 @@ mod tests {
                 _ => panic!("expected pr review"),
             },
             _ => panic!("expected pr"),
+        }
+    }
+
+    #[test]
+    fn signing_and_protect_commands_parse() {
+        match Cli::try_parse_from(["tipple", "signing", "setup", "--format", "ssh", "--json"])
+            .expect("parse signing setup")
+            .command
+        {
+            Some(Command::Signing(args)) => match args.action {
+                Some(SigningAction::Setup { format, json, .. }) => {
+                    assert_eq!(format, "ssh");
+                    assert!(json);
+                }
+                _ => panic!("expected signing setup"),
+            },
+            _ => panic!("expected signing"),
+        }
+        match Cli::try_parse_from(["tipple", "signing"])
+            .expect("parse signing")
+            .command
+        {
+            Some(Command::Signing(args)) => assert!(args.action.is_none()),
+            _ => panic!("expected signing"),
+        }
+        match Cli::try_parse_from(["tipple", "protect", "main", "--repo", "acme/demo"])
+            .expect("parse protect")
+            .command
+        {
+            Some(Command::Protect(args)) => {
+                assert_eq!(args.branch.as_deref(), Some("main"));
+                assert_eq!(args.repo.as_deref(), Some("acme/demo"));
+            }
+            _ => panic!("expected protect"),
         }
     }
 

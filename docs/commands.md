@@ -588,6 +588,50 @@ paths, and `git_commit` refuses to commit when the scan finds secrets unless
 `allow_secrets` is set. The app-server exposes `commit/scan` and `commit/create`
 with `commit/scanned` and `commit/finished` notifications.
 
+## `tipple signing [status|setup]`
+
+Show or configure commit signing. `status` reports the signing format
+(`openpgp`/`ssh`), `user.signingkey`, `commit.gpgsign`/`tag.gpgsign`, whether
+the signing tool (`gpg` or `ssh-keygen`) is on PATH, the SSH allowed-signers
+file, and why signing is not ready yet.
+
+`setup` configures the repository:
+
+- `tipple signing setup` (default `--format ssh`) creates an ed25519 SSH key at
+  `~/.config/tippletree/signing/id_ed25519` (unless `--key <path>` points at an
+  existing key), writes its public key into an `allowed_signers` file next to
+  it, and sets `gpg.format=ssh`, `user.signingkey`, `commit.gpgsign=true`, and
+  `gpg.ssh.allowedSignersFile`.
+- `tipple signing setup --format gpg --key <key-id>` sets `gpg.format=openpgp`,
+  `user.signingkey <key-id>`, and `commit.gpgsign=true`.
+
+```sh
+tipple signing status
+tipple signing setup --email dev@example.com
+tipple signing setup --format gpg --key ABCD1234
+```
+
+Chat has `/signing [status|setup ssh|setup gpg <key>]`. The app-server exposes
+`signing/status`.
+
+## `tipple protect [branch]`
+
+Check GitHub branch protection for a branch (default: the current branch) via
+`gh api repos/<owner>/<name>/branches/<branch>/protection`, using the `origin`
+remote or `--repo owner/name`. Prints whether the branch is protected, the
+required status checks, required approving reviews, admin enforcement, whether
+force pushes and deletions are allowed, and notes when the branch has no
+protection rule. `tipple pr create` runs the same check for its base branch and
+prints a `note:` line when a merge will need required checks or reviews.
+
+```sh
+tipple protect
+tipple protect main --json
+```
+
+Chat has `/protect [branch]`. The app-server exposes `protection/check` with a
+`protection/checked` notification.
+
 ## `tipple git <args>`
 
 Pass-through to the system `git` command in the workspace (or `--cwd`). The
@@ -805,6 +849,26 @@ tipple sessions export 1a2cd91e9c3f34405 --format json -o dump.json
 tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1 --only-changes
 tipple sessions import dump.json
 tipple sessions prune --older-than 30
+```
+
+## `tipple worklog`
+
+Track time per session and task; entries are stored under the state
+directory's `worklog/` folder. See [docs/worklog.md](worklog.md).
+
+| Command | Meaning |
+| --- | --- |
+| `tipple worklog [status]` | show the running timer |
+| `tipple worklog start <task> [--session <id>]` | start a timer |
+| `tipple worklog stop` | stop the timer and record the entry |
+| `tipple worklog add <task> --minutes <n> [--session <id>] [--note <text>]` | log a completed entry |
+| `tipple worklog list [--session <id>] [--task <text>] [--since <days>] [--json]` | list entries |
+| `tipple worklog summary [--session <id>] [--task <text>] [--since <days>] [--json]` | totals by task and session |
+
+```sh
+tipple worklog start "issue triage bot" --session 1a2cd91e9c3f34405
+tipple worklog stop
+tipple worklog summary --since 7
 ```
 
 ## `tipple memory`
@@ -1088,8 +1152,13 @@ binary fails verification the previous binary is restored.
 versions plus the release asset without downloading anything. Already-latest,
 no-release, and offline outcomes are reported cleanly without crashing.
 
+`--channel stable|beta|nightly` selects the release channel for this run and
+overrides `[general] update_channel` (`beta` accepts pre-releases and `rc`
+builds, `nightly` accepts nightly pre-releases too).
+
 ```sh
 tipple update --check
+tipple update --channel beta
 tipple update
 ```
 
@@ -1235,6 +1304,25 @@ tipple safeguard egress check --url https://unknown-host.example/page
 tipple safeguard egress check --json curl -F file=@notes.txt https://api.github.com/upload
 ```
 
+## `tipple docs`
+
+Generate the reference documentation from the code itself and check the docs
+for drift. `tipple docs generate` writes `docs/reference/cli.md` from the clap
+command tree, `docs/reference/tools.md` from the built-in tool registry, and
+`docs/reference/slash-commands.md` from the TUI command table. `tipple docs
+check` reports stale or missing reference docs, relative markdown links that
+point at files that do not exist, and commands that are documented without
+existing or exist without being documented in `docs/commands.md`; it exits `1`
+when anything drifted, `0` when clean, and `--json` prints the findings as
+JSON. `tipple docs` (or `tipple docs list`) names the generated files.
+
+```sh
+tipple docs generate
+tipple docs check
+tipple docs check --json
+tipple docs generate --dir site/docs
+```
+
 ## `tipple notify`
 
 Send a terminal notification from a script, hook, or shell prompt: writes the
@@ -1258,4 +1346,7 @@ tipple notify --title Deploy --no-bell "staging is green"
 - [Plugins and skill installs](plugins.md)
 - [Eval suites](evals.md)
 - [Install guide](install.md)
+- [Generated CLI reference](reference/cli.md)
+- [Generated tool reference](reference/tools.md)
+- [Generated slash command reference](reference/slash-commands.md)
 - [README](../README.md)

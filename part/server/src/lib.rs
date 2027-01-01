@@ -657,6 +657,9 @@ impl Server {
             "issue/comment" => RequestOutcome::Immediate(self.issue_comment(params).await),
             "issue/close" => RequestOutcome::Immediate(self.issue_close(params).await),
             "commit/scan" => RequestOutcome::Immediate(self.commit_scan(params)),
+            "commit/style" => RequestOutcome::Immediate(self.commit_style(params)),
+            "signing/status" => RequestOutcome::Immediate(self.signing_status(params)),
+            "protection/check" => RequestOutcome::Immediate(self.protection_check(params)),
             "commit/create" => RequestOutcome::Immediate(self.commit_create(params)),
             "jobs/list" => RequestOutcome::Immediate(self.jobs_list()),
             "jobs/kill" => RequestOutcome::Immediate(self.jobs_kill(params)),
@@ -1657,6 +1660,67 @@ impl Server {
             options.sign = true;
         }
         options
+    }
+
+    fn commit_style(&mut self, params: Value) -> Result<Value, RpcError> {
+        let cwd = self.issue_cwd(&params);
+        let limit = params
+            .get("limit")
+            .and_then(Value::as_u64)
+            .map(|value| value as usize)
+            .unwrap_or(0);
+        let style =
+            tipple_tools::learn_from_repo(&cwd, limit).map_err(|err| RpcError::new(-32000, err))?;
+        let suggestion = params
+            .get("paths")
+            .and_then(Value::as_array)
+            .map(|items| {
+                let paths: Vec<String> = items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect();
+                tipple_tools::suggest_subject(&paths, &style)
+            })
+            .or_else(|| {
+                params
+                    .get("suggest")
+                    .and_then(Value::as_bool)
+                    .filter(|value| *value)
+                    .map(|_| tipple_tools::suggest_subject(&[], &style))
+            });
+        serde_json::to_value(&serde_json::json!({
+            "style": style,
+            "suggestion": suggestion
+        }))
+        .map_err(|err| RpcError::new(-32000, format!("serialize commit style: {err}")))
+    }
+
+    fn signing_status(&mut self, params: Value) -> Result<Value, RpcError> {
+        let cwd = self.issue_cwd(&params);
+        let status =
+            tipple_tools::signing_status(&cwd).map_err(|err| RpcError::new(-32000, err))?;
+        serde_json::to_value(&status)
+            .map_err(|err| RpcError::new(-32000, format!("serialize signing status: {err}")))
+    }
+
+    fn protection_check(&mut self, params: Value) -> Result<Value, RpcError> {
+        let cwd = self.issue_cwd(&params);
+        let branch = params.get("branch").and_then(Value::as_str);
+        let repo = params.get("repo").and_then(Value::as_str);
+        let status = tipple_tools::branch_protection(&cwd, branch, repo)
+            .map_err(|err| RpcError::new(-32000, err))?;
+        self.send_notification(
+            "protection/checked",
+            json!({
+                "repo": status.repo,
+                "branch": status.branch,
+                "protected": status.protected,
+                "requiredChecks": status.required_checks.len()
+            }),
+        );
+        serde_json::to_value(&status)
+            .map_err(|err| RpcError::new(-32000, format!("serialize protection: {err}")))
     }
 
     fn commit_scan(&mut self, params: Value) -> Result<Value, RpcError> {
