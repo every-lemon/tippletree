@@ -36,7 +36,21 @@ impl Provider for DemoProvider {
             .iter()
             .filter(|message| message.role == Role::Tool)
             .count();
-        let events = script(tool_results);
+        let prompt = request
+            .messages
+            .iter()
+            .rev()
+            .find(|message| message.role == Role::User)
+            .map(|message| message.text())
+            .unwrap_or_default();
+        let events = if prompt.contains("result.txt")
+            || prompt.contains("config.txt")
+            || prompt.contains("check.sh")
+        {
+            eval_script(&prompt, tool_results)
+        } else {
+            script(tool_results)
+        };
         Ok(Box::pin(stream::iter(events)))
     }
 }
@@ -130,6 +144,50 @@ fn script(tool_results: usize) -> Vec<Result<StreamEvent, ProviderError>> {
                 stop_reason: StopReason::EndTurn,
             }));
         }
+    }
+    events
+}
+
+fn eval_script(prompt: &str, tool_results: usize) -> Vec<Result<StreamEvent, ProviderError>> {
+    let mut events: Vec<Result<StreamEvent, ProviderError>> = Vec::new();
+    if tool_results == 0 {
+        if prompt.contains("result.txt") {
+            events.extend(tool_call(
+                "eval_call_1",
+                "write",
+                serde_json::json!({
+                    "path": "result.txt",
+                    "content": "hello\n"
+                }),
+            ));
+        } else if prompt.contains("config.txt") {
+            events.extend(tool_call(
+                "eval_call_1",
+                "write",
+                serde_json::json!({
+                    "path": "config.txt",
+                    "content": "value = new\n"
+                }),
+            ));
+        } else {
+            events.extend(tool_call(
+                "eval_call_1",
+                "shell",
+                serde_json::json!({ "command": "sh check.sh" }),
+            ));
+        }
+        events.push(Ok(usage(64, 24)));
+        events.push(Ok(StreamEvent::Done {
+            stop_reason: StopReason::ToolUse,
+        }));
+    } else {
+        events.push(Ok(StreamEvent::TextDelta {
+            text: "Done.\n".to_string(),
+        }));
+        events.push(Ok(usage(32, 8)));
+        events.push(Ok(StreamEvent::Done {
+            stop_reason: StopReason::EndTurn,
+        }));
     }
     events
 }
