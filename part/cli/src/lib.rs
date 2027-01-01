@@ -2,6 +2,7 @@ pub mod agent_commands;
 pub mod chat;
 pub mod config_commands;
 pub mod doctor;
+pub mod init_commands;
 pub mod logging;
 pub mod mcp_commands;
 pub mod run;
@@ -355,8 +356,20 @@ pub struct MemoryArgs {
     pub action: Option<MemoryAction>,
 }
 
+#[derive(Args, Debug)]
+pub struct InitArgs {
+    #[arg(default_value = ".", help = "Project directory to initialize")]
+    pub path: PathBuf,
+    #[arg(long, help = "Initialize global configuration instead of a project")]
+    pub global: bool,
+    #[arg(long, help = "Overwrite existing template files")]
+    pub force: bool,
+}
+
 #[derive(Subcommand, Debug)]
 pub enum Command {
+    #[command(about = "Initialize project or global TippleTree files")]
+    Init(InitArgs),
     #[command(about = "Run a prompt in one shot")]
     Run(RunArgs),
     #[command(about = "Start a line-based interactive chat without the full TUI")]
@@ -1878,6 +1891,7 @@ pub fn execute(cli: Cli) -> Output {
     }
     match cli.command {
         None => Output::ok(splash()),
+        Some(Command::Init(args)) => init_commands::init_command(args),
         Some(Command::Run(args)) => with_runtime(run_command(args, agent, demo)),
         Some(Command::Chat(args)) => with_runtime(chat_command(args, agent, demo)),
         Some(Command::Models(args)) => models_command(args),
