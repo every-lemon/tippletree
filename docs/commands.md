@@ -714,8 +714,19 @@ files; `tipple doctor` reports the current index size and points here.
 
 | Flag | Meaning |
 | --- | --- |
-| `--format <json\|md>` | output format, default `md` |
+| `--format <json\|md\|html\|cast>` | output format, default `md`; `cast` (alias `asciinema`) writes an asciinema v2 `.cast` replay |
 | `-o`, `--output <file>` | write to a file instead of stdout |
+
+The `cast` format replays the session like a terminal recording: the header
+line carries `version: 2`, `width: 100`, `height: 32`, the session title and
+`TIPPLETREE_SESSION` env, and each output event prints colored user prompts,
+assistant text, thinking, tool calls, truncated tool output, and usage lines
+with timestamps derived from the session's stored event times. Play it with
+`asciinema play session.cast` or any asciinema v2 player.
+
+```sh
+tipple sessions export 1a2cd91e9c3f34405 --format cast -o session.cast
+```
 
 ### `tipple sessions import <file>`
 
