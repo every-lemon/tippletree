@@ -68,7 +68,7 @@ pub fn permission_for_config(config: &Config, tool: &str) -> Permission {
         return *permission;
     }
     if config.tools.default == Permission::Ask
-        && matches!(tool, "read" | "glob" | "grep")
+        && matches!(tool, "read" | "glob" | "grep" | "semantic_search")
     {
         return Permission::Allow;
     }

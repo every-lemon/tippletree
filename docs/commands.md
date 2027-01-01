@@ -580,6 +580,33 @@ tipple auth remove anthropic
 Keys are resolved from `<PROVIDER>_API_KEY`, then the OS keychain (or
 `~/.config/tippletree/secrets.toml` fallback), then plaintext config.toml.
 
+## `tipple search --semantic <query>`
+
+Rank code chunks by meaning. The first query for a workspace builds the
+chunk index lazily (a progress line is printed to stderr) and stores it under
+`$XDG_STATE_HOME/tippletree/semantic/`; later queries refresh only changed
+files. Files ignored by `.gitignore`, binaries, symlinks, and files larger
+than `semantic_search.max_file_bytes` are skipped. With a local embedding
+backend configured (`ollama` or `openai`-compatible llama.cpp) results use
+cosine similarity; otherwise a deterministic token/symbol/path overlap
+ranking runs offline. Each hit shows `path:start-end`, the symbol, a snippet,
+and why it matched.
+
+```sh
+tipple search --semantic "parse the config file"
+tipple search --semantic --rebuild --json "session persistence"
+tipple search --semantic --cwd /repo --limit 5 "retry backoff"
+```
+
+Flags: `--semantic` (required), `--rebuild` (ignore the cached index),
+`--cwd <dir>` (workspace to index, defaults to the current directory),
+`--limit <n>`, and `--json`.
+
+The same search is available to the agent as the `semantic_search` tool
+(`query`, optional `path`, `limit`, `rebuild`) and in the TUI workspace search
+overlay (`Ctrl+Shift+F`): cycle fields with `Tab` to `mode` and press `Enter`
+to switch between text and semantic search.
+
 ## `tipple sessions`
 
 Without options, lists saved sessions (title, id, model, message count,
@@ -836,6 +863,7 @@ defaults (theme, default provider/model, tool permissions, providers).
 | `tipple config profile off [--global]` | clear the project or global profile selection |
 | `tipple config profile set <name> <key> <value>` | validate and set a scalar key inside a profile |
 | `tipple config profile delete <name>` | delete a saved profile |
+| `tipple search --semantic <query>` | search code semantically with the local chunk index; `--rebuild`, `--cwd`, `--limit`, `--json` |
 
 ```sh
 tipple config validate

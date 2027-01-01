@@ -10,6 +10,7 @@ pub mod quality;
 pub mod read;
 pub mod read_image;
 pub mod rust;
+pub mod semantic_search;
 pub mod shell;
 pub mod snapshot;
 pub mod todo;
@@ -36,6 +37,7 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(edit::EditTool),
         Arc::new(glob::GlobTool),
         Arc::new(grep::GrepTool),
+        Arc::new(semantic_search::SemanticSearchTool),
         Arc::new(apply_patch::ApplyPatchTool),
         Arc::new(todo::TodoTool::new(todo_list.clone())),
         Arc::new(web_fetch::WebFetchTool),

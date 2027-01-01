@@ -21,6 +21,7 @@ every section has defaults, so an empty file behaves like no file at all.
 | `$XDG_STATE_HOME/tippletree/checkpoints/<session>.json` | file checkpoints for `/undo` |
 | `$XDG_STATE_HOME/tippletree/update/` | staged self-update downloads |
 | `$XDG_STATE_HOME/tippletree/update-check.json` | last TUI update-check result (`checked_at`, `latest`) |
+| `$XDG_STATE_HOME/tippletree/semantic/<repo-hash>/index.json` | semantic search chunk index for a workspace (built lazily on first query) |
 | `$XDG_STATE_HOME/tippletree/usage/ledger.jsonl` | usage ledger with one record per model turn (provider, model, tokens, cost) |
 | `$XDG_STATE_HOME/tippletree/workspaces.json` | recent workspaces for the `/cwd` picker |
 | `$XDG_CONFIG_HOME/tippletree/memory.md` | global persistent memory entries (one `- entry` per line) |
@@ -162,6 +163,48 @@ the active profile:
   message) notifications and rebuilds providers from the new config;
 - invalid TOML or a broken profile leaves the previous config in place and
   reports the error once, so a half-written edit never breaks a live session.
+
+### `[semantic_search]`
+
+`semantic_search` backs the `semantic_search` tool, `tipple search --semantic`,
+and the TUI search panel's semantic mode. Code files are split into
+symbol-sized chunks (functions, structs, impls, classes, plus fixed line
+windows when no symbol is found), stored in a local index under the state
+directory (`$XDG_STATE_HOME/tippletree/semantic/<repo-hash>/index.json`), and
+refreshed incrementally on the first query: unchanged files are reused,
+edited files are re-chunked, deleted files are dropped, and gitignored,
+binary, symlink, and oversized files are skipped. The index is never built at
+startup.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `enabled` | bool | `true` | turn semantic search on or off |
+| `backend` | string | `"auto"` | `auto`, `fallback`, `ollama`, or `openai` (OpenAI-compatible embeddings, including llama.cpp server) |
+| `base_url` | string | unset | embedding endpoint: `http://127.0.0.1:11434` for Ollama, `http://127.0.0.1:8080/v1` for OpenAI-compatible |
+| `model` | string | unset | embedding model (`nomic-embed-text` for Ollama, `local` for OpenAI-compatible) |
+| `max_file_bytes` | integer | `262144` | skip files larger than this |
+| `chunk_lines` | integer | `40` | maximum lines per chunk (minimum 5) |
+| `max_results` | integer | `10` | default number of hits returned |
+| `timeout_ms` | integer | `15000` | embedding request timeout |
+
+With `backend = "auto"` (the default), embeddings are used only when
+`base_url` or `model` is configured; otherwise TippleTree uses the
+deterministic offline ranking (token overlap, symbol and path matches), so
+search works with no network and no model. When an embedding backend is
+configured but unreachable, refresh records a warning, keeps the chunks, and
+queries fall back to the offline ranking.
+
+```toml
+[semantic_search]
+backend = "ollama"
+base_url = "http://127.0.0.1:11434"
+model = "nomic-embed-text"
+chunk_lines = 40
+max_results = 10
+```
+
+Indexes are tied to the canonical workspace path; separate checkouts get
+separate indexes, and each refresh records the current git `HEAD`.
 
 ### `[general]`
 

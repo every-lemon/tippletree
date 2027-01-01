@@ -601,13 +601,18 @@ fn event_loop(
         if let Some(request) = state.take_search_request() {
             let tx = search_tx.clone();
             std::thread::spawn(move || {
-                let output = crate::search::search_workspace(
-                    std::path::Path::new(&request.cwd),
-                    &request.query,
-                    &request.include_glob,
-                    request.case_sensitive,
-                    request.limit,
-                );
+                let cwd = std::path::Path::new(&request.cwd);
+                let output = if request.semantic {
+                    crate::search::search_semantic(cwd, &request.query, request.limit)
+                } else {
+                    crate::search::search_workspace(
+                        cwd,
+                        &request.query,
+                        &request.include_glob,
+                        request.case_sensitive,
+                        request.limit,
+                    )
+                };
                 let _ = tx.send(AppEvent::SearchResults {
                     seq: request.seq,
                     output,
