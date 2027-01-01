@@ -1406,6 +1406,14 @@ tipple dashboard
 tipple dashboard repo-a repo-b --html > workspaces.html
 ```
 
+`tipple dashboard serve [--port 8788] [--token <token>] [--days 30]
+[--session-limit 10] [--no-issues] [--print-url]` starts a local-only,
+read-only web dashboard on `127.0.0.1` with the same data (sessions, cost
+analytics, repo health, active tasks, recent activity). It prints a tokenised
+URL (`http://127.0.0.1:<port>/?token=<token>`), sets an HttpOnly cookie, and
+rejects non-loopback `Host`/`Origin` headers and unauthenticated requests.
+See [health.md](health.md).
+
 See [health.md](health.md).
 
 ## `tipple health`
