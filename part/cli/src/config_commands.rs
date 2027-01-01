@@ -357,11 +357,10 @@ pub fn validate_config(
         issues.push(ConfigIssue::error(
             "remote.docker.workdir",
             "container working directory must not be empty",
-            ),
         ));
     }
 
-        let backend = config.semantic_search.backend.trim().to_ascii_lowercase();
+    let backend = config.semantic_search.backend.trim().to_ascii_lowercase();
     if !matches!(backend.as_str(), "auto" | "fallback" | "ollama" | "openai") {
         issues.push(ConfigIssue::error(
             "semantic_search.backend",
