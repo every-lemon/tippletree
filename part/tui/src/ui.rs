@@ -460,7 +460,13 @@ fn message_lines(
             Vec::new(),
         );
     }
-    let prefix = role_label(message.role);
+    let bookmark_marker = if state.bookmarks.contains(&message_index) {
+        "★ "
+    } else {
+        ""
+    };
+    let prefix_owned = format!("{bookmark_marker}{}", role_label(message.role));
+    let prefix = prefix_owned.as_str();
     let prefix_style = role_style(message.role, &theme);
     let prefix_width = prefix.chars().count();
     let indent = " ".repeat(prefix_width);
@@ -2671,7 +2677,20 @@ fn draw_session_picker(frame: &mut Frame, state: &TuiState, area: Rect) {
     let theme = state.theme;
     let progress = state.overlay_progress();
     let rows = if state.session_search.is_empty() {
-        state.sessions.len() + 1
+        state.sessions.len()
+            + 1
+            + state
+                .sessions
+                .iter()
+                .filter(|entry| {
+                    !entry.tags.is_empty()
+                        || entry
+                            .folder
+                            .as_deref()
+                            .map(|folder| !folder.trim().is_empty())
+                            .unwrap_or(false)
+                })
+                .count()
     } else {
         state.session_search_results.len().max(1) * 2 + 3
     };
@@ -2766,6 +2785,7 @@ fn draw_session_picker(frame: &mut Frame, state: &TuiState, area: Rect) {
             Style::default().fg(theme.foreground)
         };
         let marker = if is_selected { "▸ " } else { "  " };
+        let pin = if entry.pinned { "★ " } else { "" };
         let label = match entry
             .title
             .as_deref()
@@ -2776,13 +2796,26 @@ fn draw_session_picker(frame: &mut Frame, state: &TuiState, area: Rect) {
         };
         lines.push(Line::from(Span::styled(
             format!(
-                "{marker}{label}  {} · {} msgs · {}",
+                "{marker}{pin}{label}  {} · {} msgs · {}",
                 entry.model,
                 entry.messages,
                 format_timestamp(entry.updated_at)
             ),
             style,
         )));
+        let mut meta: Vec<String> = Vec::new();
+        if let Some(folder) = entry.folder.as_deref().filter(|f| !f.trim().is_empty()) {
+            meta.push(format!("folder:{folder}"));
+        }
+        if !entry.tags.is_empty() {
+            meta.push(format!("#{}", entry.tags.join(" #")));
+        }
+        if !meta.is_empty() {
+            lines.push(Line::from(Span::styled(
+                format!("    {}", meta.join("  ")),
+                Style::default().fg(theme.muted),
+            )));
+        }
     }
     lines.push(Line::from(""));
     if let Some(buffer) = &state.session_import {
@@ -2804,6 +2837,32 @@ fn draw_session_picker(frame: &mut Frame, state: &TuiState, area: Rect) {
                 .fg(theme.accent)
                 .add_modifier(Modifier::BOLD),
         )));
+    } else if let Some(buffer) = &state.session_tagging {
+        let id = state
+            .sessions
+            .get(selected.saturating_sub(1))
+            .map(|entry| entry.id.clone())
+            .unwrap_or_default();
+        lines.push(Line::from(Span::styled(
+            format!(
+                "  Tags for {id} (space or comma separated): {buffer}▊  Enter save · Esc cancel"
+            ),
+            Style::default()
+                .fg(theme.accent)
+                .add_modifier(Modifier::BOLD),
+        )));
+    } else if let Some(buffer) = &state.session_folder_edit {
+        let id = state
+            .sessions
+            .get(selected.saturating_sub(1))
+            .map(|entry| entry.id.clone())
+            .unwrap_or_default();
+        lines.push(Line::from(Span::styled(
+            format!("  Folder for {id} (empty clears): {buffer}▊  Enter save · Esc cancel"),
+            Style::default()
+                .fg(theme.accent)
+                .add_modifier(Modifier::BOLD),
+        )));
     } else if picker.confirm_delete {
         let id = state
             .sessions
@@ -2818,7 +2877,11 @@ fn draw_session_picker(frame: &mut Frame, state: &TuiState, area: Rect) {
         )));
     } else {
         lines.push(Line::from(Span::styled(
-            " ↑↓ move · Enter resume · n new · r rename · e export · i import · d delete · Esc cancel",
+            " ↑↓ move · Enter resume · n new · r rename · t tags · f folder",
+            Style::default().fg(theme.muted),
+        )));
+        lines.push(Line::from(Span::styled(
+            " p pin · e export · i import · d delete · Esc cancel",
             Style::default().fg(theme.muted),
         )));
     }
@@ -3075,7 +3138,7 @@ fn draw_visual_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
     }
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
-        " j/k extend · y or Enter copy (OSC 52) · e explain · Esc cancel",
+        " j/k extend · y or Enter copy (OSC 52) · e explain · b bookmark · Esc cancel",
         Style::default().fg(theme.muted),
     )));
     frame.render_widget(Paragraph::new(lines).block(block), overlay);
@@ -3858,6 +3921,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
             ("g / G", "top / follow tail"),
             ("Ctrl+F", "find in transcript (n/N jump)"),
             ("v / c", "visual copy selection / copy last code block"),
+            ("b / B", "bookmark last reply / jump to next bookmark"),
             ("r / t / s", "toggle reasoning / tool / subagent"),
             ("1 2 3 4", "side panel tab (focus transcript)"),
             ("Ctrl+B", "toggle side panel"),
@@ -4848,6 +4912,9 @@ mod tests {
                 model: "claude-sonnet".to_string(),
                 messages: 3,
                 updated_at: 1_700_000_000_000,
+                tags: Vec::new(),
+                pinned: false,
+                folder: None,
             },
         ])));
         state.session_picker = Some(crate::state::SessionPicker {
@@ -4982,6 +5049,9 @@ mod tests {
                 model: "claude-sonnet".to_string(),
                 messages: 3,
                 updated_at: 1_700_000_000_000,
+                tags: Vec::new(),
+                pinned: false,
+                folder: None,
             },
         ])));
         state.session_picker = Some(crate::state::SessionPicker {
@@ -5360,6 +5430,9 @@ mod tests {
                 model: "m".to_string(),
                 messages: 2,
                 updated_at: 1_700_000_000_000,
+                tags: Vec::new(),
+                pinned: false,
+                folder: None,
             },
         ])));
         state.session_picker = Some(crate::state::SessionPicker {
@@ -5589,6 +5662,9 @@ mod tests {
                 model: "claude-sonnet".to_string(),
                 messages: 3,
                 updated_at: 1_700_000_000_000,
+                tags: Vec::new(),
+                pinned: false,
+                folder: None,
             },
         ])));
         let text = render(&mut state, 120, 30);

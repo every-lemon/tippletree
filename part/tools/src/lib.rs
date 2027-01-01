@@ -2,19 +2,24 @@ pub mod ast;
 pub mod audit;
 pub mod auto_pr;
 pub mod bisect;
+pub mod bootstrap;
 pub mod builtins;
 pub mod checkpoint;
 pub mod ci_watch;
 pub mod commit;
 pub mod commit_style;
+pub mod conventions;
 pub mod custom;
 pub mod dap;
+pub mod failure_triage;
 pub mod fix_loop;
 pub mod git_ops;
+pub mod health;
 pub mod issues;
 pub mod last_error;
 pub mod lsp_support;
 pub mod mcp;
+pub mod mcp_registry;
 pub mod output;
 pub mod packages;
 pub mod pr_narrative;
@@ -35,6 +40,7 @@ pub mod test_runner;
 pub mod triage;
 pub mod types;
 pub mod util;
+pub mod wasm_plugin;
 
 pub use auto_pr::{
     create_auto_pr, default_base, format_report, read_conventions, slugify, AutoPrOptions,
@@ -56,6 +62,10 @@ pub use commit::{
 pub use commit_style::{
     analyze_subjects, format_style, learn_from_repo, suggest_subject, write_convention, CommitStyle,
 };
+pub use conventions::{
+    discover_conventions, format_conventions_report, render_conventions, write_conventions,
+    DiscoveredConventions,
+};
 pub use git_ops::{
     blame, branches, conflict_report, current_branch, discover_repo, parse_porcelain, remotes,
     run_git, stash_list, status, suggest_commit_message, worktrees, GitBlameLine, GitBranchInfo,
@@ -74,6 +84,10 @@ pub use mcp::{
     load_mcp_servers, McpCallResult, McpClient, McpError, McpPrompt, McpPromptArgument,
     McpPromptCommand, McpPromptResult, McpReport, McpResource, McpResourceContent, McpResourceTool,
     McpTool, McpToolDefinition,
+};
+pub use mcp_registry::{
+    find_mcp_registry_entry, format_mcp_registry, mcp_registry, placeholders, search_mcp_registry,
+    McpRegistryEntry, MCP_REGISTRY,
 };
 pub use output::{compress_output, CompressConfig, OutputStore, StoredOutput};
 pub use pr_narrative::{

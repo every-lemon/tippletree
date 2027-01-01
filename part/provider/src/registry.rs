@@ -380,6 +380,8 @@ mod tests {
             sessions: Default::default(),
             budget: Default::default(),
             roles: Default::default(),
+            policy: Default::default(),
+            audit: Default::default(),
             remote: Default::default(),
             semantic_search: Default::default(),
             keys: Default::default(),

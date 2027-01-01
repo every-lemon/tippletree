@@ -9,11 +9,13 @@ file by hand; rerun `tipple docs generate` after adding or changing a command or
 | --- | --- | --- |
 | `--agent <AGENT>` | Agent to run as: general, plan, explore, or a custom agent name |  |
 | `--demo` | Use the offline scripted provider (same as TIPPLETREE_DEMO=1) |  |
+| `--safe` | Safe mode for untrusted repositories: no network, no package installs, writes confined to the workspace |  |
 | `--theme <THEME>` | Colour theme for the TUI: tippletree, dark, light, high-contrast, forest, sunset, or a custom theme from `tipple themes list` |  |
 | `--cwd <CWD>` | Working directory for the TUI workspace |  |
 | `-i, --interactive` | Start the line-based interactive chat |  |
 | `--log-level <LEVEL>` | File logging level: error, warn, info, debug, or off (default off) |  |
 | `--profile <NAME>` | Use a named config profile for this run (overrides project and config selection; `none` disables) |  |
+| `--offline` | Offline mode: refuse network calls and allow only local model providers |  |
 
 ## `tipple init`
 
@@ -37,6 +39,7 @@ Run a prompt in one shot
 | `--cwd <CWD>` | Working directory for tools |  |
 | `--max-turns <MAX_TURNS>` | Maximum agent turns |  |
 | `--subagent <AGENT>` | Run as a subagent agent type (built-in or custom) |  |
+| `--team <TEAM>` | Run as the orchestrator of a configured agent team |  |
 | `--json` | Emit agent events as JSON lines |  |
 | `--verbose` | Include raw provider error detail on stderr |  |
 | `--resume <RESUME>` | Resume a saved session id |  |
@@ -174,6 +177,21 @@ Delete sessions older than a number of days
 | --- | --- | --- |
 | `--older-than <OLDER_THAN>` | Remove sessions not updated in this many days |  |
 
+### `tipple sessions diff`
+
+Compare the transcripts of two sessions
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<LEFT>` | Session id of the baseline run |  |
+| `<RIGHT>` | Session id of the candidate run |  |
+| `--json` | Emit the diff as JSON |  |
+| `--only-changes` | Only show entries that differ between the runs |  |
+| `--include-thinking` | Include reasoning blocks when comparing |  |
+| `--ignore-whitespace` | Ignore whitespace differences in text |  |
+| `--max-chars <MAX_CHARS>` | Truncate each displayed side to this many characters (0 for no limit) | `500` |
+| `-o, --output <OUTPUT>` | Write the diff to a file instead of stdout |  |
+
 ## `tipple pr`
 
 Commit, push, and open a pull request for workspace changes
@@ -305,6 +323,17 @@ Assign an issue to a user
 | `<ID>` | Issue number or identifier |  |
 | `<ASSIGNEE>` | Assignee login |  |
 
+### `tipple issue triage`
+
+Triage open issues: labels, duplicates, assignee, and a plan
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<IDS>` | Issue numbers or identifiers to triage (default: all open) |  |
+| `--apply` | Apply labels, assignee, and the plan comment |  |
+| `--no-comment` | Do not comment the plan when applying |  |
+| `--limit <LIMIT>` | Maximum issues to triage |  |
+
 ## `tipple commit`
 
 Scan staged changes for secrets, then commit
@@ -318,6 +347,39 @@ Scan staged changes for secrets, then commit
 | `--sign` | Sign the commit |  |
 | `--json` | Emit the result as JSON |  |
 
+## `tipple signing`
+
+Show or configure commit signing (SSH or GPG)
+
+### `tipple signing status`
+
+Show the commit signing configuration
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--json` | Emit the status as JSON |  |
+
+### `tipple signing setup`
+
+Configure commit signing (ssh key or gpg key id)
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--format <FORMAT>` | Signing format: ssh or gpg | `ssh` |
+| `--key <KEY>` | SSH key path or GPG key id |  |
+| `--email <EMAIL>` | Email for the allowed signers entry |  |
+| `--json` | Emit the status as JSON |  |
+
+## `tipple protect`
+
+Check GitHub branch protection for the current branch
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<BRANCH>` | Branch to inspect (default: current branch) |  |
+| `--repo <REPO>` | Repository in owner/repo form |  |
+| `--json` | Emit the status as JSON |  |
+
 ## `tipple usage`
 
 Show usage totals by day, model, and provider
@@ -326,6 +388,70 @@ Show usage totals by day, model, and provider
 | --- | --- | --- |
 | `--days <DAYS>` | Days to include in the daily breakdown | `7` |
 | `--json` | Emit usage totals as JSON |  |
+
+## `tipple audit`
+
+Audit dependencies for known vulnerabilities (cargo audit, npm audit, pip-audit)
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--json` | Emit the audit result as JSON |  |
+| `--fix` | Attempt to fix vulnerabilities automatically (npm audit fix, cargo audit fix) |  |
+| `--command <COMMAND>` | Override the dependency audit command |  |
+
+## `tipple worklog`
+
+Track time per session and task
+
+### `tipple worklog start`
+
+Start a timer for a task
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<TASK>` | Task description |  |
+| `--session <SESSION>` | Session id to attribute time to |  |
+
+### `tipple worklog stop`
+
+Stop the running timer and record the entry
+
+### `tipple worklog add`
+
+Log a completed entry without a timer
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<TASK>` | Task description |  |
+| `--minutes <MINUTES>` | Duration in minutes |  |
+| `--session <SESSION>` | Session id to attribute time to |  |
+| `--note <NOTE>` | Optional note |  |
+
+### `tipple worklog list`
+
+List worklog entries
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--session <SESSION>` | Only entries for this session |  |
+| `--task <TASK>` | Only entries whose task contains this text |  |
+| `--since <SINCE>` | Only entries ended within the last N days |  |
+| `--json` | Emit entries as JSON |  |
+
+### `tipple worklog summary`
+
+Show totals by task and session
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--session <SESSION>` | Only entries for this session |  |
+| `--task <TASK>` | Only entries whose task contains this text |  |
+| `--since <SINCE>` | Only entries ended within the last N days |  |
+| `--json` | Emit the summary as JSON |  |
+
+### `tipple worklog status`
+
+Show the running timer
 
 ## `tipple memory`
 
@@ -355,6 +481,7 @@ Check for and apply updates
 | Flag | Description | Default |
 | --- | --- | --- |
 | `--check` | Only check for a newer release |  |
+| `--channel <CHANNEL>` | Release channel: stable, beta, or nightly (overrides general.update_channel) |  |
 
 ## `tipple config`
 
@@ -476,6 +603,30 @@ Connect to an MCP server and list its tools
 | Flag | Description | Default |
 | --- | --- | --- |
 | `<NAME>` | Server name |  |
+
+## `tipple local`
+
+Inspect or launch a local Ollama or llama.cpp model server
+
+### `tipple local status`
+
+Probe the local model server and show GPU offload settings
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--json` | Print the status as JSON |  |
+
+### `tipple local launch`
+
+Start the local server with the configured GPU offload flags
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--dry-run` | Print the server command without starting it |  |
+
+### `tipple local use`
+
+Point the default provider and model at the local server
 
 ## `tipple agent`
 
@@ -738,6 +889,94 @@ Stop a running background job
 | --- | --- | --- |
 | `<ID>` | Job id |  |
 
+## `tipple swarm`
+
+Shared task board and merge queue for parallel agents
+
+### `tipple swarm board`
+
+Show the shared task board
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--json` | Emit the board as JSON |  |
+
+### `tipple swarm add`
+
+Add a task to the shared board
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<TITLE>` | Task title |  |
+| `--description <DESCRIPTION>` | Task description |  |
+| `--owner <OWNER>` | Agent claiming the task immediately |  |
+| `--branch <BRANCH>` | Branch the task is worked on |  |
+
+### `tipple swarm claim`
+
+Claim a board task
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<ID>` | Board task id |  |
+| `--owner <OWNER>` | Agent claiming the task |  |
+| `--force` | Reassign a task claimed by another agent |  |
+
+### `tipple swarm done`
+
+Mark a board task done
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<ID>` | Board task id |  |
+| `--notes <NOTES>` | Completion note |  |
+
+### `tipple swarm release`
+
+Release a board task back to open
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<ID>` | Board task id |  |
+
+### `tipple swarm next`
+
+Show the next open board task
+
+### `tipple swarm queue`
+
+Show the merge queue
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--json` | Emit the queue as JSON |  |
+
+### `tipple swarm push`
+
+Add a branch to the merge queue
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<BRANCH>` | Branch to merge |  |
+| `--task <TASK>` | Board task the branch finishes |  |
+| `--owner <OWNER>` | Agent that produced the branch |  |
+
+### `tipple swarm merge`
+
+Merge queued branches into the current branch
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--once` | Merge at most one queued branch |  |
+
+### `tipple swarm cancel`
+
+Cancel a queued branch
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<ID>` | Queue item id |  |
+
 ## `tipple safeguard`
 
 Inspect the safeguard policy, check text, and read its audit log
@@ -778,6 +1017,26 @@ Check a shell command or URL for an outbound data transfer
 | `<COMMAND>` | Shell command to classify |  |
 | `--url <URL>` | Classify a URL fetch instead of a shell command |  |
 | `--json` | Emit the decision as JSON |  |
+
+## `tipple team`
+
+List and inspect configured agent teams
+
+### `tipple team list`
+
+List configured agent teams and their members
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--json` | Emit the roster as JSON |  |
+
+### `tipple team show`
+
+Show one agent team in detail
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<NAME>` | Team name |  |
 
 ## `tipple env`
 
@@ -824,6 +1083,37 @@ Run the second-opinion review gate on the working-tree diff
 | `--diff` | Run the second-opinion review gate on the working-tree diff |  |
 | `--override-reason <REASON>` | Override blocking findings with a logged reason |  |
 
+## `tipple fix-last`
+
+Explain the last failed shell command and propose a corrected command
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--dry-run` | Print the recorded failure and prompt without calling a model |  |
+| `--run` | Run the suggested corrected command in the recorded directory |  |
+| `--json` | Emit the explanation and suggestion as JSON |  |
+| `-m, --model <MODEL>` | Model to use |  |
+| `--provider <PROVIDER>` | Provider to use |  |
+
+## `tipple record-last`
+
+Record a failed shell command for `tipple fix-last`
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--exit-code <EXIT_CODE>` | Exit status of the failed command |  |
+| `--output <OUTPUT>` | Captured output of the failed command |  |
+| `--cwd <CWD>` | Directory the command ran in |  |
+| `<COMMAND>` | Failed command and its arguments, after -- |  |
+
+## `tipple shell-hook`
+
+Print the shell hook that records failed commands for `tipple fix-last`
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<SHELL>` | Shell to print the hook for: bash, zsh, or fish |  |
+
 ## `tipple serve`
 
 Start the JSON-RPC app-server on stdin/stdout
@@ -854,6 +1144,14 @@ Set a keybinding action chord in config
 | `<ACTION>` | Action name |  |
 | `<CHORD>` | Key chord, e.g. ctrl+p or ctrl+shift+f |  |
 
+### `tipple keys preset`
+
+List or apply a keybinding preset (vim, emacs, chrome, default)
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<NAME>` | Preset name, or `list` (default) |  |
+
 ## `tipple docs`
 
 Generate the reference docs and check them for drift
@@ -879,6 +1177,25 @@ Report stale reference docs, broken links, and undocumented or unknown commands
 
 List the generated reference documents
 
+### `tipple docs site`
+
+Build a static HTML docs site from the markdown docs
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--dir <DIR>` | Documentation directory to read | `docs` |
+| `--out <OUT>` | Directory to write the HTML site into | `site` |
+
+## `tipple notify`
+
+Send a desktop terminal notification with an optional bell
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--title <TITLE>` | Notification title (default TippleTree) |  |
+| `<MESSAGE>` | Notification body |  |
+| `--no-bell` | Skip the terminal bell |  |
+
 ## `tipple completions`
 
 Generate shell completions
@@ -886,4 +1203,14 @@ Generate shell completions
 | Flag | Description | Default |
 | --- | --- | --- |
 | `<SHELL>` | Target shell One of `bash`, `elvish`, `fish`, `powershell`, `zsh`. |  |
+
+## `tipple man`
+
+Print or install man pages for tipple and its subcommands
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<COMMAND>` | Command path, e.g. `run` or `sessions export` (omit for tipple) |  |
+| `--dir <DIR>` | Write every man page into this directory as NAME.1 files |  |
+| `--list` | List the names of every available man page |  |
 

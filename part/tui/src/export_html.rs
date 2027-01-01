@@ -576,6 +576,10 @@ mod tests {
             label: None,
             title: Some("Fix <bug>".to_string()),
             agent_mode: Some("general".to_string()),
+            tags: Vec::new(),
+            pinned: false,
+            folder: None,
+            bookmarks: Vec::new(),
             messages: vec![
                 ProviderMessage::user("run <cmd>"),
                 ProviderMessage::new(
