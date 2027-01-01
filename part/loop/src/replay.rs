@@ -478,6 +478,9 @@ pub fn transcript_text(events: &[AgentEvent]) -> String {
                 out.push_str(content);
                 out.push('\n');
             }
+            AgentEvent::Error { message } => {
+                out.push_str(&format!("error: {message}\n"));
+            }
             _ => {}
         }
     }
@@ -691,5 +694,34 @@ mod tests {
             .unwrap_err()
             .contains("failed to read fixture"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transcript_text_surfaces_error_events() {
+        let events = vec![
+            AgentEvent::TextDelta {
+                text: "partial answer".to_string(),
+            },
+            AgentEvent::Error {
+                message: "replay fixture exhausted: no recorded provider response remains"
+                    .to_string(),
+            },
+            AgentEvent::ToolOutput {
+                id: "c1".to_string(),
+                name: "shell".to_string(),
+                content: "test result: ok".to_string(),
+                is_error: false,
+                display: ToolDisplay::new(ToolKind::Shell, "shell"),
+            },
+        ];
+        let text = transcript_text(&events);
+        assert!(text.contains("partial answer"));
+        assert!(text.contains("error: replay fixture exhausted"));
+        assert!(text.contains("test result: ok"));
     }
 }
