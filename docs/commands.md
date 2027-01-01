@@ -1513,6 +1513,30 @@ kept beside it as `<name>.sync-conflict`. Credentials are never written into
 the sync repository; pulling `config.toml` merges remote settings over the
 local file and leaves the local keys intact.
 
+### Sync hub: `tipple sync serve`, `connect`, `upload`, `download`
+
+A machine can act as the sync hub for other machines.
+
+| Command | Meaning |
+| --- | --- |
+| `tipple sync serve --port 8787 --token <token> [--storage <dir>]` | serve the hub on `127.0.0.1:<port>`; the token can come from `--token` or `TIPPLETREE_SYNC_TOKEN`, storage defaults to `$XDG_STATE_HOME/tippletree/hub` |
+| `tipple sync connect <url> <token> [--workspace <name>]` | point this machine at a hub and store it in `[sync_server]` |
+| `tipple sync upload` | send local settings and session records to the hub |
+| `tipple sync download` | apply hub records locally, reporting conflicts |
+
+The hub keeps one record per synced path and workspace with `content`,
+`version`, `updated_at`, and `hash`, exposed as JSON:
+
+- `GET /v1/health` returns `{"status":"ok"}`
+- `GET /v1/records?workspace=<name>` returns every record
+- `PUT /v1/records?workspace=<name>` with `{"path","content","base_version"}` stores the record when `base_version` matches the stored version (bumping it) and answers `409` with the current record when another machine got there first
+
+Every request carries `Authorization: Bearer <token>`, and a missing or wrong
+token answers `401`. `upload` sends each changed record with the hub version it
+last saw; `download` pulls records the local copy has not touched since the
+last sync, keeps the local copy when both sides changed, and saves the hub
+version beside it as `<name>.sync-conflict`.
+
 ## `tipple usage`
 
 Show spend and token totals from the usage ledger by day, model, and provider.
