@@ -558,6 +558,19 @@ Delete a snapshot
 | --- | --- | --- |
 | `<ID>` | Snapshot id |  |
 
+## `tipple bisect`
+
+Bisect git history to find the commit that introduced a failure
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--test <CMD>` | Shell command that exits non-zero on the failing commit |  |
+| `--good <GOOD>` | Known good revision (auto-searched when omitted) |  |
+| `--bad <BAD>` | Known bad revision (defaults to HEAD) |  |
+| `--max-steps <MAX_STEPS>` | Maximum commits tested (default 20) |  |
+| `--timeout-ms <TIMEOUT_MS>` | Per-commit test timeout in milliseconds (default 120000) |  |
+| `--json` | Print the bisect result as JSON |  |
+
 ## `tipple skills`
 
 List, show, install, remove, or update skills
@@ -662,6 +675,19 @@ Run an eval suite and grade its cases
 | `--filter <FILTER>` | Only run cases whose name contains this text |  |
 | `--json` | Emit results as JSON |  |
 
+## `tipple search`
+
+Search code semantically with a local index
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<QUERY>` | Query text |  |
+| `--semantic` | Use the local semantic index (embedding or offline token ranking) |  |
+| `--rebuild` | Rebuild the semantic index from scratch |  |
+| `--cwd <CWD>` | Directory to search (defaults to the working directory) |  |
+| `--limit <LIMIT>` | Maximum number of results |  |
+| `--json` | Emit results as JSON |  |
+
 ## `tipple themes`
 
 List built-in and custom themes
@@ -738,6 +764,45 @@ Show the safeguard audit log
 | --- | --- | --- |
 | `--tail <TAIL>` | Maximum entries to show | `20` |
 | `--json` | Emit raw JSON lines |  |
+
+### `tipple safeguard egress`
+
+Classify outbound data transfers against the egress policy
+
+#### `tipple safeguard egress check`
+
+Check a shell command or URL for an outbound data transfer
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<COMMAND>` | Shell command to classify |  |
+| `--url <URL>` | Classify a URL fetch instead of a shell command |  |
+| `--json` | Emit the decision as JSON |  |
+
+## `tipple env`
+
+List, show, or run environment recipes from .tippletree/env.md
+
+### `tipple env list`
+
+List environment recipes from .tippletree/env.md
+
+### `tipple env show`
+
+Show one environment recipe
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<NAME>` | Recipe name |  |
+
+### `tipple env run`
+
+Run one environment recipe in the workspace
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<NAME>` | Recipe name |  |
+| `--dry-run` | Print the commands without running them |  |
 
 ## `tipple attach`
 

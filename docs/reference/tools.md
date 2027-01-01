@@ -9,6 +9,7 @@ file by hand; rerun `tipple docs generate` after adding or changing a tool.
 | `ast_edit` | from config | Apply AST-aware edits: replace a query capture with a template, or rename an identifier across matched files |
 | `ast_search` | allow | Run a tree-sitter structural query across Rust, TypeScript/JavaScript, Python, or Go files and return capture matches |
 | `background_jobs` | from config | Start and manage shell commands that keep running after the turn: start a job, list jobs, read its output tail, wait for completion, or kill it |
+| `bisect` | from config | Bisect git history in throwaway worktrees with a failing test command to find the commit that introduced a failure, returning the culprit diff and revert hint |
 | `cargo_task` | ask | Run a Cargo task: build, check, test, clippy, or fmt with structured diagnostics |
 | `coverage` | allow | Run the project coverage tool (cargo llvm-cov, pytest-cov, go cover, jest coverage, or a configured command) and summarise line coverage |
 | `debug_breakpoint` | allow | Set, clear, or list breakpoints in the active debug session |
@@ -44,6 +45,9 @@ file by hand; rerun `tipple docs generate` after adding or changing a tool.
 | `issue_show` | from config | Read one issue with its comments from GitHub Issues or Linear |
 | `lint` | allow | Run the project linter (cargo clippy, eslint, ruff, go vet, or a configured command) and return structured issues |
 | `lsp` | allow | Query language server diagnostics, hover, definition, or document symbols for TypeScript, Python, Go, or Rust files |
+| `package_add` | ask | Add a dependency with the project's package manager (cargo add, npm install, pnpm/yarn add, uv add, pip install plus requirements.txt), snapshotting the manifest and lockfile and rolling back on failure; needs confirm: true and an allowed permission prompt |
+| `package_projects` | allow | Detect package manifests (Cargo.toml, package.json, pyproject.toml, requirements.txt), their package manager and lockfile, and list declared dependencies |
+| `package_remove` | ask | Remove a dependency with the project's package manager (cargo remove, npm uninstall, pnpm/yarn remove, uv remove, pip uninstall plus requirements.txt), snapshotting the manifest and lockfile and rolling back on failure; needs confirm: true and an allowed permission prompt |
 | `read` | allow | Read a file, optionally limited to a 1-based inclusive line range |
 | `read_image` | from config | Read a local image file (png, jpeg, gif, webp) and attach it as an image content block |
 | `rust_check` | allow | Run cargo check with JSON diagnostics and return structured Rust errors and warnings |
@@ -51,6 +55,7 @@ file by hand; rerun `tipple docs generate` after adding or changing a tool.
 | `rust_lsp` | allow | Query rust-analyzer diagnostics, hover, definition, or document symbols |
 | `rust_project` | allow | Detect Rust workspace root, packages, targets, and edition |
 | `secret_scan` | allow | Scan staged changes, or given files and directories, for potential secrets before committing |
+| `semantic_search` | allow | Search code by meaning with a local chunk index (embeddings when a local model is configured, otherwise a deterministic token and symbol ranking) |
 | `shell` | from config | Run a shell command in the working directory; persistent mode keeps cwd, env, and shell state between calls |
 | `snapshot` | allow | Create, list, restore, or delete workspace filesystem snapshots for rolling back risky changes |
 | `todo` | allow | Replace the agent's structured task list with items that have id, content, and status (pending, in_progress, completed) |

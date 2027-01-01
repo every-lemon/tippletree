@@ -32,7 +32,7 @@ file by hand; rerun `tipple docs generate` after adding or changing a slash comm
 | `/open` | Open a workspace file in the editor |
 | `/search` | Search workspace file contents |
 | `/rewind` | Rewind to an earlier user message |
-| `/theme` | Pick a theme by name, or cycle with no name |
+| `/theme` | Pick a theme by name, edit one with `editor`, or cycle with no name |
 | `/mouse` | Toggle mouse capture |
 | `/animations` | Toggle reduced motion |
 | `/clear` | Clear the transcript |
