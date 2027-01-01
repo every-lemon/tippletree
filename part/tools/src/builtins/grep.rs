@@ -90,6 +90,7 @@ impl Tool for GrepTool {
                 Ok(content) => content,
                 Err(_) => continue,
             };
+            ctx.record_content(&full_path, &content);
             for (line_number, line) in content.lines().enumerate() {
                 if regex.is_match(line) {
                     matches.push(format!("{display_path}:{}:{line}", line_number + 1));

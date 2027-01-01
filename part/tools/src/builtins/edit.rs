@@ -26,7 +26,8 @@ impl Tool for EditTool {
                 "path": {"type": "string", "description": "Path to the file"},
                 "old_string": {"type": "string", "description": "Exact text to replace"},
                 "new_string": {"type": "string", "description": "Replacement text"},
-                "replace_all": {"type": "boolean", "description": "Replace every occurrence"}
+                "replace_all": {"type": "boolean", "description": "Replace every occurrence"},
+                "force": {"type": "boolean", "description": "Bypass stale-read protection"}
             },
             "required": ["path", "old_string", "new_string"]
         })
@@ -56,7 +57,16 @@ impl Tool for EditTool {
             .get("replace_all")
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        let force = input
+            .get("force")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let full_path = ctx.check_path(path, PathMode::Write)?;
+        if !force {
+            if let Err(message) = ctx.ensure_fresh(&full_path) {
+                return Ok(ToolOutput::error(ToolKind::Edit, path.to_string(), message));
+            }
+        }
         let original = match fs::read_to_string(&full_path) {
             Ok(content) => content,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
@@ -89,6 +99,7 @@ impl Tool for EditTool {
             original.replacen(old_string, new_string, 1)
         };
         fs::write(&full_path, &updated).map_err(|err| ToolError::Io(err.to_string()))?;
+        ctx.record_content(&full_path, &updated);
         let diff = line_diff(&original, &updated);
         let display = ToolDisplay::new(ToolKind::Edit, path_to_display(&full_path))
             .with_preview(diff.clone())
@@ -98,5 +109,116 @@ impl Tool for EditTool {
             format!("replaced {count} occurrence(s) in {path}"),
             display,
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::builtins::read::ReadTool;
+    use crate::builtins::write::WriteTool;
+    use std::fs;
+    use std::path::PathBuf;
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[tokio::test]
+    async fn refuses_stale_edit_and_allows_reread_or_force() {
+        let dir = temp_dir("stale-edit");
+        let file = dir.join("sample.txt");
+        fs::write(&file, "one\n").unwrap();
+        let ctx = ToolContext::new(&dir);
+        let read = ReadTool;
+        read.execute(json!({"path": "sample.txt"}), &ctx)
+            .await
+            .unwrap();
+        fs::write(&file, "external\n").unwrap();
+        let edit = EditTool;
+        let refused = edit
+            .execute(
+                json!({"path": "sample.txt", "old_string": "external", "new_string": "changed"}),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert!(refused.is_error);
+        assert!(refused
+            .content
+            .contains("file changed since last read — re-read first"));
+        assert_eq!(fs::read_to_string(&file).unwrap(), "external\n");
+        read.execute(json!({"path": "sample.txt"}), &ctx)
+            .await
+            .unwrap();
+        let allowed = edit
+            .execute(
+                json!({"path": "sample.txt", "old_string": "external", "new_string": "changed"}),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert!(!allowed.is_error);
+        assert_eq!(fs::read_to_string(&file).unwrap(), "changed\n");
+        fs::write(&file, "external2\n").unwrap();
+        let forced = edit
+            .execute(
+                json!({"path": "sample.txt", "old_string": "external2", "new_string": "forced", "force": true}),
+                &ctx,
+            )
+            .await
+            .unwrap();
+        assert!(!forced.is_error);
+        assert_eq!(fs::read_to_string(&file).unwrap(), "forced\n");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn write_guard_and_new_files() {
+        let dir = temp_dir("stale-write");
+        let ctx = ToolContext::new(&dir);
+        let write = WriteTool;
+        let created = write
+            .execute(json!({"path": "new.txt", "content": "new\n"}), &ctx)
+            .await
+            .unwrap();
+        assert!(!created.is_error);
+        assert_eq!(fs::read_to_string(dir.join("new.txt")).unwrap(), "new\n");
+        fs::write(dir.join("unread.txt"), "old\n").unwrap();
+        let overwritten = write
+            .execute(json!({"path": "unread.txt", "content": "newer\n"}), &ctx)
+            .await
+            .unwrap();
+        assert!(!overwritten.is_error);
+        let read = ReadTool;
+        read.execute(json!({"path": "unread.txt"}), &ctx)
+            .await
+            .unwrap();
+        fs::write(dir.join("unread.txt"), "external\n").unwrap();
+        let refused = write
+            .execute(json!({"path": "unread.txt", "content": "clobber\n"}), &ctx)
+            .await
+            .unwrap();
+        assert!(refused.is_error);
+        assert!(refused
+            .content
+            .contains("file changed since last read — re-read first"));
+        assert_eq!(fs::read_to_string(dir.join("unread.txt")).unwrap(), "external\n");
+        let forced = write
+            .execute(json!({"path": "unread.txt", "content": "forced\n", "force": true}), &ctx)
+            .await
+            .unwrap();
+        assert!(!forced.is_error);
+        assert_eq!(fs::read_to_string(dir.join("unread.txt")).unwrap(), "forced\n");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

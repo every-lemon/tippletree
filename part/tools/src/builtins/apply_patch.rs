@@ -224,13 +224,17 @@ fn apply_file(file: &PatchFile, ctx: &ToolContext) -> Result<(String, String), T
             }
             let content = apply_hunks("", &file.hunks, true)
                 .map_err(|err| ToolError::InvalidArgs(err))?;
-            fs::write(&resolved, content).map_err(|err| ToolError::Io(err.to_string()))?;
+            fs::write(&resolved, &content).map_err(|err| ToolError::Io(err.to_string()))?;
+            ctx.record_content(&resolved, &content);
             Ok(("added".to_string(), new_path.clone()))
         }
         (Some(old_path), None) => {
             let resolved = ctx.check_path(old_path, PathMode::Write)?;
             match fs::remove_file(&resolved) {
-                Ok(()) => Ok(("deleted".to_string(), old_path.clone())),
+                Ok(()) => {
+                    ctx.forget_content(&resolved);
+                    Ok(("deleted".to_string(), old_path.clone()))
+                }
                 Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                     Err(ToolError::NotFound(format!("file not found: {old_path}")))
                 }
@@ -247,9 +251,11 @@ fn apply_file(file: &PatchFile, ctx: &ToolContext) -> Result<(String, String), T
             if let Some(parent) = new_resolved.parent() {
                 fs::create_dir_all(parent).map_err(|err| ToolError::Io(err.to_string()))?;
             }
-            fs::write(&new_resolved, updated).map_err(|err| ToolError::Io(err.to_string()))?;
+            fs::write(&new_resolved, &updated).map_err(|err| ToolError::Io(err.to_string()))?;
+            ctx.record_content(&new_resolved, &updated);
             if old_resolved != new_resolved {
                 let _ = fs::remove_file(&old_resolved);
+                ctx.forget_content(&old_resolved);
             }
             Ok((
                 if old_resolved == new_resolved {
@@ -280,7 +286,8 @@ impl Tool for ApplyPatchTool {
         json!({
             "type": "object",
             "properties": {
-                "patch": {"type": "string", "description": "Unified diff text"}
+                "patch": {"type": "string", "description": "Unified diff text"},
+                "force": {"type": "boolean", "description": "Bypass stale-read protection"}
             },
             "required": ["patch"]
         })
@@ -295,7 +302,24 @@ impl Tool for ApplyPatchTool {
             .get("patch")
             .and_then(Value::as_str)
             .ok_or_else(|| ToolError::InvalidArgs("missing patch".to_string()))?;
+        let force = input
+            .get("force")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let files = parse_patch(patch).map_err(ToolError::InvalidArgs)?;
+        if !force {
+            for file in &files {
+                for raw_path in [file.old_path.as_deref(), file.new_path.as_deref()]
+                    .into_iter()
+                    .flatten()
+                {
+                    let resolved = ctx.check_path(raw_path, PathMode::Write)?;
+                    if let Err(message) = ctx.ensure_fresh(&resolved) {
+                        return Ok(ToolOutput::error(ToolKind::Edit, "apply_patch", message));
+                    }
+                }
+            }
+        }
         let mut summary = Vec::new();
         for file in &files {
             let (action, path) = apply_file(file, ctx)?;
@@ -381,6 +405,38 @@ mod tests {
             .execute(json!({"patch": "not a patch"}), &ctx)
             .await;
         assert!(escaping_via_patch.is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn refuses_stale_patch_and_allows_force() {
+        let dir = temp_dir("stale");
+        let file = dir.join("sample.txt");
+        fs::write(&file, "hello\nworld\n").unwrap();
+        let ctx = ToolContext::new(&dir);
+        let read = crate::builtins::read::ReadTool;
+        use crate::registry::Tool as _;
+        read.execute(json!({"path": "sample.txt"}), &ctx)
+            .await
+            .unwrap();
+        fs::write(&file, "external\nworld\n").unwrap();
+        let tool = ApplyPatchTool;
+        let patch = "--- a/sample.txt\n+++ b/sample.txt\n@@ -1,2 +1,2 @@\n-external\n+changed\n world\n";
+        let refused = tool
+            .execute(json!({"patch": patch}), &ctx)
+            .await
+            .unwrap();
+        assert!(refused.is_error);
+        assert!(refused
+            .content
+            .contains("file changed since last read — re-read first"));
+        assert_eq!(fs::read_to_string(&file).unwrap(), "external\nworld\n");
+        let forced = tool
+            .execute(json!({"patch": patch, "force": true}), &ctx)
+            .await
+            .unwrap();
+        assert!(!forced.is_error);
+        assert_eq!(fs::read_to_string(&file).unwrap(), "changed\nworld\n");
         let _ = fs::remove_dir_all(&dir);
     }
 }

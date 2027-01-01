@@ -1,3 +1,5 @@
+use std::fs;
+
 use glob::Pattern;
 use serde_json::{json, Value};
 
@@ -48,6 +50,10 @@ impl Tool for GlobTool {
         for relative in walk_files(&root) {
             if pattern.matches_path(&relative) {
                 matches.push(path_to_display(&relative));
+                let full_path = root.join(&relative);
+                if let Ok(content) = fs::read_to_string(&full_path) {
+                    ctx.record_content(&full_path, &content);
+                }
                 if matches.len() >= MAX_RESULTS {
                     break;
                 }

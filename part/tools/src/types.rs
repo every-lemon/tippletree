@@ -1,6 +1,7 @@
+use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -117,6 +118,7 @@ pub struct ToolDefinition {
 pub struct ToolContext {
     pub cwd: PathBuf,
     pub sandbox: Option<Arc<Sandbox>>,
+    read_hashes: Arc<Mutex<HashMap<PathBuf, u64>>>,
 }
 
 impl ToolContext {
@@ -124,12 +126,51 @@ impl ToolContext {
         Self {
             cwd: cwd.into(),
             sandbox: None,
+            read_hashes: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
     pub fn with_sandbox(mut self, sandbox: Arc<Sandbox>) -> Self {
         self.sandbox = Some(sandbox);
         self
+    }
+
+    pub fn record_content(&self, path: &Path, content: &str) {
+        let key = content_key(path);
+        let mut guard = self
+            .read_hashes
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        guard.insert(key, content_hash(content));
+    }
+
+    pub fn forget_content(&self, path: &Path) {
+        let key = content_key(path);
+        let mut guard = self
+            .read_hashes
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        guard.remove(&key);
+    }
+
+    pub fn ensure_fresh(&self, path: &Path) -> Result<(), String> {
+        let expected = {
+            let guard = self
+                .read_hashes
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            guard.get(&content_key(path)).copied()
+        };
+        let Some(expected) = expected else {
+            return Ok(());
+        };
+        let current = std::fs::read_to_string(path)
+            .map(|content| content_hash(&content))
+            .ok();
+        if current != Some(expected) {
+            return Err("file changed since last read — re-read first".to_string());
+        }
+        Ok(())
     }
 
     pub fn resolve(&self, path: &str) -> PathBuf {
@@ -150,6 +191,27 @@ impl ToolContext {
             None => Ok(self.resolve(path)),
         }
     }
+}
+
+fn content_key(path: &Path) -> PathBuf {
+    if let Ok(canonical) = std::fs::canonicalize(path) {
+        return canonical;
+    }
+    if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+        if let Ok(parent) = std::fs::canonicalize(parent) {
+            return parent.join(name);
+        }
+    }
+    path.to_path_buf()
+}
+
+fn content_hash(content: &str) -> u64 {
+    let mut hash = 0xcbf29ce484222325u64;
+    for byte in content.as_bytes() {
+        hash ^= *byte as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
