@@ -6,6 +6,7 @@ pub mod docs_commands;
 pub mod doctor;
 pub mod env_commands;
 pub mod eval_commands;
+pub mod explain_commands;
 pub mod extension_commands;
 pub mod fix_last_commands;
 pub mod init_commands;
@@ -204,6 +205,23 @@ pub struct FixLastArgs {
     #[arg(short, long, help = "Model to use")]
     pub model: Option<String>,
     #[arg(long, help = "Provider to use")]
+    pub provider: Option<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct ExplainArgs {
+    #[arg(help = "Repository directory (defaults to the current directory)")]
+    pub path: Option<String>,
+    #[arg(
+        long,
+        help = "Ask the agent a question grounded in the repository overview"
+    )]
+    pub ask: Option<String>,
+    #[arg(long, help = "Print the overview as JSON")]
+    pub json: bool,
+    #[arg(short, long, help = "Model to use with --ask")]
+    pub model: Option<String>,
+    #[arg(long, help = "Provider to use with --ask")]
     pub provider: Option<String>,
 }
 

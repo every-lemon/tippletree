@@ -750,6 +750,28 @@ eval "$(tipple shell-hook bash)"      # record failures from your own terminal
 The agent is asked to end with a `COMMAND: <corrected command>` line; the
 command prints the explanation, the suggested command, and with `--json` both
 fields.
+## `tipple explain`
+
+Print a fast repository onboarding overview without calling a model: language
+mix by files and lines, top directories, detected manifests with build/test
+commands, entry points, test files, docs, CI workflows, and project guidance
+(`TIPPLE.md`, `.tippletree/` contents). With `--ask` the same overview
+grounds a read-only `explore` agent turn that answers a question about the
+codebase.
+
+```sh
+tipple explain
+tipple explain --json
+tipple explain ./path/to/repo
+tipple explain --ask "how do I run the tests and where is the CLI wired?"
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `<path>` | repository directory (defaults to the current directory) |
+| `--json` | print the overview as structured JSON |
+| `--ask <question>` | answer the question with the `explore` agent using the overview as context |
+| `--model`, `--provider` | override the model or provider for `--ask` |
 
 ## `tipple models [provider]`
 
