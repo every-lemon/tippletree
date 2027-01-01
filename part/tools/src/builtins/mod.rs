@@ -13,6 +13,7 @@ pub mod docs_lookup;
 pub mod edit;
 pub mod failure_triage;
 pub mod git;
+pub mod git_workflow;
 pub mod glob;
 pub mod grep;
 pub mod health;
@@ -139,5 +140,8 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(debug::DebugInspectTool::new(debug_manager.clone())),
         Arc::new(debug::DebugStopTool::new(debug_manager)),
         Arc::new(bisect::BisectTool),
+        Arc::new(git_workflow::GitStackTool),
+        Arc::new(git_workflow::GitCherryPickTool),
+        Arc::new(git_workflow::PrReviewTool),
     ]
 }

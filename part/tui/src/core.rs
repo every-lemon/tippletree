@@ -55,6 +55,7 @@ pub enum CoreCommand {
     CompactPreview,
     RefreshWorkspace,
     GitCommand(String),
+    GitWorkflowCommand(String),
     UndoLast,
     ListCheckpoints,
     RevertToCheckpoint(u64),
@@ -635,6 +636,7 @@ pub fn agent_event_to_app_events(event: AgentEvent) -> Vec<AppEvent> {
             vec![AppEvent::SecondOpinionWarning(message)]
         }
         AgentEvent::AutoContinue { .. } => Vec::new(),
+        AgentEvent::FailureLadder { .. } => Vec::new(),
         AgentEvent::BudgetWarning {
             scope,
             spent_usd,
@@ -741,6 +743,22 @@ fn subagent_text(event: &AgentEvent) -> String {
         AgentEvent::ProviderWait {
             provider, reason, ..
         } => format!("\n… waiting for {reason} ({provider})\n"),
+        AgentEvent::FailureLadder {
+            class,
+            rung,
+            max,
+            resolved,
+            escalated,
+        } => {
+            let status = if *escalated {
+                "escalated"
+            } else if *resolved {
+                "resolved"
+            } else {
+                "retrying"
+            };
+            format!("\n[failure ladder] {class}: {status} at rung {rung}/{max}\n")
+        }
         AgentEvent::Error { message } => format!("\n! {message}\n"),
         AgentEvent::SubagentEvent { subagent_id, event } => {
             format!("[{subagent_id}] {}", subagent_text(event))
@@ -1817,6 +1835,14 @@ impl Worker {
         self.refresh_workspace();
     }
 
+    fn run_git_workflow_command(&mut self, command: &str) {
+        match tipple_tools::git_workflow::run_slash_command(&self.cwd, command) {
+            Ok(text) => self.emit(AppEvent::Info(text.trim_end().to_string())),
+            Err(error) => self.emit(AppEvent::Info(format!("git workflow error: {error}"))),
+        }
+        self.refresh_workspace();
+    }
+
     fn switch_model(&mut self, provider: String, model: String) {
         if let Err(err) = self.registry.resolve(&provider) {
             self.emit(AppEvent::TurnError(format!("cannot switch model: {err}")));
@@ -2335,6 +2361,9 @@ async fn run_worker(
                         Some(CoreCommand::GitCommand(command)) => {
                             worker.run_git_command(&command)
                         }
+                        Some(CoreCommand::GitWorkflowCommand(command)) => {
+                            worker.run_git_workflow_command(&command)
+                        }
                         Some(CoreCommand::UndoLast) => {}
                         Some(CoreCommand::ListCheckpoints) => worker.list_checkpoints(),
                         Some(CoreCommand::RevertToCheckpoint(_)) => {}
@@ -2429,6 +2458,9 @@ async fn run_worker(
                 Some(CoreCommand::CompactPreview) => worker.compact_preview().await,
                 Some(CoreCommand::RefreshWorkspace) => worker.refresh_workspace(),
                 Some(CoreCommand::GitCommand(command)) => worker.run_git_command(&command),
+                Some(CoreCommand::GitWorkflowCommand(command)) => {
+                    worker.run_git_workflow_command(&command)
+                }
                 Some(CoreCommand::UndoLast) => worker.undo_checkpoints(None),
                 Some(CoreCommand::ListCheckpoints) => worker.list_checkpoints(),
                 Some(CoreCommand::RevertToCheckpoint(id)) => worker.undo_checkpoints(Some(id)),

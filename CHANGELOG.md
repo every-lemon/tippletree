@@ -4,6 +4,15 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- Database clients: `tipple db list|introspect|query|migrate` for SQLite and
+  PostgreSQL with named `[databases.<name>]` connections (`url`, `read_only`);
+  introspection covers tables, columns, and indexes, queries run read-only by
+  default with row limits and table/json/csv output, and `migrate --schema`
+  drafts `CREATE TABLE`/`CREATE INDEX`/`ALTER TABLE ADD COLUMN` statements as a
+  dry run with `--apply`; credentials in connection URLs are redacted from
+  every output and error and PostgreSQL passwords are passed through
+  `PGPASSWORD`; documented in docs/data.md and docs/configuration.md.
+
 - Ready-made examples under `examples/`: a sample `TIPPLE.md`, `.tippletree/`
   environment recipes, agents, commands, a skill, a prompt snippet, a review
   checklist in `.tipple/review.md`, shell-hook and hook-script snippets, a
@@ -14,9 +23,11 @@ First release of TippleTree, a terminal coding agent.
 ### CLI
 - Offline eval smoke suite: `tipple eval run demo --demo` uses a built-in `demo` suite matched to the scripted demo provider, writes and reads `tipple-demo.md`, and the `core` suite is documented as needing a real provider.
 - Context compaction v2: budget-aware compaction enforces `threshold × context window`, trims kept recent turns until the compacted transcript fits, carries pinned task/open-file/decision facts plus per-file memory snippets verbatim into the summary, and adds `/compact preview` in the TUI and chat to show kept, summarized, dropped, and pinned content before it runs.
+- Plugin marketplace index: `[marketplace] index` (local path, `file://`, or `https://`) plus `tipple plugins search [query] [--index <src>] [--json]` reads a JSON index of plugins, skills, and themes (name, version, kind, description, author, source, sha256, tags), validates it (version, duplicate names, sha256 shape, kind), and searches names, descriptions, authors, and tags; unreachable or malformed indexes fail with the source named and nothing is written. `tipple plugins install <name> [--index <src>] [--force] [--json]` installs an index entry: it fetches the `.tar.gz`/`.tgz` archive (or reads a local directory source), verifies the bytes against the entry's sha256 before anything is written, unpacks into a staging directory rejecting absolute or `..` paths, requires `.tipple-plugin.toml` at the root or in a single top-level directory whose name and version match the index, and records the install in `installed.json`.
 
 - Project memory through the sync hub: `.tippletree/memory.md` at the repository root uploads and downloads as the record `projects/<project>/memory.md` (repository directory name in kebab-case), with the same last-synced hash and conflict-copy handling as other hub records.
 - Hub-backed `tipple sync`: with `[sync_server]` set and no `[sync] remote`, `tipple sync` (download then upload), `pull`, `push`, and `status` use the sync hub instead of a git remote, with `status` listing pending uploads and downloads; a configured git remote still wins.
+- Semver and breaking-change analyzer: `tipple semver [--base <ref>] [--head <ref>] [--json]` compares the public items (`pub fn/struct/enum/trait/const/static/type/mod`) of every workspace crate between two refs using `git show`, classifies removed or signature-changed items as breaking and new items as additive, counts changed files that touch no public item as internal, suggests the next version (breaking is major on 1.x and minor on 0.x; additive is minor on 1.x and patch on 0.x), and prints a changelog-ready summary grouped into Breaking and Added.
 - Model routing policies: `[routing]` tiers select `model`, `provider`, `reasoning_effort`, and fallback chains by role (`[routing.role_tiers]`), per-tool override (`[routing.tool_tiers]`), role `tier`, or `routing.default_tier`; tier requirements (`max_input_cost_per_million`, `max_output_cost_per_million`, `min_context_window`, `require_tools`, `require_images`) skip unsupported routes with recorded reasons; `tipple models routes` / `tipple models --routes` prints the resolved chains and why each route was chosen.
 - Multi-repo orchestration: `tipple multi "<prompt>" [--repo <path>]... [--no-pr] [--json]` runs `tipple run` in every repository (from `[multi_repo] repos` or `--repo`), opens a pull request in each with `tipple pr`, and rewrites each body with a `### Linked pull requests` list naming the others through `gh pr edit`; `[multi_repo]` config holds `repos` and `base`.
 - Sync hub: `tipple sync serve --port 8787 --token <token> [--storage <dir>]` serves a per-workspace record store over HTTP (`GET /v1/health`, `GET /v1/records?workspace=`, `PUT /v1/records?workspace=` with `base_version` version checks that answer 409 with the current record on a stale version, bearer-token auth with 401 otherwise), `tipple sync connect <url> <token> [--workspace <name>]` stores the hub in `[sync_server]`, and `tipple sync upload` / `tipple sync download` push local settings and sessions to the hub or apply hub records locally, keeping the local copy and writing `<name>.sync-conflict` when both sides changed.
@@ -522,6 +533,13 @@ First release of TippleTree, a terminal coding agent.
 
 ### Core features
 
+- LSP client hardening and server map: `[[lsp.server]]` entries map file
+  extensions to language server commands, args, and env with a configurable
+  request timeout; the initialize handshake advertises references, rename, and
+  code-action capabilities; timed-out requests send `$/cancelRequest` while the
+  session stays usable; shutdown performs the `shutdown` request and `exit`
+  notification with a bounded wait before killing the process; files with no
+  configured or detected server get a message pointing at `[[lsp.server]]`.
 - Persistent interpreter kernels: the `kernel` tool keeps long-lived `python`,
   `node`, or `ruby` sessions so variables and imports persist across calls,
   with per-call timeouts that stop a stuck session, `restart`, `list`, and
@@ -699,3 +717,4 @@ First release of TippleTree, a terminal coding agent.
   manual dispatch with a `rounds` input), and `scripts/flake-hunt.sh` repeats
   any test command locally, exiting non-zero on the first failing round;
   documented in docs/hardening.md.
+- Dashboard server header limits: the web server reads its request line and headers through the bounded line reader, so an unterminated line over 16 KiB closes the connection instead of growing the buffer, and header counts and the 32 MiB body cap stay enforced; documented in docs/hardening.md.

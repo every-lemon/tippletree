@@ -15,6 +15,13 @@ tipple eval run .tippletree/evals/team.toml --filter write-file --json
 tipple eval run demo --demo                 # offline harness smoke test
 ```
 
+`--demo` swaps in the scripted demo provider, which ignores the case prompt and
+runs its fixed demo script (writes `tipple-demo.md`, reads it back, sets a
+todo). Use the built-in `demo` suite with `--demo` to exercise the runner,
+workspace isolation, and check plumbing end to end offline; the `core` suite
+grades file checks against what a real model writes, so run it with a real
+provider.
+
 Suites resolve by path first, then by name in `.tippletree/evals/<name>.toml`
 in the current directory, then among the built-in suites. `tipple eval`
 without a subcommand lists suites.
