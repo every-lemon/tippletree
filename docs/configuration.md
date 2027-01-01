@@ -330,6 +330,16 @@ command = "/home/me/.config/tippletree/hooks/deny-secrets.sh"
 timeout = 2000
 ```
 
+### `[review]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `enabled` | bool | `false` | review file changes hunk by hunk in the TUI and chat |
+| `auto_approve` | bool | `false` | skip the review prompt even when `enabled` is true |
+| `context_lines` | integer | `2` | context lines shown around diff hunks |
+
+See [review.md](review.md) for controls.
+
 ### `[subagents]`
 
 | Key | Type | Default | Meaning |

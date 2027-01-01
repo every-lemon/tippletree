@@ -2,6 +2,8 @@ use std::io::{BufRead, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use tipple_tools::{ChangeReviewer, HunkChoice, PendingChange, ReviewResponse};
+
 use tipple_config::{CommandInvocation, CommandResolver, Config};
 use tipple_loop::{AgentLoop, Cancellation, DEFAULT_MAX_TURNS};
 use tipple_provider::{Message, Provider};
@@ -135,6 +137,80 @@ pub fn read_prompt<R: BufRead, W: Write>(
     }
 }
 
+struct ChatReviewer;
+
+#[async_trait::async_trait]
+impl ChangeReviewer for ChatReviewer {
+    async fn review(&self, change: &PendingChange) -> ReviewResponse {
+        let hunks = change.hunks.len();
+        let change = change.clone();
+        tokio::task::spawn_blocking(move || {
+            let stdin = std::io::stdin();
+            let mut input = stdin.lock();
+            let mut out = std::io::stdout();
+            review_change_blocking(&change, &mut input, &mut out)
+        })
+        .await
+        .unwrap_or_else(|_| ReviewResponse::reject_all(hunks))
+    }
+}
+
+pub fn review_change_blocking<R: BufRead, W: Write>(
+    change: &PendingChange,
+    input: &mut R,
+    out: &mut W,
+) -> ReviewResponse {
+    let _ = writeln!(out, "review: {}", change.summary());
+    let _ = out.flush();
+    let mut choices = Vec::with_capacity(change.hunks.len());
+    for (index, hunk) in change.hunks.iter().enumerate() {
+        let _ = writeln!(out, "  hunk {}/{} {}", index + 1, change.hunks.len(), hunk.header());
+        for line in &hunk.old_lines {
+            let _ = writeln!(out, "  -{line}");
+        }
+        for line in &hunk.new_lines {
+            let _ = writeln!(out, "  +{line}");
+        }
+        let choice = loop {
+            let _ = write!(out, "  [a]pprove [r]eject [e]dit: ");
+            let _ = out.flush();
+            let mut line = String::new();
+            if input.read_line(&mut line).unwrap_or(0) == 0 {
+                break HunkChoice::Reject;
+            }
+            match line.trim().to_ascii_lowercase().as_str() {
+                "a" | "approve" | "y" => break HunkChoice::Approve,
+                "r" | "reject" | "n" => break HunkChoice::Reject,
+                "e" | "edit" => {
+                    let _ = writeln!(out, "  replacement lines (end with a single .):");
+                    let mut replacement = String::new();
+                    loop {
+                        let mut edit_line = String::new();
+                        if input.read_line(&mut edit_line).unwrap_or(0) == 0 {
+                            break;
+                        }
+                        let trimmed = edit_line.trim_end_matches(['\n', '\r']);
+                        if trimmed == "." {
+                            break;
+                        }
+                        if !replacement.is_empty() {
+                            replacement.push('\n');
+                        }
+                        replacement.push_str(trimmed);
+                    }
+                    break HunkChoice::Edit(replacement);
+                }
+                _ => continue,
+            }
+        };
+        choices.push(choice);
+    }
+    let accepted = choices
+        .iter()
+        .any(|choice| !matches!(choice, HunkChoice::Reject));
+    ReviewResponse { accepted, choices }
+}
+
 pub struct ChatRuntime {
     pub config: Config,
     pub cwd: PathBuf,
@@ -152,6 +228,9 @@ pub struct ChatRuntime {
 impl ChatRuntime {
     fn build_loop(&self) -> (tipple_loop::LoopConfig, Arc<tipple_tools::ToolRegistry>) {
         let tools = apply_agent_tools(tool_registry_in(&self.config, &self.cwd), &self.agent);
+        if self.config.review.enabled && !self.config.review.auto_approve {
+            tools.wrap_review_tools(Arc::new(ChatReviewer));
+        }
         let config = apply_agent_instructions(
             loop_config(&self.provider_name, &self.model, self.max_turns),
             &tools,
@@ -677,6 +756,43 @@ mod tests {
         let state = session.state().unwrap();
         assert_eq!(state.messages[0].text(), "Review src/main.rs carefully: src/main.rs");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn review_change_blocking_collects_hunk_choices() {
+        let change = PendingChange {
+            tool: "write".to_string(),
+            path: "a.txt".to_string(),
+            full_path: "/tmp/a.txt".to_string(),
+            old_content: "a\nb\n".to_string(),
+            new_content: "a\nB\nc\n".to_string(),
+            hunks: vec![
+                tipple_tools::PendingHunk {
+                    old_start: 1,
+                    new_start: 1,
+                    old_lines: vec!["b".to_string()],
+                    new_lines: vec!["B".to_string()],
+                },
+                tipple_tools::PendingHunk {
+                    old_start: 2,
+                    new_start: 2,
+                    old_lines: vec![],
+                    new_lines: vec!["c".to_string()],
+                },
+            ],
+        };
+        let mut input = Cursor::new(b"e\nEDITED\n.\nr\n".to_vec());
+        let mut out: Vec<u8> = Vec::new();
+        let response = review_change_blocking(&change, &mut input, &mut out);
+        assert!(response.accepted);
+        assert_eq!(
+            response.choices,
+            vec![HunkChoice::Edit("EDITED".to_string()), HunkChoice::Reject]
+        );
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("hunk 1/2"));
+        assert!(text.contains("-b"));
+        assert!(text.contains("+B"));
     }
 
     #[test]

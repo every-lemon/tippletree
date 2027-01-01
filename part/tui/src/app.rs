@@ -48,6 +48,13 @@ impl Backend {
                             request_id,
                             decision,
                         },
+                        Effect::ResolveReview {
+                            request_id,
+                            response,
+                        } => CoreCommand::ResolveReview {
+                            request_id,
+                            response,
+                        },
                         Effect::RenameSession { id, title } => {
                             CoreCommand::RenameSession { id, title }
                         }

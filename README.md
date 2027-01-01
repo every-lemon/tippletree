@@ -58,6 +58,7 @@ writes `config.toml` for you.
 | `tipple memory [add "<text>" [--project]] [remove <index-or-text>]` | List, add, or remove persistent global/project memory entries |
 | `tipple config [show\|validate\|migrate\|set <key> <value>]` | Print config path/defaults, show redacted TOML, validate values, migrate/back up config, or set a scalar key |
 | `tipple doctor` | Diagnose config, providers, state dir, sandbox, update reachability, terminal |
+| `[review]` mode | Hunk-by-hunk approve / reject / edit of pending file changes in the TUI and `tipple chat` |
 | `tipple hooks list` | Show configured lifecycle hooks (event, matcher, timeout, command) |
 | `tipple hooks test <event> [--tool <name>]` | Run matching hooks against a sample payload and print results |
 | `tipple undo [--list|--all] [--session <id>]` | List or revert file checkpoints from write/edit tools |

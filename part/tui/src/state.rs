@@ -333,6 +333,37 @@ pub struct ApprovalPrompt {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewPrompt {
+    pub request_id: u64,
+    pub change: tipple_tools::PendingChange,
+    pub selected: usize,
+    pub choices: Vec<Option<tipple_tools::HunkChoice>>,
+    pub editing: Option<String>,
+}
+
+impl ReviewPrompt {
+    pub fn new(request_id: u64, change: tipple_tools::PendingChange) -> Self {
+        let choices = vec![None; change.hunks.len()];
+        Self {
+            request_id,
+            change,
+            selected: 0,
+            choices,
+            editing: None,
+        }
+    }
+
+    pub fn response(&self, accepted: bool) -> tipple_tools::ReviewResponse {
+        let choices = self
+            .choices
+            .iter()
+            .map(|choice| choice.clone().unwrap_or(tipple_tools::HunkChoice::Reject))
+            .collect();
+        tipple_tools::ReviewResponse { accepted, choices }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionEntry {
     pub id: String,
     pub title: Option<String>,
@@ -429,6 +460,7 @@ pub struct SessionTab {
     pub todos: Vec<TodoItem>,
     pub streaming: bool,
     pub approval: Option<ApprovalPrompt>,
+    pub review: Option<ReviewPrompt>,
 }
 
 impl SessionTab {
@@ -448,6 +480,7 @@ impl SessionTab {
             todos: Vec::new(),
             streaming: false,
             approval: None,
+            review: None,
         }
     }
 
@@ -572,6 +605,10 @@ impl SessionTab {
                     tool,
                     input,
                 });
+            }
+            AppEvent::ReviewRequested { request_id, change } => {
+                self.streaming = true;
+                self.review = Some(ReviewPrompt::new(request_id, change));
             }
             _ => {}
         }
@@ -772,6 +809,7 @@ pub enum AppEvent {
     Usage { input_tokens: u64, output_tokens: u64, cost_micros: u64 },
     Info(String),
     PermissionRequested { request_id: u64, tool: String, input: String },
+    ReviewRequested { request_id: u64, change: tipple_tools::PendingChange },
     SessionChanged { id: String },
     SessionsLoaded(Vec<SessionEntry>),
     SessionRestored { id: String, messages: Vec<RestoredMessage>, tokens: u64, cost_micros: u64 },
@@ -846,6 +884,7 @@ pub enum Effect {
     ImportSession(String),
     Interrupt,
     Approve { request_id: u64, decision: ApprovalDecision },
+    ResolveReview { request_id: u64, response: tipple_tools::ReviewResponse },
     SwitchModel { provider: String, model: String },
     NewSession,
     ResumeSession(String),
@@ -907,6 +946,7 @@ pub struct TuiState {
     pub theme: Theme,
     pub theme_name: String,
     pub approval: Option<ApprovalPrompt>,
+    pub review: Option<ReviewPrompt>,
     pub session_id: String,
     pub session_picker: Option<SessionPicker>,
     pub sessions: Vec<SessionEntry>,
@@ -1035,6 +1075,7 @@ impl TuiState {
             theme: theme_by_name("dark"),
             theme_name: "dark".to_string(),
             approval: None,
+            review: None,
             session_id: String::new(),
             session_picker: None,
             sessions: Vec::new(),
@@ -1969,6 +2010,7 @@ impl TuiState {
 
     fn sync_overlay(&mut self) {
         let open = self.approval.is_some()
+            || self.review.is_some()
             || self.command_palette.is_some()
             || self.workspace_picker.is_some()
             || self.memory_overlay.is_some()
@@ -2288,6 +2330,10 @@ impl TuiState {
                     tool,
                     input,
                 });
+                self.status = Status::Streaming;
+            }
+            AppEvent::ReviewRequested { request_id, change } => {
+                self.review = Some(ReviewPrompt::new(request_id, change));
                 self.status = Status::Streaming;
             }
             AppEvent::SessionChanged { id } => {
@@ -2757,6 +2803,7 @@ impl TuiState {
         tab.todos = self.todos.clone();
         tab.streaming = streaming;
         tab.approval = self.approval.clone();
+        tab.review = self.review.clone();
     }
 
     fn load_active_tab(&mut self, index: usize) {
@@ -2781,6 +2828,7 @@ impl TuiState {
         };
         self.history_pos = None;
         self.approval = tab.approval;
+        self.review = tab.review;
         self.find = None;
         self.visual = None;
         self.rewind_picker = None;
@@ -3044,6 +3092,9 @@ impl TuiState {
             self.leader_pending = true;
             self.info = Some("leader: p command palette".to_string());
             return Vec::new();
+        }
+        if self.review.is_some() {
+            return self.handle_review_key(key);
         }
         if self.approval.is_some() {
             return self.handle_approval_key(key);
@@ -3869,6 +3920,125 @@ impl TuiState {
             _ => {}
         }
         Vec::new()
+    }
+
+    fn handle_review_key(&mut self, key: KeyEvent) -> Vec<Effect> {
+        let Some(prompt) = self.review.clone() else {
+            return Vec::new();
+        };
+        if let Some(buffer) = prompt.editing.clone() {
+            let mut buffer = buffer;
+            match key.code {
+                KeyCode::Esc => {
+                    if let Some(review) = self.review.as_mut() {
+                        review.editing = None;
+                    }
+                }
+                KeyCode::Enter => {
+                    if let Some(review) = self.review.as_mut() {
+                        if let Some(slot) = review.choices.get_mut(review.selected) {
+                            *slot = Some(tipple_tools::HunkChoice::Edit(buffer));
+                        }
+                        let next = review.selected + 1;
+                        review.selected = next.min(review.change.hunks.len().saturating_sub(1));
+                        review.editing = None;
+                    }
+                }
+                KeyCode::Backspace => {
+                    buffer.pop();
+                    if let Some(review) = self.review.as_mut() {
+                        review.editing = Some(buffer);
+                    }
+                }
+                KeyCode::Char(ch)
+                    if !key.modifiers.contains(KeyModifiers::CONTROL)
+                        && !key.modifiers.contains(KeyModifiers::ALT) =>
+                {
+                    buffer.push(ch);
+                    if let Some(review) = self.review.as_mut() {
+                        review.editing = Some(buffer);
+                    }
+                }
+                _ => {}
+            }
+            return Vec::new();
+        }
+        match key.code {
+            KeyCode::Up | KeyCode::Char('k') => {
+                if let Some(review) = self.review.as_mut() {
+                    review.selected = review.selected.saturating_sub(1);
+                }
+                Vec::new()
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                if let Some(review) = self.review.as_mut() {
+                    let max = review.change.hunks.len().saturating_sub(1);
+                    review.selected = (review.selected + 1).min(max);
+                }
+                Vec::new()
+            }
+            KeyCode::Char('a') | KeyCode::Char('A') => {
+                if let Some(review) = self.review.as_mut() {
+                    if let Some(slot) = review.choices.get_mut(review.selected) {
+                        *slot = Some(tipple_tools::HunkChoice::Approve);
+                    }
+                    if matches!(key.code, KeyCode::Char('A')) {
+                        for slot in review.choices.iter_mut() {
+                            *slot = Some(tipple_tools::HunkChoice::Approve);
+                        }
+                    } else {
+                        let next = review.selected + 1;
+                        review.selected = next.min(review.change.hunks.len().saturating_sub(1));
+                    }
+                }
+                Vec::new()
+            }
+            KeyCode::Char('r') | KeyCode::Char('R') => {
+                if let Some(review) = self.review.as_mut() {
+                    if let Some(slot) = review.choices.get_mut(review.selected) {
+                        *slot = Some(tipple_tools::HunkChoice::Reject);
+                    }
+                    if matches!(key.code, KeyCode::Char('R')) {
+                        for slot in review.choices.iter_mut() {
+                            *slot = Some(tipple_tools::HunkChoice::Reject);
+                        }
+                    } else {
+                        let next = review.selected + 1;
+                        review.selected = next.min(review.change.hunks.len().saturating_sub(1));
+                    }
+                }
+                Vec::new()
+            }
+            KeyCode::Char('e') | KeyCode::Char('E') => {
+                if let Some(review) = self.review.as_mut() {
+                    let initial = review
+                        .change
+                        .hunks
+                        .get(review.selected)
+                        .map(|hunk| hunk.new_lines.join("\n"))
+                        .unwrap_or_default();
+                    review.editing = Some(initial);
+                }
+                Vec::new()
+            }
+            KeyCode::Enter | KeyCode::Char('s') | KeyCode::Char('S') => {
+                let response = prompt.response(true);
+                self.review = None;
+                vec![Effect::ResolveReview {
+                    request_id: prompt.request_id,
+                    response,
+                }]
+            }
+            KeyCode::Esc | KeyCode::Char('q') | KeyCode::Char('Q') => {
+                let response = prompt.response(false);
+                self.review = None;
+                vec![Effect::ResolveReview {
+                    request_id: prompt.request_id,
+                    response,
+                }]
+            }
+            _ => Vec::new(),
+        }
     }
 
     fn handle_approval_key(&mut self, key: KeyEvent) -> Vec<Effect> {
@@ -6882,6 +7052,87 @@ mod tests {
         state.apply(key(KeyCode::Enter));
         assert!(!state.settings_open);
         assert!(state.memory_overlay.is_some());
+    }
+
+    #[test]
+    fn review_overlay_approves_rejects_and_edits_hunks() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::ReviewRequested {
+            request_id: 9,
+            change: tipple_tools::PendingChange {
+                tool: "write".to_string(),
+                path: "a.txt".to_string(),
+                full_path: "/tmp/a.txt".to_string(),
+                old_content: "a\nb\n".to_string(),
+                new_content: "a\nB\nc\n".to_string(),
+                hunks: vec![
+                    tipple_tools::PendingHunk {
+                        old_start: 1,
+                        new_start: 1,
+                        old_lines: vec!["b".to_string()],
+                        new_lines: vec!["B".to_string()],
+                    },
+                    tipple_tools::PendingHunk {
+                        old_start: 2,
+                        new_start: 2,
+                        old_lines: vec![],
+                        new_lines: vec!["c".to_string()],
+                    },
+                ],
+            },
+        }));
+        assert!(state.review.is_some());
+        state.apply(key(KeyCode::Char('a')));
+        let effects = state.apply(key(KeyCode::Char('r')));
+        assert!(effects.is_empty());
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(effects.len(), 1);
+        match &effects[0] {
+            Effect::ResolveReview { request_id, response } => {
+                assert_eq!(*request_id, 9);
+                assert!(response.accepted);
+                assert_eq!(
+                    response.choices,
+                    vec![
+                        tipple_tools::HunkChoice::Approve,
+                        tipple_tools::HunkChoice::Reject
+                    ]
+                );
+            }
+            other => panic!("unexpected effect: {other:?}"),
+        }
+        assert!(state.review.is_none());
+
+        state.apply(Event::App(AppEvent::ReviewRequested {
+            request_id: 10,
+            change: tipple_tools::PendingChange {
+                tool: "write".to_string(),
+                path: "a.txt".to_string(),
+                full_path: "/tmp/a.txt".to_string(),
+                old_content: "a\n".to_string(),
+                new_content: "b\n".to_string(),
+                hunks: vec![tipple_tools::PendingHunk {
+                    old_start: 0,
+                    new_start: 0,
+                    old_lines: vec!["a".to_string()],
+                    new_lines: vec!["b".to_string()],
+                }],
+            },
+        }));
+        state.apply(key(KeyCode::Char('e')));
+        state.apply(key(KeyCode::Char('x')));
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(effects.is_empty());
+        let effects = state.apply(key(KeyCode::Enter));
+        match &effects[0] {
+            Effect::ResolveReview { response, .. } => {
+                assert_eq!(
+                    response.choices,
+                    vec![tipple_tools::HunkChoice::Edit("bx".to_string())]
+                );
+            }
+            other => panic!("unexpected effect: {other:?}"),
+        }
     }
 
     #[test]
