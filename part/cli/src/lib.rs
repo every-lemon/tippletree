@@ -434,6 +434,10 @@ pub struct ProtectArgs {
     #[arg(long, help = "Repository in owner/repo form")]
     pub repo: Option<String>,
     #[arg(long, help = "Emit the status as JSON")]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
 pub struct ChangelogArgs {
     #[arg(long, help = "Start of the commit range (defaults to the latest tag)")]
     pub from: Option<String>,
@@ -2905,6 +2909,9 @@ fn protect_command(args: ProtectArgs, cwd: Option<PathBuf>) -> Output {
         },
         Ok(status) => Output::ok(tipple_tools::format_protection(&status)),
         Err(err) => Output::error(format!("tipple protect: {err}")),
+    }
+}
+
 fn changelog_command(args: ChangelogArgs, cwd: Option<PathBuf>) -> Output {
     let directory =
         cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
