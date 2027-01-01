@@ -2231,6 +2231,10 @@ pub enum SyncAction {
     Upload,
     #[command(about = "Download settings and sessions from the sync hub")]
     Download,
+    #[command(about = "List the sync hub's records with their versions")]
+    Records,
+    #[command(about = "List the sync hub's conflict history")]
+    Conflicts,
 }
 
 #[derive(Args, Debug)]
