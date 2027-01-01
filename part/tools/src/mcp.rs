@@ -1045,14 +1045,10 @@ mod tests {
         let lines = collect(input.as_bytes(), 64).await;
         assert_eq!(lines, vec!["a".repeat(64), "<skipped>".to_string()]);
     }
-}
 
-#[cfg(test)]
-mod tests {
-    use super::*;
     use std::fs;
     use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::AtomicUsize;
 
     static DIRS: AtomicUsize = AtomicUsize::new(0);
 
@@ -1062,7 +1058,7 @@ mod tests {
 
     impl TempDir {
         fn new(label: &str) -> Self {
-            let id = DIRS.fetch_add(1, Ordering::SeqCst);
+            let id = DIRS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             let path = std::env::temp_dir()
                 .join(format!("tipple-mcp-{label}-{}-{id}", std::process::id()));
             let _ = fs::remove_dir_all(&path);
@@ -1254,7 +1250,8 @@ for line in sys.stdin:
         };
         let error = McpClient::connect("empty", &config, Duration::from_secs(1))
             .await
-            .unwrap_err();
+            .err()
+            .unwrap();
         assert_eq!(error, McpError::Spawn("command is empty".to_string()));
         let config = McpServerConfig {
             transport: "http".to_string(),
@@ -1263,7 +1260,8 @@ for line in sys.stdin:
         };
         let error = McpClient::connect("empty-http", &config, Duration::from_secs(1))
             .await
-            .unwrap_err();
+            .err()
+            .unwrap();
         assert_eq!(
             error,
             McpError::Spawn("http MCP server url is empty".to_string())
@@ -1274,12 +1272,13 @@ for line in sys.stdin:
         };
         let error = McpClient::connect("missing", &config, Duration::from_secs(1))
             .await
-            .unwrap_err();
+            .err()
+            .unwrap();
         assert!(matches!(error, McpError::Spawn(_)), "{error:?}");
     }
 
     #[tokio::test]
-    async fn bounded_line_reader_splits_lines_and_skips_oversized() {
+    async fn bounded_line_reader_splits_lines_across_buffer_boundaries() {
         let input = b"alpha\nbeta";
         let mut reader = BufReader::with_capacity(3, &input[..]);
         assert!(matches!(
@@ -1293,32 +1292,6 @@ for line in sys.stdin:
         assert!(matches!(
             read_line_bounded(&mut reader, 64).await.unwrap(),
             BoundedLine::Eof
-        ));
-        let oversized = format!("{}\nok\n", "x".repeat(80));
-        let mut reader = BufReader::new(oversized.as_bytes());
-        assert!(matches!(
-            read_line_bounded(&mut reader, 16).await.unwrap(),
-            BoundedLine::Skipped
-        ));
-        assert!(matches!(
-            read_line_bounded(&mut reader, 16).await.unwrap(),
-            BoundedLine::Line(line) if line == "ok"
-        ));
-        assert!(matches!(
-            read_line_bounded(&mut reader, 16).await.unwrap(),
-            BoundedLine::Eof
-        ));
-        let exact = "abcd\n";
-        let mut reader = BufReader::new(exact.as_bytes());
-        assert!(matches!(
-            read_line_bounded(&mut reader, 4).await.unwrap(),
-            BoundedLine::Line(line) if line == "abcd"
-        ));
-        let over = "abcde\n";
-        let mut reader = BufReader::new(over.as_bytes());
-        assert!(matches!(
-            read_line_bounded(&mut reader, 4).await.unwrap(),
-            BoundedLine::Skipped
         ));
     }
 
