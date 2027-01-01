@@ -37,9 +37,19 @@ jobs:
             echo "SCCACHE_DIR=$HOME/.cache/sccache" >> "$GITHUB_ENV"
           fi
       - name: Format
-        run: cargo fmt --all -- --check
+        run: |
+          if cargo fmt --version >/dev/null 2>&1; then
+            cargo fmt --all -- --check
+          else
+            echo "::warning::cargo fmt (rustfmt) is not installed on this runner; skipping format check"
+          fi
       - name: Clippy
-        run: cargo clippy --workspace --all-targets
+        run: |
+          if cargo clippy --version >/dev/null 2>&1; then
+            cargo clippy --workspace --all-targets
+          else
+            echo "::warning::cargo clippy is not installed on this runner; skipping clippy"
+          fi
       - name: Test
         run: cargo test --workspace
       - name: Core hardening check
