@@ -284,6 +284,14 @@ impl ToolRegistry {
         self.tools.read().unwrap().keys().cloned().collect()
     }
 
+    pub fn wrap_review_tools(&self, reviewer: Arc<dyn crate::review::ChangeReviewer>) {
+        for name in ["write", "edit"] {
+            if let Some(tool) = self.get(name) {
+                self.register_dynamic(crate::review::ReviewTool::wrap(tool, reviewer.clone()));
+            }
+        }
+    }
+
     pub fn definitions(&self) -> Vec<ToolDefinition> {
         self.tools
             .read()

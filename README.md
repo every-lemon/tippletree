@@ -44,6 +44,7 @@ writes `config.toml` for you.
 
 | Command | What it does |
 | --- | --- |
+| `tipple init [path] [--global] [--force]` | Scaffold `.tippletree/` (agents, commands, skills, memory) and `AGENTS.md`, or global config files |
 | `tipple [--theme <name>] [--cwd <path>]` | Launch the interactive TUI (alternate screen, mouse, themes); `--theme` or `TIPPLE_TREE_THEME` picks `dark`, `light`, `high-contrast`, `forest`, `sunset`, or a custom theme, and `--cwd` starts in a workspace |
 | `tipple run [prompt]` | One-shot agent run; flags `--model`, `--provider`, `--cwd`, `--max-turns`, `--subagent <agent>`, `--resume <session>`, `--agent <name>`, `--demo`, `--json` |
 | `tipple chat` (`tipple -i`) | Line-based interactive chat: streaming output, multiline input, slash commands (`/model`, `/agent`, `/compact`, `/sessions`, `/resume`, `/new`, `/help`, `/quit`), persisted sessions, `--resume <id>` |
@@ -58,6 +59,7 @@ writes `config.toml` for you.
 | `tipple memory [add "<text>" [--project]] [remove <index-or-text>]` | List, add, or remove persistent global/project memory entries |
 | `tipple config [show\|validate\|migrate\|set <key> <value>]` | Print config path/defaults, show redacted TOML, validate values, migrate/back up config, or set a scalar key |
 | `tipple doctor` | Diagnose config, providers, state dir, sandbox, update reachability, terminal |
+| `[review]` mode | Hunk-by-hunk approve / reject / edit of pending file changes in the TUI and `tipple chat` |
 | `tipple hooks list` | Show configured lifecycle hooks (event, matcher, timeout, command) |
 | `tipple hooks test <event> [--tool <name>]` | Run matching hooks against a sample payload and print results |
 | `tipple undo [--list|--all] [--session <id>]` | List or revert file checkpoints from write/edit tools |

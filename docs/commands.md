@@ -18,6 +18,20 @@ flags work before or after the subcommand.
 `tipple` with no subcommand launches the interactive TUI when stdin/stdout
 are a terminal.
 
+## `tipple init`
+
+Initialize a project for TippleTree. Creates `.tippletree/` with `agents/`,
+`commands/`, and `skills/` directories, a `memory.md` file, and a root
+`AGENTS.md` template. Existing files are kept unless `--force` is passed.
+Use `--global` to initialize the global config directory instead.
+
+```sh
+tipple init
+tipple init ./my-project
+tipple init --global
+tipple init --force
+```
+
 ## `tipple` (interactive TUI)
 
 ```sh

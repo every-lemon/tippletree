@@ -2617,6 +2617,81 @@ fn draw_error_card(frame: &mut Frame, state: &TuiState, area: Rect) {
     frame.render_widget(Paragraph::new(lines).block(block), rect);
 }
 
+fn draw_review_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
+    let theme = state.theme;
+    let Some(review) = &state.review else {
+        return;
+    };
+    let progress = state.overlay_progress();
+    let width = area.width.saturating_sub(6).min(88);
+    let height = area.height.saturating_sub(4).min(26).max(10);
+    let overlay = animated_rect(area, width, height, progress);
+    frame.render_widget(Clear, overlay);
+    let block = Block::bordered()
+        .border_style(Style::default().fg(fade_color(theme.warning, progress)))
+        .title(Span::styled(
+            " Review file change ",
+            overlay_title_style(progress, theme.warning),
+        ));
+    let mut lines: Vec<Line> = Vec::new();
+    lines.push(Line::from(Span::styled(
+        format!("  {}", review.change.summary()),
+        Style::default().fg(theme.foreground).add_modifier(Modifier::BOLD),
+    )));
+    let hunk_count = review.change.hunks.len();
+    let start = review.selected.saturating_sub(1);
+    let mut shown = 0usize;
+    for index in start..hunk_count {
+        if shown >= 3 {
+            break;
+        }
+        let Some(hunk) = review.change.hunks.get(index) else {
+            break;
+        };
+        let choice_label = match review.choices.get(index).and_then(|choice| choice.as_ref()) {
+            Some(tipple_tools::HunkChoice::Approve) => "approved",
+            Some(tipple_tools::HunkChoice::Reject) => "rejected",
+            Some(tipple_tools::HunkChoice::Edit(_)) => "edited",
+            None => "pending",
+        };
+        let marker = if index == review.selected { "▶" } else { " " };
+        lines.push(Line::from(Span::styled(
+            format!("  {marker} hunk {}/{} · {choice_label} · {}", index + 1, hunk_count, hunk.header()),
+            Style::default().fg(if index == review.selected { theme.accent } else { theme.muted }),
+        )));
+        let max_lines = if index == review.selected { 10 } else { 2 };
+        for line in hunk.old_lines.iter().take(max_lines) {
+            lines.push(Line::from(Span::styled(
+                format!("      -{line}"),
+                Style::default().fg(theme.error),
+            )));
+        }
+        for line in hunk.new_lines.iter().take(max_lines) {
+            lines.push(Line::from(Span::styled(
+                format!("      +{line}"),
+                Style::default().fg(theme.success),
+            )));
+        }
+        shown += 1;
+    }
+    if let Some(buffer) = &review.editing {
+        lines.push(Line::from(Span::styled(
+            format!("  Edit hunk {}/{} (Enter save · Esc cancel):", review.selected + 1, hunk_count),
+            Style::default().fg(theme.accent),
+        )));
+        lines.push(Line::from(Span::styled(
+            format!("  {buffer}"),
+            Style::default().fg(theme.foreground),
+        )));
+    } else {
+        lines.push(Line::from(Span::styled(
+            "  ↑↓ hunk · a approve · r reject · e edit · A/R all · Enter apply · Esc reject",
+            Style::default().fg(theme.muted),
+        )));
+    }
+    frame.render_widget(Paragraph::new(lines).block(block), overlay);
+}
+
 fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRects) {
     let theme = state.theme;
     let progress = state.overlay_progress();
@@ -2624,6 +2699,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
     draw_settings_overlay(frame, state, area);
     draw_visual_overlay(frame, state, area);
     draw_approval_overlay(frame, state, area);
+    draw_review_overlay(frame, state, area);
     draw_session_picker(frame, state, area);
     draw_rewind_overlay(frame, state, area);
     draw_search_overlay(frame, state, area);
