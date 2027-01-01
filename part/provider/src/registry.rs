@@ -379,6 +379,7 @@ mod tests {
             sessions: Default::default(),
             budget: Default::default(),
             roles: Default::default(),
+            remote: Default::default(),
             semantic_search: Default::default(),
             keys: Default::default(),
         };

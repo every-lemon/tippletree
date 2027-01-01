@@ -780,6 +780,34 @@ tipple auth remove anthropic
 Keys are resolved from `<PROVIDER>_API_KEY`, then the OS keychain (or
 `~/.config/tippletree/secrets.toml` fallback), then plaintext config.toml.
 
+## `tipple remote`
+
+Run a shell command on a remote execution target configured under
+`[remote]` (see [configuration.md](configuration.md)). Used by the `shell`
+tool automatically when `remote.target` is not `local`.
+
+| Command | What it does |
+| --- | --- |
+| `tipple remote status` | print the configured target, workspace, docker/ssh/rsync availability, and detected devcontainer |
+| `tipple remote run [--target <t>] [--cwd <dir>] [--timeout-ms <n>] <command...>` | run one command on the target (`local`, `docker`, `devcontainer`, or `ssh`); exits with the command's exit code |
+| `tipple remote sync` | rsync the workspace to `remote.ssh.remote_root` over SSH |
+
+```sh
+tipple remote status
+tipple remote run --target local git status
+tipple remote run --target docker cargo test
+tipple remote run cargo test          # uses remote.target from config
+tipple remote sync
+```
+
+Docker and devcontainer targets mount the host workspace at
+`remote.docker.workdir` (default `/workspace`) or the devcontainer's
+`workspaceFolder`; `remote.docker.container` uses `docker exec` in an existing
+container instead. SSH targets run `cd <remote_root>/<relative cwd> && bash -s`
+with the command on stdin; set `remote.ssh.sync = true` to rsync first.
+Commands are one-shot, so the persistent shell session is not used for remote
+targets.
+
 ## `tipple search --semantic <query>`
 
 Rank code chunks by meaning. The first query for a workspace builds the
@@ -923,6 +951,20 @@ tipple sessions import dump.json
 tipple sessions prune --older-than 30
 ```
 
+## `tipple stats`
+
+Cost analytics from the usage ledger: spend, tokens (input, output, cache read
+and write), requests, sessions, averages, the peak day, a daily series, and
+per-model and per-provider shares over a rolling window.
+
+| Flag | Meaning |
+| --- | --- |
+| `--days <n>` | days in the window, including today (default 30) |
+| `--json` | emit `days`, `total`, `average`, `peak_day`, `by_day`, `by_model`, and `by_provider` |
+
+```sh
+tipple stats
+tipple stats --days 14 --json
 ## `tipple worklog`
 
 Track time per session and task; entries are stored under the state
@@ -1109,6 +1151,28 @@ tipple undo
 tipple undo --all --session 1a2cd91e9c3f34405
 ```
 
+## `tipple rewind`
+
+Rewind a session to an earlier turn: keeps the turns up to and including the
+target turn, drops every later message from the transcript, and reverts the file
+checkpoints recorded after that turn so the workspace matches what it was at
+the end of the target turn. A `session_rewind` event with the kept turn count
+is appended to the session.
+
+| Flag | Meaning |
+| --- | --- |
+| `--list` | list turns (index, time, message count, prompt preview) without changing anything |
+| `--turn <n>` | keep turns 1..=n and drop later ones; `0` drops every turn |
+| `--no-files` | rewind the conversation only and leave workspace files untouched |
+| `--session <id>` | target a specific session (defaults to the most recent) |
+
+```sh
+tipple rewind --list
+tipple rewind --turn 2
+tipple rewind --turn 0 --session 1a2cd91e9c3f34405
+tipple rewind --turn 1 --list
+```
+
 ## `tipple snapshot`
 
 Capture the workspace tree and roll it back later; the agent loop also takes
@@ -1170,6 +1234,7 @@ defaults (theme, default provider/model, tool permissions, providers).
 | `tipple config profile off [--global]` | clear the project or global profile selection |
 | `tipple config profile set <name> <key> <value>` | validate and set a scalar key inside a profile |
 | `tipple config profile delete <name>` | delete a saved profile |
+| `tipple remote status\|run\|sync` | show the remote target and tool availability, run a command in Docker/devcontainer/SSH, or sync the workspace over SSH |
 | `tipple search --semantic <query>` | search code semantically with the local chunk index; `--rebuild`, `--cwd`, `--limit`, `--json` |
 
 ```sh

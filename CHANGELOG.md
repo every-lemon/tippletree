@@ -24,6 +24,11 @@ First release of TippleTree, a terminal coding agent.
   `Closes #12`); `tipple pr create` now defaults to this body, chat has
   `/pr narrative`, and the app-server exposes `pr/narrative` with a
   `pr/narrativeReady` notification.
+- `tipple stats [--days N] [--json]` cost analytics over the usage ledger:
+  spend, input/output and cache tokens, requests, distinct sessions, cost and
+  token averages, the peak day, a daily spend series with bars, and model and
+  provider shares for the rolling window (default 30 days).
+
 - Commit style learning: `tipple commit-style [--limit n] [--suggest path...] [--write] [--json]`
   analyses non-merge history for conventional commits, house prefixes (`Added
   for`, `Changed for`, `Edited for`), subject length, capitalisation,
@@ -97,6 +102,7 @@ First release of TippleTree, a terminal coding agent.
   unanswered approvals as a deny, and streams `approval/pending`,
   `approval/pushed`, and `approval/resolved` events.
 - OS keychain for API keys and config profiles: `tipple auth set` stores keys in libsecret (`secret-tool`) or the macOS Keychain with a `0600` `secrets.toml` fallback, `auth status|remove|migrate` report and manage sources, and plaintext keys move out of `config.toml`; named profiles (`profiles/<name>.toml` overlays) switch per project via `.tippletree/profile`, `--profile`, or `general.profile` with `tipple config profile list|show|create|use|off|set|delete`; TUI, chat, and `tipple serve` hot-reload config edits with validation, keeping the last good config and reporting invalid edits (`config/reloaded` / `config/error`).
+- Remote execution backends: `[remote]` config with `local`, `docker`, `devcontainer`, and `ssh` targets; the `shell` tool routes commands through the configured target; devcontainer discovery (`image`, `build`, `workspaceFolder`, env, mounts), one-off `docker run` or `docker exec` into an existing container, SSH with optional `rsync` workspace sync, and `tipple remote status|run|sync` CLI commands.
 - Semantic code search: `semantic_search` tool, `tipple search --semantic <query>` (`--rebuild`, `--json`), and a semantic mode toggle in the TUI search overlay; symbol-aware code chunking, a lazy incremental index under the state directory keyed by canonical repo (gitignored, binary, symlink, and oversized files skipped), optional local embeddings via Ollama/llama.cpp with a deterministic offline token/symbol ranking fallback, and `[semantic_search]` config.
 - Role-based model routing (`[roles]`): planner, coder, summariser, and subagent defaults plus per-tool overrides, provider/model/reasoning route selection, ordered fallback chains with short backoff for rate limits/5xx/timeouts/context overflow, non-fallback auth reporting, cost-aware summariser defaults, `tipple models roles`, and role details in `tipple config show`.
 - Worklog and time tracking: `tipple worklog start|stop|add|list|summary|status`
@@ -222,6 +228,11 @@ First release of TippleTree, a terminal coding agent.
   files; deny-listed hosts are blocked; decisions are written to the audit
   log; `tipple safeguard egress check <command>` / `--url` and richer TUI and
   app-server confirmation payloads.
+- Fix-the-build loop: the `fix_build` tool runs the detected build check
+  (cargo check, go build, tsc, ruff, npm run build), runs the project's
+  auto-fixer between attempts (cargo fix, gofmt, eslint --fix, ruff
+  --fix), and stops on a clean build, a repeated error signature, or the
+  attempt cap with a per-step log and the remaining error lines.
 - Test runner integration: the `test_run` tool detects cargo test, go test,
   vitest, jest, npm test, and pytest, forwards name filters and command
   overrides, and returns structured results with pass/fail/ignored counts
@@ -323,6 +334,12 @@ First release of TippleTree, a terminal coding agent.
   bound attempts with `--max-steps` and per-commit `--timeout-ms`, and return
   the culprit commit, patch excerpt, command steps, and `git revert` hint;
   documented in docs/bisect.md.
+- Undo-aware sessions: `tipple rewind --list` lists a session's turns and
+  `tipple rewind --turn <n>` rewinds it to the end of turn `n` in one step,
+  dropping later messages, reverting every file checkpoint captured after that
+  turn (new `CheckpointStore::revert_after`), and appending a `session_rewind`
+  event; `--no-files` rewinds the conversation only and `--turn 0` rewinds
+  before the first turn; documented in docs/commands.md.
 - Tool output compression: the agent loop saves any tool result over
   `[tools.tool_output] max_chars` (default 20,000) to the `tool-output` state
   directory and hands the model a head/tail summary with the omitted line and

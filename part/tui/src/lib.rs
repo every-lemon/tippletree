@@ -17,6 +17,7 @@ pub mod permissions;
 pub mod prefs;
 pub mod search;
 pub mod state;
+pub mod stats;
 pub mod terminal;
 pub mod theme;
 pub mod ui;
