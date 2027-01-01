@@ -233,7 +233,7 @@ pub fn missing_server_message(language: Language) -> String {
     )
 }
 
-fn checked_content_length(raw: &str) -> Result<usize, String> {
+pub(crate) fn checked_content_length(raw: &str) -> Result<usize, String> {
     let length = raw
         .trim()
         .parse::<usize>()
@@ -246,7 +246,7 @@ fn checked_content_length(raw: &str) -> Result<usize, String> {
     Ok(length)
 }
 
-async fn read_header_line<R: tokio::io::AsyncBufRead + Unpin>(
+pub(crate) async fn read_header_line<R: tokio::io::AsyncBufRead + Unpin>(
     reader: &mut R,
 ) -> Result<Option<String>, String> {
     let mut line = Vec::new();
