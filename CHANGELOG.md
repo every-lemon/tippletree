@@ -14,6 +14,7 @@ First release of TippleTree, a terminal coding agent.
   apply to it, so those tools can no longer run an arbitrary command past the
   approval gate.
 
+- Layered policy documents: an org policy file, a project `.tippletree/policy.toml`, and the user's `[policy]` now merge as one policy set with org < project < user precedence, where a stronger layer overrides a rule with the same name (or action and pattern) and scalar settings take the strongest layer that sets them.
 - Memory store writes are serialized and atomic: `MemoryStore::add`,
   `add_many`, and `remove` take a per-file lock (stale locks older than 30s
   are reclaimed) and replace the file through a temp-file rename, so
