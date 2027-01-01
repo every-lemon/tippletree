@@ -6,6 +6,11 @@ First release of TippleTree, a terminal coding agent.
 
 ### CLI
 
+- `tipple stats [--days N] [--json]` cost analytics over the usage ledger:
+  spend, input/output and cache tokens, requests, distinct sessions, cost and
+  token averages, the peak day, a daily spend series with bars, and model and
+  provider shares for the rolling window (default 30 days).
+
 - `tipple commit` with a built-in secret scan: blocks commits when the staged
   diff contains AWS keys, GitHub/Slack/Stripe/OpenAI/Anthropic/Google/npm
   tokens, JWTs, private key blocks, or high-entropy `password`/`token`/`secret`

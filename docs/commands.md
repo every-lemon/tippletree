@@ -736,6 +736,22 @@ tipple sessions import dump.json
 tipple sessions prune --older-than 30
 ```
 
+## `tipple stats`
+
+Cost analytics from the usage ledger: spend, tokens (input, output, cache read
+and write), requests, sessions, averages, the peak day, a daily series, and
+per-model and per-provider shares over a rolling window.
+
+| Flag | Meaning |
+| --- | --- |
+| `--days <n>` | days in the window, including today (default 30) |
+| `--json` | emit `days`, `total`, `average`, `peak_day`, `by_day`, `by_model`, and `by_provider` |
+
+```sh
+tipple stats
+tipple stats --days 14 --json
+```
+
 ## `tipple memory`
 
 Manage persistent memory entries that are injected into every prompt. Global
