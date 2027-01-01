@@ -2550,6 +2550,8 @@ pub fn auth_status_rows(
             tipple_config::describe_reference(reference)
         } else if config_set {
             "config (plaintext; run `tipple auth migrate`)".to_string()
+        } else if !tipple_provider::provider_requires_key(provider) {
+            "not required (local server)".to_string()
         } else {
             "not set".to_string()
         };
@@ -7998,6 +8000,31 @@ mod tests {
         assert_eq!(find("groq"), "not set");
         let text = format_auth_status(&rows);
         assert!(text.contains("anthropic"));
+    }
+
+    #[test]
+    fn auth_status_marks_local_providers_as_not_requiring_keys() {
+        let config = Config::default();
+        let store = tipple_config::FileStore::new(
+            std::env::temp_dir().join(format!("tipple-auth-local-{}.toml", std::process::id())),
+        );
+        let rows = auth_status_rows(&config, &|_| None, &store);
+        let find = |name: &str| {
+            rows.iter()
+                .find(|(provider, _)| provider == name)
+                .map(|(_, source)| source.clone())
+                .unwrap()
+        };
+        assert_eq!(find("ollama"), "not required (local server)");
+        assert_eq!(find("llamacpp"), "not required (local server)");
+        assert_eq!(find("openai"), "not set");
+        let with_key = auth_status_rows(&config, &|_| Some("sk-env".to_string()), &store);
+        let ollama = with_key
+            .iter()
+            .find(|(provider, _)| provider == "ollama")
+            .map(|(_, source)| source.clone())
+            .unwrap();
+        assert!(ollama.starts_with("env ("));
     }
 
     #[test]

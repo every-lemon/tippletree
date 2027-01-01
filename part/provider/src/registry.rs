@@ -36,6 +36,10 @@ pub fn known_providers() -> &'static [&'static str] {
     KNOWN_PROVIDERS
 }
 
+pub fn provider_requires_key(name: &str) -> bool {
+    !matches!(name, "ollama" | "llamacpp")
+}
+
 fn url_is_local(base_url: &str) -> bool {
     reqwest::Url::parse(base_url)
         .ok()
@@ -201,7 +205,7 @@ impl ProviderRegistry {
                 }
                 continue;
             }
-            let requires_key = !matches!(name.as_str(), "ollama" | "llamacpp");
+            let requires_key = provider_requires_key(&name);
             let has_custom_endpoint = base_url.is_some();
             if requires_key && api_key.is_none() && !has_custom_endpoint {
                 continue;
