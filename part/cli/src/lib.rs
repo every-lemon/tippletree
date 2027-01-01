@@ -240,6 +240,14 @@ pub struct ServeArgs {
     pub model: Option<String>,
     #[arg(long, help = "Default provider for new sessions")]
     pub provider: Option<String>,
+    #[arg(long, help = "Serve the embedded browser UI over HTTP instead of stdio JSON-RPC")]
+    pub web: bool,
+    #[arg(long, default_value = "127.0.0.1", help = "Bind address for --web (use 0.0.0.0 only on trusted networks)")]
+    pub host: String,
+    #[arg(long, default_value_t = 8787, help = "Port for --web (0 picks a free port)")]
+    pub port: u16,
+    #[arg(long, help = "Use a fixed web access token instead of generating one")]
+    pub token: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -1637,6 +1645,28 @@ async fn serve_command(args: ServeArgs, agent: Option<String>, demo: bool) -> Ou
         provider_factory,
         default_agent: Some(selection.name),
     };
+    if args.web {
+        let token = args
+            .token
+            .clone()
+            .unwrap_or_else(tipple_server::web::generate_token);
+        if args.host != "127.0.0.1" && args.host != "localhost" && args.host != "::1" {
+            eprintln!(
+                "tipple: warning: --host {} exposes the web UI beyond localhost; anyone who obtains the token can run tools in this workspace",
+                args.host
+            );
+        }
+        let handle = match tipple_server::web::bind_web(&args.host, args.port, token, options).await {
+            Ok(handle) => handle,
+            Err(err) => return Output::error(format!("tipple: serve --web failed: {err}")),
+        };
+        eprintln!("TippleTree Web UI: {}", handle.url());
+        return match handle.task.await {
+            Ok(Ok(())) => Output::ok(String::new()),
+            Ok(Err(err)) => Output::error(format!("tipple: serve --web failed: {err}")),
+            Err(err) => Output::error(format!("tipple: serve --web task failed: {err}")),
+        };
+    }
     match tipple_server::serve_with(tokio::io::stdin(), tokio::io::stdout(), options).await {
         Ok(()) => Output::ok(String::new()),
         Err(err) => Output::error(format!("tipple: serve failed: {err}")),
