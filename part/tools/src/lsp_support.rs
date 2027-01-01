@@ -1022,7 +1022,9 @@ while True:
         let file = dir.join("notes.txt");
         std::fs::write(&file, "hello").unwrap();
         let result = diagnostics_for_files(&dir, &[file]).await;
-        assert!(result.unwrap_err().contains("no supported language files"));
+        let message = result.unwrap_err();
+        assert!(message.contains("no language server configured for .txt files"));
+        assert!(message.contains("[[lsp.server]]"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
