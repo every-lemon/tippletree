@@ -1,10 +1,11 @@
 use serde::{Deserialize, Serialize};
 
-pub const HOOK_EVENTS: [&str; 5] = [
+pub const HOOK_EVENTS: [&str; 6] = [
     "session_start",
     "user_prompt_submit",
     "pre_tool_use",
     "post_tool_use",
+    "permission_decision",
     "agent_stop",
 ];
 
@@ -15,6 +16,7 @@ pub enum HookEvent {
     UserPromptSubmit,
     PreToolUse,
     PostToolUse,
+    PermissionDecision,
     AgentStop,
 }
 
@@ -25,6 +27,7 @@ impl HookEvent {
             "user_prompt_submit" => Some(Self::UserPromptSubmit),
             "pre_tool_use" => Some(Self::PreToolUse),
             "post_tool_use" => Some(Self::PostToolUse),
+            "permission_decision" => Some(Self::PermissionDecision),
             "agent_stop" => Some(Self::AgentStop),
             _ => None,
         }
@@ -36,6 +39,7 @@ impl HookEvent {
             Self::UserPromptSubmit => "user_prompt_submit",
             Self::PreToolUse => "pre_tool_use",
             Self::PostToolUse => "post_tool_use",
+            Self::PermissionDecision => "permission_decision",
             Self::AgentStop => "agent_stop",
         }
     }
@@ -102,6 +106,17 @@ mod tests {
         let second = &config.hooks.entries[1];
         assert_eq!(second.event, HookEvent::AgentStop);
         assert_eq!(second.timeout, default_hook_timeout());
+    }
+
+    #[test]
+    fn permission_decision_event_parses() {
+        let text = "[[hooks.entries]]\nevent = \"permission_decision\"\nmatcher = \"write\"\ncommand = \"true\"\n";
+        let config: Config = parse(text, std::path::Path::new("config.toml")).unwrap();
+        assert_eq!(config.hooks.entries[0].event, HookEvent::PermissionDecision);
+        assert_eq!(
+            HookEvent::parse("permission_decision"),
+            Some(HookEvent::PermissionDecision)
+        );
     }
 
     #[test]

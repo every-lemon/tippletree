@@ -127,6 +127,13 @@ pub enum AuthAction {
 pub enum HooksAction {
     #[command(about = "List the loaded hooks")]
     List,
+    #[command(about = "Run matching hooks against a sample payload")]
+    Test {
+        #[arg(help = "Hook event: session_start, user_prompt_submit, pre_tool_use, post_tool_use, permission_decision, agent_stop")]
+        event: String,
+        #[arg(long, help = "Tool name used for matchers and payload")]
+        tool: Option<String>,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -1073,14 +1080,95 @@ pub fn format_hooks(entries: &[tipple_config::HookEntry]) -> String {
     out
 }
 
-fn hooks_command() -> Output {
+fn format_hooks_report(outcome: &tipple_loop::HookOutcome, event: &str, tool: Option<&str>) -> String {
+    let mut out = String::new();
+    if outcome.reports.is_empty() {
+        let target = tool.map_or(String::new(), |name| format!(" for tool {name}"));
+        out.push_str(&format!("no matching hooks for {event}{target}\n"));
+        return out;
+    }
+    for report in &outcome.reports {
+        let matcher = if report.matcher.trim().is_empty() {
+            "*"
+        } else {
+            report.matcher.trim()
+        };
+        out.push_str(&format!(
+            "[{}] {} ({}) {}\n",
+            report.status.as_str(),
+            report.event.as_str(),
+            matcher,
+            report.command
+        ));
+        if let Some(message) = &report.message {
+            out.push_str(&format!("  reason: {message}\n"));
+        }
+        if let Some(context) = &report.context {
+            out.push_str(&format!("  context: {context}\n"));
+        }
+    }
+    for warning in &outcome.warnings {
+        out.push_str(&format!("warning: {warning}\n"));
+    }
+    out
+}
+
+async fn hooks_command(args: HooksArgs) -> Output {
     let paths = tipple_config::paths();
     let config = match tipple_config::load_from(&paths.config_file) {
         Ok(config) => config,
         Err(err) => return Output::error(format!("tipple hooks: {err}")),
     };
-    let engine = tipple_loop::HookEngine::from_config(&config.hooks);
-    Output::ok(format_hooks(&engine.list()))
+    match args.action.unwrap_or(HooksAction::List) {
+        HooksAction::List => {
+            let engine = tipple_loop::HookEngine::from_config(&config.hooks);
+            Output::ok(format_hooks(&engine.list()))
+        }
+        HooksAction::Test { event, tool } => {
+            let Some(parsed) = tipple_config::HookEvent::parse(&event) else {
+                return Output::error(format!(
+                    "tipple hooks test: unknown event `{event}` (expected one of: {})",
+                    tipple_config::HOOK_EVENTS.join(", ")
+                ));
+            };
+            let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+            let registry = tipple_tools::ToolRegistry::from_config_in(&config, &cwd);
+            let engine = tipple_loop::HookEngine::from_config(&config.hooks);
+            let target = tool
+                .clone()
+                .unwrap_or_else(|| parsed.as_str().to_string());
+            let mut payload = serde_json::json!({
+                "event": parsed.as_str(),
+                "session_id": "test-session",
+                "cwd": cwd.display().to_string(),
+                "recent_context": []
+            });
+            if let Some(name) = &tool {
+                payload["tool_name"] = serde_json::json!(name);
+                payload["tool_args"] = serde_json::json!({"path": "example.txt", "content": "sample"});
+            }
+            if parsed == tipple_config::HookEvent::UserPromptSubmit {
+                payload["prompt"] = serde_json::json!("sample prompt");
+            }
+            if parsed == tipple_config::HookEvent::PostToolUse {
+                payload["tool_result"] = serde_json::json!("sample result");
+                payload["tool_is_error"] = serde_json::json!(false);
+            }
+            if parsed == tipple_config::HookEvent::AgentStop {
+                payload["stop_reason"] = serde_json::json!("EndTurn");
+            }
+            let outcome = engine
+                .run(
+                    parsed,
+                    Some("test-session"),
+                    &target,
+                    payload,
+                    registry.sandbox(),
+                )
+                .await;
+            Output::ok(format_hooks_report(&outcome, parsed.as_str(), tool.as_deref()))
+        }
+    }
 }
 
 fn format_timestamp(ms: u64) -> String {
@@ -1800,9 +1888,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Sessions(args)) => sessions_command(args),
         Some(Command::Usage(args)) => usage_command(args),
         Some(Command::Memory(args)) => memory_command(args),
-        Some(Command::Hooks(args)) => match args.action {
-            None | Some(HooksAction::List) => hooks_command(),
-        },
+        Some(Command::Hooks(args)) => with_runtime(hooks_command(args)),
         Some(Command::Undo(args)) => undo_command(args),
         Some(Command::Skills(args)) => skills_command(args),
         Some(Command::Themes(args)) => themes_command(args),

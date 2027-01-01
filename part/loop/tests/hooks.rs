@@ -292,11 +292,210 @@ async fn broken_hook_warns_for_session_start_and_denies_pre_tool_use() {
     let events = drain(&mut rx);
     assert_eq!(outcome.stop_reason, StopReason::EndTurn);
     assert!(!dir.join("broken.txt").exists());
-    assert!(tool_result_text(&outcome.messages).contains("exited with status 2"));
+    assert!(tool_result_text(&outcome.messages).contains("broken"));
     assert!(events.iter().any(|event| matches!(
         event,
         AgentEvent::Error { message }
-            if message.contains("session_start") && message.contains("exited with status 2")
+            if message.contains("session_start") && message.contains("blocked")
     )));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn pre_tool_use_exit_one_warns_and_continues() {
+    let dir = temp_workspace("warn");
+    let warn_command = write_script(&dir, "warn.sh", "cat >/dev/null\necho warn-message >&2\nexit 1\n");
+    let hooks = HooksConfig {
+        entries: vec![hook(HookEvent::PreToolUse, "write", warn_command, 2_000)],
+    };
+    let provider = Arc::new(MockProvider::new(vec![
+        tool_events("call_1", "write", json!({"path": "warned.txt", "content": "ok"})),
+        text_events("finished"),
+    ]));
+    let agent = AgentLoop::new(
+        provider,
+        registry_for(&dir),
+        LoopConfig::new("model").with_hooks(&hooks),
+        dir.clone(),
+    );
+    let cancel = Cancellation::new();
+    let (mut rx, handle) = agent.run_in_background(vec![Message::user("write")], cancel);
+    let outcome = handle.await.unwrap();
+    let events = drain(&mut rx);
+    assert_eq!(outcome.stop_reason, StopReason::EndTurn);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("warned.txt")).unwrap(),
+        "ok"
+    );
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::Error { message }
+            if message.contains("exited with status 1") && message.contains("warn-message")
+    )));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn exit_two_blocks_tool_and_reports_stderr_reason() {
+    let dir = temp_workspace("exit2");
+    let command = write_script(
+        &dir,
+        "block.sh",
+        "cat >/dev/null\necho 'blocked by policy stderr' >&2\nexit 2\n",
+    );
+    let hooks = HooksConfig {
+        entries: vec![hook(HookEvent::PreToolUse, "write", command, 2_000)],
+    };
+    let provider = Arc::new(MockProvider::new(vec![
+        tool_events("call_1", "write", json!({"path": "nope.txt", "content": "no"})),
+        text_events("finished"),
+    ]));
+    let agent = AgentLoop::new(
+        provider,
+        registry_for(&dir),
+        LoopConfig::new("model").with_hooks(&hooks),
+        dir.clone(),
+    );
+    let cancel = Cancellation::new();
+    let (mut rx, handle) = agent.run_in_background(vec![Message::user("write")], cancel);
+    let outcome = handle.await.unwrap();
+    let events = drain(&mut rx);
+    assert!(!dir.join("nope.txt").exists());
+    assert!(tool_result_text(&outcome.messages).contains("blocked by policy stderr"));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        AgentEvent::ToolOutput { is_error: true, content, .. }
+            if content.contains("blocked by policy stderr")
+    )));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn session_and_prompt_stdout_inject_context() {
+    let dir = temp_workspace("inject");
+    let session_command = write_script(&dir, "session.sh", "cat >/dev/null\necho 'session note'\n");
+    let prompt_command = write_script(&dir, "prompt.sh", "cat >/dev/null\necho 'prompt note'\n");
+    let hooks = HooksConfig {
+        entries: vec![
+            hook(HookEvent::SessionStart, "", session_command, 2_000),
+            hook(HookEvent::UserPromptSubmit, "", prompt_command, 2_000),
+        ],
+    };
+    let provider = Arc::new(MockProvider::new(vec![text_events("done")]));
+    let agent = AgentLoop::new(
+        provider.clone(),
+        registry_for(&dir),
+        LoopConfig::new("model").with_hooks(&hooks),
+        dir.clone(),
+    );
+    let cancel = Cancellation::new();
+    let (mut rx, handle) = agent.run_in_background(vec![Message::user("hi")], cancel);
+    let _ = handle.await.unwrap();
+    let _ = drain(&mut rx);
+    let requests = provider.requests();
+    let system = requests[0].system.as_deref().unwrap_or("");
+    assert!(system.contains("session note"));
+    assert!(system.contains("prompt note"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn matcher_filters_hooks_by_tool_name() {
+    let dir = temp_workspace("matcher");
+    let marker = dir.join("marker.txt");
+    let command = write_script(
+        &dir,
+        "marker.sh",
+        &format!("cat >/dev/null\ntouch {}\n", marker.display()),
+    );
+    let hooks = HooksConfig {
+        entries: vec![hook(HookEvent::PreToolUse, "shell*", command, 2_000)],
+    };
+    let provider = Arc::new(MockProvider::new(vec![
+        tool_events("call_1", "write", json!({"path": "matched.txt", "content": "ok"})),
+        text_events("done"),
+    ]));
+    let agent = AgentLoop::new(
+        provider,
+        registry_for(&dir),
+        LoopConfig::new("model").with_hooks(&hooks),
+        dir.clone(),
+    );
+    let cancel = Cancellation::new();
+    let (mut rx, handle) = agent.run_in_background(vec![Message::user("write")], cancel);
+    let _ = handle.await.unwrap();
+    let _ = drain(&mut rx);
+    assert!(!marker.exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn hook_payload_and_environment_shape() {
+    let dir = temp_workspace("payload");
+    let payload_file = dir.join("payload.json");
+    let env_file = dir.join("env.txt");
+    let body = format!(
+        "cat > {payload}\nprintf '%s|%s|%s' \"$TIPPLETREE_HOOK_EVENT\" \"$TIPPLETREE_HOOK_TOOL_NAME\" \"$TIPPLETREE_HOOK_CWD\" > {env}\n",
+        payload = payload_file.display(),
+        env = env_file.display()
+    );
+    let command = write_script(&dir, "capture.sh", &body);
+    let hooks = HooksConfig {
+        entries: vec![hook(HookEvent::PreToolUse, "write", command, 2_000)],
+    };
+    let provider = Arc::new(MockProvider::new(vec![
+        tool_events("call_1", "write", json!({"path": "payload.txt", "content": "ok"})),
+        text_events("done"),
+    ]));
+    let agent = AgentLoop::new(
+        provider,
+        registry_for(&dir),
+        LoopConfig::new("model").with_hooks(&hooks),
+        dir.clone(),
+    );
+    let cancel = Cancellation::new();
+    let (mut rx, handle) = agent.run_in_background(vec![Message::user("payload test")], cancel);
+    let _ = handle.await.unwrap();
+    let _ = drain(&mut rx);
+    let payload: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&payload_file).unwrap()).unwrap();
+    assert_eq!(payload["event"], "pre_tool_use");
+    assert_eq!(payload["tool_name"], "write");
+    assert_eq!(payload["tool_args"]["path"], "payload.txt");
+    assert!(payload["session_id"].is_null() || payload["session_id"].is_string());
+    assert!(payload["cwd"].as_str().unwrap().contains("tipple-hooks-payload"));
+    assert!(payload["recent_context"].is_array());
+    let env = std::fs::read_to_string(&env_file).unwrap();
+    assert!(env.starts_with("pre_tool_use|write|"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn permission_decision_hook_blocks_tool() {
+    let dir = temp_workspace("permission");
+    let command = write_script(
+        &dir,
+        "permission.sh",
+        "cat >/dev/null\necho 'permission hook denied' >&2\nexit 2\n",
+    );
+    let hooks = HooksConfig {
+        entries: vec![hook(HookEvent::PermissionDecision, "write", command, 2_000)],
+    };
+    let provider = Arc::new(MockProvider::new(vec![
+        tool_events("call_1", "write", json!({"path": "denied.txt", "content": "no"})),
+        text_events("done"),
+    ]));
+    let agent = AgentLoop::new(
+        provider,
+        registry_for(&dir),
+        LoopConfig::new("model").with_hooks(&hooks),
+        dir.clone(),
+    );
+    let cancel = Cancellation::new();
+    let (mut rx, handle) = agent.run_in_background(vec![Message::user("write")], cancel);
+    let outcome = handle.await.unwrap();
+    let _ = drain(&mut rx);
+    assert!(!dir.join("denied.txt").exists());
+    assert!(tool_result_text(&outcome.messages).contains("permission hook denied"));
     let _ = std::fs::remove_dir_all(&dir);
 }
