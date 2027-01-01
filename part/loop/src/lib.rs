@@ -11,6 +11,7 @@ pub mod hooks;
 pub mod ladder;
 pub mod long_session;
 pub mod pool;
+pub mod replay;
 pub mod review_bots;
 pub mod routing;
 pub mod second_opinion;

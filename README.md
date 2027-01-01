@@ -74,6 +74,9 @@ writes `config.toml` for you.
 | Approval forwarding to a phone | `[approval_push]` pushes each `permission/request` to an ntfy topic or JSON webhook with a mobile `/approve` link; Approve once / Always allow / Deny on the phone answers the same approval gate, with `--timeout_secs` auto-deny and `approval/pending`, `approval/pushed`, `approval/resolved` events |
 | `tipple git <args>` | Run git commands in the workspace with the `git` args passed through |
 | `tipple sync [run\|status\|pull\|push\|remote <url>]` | Sync settings and sessions across machines through a git remote (`--json` for the summary) |
+| `tipple workspace init\|status\|share\|sessions\|memory\|permissions\|members\|apply` | Team workspace folder for shared sessions, memory, tool permissions, and members (`[workspace] path`) |
+| `tipple multi "<prompt>" [--repo <path>]... [--no-pr] [--json]` | Run one prompt across several repositories and open pull requests linked to one another |
+| `tipple tools [list [--json]\|validate [file]\|new <name>]` | List, validate, or scaffold TOML-defined custom tools from tool files and `[tools.custom]` |
 | `tipple models [provider \| roles \| routes]` | List the provider catalog and configured default, show the model role table and fallbacks, or explain resolved routing policy tiers with reasons |
 | `tipple bench run\|report\|pick` | Score several `provider/model` routes on an eval suite from your repo, rank them by pass rate, cost, and speed, and write the winner into `[roles]` for a role |
 | `tipple local status\|launch\|use` | Local model support for Ollama and llama.cpp servers: probe the endpoint, list models, start `llama-server` with `[local]` GPU offload flags (`gpu_layers`, `ctx_size`, `threads`, `flash_attn`), and point the default provider at the local model |
@@ -125,6 +128,7 @@ writes `config.toml` for you.
 | `tipple bisect --test <cmd>` | Auto-bisect git history in throwaway worktrees to find the breaking commit, with culprit diff and revert hint |
 | `tipple rewind [--list] [--turn <n>] [--no-files] [--session <id>]` | List session turns or rewind the workspace and transcript to the end of an earlier turn |
 | `tipple policy check <read\|write\|exec> <target>` | Dry-run the `[[policy.rules]]` allow/deny globs for a path or command and print the decision and matched rule |
+| `[policy] shell_allowlist_mode` + `shell_allowlist` | Allow configured shell command prefixes or glob patterns to run without asking while everything else asks; denies still win and `tipple policy check exec` shows the matched entry |
 | `tipple undo-tree list\|diff\|restore\|capture` | Per-turn workspace snapshots: list turns, diff a turn or one file, and restore one file or the whole tree to an earlier turn with a conflict report instead of a silent overwrite |
 | `tipple snapshot list\|create\|restore\|delete` | Snapshot the workspace tree and roll back risky shell commands; the loop snapshots automatically before destructive shell commands |
 | `tipple skills [list\|show <name>\|add <git-url>\|remove <name>\|update [name]]` | List, show, install, update, or remove skills; installs pin the fetched commit in the config skills directory |
@@ -523,7 +527,6 @@ command reference, and the generated reference pages in sync.
 - [docs/packages.md](docs/packages.md) — package manager tools for cargo, npm/pnpm/yarn, and pip/uv
 - [docs/runtimes.md](docs/runtimes.md) — runtime detection and toolchain PATH wiring for commands
 - [docs/bootstrap.md](docs/bootstrap.md) — the `toolchain_bootstrap` tool for installing missing toolchains
-| `tipple impact [files...] [--json]` | Map changed files to the tests likely to be affected via test naming conventions and the dependency graph (also the `test_impact` tool) |
 - [docs/safeguard.md](docs/safeguard.md) — the built-in Safeguard safety layer for offensive security requests
 - [docs/code-search.md](docs/code-search.md) — the `code_search` tool and `tipple code-search` symbol index
 - [docs/kernels.md](docs/kernels.md) — the `kernel` tool for persistent python, node, and ruby sessions
@@ -531,7 +534,6 @@ command reference, and the generated reference pages in sync.
 - [docs/docs-lookup.md](docs/docs-lookup.md) — the `docs_lookup` tool for std, crate, and project documentation with citations
 - [docs/data.md](docs/data.md) — the `sql` and `csv` tools for database queries and CSV analysis
 - [docs/notebook.md](docs/notebook.md) — the `notebook` tool for reading and executing Jupyter cells
-- [docs/docs-lookup.md](docs/docs-lookup.md) — the `docs_lookup` tool for std, crate, and project documentation with citations
 - [docs/failure-triage.md](docs/failure-triage.md) — failure classification and the `triage_failure` tool
 - [docs/tool-output.md](docs/tool-output.md) — tool output compression for large results
 - [docs/capabilities.md](docs/capabilities.md) — the `probe_capabilities` tool for context, output limits, and tool-calling support
@@ -547,7 +549,6 @@ command reference, and the generated reference pages in sync.
 - [docs/migrate.md](docs/migrate.md) — `tipple migrate` from CLAUDE.md, Cursor, Copilot, and Codex files
 - [docs/conventions.md](docs/conventions.md) — `tipple conventions` repository conventions discovery
 - [docs/env.md](docs/env.md) — environment recipes in `.tippletree/env.md` and `tipple env`
-- [docs/safeguard.md](docs/safeguard.md) — the built-in Safeguard safety layer for offensive security requests
 - [docs/safe-mode.md](docs/safe-mode.md) — safe mode for untrusted repositories: no network, no installs, confined writes
 - [docs/policy.md](docs/policy.md) — policy presets and the tool-call audit log
 - [docs/secrets.md](docs/secrets.md) — provider keys from 1Password or Bitwarden secret managers
@@ -557,10 +558,7 @@ command reference, and the generated reference pages in sync.
 - [docs/telemetry.md](docs/telemetry.md) — local-only telemetry events and `tipple bug bundle`
 - [docs/smoke.md](docs/smoke.md) — the one-command smoke test for a clean checkout
 - [CHANGELOG.md](CHANGELOG.md) — what shipped in 0.0.1
-- [docs/install.md](docs/install.md), [docs/architecture.md](docs/architecture.md),
-- [docs/repo-map.md](docs/repo-map.md) — repository map: symbols, dependency graph, ranking, tool, CLI, and TUI panel
 - [docs/hotspots.md](docs/hotspots.md) — hotspot analysis: churn and complexity scoring, tool, and CLI
-  [docs/security.md](docs/security.md), [docs/tui-design.md](docs/tui-design.md)
 
 ## Safeguard
 

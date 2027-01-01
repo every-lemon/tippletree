@@ -116,6 +116,21 @@ pub fn validate_config(
         }
     }
 
+    for (index, entry) in config.policy.shell_allowlist.iter().enumerate() {
+        let key = format!("policy.shell_allowlist[{index}]");
+        let trimmed = entry.trim();
+        if trimmed.is_empty() {
+            issues.push(ConfigIssue::error(key, "allowlist entry must not be empty"));
+            continue;
+        }
+        if let Err(err) = Pattern::new(trimmed) {
+            issues.push(ConfigIssue::error(
+                key,
+                format!("invalid allowlist pattern `{trimmed}`: {err}"),
+            ));
+        }
+    }
+
     for (team_name, team) in &config.teams {
         if team_name.trim().is_empty() {
             issues.push(ConfigIssue::error("teams", "team name must not be empty"));
