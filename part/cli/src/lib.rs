@@ -8,6 +8,7 @@ pub mod env_commands;
 pub mod eval_commands;
 pub mod extension_commands;
 pub mod init_commands;
+pub mod local_commands;
 pub mod logging;
 pub mod man;
 pub mod mcp_commands;
@@ -1074,6 +1075,28 @@ pub struct InitArgs {
     pub force: bool,
 }
 
+#[derive(Args, Debug)]
+pub struct LocalArgs {
+    #[command(subcommand)]
+    pub action: Option<LocalAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum LocalAction {
+    #[command(about = "Probe the local model server and show GPU offload settings")]
+    Status {
+        #[arg(long, help = "Print the status as JSON")]
+        json: bool,
+    },
+    #[command(about = "Start the local server with the configured GPU offload flags")]
+    Launch {
+        #[arg(long, help = "Print the server command without starting it")]
+        dry_run: bool,
+    },
+    #[command(about = "Point the default provider and model at the local server")]
+    Use,
+}
+
 #[derive(Subcommand, Debug)]
 pub enum Command {
     #[command(about = "Initialize project or global TippleTree files")]
@@ -1116,6 +1139,8 @@ pub enum Command {
     Config(ConfigArgs),
     #[command(about = "List, add, remove, or test MCP servers")]
     Mcp(McpArgs),
+    #[command(about = "Inspect or launch a local Ollama or llama.cpp model server")]
+    Local(LocalArgs),
     #[command(about = "List or show built-in and user-defined agents")]
     Agent(AgentArgs),
     #[command(about = "Diagnose the installation and environment")]
@@ -4988,6 +5013,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Update(args)) => with_runtime(update_command(args)),
         Some(Command::Config(args)) => config_command(args),
         Some(Command::Mcp(args)) => with_runtime(mcp_commands::mcp_command(args)),
+        Some(Command::Local(args)) => with_runtime(local_commands::local_command(args)),
         Some(Command::Agent(args)) => agent_commands::agent_command(args),
         Some(Command::Notify(args)) => notify::notify_command(args),
         Some(Command::Doctor) => {

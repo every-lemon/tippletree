@@ -54,6 +54,15 @@ First release of TippleTree, a terminal coding agent.
   `tipple keys preset list|<name>|default`; function keys `f1`–`f12` are
   accepted in chords, and `tipple config set keys.preset <name>` validates the
   preset name.
+- Local model support: the keyless `llamacpp` provider joins `ollama` for
+  llama.cpp `llama-server` and Ollama servers, with a `[local]` config table
+  (`runtime`, `base_url`, `model`, `model_path`, `binary`, `gpu_layers`,
+  `ctx_size`, `threads`, `flash_attn`, `extra_args`) that sets the local
+  endpoint and GPU offload flags; `tipple local status [--json]` probes the
+  server and shows models, loaded VRAM, and offload settings, `tipple local
+  launch [--dry-run]` starts `llama-server` with `-ngl`, `--ctx-size`, `-t`,
+  and `--flash-attn` (or `ollama serve` with `OLLAMA_HOST`), and `tipple local
+  use` routes the default provider and model at the local server.
 - `tipple commit` with a built-in secret scan: blocks commits when the staged
   diff contains AWS keys, GitHub/Slack/Stripe/OpenAI/Anthropic/Google/npm
   tokens, JWTs, private key blocks, or high-entropy `password`/`token`/`secret`
