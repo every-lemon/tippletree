@@ -5,6 +5,7 @@ pub mod bootstrap;
 pub mod browser;
 pub mod build_fix;
 pub mod capability;
+pub mod code_search;
 pub mod commit;
 pub mod csv;
 pub mod debug;
@@ -119,6 +120,7 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(ast::AstSearchTool),
         Arc::new(repo_map::RepoMapTool),
         Arc::new(ast::AstEditTool),
+        Arc::new(code_search::CodeSearchTool),
         Arc::new(browser::BrowserTool::new()),
         Arc::new(docs_lookup::DocsLookupTool),
         Arc::new(csv::CsvTool),

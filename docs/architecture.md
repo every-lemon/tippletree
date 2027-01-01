@@ -110,7 +110,7 @@ Built-in tools registered in `ToolRegistry`:
 - Files: `read`, `read_image`, `write`, `edit`, `apply_patch`, and `patch`
   (review-first, conflict-checked, atomic multi-file unified diffs; see
   [patch.md](patch.md))
-- Search: `glob`, `grep`
+- Search: `glob`, `grep`, `code_search` (tree-sitter symbol index with ranked search over symbols, paths, and contents, cached and rebuilt incrementally)
 - Execution: `shell`, `kernel` (long-lived python/node/ruby sessions with persistent state, timeouts, restart, and close)
 - Data: `sql` (SQLite via python3, PostgreSQL via `psql`, MySQL via `mysql`) and `csv` (summaries, previews, filters, sorting)
 - Data: `notebook` (read and execute Jupyter `.ipynb` cells with the local `python3`, writing captured outputs back)

@@ -9,6 +9,7 @@ pub mod capability;
 pub mod changelog;
 pub mod checkpoint;
 pub mod ci_watch;
+pub mod code_index;
 pub mod commit;
 pub mod commit_style;
 pub mod conventions;
