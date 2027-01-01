@@ -341,11 +341,13 @@ mod tests {
 
     #[test]
     fn server_start_rejects_invalid_routes() {
-        let err = MockServer::start(vec![MockRoute {
+        let err = match MockServer::start(vec![MockRoute {
             path: "users".to_string(),
             ..MockRoute::default()
-        }])
-        .unwrap_err();
+        }]) {
+            Ok(_) => panic!("an invalid route should not start a server"),
+            Err(err) => err,
+        };
         assert!(err.contains("must start with `/`"), "{err}");
     }
 
