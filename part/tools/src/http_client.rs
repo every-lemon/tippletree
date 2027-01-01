@@ -638,7 +638,7 @@ pub fn parse_param_overrides(pairs: &[String]) -> Result<BTreeMap<String, String
         if key.is_empty() {
             return Err(format!("parameter `{pair}` is missing its name before `=`"));
         }
-        params.insert(key.to_string(), value.to_string());
+        params.insert(key.to_string(), value.trim().to_string());
     }
     Ok(params)
 }
