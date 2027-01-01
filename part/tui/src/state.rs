@@ -219,16 +219,18 @@ pub enum SideTab {
     Todo,
     Usage,
     Git,
+    Sessions,
 }
 
 impl SideTab {
     pub fn from_index(index: usize) -> Self {
-        match index % 5 {
+        match index % 6 {
             0 => SideTab::Files,
             1 => SideTab::Diff,
             2 => SideTab::Todo,
             3 => SideTab::Usage,
-            _ => SideTab::Git,
+            4 => SideTab::Git,
+            _ => SideTab::Sessions,
         }
     }
 
@@ -239,6 +241,7 @@ impl SideTab {
             SideTab::Todo => 2,
             SideTab::Usage => 3,
             SideTab::Git => 4,
+            SideTab::Sessions => 5,
         }
     }
 
@@ -249,6 +252,7 @@ impl SideTab {
             SideTab::Todo => "Todo",
             SideTab::Usage => "Usage",
             SideTab::Git => "Git",
+            SideTab::Sessions => "Sessions",
         }
     }
 }
@@ -661,7 +665,7 @@ impl SessionTab {
             .map(str::trim)
             .filter(|title| !title.is_empty())
         {
-            return tab_label_text(title, 24);
+            return tab_label_text(title, 36);
         }
         if let Some(prompt) = self
             .messages
@@ -675,11 +679,11 @@ impl SessionTab {
                 .unwrap_or("")
                 .trim();
             if !line.is_empty() {
-                return tab_label_text(line, 24);
+                return tab_label_text(line, 36);
             }
         }
         if !self.input.trim().is_empty() {
-            return tab_label_text(self.input.trim(), 24);
+            return tab_label_text(self.input.trim(), 36);
         }
         if self.session_id.is_empty() {
             "New session".to_string()
@@ -910,6 +914,7 @@ pub enum AppEvent {
     },
     UsageLedger(crate::usage::UsageView),
     PermissionsLoaded(Vec<PermissionEntry>),
+    McpStatus(usize),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1010,6 +1015,7 @@ pub struct TuiState {
     pub approval: Option<ApprovalPrompt>,
     pub review: Option<ReviewPrompt>,
     pub long_session: Option<LongSessionView>,
+    pub mcp_configured: usize,
     pub session_id: String,
     pub session_picker: Option<SessionPicker>,
     pub sessions: Vec<SessionEntry>,
@@ -1032,6 +1038,7 @@ pub struct TuiState {
     pub quit: bool,
     pub had_user_message: bool,
     pub info: Option<String>,
+    pub toast_started_ms: u64,
     pub mouse_enabled: bool,
     pub reduced_motion: bool,
     pub prefs_dirty: bool,
@@ -1151,6 +1158,7 @@ impl TuiState {
             approval: None,
             review: None,
             long_session: None,
+            mcp_configured: 0,
             session_id: String::new(),
             session_picker: None,
             sessions: Vec::new(),
@@ -1173,6 +1181,7 @@ impl TuiState {
             quit: false,
             had_user_message: false,
             info: None,
+            toast_started_ms: 0,
             mouse_enabled: true,
             reduced_motion: false,
             prefs_dirty: false,
@@ -2272,6 +2281,20 @@ impl TuiState {
     }
 
     pub fn apply(&mut self, event: Event) -> Vec<Effect> {
+        let previous_info = self.info.clone();
+        let effects = self.apply_inner(event);
+        if self.info != previous_info && self.info.is_some() {
+            self.toast_started_ms = self.elapsed_ms;
+        }
+        if self.info.is_some()
+            && self.elapsed_ms.saturating_sub(self.toast_started_ms) > 6_000
+        {
+            self.info = None;
+        }
+        effects
+    }
+
+    fn apply_inner(&mut self, event: Event) -> Vec<Effect> {
         match event {
             Event::Tick(dt) => {
                 self.elapsed_ms = self.elapsed_ms.saturating_add(dt);
@@ -2723,6 +2746,9 @@ impl TuiState {
             }
             AppEvent::UsageLedger(view) => {
                 self.usage = Some(view);
+            }
+            AppEvent::McpStatus(count) => {
+                self.mcp_configured = count;
             }
             AppEvent::PermissionsLoaded(entries) => {
                 self.permissions = entries;
@@ -3274,12 +3300,42 @@ impl TuiState {
         }
         if self.leader_pending {
             self.leader_pending = false;
-            if matches!(key.code, KeyCode::Char('p') | KeyCode::Char('P'))
-                && !key.modifiers.contains(KeyModifiers::CONTROL)
-            {
-                self.open_command_palette();
-            }
-            return Vec::new();
+            return match key.code {
+                KeyCode::Char('p') | KeyCode::Char('P') => {
+                    self.open_command_palette();
+                    Vec::new()
+                }
+                KeyCode::Char('m') | KeyCode::Char('M') => {
+                    self.model_picker = Some(ModelPicker {
+                        filter: String::new(),
+                        selected: 0,
+                    });
+                    Vec::new()
+                }
+                KeyCode::Char('n') | KeyCode::Char('N') => self.execute_command("/new"),
+                KeyCode::Char('s') | KeyCode::Char('S') => self.execute_command("/sessions"),
+                KeyCode::Char('a') | KeyCode::Char('A') => self.cycle_agent(),
+                KeyCode::Char('b') | KeyCode::Char('B') => {
+                    self.sidebar_open = !self.sidebar_open;
+                    if self.sidebar_open && self.tab == SideTab::Usage {
+                        return vec![Effect::RefreshUsage];
+                    }
+                    Vec::new()
+                }
+                KeyCode::Char('t') | KeyCode::Char('T') => self.execute_command("/theme"),
+                KeyCode::Char('?') | KeyCode::Char('/') => {
+                    self.help_open = true;
+                    Vec::new()
+                }
+                KeyCode::Esc => Vec::new(),
+                _ => {
+                    self.info = Some(
+                        "leader: p palette · m model · n new · s sessions · a agent · b sidebar · t theme · ? help"
+                            .to_string(),
+                    );
+                    Vec::new()
+                }
+            };
         }
         if self.command_palette.is_some() {
             return self.handle_command_palette_key(key);
@@ -3304,12 +3360,12 @@ impl TuiState {
             self.settings_selected = 0;
             return Vec::new();
         }
-        if key.modifiers.contains(KeyModifiers::CONTROL)
-            && matches!(key.code, KeyCode::Char('x') | KeyCode::Char('X'))
-            && self.model_picker.is_none()
-        {
+        if self.keymap.matches(Action::Leader, &key) && self.model_picker.is_none() {
             self.leader_pending = true;
-            self.info = Some("leader: p command palette".to_string());
+            self.info = Some(
+                "leader: p palette · m model · n new · s sessions · a agent · b sidebar · t theme · ? help"
+                    .to_string(),
+            );
             return Vec::new();
         }
         if self.review.is_some() {
@@ -3707,6 +3763,10 @@ impl TuiState {
         }
         if self.keymap.matches(Action::GitTab, &key) {
             self.tab = SideTab::Git;
+            return Vec::new();
+        }
+        if self.keymap.matches(Action::SessionsTab, &key) {
+            self.tab = SideTab::Sessions;
             return Vec::new();
         }
         if self.keymap.matches(Action::VisualMode, &key) {
@@ -5081,11 +5141,11 @@ impl TuiState {
                         return Vec::new();
                     }
                     if point_in(sidebar, col, row) {
-                        let tab_row = sidebar.y + 1;
+                        let tab_row = sidebar.y + 2;
                         if row == tab_row && sidebar.width > 2 {
                             let inner_x = col.saturating_sub(sidebar.x + 1);
                             let inner_w = sidebar.width.saturating_sub(2).max(1);
-                            let index = (inner_x as usize * 5 / inner_w as usize).min(4);
+                            let index = (inner_x as usize * 6 / inner_w as usize).min(5);
                             self.tab = SideTab::from_index(index);
                             if self.tab == SideTab::Usage {
                                 return vec![Effect::RefreshUsage];
@@ -6049,13 +6109,13 @@ mod tests {
         state.apply(mouse(
             MouseEventKind::Down(MouseButton::Left),
             sidebar.x + 2,
-            sidebar.y + 1,
+            sidebar.y + 2,
         ));
         assert_eq!(state.tab, SideTab::Files);
         state.apply(mouse(
             MouseEventKind::Down(MouseButton::Left),
-            sidebar.x + sidebar.width / 2 + 1,
-            sidebar.y + 1,
+            sidebar.x + 1 + (sidebar.width - 2) / 3,
+            sidebar.y + 2,
         ));
         assert_eq!(state.tab, SideTab::Todo);
         state.apply(mouse(
@@ -6265,6 +6325,27 @@ mod tests {
             .push(Message::new(Role::User, "a very long first prompt that will be shortened"));
         let labels = state.tab_labels();
         assert!(labels.iter().any(|(label, _, _)| label.ends_with('…')));
+    }
+
+    #[test]
+    fn leader_chords_open_model_sessions_and_sidebar() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.apply(Event::Key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Char('x'),
+            crossterm::event::KeyModifiers::CONTROL,
+        )));
+        assert!(state.leader_pending);
+        state.apply(key(KeyCode::Char('m')));
+        assert!(state.model_picker.is_some());
+        state.model_picker = None;
+        state.apply(Event::Key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Char('x'),
+            crossterm::event::KeyModifiers::CONTROL,
+        )));
+        let before = state.sidebar_open;
+        state.apply(key(KeyCode::Char('b')));
+        assert_ne!(state.sidebar_open, before);
     }
 
     #[test]

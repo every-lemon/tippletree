@@ -90,6 +90,31 @@ pub fn draw(frame: &mut Frame, state: &mut TuiState) {
         draw_sidebar(frame, state, sidebar);
     }
     draw_overlays(frame, state, area, rects);
+    draw_toast(frame, state, area);
+}
+
+fn draw_toast(frame: &mut Frame, state: &TuiState, area: Rect) {
+    let Some(info) = &state.info else {
+        return;
+    };
+    let theme = state.theme;
+    let max_width = area.width.saturating_sub(4).min(64).max(8) as usize;
+    let text = format!(" {} ", truncate_display(info, max_width.saturating_sub(2)));
+    let width = (text.chars().count() as u16).min(area.width.max(1));
+    let x = area.x + area.width.saturating_sub(width + 2);
+    let y = area.y + 1;
+    let toast = Rect::new(x, y, width, 1);
+    frame.render_widget(Clear, toast);
+    frame.render_widget(
+        Paragraph::new(Span::styled(
+            text,
+            Style::default()
+                .fg(theme.selected_fg)
+                .bg(theme.accent)
+                .add_modifier(Modifier::BOLD),
+        )),
+        toast,
+    );
 }
 
 fn color_parts(color: Color) -> (f32, f32, f32) {
@@ -145,8 +170,18 @@ fn draw_tab_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
         Style::default().fg(theme.accent).add_modifier(Modifier::BOLD),
     );
     let separator = Span::styled("│ ", Style::default().fg(theme.muted));
-    let mut left_spans = vec![brand, separator.clone()];
+    let hint_text = if area.width >= 100 {
+        " [Ctrl+T] tab [Ctrl+W] close [Ctrl+B] sidebar "
+    } else {
+        " ^T tab ^W close ^B side "
+    };
+    let hint_width = hint_text.chars().count() as u16;
+    let tab_space = area.width.saturating_sub(18 + hint_width);
     let tabs = state.tab_labels();
+    let label_budget = (tab_space as usize / tabs.len().max(1))
+        .saturating_sub(4)
+        .clamp(8, 36);
+    let mut left_spans = vec![brand, separator.clone()];
     for (index, (label, active, streaming)) in tabs.iter().enumerate() {
         let marker = if *streaming {
             "◐"
@@ -164,7 +199,7 @@ fn draw_tab_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
             Style::default().fg(theme.muted)
         };
         left_spans.push(Span::styled(
-            format!("{marker}{} {} ", index + 1, label),
+            format!("{marker}{} {} ", index + 1, truncate_display(label, label_budget)),
             style,
         ));
     }
@@ -174,10 +209,7 @@ fn draw_tab_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
             Style::default().fg(theme.warning),
         ));
     }
-    let hint = Span::styled(
-        " [Ctrl+T] tab [Ctrl+W] close [Ctrl+B] sidebar ",
-        Style::default().fg(theme.muted),
-    );
+    let hint = Span::styled(hint_text, Style::default().fg(theme.muted));
     let left = Line::from(left_spans);
     let right_width = (hint.width() as u16).min(area.width);
     let left_area = Rect::new(
@@ -1107,11 +1139,10 @@ fn splash_lines(state: &TuiState, width: u16) -> Vec<Line> {
     spans.extend(shimmer_spans(title, phase, &theme));
     spans.push(Span::raw("  ✻"));
     let subtitle = format!(
-        "{}  TippleTree · protocol v{} · offline-ready",
-        state.spinner_frame(),
+        "TippleTree · protocol v{} · offline-ready",
         tipple_core::protocol::PROTOCOL_VERSION
     );
-    let tagline = "Type a prompt and press Enter. / commands · @ files · Esc or q quits.";
+    let tagline = "Type a prompt · / commands · @ files · Ctrl+P palette · ? help";
     let rule = "─".repeat(width.saturating_sub(6).min(34) as usize);
     lines.push(Line::from(spans));
     lines.push(Line::from(Span::styled(
@@ -1481,13 +1512,15 @@ fn fit_status_segments(
 
 fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
     let theme = state.theme;
+    let compact = area.width < 110;
+    let sep = if compact { " " } else { "  " };
     let bg = Style::default().bg(theme.background).fg(theme.foreground);
     frame.render_widget(Block::default().style(bg), area);
     let (state_span, state_color) = if state.is_streaming() {
         let pulse = state.pulse_phase();
         let glyph = if pulse > 0.66 { "◉" } else { "●" };
         (
-            format!(" {glyph} streaming  "),
+            format!(" {glyph} streaming{sep}"),
             fade_color(theme.accent, 0.55 + 0.45 * pulse),
         )
     } else if state.completion_active() {
@@ -1500,7 +1533,7 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
             fade_color(theme.success, 1.0 - progress * 0.6),
         )
     } else {
-        (" ○ idle  ".to_string(), theme.foreground)
+        (format!(" ○ idle{sep}"), theme.foreground)
     };
     let cost = state.cost_micros as f64 / 1_000_000.0;
     let right_segments = vec![
@@ -1531,14 +1564,22 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
             Span::styled(format!("${cost:.4}"), status_cost_style(state)),
         ),
         (
-            15u8,
+            45u8,
             Span::styled(
-                "  [Tab] focus  [Ctrl+C] quit ",
+                if compact {
+                    " Tab ^C "
+                } else {
+                    "  [Tab] focus  [Ctrl+C] quit "
+                },
                 Style::default().fg(theme.muted),
             ),
         ),
     ];
-    let right_budget = (area.width / 2).max(12);
+    let right_budget = if compact {
+        (area.width / 4).max(16)
+    } else {
+        (area.width / 2).max(12)
+    };
     let right_spans = fit_status_segments(right_segments, right_budget);
     let right_width: u16 = right_spans.iter().map(|span| span.width() as u16).sum();
     let mut left_segments: Vec<(u8, Span)> = vec![
@@ -1554,14 +1595,14 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
         (
             95,
             Span::styled(
-                format!(" {}/{}  ", state.provider, state.model),
+                format!(" {}/{}{sep}", state.provider, state.model),
                 Style::default().fg(theme.foreground),
             ),
         ),
         (
             90,
             Span::styled(
-                format!("{} ", state.agent),
+                format!("{}{sep}", state.agent),
                 Style::default()
                     .fg(theme.background)
                     .bg(theme.accent)
@@ -1571,7 +1612,7 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
         (
             85,
             Span::styled(
-                format!("{} ", state.permission_mode),
+                format!("{}{sep}", state.permission_mode),
                 Style::default()
                     .fg(theme.background)
                     .bg(match state.permission_mode.as_str() {
@@ -1601,44 +1642,53 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
             ));
         }
     }
+    let session_title = state.session_title().unwrap_or_else(|| {
+        if state.session_id.is_empty() {
+            "new".to_string()
+        } else {
+            state.session_id.chars().take(8).collect()
+        }
+    });
+    let session_text = if compact {
+        format!("s:{}{sep}", truncate_display(&session_title, 8))
+    } else {
+        format!("  session {session_title}{sep}")
+    };
     left_segments.push((
-        35,
-        Span::styled(
-            format!(
-                "  session {}  ",
-                state.session_title().unwrap_or_else(|| {
-                    if state.session_id.is_empty() {
-                        "new".to_string()
-                    } else {
-                        state.session_id.clone()
-                    }
-                })
+        88,
+        Span::styled(session_text, Style::default().fg(theme.muted)),
+    ));
+    if !compact {
+        left_segments.push((
+            30,
+            Span::styled(
+                format!("{}{sep}", state.workspace_name()),
+                Style::default().fg(theme.accent),
             ),
-            Style::default().fg(theme.muted),
-        ),
-    ));
+        ));
+    }
+    let cwd_label = state.cwd_label();
+    let cwd_text = if compact {
+        let short = cwd_label
+            .rsplit('/')
+            .find(|part| !part.is_empty())
+            .unwrap_or(cwd_label.as_str());
+        format!("{}{sep}", truncate_display(short, 10))
+    } else {
+        format!("{cwd_label}{sep}")
+    };
     left_segments.push((
-        30,
-        Span::styled(
-            format!("{}  ", state.workspace_name()),
-            Style::default().fg(theme.accent),
-        ),
-    ));
-    left_segments.push((
-        20,
-        Span::styled(
-            format!("{}  ", state.cwd_label()),
-            Style::default().fg(theme.muted),
-        ),
+        86,
+        Span::styled(cwd_text, Style::default().fg(theme.muted)),
     ));
     if let Some(branch) = &state.git_branch {
         left_segments.push((
             94,
             Span::styled(
                 if state.git_dirty > 0 {
-                    format!("{branch} ±{}  ", state.git_dirty)
+                    format!("{branch} ±{}{sep}", state.git_dirty)
                 } else {
-                    format!("{branch}  ")
+                    format!("{branch}{sep}")
                 },
                 Style::default().fg(theme.tool),
             ),
@@ -1758,6 +1808,13 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line> {
                 )));
             }
             for entry in &state.files {
+                if state
+                    .touched_files
+                    .iter()
+                    .any(|touched| touched == &entry.path)
+                {
+                    continue;
+                }
                 let mark = entry.status.unwrap_or(' ');
                 let mark_style = match mark {
                     'M' => Style::default().fg(theme.warning),
@@ -1832,6 +1889,35 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line> {
                         lines.push(Line::from(Span::styled(format!("       {chunk}"), style)));
                     }
                 }
+            }
+        }
+        SideTab::Sessions => {
+            if state.sessions.is_empty() {
+                lines.push(Line::from(Span::styled(
+                    "  no sessions yet",
+                    Style::default().fg(theme.muted),
+                )));
+            }
+            for entry in &state.sessions {
+                let title = entry
+                    .title
+                    .as_deref()
+                    .unwrap_or("Untitled session");
+                lines.push(Line::from(Span::styled(
+                    format!("  {}", truncate_display(title, width.saturating_sub(4))),
+                    Style::default()
+                        .fg(theme.foreground)
+                        .add_modifier(Modifier::BOLD),
+                )));
+                lines.push(Line::from(Span::styled(
+                    format!(
+                        "    {} · {} msgs · {}",
+                        format_timestamp(entry.updated_at),
+                        entry.messages,
+                        entry.model
+                    ),
+                    Style::default().fg(theme.muted),
+                )));
             }
         }
         SideTab::Git => {
@@ -2104,6 +2190,21 @@ fn draw_sidebar(frame: &mut Frame, state: &TuiState, area: Rect) {
         return;
     }
     let active = state.tab;
+    let header_text = format!(
+        " {} · {}/{} · MCP {} ",
+        state.agent, state.provider, state.model, state.mcp_configured
+    );
+    let header_area = Rect::new(inner.x, inner.y, inner.width, 1);
+    frame.render_widget(
+        Paragraph::new(Span::styled(
+            truncate_display(&header_text, inner.width as usize),
+            Style::default().fg(theme.accent).add_modifier(Modifier::BOLD),
+        )),
+        header_area,
+    );
+    if inner.height <= 1 {
+        return;
+    }
     let mut tab_spans: Vec<Span> = Vec::new();
     for tab in [
         SideTab::Files,
@@ -2111,6 +2212,7 @@ fn draw_sidebar(frame: &mut Frame, state: &TuiState, area: Rect) {
         SideTab::Todo,
         SideTab::Usage,
         SideTab::Git,
+        SideTab::Sessions,
     ] {
         let style = if tab == active {
             Style::default()
@@ -2123,12 +2225,12 @@ fn draw_sidebar(frame: &mut Frame, state: &TuiState, area: Rect) {
         tab_spans.push(Span::styled(format!(" {} ", tab.label()), style));
         tab_spans.push(Span::styled("│", Style::default().fg(theme.muted)));
     }
-    let tab_area = Rect::new(inner.x, inner.y, inner.width, 1);
+    let tab_area = Rect::new(inner.x, inner.y + 1, inner.width, 1);
     frame.render_widget(Paragraph::new(Line::from(tab_spans)), tab_area);
-    if inner.height <= 1 {
+    if inner.height <= 2 {
         return;
     }
-    let content_area = Rect::new(inner.x, inner.y + 1, inner.width, inner.height - 1);
+    let content_area = Rect::new(inner.x, inner.y + 2, inner.width, inner.height - 2);
     let content = sidebar_content(state, inner.width as usize);
     let total = content.len();
     let viewport = content_area.height as usize;
@@ -4576,6 +4678,15 @@ mod tests {
     }
 
     #[test]
+    fn splash_hint_mentions_commands_and_help() {
+        let mut state = TuiState::new();
+        let text = render(&mut state, 100, 30);
+        assert!(text.contains("/ commands"));
+        assert!(text.contains("? help"));
+        assert!(text.contains("offline-ready"));
+    }
+
+    #[test]
     fn splash_renders_terminal_mark() {
         let art = terminal_art();
         assert!(art.iter().any(|row| row.contains('█')));
@@ -4847,6 +4958,79 @@ mod tests {
         assert!(text.contains("Enter open"));
         state.workspace_picker = None;
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn compact_status_bar_keeps_session_cwd_agent_and_branch() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.session_id = "abc12345".to_string();
+        state.provider = "demo".to_string();
+        state.model = "demo-model".to_string();
+        state.apply(Event::App(AppEvent::GitContext {
+            cwd: "/work/tippletree/part/tui".to_string(),
+            branch: Some("main".to_string()),
+            dirty: 1,
+        }));
+        let text = render(&mut state, 80, 24);
+        assert!(text.contains("general"));
+        assert!(text.contains("ask"));
+        assert!(text.contains("main ±1"));
+        assert!(text.contains("s:abc12345"));
+        assert!(text.contains("tui"));
+    }
+
+    #[test]
+    fn sidebar_sessions_and_context_header_render() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.sidebar_open = true;
+        state.tab = SideTab::Sessions;
+        state.provider = "demo".to_string();
+        state.model = "demo-model".to_string();
+        state.apply(Event::App(AppEvent::McpStatus(2)));
+        state.apply(Event::App(AppEvent::SessionsLoaded(vec![
+            crate::state::SessionEntry {
+                id: "abc".to_string(),
+                title: Some("Fix compile".to_string()),
+                model: "claude-sonnet".to_string(),
+                messages: 3,
+                updated_at: 1_700_000_000_000,
+            },
+        ])));
+        let text = render(&mut state, 120, 30);
+        assert!(text.contains("general"));
+        assert!(text.contains("demo/demo-model"));
+        assert!(text.contains("MCP 2"));
+        assert!(text.contains("Fix compile"));
+        assert!(text.contains("2023-11-14"));
+    }
+
+    #[test]
+    fn files_tab_deduplicates_touched_paths() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.sidebar_open = true;
+        state.tab = SideTab::Files;
+        state.touched_files = vec!["tipple-demo.md".to_string()];
+        state.files = vec![FileEntry {
+            path: "tipple-demo.md".to_string(),
+            status: Some('?'),
+        }];
+        let text = render(&mut state, 120, 30);
+        assert_eq!(text.matches("tipple-demo.md").count(), 1);
+    }
+
+    #[test]
+    fn toast_renders_and_expires() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.info = Some("copied 12 chars".to_string());
+        let text = render(&mut state, 100, 30);
+        assert!(text.contains("copied 12 chars"));
+        state.apply(Event::Tick(7_000));
+        let text = render(&mut state, 100, 30);
+        assert!(!text.contains("copied 12 chars"));
     }
 
     #[test]

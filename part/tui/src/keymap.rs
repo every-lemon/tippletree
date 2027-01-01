@@ -136,6 +136,7 @@ impl Chord {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     Quit,
+    Leader,
     CommandPalette,
     NewTab,
     CloseTab,
@@ -160,6 +161,7 @@ pub enum Action {
     TodoTab,
     UsageTab,
     GitTab,
+    SessionsTab,
     OpenFile,
 }
 
@@ -170,8 +172,9 @@ pub struct ActionSpec {
     pub description: &'static str,
 }
 
-pub const ACTIONS: [ActionSpec; 26] = [
+pub const ACTIONS: [ActionSpec; 28] = [
     ActionSpec { action: Action::Quit, name: "quit", default: "ctrl+c", description: "Cancel streaming turn or quit" },
+    ActionSpec { action: Action::Leader, name: "leader", default: "ctrl+x", description: "Leader prefix: p palette, m model, n new, s sessions, a agent, b sidebar, t theme, ? help" },
     ActionSpec { action: Action::CommandPalette, name: "command_palette", default: "ctrl+p", description: "Open the command palette" },
     ActionSpec { action: Action::NewTab, name: "new_tab", default: "ctrl+t", description: "Open a new session tab" },
     ActionSpec { action: Action::CloseTab, name: "close_tab", default: "ctrl+w", description: "Close the current tab" },
@@ -196,6 +199,7 @@ pub const ACTIONS: [ActionSpec; 26] = [
     ActionSpec { action: Action::TodoTab, name: "todo_tab", default: "3", description: "Show Todo panel tab" },
     ActionSpec { action: Action::UsageTab, name: "usage_tab", default: "4", description: "Show Usage panel tab" },
     ActionSpec { action: Action::GitTab, name: "git_tab", default: "5", description: "Show Git panel tab" },
+    ActionSpec { action: Action::SessionsTab, name: "sessions_tab", default: "6", description: "Show Sessions panel tab" },
     ActionSpec { action: Action::OpenFile, name: "open_file", default: "o", description: "Open selected transcript file reference" },
 ];
 
