@@ -31,7 +31,10 @@ pub use long_session::{
     load_state as load_long_session_state, now_ms, run_long_session, state_path as long_state_path,
     LongSessionOptions, LongSessionOutcome, LongSessionState, GOAL_MARKER,
 };
-pub use routing::{reasoning_budget, resolve_role_routes, ModelRole, Route};
+pub use routing::{
+    explain_role_routes, reasoning_budget, resolve_role_routes, resolve_role_routes_with_policy,
+    ModelRole, Route, RouteDecision,
+};
 pub use second_opinion::{
     append_override, collect_workspace_diff, log_override, override_log_path, reviewer_routes,
     run_second_opinion, run_second_opinion_with_checklist, should_run, SecondOpinionFinding,
