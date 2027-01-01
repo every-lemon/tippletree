@@ -36,5 +36,7 @@ jobs:
         run: cargo clippy --workspace --all-targets
       - name: Test
         run: cargo test --workspace
+      - name: Docs reference drift
+        run: cargo test -p tipple-cli --test docs_reference
       - name: Core hardening check
         run: python3 scripts/check-core-panics.py
