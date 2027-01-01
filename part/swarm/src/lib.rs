@@ -45,17 +45,56 @@ fn swarm_root() -> PathBuf {
 
 struct LockGuard {
     path: PathBuf,
+    token: String,
 }
 
 impl Drop for LockGuard {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
+        if let Ok(existing) = fs::read_to_string(&self.path) {
+            if existing.trim() == self.token {
+                let _ = fs::remove_file(&self.path);
+            }
+        }
+    }
+}
+
+const LOCK_TIMEOUT: Duration = Duration::from_secs(5);
+
+fn lock_token() -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    format!("{}-{nanos}", std::process::id())
+}
+
+fn lock_owner_alive(path: &Path) -> bool {
+    let Ok(content) = fs::read_to_string(path) else {
+        return true;
+    };
+    let Some(pid) = content
+        .trim()
+        .split('-')
+        .next()
+        .and_then(|value| value.parse::<u32>().ok())
+    else {
+        return true;
+    };
+    #[cfg(target_os = "linux")]
+    {
+        Path::new(&format!("/proc/{pid}")).exists()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = pid;
+        true
     }
 }
 
 fn acquire_lock(root: &Path) -> Result<LockGuard, SwarmError> {
     fs::create_dir_all(root).map_err(|err| SwarmError::Io(err.to_string()))?;
     let path = root.join(".lock");
+    let token = lock_token();
     let started = std::time::Instant::now();
     loop {
         match fs::OpenOptions::new()
@@ -64,11 +103,17 @@ fn acquire_lock(root: &Path) -> Result<LockGuard, SwarmError> {
             .open(&path)
         {
             Ok(mut file) => {
-                let _ = writeln!(file, "{}", std::process::id());
-                return Ok(LockGuard { path });
+                let _ = writeln!(file, "{token}");
+                return Ok(LockGuard { path, token });
             }
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
-                if started.elapsed() > Duration::from_secs(5) {
+                if started.elapsed() > LOCK_TIMEOUT {
+                    if lock_owner_alive(&path) {
+                        return Err(SwarmError::Conflict(format!(
+                            "swarm store is locked by another writer ({})",
+                            path.display()
+                        )));
+                    }
                     let _ = fs::remove_file(&path);
                     continue;
                 }
@@ -480,6 +525,49 @@ mod tests {
         ));
         fs::create_dir_all(&path).unwrap();
         path
+    }
+
+    #[test]
+    fn lock_is_not_stolen_from_a_live_owner() {
+        let root = temp_root("live-lock");
+        let path = root.join(".lock");
+        fs::write(&path, format!("{}-0\n", std::process::id())).unwrap();
+        let result = acquire_lock(&root);
+        assert!(
+            matches!(result, Err(SwarmError::Conflict(_))),
+            "a live lock must not be stolen"
+        );
+        assert!(path.exists(), "the live lock file must stay in place");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn lock_reclaims_a_dead_owners_lock_and_releases_its_own() {
+        let root = temp_root("stale-lock");
+        let path = root.join(".lock");
+        fs::write(&path, "4294967295-0\n").unwrap();
+        let guard = acquire_lock(&root).expect("a dead owner's lock is reclaimed");
+        let held = fs::read_to_string(&path).unwrap();
+        assert_ne!(held.trim(), "4294967295-0");
+        drop(guard);
+        assert!(!path.exists(), "the guard removes its own lock on drop");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn guard_leaves_another_owners_lock_alone() {
+        let root = temp_root("other-lock");
+        let path = root.join(".lock");
+        fs::write(&path, "other-owner\n").unwrap();
+        drop(LockGuard {
+            path: path.clone(),
+            token: "mine-1".to_string(),
+        });
+        assert!(
+            path.exists(),
+            "dropping a guard must not delete a lock it does not own"
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
