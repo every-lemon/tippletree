@@ -91,6 +91,8 @@ decision = "deny"
 | `name` | optional rule label used in messages and the dry run |
 | `reason` | optional explanation printed with the decision |
 
+An `exec` allow rule also inspects path-like arguments in the command. If any path matches a `read` or `write` deny rule, the shell call is denied. Paths that expand outside the workspace through `$HOME`, `${HOME}`, or `~`, and paths with unresolved variable expansions, ask for approval instead of running under an exec allow rule.
+
 Rules are evaluated for every read, write, and exec tool call. A matching
 `deny` rule always wins over a matching `allow` rule; when no rule matches, the
 normal permission defaults apply. Paths are normalized against the workspace
