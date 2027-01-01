@@ -94,16 +94,11 @@ pub fn next_start_ms(spec: &str, now_ms: u64) -> u64 {
     }
     if let Some(rest) = spec.strip_prefix("in ") {
         let rest = rest.trim();
-        let (value, unit) = rest.split_at(rest.len().saturating_sub(1));
-        if let Ok(value) = value.trim().parse::<u64>() {
-            let multiplier = match unit {
-                "s" => 1_000,
-                "m" => 60_000,
-                "h" => 3_600_000,
-                _ => 0,
-            };
-            if multiplier > 0 {
-                return now_ms + value * multiplier;
+        for (suffix, multiplier) in [("s", 1_000u64), ("m", 60_000), ("h", 3_600_000)] {
+            if let Some(value) = rest.strip_suffix(suffix) {
+                if let Ok(value) = value.trim().parse::<u64>() {
+                    return now_ms.saturating_add(value.saturating_mul(multiplier));
+                }
             }
         }
     }
@@ -512,5 +507,14 @@ mod tests {
         assert_eq!(next_start_ms("in 2m", now), now + 120_000);
         let target = next_start_ms("23:59", now);
         assert!(target > now);
+    }
+
+    #[test]
+    fn start_at_ignores_non_ascii_and_overflowing_durations() {
+        let now = 1_700_000_000_000u64;
+        assert_eq!(next_start_ms("in 5\u{b5}", now), now);
+        assert_eq!(next_start_ms("in 5 sec", now), now);
+        assert_eq!(next_start_ms("in 99999999999999999999999s", now), now);
+        assert_eq!(next_start_ms("in 18446744073709551615h", now), u64::MAX);
     }
 }

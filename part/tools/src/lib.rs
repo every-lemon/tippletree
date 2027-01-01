@@ -18,6 +18,7 @@ pub mod failure_triage;
 pub mod fix_loop;
 pub mod git_ops;
 pub mod health;
+pub mod hotspots;
 pub mod injection;
 pub mod issue_pr;
 pub mod issues;
@@ -88,6 +89,7 @@ pub use git_ops::{
     GitConflictReport, GitRemoteInfo, GitStashEntry, GitStatusEntry, GitStatusReport,
     GitWorktreeInfo,
 };
+pub use hotspots::{analyze_hotspots, Hotspot, HotspotReport};
 pub use issue_pr::{
     build_implementation_prompt, build_plan_prompt, build_pr_body, build_pr_title, choose_issue,
     format_test_outcome, issue_reference, parse_plan, run_test_command, IssuePlan, IssuePrOptions,

@@ -158,7 +158,7 @@ impl PreviewRegistry {
             .start(command, cwd)
             .map_err(|err| format!("failed to start preview job: {err}"))?;
         let deadline = tokio::time::Instant::now() + ready_timeout;
-        let mut observed = String::new();
+        let mut observed;
         loop {
             let output = self.jobs.tail(&job.id, LOG_TAIL_BYTES).unwrap_or_default();
             observed = output;
@@ -325,7 +325,7 @@ fn visible_output(output: &str) -> String {
 }
 
 fn tail_lines(text: &str, lines: usize) -> String {
-    let lines = lines.max(1).min(MAX_OUTPUT_LINES);
+    let lines = lines.clamp(1, MAX_OUTPUT_LINES);
     let all: Vec<&str> = text.lines().collect();
     let start = all.len().saturating_sub(lines);
     let joined = all[start..].join("\n");

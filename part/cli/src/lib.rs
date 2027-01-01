@@ -4,6 +4,7 @@ pub mod attach_commands;
 pub mod audit_commands;
 pub mod bench_commands;
 pub mod chat;
+pub mod checklist_commands;
 pub mod config_commands;
 pub mod dashboard;
 pub mod docs_commands;
@@ -22,12 +23,15 @@ pub mod mcp_commands;
 pub mod notify;
 pub mod run;
 pub mod safeguard_commands;
+pub mod snippet_commands;
 pub mod swarm_commands;
 pub mod sync_commands;
 pub mod team_commands;
 pub mod telemetry_commands;
 pub mod testgen_commands;
+pub mod tools_commands;
 pub mod watch_commands;
+pub mod workspace_commands;
 
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -274,6 +278,14 @@ pub struct RecordLastArgs {
     pub cwd: Option<String>,
     #[arg(last = true, help = "Failed command and its arguments, after --")]
     pub command: Vec<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct ChecklistArgs {
+    #[arg(help = "Repository directory (defaults to the current directory)")]
+    pub path: Option<String>,
+    #[arg(long, help = "Print the checklist as JSON")]
+    pub json: bool,
 }
 
 #[derive(Args, Debug)]
@@ -696,7 +708,7 @@ pub enum SessionsAction {
         #[arg(long, help = "Only show pinned sessions")]
         pinned: bool,
     },
-    #[command(about = "Export a session as JSON, markdown, HTML, or PDF")]
+    #[command(about = "Export a session as JSON, markdown, HTML, cast, PDF, OpenAI, or Anthropic")]
     Export {
         #[arg(help = "Session id")]
         id: String,
@@ -1097,6 +1109,23 @@ pub struct ServeArgs {
 pub struct AgentArgs {
     #[command(subcommand)]
     pub action: Option<AgentAction>,
+}
+
+#[derive(Args, Debug)]
+pub struct SnippetsArgs {
+    #[command(subcommand)]
+    pub action: Option<SnippetAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum SnippetAction {
+    #[command(about = "List built-in and user-defined prompt snippets")]
+    List,
+    #[command(about = "Show one snippet's prompt and source")]
+    Show {
+        #[arg(help = "Snippet name")]
+        name: String,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -1757,6 +1786,8 @@ pub enum Command {
     Local(LocalArgs),
     #[command(about = "List or show built-in and user-defined agents")]
     Agent(AgentArgs),
+    #[command(about = "List or show prompt snippets")]
+    Snippets(SnippetsArgs),
     #[command(about = "Diagnose the installation and environment")]
     Doctor,
     #[command(about = "Inspect lifecycle hooks")]
@@ -1804,6 +1835,8 @@ pub enum Command {
         about = "Map changed files to the tests likely to be affected"
     )]
     Impact(ImpactArgs),
+    #[command(about = "Rank files by churn times complexity from git history")]
+    Hotspots(HotspotsArgs),
     #[command(about = "Inspect the safeguard policy, check text, and read its audit log")]
     Safeguard(SafeguardArgs),
     #[command(about = "List and inspect configured agent teams")]
@@ -1818,6 +1851,8 @@ pub enum Command {
     Attach(AttachArgs),
     #[command(about = "Run the second-opinion review gate on the working-tree diff")]
     Review(ReviewArgs),
+    #[command(about = "Show the repository review checklist from .tipple/review.md")]
+    Checklist(ChecklistArgs),
     #[command(about = "Summarize recorded approvals and suggest policy rules from repeated ones")]
     Approvals(ApprovalsArgs),
     #[command(about = "Explain the last failed shell command and propose a corrected command")]
@@ -1845,6 +1880,12 @@ pub enum Command {
     Notify(NotifyArgs),
     #[command(about = "Sync settings and sessions across machines through a git remote")]
     Sync(SyncArgs),
+    #[command(
+        about = "Create and use a shared team workspace for sessions, memory, and permissions"
+    )]
+    Workspace(WorkspaceArgs),
+    #[command(about = "List, validate, or scaffold TOML-defined custom tools")]
+    Tools(ToolsArgs),
     #[command(about = "Generate shell completions")]
     Completions {
         #[arg(help = "Target shell")]
@@ -1930,6 +1971,76 @@ pub struct SearchArgs {
     pub limit: Option<usize>,
     #[arg(long, help = "Emit results as JSON")]
     pub json: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct ToolsArgs {
+    #[command(subcommand)]
+    pub action: Option<ToolsAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ToolsAction {
+    #[command(about = "List custom tools from config and tool files")]
+    List {
+        #[arg(long, help = "Emit the tool list as JSON")]
+        json: bool,
+    },
+    #[command(about = "Validate one tool file, or every discovered tool file")]
+    Validate {
+        #[arg(help = "Tool file to validate")]
+        path: Option<PathBuf>,
+    },
+    #[command(about = "Write a template tool file into .tippletree/tools")]
+    New {
+        #[arg(help = "Tool name")]
+        name: String,
+        #[arg(long, help = "Directory to write into instead of .tippletree/tools")]
+        dir: Option<PathBuf>,
+    },
+}
+
+#[derive(Args, Debug)]
+pub struct WorkspaceArgs {
+    #[command(subcommand)]
+    pub action: Option<WorkspaceAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum WorkspaceAction {
+    #[command(about = "Create a team workspace and point the config at it")]
+    Init {
+        #[arg(help = "Workspace name")]
+        name: String,
+        #[arg(long, help = "Directory to use instead of the default state folder")]
+        dir: Option<PathBuf>,
+    },
+    #[command(about = "Show the team workspace and what it shares")]
+    Status,
+    #[command(about = "Copy a local session into the team workspace")]
+    Share {
+        #[arg(help = "Session id")]
+        session: String,
+    },
+    #[command(about = "List sessions shared in the team workspace")]
+    Sessions {
+        #[arg(long, help = "Import the shared sessions into the local session store")]
+        import: bool,
+    },
+    #[command(about = "List or add shared memory entries")]
+    Memory {
+        #[arg(long, help = "Add a shared memory entry")]
+        add: Option<String>,
+    },
+    #[command(about = "Show or set the shared tool permissions")]
+    Permissions {
+        #[arg(help = "Tool name, or `default` for the fallback permission")]
+        tool: Option<String>,
+        #[arg(help = "Permission level: allow, ask, or deny")]
+        level: Option<String>,
+    },
+    #[command(about = "Import shared sessions, memory, and permissions into this machine")]
+    Apply,
 }
 
 #[derive(Args, Debug)]
@@ -2307,6 +2418,18 @@ pub struct ImpactArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct HotspotsArgs {
+    #[arg(help = "Subdirectory to analyse (defaults to the whole workspace)")]
+    pub path: Option<PathBuf>,
+    #[arg(long, default_value_t = 90, help = "History window in days")]
+    pub days: usize,
+    #[arg(long, default_value_t = 20, help = "Maximum hotspots to show")]
+    pub limit: usize,
+    #[arg(long, help = "Emit the report as JSON")]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
 pub struct JobsArgs {
     #[command(subcommand)]
     pub action: Option<JobsAction>,
@@ -2556,6 +2679,8 @@ pub fn auth_status_rows(
             tipple_config::describe_reference(reference)
         } else if config_set {
             "config (plaintext; run `tipple auth migrate`)".to_string()
+        } else if matches!(*provider, "ollama" | "llamacpp") {
+            "not required (local server)".to_string()
         } else {
             "not set".to_string()
         };
@@ -3010,6 +3135,22 @@ fn impact_command(args: ImpactArgs, cwd: Option<PathBuf>) -> Output {
         Output::ok(report.to_json())
     } else {
         Output::ok(report.format_text())
+    }
+}
+
+fn hotspots_command(args: HotspotsArgs, cwd: Option<PathBuf>) -> Output {
+    let base =
+        cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let subpath = args.path.map(|path| path.to_string_lossy().to_string());
+    match tipple_tools::analyze_hotspots(&base, args.days, args.limit, subpath.as_deref()) {
+        Ok(report) => {
+            if args.json {
+                Output::ok(report.to_json())
+            } else {
+                Output::ok(report.format_text())
+            }
+        }
+        Err(message) => Output::error(format!("tipple hotspots: {message}")),
     }
 }
 
@@ -3877,11 +4018,15 @@ async fn review_command(args: ReviewArgs) -> Output {
         &writer_model,
         &provider_names,
     );
-    let outcome = tipple_loop::run_second_opinion(
+    let checklist = tipple_config::review_checklist::load_review_checklist(&cwd)
+        .map(|checklist| tipple_config::review_checklist::prompt_section(&checklist))
+        .filter(|section| !section.is_empty());
+    let outcome = tipple_loop::run_second_opinion_with_checklist(
         &second,
         "manual review --diff",
         "working-tree changes",
         &diff,
+        checklist.as_deref(),
         &routes,
         &providers,
     )
@@ -7483,6 +7628,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Jobs(args)) => jobs_command(args),
         Some(Command::Map(args)) => map_command(args, cli.cwd.clone()),
         Some(Command::Impact(args)) => impact_command(args, cli.cwd.clone()),
+        Some(Command::Hotspots(args)) => hotspots_command(args, cli.cwd.clone()),
         Some(Command::Safeguard(args)) => safeguard_commands::safeguard_command(args),
         Some(Command::AuditLog(args)) => audit_commands::audit_command(args),
         Some(Command::Watch(args)) => watch_commands::watch_command(args),
@@ -7493,6 +7639,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Bug(args)) => telemetry_commands::bug_command(args),
         Some(Command::Attach(args)) => attach_commands::attach_command(args),
         Some(Command::Review(args)) => with_runtime(review_command(args)),
+        Some(Command::Checklist(args)) => checklist_commands::checklist_command(args),
         Some(Command::Approvals(args)) => approval_commands::approvals_command(args),
         Some(Command::FixLast(args)) => {
             with_runtime(fix_last_commands::fix_last_command(args, demo))
@@ -7514,11 +7661,14 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Keys(args)) => keys_command(args),
         Some(Command::Docs(args)) => docs_commands::docs_command(args),
         Some(Command::Sync(args)) => sync_commands::sync_command(args),
+        Some(Command::Workspace(args)) => workspace_commands::workspace_command(args),
+        Some(Command::Tools(args)) => tools_commands::tools_command(args),
         Some(Command::Update(args)) => with_runtime(update_command(args)),
         Some(Command::Config(args)) => config_command(args),
         Some(Command::Mcp(args)) => with_runtime(mcp_commands::mcp_command(args)),
         Some(Command::Local(args)) => with_runtime(local_commands::local_command(args)),
         Some(Command::Agent(args)) => agent_commands::agent_command(args),
+        Some(Command::Snippets(args)) => snippet_commands::snippet_command(args),
         Some(Command::Notify(args)) => notify::notify_command(args),
         Some(Command::Doctor) => {
             let (report, code) = doctor::run();
@@ -7627,6 +7777,23 @@ mod tests {
     use super::*;
     use tipple_config::ProviderConfig;
     use tipple_provider::ModelInfo;
+
+    #[test]
+    fn hotspots_flags_parse() {
+        let cli = Cli::try_parse_from([
+            "tipple", "hotspots", "--days", "30", "--limit", "5", "--json", "part",
+        ])
+        .unwrap();
+        match cli.command {
+            Some(Command::Hotspots(args)) => {
+                assert_eq!(args.days, 30);
+                assert_eq!(args.limit, 5);
+                assert!(args.json);
+                assert_eq!(args.path, Some(PathBuf::from("part")));
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
 
     #[test]
     fn impact_flags_parse() {
@@ -8064,6 +8231,8 @@ mod tests {
         assert!(find("anthropic").starts_with("config"));
         assert!(find("openai").starts_with("env (OPENAI_API_KEY)"));
         assert_eq!(find("groq"), "not set");
+        assert_eq!(find("ollama"), "not required (local server)");
+        assert_eq!(find("llamacpp"), "not required (local server)");
         let text = format_auth_status(&rows);
         assert!(text.contains("anthropic"));
     }

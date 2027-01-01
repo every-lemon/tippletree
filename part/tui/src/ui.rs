@@ -55,10 +55,12 @@ pub fn layout(
         let [left, right] = horizontal.areas(body);
         (left, Some(right))
     } else {
-        let width = sidebar_width.clamp(
-            crate::state::SIDEBAR_MIN_PANE,
-            area.width.saturating_sub(4).max(1),
-        );
+        let max_width = area.width.saturating_sub(4).max(1);
+        let width = if max_width >= crate::state::SIDEBAR_MIN_PANE {
+            sidebar_width.clamp(crate::state::SIDEBAR_MIN_PANE, max_width)
+        } else {
+            max_width
+        };
         let overlay = Rect::new(
             area.x + area.width.saturating_sub(width),
             body.y,
@@ -166,7 +168,7 @@ fn draw_toast(frame: &mut Frame, state: &TuiState, area: Rect) {
         return;
     };
     let theme = state.theme;
-    let max_width = area.width.saturating_sub(4).min(64).max(8) as usize;
+    let max_width = area.width.saturating_sub(4).clamp(8, 64) as usize;
     let text = format!(" {} ", truncate_display(info, max_width.saturating_sub(2)));
     let width = (text.chars().count() as u16).min(area.width.max(1));
     let x = area.x + area.width.saturating_sub(width + 2);
@@ -3283,7 +3285,7 @@ fn draw_search_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
     };
     let theme = state.theme;
     let progress = state.overlay_progress();
-    let height = area.height.saturating_sub(4).min(26).max(8);
+    let height = area.height.saturating_sub(4).clamp(8, 26);
     let width = area.width.saturating_sub(6).min(96);
     let rect = animated_rect(area, width, height, progress);
     frame.render_widget(Clear, rect);
@@ -3582,7 +3584,7 @@ fn draw_review_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
             Style::default().fg(theme.muted),
         )));
     }
-    let height = (lines.len() as u16 + 2).min(26).max(6).min(area.height);
+    let height = (lines.len() as u16 + 2).clamp(6, 26).min(area.height);
     let overlay = animated_rect(area, width, height, progress);
     frame.render_widget(Clear, overlay);
     let block = Block::bordered()
@@ -3601,7 +3603,7 @@ fn draw_second_opinion_overlay(frame: &mut Frame, state: &TuiState, area: Rect) 
     };
     let progress = state.overlay_progress();
     let width = area.width.saturating_sub(6).min(92);
-    let height = area.height.saturating_sub(4).min(26).max(10);
+    let height = area.height.saturating_sub(4).clamp(10, 26);
     let overlay = animated_rect(area, width, height, progress);
     frame.render_widget(Clear, overlay);
     let block = Block::bordered()
@@ -4674,6 +4676,31 @@ mod tests {
         assert_eq!(wide.sidebar.unwrap().width, 38);
         let resized = layout(Rect::new(0, 0, 120, 30), 3, true, 44);
         assert_eq!(resized.sidebar.unwrap().width, 44);
+    }
+
+    #[test]
+    fn narrow_sidebar_overlay_fits_minimum_terminal_widths() {
+        for width in 20..24 {
+            let area = Rect::new(0, 0, width, 30);
+            let rects = layout(area, 3, true, 38);
+            let sidebar = rects.sidebar.expect("narrow sidebar overlay");
+            assert!(sidebar.width >= 1);
+            assert!(sidebar.x + sidebar.width <= width);
+        }
+        for width in 20..100 {
+            let area = Rect::new(0, 0, width, 24);
+            let rects = layout(area, 3, true, 38);
+            let sidebar = rects.sidebar.expect("sidebar overlay");
+            assert!(
+                sidebar.x + sidebar.width <= width,
+                "sidebar overflows at width {width}"
+            );
+        }
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.sidebar_open = true;
+        let text = render(&mut state, 22, 30);
+        assert!(text.contains("Side panel"));
     }
 
     #[test]
