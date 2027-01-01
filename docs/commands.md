@@ -1231,6 +1231,39 @@ chunked by Markdown headings and tagged `doc`. Project knowledge lives in
 
 All subcommands accept `--json`. The agent also has a `knowledge` tool with
 `add`, `search`, `list`, `remove`, and `ingest` actions.
+## `tipple sync`
+
+Keep settings and session history in step across machines through a git
+repository you own. The clone lives in `$XDG_STATE_HOME/tippletree/sync` and
+holds a `settings/` folder (redacted `config.toml`, `tui.toml`, `memory.md`,
+and `agents/`, `commands/`, `skills/`) plus a `sessions/` folder of JSONL
+transcripts.
+
+| Command | Meaning |
+| --- | --- |
+| `tipple sync remote <url>` | store the git URL of the sync repository in `[sync] remote` |
+| `tipple sync` | pull, then push (a no-op when nothing changed) |
+| `tipple sync pull` | fetch the repository and apply remote changes locally |
+| `tipple sync push` | commit local changes and push them to the repository |
+| `tipple sync status` | show the remote, branch, clone path, and pending pull or push files |
+
+| Flag | Meaning |
+| --- | --- |
+| `--json` | emit the summary as JSON (`remote`, `branch`, `pulled`, `pushed`, `unchanged`, `conflicts`) |
+
+```sh
+tipple sync remote git@github.com:me/tippletree-sync.git
+tipple sync
+tipple sync status
+```
+
+Files are compared by content against the last synced hash recorded in
+`sync-state.json`: a file only one side has is transferred, and a file one
+side changed while the other stayed put follows the changed side. When both
+sides changed the same file, the local copy wins and the remote version is
+kept beside it as `<name>.sync-conflict`. Credentials are never written into
+the sync repository; pulling `config.toml` merges remote settings over the
+local file and leaves the local keys intact.
 
 ## `tipple usage`
 

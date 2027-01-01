@@ -76,6 +76,13 @@ First release of TippleTree, a terminal coding agent.
   base branch's required checks or reviews; chat has `/signing` and `/protect`;
   the app-server exposes `signing/status` and `protection/check` (with a
   `protection/checked` notification).
+- Settings and session sync through a git remote of your own: `tipple sync`
+  (pull then push), `tipple sync pull|push|status`, `tipple sync remote <url>`
+  and `--json`, storing a redacted `config.toml` (credentials replaced with
+  `<redacted>`, `secrets.toml` never synced), `tui.toml`, `memory.md`, agent,
+  command, and skill definitions, and JSONL session transcripts in a local
+  clone, with per-file last-synced hashes, local-wins conflict copies, and
+  `[sync]` config (`remote`, `branch`, `settings`, `sessions`).
 - Safe mode for untrusted repositories: `--safe`, `[safe_mode] enabled = true`
   (`tipple config set safe_mode.enabled true`), `TIPPLE_SAFE_MODE=1`, or a
   `.tippletree/safe-mode` marker file denies network tools and shell network

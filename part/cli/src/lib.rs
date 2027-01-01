@@ -21,6 +21,7 @@ pub mod notify;
 pub mod run;
 pub mod safeguard_commands;
 pub mod swarm_commands;
+pub mod sync_commands;
 pub mod team_commands;
 pub mod telemetry_commands;
 pub mod watch_commands;
@@ -1632,6 +1633,8 @@ pub enum Command {
     Docs(DocsArgs),
     #[command(about = "Send a desktop terminal notification with an optional bell")]
     Notify(NotifyArgs),
+    #[command(about = "Sync settings and sessions across machines through a git remote")]
+    Sync(SyncArgs),
     #[command(about = "Generate shell completions")]
     Completions {
         #[arg(help = "Target shell")]
@@ -1717,6 +1720,31 @@ pub struct SearchArgs {
     pub limit: Option<usize>,
     #[arg(long, help = "Emit results as JSON")]
     pub json: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct SyncArgs {
+    #[command(subcommand)]
+    pub action: Option<SyncAction>,
+    #[arg(long, help = "Emit the sync summary as JSON")]
+    pub json: bool,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum SyncAction {
+    #[command(about = "Pull then push settings and sessions (default)")]
+    Run,
+    #[command(about = "Show the sync remote, branch, and pending changes")]
+    Status,
+    #[command(about = "Fetch the sync repository and apply remote changes")]
+    Pull,
+    #[command(about = "Send local settings and sessions to the sync repository")]
+    Push,
+    #[command(about = "Set the git remote used for sync")]
+    Remote {
+        #[arg(help = "Git URL of the settings and session sync repository")]
+        url: String,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -6702,6 +6730,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Serve(args)) => with_runtime(serve_command(args, agent, demo)),
         Some(Command::Keys(args)) => keys_command(args),
         Some(Command::Docs(args)) => docs_commands::docs_command(args),
+        Some(Command::Sync(args)) => sync_commands::sync_command(args),
         Some(Command::Update(args)) => with_runtime(update_command(args)),
         Some(Command::Config(args)) => config_command(args),
         Some(Command::Mcp(args)) => with_runtime(mcp_commands::mcp_command(args)),
