@@ -7,6 +7,7 @@ pub mod checkpoint;
 pub mod ci_watch;
 pub mod commit;
 pub mod commit_style;
+pub mod conventions;
 pub mod custom;
 pub mod dap;
 pub mod failure_triage;
@@ -47,6 +48,10 @@ pub use checkpoint::{CheckpointError, CheckpointRecord, CheckpointStore};
 pub use ci_watch::{
     format_ci_report, watch_loop, watch_once, CiCheck, CiWatchOptions, CiWatchReport,
     FailureMapping,
+};
+pub use conventions::{
+    discover_conventions, format_conventions_report, render_conventions, write_conventions,
+    DiscoveredConventions,
 };
 pub use commit::{
     commit_changes, format_commit_outcome, format_secret_scan, mask_value, scan_diff, scan_paths,

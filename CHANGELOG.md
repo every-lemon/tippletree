@@ -134,6 +134,11 @@ First release of TippleTree, a terminal coding agent.
   Codex `.codex/config.toml` (`model`, `model_provider`, `mcp_servers`) into
   `TIPPLE.md` and `config.toml`, skipping content that is already present and
   reporting unmapped keys.
+- Repository conventions discovery: `tipple conventions [--apply] [--json]`
+  detects languages, build/test/lint/format commands from Cargo, Node, Python,
+  Go, and Makefiles, config files, CI workflows, and commit style from recent
+  git history, then writes a marked `## Repository conventions` block into
+  `TIPPLE.md` (replaced in place on re-run).
 - `tipple run` one-shot agent runs with `--model`, `--provider`, `--cwd`,
   `--max-turns`, `--resume`, `--agent`, `--demo`, and `--json` event output,
   streaming text, tool activity, and per-run token usage.
