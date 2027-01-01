@@ -204,10 +204,15 @@ pub fn format_run(run: &BenchRun) -> String {
         .map(|role| format!(" · role {role}"))
         .unwrap_or_default();
     out.push_str(&format!(
-        "bench {} (suite {}{role}, {} routes)\n",
+        "bench {} (suite {}{role}, {} {})\n",
         run.id,
         run.suite,
-        run.routes.len()
+        run.routes.len(),
+        if run.routes.len() == 1 {
+            "route"
+        } else {
+            "routes"
+        }
     ));
     out.push_str(&format!(
         "{:<34} {:>8} {:>8} {:>12} {:>9}\n",
@@ -355,7 +360,14 @@ async fn run_command(options: RunOptions<'_>, demo: bool) -> Output {
     for (provider, model) in &routes {
         let result = run_suite(&label, &suite, Some(model), Some(provider), filter, demo).await;
         match result {
-            Ok(result) => scores.push(summarize_route(&result, None)),
+            Ok(result) => {
+                let mut route = summarize_route(&result, None);
+                if route.provider == tipple_tui::demo::DEMO_PROVIDER {
+                    route.provider = provider.clone();
+                    route.model = model.clone();
+                }
+                scores.push(route);
+            }
             Err(error) => scores.push(BenchRoute {
                 provider: provider.clone(),
                 model: model.clone(),
