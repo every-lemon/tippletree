@@ -91,23 +91,32 @@ impl Layout {
         }
     }
 
-    pub fn horizontal(constraints: Vec<Constraint>) -> Self {
+    pub fn horizontal<I: IntoIterator<Item = Constraint>>(constraints: I) -> Self {
         Self {
             direction: Direction::Horizontal,
-            constraints,
+            constraints: constraints.into_iter().collect(),
         }
     }
 
-    pub fn vertical(constraints: Vec<Constraint>) -> Self {
+    pub fn vertical<I: IntoIterator<Item = Constraint>>(constraints: I) -> Self {
         Self {
             direction: Direction::Vertical,
-            constraints,
+            constraints: constraints.into_iter().collect(),
         }
     }
 
-    pub fn constraints(mut self, constraints: Vec<Constraint>) -> Self {
-        self.constraints = constraints;
+    pub fn constraints<I: IntoIterator<Item = Constraint>>(mut self, constraints: I) -> Self {
+        self.constraints = constraints.into_iter().collect();
         self
+    }
+
+    pub fn areas<const N: usize>(&self, area: Rect) -> [Rect; N] {
+        let chunks = self.split(area);
+        let mut result = [Rect::default(); N];
+        for (slot, chunk) in result.iter_mut().zip(chunks.into_iter()) {
+            *slot = chunk;
+        }
+        result
     }
 
     pub fn split(&self, area: Rect) -> Vec<Rect> {

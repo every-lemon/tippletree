@@ -43,11 +43,12 @@ updater (standalone)
 - **`part/cli`** — `tipple` command (non-interactive runs, session commands,
   auth/config commands, JSON event output).
 - **`part/term`** — TippleTree's terminal layer: cell buffers, diff rendering,
-  layout, styles, input parsing, widgets, and terminal enter/restore. The TUI
-  hands its rendered cells to `tipple-term`'s buffer and diff renderer, so
-  terminal output and screen ownership live in this crate.
+  layout splitter, styles, input parsing, widgets, and terminal enter/restore.
+  It owns terminal output and the render lifecycle for the TUI.
 - **`part/tui`** — interactive terminal interface built on the loop events and
-  session store, rendering through `tipple-term`.
+  session store. Its draw-state layer composes every screen from `tipple-term`
+  widgets and layout splits, without a third-party terminal UI framework;
+  `crossterm` remains only as the input event backend.
 
 ## Agent loop and event flow
 

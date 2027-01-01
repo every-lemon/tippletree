@@ -13,7 +13,7 @@ pub use input::{
 };
 pub use layout::{split_horizontal, split_vertical, Constraint, Direction, Layout, Rect};
 pub use render::DiffRenderer;
-pub use style::{merge_spans, Alignment, Line, Span, Style};
+pub use style::{merge_spans, Alignment, Line, Modifier, Span, Style};
 pub use terminal::{
     terminal_size, write_enter, write_leave, Terminal, DISABLE_BRACKETED_PASTE, DISABLE_MOUSE,
     ENABLE_BRACKETED_PASTE, ENABLE_MOUSE, ENTER_ALTERNATE_SCREEN, HIDE_CURSOR,
