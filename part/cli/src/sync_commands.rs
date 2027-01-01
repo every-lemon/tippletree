@@ -324,6 +324,50 @@ fn hub_status(paths: &Paths, config: &tipple_config::Config, json: bool) -> Outp
     })
 }
 
+fn project_root(cwd: &Path) -> PathBuf {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(cwd)
+        .args(["rev-parse", "--show-toplevel"])
+        .output();
+    if let Ok(output) = output {
+        if output.status.success() {
+            let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if !text.is_empty() {
+                return PathBuf::from(text);
+            }
+        }
+    }
+    cwd.to_path_buf()
+}
+
+fn project_key(root: &Path) -> String {
+    let name = root
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("project");
+    let mut key = String::new();
+    for character in name.chars() {
+        if character.is_ascii_alphanumeric() {
+            key.push(character.to_ascii_lowercase());
+        } else if !key.is_empty() && !key.ends_with('-') {
+            key.push('-');
+        }
+    }
+    let trimmed = key.trim_matches('-').to_string();
+    if trimmed.is_empty() {
+        "project".to_string()
+    } else {
+        trimmed
+    }
+}
+
+fn project_memory_record(cwd: &Path) -> (String, PathBuf) {
+    let root = project_root(cwd);
+    let rel = format!("projects/{}/memory.md", project_key(&root));
+    (rel, root.join(".tippletree").join("memory.md"))
+}
+
 fn serve_hub(port: u16, token: Option<String>, storage: Option<PathBuf>) -> Output {
     let token = token
         .or_else(|| std::env::var("TIPPLETREE_SYNC_TOKEN").ok())
@@ -443,6 +487,33 @@ fn hub_upload(paths: &Paths, config: &tipple_config::Config) -> Output {
                 Err(err) => return Output::error(format!("tipple sync upload: {err}")),
             }
         }
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let (project_rel, project_file) = project_memory_record(&cwd);
+        if let Ok(content) = fs::read_to_string(&project_file) {
+            let existing = remote.iter().find(|record| record.path == project_rel);
+            if existing
+                .map(|record| record.content == content)
+                .unwrap_or(false)
+            {
+                state.files.insert(project_rel.clone(), hash_text(&content));
+                unchanged += 1;
+            } else {
+                let base = existing.map(|record| record.version);
+                match client.put(&project_rel, &content, base).await {
+                    Ok(PutOutcome::Stored(_)) => {
+                        state.files.insert(project_rel.clone(), hash_text(&content));
+                        uploaded.push(project_rel.clone());
+                    }
+                    Ok(PutOutcome::Conflict(record)) => {
+                        conflicts.push(format!(
+                            "{project_rel} (hub version {} kept)",
+                            record.version
+                        ));
+                    }
+                    Err(err) => return Output::error(format!("tipple sync upload: {err}")),
+                }
+            }
+        }
         if let Err(err) = save_state(&state_file, &state) {
             return Output::error(format!("tipple sync upload: {err}"));
         }
@@ -514,6 +585,49 @@ fn hub_download(paths: &Paths, config: &tipple_config::Config) -> Output {
                     }
                 }
                 conflicts.push(record.path.clone());
+            }
+        }
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let (project_rel, project_file) = project_memory_record(&cwd);
+        if let Some(record) = records.iter().find(|record| record.path == project_rel) {
+            let local_text = fs::read_to_string(&project_file).ok();
+            if local_text.as_deref() == Some(record.content.as_str()) {
+                state
+                    .files
+                    .insert(project_rel.clone(), hash_text(&record.content));
+                unchanged += 1;
+            } else {
+                let local_hash = local_text.as_deref().map(hash_text);
+                let last = state.files.get(&project_rel).cloned();
+                if local_text.is_none() || last.is_some() && last == local_hash {
+                    if let Some(parent) = project_file.parent() {
+                        if let Err(err) = fs::create_dir_all(parent) {
+                            return Output::error(format!(
+                                "tipple sync download: {}: {err}",
+                                parent.display()
+                            ));
+                        }
+                    }
+                    if let Err(err) = fs::write(&project_file, record.content.as_bytes()) {
+                        return Output::error(format!(
+                            "tipple sync download: {}: {err}",
+                            project_file.display()
+                        ));
+                    }
+                    state
+                        .files
+                        .insert(project_rel.clone(), hash_text(&record.content));
+                    pulled.push(project_rel.clone());
+                } else {
+                    let conflict_path = conflict_target(&project_file);
+                    if let Err(err) = fs::write(&conflict_path, record.content.as_bytes()) {
+                        return Output::error(format!(
+                            "tipple sync download: {}: {err}",
+                            conflict_path.display()
+                        ));
+                    }
+                    conflicts.push(project_rel.clone());
+                }
             }
         }
         if let Err(err) = save_state(&state_file, &state) {
@@ -1210,6 +1324,23 @@ mod tests {
         assert!(safe_join(Path::new("/tmp"), "../evil").is_err());
         assert!(safe_join(Path::new("/tmp"), "settings/../evil").is_err());
         assert!(safe_join(Path::new("/tmp"), "settings/memory.md").is_ok());
+    }
+
+    #[test]
+    fn project_memory_records_are_keyed_by_directory() {
+        let root = temp_root("project-memory")
+            .join("My Repo!")
+            .join(".tippletree");
+        fs::create_dir_all(&root).unwrap();
+        let repo_root = root.parent().unwrap().to_path_buf();
+        fs::create_dir_all(repo_root.join(".git")).unwrap();
+        let (rel, file) = project_memory_record(&repo_root);
+        assert!(!rel.is_empty());
+        assert!(rel.ends_with("/memory.md"));
+        assert!(rel.starts_with("projects/"));
+        assert!(file.ends_with(".tippletree/memory.md"));
+        assert_eq!(project_key(Path::new("/tmp/My Repo!")), "my-repo");
+        assert_eq!(project_key(Path::new("/")), "project");
     }
 
     #[test]
