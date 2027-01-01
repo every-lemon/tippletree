@@ -499,4 +499,92 @@ mod tests {
         assert_eq!(fs::read_to_string(&file).unwrap(), "changed\nworld\n");
         let _ = fs::remove_dir_all(&dir);
     }
+
+    struct PropertyRng(u64);
+
+    impl PropertyRng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        fn below(&mut self, limit: usize) -> usize {
+            (self.next() % limit as u64) as usize
+        }
+
+        fn text(&mut self, alphabet: &[char], longest: usize) -> String {
+            let length = self.below(longest);
+            (0..length)
+                .map(|_| alphabet[self.below(alphabet.len())])
+                .collect()
+        }
+    }
+
+    #[test]
+    fn property_well_formed_patches_parse_to_their_single_change() {
+        let alphabet: Vec<char> = "ab c-\t@\\+é~[]".chars().collect();
+        let mut rng = PropertyRng(0x1234_5678_9abc_def0);
+        for _ in 0..300 {
+            let old = rng.text(&alphabet, 12);
+            let new = rng.text(&alphabet, 12);
+            let start = rng.below(400);
+            let patch = format!(
+                "--- a/docs/a.txt\n+++ b/docs/a.txt\n@@ -{start},1 +{start},1 @@\n-{old}\n+{new}\n"
+            );
+            let files = parse_patch(&patch).expect("well formed patch parses");
+            assert_eq!(files.len(), 1);
+            assert_eq!(files[0].old_path.as_deref(), Some("docs/a.txt"));
+            assert_eq!(files[0].new_path.as_deref(), Some("docs/a.txt"));
+            assert_eq!(files[0].hunks.len(), 1);
+            let hunk = &files[0].hunks[0];
+            assert_eq!(hunk.old_start, start);
+            assert!(!hunk.no_trailing_newline);
+            assert_eq!(hunk.lines.len(), 2);
+            match (&hunk.lines[0], &hunk.lines[1]) {
+                (HunkLine::Remove(removed), HunkLine::Add(added)) => {
+                    assert_eq!(removed, &old);
+                    assert_eq!(added, &new);
+                }
+                _ => panic!("unexpected hunk shape"),
+            }
+        }
+    }
+
+    #[test]
+    fn property_arbitrary_patch_like_text_never_panics() {
+        let prefixes = [
+            "",
+            " ",
+            "+",
+            "-",
+            "@@ ",
+            "--- ",
+            "+++ ",
+            "\\",
+            "diff --git ",
+        ];
+        let alphabet: Vec<char> = "ab12 ,;+-@~[]\\é".chars().collect();
+        let mut rng = PropertyRng(0xdead_beef_cafe_0001);
+        for _ in 0..300 {
+            let line_count = rng.below(10) + 1;
+            let mut text = String::new();
+            for _ in 0..line_count {
+                let prefix = prefixes[rng.below(prefixes.len())];
+                text.push_str(prefix);
+                text.push_str(&rng.text(&alphabet, 10));
+                text.push('\n');
+            }
+            if let Ok(files) = parse_patch(&text) {
+                assert!(!files.is_empty());
+                for file in &files {
+                    assert!(file.old_path.is_some() || file.new_path.is_some());
+                    for hunk in &file.hunks {
+                        assert!(!hunk.lines.is_empty());
+                    }
+                }
+            }
+        }
+    }
 }
