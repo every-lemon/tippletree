@@ -592,6 +592,11 @@ pub enum KeysAction {
         #[arg(help = "Key chord, e.g. ctrl+p or ctrl+shift+f")]
         chord: String,
     },
+    #[command(about = "List or apply a keybinding preset (vim, emacs, chrome, default)")]
+    Preset {
+        #[arg(help = "Preset name, or `list` (default)")]
+        name: Option<String>,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -3442,6 +3447,43 @@ fn keys_command(args: KeysArgs) -> Output {
                 Err(err) => Output::error(format!("tipple keys: {err}")),
             }
         }
+        Some(KeysAction::Preset { name }) => {
+            let requested = name.unwrap_or_else(|| "list".to_string());
+            let requested = requested.trim().to_ascii_lowercase();
+            if requested == "list" {
+                let mut out = String::new();
+                for preset in tipple_tui::keymap::PRESETS {
+                    out.push_str(&format!("{:<8} {}\n", preset.name, preset.description));
+                }
+                return Output::ok(out.trim_end().to_string());
+            }
+            let mut config = match load_config() {
+                Ok(config) => config,
+                Err(output) => return output,
+            };
+            if requested != "default" && tipple_tui::keymap::preset(&requested).is_none() {
+                let names: Vec<&str> = tipple_tui::keymap::PRESETS
+                    .iter()
+                    .map(|preset| preset.name)
+                    .collect();
+                return Output::error(format!(
+                    "tipple keys: unknown preset `{requested}` (available: {}, default)",
+                    names.join(", ")
+                ));
+            }
+            config.keys.clear();
+            if requested != "default" {
+                config.keys.insert("preset".to_string(), requested.clone());
+            }
+            match tipple_config::save(&config) {
+                Ok(()) => Output::ok(if requested == "default" {
+                    "keybindings reset to defaults".to_string()
+                } else {
+                    format!("keybindings preset = {requested}")
+                }),
+                Err(err) => Output::error(format!("tipple keys: {err}")),
+            }
+        }
     }
 }
 
@@ -4401,6 +4443,18 @@ mod tests {
         let remapped = tipple_tui::keymap::Keymap::from_config(&overrides);
         let text = format_keys(&remapped);
         assert!(text.contains("ctrl+q"));
+    }
+
+    #[test]
+    fn keys_preset_list_shows_presets() {
+        let output = run(["tipple", "keys", "preset", "list"]);
+        assert_eq!(output.code, 0);
+        for preset in ["vim", "emacs", "chrome"] {
+            assert!(output.stdout.contains(preset), "missing {preset}");
+        }
+        let none = run(["tipple", "keys", "preset"]);
+        assert_eq!(none.code, 0);
+        assert!(none.stdout.contains("emacs"));
     }
 
     #[test]

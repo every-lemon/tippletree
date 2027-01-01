@@ -278,6 +278,22 @@ Actions: `quit`, `command_palette`, `new_tab`, `close_tab`, `next_tab`,
 `sessions_tab`, `jobs_tab`, and `open_file`. `tipple keys` lists the effective chords and `tipple keys set
 <action> <chord>` writes one to config.
 
+Three presets change the default chords while keeping the rest of the
+defaults: `vim` (leader `ctrl+w`, close tab `ctrl+q`, copy reply `ctrl+y`),
+`emacs` (palette `alt+x`, find `ctrl+s`, copy reply `alt+w`, help `ctrl+h`,
+sidebar `alt+b`), and `chrome` (help `f1`, sidebar `ctrl+shift+b`, copy reply
+`ctrl+shift+c`, palette `ctrl+shift+p`, clear `ctrl+shift+l`). Set one with
+`keys.preset = "vim"`, and individual `[keys]` entries still override the
+preset. `tipple keys preset list` prints the presets and
+`tipple keys preset <name|default>` switches or resets them. Function keys
+`f1` through `f12` are valid chords.
+
+```toml
+[keys]
+preset = "emacs"
+find = "ctrl+r"
+```
+
 ### Opening files in an editor
 
 Transcript file references — paths in `read`/`write`/`edit` tool cards,

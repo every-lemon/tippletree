@@ -6,6 +6,11 @@ First release of TippleTree, a terminal coding agent.
 
 ### CLI
 
+- Keybinding presets: `vim`, `emacs`, and `chrome` profiles for the TUI via
+  `[keys] preset = "<name>"` (per-action overrides still win) or
+  `tipple keys preset list|<name>|default`; function keys `f1`–`f12` are
+  accepted in chords, and `tipple config set keys.preset <name>` validates the
+  preset name.
 - `tipple commit` with a built-in secret scan: blocks commits when the staged
   diff contains AWS keys, GitHub/Slack/Stripe/OpenAI/Anthropic/Google/npm
   tokens, JWTs, private key blocks, or high-entropy `password`/`token`/`secret`
