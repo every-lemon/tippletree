@@ -572,6 +572,8 @@ mod tests {
             cwd: "/repo".to_string(),
             model: "model-x".to_string(),
             parent_id: None,
+            origin_id: None,
+            label: None,
             title: Some("Fix <bug>".to_string()),
             agent_mode: Some("general".to_string()),
             tags: Vec::new(),
