@@ -14,6 +14,15 @@ const MAX_REDIRECTS: usize = 4;
 
 pub struct WebFetchTool;
 
+fn append_capped(body: &mut Vec<u8>, chunk: &[u8], limit: usize) -> bool {
+    let remaining = limit.saturating_sub(body.len());
+    if remaining == 0 {
+        return false;
+    }
+    body.extend_from_slice(&chunk[..chunk.len().min(remaining)]);
+    body.len() < limit
+}
+
 pub fn html_to_text(html: &str) -> String {
     let lower = html.to_ascii_lowercase();
     let mut without_blocks = String::with_capacity(html.len());
@@ -172,12 +181,19 @@ impl Tool for WebFetchTool {
             .and_then(|value| value.to_str().ok())
             .unwrap_or("")
             .to_ascii_lowercase();
-        let bytes = response
-            .bytes()
-            .await
-            .map_err(|err| ToolError::Io(err.to_string()))?;
-        let capped = &bytes[..bytes.len().min(MAX_DOWNLOAD_BYTES)];
-        let body = String::from_utf8_lossy(capped);
+        let mut response = response;
+        let mut bytes: Vec<u8> = Vec::new();
+        while bytes.len() < MAX_DOWNLOAD_BYTES {
+            let chunk = response
+                .chunk()
+                .await
+                .map_err(|err| ToolError::Io(err.to_string()))?;
+            let Some(chunk) = chunk else {
+                break;
+            };
+            append_capped(&mut bytes, &chunk, MAX_DOWNLOAD_BYTES);
+        }
+        let body = String::from_utf8_lossy(&bytes);
         let text = if content_type.contains("html") || body.contains('<') {
             html_to_text(&body)
         } else {
@@ -253,5 +269,22 @@ mod tests {
         assert!(deny.check_url("https://evil.com/").is_err());
         let private = WebPolicy::default().allow_private(true);
         assert!(private.check_url("http://127.0.0.1/").is_ok());
+    }
+
+    #[test]
+    fn append_capped_stops_at_download_limit() {
+        let mut body = Vec::new();
+        assert!(!append_capped(&mut body, b"abc", 5));
+        assert_eq!(body, b"abc");
+        assert!(!append_capped(&mut body, b"defgh", 5));
+        assert_eq!(body, b"abcde");
+        assert!(!append_capped(&mut body, b"more", 5));
+        assert_eq!(body.len(), 5);
+        let mut exact = Vec::new();
+        assert!(!append_capped(&mut exact, b"12345", 5));
+        assert_eq!(exact, b"12345");
+        let mut open = Vec::new();
+        assert!(append_capped(&mut open, b"12", 5));
+        assert_eq!(open, b"12");
     }
 }
