@@ -458,6 +458,29 @@ pub enum SessionsAction {
         #[arg(long, help = "Remove sessions not updated in this many days")]
         older_than: u64,
     },
+    #[command(about = "Compare the transcripts of two sessions")]
+    Diff {
+        #[arg(help = "Session id of the baseline run")]
+        left: String,
+        #[arg(help = "Session id of the candidate run")]
+        right: String,
+        #[arg(long, help = "Emit the diff as JSON")]
+        json: bool,
+        #[arg(long, help = "Only show entries that differ between the runs")]
+        only_changes: bool,
+        #[arg(long, help = "Include reasoning blocks when comparing")]
+        include_thinking: bool,
+        #[arg(long, help = "Ignore whitespace differences in text")]
+        ignore_whitespace: bool,
+        #[arg(
+            long,
+            default_value = "500",
+            help = "Truncate each displayed side to this many characters (0 for no limit)"
+        )]
+        max_chars: usize,
+        #[arg(short, long, help = "Write the diff to a file instead of stdout")]
+        output: Option<PathBuf>,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -2795,6 +2818,112 @@ pub fn format_sessions(summaries: &[tipple_session::SessionSummary]) -> String {
     out
 }
 
+pub fn format_transcript_diff(
+    diff: &tipple_session::TranscriptDiff,
+    only_changes: bool,
+    max_chars: usize,
+) -> String {
+    let mut out = String::new();
+    out.push_str(&format!("diff {} -> {}\n", diff.left.id, diff.right.id));
+    out.push_str(&format_transcript_side("left ", &diff.left));
+    out.push_str(&format_transcript_side("right", &diff.right));
+    out.push_str(&format!(
+        "steps: {} identical, {} changed, {} removed, {} added\n",
+        diff.same, diff.changed, diff.removed, diff.added
+    ));
+    if diff.identical() {
+        out.push_str("transcripts are identical\n");
+        return out;
+    }
+    for entry in &diff.entries {
+        if only_changes && entry.op == tipple_session::DiffOp::Same {
+            continue;
+        }
+        let left = entry
+            .left
+            .as_deref()
+            .map(|text| truncate_display(text, max_chars));
+        let right = entry
+            .right
+            .as_deref()
+            .map(|text| truncate_display(text, max_chars));
+        match entry.op {
+            tipple_session::DiffOp::Same => {
+                out.push_str(&format!(
+                    "  {} {}: {}\n",
+                    entry.role,
+                    entry.kind,
+                    left.unwrap_or_default()
+                ));
+            }
+            tipple_session::DiffOp::Changed => {
+                out.push_str(&format!(
+                    "- {} {}: {}\n+ {} {}: {}\n",
+                    entry.role,
+                    entry.kind,
+                    left.unwrap_or_default(),
+                    entry.role,
+                    entry.kind,
+                    right.unwrap_or_default()
+                ));
+            }
+            tipple_session::DiffOp::Removed => {
+                out.push_str(&format!(
+                    "- {} {}: {}\n",
+                    entry.role,
+                    entry.kind,
+                    left.unwrap_or_default()
+                ));
+            }
+            tipple_session::DiffOp::Added => {
+                out.push_str(&format!(
+                    "+ {} {}: {}\n",
+                    entry.role,
+                    entry.kind,
+                    right.unwrap_or_default()
+                ));
+            }
+        }
+    }
+    out
+}
+
+fn format_transcript_side(label: &str, side: &tipple_session::TranscriptSide) -> String {
+    let title = side
+        .title
+        .as_deref()
+        .map(str::trim)
+        .filter(|title| !title.is_empty())
+        .unwrap_or("untitled");
+    let cost = side
+        .cost_usd
+        .map(|cost| format!("  ${cost:.4}"))
+        .unwrap_or_default();
+    format!(
+        "{label} {}  {title}  {}  {} msgs  {} steps  {} turns  {}/{} tokens{cost}\n",
+        side.id,
+        side.model,
+        side.messages,
+        side.steps,
+        side.turns,
+        side.usage.input_tokens,
+        side.usage.output_tokens
+    )
+}
+
+fn truncate_display(text: &str, max_chars: usize) -> String {
+    let compact = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if max_chars == 0 {
+        return compact;
+    }
+    if compact.chars().count() <= max_chars {
+        return compact;
+    }
+    let mut truncated: String = compact.chars().take(max_chars).collect();
+    truncated.push('…');
+    truncated
+}
+
 pub fn format_hooks(entries: &[tipple_config::HookEntry]) -> String {
     if entries.is_empty() {
         return "no hooks configured\n".to_string();
@@ -3087,6 +3216,44 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                 )),
                 Err(err) => Output::error(format!("tipple sessions: {err}")),
             },
+            SessionsAction::Diff {
+                left,
+                right,
+                json,
+                only_changes,
+                include_thinking,
+                ignore_whitespace,
+                max_chars,
+                output,
+            } => {
+                let left_state = match store.load(&left) {
+                    Ok(state) => state,
+                    Err(err) => return Output::error(format!("tipple sessions: {err}")),
+                };
+                let right_state = match store.load(&right) {
+                    Ok(state) => state,
+                    Err(err) => return Output::error(format!("tipple sessions: {err}")),
+                };
+                let options = tipple_session::DiffOptions {
+                    include_thinking,
+                    ignore_whitespace,
+                };
+                let diff = tipple_session::diff_transcripts(&left_state, &right_state, &options);
+                let contents = if json {
+                    serde_json::to_string_pretty(&diff).unwrap_or_else(|_| "{}".to_string())
+                } else {
+                    format_transcript_diff(&diff, only_changes, max_chars)
+                };
+                match output {
+                    Some(path) => {
+                        if let Err(err) = std::fs::write(&path, &contents) {
+                            return Output::error(format!("tipple sessions: {err}"));
+                        }
+                        Output::ok(format!("wrote diff to {}\n", path.display()))
+                    }
+                    None => Output::ok(format!("{contents}\n")),
+                }
+            }
         };
     }
     if let Some(query) = &args.search {
@@ -5158,6 +5325,101 @@ mod tests {
             },
             _ => panic!("expected sessions"),
         }
+    }
+
+    #[test]
+    fn sessions_diff_subcommand_parses_and_formats() {
+        match Cli::try_parse_from([
+            "tipple",
+            "sessions",
+            "diff",
+            "abc",
+            "def",
+            "--json",
+            "--only-changes",
+            "--include-thinking",
+            "--ignore-whitespace",
+            "--max-chars",
+            "80",
+            "-o",
+            "diff.json",
+        ])
+        .expect("parse diff")
+        .command
+        {
+            Some(Command::Sessions(args)) => match args.action {
+                Some(SessionsAction::Diff {
+                    left,
+                    right,
+                    json,
+                    only_changes,
+                    include_thinking,
+                    ignore_whitespace,
+                    max_chars,
+                    output,
+                }) => {
+                    assert_eq!(left, "abc");
+                    assert_eq!(right, "def");
+                    assert!(json);
+                    assert!(only_changes);
+                    assert!(include_thinking);
+                    assert!(ignore_whitespace);
+                    assert_eq!(max_chars, 80);
+                    assert_eq!(output.unwrap().to_string_lossy(), "diff.json");
+                }
+                _ => panic!("expected diff"),
+            },
+            _ => panic!("expected sessions"),
+        }
+        let side = tipple_session::TranscriptSide {
+            id: "abc".to_string(),
+            title: Some("fix tests".to_string()),
+            model: "mock-model".to_string(),
+            cwd: "/work".to_string(),
+            messages: 2,
+            steps: 3,
+            turns: 1,
+            usage: Default::default(),
+            cost_usd: Some(0.001),
+        };
+        let diff = tipple_session::TranscriptDiff {
+            left: side.clone(),
+            right: tipple_session::TranscriptSide {
+                id: "def".to_string(),
+                ..side
+            },
+            entries: vec![
+                tipple_session::DiffEntry {
+                    op: tipple_session::DiffOp::Same,
+                    left_index: Some(0),
+                    right_index: Some(0),
+                    role: "user".to_string(),
+                    kind: "text".to_string(),
+                    left: Some("fix the tests".to_string()),
+                    right: Some("fix the tests".to_string()),
+                },
+                tipple_session::DiffEntry {
+                    op: tipple_session::DiffOp::Changed,
+                    left_index: Some(1),
+                    right_index: Some(1),
+                    role: "assistant".to_string(),
+                    kind: "text".to_string(),
+                    left: Some("left answer".to_string()),
+                    right: Some("right answer".to_string()),
+                },
+            ],
+            same: 1,
+            changed: 1,
+            removed: 0,
+            added: 0,
+        };
+        let rendered = format_transcript_diff(&diff, false, 0);
+        assert!(rendered.contains("  user text: fix the tests"));
+        assert!(rendered.contains("- assistant text: left answer"));
+        assert!(rendered.contains("+ assistant text: right answer"));
+        assert!(rendered.contains("1 identical, 1 changed, 0 removed, 0 added"));
+        let changes_only = format_transcript_diff(&diff, true, 0);
+        assert!(!changes_only.contains("fix the tests"));
     }
 
     #[test]
