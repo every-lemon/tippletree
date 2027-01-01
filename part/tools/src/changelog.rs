@@ -1,9 +1,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use regex::Regex;
 use serde::{Deserialize, Serialize};
 use tipple_config::ChangelogConfig;
 
@@ -244,44 +242,65 @@ pub fn classify_subject(subject: &str) -> (ChangeKind, String, Option<u32>) {
 }
 
 fn split_trailing_pr(subject: &str) -> (String, Option<u32>) {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    let re = RE.get_or_init(|| Regex::new(r"^(.*?)\s*\(#(\d+)\)\s*$").expect("valid regex"));
-    if let Some(captures) = re.captures(subject) {
-        let body = captures
-            .get(1)
-            .map(|value| value.as_str().to_string())
-            .unwrap_or_default();
-        let pr = captures
-            .get(2)
-            .and_then(|value| value.as_str().parse().ok());
-        return (body, pr);
+    let trimmed = subject.trim();
+    if !trimmed.ends_with(')') {
+        return (trimmed.to_string(), None);
     }
-    (subject.to_string(), None)
+    let Some(open) = trimmed.rfind("(#") else {
+        return (trimmed.to_string(), None);
+    };
+    let digits = &trimmed[open + 2..trimmed.len() - 1];
+    if digits.is_empty() || !digits.chars().all(|ch| ch.is_ascii_digit()) {
+        return (trimmed.to_string(), None);
+    }
+    match digits.parse::<u32>() {
+        Ok(number) => (trimmed[..open].trim_end().to_string(), Some(number)),
+        Err(_) => (trimmed.to_string(), None),
+    }
 }
 
 fn first_pr(subject: &str) -> Option<u32> {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    let re = RE.get_or_init(|| Regex::new(r"#(\d+)").expect("valid regex"));
-    re.captures(subject)
-        .and_then(|captures| captures.get(1))
-        .and_then(|value| value.as_str().parse().ok())
+    let mut rest = subject;
+    while let Some(position) = rest.find('#') {
+        let digits: String = rest[position + 1..]
+            .chars()
+            .take_while(|ch| ch.is_ascii_digit())
+            .collect();
+        if !digits.is_empty() {
+            if let Ok(number) = digits.parse::<u32>() {
+                return Some(number);
+            }
+        }
+        rest = &rest[position + 1..];
+    }
+    None
 }
 
 fn split_conventional(body: &str) -> Option<(ChangeKind, &str)> {
-    static RE: OnceLock<Regex> = OnceLock::new();
-    let re = RE.get_or_init(|| {
-        Regex::new(r"^(?i)(feat|feature|add|fix|bugfix|docs|doc|refactor|perf|chore|test|tests|build|ci|style|revert)(\([^)]*\))?!?:\s*(.+)$")
-            .expect("valid regex")
-    });
-    let captures = re.captures(body)?;
-    let kind = match captures.get(1)?.as_str().to_lowercase().as_str() {
+    let colon = body.find(':')?;
+    let head = &body[..colon];
+    if head.is_empty() || head.contains(char::is_whitespace) {
+        return None;
+    }
+    let head = head.trim_end_matches('!');
+    let head = match head.split_once('(') {
+        Some((kind, scope)) if scope.ends_with(')') => kind,
+        Some(_) => return None,
+        None => head,
+    };
+    let kind = match head.to_lowercase().as_str() {
         "feat" | "feature" | "add" => ChangeKind::Added,
         "fix" | "bugfix" => ChangeKind::Fixed,
         "revert" => ChangeKind::Removed,
-        _ => ChangeKind::Changed,
+        "docs" | "doc" | "refactor" | "perf" | "chore" | "test" | "tests" | "build" | "ci"
+        | "style" => ChangeKind::Changed,
+        _ => return None,
     };
-    let remainder = captures.get(3)?.as_str();
-    Some((kind, remainder))
+    let rest = body[colon + 1..].trim();
+    if rest.is_empty() {
+        return None;
+    }
+    Some((kind, rest))
 }
 
 fn split_verb(body: &str) -> Option<(ChangeKind, &str)> {
