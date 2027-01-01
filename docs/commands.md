@@ -2395,7 +2395,12 @@ extracted from whichever archive was selected. The updater verifies the staged
 binary checksum again, atomically replaces the installed binary with a backup,
 and runs the new binary with `--verify-update`, which checks its version and
 health, reports success, and removes the staged files and backup. If the new
-binary fails verification the previous binary is restored.
+binary fails verification the previous binary is restored. Because
+`--apply-update` runs the installed binary itself, a replace the operating
+system refuses (Windows locks the running `.exe`) is retried by moving the
+running binary to `tipple.old` beside the target first, clearing any leftover
+`tipple.old` from an earlier update before the swap and after a healthy
+verification, and restoring the previous binary if the install fails.
 
 `--check` (and the legacy `--check-only` alias) reports the current and latest
 versions plus the release asset without downloading anything. Already-latest,
