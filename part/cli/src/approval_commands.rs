@@ -20,9 +20,7 @@ pub fn approvals_command(args: ApprovalsArgs) -> Output {
         Err(output) => return output,
     };
     let records = approval_telemetry::load_approvals(&state_dir);
-    let threshold = args
-        .threshold
-        .unwrap_or(approval_telemetry::DEFAULT_THRESHOLD);
+    let threshold = args.threshold;
     let suggestions =
         approval_telemetry::pending_suggestions(&records, threshold, &config.tools.rules);
     if args.json {
