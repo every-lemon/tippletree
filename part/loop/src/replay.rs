@@ -528,7 +528,9 @@ pub fn replay_loop(
         ToolRegistry::with_sandbox(Arc::new(tipple_sandbox::Sandbox::new(cwd.to_path_buf())));
     registry.set_default_permission(Permission::Allow);
     for tool in tools {
+        let name = tool.name().to_string();
         registry.register(tool);
+        registry.set_permission(name.clone(), Permission::Allow);
     }
     let config = LoopConfig::new(fixture.model.clone());
     AgentLoop::new(provider, Arc::new(registry), config, cwd)
