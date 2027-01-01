@@ -85,7 +85,7 @@ decision = "deny"
 
 | Field | Meaning |
 | --- | --- |
-| `action` | `read` (read, grep, glob, ls, notebook reads, ast_edit previews), `write` (write, edit, apply_patch, patch, notebook writes and execute, ast_edit writes), or `exec` (shell, background_jobs) |
+| `action` | `read` (read, grep, glob, ls, notebook reads, ast_edit previews), `write` (write, edit, apply_patch, patch, notebook writes and execute, ast_edit writes, and the path arguments of git tools), or `exec` (shell, background_jobs, and the git tools matched by their equivalent `git …` command) |
 | `pattern` | glob over the target: a workspace-relative path for `read`/`write`, or the command string for `exec` |
 | `decision` | `allow`, `ask`, or `deny` |
 | `name` | optional rule label used in messages and the dry run |
@@ -103,6 +103,8 @@ Dry-run an action against the configured rules:
 tipple policy check write certs/server.pem
 tipple policy check exec "git push origin main"
 tipple policy check read src/lib.rs --json
+tipple policy check --tool git_reset --args '{"action":"hard","target":"HEAD~1"}'
+tipple policy check --tool git_stage --args '{"paths":["secrets/token.txt"]}'
 ```
 
 The output names the decision, the matched rule and its reason, so you can

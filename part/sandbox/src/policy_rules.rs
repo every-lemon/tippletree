@@ -229,6 +229,9 @@ impl PolicyRuleSet {
         if self.rules.is_empty() {
             return None;
         }
+        if tool.starts_with("git_") {
+            return self.evaluate_git_tool(tool, args, root);
+        }
         let action = tool_action(tool, args)?;
         if tool == "apply_patch" || tool == "patch" {
             let patch = args.get("patch").and_then(Value::as_str)?;
@@ -251,6 +254,170 @@ impl PolicyRuleSet {
         let target = tool_target(tool, args)?;
         Some(self.evaluate(action, &target, root))
     }
+
+    fn evaluate_git_tool(&self, tool: &str, args: &Value, root: &Path) -> Option<PolicyEvaluation> {
+        let command = git_policy_command(tool, args)?;
+        let mut evaluations = vec![self.evaluate(PolicyAction::Exec, &command, root)];
+        for path in git_policy_paths(args) {
+            evaluations.push(self.evaluate(PolicyAction::Write, &path, root));
+        }
+        if let Some(denied) = evaluations.iter().find(|evaluation| evaluation.denied()) {
+            return Some(denied.clone());
+        }
+        if let Some(allowed) = evaluations.iter().find(|evaluation| evaluation.allowed()) {
+            return Some(allowed.clone());
+        }
+        evaluations.into_iter().next()
+    }
+}
+
+fn git_policy_paths(args: &Value) -> Vec<String> {
+    let mut paths: Vec<String> = Vec::new();
+    if let Some(items) = args.get("paths").and_then(Value::as_array) {
+        for item in items {
+            if let Some(path) = item.as_str() {
+                if !path.trim().is_empty() {
+                    paths.push(path.trim().to_string());
+                }
+            }
+        }
+    }
+    if let Some(path) = args.get("path").and_then(Value::as_str) {
+        if !path.trim().is_empty() && !paths.iter().any(|existing| existing == path.trim()) {
+            paths.push(path.trim().to_string());
+        }
+    }
+    paths
+}
+
+fn git_policy_command(tool: &str, args: &Value) -> Option<String> {
+    let text = |key: &str| {
+        args.get(key)
+            .and_then(Value::as_str)
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+    };
+    let flag = |key: &str| args.get(key).and_then(Value::as_bool).unwrap_or(false);
+    let joined = |key: &str| {
+        args.get(key)
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::trim)
+                    .filter(|item| !item.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .unwrap_or_default()
+    };
+    let command = match tool {
+        "git_stage" => {
+            let action = text("action").unwrap_or_else(|| "stage".to_string());
+            if args.get("hunk").is_some() {
+                if action == "unstage" {
+                    "git apply --cached --reverse".to_string()
+                } else {
+                    "git apply --cached".to_string()
+                }
+            } else if action == "unstage" {
+                format!("git restore --staged -- {}", joined("paths"))
+            } else {
+                format!("git add -- {}", joined("paths"))
+            }
+        }
+        "git_commit" => {
+            let mut command = "git commit".to_string();
+            if flag("amend") {
+                command.push_str(" --amend");
+            }
+            if flag("all") {
+                command.push_str(" --all");
+            }
+            command
+        }
+        "git_reset" => {
+            let action = text("action").unwrap_or_else(|| "mixed".to_string());
+            let mut command = match action.as_str() {
+                "restore-staged" => "git restore --staged".to_string(),
+                "restore-worktree" => "git restore --worktree".to_string(),
+                other => format!("git reset --{other}"),
+            };
+            if let Some(target) = text("target") {
+                command.push(' ');
+                command.push_str(&target);
+            }
+            let paths = joined("paths");
+            if !paths.is_empty() {
+                command.push(' ');
+                command.push_str(&paths);
+            }
+            command
+        }
+        "git_sync" => format!(
+            "git {}",
+            text("action").unwrap_or_else(|| "fetch".to_string())
+        ),
+        "git_merge" => {
+            let action = text("action").unwrap_or_else(|| "merge".to_string());
+            match action.as_str() {
+                "abort" => "git merge --abort".to_string(),
+                "status" => "git merge".to_string(),
+                _ => match text("branch") {
+                    Some(branch) => format!("git merge {branch}"),
+                    None => "git merge".to_string(),
+                },
+            }
+        }
+        "git_rebase" => {
+            let action = text("action").unwrap_or_else(|| "rebase".to_string());
+            match action.as_str() {
+                "continue" => "git rebase --continue".to_string(),
+                "abort" => "git rebase --abort".to_string(),
+                "status" => "git rebase --show-current-patch".to_string(),
+                _ => match text("onto") {
+                    Some(onto) => format!("git rebase {onto}"),
+                    None => "git rebase".to_string(),
+                },
+            }
+        }
+        "git_stash" => format!(
+            "git stash {}",
+            text("action").unwrap_or_else(|| "list".to_string())
+        ),
+        "git_tag" => format!(
+            "git tag {}",
+            text("action").unwrap_or_else(|| "list".to_string())
+        ),
+        "git_branch" => format!(
+            "git branch {}",
+            text("action").unwrap_or_else(|| "list".to_string())
+        ),
+        "git_remote" => format!(
+            "git remote {}",
+            text("action").unwrap_or_else(|| "list".to_string())
+        ),
+        "git_worktree" => format!(
+            "git worktree {}",
+            text("action").unwrap_or_else(|| "list".to_string())
+        ),
+        "git_cherry_pick" => {
+            let commits = joined("commits");
+            if commits.is_empty() {
+                "git cherry-pick".to_string()
+            } else {
+                format!("git cherry-pick {commits}")
+            }
+        }
+        "git_stack" => format!(
+            "gh stack {}",
+            text("action").unwrap_or_else(|| "list".to_string())
+        ),
+        "git_pr" => "gh pr create".to_string(),
+        _ => return None,
+    };
+    Some(command.trim().to_string())
 }
 
 struct Candidates {
@@ -613,6 +780,61 @@ mod tests {
             )
             .unwrap();
         assert!(no_path.target.is_empty());
+    }
+
+    #[test]
+    fn git_tools_map_to_exec_commands_and_write_paths() {
+        let rules = PolicyRuleSet::from_config(&[
+            config("exec", "git push*", "deny"),
+            config("write", "secrets/**", "deny"),
+            config("exec", "git add*", "allow"),
+        ])
+        .unwrap();
+        let push = rules
+            .evaluate_tool("git_sync", &json!({"action": "push"}), &root())
+            .unwrap();
+        assert!(push.denied());
+        assert_eq!(push.target, "git push");
+        assert_eq!(push.action, PolicyAction::Exec);
+
+        let staged = rules
+            .evaluate_tool(
+                "git_stage",
+                &json!({"paths": ["secrets/token.txt"]}),
+                &root(),
+            )
+            .unwrap();
+        assert!(staged.denied());
+        let allowed = rules
+            .evaluate_tool("git_stage", &json!({"paths": ["src/lib.rs"]}), &root())
+            .unwrap();
+        assert!(allowed.allowed());
+        assert_eq!(allowed.target, "git add -- src/lib.rs");
+
+        let reset = rules
+            .evaluate_tool(
+                "git_reset",
+                &json!({"action": "hard", "target": "HEAD~1"}),
+                &root(),
+            )
+            .unwrap();
+        assert_eq!(reset.target, "git reset --hard HEAD~1");
+        assert_eq!(reset.decision, None);
+
+        let commit = rules
+            .evaluate_tool("git_commit", &json!({"amend": true}), &root())
+            .unwrap();
+        assert_eq!(commit.target, "git commit --amend");
+        assert_eq!(commit.decision, None);
+
+        let pr = rules
+            .evaluate_tool("git_pr", &json!({"title": "x"}), &root())
+            .unwrap();
+        assert_eq!(pr.target, "gh pr create");
+
+        assert!(rules
+            .evaluate_tool("git_status", &json!({}), &root())
+            .is_none());
     }
 
     #[test]

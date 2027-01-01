@@ -1647,9 +1647,21 @@ pub enum PolicyCheckAction {
     #[command(about = "Evaluate the configured policy rules for one action and target")]
     Check {
         #[arg(help = "Action to evaluate: read, write, or exec")]
-        action: String,
+        action: Option<String>,
         #[arg(help = "Path for read/write, or the command string for exec")]
-        target: String,
+        target: Option<String>,
+        #[arg(
+            long,
+            value_name = "TOOL",
+            help = "Dry-run a tool call by name (for example git_reset) instead of an action and target"
+        )]
+        tool: Option<String>,
+        #[arg(
+            long,
+            value_name = "JSON",
+            help = "Tool arguments as a JSON object for --tool (defaults to {})"
+        )]
+        args: Option<String>,
         #[arg(
             long,
             help = "Workspace directory for path normalization (defaults to cwd)"
@@ -6952,27 +6964,67 @@ fn policy_command(args: PolicyCheckArgs) -> Output {
         PolicyCheckAction::Check {
             action,
             target,
+            tool,
+            args: tool_args,
             cwd,
             json,
         } => {
-            let Some(parsed) = tipple_sandbox::PolicyAction::parse(&action) else {
-                return Output::error(format!(
-                    "tipple policy: unknown action `{action}` (use read, write, or exec)"
-                ));
-            };
             let workspace = cwd
                 .map(PathBuf::from)
                 .or_else(|| std::env::current_dir().ok())
                 .unwrap_or_else(|| PathBuf::from("."));
-            let mut evaluation = rules.evaluate(parsed, &target, &workspace);
-            if parsed == tipple_sandbox::PolicyAction::Exec
-                && evaluation.decision.is_none()
-                && config.policy.shell_allowlist_mode
-            {
-                let allowlist =
-                    tipple_sandbox::ShellAllowlist::new(true, &config.policy.shell_allowlist);
-                evaluation = allowlist.evaluate(&target);
-            }
+            let evaluation = if let Some(name) = tool.as_deref() {
+                let parsed_args = match tool_args.as_deref() {
+                    Some(text) => match serde_json::from_str::<serde_json::Value>(text) {
+                        Ok(value) => value,
+                        Err(err) => {
+                            return Output::error(format!(
+                                "tipple policy: --args is not valid JSON: {err}"
+                            ));
+                        }
+                    },
+                    None => serde_json::json!({}),
+                };
+                match rules.evaluate_tool(name, &parsed_args, &workspace) {
+                    Some(evaluation) => evaluation,
+                    None => {
+                        let reason = format!(
+                            "tool `{name}` is not covered by policy rules (only read, write, and exec tools are evaluated)"
+                        );
+                        if json {
+                            let body = serde_json::json!({
+                                "tool": name,
+                                "action": serde_json::Value::Null,
+                                "decision": serde_json::Value::Null,
+                                "explanation": reason,
+                            });
+                            return Output::ok(format!("{body}\n"));
+                        }
+                        return Output::ok(format!("no evaluation for {name}\n{reason}\n"));
+                    }
+                }
+            } else {
+                let (Some(action), Some(target)) = (action, target) else {
+                    return Output::error(
+                        "tipple policy: pass <action> <target> or --tool <name>".to_string(),
+                    );
+                };
+                let Some(parsed) = tipple_sandbox::PolicyAction::parse(&action) else {
+                    return Output::error(format!(
+                        "tipple policy: unknown action `{action}` (use read, write, or exec)"
+                    ));
+                };
+                let mut evaluation = rules.evaluate(parsed, &target, &workspace);
+                if parsed == tipple_sandbox::PolicyAction::Exec
+                    && evaluation.decision.is_none()
+                    && config.policy.shell_allowlist_mode
+                {
+                    let allowlist =
+                        tipple_sandbox::ShellAllowlist::new(true, &config.policy.shell_allowlist);
+                    evaluation = allowlist.evaluate(&target);
+                }
+                evaluation
+            };
             if json {
                 let body = serde_json::json!({
                     "action": evaluation.action.label(),

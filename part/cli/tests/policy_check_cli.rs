@@ -118,3 +118,77 @@ decision = "deny"
     let combined = format!("{}{}", stdout(&output), stderr(&output));
     assert!(combined.contains("policy.rules[0]"), "{combined}");
 }
+
+#[test]
+fn policy_check_dry_runs_git_tool_calls() {
+    let root = temp_root("tool");
+    write_config(
+        &root,
+        r#"
+[[policy.rules]]
+action = "exec"
+pattern = "git push*"
+decision = "deny"
+
+[[policy.rules]]
+action = "write"
+pattern = "secrets/**"
+decision = "deny"
+"#,
+    );
+
+    let push = run_tipple(
+        &root,
+        &[
+            "policy",
+            "check",
+            "--tool",
+            "git_sync",
+            "--args",
+            "{\"action\":\"push\"}",
+        ],
+    );
+    assert_eq!(push.status.code(), Some(0), "{}", stderr(&push));
+    let text = stdout(&push);
+    assert!(text.contains("decision: deny"), "{text}");
+    assert!(text.contains("target: git push"), "{text}");
+
+    let stage = run_tipple(
+        &root,
+        &[
+            "policy",
+            "check",
+            "--tool",
+            "git_stage",
+            "--args",
+            "{\"paths\":[\"secrets/token.txt\"]}",
+        ],
+    );
+    let text = stdout(&stage);
+    assert!(text.contains("decision: deny"), "{text}");
+    assert!(text.contains("secrets/token.txt"), "{text}");
+
+    let json = run_tipple(
+        &root,
+        &[
+            "policy",
+            "check",
+            "--tool",
+            "git_reset",
+            "--args",
+            "{\"action\":\"hard\",\"target\":\"HEAD~1\"}",
+            "--json",
+        ],
+    );
+    let parsed: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    assert_eq!(parsed["target"].as_str(), Some("git reset --hard HEAD~1"));
+    assert!(parsed["decision"].is_null());
+
+    let unmapped = run_tipple(&root, &["policy", "check", "--tool", "todo"]);
+    assert!(
+        stdout(&unmapped).contains("not covered by policy rules"),
+        "{}",
+        stdout(&unmapped)
+    );
+    let _ = fs::remove_dir_all(&root);
+}

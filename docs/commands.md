@@ -2101,6 +2101,8 @@ tipple policy check read src/lib.rs --json
 | --- | --- |
 | `<action>` | `read`, `write`, or `exec` |
 | `<target>` | workspace path for `read`/`write`, command string for `exec` |
+| `--tool <name>` | dry-run a tool call by name, for example `git_reset`, instead of an action and target |
+| `--args <json>` | tool arguments as a JSON object for `--tool` (defaults to `{}`) |
 | `--cwd <dir>` | workspace directory used to normalize paths (defaults to cwd) |
 | `--json` | emit the evaluation as JSON |
 
