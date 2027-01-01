@@ -11,11 +11,11 @@ use tipple_config::{TriageConfig, TriageRuleConfig};
 
 const STOP_WORDS: &[&str] = &[
     "the", "and", "for", "with", "that", "this", "from", "have", "has", "are", "was", "were",
-    "not", "but", "when", "what", "which", "into", "after", "before", "then", "than", "its",
-    "you", "your", "can", "could", "should", "would", "does", "did", "they", "them", "their",
-    "there", "here", "also", "been", "being", "will", "all", "any", "some", "more", "most",
-    "very", "just", "like", "over", "under", "about", "only", "other", "such", "same", "too",
-    "via", "per", "while", "without", "within", "between", "using", "used", "use",
+    "not", "but", "when", "what", "which", "into", "after", "before", "then", "than", "its", "you",
+    "your", "can", "could", "should", "would", "does", "did", "they", "them", "their", "there",
+    "here", "also", "been", "being", "will", "all", "any", "some", "more", "most", "very", "just",
+    "like", "over", "under", "about", "only", "other", "such", "same", "too", "via", "per",
+    "while", "without", "within", "between", "using", "used", "use",
 ];
 
 const MAX_DUPLICATES: usize = 3;
@@ -257,7 +257,10 @@ pub fn build_plan(
         .map(|number| format!("#{number}"))
         .unwrap_or_else(|| issue.id.clone());
     let mut plan = String::new();
-    plan.push_str(&format!("### Triage plan for {identifier}: {}\n\n", issue.title));
+    plan.push_str(&format!(
+        "### Triage plan for {identifier}: {}\n\n",
+        issue.title
+    ));
     let all_labels: Vec<String> = issue
         .labels
         .iter()
@@ -285,7 +288,11 @@ pub fn build_plan(
                     .number
                     .map(|number| format!("#{number}"))
                     .unwrap_or_else(|| duplicate.id.clone());
-                format!("{id} {} ({}%)", duplicate.title, (duplicate.score * 100.0).round())
+                format!(
+                    "{id} {} ({}%)",
+                    duplicate.title,
+                    (duplicate.score * 100.0).round()
+                )
             })
             .collect();
         plan.push_str(&format!("- Possible duplicates: {}\n", listed.join(", ")));
@@ -321,7 +328,9 @@ pub fn build_plan(
             .number
             .map(|number| format!("#{number}"))
             .unwrap_or_else(|| first.id.clone());
-        steps.push(format!("Cross-link the duplicates or close as a duplicate of {id}."));
+        steps.push(format!(
+            "Cross-link the duplicates or close as a duplicate of {id}."
+        ));
     }
     steps.push("Open a PR that references this issue and update the changelog.".to_string());
     for (index, step) in steps.iter().enumerate() {
@@ -401,10 +410,7 @@ pub async fn triage_issues(
         .collect();
     if !requested.is_empty() {
         for id in &requested {
-            if details
-                .iter()
-                .any(|detail| matches_id(&detail.issue, id))
-            {
+            if details.iter().any(|detail| matches_id(&detail.issue, id)) {
                 continue;
             }
             let detail = get_issue(cwd, id, options).await?;
@@ -416,11 +422,7 @@ pub async fn triage_issues(
     } else {
         details
             .iter()
-            .filter(|detail| {
-                requested
-                    .iter()
-                    .any(|id| matches_id(&detail.issue, id))
-            })
+            .filter(|detail| requested.iter().any(|id| matches_id(&detail.issue, id)))
             .cloned()
             .collect()
     };
@@ -492,10 +494,7 @@ pub async fn triage_issues(
 
 pub fn format_triage_report(report: &TriageReport) -> String {
     let mode = if report.applied { "applied" } else { "dry run" };
-    let mut out = format!(
-        "Triage ({mode}) — {} issue(s)\n",
-        report.decisions.len()
-    );
+    let mut out = format!("Triage ({mode}) — {} issue(s)\n", report.decisions.len());
     if report.decisions.is_empty() {
         out.push_str("No open issues to triage.\n");
         return out;
@@ -551,7 +550,13 @@ mod tests {
 
     static DIRS: AtomicUsize = AtomicUsize::new(0);
 
-    fn summary(id: &str, number: u64, title: &str, labels: &[&str], assignees: &[&str]) -> IssueSummary {
+    fn summary(
+        id: &str,
+        number: u64,
+        title: &str,
+        labels: &[&str],
+        assignees: &[&str],
+    ) -> IssueSummary {
         IssueSummary {
             id: id.to_string(),
             number: Some(number),
@@ -566,7 +571,12 @@ mod tests {
         }
     }
 
-    fn rule(label: &str, keywords: &[&str], paths: &[&str], assignee: Option<&str>) -> TriageRuleConfig {
+    fn rule(
+        label: &str,
+        keywords: &[&str],
+        paths: &[&str],
+        assignee: Option<&str>,
+    ) -> TriageRuleConfig {
         TriageRuleConfig {
             label: label.to_string(),
             keywords: keywords.iter().map(|item| item.to_string()).collect(),
@@ -783,9 +793,18 @@ mod tests {
         assert_eq!(target.duplicates.len(), 1);
         assert_eq!(target.duplicates[0].number, Some(7));
         assert!(target.plan.contains("src/parser.rs"));
-        assert!(target.actions.iter().any(|action| action.contains("labelled bug")));
-        assert!(target.actions.iter().any(|action| action.contains("assigned alice")));
-        assert!(target.actions.iter().any(|action| action == "commented triage plan"));
+        assert!(target
+            .actions
+            .iter()
+            .any(|action| action.contains("labelled bug")));
+        assert!(target
+            .actions
+            .iter()
+            .any(|action| action.contains("assigned alice")));
+        assert!(target
+            .actions
+            .iter()
+            .any(|action| action == "commented triage plan"));
         let other = report
             .decisions
             .iter()

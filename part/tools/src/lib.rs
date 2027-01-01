@@ -71,8 +71,8 @@ pub use rust_support::{
 };
 pub use snapshot::{is_risky_command, RestoreReport, SnapshotLimits, SnapshotMeta, SnapshotStore};
 pub use triage::{
-    build_plan, choose_assignee, classify_labels, duplicate_score, format_triage_report,
-    tokenize, triage_issues, DuplicateMatch, TriageDecision, TriageReport,
+    build_plan, choose_assignee, classify_labels, duplicate_score, format_triage_report, tokenize,
+    triage_issues, DuplicateMatch, TriageDecision, TriageReport,
 };
 pub use types::{
     ToolContext, ToolDefinition, ToolDisplay, ToolError, ToolKind, ToolOutput, ToolSource,

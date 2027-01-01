@@ -7,8 +7,8 @@ use crate::issues::{
     assign_issue, close_issue, comment_issue, create_issue, format_issue_detail, format_issue_list,
     get_issue, label_issue, list_issues, IssueTrackerOptions,
 };
-use crate::triage::{format_triage_report, triage_issues};
 use crate::registry::Tool;
+use crate::triage::{format_triage_report, triage_issues};
 use crate::types::{ToolContext, ToolDisplay, ToolError, ToolKind, ToolOutput};
 
 fn options(input: &Value) -> IssueTrackerOptions {
@@ -384,16 +384,7 @@ impl Tool for IssueTriageTool {
             .and_then(Value::as_u64)
             .map(|value| value as usize);
         let ids = string_list(&input, "ids");
-        match triage_issues(
-            &cwd,
-            &options,
-            &config.issues.triage,
-            apply,
-            &ids,
-            limit,
-        )
-        .await
-        {
+        match triage_issues(&cwd, &options, &config.issues.triage, apply, &ids, limit).await {
             Ok(report) => Ok(ToolOutput::new(
                 format_triage_report(&report),
                 ToolDisplay::new(
