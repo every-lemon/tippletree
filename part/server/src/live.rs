@@ -178,4 +178,59 @@ mod tests {
         assert_eq!(listed[0].session_id, "alive");
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn entry_path_sanitizes_session_ids() {
+        let dir = Path::new("/tmp/live");
+        assert_eq!(entry_path(dir, "sess-1_ok"), dir.join("sess-1_ok.json"));
+        let escaped = entry_path(dir, "../etc/passwd");
+        assert_eq!(escaped.parent(), Some(dir));
+        assert_eq!(escaped.file_name().unwrap(), "___etc_passwd.json");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn publish_in_sets_private_permissions_for_token_entries() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_dir("perms");
+        let mut with_token = entry("tok", std::process::id(), 10);
+        with_token.token = Some("secret".to_string());
+        publish_in(&dir, &with_token).unwrap();
+        publish_in(&dir, &entry("open", std::process::id(), 20)).unwrap();
+        let private = fs::metadata(dir.join("tok.json"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(private, 0o600);
+        let open = fs::metadata(dir.join("open.json"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(open, 0o644);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn malformed_files_and_foreign_hosts_are_skipped_or_kept() {
+        let dir = temp_dir("parse");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("broken.json"), "{not json").unwrap();
+        fs::write(dir.join("notes.txt"), "ignored").unwrap();
+        let mut remote = entry("remote", u32::MAX, 5);
+        remote.host = "some-other-host".to_string();
+        publish_in(&dir, &remote).unwrap();
+        let listed = list_in(&dir);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].session_id, "remote");
+        assert!(dir.join("broken.json").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn list_in_missing_directory_returns_empty() {
+        let dir = temp_dir("missing");
+        assert!(list_in(&dir).is_empty());
+    }
 }
