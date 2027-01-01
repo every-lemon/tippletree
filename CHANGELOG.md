@@ -4,6 +4,10 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- Policy presets no longer overwrite an explicit `[tools] default`: a
+  `strict` preset leaves a user-set `allow` or `deny` default intact, and a
+  `yolo` preset only raises the untouched default to `allow`, matching the
+  documented "explicit settings win" precedence.
 - The `http_request` tool refuses cross-host redirects when `auth` is set: a
   redirect from the requested host to another host now fails with the target
   host named instead of forwarding the bearer token, basic credential, or auth
@@ -14,6 +18,7 @@ First release of TippleTree, a terminal coding agent.
   apply to it, so those tools can no longer run an arbitrary command past the
   approval gate.
 
+- Layered policy documents: an org policy file, a project `.tippletree/policy.toml`, and the user's `[policy]` now merge as one policy set with org < project < user precedence, where a stronger layer overrides a rule with the same name (or action and pattern) and scalar settings take the strongest layer that sets them.
 - Memory store writes are serialized and atomic: `MemoryStore::add`,
   `add_many`, and `remove` take a per-file lock (stale locks older than 30s
   are reclaimed) and replace the file through a temp-file rename, so
@@ -87,6 +92,7 @@ First release of TippleTree, a terminal coding agent.
   the related docs pages, and `tipple init` prints where to find them.
 
 ### CLI
+- Anthropic export keeps thinking signatures: `tipple sessions export --format anthropic` now writes the `signature` of each thinking block, so re-importing the export restores the block the Anthropic API expects instead of a signature-less copy.
 - SSH remote runs keep the remote error message and exit code when the connection fails before reading the command from stdin: a broken stdin pipe no longer turns `Permission denied (publickey).` or an unreachable-host error into `Broken pipe`.
 - MCP stdio servers run with a scrubbed environment: the host environment is filtered through the same blocked-variable rules as the shell and hook spawners, and explicit `[mcp.<name>.env]` entries are still applied on top.
 - Shell allowlist rejects file redirections: a segment carrying `>`, `>>`, or `<` now asks instead of matching an allowlisted prefix, while descriptor duplications such as `2>&1` keep matching.
