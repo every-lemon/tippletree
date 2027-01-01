@@ -16,6 +16,7 @@ fn send(value: &Value) {
 
 fn main() {
     let malformed = std::env::args().any(|arg| arg == "--malformed");
+    let mut flood = std::env::args().any(|arg| arg == "--flood");
     let stdin = io::stdin();
     for line in stdin.lock().lines() {
         let line = match line {
@@ -39,6 +40,16 @@ fn main() {
                     let _ = writeln!(stdout, "this is not json-rpc");
                     let _ = stdout.flush();
                     continue;
+                }
+                if flood {
+                    flood = false;
+                    let mut stdout = io::stdout();
+                    let chunk = vec![b'x'; 1024 * 1024];
+                    for _ in 0..17 {
+                        let _ = stdout.write_all(&chunk);
+                    }
+                    let _ = writeln!(stdout);
+                    let _ = stdout.flush();
                 }
                 let requested = message
                     .pointer("/params/protocolVersion")
