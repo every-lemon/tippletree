@@ -294,6 +294,25 @@ tipple -i
 tipple chat --resume abc123
 ```
 
+## `tipple mcp`
+
+| Command | Meaning |
+| --- | --- |
+| `tipple mcp list` | list configured MCP servers with state, transport, and command/URL |
+| `tipple mcp add <name> -- <command> [args...]` | add a stdio MCP server to config (flags `--env KEY=VALUE`) |
+| `tipple mcp add <name> --url <url>` | add a streamable HTTP MCP server (flags `--header KEY=VALUE`) |
+| `tipple mcp remove <name>` | remove a configured MCP server |
+| `tipple mcp test <name>` | connect, list tools, report count, and shut down cleanly |
+
+```sh
+tipple mcp list
+tipple mcp add docs -- npx -y @modelcontextprotocol/server-filesystem /tmp
+tipple mcp test docs
+tipple mcp remove docs
+```
+
+See [mcp.md](mcp.md) for configuration fields and runtime behaviour.
+
 ## `tipple models [provider]`
 
 List the static model catalog, marking the configured default. Pass a

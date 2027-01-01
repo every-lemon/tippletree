@@ -18,6 +18,7 @@ First release of TippleTree, a terminal coding agent.
 - `tipple skills [show <name>]` and `tipple hooks list`.
 - File checkpoints: `tipple undo [--list|--all] [--session <id>]`.
 - Global `--agent`, `--demo`, and `--theme` flags.
+- MCP support: `[mcp.<name>]` stdio and streamable HTTP server config (legacy `[mcp.servers.<name>]` also accepted), namespaced `mcp__<server>__<tool>` registration with schema passthrough and permission/sandbox gating, per-server timeouts, clean shutdown, and `tipple mcp list|add|remove|test` CLI commands.
 - Self-updater flow: `tipple update` checks GitHub Releases, stages into `~/.local/state/tippletree/update/` with `SHA256SUMS` verification, re-execs `--apply-update <staged>` (checksum re-verified, atomic swap with backup), and the new binary `--verify-update` reports health and cleans up; `--check` (alias `--check-only`) reports without downloading.
 - `tipple chat` and `tipple -i`: a line-based interactive REPL with `›` prompt, streaming assistant text, one-line tool statuses, token/cost footers, multiline input via trailing backslash or open code fences, slash commands (`/model`, `/agent`, `/compact`, `/sessions`, `/resume`, `/new`, `/help`, `/quit`), persisted/resumable sessions, and Ctrl+C turn cancellation inside the chat.
 - Config schema versioning (`config_version = 1`) with in-memory upgrade for unversioned files and `tipple config migrate` writing the upgraded file with a `config.toml.bak` backup.

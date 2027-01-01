@@ -2,6 +2,7 @@ pub mod chat;
 pub mod config_commands;
 pub mod doctor;
 pub mod logging;
+pub mod mcp_commands;
 pub mod run;
 
 use std::io::{self, IsTerminal, Write};
@@ -206,6 +207,41 @@ pub struct ServeArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct McpArgs {
+    #[command(subcommand)]
+    pub action: Option<McpAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum McpAction {
+    #[command(about = "List configured MCP servers")]
+    List,
+    #[command(about = "Add a stdio or streamable HTTP MCP server")]
+    Add {
+        #[arg(help = "Server name")]
+        name: String,
+        #[arg(long, help = "Server URL for streamable HTTP instead of a command")]
+        url: Option<String>,
+        #[arg(long = "header", value_name = "KEY=VALUE", help = "HTTP header (repeatable)")]
+        headers: Vec<String>,
+        #[arg(long = "env", value_name = "KEY=VALUE", help = "Environment variable (repeatable)")]
+        env: Vec<String>,
+        #[arg(last = true, value_name = "COMMAND", help = "Server command followed by its arguments")]
+        command: Vec<String>,
+    },
+    #[command(about = "Remove a configured MCP server")]
+    Remove {
+        #[arg(help = "Server name")]
+        name: String,
+    },
+    #[command(about = "Connect to an MCP server and list its tools")]
+    Test {
+        #[arg(help = "Server name")]
+        name: String,
+    },
+}
+
+#[derive(Args, Debug)]
 pub struct ConfigArgs {
     #[command(subcommand)]
     pub action: Option<ConfigAction>,
@@ -312,6 +348,8 @@ pub enum Command {
     Update(UpdateArgs),
     #[command(about = "Show, validate, migrate, or set configuration")]
     Config(ConfigArgs),
+    #[command(about = "List, add, remove, or test MCP servers")]
+    Mcp(McpArgs),
     #[command(about = "Diagnose the installation and environment")]
     Doctor,
     #[command(about = "Inspect lifecycle hooks")]
@@ -1714,6 +1752,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Keys(args)) => keys_command(args),
         Some(Command::Update(args)) => with_runtime(update_command(args)),
         Some(Command::Config(args)) => config_command(args),
+        Some(Command::Mcp(args)) => with_runtime(mcp_commands::mcp_command(args)),
         Some(Command::Doctor) => {
             let (report, code) = doctor::run();
             Output {

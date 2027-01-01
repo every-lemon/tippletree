@@ -3,7 +3,8 @@ use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
+use serde::de::{MapAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 pub mod agents;
 pub mod commands;
@@ -251,6 +252,7 @@ pub struct McpServerConfig {
     pub url: String,
     pub headers: BTreeMap<String, String>,
     pub bearer_token: Option<String>,
+    pub timeout_ms: Option<u64>,
 }
 
 impl Default for McpServerConfig {
@@ -264,14 +266,72 @@ impl Default for McpServerConfig {
             url: String::new(),
             headers: BTreeMap::new(),
             bearer_token: None,
+            timeout_ms: None,
         }
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct McpConfig {
     pub servers: BTreeMap<String, McpServerConfig>,
+}
+
+impl Serialize for McpConfig {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        self.servers.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for McpConfig {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct McpConfigVisitor;
+
+        impl<'de> Visitor<'de> for McpConfigVisitor {
+            type Value = McpConfig;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("an MCP server table keyed by server name")
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: MapAccess<'de>,
+            {
+                let mut servers = BTreeMap::new();
+                while let Some(key) = map.next_key::<String>()? {
+                    if key == "servers" {
+                        let nested = map.next_value::<BTreeMap<String, McpServerConfig>>()?;
+                        servers.extend(nested);
+                    } else {
+                        let server = map.next_value::<McpServerConfig>()?;
+                        servers.insert(key, server);
+                    }
+                }
+                Ok(McpConfig { servers })
+            }
+        }
+
+        deserializer.deserialize_map(McpConfigVisitor)
+    }
+}
+
+impl McpServerConfig {
+    pub fn is_http(&self) -> bool {
+        let transport = self.transport.trim().to_ascii_lowercase();
+        if matches!(
+            transport.as_str(),
+            "http" | "streamable-http" | "streamable_http" | "streamable"
+        ) {
+            return true;
+        }
+        !self.url.trim().is_empty() && self.command.trim().is_empty()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -868,6 +928,34 @@ mod tests {
         assert!(server.enabled);
         let defaults = McpServerConfig::default();
         assert!(defaults.enabled);
+    }
+
+    #[test]
+    fn mcp_servers_support_direct_and_legacy_layouts() {
+        let dir = TempDir::new("mcp-layouts");
+        let direct = dir.path.join("direct.toml");
+        fs::write(
+            &direct,
+            "[mcp.docs]\ncommand = \"docs-mcp\"\nargs = [\"--stdio\"]\n[mcp.remote]\nurl = \"https://mcp.example.test/mcp\"\nheaders = { Authorization = \"Bearer x\" }\n",
+        )
+        .unwrap();
+        let loaded = load_from(&direct).unwrap();
+        assert_eq!(loaded.mcp.servers.get("docs").unwrap().command, "docs-mcp");
+        let remote = loaded.mcp.servers.get("remote").unwrap();
+        assert!(remote.is_http());
+        assert_eq!(remote.headers.get("Authorization").map(String::as_str), Some("Bearer x"));
+        let legacy = dir.path.join("legacy.toml");
+        fs::write(
+            &legacy,
+            "[mcp.servers.old]\ncommand = \"old-mcp\"\n",
+        )
+        .unwrap();
+        let loaded = load_from(&legacy).unwrap();
+        assert_eq!(loaded.mcp.servers.get("old").unwrap().command, "old-mcp");
+        let saved = dir.path.join("saved.toml");
+        save_to(&loaded, &saved).unwrap();
+        let rendered = fs::read_to_string(&saved).unwrap();
+        assert!(rendered.contains("[mcp.old]"), "rendered: {rendered}");
     }
 
     #[test]

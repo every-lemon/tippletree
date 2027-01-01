@@ -67,6 +67,27 @@ async fn client_handles_initialize_list_call_error_timeout() {
 }
 
 #[tokio::test]
+async fn malformed_server_response_surfaces_an_error() {
+    let mut server = mock_server();
+    server.args = vec!["--malformed".to_string()];
+    let error = match McpClient::connect("bad", &server, Duration::from_millis(250)).await {
+        Ok(_) => panic!("malformed server should not connect"),
+        Err(error) => error,
+    };
+    assert!(
+        matches!(error, McpError::Timeout | McpError::Protocol(_) | McpError::Closed),
+        "unexpected error: {error:?}"
+    );
+    let mut config = Config::default();
+    config.mcp.servers.insert("bad".to_string(), server);
+    let registry = ToolRegistry::new();
+    let report = load_mcp_servers(&registry, &config, Duration::from_millis(250)).await;
+    assert!(report.started.is_empty());
+    assert_eq!(report.errors.len(), 1);
+    assert_eq!(report.errors[0].0, "bad");
+}
+
+#[tokio::test]
 async fn registers_prefixed_tools_and_applies_permissions() {
     let mut config = Config::default();
     config

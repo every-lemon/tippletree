@@ -185,6 +185,7 @@ impl ChatRuntime {
             false,
             false,
             self.session.clone(),
+            Some(self.config.clone()),
             cancel.clone(),
             out,
             err,
@@ -214,7 +215,8 @@ impl ChatRuntime {
 
     async fn compact(&mut self, out: &mut dyn Write, err: &mut dyn Write) {
         let (loop_config, tools) = self.build_loop();
-        let mut agent = AgentLoop::new(self.provider.clone(), tools, loop_config, self.cwd.clone());
+        let mut agent = AgentLoop::new(self.provider.clone(), tools, loop_config, self.cwd.clone())
+            .with_mcp_config(self.config.clone());
         if let Some(session) = &self.session {
             agent = agent.with_session(session.clone());
         }

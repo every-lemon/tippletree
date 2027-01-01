@@ -673,7 +673,8 @@ impl Worker {
         let loop_config = self
             .agent_loop_config(&self.agent, tools.as_ref())
             .with_agent_mode(self.agent.clone());
-        let agent = AgentLoop::new(provider, tools, loop_config, self.cwd.clone());
+        let agent = AgentLoop::new(provider, tools, loop_config, self.cwd.clone())
+            .with_mcp_config(self.config.clone());
         let cancellation = Cancellation::new();
         let (events, handle) =
             agent.run_in_background(self.history.clone(), cancellation.clone());
@@ -862,7 +863,8 @@ impl Worker {
         };
         let tools = self.agent_tools(&self.agent);
         let loop_config = self.agent_loop_config(&self.agent, tools.as_ref());
-        let agent = AgentLoop::new(provider, tools, loop_config, self.cwd.clone());
+        let agent = AgentLoop::new(provider, tools, loop_config, self.cwd.clone())
+            .with_mcp_config(self.config.clone());
         let (sink, _rx) = mpsc::unbounded_channel();
         match agent.compact_now(&mut self.history, &sink).await {
             Ok(outcome) if outcome.compacted => self.emit(AppEvent::Compacted {
