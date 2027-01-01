@@ -16,6 +16,8 @@ use tipple_sandbox::PathMode;
 
 const MAX_OUTPUT_CHARS: usize = 20_000;
 const MAX_FRAME_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_MESSAGE_BYTES: u64 = 64 * 1024 * 1024;
+const CALL_TIMEOUT_MS: u64 = 30_000;
 const DEFAULT_TIMEOUT_MS: u64 = 15_000;
 const MAX_TIMEOUT_MS: u64 = 120_000;
 const DEFAULT_SCREENSHOT: &str = "screenshot.png";
@@ -273,6 +275,9 @@ impl WsClient {
                 }
                 0xA => {}
                 0x1 | 0x2 | 0x0 => {
+                    if assembled.len() as u64 + payload.len() as u64 > MAX_MESSAGE_BYTES {
+                        return Err("browser message exceeds size limit".to_string());
+                    }
                     assembled.extend_from_slice(&payload);
                     if fin {
                         return String::from_utf8(assembled)
@@ -483,6 +488,18 @@ impl BrowserSession {
     }
 
     async fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
+        match tokio::time::timeout(
+            Duration::from_millis(CALL_TIMEOUT_MS),
+            self.call_unbounded(method, params),
+        )
+        .await
+        {
+            Ok(result) => result,
+            Err(_) => Err(format!("{method} timed out after {CALL_TIMEOUT_MS} ms")),
+        }
+    }
+
+    async fn call_unbounded(&mut self, method: &str, params: Value) -> Result<Value, String> {
         self.next_id += 1;
         let id = self.next_id;
         let message = json!({"id": id, "method": method, "params": params});

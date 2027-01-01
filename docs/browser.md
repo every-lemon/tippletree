@@ -41,7 +41,8 @@ creates one) and attaches to it.
 | `close` | none | shuts down the browser process and removes its temporary profile |
 
 `timeout_ms` bounds navigation and `wait_for` waits (default 15000, maximum
-120000). Navigation only accepts `http://`, `https://`, and `about:blank`;
+120000). Each DevTools request times out after 30000 ms and a websocket
+message, fragments included, is capped at 64 MiB. Navigation only accepts `http://`, `https://`, and `about:blank`;
 `javascript:` and `file:` URLs are rejected. Screenshot paths go through the
 sandbox write check and parent directories are created. Tool output is capped
 at 20000 characters; the screenshot image is attached when it fits the 5 MiB
