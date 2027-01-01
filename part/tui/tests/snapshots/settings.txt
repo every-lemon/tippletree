@@ -1,0 +1,30 @@
+ ✻ TippleTree │ ●1 Open the settings overlay.          [Ctrl+T] tab [Ctrl+W] close [Ctrl+B] sidebar
+┌ Transcript ──────────────────────────────────────────────────────────────────────────────────────┐
+│you ▸ Open the settings overlay.                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+│             ┌Settings──────────────────────────────────────────────────────────────┐             │
+│             │                                                                      │             │
+│             │▸ Theme            ◀ tippletree ▶                                     │             │
+│             │  Mouse capture    on                                                 │             │
+│             │  Reduced motion   on                                                 │             │
+│             │  Word wrap        on                                                 │             │
+│             │  Notifications    on                                                 │             │
+│             │  Notification sound on                                               │             │
+│             │  Permission mode  ask                                                │             │
+│             │  Hooks            2 configured                                       │             │
+│             │  Skills           2 loaded                                           │             │
+│             │  Memory           none                                               │             │
+│             │  Close            Esc                                                │             │
+│             │                                                                      │             │
+│             │  auto: runs freely · ask: prompts on risky tools · plan: read-only   │             │
+│             │  ↑↓ select · ←→/Enter change · live preview                          │             │
+│             └──────────────────────────────────────────────────────────────────────┘             │
+│                                                                                                  │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+┌ Prompt ──────────────────────────────────────────────────────────────────────────────────────────┐
+│▸ ask TippleTree…  / commands  @ files  Ctrl+V image                                              │
+│ Enter send · Shift+Enter newline · ↑ history · / commands · @ files · Tab focus                  │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+ ○ idle  anthropic/claude-sonnet general ask s:new tippletree main ±2      15.2k/200.0k ctx  $0.0186

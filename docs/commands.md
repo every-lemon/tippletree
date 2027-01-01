@@ -10,7 +10,6 @@ flags work before or after the subcommand.
 | `-V`, `--version` | print the version |
 | `--cwd <path>` | start the TUI in this workspace directory (top-level; `tipple run` also accepts `--cwd`) |
 | `-i`, `--interactive` | start the line-based interactive chat instead of the full TUI (top-level; same REPL as `tipple chat`) |
-| `--agent <name>` | run as `general`, `plan`, `explore`, or a custom agent name (from `.tippletree/agents` or the config dir) |
 | `--agent <name>` | run as `general`, `plan`, `explore`, `testgen`, or a custom agent name (from `.tippletree/agents` or the config dir) |
 | `--demo` | use the offline scripted provider (same as `TIPPLETREE_DEMO=1`) |
 | `--safe` | safe mode for untrusted repositories: no network, no package installs, writes confined to the workspace (see [safe-mode.md](safe-mode.md)) |
@@ -165,6 +164,20 @@ the matching keybinding or slash command. Press `Ctrl+,` for settings and
 `Ctrl+G` to cycle agent modes.
 
 ## Error messages and exit codes
+
+Every command uses the same exit-code convention:
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Success, including a passing check (`tipple docs check`, `tipple eval run`, `tipple perf check`, `tipple safeguard check`) |
+| `1` | Handled failure or a failing verdict: missing config, missing file, not a git repository, unknown id, a flagged or blocked `safeguard check`, a failing eval or perf gate |
+| `2` | Bad usage: unknown flag or subcommand, missing required argument, invalid option value, or an empty required prompt, query, or command |
+
+Documented exceptions that pass a child or class status through:
+
+- `tipple run` prints a class-specific code (table below) for provider and loop failures.
+- `tipple remote run`, `tipple env run`, and `tipple git` exit with the wrapped command's status, and `tipple test` and `tipple watch` exit with the last attempt's status.
+- `tipple bench run` and `tipple bench apply` exit `1` for invalid input (unknown role, empty route list, unreadable suite, unknown run id).
 
 Provider and loop errors are mapped to short actionable messages with the raw
 detail shown as a second line when `--verbose` is passed. `tipple run` prints
@@ -401,6 +414,9 @@ Custom agents and commands are listed with `tipple agent list` and
 | `--subagent <agent>` | run the prompt directly as a subagent agent type (built-in or custom) |
 | `--team <team>` | run as the orchestrator of a configured agent team (see [teams.md](teams.md)) |
 | `--resume <session-id>` | prepend the history of a saved session; with no prompt, resume an interrupted turn from its last persisted message |
+| `--rewind <n>` | with `--resume`, drop the last `n` user turns before running the new prompt |
+| `--verbose` | include raw provider error detail on stderr |
+| `--override-second-opinion <reason>` | override blocking second-opinion findings with a logged reason |
 | `--json` | emit one JSON line per agent event instead of formatted text |
 | `--agent <name>` | run as a built-in or custom agent |
 | `--demo` | offline scripted provider |
@@ -720,6 +736,9 @@ becomes the pull request's Changes list.
 | `tipple ship 42 --test-command "<cmd>"` | run a test command before opening the PR |
 | `tipple ship 42 --draft` | open the pull request as a draft |
 | `tipple ship 42 --no-pr` | implement and test without opening a PR |
+| `tipple ship 42 --provider <provider>` | provider to run the agent with |
+| `tipple ship 42 --model <model>` | model to run the agent with |
+| `tipple ship 42 --max-turns <n>` | turns allowed per agent stage |
 | `tipple ship 42 --json` | emit the PR report as JSON |
 
 ```sh
@@ -744,7 +763,7 @@ skip it, or pass `--allow-secrets` to commit anyway.
 | Command | Meaning |
 | --- | --- |
 | `tipple commit` | commit staged changes with a generated message |
-| `tipple commit -m <message>` | commit with an explicit message |
+| `tipple commit -m <message>` / `--message <message>` | commit with an explicit message |
 | `tipple commit --all` | stage all changes first |
 | `tipple commit --scan-only` | print findings and exit without committing |
 | `tipple commit --allow-secrets` | commit even with findings |
@@ -778,6 +797,10 @@ file, and why signing is not ready yet.
   `gpg.ssh.allowedSignersFile`.
 - `tipple signing setup --format gpg --key <key-id>` sets `gpg.format=openpgp`,
   `user.signingkey <key-id>`, and `commit.gpgsign=true`.
+
+`status` and `setup` accept `--json` to emit the result as JSON. `setup` takes
+`--format <ssh|gpg>` (default `ssh`), `--key <path|key-id>`, and
+`--email <address>` for the allowed signers entry.
 
 ```sh
 tipple signing status
@@ -854,6 +877,10 @@ the manifest version is rewritten, the changelog section is inserted under the
 `# Changelog` title, `--notes-file` is written when given, the changed files are
 committed, and the tag is created. Applying refuses to run on a dirty working
 tree unless `--allow-dirty` is passed.
+
+Planning also refuses before anything is written when the commit range since
+the previous tag is empty, when the target tag already exists, or when the
+requested version is not greater than the current one.
 
 | Command | Meaning |
 | --- | --- |
@@ -1240,6 +1267,7 @@ tool automatically when `remote.target` is not `local`.
 | `tipple remote status [--cwd <dir>] [--json]` | print the configured target, workspace, docker/ssh/rsync availability, and detected devcontainer |
 | `tipple remote run [--target <t>] [--cwd <dir>] [--timeout-ms <n>] [--json] <command...>` | run one command on the target (`local`, `docker`, `devcontainer`, or `ssh`); exits with the command's exit code |
 | `tipple remote sync [--cwd <dir>] [--json]` | rsync the workspace to `remote.ssh.remote_root` over SSH |
+| `tipple remote copy [--cwd <dir>] [--timeout-ms <n>] [--from] [--json] <source> <destination>` | copy a file or directory to the SSH host with `scp -r`, or from it with `--from` |
 
 ```sh
 tipple remote status
@@ -1247,6 +1275,8 @@ tipple remote run --target local git status
 tipple remote run --target docker cargo test
 tipple remote run cargo test          # uses remote.target from config
 tipple remote sync
+tipple remote copy ./build/app.tar.gz releases/app.tar.gz
+tipple remote copy --from logs/test.log ./test.log
 ```
 
 Docker and devcontainer targets mount the host workspace at
@@ -1254,6 +1284,11 @@ Docker and devcontainer targets mount the host workspace at
 `workspaceFolder`; `remote.docker.container` uses `docker exec` in an existing
 container instead. SSH targets run `cd <remote_root>/<relative cwd> && bash -s`
 with the command on stdin; set `remote.ssh.sync = true` to rsync first.
+SSH connections default to `-o BatchMode=yes` and
+`-o StrictHostKeyChecking=accept-new` unless `remote.ssh.options` sets those
+options, `remote.ssh_profile` selects a named `[remote.ssh_profiles.<name>]`
+host profile, and `remote copy` resolves relative remote paths under
+`remote_root`.
 Commands are one-shot, so the persistent shell session is not used for remote
 targets. Each subcommand accepts `--json`: status emits the fields above, run
 emits `target`, `output`, `exit_code`, and `timed_out`, and sync emits
@@ -1363,7 +1398,9 @@ tipple attach abc123
 ```
 
 The banner names the session owner (`host`, `pid`), and the attached client
-sends its own label with every prompt. Prompts are serialized by the server
+sends its own label with every prompt; set it with `--label <name>` (default
+`attach`). `--url <url>` and `--token <token>` override the web server address
+and token looked up from the live registry. Prompts are serialized by the server
 and last-writer-wins: when a prompt comes from a different client than the
 previous one, a `session/writer` note is appended to the transcript. `/detach`
 (or closing stdin) leaves the session and its turn running. Attach needs the
@@ -1896,6 +1933,11 @@ recorded in `installed.json`.
 | `tipple plugins enable <name>` | Enable a plugin's skills, hooks, and WASM tools |
 | `tipple plugins disable <name>` | Keep the files but stop contributing skills, hooks, and WASM tools |
 | `tipple plugins remove <name>` | Delete the plugin folder and its record |
+| `tipple plugins search [query] [--index <src>] [--json]` | Search the marketplace index over names, descriptions, authors, and tags |
+| `tipple plugins install <name> [--index <src>] [--force] [--json]` | Install a marketplace entry after verifying its archive sha256 and manifest |
+| `tipple plugins update [name] [--index <src>] [--json]` | Reinstall installed plugins whose index entry has a newer version |
+| `tipple plugins validate <dir> [--json]` | Check a plugin directory before publishing: manifest, skills directory, hook scripts, WASM modules |
+| `tipple plugins pack <dir> [--output <file>] [--json]` | Validate and pack a plugin directory into a reproducible `.tar.gz`, printing its sha256 and an index entry |
 
 Enabled plugin skills load between global skills and project skills, and
 plugin hook entries run through the same hook engine as `config.toml`
@@ -1935,6 +1977,27 @@ tipple eval suites
 tipple eval run core
 tipple eval run core --model claude-sonnet-4-5 --json
 tipple eval run .tippletree/evals/team.toml --filter write-file
+```
+
+## `tipple conflicts`
+
+`tipple conflicts` inspects merge conflicts in the working tree and can
+resolve them while printing every choice it made.
+
+| Command | Meaning |
+| --- | --- |
+| `tipple conflicts list [--json]` | list files with unresolved conflict markers |
+| `tipple conflicts show [file] [--json]` | print both sides of each conflict with surrounding context and the recent commits touching the range |
+| `tipple conflicts resolve <file> --choose ours\|theirs\|union [--dry-run] [--verify]` | apply one resolution to every conflict in the file, print what was chosen, and optionally compile the affected crate |
+
+`union` keeps both sides and drops exact duplicate lines. A resolution is
+never written silently: each hunk's choice is printed, and the file is left
+untouched if a conflict marker would remain.
+
+```sh
+tipple conflicts list
+tipple conflicts show src/lib.rs
+tipple conflicts resolve src/lib.rs --choose union --verify
 ```
 
 ## `tipple replay`
@@ -2208,7 +2271,9 @@ defaults (theme, default provider/model, tool permissions, providers).
 | `tipple config profile off [--global]` | clear the project or global profile selection |
 | `tipple config profile set <name> <key> <value>` | validate and set a scalar key inside a profile |
 | `tipple config profile delete <name>` | delete a saved profile |
+| `tipple remote status\|run\|sync\|copy` | show the remote target and tool availability, run a command in Docker/devcontainer/SSH, sync the workspace over SSH, or copy files with `scp` |
 | `tipple remote status\|run\|sync` | show the remote target and tool availability, run a command in Docker/devcontainer/SSH, or sync the workspace over SSH |
+| `tipple container status\|run` | show the repository container environment and run a command in a task container defined by `.tippletree/environment.toml` |
 | `tipple search <query>` | search code semantically with the local chunk index; `--rebuild`, `--cwd`, `--limit`, `--json` |
 
 ```sh
@@ -2247,6 +2312,54 @@ tipple env run test --dry-run
 output and stopping at the first failing step. `--dry-run` only prints the
 commands. See [env.md](env.md) for the file format.
 
+## `tipple container`
+
+Inspect and drive the per-repository container environment from
+`.tippletree/environment.toml` (see [configuration.md](configuration.md)).
+
+| Command | What it does |
+| --- | --- |
+| `tipple container status [--cwd <dir>] [--json]` | print the environment file, kind, image/dockerfile/compose service, workdir, timeout, and whether Docker and its daemon are available |
+| `tipple container run [--cwd <dir>] [--timeout-ms <n>] [--json] <command...>` | start a task container for the repository, run one command inside it, remove the container, and exit with the command's exit code |
+
+```sh
+tipple container status
+tipple container run cargo test
+tipple container run --json echo hi
+```
+
+The repository root is bind-mounted at `workdir` (default `/workspace`) and
+commands run with `sh -lc` through `docker exec`. With `compose` and `service`,
+the task container comes from `docker compose run --no-deps -d`; with
+`dockerfile`, the image is built once as `tippletree-env-<hash>`. A missing
+`docker` binary or unreachable daemon prints a clean `container sandbox: ...`
+error and exits non-zero; no environment file prints
+`no container environment found (create .tippletree/environment.toml)`.
+## `tipple db`
+
+Inspect SQLite and PostgreSQL databases, run read-only queries, and draft
+migrations. A target is a connection name from `[databases.<name>]` in
+`config.toml` or a SQLite path / `postgres://` URL.
+
+```sh
+tipple db list
+tipple db introspect app --json
+tipple db query app "SELECT id, name FROM users ORDER BY id" --max-rows 20 --format table
+tipple db query app "UPDATE users SET name = 'Ada' WHERE id = 1" --write
+tipple db migrate app --schema schema.sql
+tipple db migrate app --schema schema.sql --apply
+```
+
+`list` shows engine, redacted target, and read-only state; `introspect`
+reports tables, columns, and indexes; `query` refuses modifying statements
+unless `--write` is passed on a read-write connection, caps rows with
+`--max-rows` (default 200, maximum 5000), and cancels slow statements after
+`--timeout-ms` (default 30000); `migrate` drafts `CREATE TABLE`,
+`CREATE INDEX`, and `ALTER TABLE ... ADD COLUMN` statements from a desired
+schema file and only executes them with `--apply` on a read-write connection.
+Credentials in connection URLs are redacted everywhere. See
+[data.md](data.md#tipple-db).
+
 ## `tipple telemetry`
 
 Inspect local telemetry events (stored under the state dir, never sent
@@ -2276,7 +2389,9 @@ Check GitHub Releases for a newer Linux x86_64 build, download the asset and
 its `SHA256SUMS` file into the state update directory
 (`$XDG_STATE_HOME/tippletree/update/`, or `tippletree-data/state/update/` in
 portable mode), verify the checksum, stage it, and then re-exec into
-`tipple --apply-update <staged-binary>`. The updater verifies the staged
+`tipple --apply-update <staged-binary>`. The asset is a gzip tarball holding a
+`tipple` entry or the Windows `.zip` asset holding `tipple.exe`; the binary is
+extracted from whichever archive was selected. The updater verifies the staged
 binary checksum again, atomically replaces the installed binary with a backup,
 and runs the new binary with `--verify-update`, which checks its version and
 health, reports success, and removes the staged files and backup. If the new
@@ -2372,6 +2487,7 @@ tipple watch cargo test -p tipple-loop
 tipple watch --max-attempts 4 --timeout-secs 300 cargo test --workspace
 tipple watch --fix "cargo fmt" -- cargo fmt -- --check
 tipple watch --no-agent cargo test
+tipple watch --rerun --debounce-ms 300 --max-runs 3 cargo test --workspace
 ```
 
 Each failure hands the tail of the output to the agent (`tipple run`) or to
@@ -2394,6 +2510,10 @@ tipple swarm push agent/alice-parser --task T-1 --owner alice
 tipple swarm merge [--once]
 tipple swarm cancel Q-2
 ```
+
+`tipple swarm add <title>` accepts `--description <text>`, `--owner <agent>`
+to claim the task immediately, and `--branch <branch>` to record the branch
+the task is worked on.
 
 `merge` runs `git merge --no-ff --no-edit <branch>` for the head of the queue
 in the current checkout, marks the item merged, and aborts plus records the
@@ -2463,6 +2583,13 @@ existing or exist without being documented in `docs/commands.md`; it exits `1`
 when anything drifted, `0` when clean, and `--json` prints the findings as
 JSON. `tipple docs` (or `tipple docs list`) names the generated files.
 
+`tipple docs generate --check` compares the generated files with what is
+committed and exits `1` with the stale paths (without writing anything);
+`tipple docs check` covers the same staleness plus broken links and command
+coverage. The integration test `docs_reference` runs the same staleness check
+in CI, so a CLI change that alters the reference must regenerate it in the same
+pull request.
+
 `tipple docs site` builds a static HTML site from the markdown docs: one page
 per `docs/**/*.md` file plus `README.md` as `index.html`, with a sidebar
 navigation, a shared `style.css`, and a `search-index.json` listing each page's
@@ -2526,26 +2653,6 @@ tipple impact
 Without file arguments it maps the current git working-tree changes; `--json`
 emits `{ changed, tests, mapped_files }`. The same report is available to the
 agent as the `test_impact` tool.
-
-## `tipple safeguard`
-
-Inspect and exercise the built-in Safeguard policy for offensive security
-requests.
-
-```sh
-tipple safeguard status
-tipple safeguard check nmap -sV 203.0.113.10
-tipple safeguard check --prompt "crack this password hash"
-tipple safeguard check --prompt --json "write a keylogger"
-tipple safeguard log --tail 50
-```
-
-`status` prints the mode, authorized-security-testing flag, exempt hosts,
-audit log path, and block/confirm/override counts. `check` classifies a
-shell command by default (`--prompt` treats the text as a user prompt) and
-exits `0` when allowed or `2` when blocked or confirmation is required;
-`--json` prints the decision payload. `log` shows the newest audit entries
-from `<state dir>/safeguard/audit.jsonl`.
 
 ## `tipple hotspots`
 

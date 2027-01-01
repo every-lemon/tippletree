@@ -98,6 +98,8 @@ fn safe_archive_path(path: &Path) -> bool {
         .all(|component| matches!(component, Component::Normal(_)))
 }
 
+const MAX_UNPACKED_BYTES: u64 = 256 * 1024 * 1024;
+
 pub fn unpack_archive(bytes: &[u8], dest: &Path, gzipped: bool) -> Result<(), String> {
     fs::create_dir_all(dest).map_err(|err| format!("cannot create {}: {err}", dest.display()))?;
     let reader: Box<dyn Read + '_> = if gzipped {
@@ -109,6 +111,7 @@ pub fn unpack_archive(bytes: &[u8], dest: &Path, gzipped: bool) -> Result<(), St
     let entries = archive
         .entries()
         .map_err(|err| format!("cannot read marketplace archive: {err}"))?;
+    let mut total: u64 = 0;
     for entry in entries {
         let mut entry = entry.map_err(|err| format!("cannot read marketplace archive: {err}"))?;
         let path = entry
@@ -130,6 +133,12 @@ pub fn unpack_archive(bytes: &[u8], dest: &Path, gzipped: bool) -> Result<(), St
         }
         if !entry_type.is_file() {
             continue;
+        }
+        total = total.saturating_add(entry.size());
+        if total > MAX_UNPACKED_BYTES {
+            return Err(format!(
+                "marketplace archive exceeds the {MAX_UNPACKED_BYTES} byte limit"
+            ));
         }
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)
@@ -345,6 +354,26 @@ mod tests {
         encoder.finish().unwrap()
     }
 
+    #[test]
+    fn unpack_archive_rejects_an_oversized_entry() {
+        let root = temp_root("oversized");
+        let dest = root.join("out");
+        let mut header = tar::Header::new_gnu();
+        header.set_size(MAX_UNPACKED_BYTES + 1);
+        header.set_mode(0o644);
+        header.set_entry_type(tar::EntryType::Regular);
+        header.set_path("plugin/plugin.toml").unwrap();
+        header.set_cksum();
+        let mut tar_bytes = header.as_bytes().to_vec();
+        tar_bytes.extend_from_slice(&[0u8; 1024]);
+        let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+        std::io::Write::write_all(&mut encoder, &tar_bytes).unwrap();
+        let archive = encoder.finish().unwrap();
+        let err = unpack_archive(&archive, &dest, true).unwrap_err();
+        assert!(err.contains("exceeds"), "{err}");
+        let _ = fs::remove_dir_all(&root);
+    }
+
     fn write_archive(root: &Path, name: &str, version: &str, prefix: &str) -> (PathBuf, String) {
         let bytes = archive_bytes(name, version, prefix);
         let path = root.join(format!("{name}-{version}.tar.gz"));
@@ -494,6 +523,95 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
+    #[tokio::test]
+    async fn updates_installed_plugins_from_the_index() {
+        use tipple_config::MarketplaceIndex;
+        let root = temp_root("update");
+        let config_dir = root.join("config");
+        let (archive, hash) = write_archive(&root, "rust-review", "1.0.0", "rust-review-1.0.0");
+        let first = sample_entry(
+            "rust-review",
+            "1.0.0",
+            &archive.display().to_string(),
+            &hash,
+        );
+        install_entry(&config_dir, &first, false).await.unwrap();
+
+        let index_with = |entry: MarketplaceEntry| MarketplaceIndex {
+            version: 1,
+            updated: "2027-01-02".to_string(),
+            plugins: vec![entry],
+        };
+
+        let same = update_plugin(&config_dir, &index_with(first.clone()), "rust-review").await;
+        assert_eq!(same.status, UpdateStatus::UpToDate);
+        assert!(
+            format_update_outcomes(&[same]).contains("plugin rust-review is up to date (1.0.0)")
+        );
+
+        let older = sample_entry(
+            "rust-review",
+            "0.9.0",
+            &archive.display().to_string(),
+            &hash,
+        );
+        let ahead = update_plugin(&config_dir, &index_with(older), "rust-review").await;
+        assert_eq!(ahead.status, UpdateStatus::Ahead);
+        assert!(format_update_outcomes(&[ahead]).contains("is newer than the index"));
+
+        let missing = update_plugin(
+            &config_dir,
+            &MarketplaceIndex {
+                version: 1,
+                updated: String::new(),
+                plugins: vec![sample_entry("other", "1.0.0", "x", &hash)],
+            },
+            "rust-review",
+        )
+        .await;
+        assert_eq!(missing.status, UpdateStatus::NotInIndex);
+
+        let (archive2, hash2) = write_archive(&root, "rust-review", "1.2.0", "rust-review-1.2.0");
+        let newer = sample_entry(
+            "rust-review",
+            "1.2.0",
+            &archive2.display().to_string(),
+            &hash2,
+        );
+        let updated = update_plugin(&config_dir, &index_with(newer.clone()), "rust-review").await;
+        assert_eq!(updated.status, UpdateStatus::Updated);
+        assert_eq!(updated.installed, "1.0.0");
+        assert_eq!(updated.available, "1.2.0");
+        assert!(format_update_outcomes(&[updated])
+            .contains("updated plugin rust-review 1.0.0 -> 1.2.0"));
+        let registry = InstallRegistry::load(&config_dir);
+        assert_eq!(
+            registry.plugins.get("rust-review").unwrap().version,
+            "1.2.0"
+        );
+        let manifest =
+            tipple_config::PluginManifest::load(&config_dir.join("plugins").join("rust-review"))
+                .unwrap();
+        assert_eq!(manifest.version, "1.2.0");
+
+        let (archive3, _hash3) = write_archive(&root, "rust-review", "2.0.0", "rust-review-2.0.0");
+        let broken = sample_entry(
+            "rust-review",
+            "2.0.0",
+            &archive3.display().to_string(),
+            &"f".repeat(64),
+        );
+        let failed = update_plugin(&config_dir, &index_with(broken), "rust-review").await;
+        assert!(failed.is_failure(), "{failed:?}");
+        assert!(format_update_outcomes(&[failed]).contains("failed: rust-review"));
+        let registry = InstallRegistry::load(&config_dir);
+        assert_eq!(
+            registry.plugins.get("rust-review").unwrap().version,
+            "1.2.0"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn rejects_unsafe_archive_paths_and_finds_the_plugin_root() {
         assert!(safe_archive_path(Path::new(
@@ -522,4 +640,203 @@ mod tests {
             .contains("more than one plugin directory"));
         let _ = fs::remove_dir_all(&root);
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpdateStatus {
+    Updated,
+    UpToDate,
+    Ahead,
+    NotInIndex,
+    Failed(String),
+}
+
+impl UpdateStatus {
+    pub fn label(&self) -> &'static str {
+        match self {
+            UpdateStatus::Updated => "updated",
+            UpdateStatus::UpToDate => "up to date",
+            UpdateStatus::Ahead => "ahead of index",
+            UpdateStatus::NotInIndex => "not in index",
+            UpdateStatus::Failed(_) => "failed",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdateOutcome {
+    pub name: String,
+    pub status: UpdateStatus,
+    pub installed: String,
+    pub available: String,
+}
+
+impl UpdateOutcome {
+    pub fn is_failure(&self) -> bool {
+        matches!(self.status, UpdateStatus::Failed(_))
+    }
+}
+
+pub async fn update_plugin(
+    config_dir: &Path,
+    index: &tipple_config::MarketplaceIndex,
+    name: &str,
+) -> UpdateOutcome {
+    let registry = tipple_config::InstallRegistry::load(config_dir);
+    let installed = registry
+        .plugins
+        .get(name)
+        .map(|record| record.version.clone())
+        .unwrap_or_default();
+    let Some(entry) = find_entry(index, name) else {
+        return UpdateOutcome {
+            name: name.to_string(),
+            status: UpdateStatus::NotInIndex,
+            installed,
+            available: String::new(),
+        };
+    };
+    let available = entry.version.clone();
+    if installed.trim().is_empty() {
+        return match install_entry(config_dir, entry, true).await {
+            Ok(_) => UpdateOutcome {
+                name: name.to_string(),
+                status: UpdateStatus::Updated,
+                installed: String::new(),
+                available,
+            },
+            Err(err) => UpdateOutcome {
+                name: name.to_string(),
+                status: UpdateStatus::Failed(err),
+                installed,
+                available,
+            },
+        };
+    }
+    if !tipple_config::is_newer_version(&entry.version, &installed) {
+        let status = if tipple_config::is_newer_version(&installed, &entry.version) {
+            UpdateStatus::Ahead
+        } else {
+            UpdateStatus::UpToDate
+        };
+        return UpdateOutcome {
+            name: name.to_string(),
+            status,
+            installed,
+            available,
+        };
+    }
+    match install_entry(config_dir, entry, true).await {
+        Ok(_) => UpdateOutcome {
+            name: name.to_string(),
+            status: UpdateStatus::Updated,
+            installed,
+            available,
+        },
+        Err(err) => UpdateOutcome {
+            name: name.to_string(),
+            status: UpdateStatus::Failed(err),
+            installed,
+            available,
+        },
+    }
+}
+
+pub fn format_update_outcomes(outcomes: &[UpdateOutcome]) -> String {
+    if outcomes.is_empty() {
+        return "no installed plugins to update\n".to_string();
+    }
+    let mut out = String::new();
+    for outcome in outcomes {
+        match &outcome.status {
+            UpdateStatus::Updated => {
+                if outcome.installed.trim().is_empty() {
+                    out.push_str(&format!(
+                        "installed plugin {} v{}\n",
+                        outcome.name, outcome.available
+                    ));
+                } else {
+                    out.push_str(&format!(
+                        "updated plugin {} {} -> {}\n",
+                        outcome.name, outcome.installed, outcome.available
+                    ));
+                }
+            }
+            UpdateStatus::UpToDate => {
+                out.push_str(&format!(
+                    "plugin {} is up to date ({})\n",
+                    outcome.name, outcome.installed
+                ));
+            }
+            UpdateStatus::Ahead => {
+                out.push_str(&format!(
+                    "plugin {} {} is newer than the index ({})\n",
+                    outcome.name, outcome.installed, outcome.available
+                ));
+            }
+            UpdateStatus::NotInIndex => {
+                out.push_str(&format!(
+                    "plugin {} is not in the marketplace index\n",
+                    outcome.name
+                ));
+            }
+            UpdateStatus::Failed(err) => {
+                out.push_str(&format!("failed: {}: {err}\n", outcome.name));
+            }
+        }
+    }
+    out
+}
+
+pub async fn marketplace_update(name: Option<&str>, index: Option<&str>, json: bool) -> Output {
+    let index = match crate::marketplace_commands::configured_index(index).await {
+        Ok(index) => index,
+        Err(err) => return Output::error(format!("tipple plugins: {err}")),
+    };
+    let config_dir = tipple_config::paths().config_dir;
+    let registry = tipple_config::InstallRegistry::load(&config_dir);
+    let names: Vec<String> = match name {
+        Some(name) => {
+            let name = name.trim();
+            if !registry.plugins.contains_key(name) {
+                return Output::error(format!(
+                    "tipple plugins: no plugin named `{name}` is installed"
+                ));
+            }
+            vec![name.to_string()]
+        }
+        None => registry.plugins.keys().cloned().collect(),
+    };
+    let mut outcomes = Vec::new();
+    for plugin in &names {
+        outcomes.push(update_plugin(&config_dir, &index, plugin).await);
+    }
+    if json {
+        let items: Vec<serde_json::Value> = outcomes
+            .iter()
+            .map(|outcome| {
+                serde_json::json!({
+                    "name": outcome.name,
+                    "status": outcome.status.label(),
+                    "installed": outcome.installed,
+                    "available": outcome.available,
+                    "error": match &outcome.status {
+                        UpdateStatus::Failed(err) => Some(err.clone()),
+                        _ => None,
+                    },
+                })
+            })
+            .collect();
+        let body = serde_json::to_string_pretty(&items).unwrap_or_else(|_| "[]".to_string());
+        return Output::ok(format!("{body}\n"));
+    }
+    let text = format_update_outcomes(&outcomes);
+    if outcomes.iter().any(|outcome| outcome.is_failure()) {
+        return Output {
+            stdout: String::new(),
+            stderr: format!("tipple plugins: {text}"),
+            code: 1,
+        };
+    }
+    Output::ok(text)
 }

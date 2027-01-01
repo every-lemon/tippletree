@@ -372,7 +372,12 @@ pub fn discover_packages(cwd: &Path, repo_files: &[String]) -> Vec<CargoPackage>
 }
 
 fn git_lines(cwd: &Path, args: &[&str]) -> Vec<String> {
-    let output = match Command::new("git").args(args).current_dir(cwd).output() {
+    let output = match Command::new("git")
+        .args(["-c", "core.quotepath=false"])
+        .args(args)
+        .current_dir(cwd)
+        .output()
+    {
         Ok(output) if output.status.success() => output,
         _ => return Vec::new(),
     };
@@ -532,6 +537,34 @@ mod tests {
             select_targets(&["part/cli/Cargo.toml".to_string()], &repo_files, &packages);
         assert_eq!(selection.targets.len(), 1);
         assert_eq!(selection.targets[0].label(), "cargo test -p tipple-cli");
+    }
+
+    #[test]
+    fn changed_files_keeps_non_ascii_paths_unquoted() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-test-selection-unicode-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("caf\u{e9}")).unwrap();
+        let status = Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&dir)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        std::fs::write(dir.join("caf\u{e9}/test.rs"), "fn main() {}\n").unwrap();
+        let files = repo_files(&dir);
+        assert!(
+            files.iter().any(|file| file == "caf\u{e9}/test.rs"),
+            "unexpected files: {files:?}"
+        );
+        let changed = changed_files(&dir, None);
+        assert!(
+            changed.iter().any(|file| file == "caf\u{e9}/test.rs"),
+            "unexpected changed files: {changed:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

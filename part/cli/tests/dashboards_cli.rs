@@ -204,6 +204,28 @@ fn stats_cli_reads_ledger_window_as_text_and_json() {
 }
 
 #[test]
+fn usage_and_stats_cap_huge_day_windows() {
+    let root = temp_root("days-cap");
+    let stats = run_tipple(&root, &["stats", "--days", "1048576", "--json"], None);
+    assert!(
+        stats.status.success(),
+        "{}",
+        String::from_utf8_lossy(&stats.stderr)
+    );
+    let payload: serde_json::Value =
+        serde_json::from_slice(&stats.stdout).expect("stats json parses");
+    assert_eq!(payload["days"], 3650);
+    assert_eq!(
+        payload["by_day"].as_array().map(|items| items.len()),
+        Some(3650)
+    );
+    let usage = run_tipple(&root, &["usage", "--days", "99999999999"], None);
+    let stdout = String::from_utf8_lossy(&usage.stdout).into_owned();
+    assert!(usage.status.success(), "{stdout}");
+    assert!(stdout.contains("Usage (last 3650 days)"), "{stdout}");
+}
+
+#[test]
 fn health_cli_reports_json_arrays_and_html() {
     let root = temp_root("health");
     let work = root.join("work");

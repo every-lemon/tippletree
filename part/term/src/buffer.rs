@@ -86,6 +86,8 @@ pub fn char_width(ch: char) -> usize {
     1
 }
 
+pub const MAX_COMBINING: usize = 2;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cell {
     pub ch: char,
@@ -93,6 +95,8 @@ pub struct Cell {
     pub bg: Color,
     pub attrs: Attrs,
     pub width: u8,
+    pub combining: [char; MAX_COMBINING],
+    pub combining_len: u8,
 }
 
 impl Default for Cell {
@@ -103,6 +107,8 @@ impl Default for Cell {
             bg: Color::Default,
             attrs: Attrs::default(),
             width: 1,
+            combining: ['\0'; MAX_COMBINING],
+            combining_len: 0,
         }
     }
 }
@@ -123,7 +129,23 @@ impl Cell {
             bg: self.bg,
             attrs: self.attrs,
             width: 0,
+            ..Self::default()
         }
+    }
+
+    pub fn combining(&self) -> &[char] {
+        let len = (self.combining_len as usize).min(MAX_COMBINING);
+        &self.combining[..len]
+    }
+
+    pub fn push_combining(&mut self, ch: char) -> bool {
+        let len = self.combining_len as usize;
+        if len >= MAX_COMBINING {
+            return false;
+        }
+        self.combining[len] = ch;
+        self.combining_len = (len + 1) as u8;
+        true
     }
 
     pub fn with_fg(mut self, fg: Color) -> Self {

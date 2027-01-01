@@ -18,6 +18,7 @@ pub mod palette;
 pub mod permissions;
 pub mod prefs;
 pub mod search;
+pub mod snapshot;
 pub mod state;
 pub mod stats;
 pub mod terminal;

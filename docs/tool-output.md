@@ -86,3 +86,7 @@ tail_lines = 20
   then only lists and reads whatever earlier runs stored.
 - Stored outputs are plain text files under the state directory; deleting the
   `tool-output` folder is safe and only makes old ids unreadable.
+- The spool is bounded: every save prunes the oldest files first until the
+  folder holds at most 200 files and 50 MB, and it never deletes the file it
+  just wrote. A pruned id stops resolving in `tool_output`, so a compression
+  note from an old session can point at an id that is no longer on disk.
