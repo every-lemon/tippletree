@@ -7,63 +7,17 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 use tipple_config::{Config, McpServerConfig};
-use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{broadcast, oneshot, Mutex};
 
 use crate::registry::{McpConnection, Tool, ToolRegistry};
 use crate::types::{ToolContext, ToolDisplay, ToolError, ToolKind, ToolOutput, ToolSource};
-use crate::util::first_lines;
+use crate::util::{first_lines, read_line_bounded, BoundedLine};
 
 pub const DEFAULT_PROTOCOL_VERSION: &str = "2025-06-18";
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
 pub const MAX_LINE_BYTES: usize = 16 * 1024 * 1024;
-
-enum BoundedLine {
-    Line(String),
-    Skipped,
-    Eof,
-}
-
-async fn read_line_bounded<R: AsyncBufRead + Unpin>(
-    reader: &mut R,
-    max_bytes: usize,
-) -> std::io::Result<BoundedLine> {
-    let mut buffer: Vec<u8> = Vec::new();
-    let mut oversized = false;
-    loop {
-        let available = reader.fill_buf().await?;
-        if available.is_empty() {
-            if oversized || buffer.is_empty() {
-                return Ok(BoundedLine::Eof);
-            }
-            return Ok(BoundedLine::Line(
-                String::from_utf8_lossy(&buffer).into_owned(),
-            ));
-        }
-        if let Some(position) = available.iter().position(|byte| *byte == b'\n') {
-            if !oversized && buffer.len() + position <= max_bytes {
-                buffer.extend_from_slice(&available[..position]);
-                reader.consume(position + 1);
-                return Ok(BoundedLine::Line(
-                    String::from_utf8_lossy(&buffer).into_owned(),
-                ));
-            }
-            reader.consume(position + 1);
-            return Ok(BoundedLine::Skipped);
-        }
-        if !oversized {
-            if buffer.len() + available.len() > max_bytes {
-                oversized = true;
-                buffer.clear();
-            } else {
-                buffer.extend_from_slice(available);
-            }
-        }
-        let consumed = available.len();
-        reader.consume(consumed);
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum McpError {
