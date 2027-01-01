@@ -317,6 +317,8 @@ mod tests {
             sessions: Default::default(),
             budget: Default::default(),
             roles: Default::default(),
+            policy: Default::default(),
+            audit: Default::default(),
             keys: Default::default(),
         };
         for (name, entry) in providers {

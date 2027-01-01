@@ -40,10 +40,7 @@ fn write_config(root: &Path, body: &str) {
 fn audit_log_prints_entries_and_filters_by_tool() {
     let root = temp_root("log");
     let log = root.join("audit.jsonl");
-    write_config(
-        &root,
-        &format!("[audit]\npath = \"{}\"\n", log.display()),
-    );
+    write_config(&root, &format!("[audit]\npath = \"{}\"\n", log.display()));
     let lines = [
         r#"{"ts_ms":1,"tool":"shell","decision":"allow","session_id":"s1","args":"{\"command\":\"ls\"}"}"#,
         r#"{"ts_ms":2,"tool":"write","decision":"deny","args":"{}","error":"blocked"}"#,
@@ -96,6 +93,9 @@ fn policy_preset_can_be_set_and_validated() {
         String::from_utf8_lossy(&bad.stdout),
         String::from_utf8_lossy(&bad.stderr)
     );
-    assert!(output.contains("strict, balanced, or yolo"), "bad: {output}");
+    assert!(
+        output.contains("strict, balanced, or yolo"),
+        "bad: {output}"
+    );
     let _ = fs::remove_dir_all(&root);
 }
