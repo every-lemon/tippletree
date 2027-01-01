@@ -205,12 +205,10 @@ impl Sandbox {
                 return Some(reason);
             }
         }
-        if let Some(evaluation) = self.policy_rules.evaluate_tool_with_home(
-            tool,
-            args,
-            &self.workspace_root,
-            self.home_dir.as_deref(),
-        ) {
+        if let Some(evaluation) = self
+            .policy_rules
+            .evaluate_tool(tool, args, &self.workspace_root)
+        {
             if evaluation.denied() {
                 return Some(evaluation.explanation);
             }
