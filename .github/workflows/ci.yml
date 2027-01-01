@@ -44,6 +44,8 @@ jobs:
         run: bash scripts/test-release-notes.sh
       - name: Installer script fixture test
         run: bash scripts/test-install.sh
+      - name: Checksum combiner fixture test
+        run: bash scripts/test-combine-checksums.sh
 
   cross:
     name: check ${{ matrix.target }}
