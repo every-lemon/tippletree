@@ -15,6 +15,16 @@ First release of TippleTree, a terminal coding agent.
 - Consensus edits: `[second_opinion] consensus = true` gates `write`, `edit`, and `apply_patch` (configurable via `consensus_tools`) on approval from a different reviewer model route before the tool runs, returning the rejection reason to the agent; `block_on_unavailable` controls fail-closed behavior when no reviewer route is reachable.
 - Offline mode: `--offline`, `TIPPLETREE_OFFLINE=1`, or `[general] offline = true` refuses network tools (`web_search`, `web_fetch`, issue tracker), disables update checks, and allows only local model providers (`ollama` or a localhost `base_url`); `tipple config set general.offline true` edits the setting.
 
+- Commit signing and branch protection awareness: `tipple signing status` and
+  `tipple signing setup [--format ssh|gpg] [--key <path-or-id>] [--email <addr>]`
+  create an ed25519 SSH signing key with an `allowed_signers` file or wire a
+  GPG key, and report format, signing key, `commit.gpgsign`, tool availability
+  and readiness notes; `tipple protect [branch] [--repo] [--json]` reads GitHub
+  branch protection (required checks, required reviews, admin enforcement,
+  force-push/deletion rules), and `tipple pr create` prints a `note:` about the
+  base branch's required checks or reviews; chat has `/signing` and `/protect`;
+  the app-server exposes `signing/status` and `protection/check` (with a
+  `protection/checked` notification).
 - Safe mode for untrusted repositories: `--safe`, `[safe_mode] enabled = true`
   (`tipple config set safe_mode.enabled true`), `TIPPLE_SAFE_MODE=1`, or a
   `.tippletree/safe-mode` marker file denies network tools and shell network
