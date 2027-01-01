@@ -7060,7 +7060,9 @@ fn policy_command(args: PolicyCheckArgs) -> Output {
                 .map(PathBuf::from)
                 .or_else(|| std::env::current_dir().ok())
                 .unwrap_or_else(|| PathBuf::from("."));
-            let mut evaluation = rules.evaluate(parsed, &target, &workspace);
+            let home = std::env::var_os("HOME").map(PathBuf::from);
+            let mut evaluation =
+                rules.evaluate_with_home(parsed, &target, &workspace, home.as_deref());
             if parsed == tipple_sandbox::PolicyAction::Exec
                 && evaluation.decision.is_none()
                 && config.policy.shell_allowlist_mode

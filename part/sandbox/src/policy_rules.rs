@@ -197,6 +197,102 @@ impl PolicyRuleSet {
     }
 
     pub fn evaluate(&self, action: PolicyAction, target: &str, root: &Path) -> PolicyEvaluation {
+        self.evaluate_with_home(action, target, root, default_home().as_deref())
+    }
+
+    pub fn evaluate_with_home(
+        &self,
+        action: PolicyAction,
+        target: &str,
+        root: &Path,
+        home: Option<&Path>,
+    ) -> PolicyEvaluation {
+        if action == PolicyAction::Exec {
+            if let Some(denied) = self.exec_path_denial(target, root, home) {
+                return denied;
+            }
+        }
+        let mut evaluation = self.evaluate_rules(action, target, root);
+        if action == PolicyAction::Exec && evaluation.allowed() {
+            if let Some(reason) = self.exec_path_risks(target, root, home) {
+                evaluation.decision = Some(PolicyDecision::Ask);
+                evaluation.rule = None;
+                evaluation.explanation = format!("ask exec `{}`: {reason}", evaluation.target);
+            }
+        }
+        evaluation
+    }
+
+    fn exec_path_denial(
+        &self,
+        command: &str,
+        root: &Path,
+        home: Option<&Path>,
+    ) -> Option<PolicyEvaluation> {
+        for raw in command_paths(command) {
+            let Some(expanded) = expand_path_token(&raw, home) else {
+                continue;
+            };
+            for action in [PolicyAction::Read, PolicyAction::Write] {
+                let resolution = self.evaluate_rules(action, &expanded.to_string_lossy(), root);
+                if !resolution.denied() {
+                    continue;
+                }
+                let rule = resolution.rule.clone();
+                let rule_label = rule.as_ref().map(|rule| rule.label()).unwrap_or_default();
+                let rule_pattern = rule
+                    .as_ref()
+                    .map(|rule| rule.pattern.clone())
+                    .unwrap_or_default();
+                let path_action = action.label();
+                let explanation = format!(
+                    "deny exec `{}`: path `{raw}` is denied by {path_action} rule `{rule_label}` ({rule_pattern})",
+                    command.trim()
+                );
+                return Some(PolicyEvaluation {
+                    action: PolicyAction::Exec,
+                    target: command.trim().to_string(),
+                    decision: Some(PolicyDecision::Deny),
+                    rule,
+                    matching: resolution.matching,
+                    explanation,
+                });
+            }
+        }
+        None
+    }
+
+    fn exec_path_risks(&self, command: &str, root: &Path, home: Option<&Path>) -> Option<String> {
+        for raw in command_paths(command) {
+            let Some(expanded) = expand_path_token(&raw, home) else {
+                return Some(format!(
+                    "path `{raw}` uses an unresolved variable expansion"
+                ));
+            };
+            let resolved = if expanded.is_absolute() {
+                normalize_lexical(&expanded)
+            } else {
+                normalize_lexical(&root.join(&expanded))
+            };
+            let read = self.evaluate_rules(PolicyAction::Read, &resolved.to_string_lossy(), root);
+            let write = self.evaluate_rules(PolicyAction::Write, &resolved.to_string_lossy(), root);
+            if read.denied() || write.denied() {
+                continue;
+            }
+            if resolved.starts_with(root) {
+                continue;
+            }
+            if read.allowed() || write.allowed() {
+                continue;
+            }
+            return Some(format!(
+                "path `{raw}` resolves outside the workspace without a path allow rule"
+            ));
+        }
+        None
+    }
+
+    fn evaluate_rules(&self, action: PolicyAction, target: &str, root: &Path) -> PolicyEvaluation {
         let candidates = target_candidates(action, target, root);
         let chained = action == PolicyAction::Exec && has_shell_operator(target);
         let matched: Vec<&PolicyRule> = self
@@ -238,6 +334,16 @@ impl PolicyRuleSet {
     }
 
     pub fn evaluate_tool(&self, tool: &str, args: &Value, root: &Path) -> Option<PolicyEvaluation> {
+        self.evaluate_tool_with_home(tool, args, root, default_home().as_deref())
+    }
+
+    pub fn evaluate_tool_with_home(
+        &self,
+        tool: &str,
+        args: &Value,
+        root: &Path,
+        home: Option<&Path>,
+    ) -> Option<PolicyEvaluation> {
         if self.rules.is_empty() {
             return None;
         }
@@ -261,8 +367,73 @@ impl PolicyRuleSet {
             return None;
         }
         let target = tool_target(tool, args)?;
-        Some(self.evaluate(action, &target, root))
+        Some(self.evaluate_with_home(action, &target, root, home))
     }
+}
+
+fn default_home() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(PathBuf::from)
+}
+
+fn command_paths(command: &str) -> Vec<String> {
+    let mut paths: Vec<String> = Vec::new();
+    for raw in command.split_whitespace() {
+        let token = raw.trim_matches(|character: char| {
+            matches!(
+                character,
+                '"' | '\'' | ',' | ';' | '(' | ')' | '[' | ']' | '{' | '}'
+            )
+        });
+        let token = token.trim_start_matches(['>', '<']);
+        if token.is_empty() {
+            continue;
+        }
+        let mut variants = vec![token.to_string()];
+        if let Some((_, value)) = token.split_once('=') {
+            variants.push(value.to_string());
+        }
+        for candidate in variants {
+            if candidate.is_empty()
+                || candidate.starts_with('-')
+                || candidate.contains("://")
+                || !(candidate.starts_with('~')
+                    || candidate.starts_with('$')
+                    || candidate.contains('/'))
+            {
+                continue;
+            }
+            if !paths.contains(&candidate) {
+                paths.push(candidate);
+            }
+        }
+    }
+    paths
+}
+
+fn expand_path_token(raw: &str, home: Option<&Path>) -> Option<PathBuf> {
+    let mut value = raw.trim().to_string();
+    if value.is_empty() || value.contains('`') || value.contains("$(") {
+        return None;
+    }
+    if value == "~" || value.starts_with("~/") {
+        let home = home?;
+        let rest = &value[1..];
+        let rest = rest.strip_prefix('/').unwrap_or(rest);
+        value = if rest.is_empty() {
+            home.to_string_lossy().to_string()
+        } else {
+            home.join(rest).to_string_lossy().to_string()
+        };
+    }
+    if value.contains("$HOME") || value.contains("${HOME}") {
+        let home = home?;
+        let home = home.to_string_lossy().to_string();
+        value = value.replace("${HOME}", &home).replace("$HOME", &home);
+    }
+    if value.contains('$') {
+        return None;
+    }
+    Some(PathBuf::from(value))
 }
 
 struct Candidates {
@@ -676,5 +847,89 @@ mod tests {
         assert!(err.contains("unknown action"), "{err}");
         let err = PolicyRuleSet::from_config(&[config("read", "   ", "allow")]).unwrap_err();
         assert!(err.contains("must not be empty"), "{err}");
+    }
+
+    #[test]
+    fn exec_allow_rules_respect_read_and_write_path_denies() {
+        let rules = PolicyRuleSet::from_config(&[
+            config("exec", "cat *", "allow"),
+            config("read", "secrets/**", "deny"),
+            config("write", "protected/**", "deny"),
+        ])
+        .unwrap();
+        let home = PathBuf::from("/home/ada");
+        let denied = rules.evaluate_with_home(
+            PolicyAction::Exec,
+            "cat secrets/key.txt",
+            &root(),
+            Some(&home),
+        );
+        assert!(denied.denied());
+        assert!(denied.explanation.contains("secrets/key.txt"));
+        assert!(denied.explanation.contains("read rule"));
+        let write_denied = rules.evaluate_with_home(
+            PolicyAction::Exec,
+            "cat protected/data.txt",
+            &root(),
+            Some(&home),
+        );
+        assert!(write_denied.denied());
+        let allowed =
+            rules.evaluate_with_home(PolicyAction::Exec, "cat src/lib.rs", &root(), Some(&home));
+        assert!(allowed.allowed());
+    }
+
+    #[test]
+    fn exec_allow_rules_do_not_cover_home_or_expanded_secret_paths() {
+        let rules = PolicyRuleSet::from_config(&[
+            config("exec", "cat *", "allow"),
+            config("read", "**/.ssh/**", "deny"),
+        ])
+        .unwrap();
+        let home = PathBuf::from("/home/ada");
+        for command in [
+            "cat $HOME/.ssh/id_rsa",
+            "cat ${HOME}/.ssh/id_rsa",
+            "cat ~/.ssh/id_rsa",
+        ] {
+            let evaluation =
+                rules.evaluate_with_home(PolicyAction::Exec, command, &root(), Some(&home));
+            assert!(evaluation.denied(), "{command}: {}", evaluation.explanation);
+        }
+        let unruled = PolicyRuleSet::from_config(&[config("exec", "cat *", "allow")]).unwrap();
+        let outside = unruled.evaluate_with_home(
+            PolicyAction::Exec,
+            "cat $HOME/notes.txt",
+            &root(),
+            Some(&home),
+        );
+        assert_eq!(outside.decision, Some(PolicyDecision::Ask));
+        assert!(outside.explanation.contains("outside the workspace"));
+        let unknown = unruled.evaluate_with_home(
+            PolicyAction::Exec,
+            "cat $SECRET_PATH/notes.txt",
+            &root(),
+            Some(&home),
+        );
+        assert_eq!(unknown.decision, Some(PolicyDecision::Ask));
+        assert!(unknown.explanation.contains("unresolved variable"));
+        let spaced = unruled.evaluate_with_home(
+            PolicyAction::Exec,
+            "cat --file=/etc/hosts",
+            &root(),
+            Some(&home),
+        );
+        assert_eq!(spaced.decision, Some(PolicyDecision::Ask));
+    }
+
+    #[test]
+    fn path_deny_rules_apply_to_shell_commands_even_without_exec_rules() {
+        let rules = PolicyRuleSet::from_config(&[config("read", "secrets/**", "deny")]).unwrap();
+        let evaluation =
+            rules.evaluate_with_home(PolicyAction::Exec, "cat secrets/token.txt", &root(), None);
+        assert!(evaluation.denied());
+        assert!(evaluation.explanation.contains("read rule"));
+        let safe = rules.evaluate_with_home(PolicyAction::Exec, "cat src/main.rs", &root(), None);
+        assert_eq!(safe.decision, None);
     }
 }

@@ -5,6 +5,7 @@
 First release of TippleTree, a terminal coding agent.
 
 - LSP refactor tools: the `lsp` tool gains `references` (normalized locations), `rename` (workspace edit application with workspace-scope and sandbox write checks, optional `new_name`/`apply`), and `code_action` (list actions at the cursor and apply one by title or index, resolving `codeAction/resolve` when the server defers the edit); documented in docs/lsp.md.
+- Exec allow rules now respect path rules: shell commands whose path arguments match a read or write deny rule are denied, and paths outside the workspace (`$HOME`, `${HOME}`, `~`) or with unresolved variable expansions ask instead of running under an allow rule.
 - Release pre-flight checks: `tipple release` planning now rejects an empty
   commit range, an existing target tag, and a requested version that is not
   greater than the current one, before `--apply` writes the manifest,
