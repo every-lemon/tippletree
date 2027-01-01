@@ -22,6 +22,7 @@ pub mod init_commands;
 pub mod local_commands;
 pub mod logging;
 pub mod man;
+pub mod marketplace_author;
 pub mod marketplace_commands;
 pub mod marketplace_install;
 pub mod mcp_commands;
@@ -1317,6 +1318,26 @@ pub enum PluginsAction {
         )]
         index: Option<String>,
         #[arg(long, help = "Print the results as JSON")]
+        json: bool,
+    },
+    #[command(about = "Validate a plugin directory before publishing it")]
+    Validate {
+        #[arg(help = "Plugin directory holding .tipple-plugin.toml")]
+        dir: String,
+        #[arg(long, help = "Print the result as JSON")]
+        json: bool,
+    },
+    #[command(about = "Pack a plugin directory into a .tar.gz archive with its sha256")]
+    Pack {
+        #[arg(help = "Plugin directory holding .tipple-plugin.toml")]
+        dir: String,
+        #[arg(
+            long,
+            value_name = "FILE",
+            help = "Archive path (defaults to <name>-<version>.tar.gz)"
+        )]
+        output: Option<String>,
+        #[arg(long, help = "Print the archive path and sha256 as JSON")]
         json: bool,
     },
     #[command(about = "Install a plugin from the marketplace index")]
@@ -3057,6 +3078,14 @@ impl Output {
             code: 1,
         }
     }
+
+    fn usage(message: String) -> Self {
+        Self {
+            stdout: String::new(),
+            stderr: format!("{message}\n"),
+            code: 2,
+        }
+    }
 }
 
 pub fn splash() -> String {
@@ -4179,7 +4208,7 @@ async fn ship_command(args: ShipArgs, cwd: Option<PathBuf>) -> Output {
         match args.issue.clone() {
             Some(id) => id,
             None => {
-                return Output::error("tipple ship: pass an issue number or --pick".to_string())
+                return Output::usage("tipple ship: pass an issue number or --pick".to_string())
             }
         }
     };
@@ -4718,7 +4747,7 @@ async fn review_command(args: ReviewArgs) -> Output {
         return review_bots_command(args).await;
     }
     if !args.diff {
-        return Output::error("tipple: review supports --diff or --bots".to_string());
+        return Output::usage("tipple: review supports --diff or --bots".to_string());
     }
     let config = match load_config() {
         Ok(config) => config,
@@ -4974,10 +5003,10 @@ async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output
     };
     if let Some(count) = args.rewind {
         let Some(id) = args.resume.as_deref() else {
-            return Output::error("tipple: --rewind requires --resume <id>".to_string());
+            return Output::usage("tipple: --rewind requires --resume <id>".to_string());
         };
         if count == 0 {
-            return Output::error("tipple: --rewind expects a count of at least 1".to_string());
+            return Output::usage("tipple: --rewind expects a count of at least 1".to_string());
         }
         let user_messages = resumed_state
             .as_ref()
@@ -5032,7 +5061,7 @@ async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output
         .and_then(|state| tipple_session::detect_interrupted(&state.messages));
     let recovering = prompt.trim().is_empty() && args.images.is_empty() && interrupted.is_some();
     if prompt.trim().is_empty() && args.images.is_empty() && !recovering {
-        return Output::error("tipple: run requires a prompt".to_string());
+        return Output::usage("tipple: run requires a prompt".to_string());
     }
     let restored_agent = args
         .subagent
@@ -5328,7 +5357,7 @@ fn models_command(args: ModelsArgs) -> Output {
             .iter()
             .any(|name| name.eq_ignore_ascii_case(filter))
         {
-            return Output::error(format!("tipple: unknown provider: {filter}"));
+            return Output::usage(format!("tipple: unknown provider: {filter}"));
         }
     }
     let catalogs = static_catalog();
@@ -8034,7 +8063,7 @@ fn worklog_command(args: WorklogArgs) -> Output {
             note,
         }) => {
             if !minutes.is_finite() || minutes <= 0.0 {
-                return Output::error("tipple worklog: minutes must be positive".to_string());
+                return Output::usage("tipple worklog: minutes must be positive".to_string());
             }
             let duration_ms = (minutes * 60_000.0).round() as u64;
             match store.add(&task, session.as_deref(), duration_ms, note.as_deref()) {
@@ -8563,7 +8592,7 @@ async fn remote_command(args: RemoteArgs) -> Output {
         }) => {
             let text = command.join(" ");
             if text.trim().is_empty() {
-                return Output::error("tipple remote run: command must not be empty".to_string());
+                return Output::usage("tipple remote run: command must not be empty".to_string());
             }
             let root = cwd
                 .as_deref()
@@ -8737,7 +8766,7 @@ pub fn format_semantic_json(
 fn search_command(args: SearchArgs) -> Output {
     let query = args.query.join(" ");
     if query.trim().is_empty() {
-        return Output::error("tipple: search query must not be empty".to_string());
+        return Output::usage("tipple: search query must not be empty".to_string());
     }
     let config = match load_config() {
         Ok(config) => config,
@@ -8768,7 +8797,7 @@ fn search_command(args: SearchArgs) -> Output {
 fn code_search_command(args: CodeSearchArgs) -> Output {
     let query = args.query.join(" ");
     if query.trim().is_empty() {
-        return Output::error("tipple: code-search query must not be empty".to_string());
+        return Output::usage("tipple: code-search query must not be empty".to_string());
     }
     let root = args.cwd.clone().unwrap_or_else(|| PathBuf::from("."));
     let state_dir = tipple_config::paths().state_dir;
@@ -9504,7 +9533,7 @@ mod tests {
     #[test]
     fn unknown_provider_filter_is_an_error() {
         let output = run(["tipple", "models", "nonexistent"]);
-        assert_eq!(output.code, 1);
+        assert_eq!(output.code, 2);
         assert!(output.stderr.contains("unknown provider"));
     }
 
@@ -9675,14 +9704,14 @@ mod tests {
     #[test]
     fn run_rewind_requires_resume() {
         let output = run(["tipple", "run", "--rewind", "1", "hello"]);
-        assert_eq!(output.code, 1);
+        assert_eq!(output.code, 2);
         assert!(output.stderr.contains("--rewind requires --resume"));
     }
 
     #[test]
     fn run_without_prompt_is_an_error() {
         let output = run(["tipple", "run"]);
-        assert_eq!(output.code, 1);
+        assert_eq!(output.code, 2);
         assert!(output.stderr.contains("requires a prompt"));
     }
 

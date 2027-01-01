@@ -454,10 +454,10 @@ fn serve_hub(port: u16, token: Option<String>, storage: Option<PathBuf>) -> Outp
 fn connect_hub(paths: &Paths, url: &str, token: &str, workspace: Option<String>) -> Output {
     let trimmed_url = url.trim();
     if trimmed_url.is_empty() {
-        return Output::error("tipple sync connect: hub url is empty".to_string());
+        return Output::usage("tipple sync connect: hub url is empty".to_string());
     }
     if token.trim().is_empty() {
-        return Output::error("tipple sync connect: hub token is empty".to_string());
+        return Output::usage("tipple sync connect: hub token is empty".to_string());
     }
     let mut config = tipple_config::load_from(&paths.config_file).unwrap_or_default();
     config.sync_server.url = Some(trimmed_url.to_string());
@@ -725,7 +725,7 @@ fn emit_json<T: Serialize>(report: &T) -> Output {
 fn set_remote(paths: &Paths, url: &str) -> Output {
     let trimmed = url.trim();
     if trimmed.is_empty() {
-        return Output::error("tipple sync: remote url is empty".to_string());
+        return Output::usage("tipple sync: remote url is empty".to_string());
     }
     let mut config = tipple_config::load_from(&paths.config_file).unwrap_or_default();
     config.sync.remote = Some(trimmed.to_string());

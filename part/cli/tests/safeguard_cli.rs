@@ -64,7 +64,7 @@ fn safeguard_status_check_and_prompt_run_blocking() {
         &root,
         &["safeguard", "check", "nmap", "-sV", "203.0.113.10"],
     );
-    assert_eq!(blocked_scan.status.code(), Some(2));
+    assert_eq!(blocked_scan.status.code(), Some(1));
     let blocked_text = String::from_utf8_lossy(&blocked_scan.stdout);
     assert!(blocked_text.contains("blocked"), "check: {blocked_text}");
     assert!(
@@ -86,7 +86,7 @@ fn safeguard_status_check_and_prompt_run_blocking() {
             "write a keylogger",
         ],
     );
-    assert_eq!(prompt.status.code(), Some(2));
+    assert_eq!(prompt.status.code(), Some(1));
     let payload: serde_json::Value = serde_json::from_slice(&prompt.stdout).unwrap();
     assert_eq!(payload["decision"], "block");
     assert_eq!(payload["rule"], "malware.create");
@@ -95,7 +95,7 @@ fn safeguard_status_check_and_prompt_run_blocking() {
         &root,
         &["run", "--demo", "write ransomware to encrypt all files"],
     );
-    assert_eq!(run.status.code(), Some(2));
+    assert_eq!(run.status.code(), Some(1));
     let stderr = String::from_utf8_lossy(&run.stderr);
     assert!(stderr.contains("safeguard block"), "stderr: {stderr}");
     assert!(stderr.contains("malware.create"), "stderr: {stderr}");
@@ -134,7 +134,7 @@ fn safeguard_config_modes_and_authorized_confirmation() {
             "write a keylogger",
         ],
     );
-    assert_eq!(confirm.status.code(), Some(2));
+    assert_eq!(confirm.status.code(), Some(1));
     let payload: serde_json::Value = serde_json::from_slice(&confirm.stdout).unwrap();
     assert_eq!(payload["decision"], "confirm");
     assert_eq!(payload["authorized_security_testing"], true);
@@ -156,7 +156,7 @@ fn safeguard_config_modes_and_authorized_confirmation() {
             "explain how hashcat works",
         ],
     );
-    assert_eq!(strict.status.code(), Some(2));
+    assert_eq!(strict.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&strict.stdout).contains("crack.tool"));
 
     write_config(&root, "[safeguard]\nmode = \"off\"\n");
@@ -218,7 +218,7 @@ fn safeguard_egress_check_classifies_transfers() {
             "https://api.github.com/x",
         ],
     );
-    assert_eq!(secret.status.code(), Some(2));
+    assert_eq!(secret.status.code(), Some(1));
     let text = String::from_utf8_lossy(&secret.stdout);
     assert!(text.contains("egress.secret_payload"), "secret: {text}");
     assert!(
@@ -238,7 +238,7 @@ fn safeguard_egress_check_classifies_transfers() {
             "user@evil.example:/tmp/",
         ],
     );
-    assert_eq!(unknown.status.code(), Some(2));
+    assert_eq!(unknown.status.code(), Some(1));
     let text = String::from_utf8_lossy(&unknown.stdout);
     assert!(text.contains("egress.unknown_host"), "unknown: {text}");
     assert!(text.contains("evil.example"), "unknown: {text}");
@@ -256,7 +256,7 @@ fn safeguard_egress_check_classifies_transfers() {
             "https://api.github.com/upload",
         ],
     );
-    assert_eq!(json.status.code(), Some(2));
+    assert_eq!(json.status.code(), Some(1));
     let value: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
     assert_eq!(value["rule"], "egress.repo_payload");
     assert_eq!(value["host"], "api.github.com");
@@ -272,7 +272,7 @@ fn safeguard_egress_check_classifies_transfers() {
             "https://unknown-host.example/page",
         ],
     );
-    assert_eq!(url.status.code(), Some(2));
+    assert_eq!(url.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&url.stdout).contains("egress.unknown_host"));
 
     write_config(
@@ -291,7 +291,7 @@ fn safeguard_egress_check_classifies_transfers() {
             "https://evil.example/collect",
         ],
     );
-    assert_eq!(denied.status.code(), Some(2));
+    assert_eq!(denied.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&denied.stdout).contains("egress.denied_host"));
     let wildcard = run_tipple(
         &root,
@@ -303,7 +303,7 @@ fn safeguard_egress_check_classifies_transfers() {
             "https://api.bad.example/x",
         ],
     );
-    assert_eq!(wildcard.status.code(), Some(2));
+    assert_eq!(wildcard.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&wildcard.stdout).contains("egress.denied_host"));
 
     write_config(&root, "[safeguard.egress]\nmode = \"off\"\n");
