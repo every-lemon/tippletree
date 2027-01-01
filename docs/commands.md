@@ -1613,12 +1613,19 @@ is appended to the session.
 | `--no-files` | rewind the conversation only and leave workspace files untouched |
 | `--session <id>` | target a specific session (defaults to the most recent) |
 
+Without `--turn` the command only lists the turns, the same as `--list`;
+`--list` takes precedence when both flags are given.
+
 ```sh
 tipple rewind --list
 tipple rewind --turn 2
 tipple rewind --turn 0 --session 1a2cd91e9c3f34405
-tipple rewind --turn 1 --list
+tipple rewind --turn 2 --no-files
 ```
+
+`tipple run --resume <id> --rewind <n>` is the run-time equivalent: it drops
+the last `n` user turns from the transcript before the new prompt, without
+touching workspace files.
 
 ## `tipple snapshot`
 
