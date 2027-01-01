@@ -149,9 +149,6 @@ pub fn render_cast(contents: &str, session_id: &str) -> String {
         timeline.push((time, event.text.clone()));
         previous = time;
     }
-    if previous > 0.0 {
-        previous += MIN_EVENT_GAP_SECS;
-    }
     let summary = format!(
         "{MUTED}── replay complete · {} messages · {} tokens in / {} out{}\r\n{RESET}",
         events.len(),
@@ -328,6 +325,18 @@ mod tests {
                 handle.join().unwrap();
             }
         }
+    }
+
+    #[test]
+    fn summary_event_follows_the_last_event_by_one_minimum_gap() {
+        let cast = render_cast(&sample_contents(), "abc");
+        let (_, events) = parse_cast(&cast);
+        let last = events[events.len() - 1].0;
+        let previous = events[events.len() - 2].0;
+        assert!(
+            (last - previous - MIN_EVENT_GAP_SECS).abs() < 1e-9,
+            "summary at {last} should be one gap after {previous}"
+        );
     }
 
     #[test]
