@@ -2612,9 +2612,15 @@ fn draw_session_picker(frame: &mut Frame, state: &TuiState, area: Rect) {
     };
     let theme = state.theme;
     let progress = state.overlay_progress();
+    let prompt_rows = if state.session_tagging.is_some() || state.session_folder_edit.is_some() {
+        2
+    } else {
+        0
+    };
     let rows = if state.session_search.is_empty() {
         state.sessions.len()
             + 1
+            + prompt_rows
             + state
                 .sessions
                 .iter()
