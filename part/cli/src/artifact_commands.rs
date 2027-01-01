@@ -441,8 +441,27 @@ mod tests {
         dir
     }
 
+    fn git(dir: &Path, args: &[&str]) {
+        let output = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
     fn workspace_fixture(name: &str) -> PathBuf {
         let dir = temp_dir(name);
+        git(&dir, &["init", "-q"]);
+        git(&dir, &["config", "user.email", "test@example.com"]);
+        git(&dir, &["config", "user.name", "Test"]);
+        git(&dir, &["config", "commit.gpgsign", "false"]);
         std::fs::create_dir_all(dir.join("part/alpha/src")).unwrap();
         std::fs::write(
             dir.join("Cargo.toml"),
@@ -459,6 +478,8 @@ mod tests {
             "pub fn add(a: i32, b: i32) -> i32 {\n    a + b\n}\n\n#[test]\nfn adds() {\n    assert_eq!(add(1, 2), 3);\n}\n",
         )
         .unwrap();
+        git(&dir, &["add", "-A"]);
+        git(&dir, &["commit", "-q", "-m", "Added for alpha crate"]);
         dir
     }
 
