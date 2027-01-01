@@ -623,6 +623,34 @@ mod tests {
     }
 
     #[test]
+    fn recovers_jobs_from_disk_after_restart() {
+        let (_root, registry) = registry("restart");
+        let finished = registry.start("printf hello", Path::new(".")).unwrap();
+        let done = registry.wait(&finished.id, 10_000).unwrap();
+        assert_eq!(done.status, JobStatus::Exited);
+        assert_eq!(done.exit_code, Some(0));
+        let running = registry.start("sleep 30", Path::new(".")).unwrap();
+        let restarted = JobRegistry::new(registry.root());
+        let jobs = restarted.list().unwrap();
+        let listed_done = jobs
+            .iter()
+            .find(|job| job.id == finished.id)
+            .expect("finished job kept after restart");
+        assert_eq!(listed_done.status, JobStatus::Exited);
+        assert_eq!(listed_done.exit_code, Some(0));
+        assert!(restarted.tail(&finished.id, 100).unwrap().contains("hello"));
+        let listed_running = jobs
+            .iter()
+            .find(|job| job.id == running.id)
+            .expect("running job kept after restart");
+        assert_eq!(listed_running.status, JobStatus::Running);
+        let killed = restarted.kill(&running.id).unwrap();
+        assert_eq!(killed.status, JobStatus::Killed);
+        let after = restarted.get(&running.id).unwrap().unwrap();
+        assert!(!after.status.is_running());
+    }
+
+    #[test]
     fn tail_and_tail_after_respect_offsets_and_caps() {
         let (_root, registry) = registry("tail");
         fs::create_dir_all(registry.root()).unwrap();

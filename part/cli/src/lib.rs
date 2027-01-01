@@ -2511,6 +2511,15 @@ pub enum JobsAction {
         #[arg(help = "Job id")]
         id: String,
     },
+    #[command(about = "Wait for running jobs to finish and report each completion")]
+    Watch {
+        #[arg(long, default_value_t = 1000, help = "Poll interval in milliseconds")]
+        interval_ms: u64,
+        #[arg(long, help = "Emit a terminal notification for each finished job")]
+        notify: bool,
+        #[arg(long, help = "Report current state and return without waiting")]
+        once: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -3244,6 +3253,106 @@ fn jobs_command(args: JobsArgs) -> Output {
             }
             Err(err) => Output::error(format!("tipple jobs: {err}")),
         },
+        JobsAction::Watch {
+            interval_ms,
+            notify,
+            once,
+        } => jobs_watch(&registry, interval_ms, notify, once),
+    }
+}
+
+#[derive(Default)]
+struct JobWatchState {
+    running: std::collections::BTreeSet<String>,
+    reported: std::collections::BTreeSet<String>,
+}
+
+impl JobWatchState {
+    fn observe(&mut self, records: &[tipple_jobs::JobRecord]) -> Vec<(String, bool)> {
+        let mut finished = Vec::new();
+        for record in records {
+            if record.status.is_running() {
+                self.running.insert(record.id.clone());
+                continue;
+            }
+            if self.running.contains(&record.id) && self.reported.insert(record.id.clone()) {
+                let status = match record.exit_code {
+                    Some(code) => format!("{} (code {code})", record.status.label()),
+                    None => record.status.label().to_string(),
+                };
+                let failed = record.exit_code.map(|code| code != 0).unwrap_or(false);
+                finished.push((
+                    format!("job {} {status} · {}", record.id, record.command),
+                    failed,
+                ));
+            }
+        }
+        finished
+    }
+}
+
+fn jobs_watch(
+    registry: &tipple_jobs::JobRegistry,
+    interval_ms: u64,
+    notify: bool,
+    once: bool,
+) -> Output {
+    let mut state = JobWatchState::default();
+    let mut out = String::new();
+    let mut code = 0;
+    let mut announced = false;
+    loop {
+        let records = match registry.list() {
+            Ok(records) => records,
+            Err(err) => return Output::error(format!("tipple jobs: {err}")),
+        };
+        if once {
+            for record in &records {
+                state.running.insert(record.id.clone());
+            }
+        }
+        for (line, failed) in state.observe(&records) {
+            out.push_str(&line);
+            out.push('\n');
+            if failed {
+                code = 1;
+            }
+            if notify {
+                out.push_str(&crate::notify::push_notification(
+                    "TippleTree job",
+                    &line,
+                    true,
+                ));
+            }
+        }
+        let running: Vec<&tipple_jobs::JobRecord> = records
+            .iter()
+            .filter(|record| record.status.is_running())
+            .collect();
+        if running.is_empty() {
+            if out.is_empty() && !once {
+                out.push_str("no running background jobs\n");
+            }
+            break;
+        }
+        if once {
+            break;
+        }
+        if !announced {
+            let ids: Vec<String> = running.iter().map(|record| record.id.clone()).collect();
+            out.push_str(&format!(
+                "waiting for {} job(s): {}\n",
+                ids.len(),
+                ids.join(", ")
+            ));
+            announced = true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(interval_ms.max(50)));
+    }
+    Output {
+        stdout: out,
+        stderr: String::new(),
+        code,
     }
 }
 
@@ -7939,6 +8048,39 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn job_watch_reports_each_finished_job_once() {
+        let mut state = JobWatchState::default();
+        let running = tipple_jobs::JobRecord {
+            id: "job-a".to_string(),
+            command: "sleep 1".to_string(),
+            cwd: "/tmp".to_string(),
+            pid: 1,
+            started_at_ms: 0,
+            ended_at_ms: None,
+            status: tipple_jobs::JobStatus::Running,
+            exit_code: None,
+            log_path: "/tmp/job-a.log".to_string(),
+        };
+        assert!(state.observe(&[running.clone()]).is_empty());
+        let mut done = running.clone();
+        done.status = tipple_jobs::JobStatus::Exited;
+        done.exit_code = Some(0);
+        let finished = state.observe(&[done.clone()]);
+        assert_eq!(finished.len(), 1);
+        assert_eq!(finished[0].0, "job job-a exited (code 0) · sleep 1");
+        assert!(!finished[0].1);
+        assert!(state.observe(&[done]).is_empty());
+        let mut failed = running;
+        failed.id = "job-b".to_string();
+        state.observe(&[failed.clone()]);
+        failed.status = tipple_jobs::JobStatus::Exited;
+        failed.exit_code = Some(2);
+        let failed_lines = state.observe(&[failed]);
+        assert_eq!(failed_lines.len(), 1);
+        assert!(failed_lines[0].1);
+    }
     use tipple_config::ProviderConfig;
     use tipple_provider::ModelInfo;
 
