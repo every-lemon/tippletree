@@ -845,12 +845,12 @@ mod tests {
         }));
         let announced = events.recv().await.unwrap();
         assert_eq!(announced["params"]["decision"], "always");
-        assert_eq!(announced["params"]["status"], "approved");
+        assert_eq!(announced["params"]["status"], "resolved");
         assert_eq!(announced["params"]["source"], "web");
         assert!(in_rx.try_recv().is_err());
         relay.resolve_from_response(&json!({"jsonrpc": "2.0", "id": "perm-7", "result": "deny"}));
         assert!(events.try_recv().is_err());
-        assert_eq!(relay.get(&approval_id).unwrap()["status"], "approved");
+        assert_eq!(relay.get(&approval_id).unwrap()["status"], "resolved");
     }
 
     #[tokio::test]
