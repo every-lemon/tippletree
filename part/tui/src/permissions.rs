@@ -8,7 +8,7 @@ pub const RISK_NETWORK: &str = "network";
 pub fn risk_for(tool: &str) -> &'static str {
     match tool {
         "shell" => RISK_EXEC,
-        "write" | "edit" | "apply_patch" | "todo" | "memory" => RISK_WRITE,
+        "write" | "edit" | "apply_patch" | "patch" | "todo" | "memory" => RISK_WRITE,
         "web_fetch" | "web_search" => RISK_NETWORK,
         _ => RISK_READ,
     }
@@ -49,7 +49,7 @@ pub fn argument_details(tool: &str, input: &str) -> Vec<(String, String)> {
         "read" | "read_image" | "write" | "edit" => {
             push("path", string_arg(&value, &["path", "file"]));
         }
-        "apply_patch" => {
+        "apply_patch" | "patch" => {
             push("path", string_arg(&value, &["path", "file"]));
             let patch = string_arg(&value, &["patch", "input"]);
             if let Some(patch) = patch {
@@ -140,7 +140,7 @@ pub fn suggest_pattern(tool: &str, input: &str) -> String {
                 first.to_string()
             }
         }
-        "read" | "read_image" | "write" | "edit" | "apply_patch" => value
+        "read" | "read_image" | "write" | "edit" | "apply_patch" | "patch" => value
             .as_ref()
             .and_then(|value| string_arg(value, &["path", "file"]))
             .map(str::to_string)

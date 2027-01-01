@@ -5,7 +5,7 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt};
 pub const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
 const MAX_HEADER_BYTES: usize = 64 * 1024;
 
-async fn read_line_limited<R: AsyncBufRead + Unpin>(
+pub(crate) async fn read_line_limited<R: AsyncBufRead + Unpin>(
     reader: &mut R,
     max_bytes: usize,
 ) -> io::Result<Option<String>> {
@@ -118,5 +118,45 @@ mod tests {
         let mut reader = BufReader::new(&input[..]);
         let error = read_message(&mut reader).await.unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[test]
+    fn parse_content_length_accepts_case_and_spacing_variants() {
+        assert_eq!(parse_content_length("Content-Length: 5"), Some(5));
+        assert_eq!(parse_content_length("content-length: 10"), Some(10));
+        assert_eq!(parse_content_length(" Content-Length : 7 "), Some(7));
+        assert_eq!(parse_content_length("Content-Length: 0"), Some(0));
+        assert_eq!(parse_content_length("Content-Length: abc"), None);
+        assert_eq!(parse_content_length("Content-Type: 5"), None);
+        assert_eq!(parse_content_length("no colon"), None);
+    }
+
+    #[tokio::test]
+    async fn skips_blank_lines_and_handles_trailing_lines_without_newline() {
+        let input = b"\n\n{\"a\":1}\r\n\n{\"b\":2}\n{\"c\":3}";
+        let mut reader = BufReader::new(&input[..]);
+        assert_eq!(
+            read_message(&mut reader).await.unwrap().unwrap(),
+            "{\"a\":1}"
+        );
+        assert_eq!(
+            read_message(&mut reader).await.unwrap().unwrap(),
+            "{\"b\":2}"
+        );
+        assert_eq!(
+            read_message(&mut reader).await.unwrap().unwrap(),
+            "{\"c\":3}"
+        );
+        assert!(read_message(&mut reader).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn handles_zero_length_frames_and_truncated_bodies() {
+        let mut reader = BufReader::new(&b"Content-Length: 0\r\n\r\n"[..]);
+        assert_eq!(read_message(&mut reader).await.unwrap().unwrap(), "");
+        assert!(read_message(&mut reader).await.unwrap().is_none());
+        let mut reader = BufReader::new(&b"Content-Length: 10\r\n\r\nshort"[..]);
+        let error = read_message(&mut reader).await.unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
     }
 }

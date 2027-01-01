@@ -7,6 +7,8 @@ pub enum FailureCategory {
     Permission,
     MissingDependency,
     Network,
+    Provider,
+    Lint,
     Build,
     Test,
     NotFound,
@@ -21,6 +23,8 @@ impl FailureCategory {
             Self::Permission => "permission",
             Self::MissingDependency => "missing-dependency",
             Self::Network => "network",
+            Self::Provider => "provider",
+            Self::Lint => "lint",
             Self::Build => "build",
             Self::Test => "test",
             Self::NotFound => "not-found",
@@ -136,6 +140,78 @@ fn classify(text: &str) -> (FailureCategory, Option<String>, Vec<String>) {
             vec![
                 "install the missing tool, package, or dependency".to_string(),
                 "check the package manifest and lockfile for the dependency".to_string(),
+            ],
+        );
+    }
+    if contains_any(
+        &lower,
+        &[
+            "clippy::",
+            "would reformat",
+            "lint error",
+            "lint warning",
+            "eslint",
+            "rustfmt can be fixed",
+        ],
+    ) {
+        return (
+            FailureCategory::Lint,
+            first_matching_line(
+                text,
+                &[
+                    "clippy::",
+                    "would reformat",
+                    "lint error",
+                    "lint warning",
+                    "eslint",
+                    "rustfmt can be fixed",
+                ],
+            ),
+            vec![
+                "run the formatter and linter fixer for the workspace".to_string(),
+                "resolve the remaining warnings before rerunning the check".to_string(),
+            ],
+        );
+    }
+    if contains_any(
+        &lower,
+        &[
+            "rate limit",
+            "rate_limit",
+            "overloaded",
+            "context length",
+            "context_length",
+            "invalid api key",
+            "invalid_api_key",
+            "insufficient quota",
+            "invalid_request_error",
+            "model not found",
+            "provider error",
+            "provider returned",
+            "upstream error",
+        ],
+    ) {
+        return (
+            FailureCategory::Provider,
+            first_matching_line(
+                text,
+                &[
+                    "rate limit",
+                    "rate_limit",
+                    "overloaded",
+                    "context length",
+                    "invalid api key",
+                    "insufficient quota",
+                    "invalid_request_error",
+                    "model not found",
+                    "provider error",
+                    "provider returned",
+                    "upstream error",
+                ],
+            ),
+            vec![
+                "retry the request after a short backoff or on the fallback model".to_string(),
+                "check the provider credentials and model name for this route".to_string(),
             ],
         );
     }
@@ -377,6 +453,25 @@ mod tests {
         let unknown = classify_failure("something odd happened", None, Some(1));
         assert_eq!(unknown.category, FailureCategory::Unknown);
         assert_eq!(unknown.summary, "something odd happened");
+    }
+
+    #[test]
+    fn classifies_lint_and_provider_failures() {
+        let lint = classify_failure(
+            "warning: needless borrow\n  --> src/a.rs:1:5\n  = note: `#[warn(clippy::needless_borrow)]`",
+            Some("cargo clippy"),
+            Some(0),
+        );
+        assert_eq!(lint.category, FailureCategory::Lint);
+        assert!(lint.summary.contains("clippy::"));
+
+        let provider = classify_failure(
+            "provider error: rate limit exceeded for model claude",
+            None,
+            None,
+        );
+        assert_eq!(provider.category, FailureCategory::Provider);
+        assert!(provider.summary.contains("rate limit"));
     }
 
     #[test]

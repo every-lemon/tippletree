@@ -29,6 +29,7 @@ pub struct LoopConfig {
     pub hooks: tipple_config::HooksConfig,
     pub fallback_models: Vec<String>,
     pub roles: Option<tipple_config::ModelRolesConfig>,
+    pub routing: Option<tipple_config::RoutingConfig>,
     pub second_opinion: tipple_config::SecondOpinionConfig,
     pub role: Option<String>,
     pub role_tool: Option<String>,
@@ -38,6 +39,7 @@ pub struct LoopConfig {
     pub tool_output_max_chars: Option<usize>,
     pub lint_auto_after_edit: Option<bool>,
     pub auto_continue_max: usize,
+    pub failure_ladder_max_attempts: usize,
     pub ledger_path: Option<std::path::PathBuf>,
     pub budget: tipple_config::BudgetConfig,
     pub agent_mode: Option<String>,
@@ -73,6 +75,7 @@ impl LoopConfig {
             hooks: tipple_config::HooksConfig::default(),
             fallback_models: Vec::new(),
             roles: None,
+            routing: None,
             second_opinion: tipple_config::SecondOpinionConfig::default(),
             role: None,
             role_tool: None,
@@ -82,6 +85,7 @@ impl LoopConfig {
             tool_output_max_chars: None,
             lint_auto_after_edit: None,
             auto_continue_max: 2,
+            failure_ladder_max_attempts: crate::ladder::DEFAULT_MAX_ATTEMPTS,
             ledger_path: None,
             budget: tipple_config::BudgetConfig::default(),
             agent_mode: None,
@@ -194,6 +198,11 @@ impl LoopConfig {
         self
     }
 
+    pub fn with_failure_ladder(mut self, max_attempts: usize) -> Self {
+        self.failure_ladder_max_attempts = max_attempts;
+        self
+    }
+
     pub fn with_checkpoint_dir(mut self, dir: impl Into<std::path::PathBuf>) -> Self {
         self.checkpoint_dir = Some(dir.into());
         self
@@ -221,6 +230,11 @@ impl LoopConfig {
 
     pub fn with_model_roles(mut self, roles: &tipple_config::ModelRolesConfig) -> Self {
         self.roles = Some(roles.clone());
+        self
+    }
+
+    pub fn with_routing(mut self, routing: &tipple_config::RoutingConfig) -> Self {
+        self.routing = Some(routing.clone());
         self
     }
 

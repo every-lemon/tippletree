@@ -480,8 +480,12 @@ fn preview_cli_starts_lists_outputs_and_stops_a_dev_server() {
 fn web_approval_flow_pushes_answers_from_phone_and_diffs_sessions() {
     let root = temp_root("web-approval");
     let work = root.join("work");
-    let web_port = free_port();
-    let hook_port = free_port();
+    let hook_listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let hook_port = hook_listener.local_addr().unwrap().port();
+    let mut web_port = free_port();
+    while web_port == hook_port {
+        web_port = free_port();
+    }
     let config_dir = root.join("config").join("tippletree");
     fs::create_dir_all(&config_dir).unwrap();
     fs::write(
@@ -493,7 +497,6 @@ fn web_approval_flow_pushes_answers_from_phone_and_diffs_sessions() {
     .unwrap();
 
     let (hook_tx, hook_rx): (mpsc::Sender<String>, Receiver<String>) = mpsc::channel();
-    let hook_listener = TcpListener::bind(("127.0.0.1", hook_port)).unwrap();
     std::thread::spawn(move || {
         if let Ok((mut stream, _)) = hook_listener.accept() {
             stream

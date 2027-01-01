@@ -46,6 +46,10 @@ update staging. No XDG or home-directory paths are used.
 
 ## `config.toml`
 
+A fully commented sample listing every section and key with its default lives
+at `examples/config.toml`; see [examples.md](examples.md). `tipple init
+--global` writes a minimal starter file instead.
+
 ### `config_version`
 
 `config_version` is a top-level integer marking the schema version of the file
@@ -218,7 +222,7 @@ the active profile:
 
 ### `[semantic_search]`
 
-`semantic_search` backs the `semantic_search` tool, `tipple search --semantic`,
+`semantic_search` backs the `semantic_search` tool, `tipple search`,
 and the TUI search panel's semantic mode. Code files are split into
 symbol-sized chunks (functions, structs, impls, classes, plus fixed line
 windows when no symbol is found), stored in a local index under the state
@@ -516,6 +520,57 @@ The `NO_COLOR` environment variable (any non-empty value) switches the TUI to
 a monochrome theme that keeps bold and underline styling but emits no colour
 codes.
 
+### `[routing]`
+
+Policy tiers layer cost and quality choices on top of roles and per-tool
+overrides. A role or tool selects a tier through `[routing.role_tiers]`,
+`[routing.tool_tiers]`, `tier` on a role table, or `default_tier`. The first
+route in the tier is used unless a capability requirement rules it out, in
+which case the tier's `fallback` routes are tried before the role and general
+fallback chains.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `routing.enabled` | bool | `true` | enable policy tier resolution |
+| `routing.default_tier` | string | unset | tier used when no tool or role names one |
+| `routing.tiers.<name>` | table | `{}` | named tier with `model`, `provider`, `reasoning_effort`, and `fallback` like a role |
+| `routing.tiers.<name>.max_input_cost_per_million` | float | unset | reject routes priced above this input rate |
+| `routing.tiers.<name>.max_output_cost_per_million` | float | unset | reject routes priced above this output rate |
+| `routing.tiers.<name>.min_context_window` | integer | unset | reject routes with a smaller context window |
+| `routing.tiers.<name>.require_tools` | bool | `false` | require a provider that supports tool calling |
+| `routing.tiers.<name>.require_images` | bool | `false` | require a model that accepts image input |
+| `routing.role_tiers` | table | `{}` | map role name (`planner`, `coder`, `summariser`, `subagent`, `reviewer`) to a tier |
+| `routing.tool_tiers` | table | `{}` | map tool name to a tier |
+
+```toml
+[routing]
+default_tier = "quality"
+
+[routing.tiers.quality]
+provider = "anthropic"
+model = "claude-sonnet-4-5"
+require_tools = true
+require_images = true
+min_context_window = 100000
+
+[[routing.tiers.quality.fallback]]
+provider = "openai"
+model = "gpt-5"
+
+[routing.tiers.budget]
+provider = "anthropic"
+model = "claude-haiku-4-5"
+
+[routing.role_tiers]
+summariser = "budget"
+
+[routing.tool_tiers]
+task = "quality"
+```
+
+`tipple models routes` prints the resolved route chain per role and tool with
+the reason each route was chosen, including skipped capability mismatches.
+
 ### `[providers.<name>]`
 
 One table per provider. Known providers: `anthropic`, `openai`,
@@ -541,6 +596,32 @@ max_concurrent = 2
 [providers.openai]
 base_url = "http://127.0.0.1:8080/v1"
 ```
+
+### `[databases.<name>]`
+
+Named database connections for `tipple db list|introspect|query|migrate`.
+Each entry has a `url` (a SQLite file path, `sqlite://`, or a
+`postgres://` / `postgresql://` URL) and a `read_only` flag.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `databases.<name>.url` | string | `""` | connection target; relative SQLite paths resolve from the working directory |
+| `databases.<name>.read_only` | bool | `true` | refuse modifying statements and migration `--apply` on this connection |
+
+```toml
+[databases.app]
+url = "data/app.db"
+read_only = false
+
+[databases.analytics]
+url = "postgres://reader:secret@db.internal:5432/analytics"
+read_only = true
+```
+
+Credentials in connection URLs are never printed: `tipple db list`,
+`tipple db introspect`, query output, and errors show `user:***@host` and mask
+`password=`/`token=` query parameters. Passwords in PostgreSQL URLs are moved
+to `PGPASSWORD` for the `psql` child process instead of appearing in argv.
 
 ### `[remote]`
 
@@ -592,6 +673,19 @@ The `devcontainer` target discovers `.devcontainer/devcontainer.json` (or
 the persistent shell session is bypassed for remote targets. SSH commands run
 `cd <remote_root>/<relative cwd> && bash -s` with the command on stdin; with
 `sync = true` the workspace is rsynced to `remote_root` first.
+
+### `[marketplace]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `index` | string | unset | marketplace index location: a local path, `file://` URL, or `https://` URL; `tipple plugins search` reads it, and `--index` overrides it per call |
+
+```toml
+[marketplace]
+index = "https://example.test/tippletree/index.json"
+```
+
+See [plugins.md](plugins.md) for the index format and search behaviour.
 
 ### `[local]`
 
@@ -655,7 +749,13 @@ The approval overlay's `a` ("always allow this pattern") appends a matching
 allow rule here and saves the config; `/permissions` in the TUI can cycle rule
 decisions or remove session-only grants.
 
-#### Custom tools: `[tools.custom.<name>]`
+#### Custom tools: `[tools.custom.<name>]` and `.tippletree/tools/*.toml`
+
+Custom tools can also live in tool files: `$XDG_CONFIG_HOME/tippletree/tools/<name>.toml`
+(global) and `.tippletree/tools/<name>.toml` (project, wins on name clashes),
+with the file stem as the tool name unless `name` is set. They take the same
+keys as `[tools.custom.<name>]`; list or check them with `tipple tools`, and
+`tipple tools new <name>` writes a template.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -740,6 +840,24 @@ See [shell.md](shell.md).
 | `timeout` | milliseconds | `10000` | timeout for each debug adapter request |
 
 See [debugging.md](debugging.md).
+
+### `[lsp]` and `[[lsp.server]]`
+
+Map file extensions to language server commands for the `lsp` tool and
+automatic diagnostics.
+
+| Field | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `servers` | array | `[]` | list of `[[lsp.server]]` entries checked in order |
+| `timeout_secs` | integer | `30` | request timeout for a language server call |
+| `diagnostics_timeout_secs` | integer | `15` | reserved for diagnostics waits |
+
+Each `[[lsp.server]]` entry has `command` (required), `args`, `extensions`
+(lowercased, with or without a leading dot), and optional `env` key/value
+pairs. The first matching entry wins; when nothing matches, the built-in
+detection for TypeScript, Python, Go, and Rust runs. See
+[lsp.md](lsp.md) for the client handshake, cancellation, and shutdown
+behavior.
 
 ### `[mcp.<name>]`
 
@@ -949,7 +1067,16 @@ The context window comes from the active model's catalog entry (versioned and
 provider-qualified model ids resolve to the same entry) and follows model
 fallbacks. The loop reports live context usage after each provider response
 and after compaction; `/compact` in the TUI and chat mode runs the same
-compaction routine on demand.
+compaction routine on demand, and `/compact preview` prints what will be kept,
+what will be summarized or dropped, the token budget, and the pinned facts
+without changing the conversation.
+
+Compaction v2 is budget-aware: the compacted transcript must fit within
+`threshold × context window` tokens, and when recent turns alone exceed that
+budget the oldest kept turns move into the summary until it fits. Each
+compaction keeps the first task statement, open file paths, and lines starting
+with `Decision:`/`Decided:` verbatim in the summary header, plus per-file
+memory snippets naming the tool actions seen for each path.
 
 ### `[sessions]`
 
@@ -1216,21 +1343,55 @@ turn stops with a notice naming the cap. Raise `[budget] session_usd` or
 The TUI `/usage` panel and `tipple usage` read the ledger to report totals
 for today, the last days, and by model and provider.
 
+### `[multi_repo]`
+
+Repositories used by `tipple multi`.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `repos` | array of strings | `[]` | repository directories (absolute, or relative to the current directory) |
+| `base` | string | unset | base branch for the pull requests opened in each repository |
+
+```toml
+[multi_repo]
+repos = ["../api", "../web"]
+base = "main"
+```
+
 ### `[workspace]`
 
 Points this machine at a shared team workspace folder (`tipple workspace`).
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `path` | string | unset | folder holding `workspace.toml`, `memory.md`, `permissions.toml`, and `sessions/` |
+| `path` | string | unset | folder holding `workspace.toml`, `memory.md`, `permissions.toml`, `members.toml`, and `sessions/` |
+| `user` | string | unset | member name used when checking workspace roles (falls back to `TIPPLE_WORKSPACE_USER`, then `$USER`) |
 
 ```toml
 [workspace]
 path = "/shared/team-workspace"
+user = "alice"
 ```
 
 `tipple workspace init <name>` writes this key for you; the default location
 is `$XDG_STATE_HOME/tippletree/workspaces/<name>`.
+
+### `[sync_server]`
+
+Sync hub settings written by `tipple sync connect <url> <token>`.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `url` | string | unset | hub base URL, e.g. `http://hub.local:8787` |
+| `token` | string | unset | bearer token the hub expects (or `TIPPLETREE_SYNC_TOKEN`) |
+| `workspace` | string | `default` | workspace name the records are stored under |
+
+```toml
+[sync_server]
+url = "http://hub.local:8787"
+token = "…"
+workspace = "team"
+```
 
 ### `[sync]`
 

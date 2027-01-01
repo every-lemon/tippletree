@@ -65,7 +65,10 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("/issue", "Load a tracker issue into context"),
     ("/commit", "Scan staged changes for secrets and commit"),
     ("/audit", "Audit dependencies for known vulnerabilities"),
-    ("/compact", "Compact the conversation now"),
+    (
+        "/compact",
+        "Compact the conversation now (`preview` shows the summary plan first)",
+    ),
     ("/model", "Switch the active model"),
     ("/sessions", "New fetch, resume, or delete sessions"),
     ("/new", "Start a new session"),
@@ -97,6 +100,15 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("/clear", "Clear the transcript"),
     ("/help", "Show keys and commands"),
     ("/quit", "Exit TippleTree"),
+    ("/stack", "Stacked branches: create, restack, submit, list"),
+    (
+        "/cherry-pick",
+        "Cherry-pick commits onto the current branch",
+    ),
+    (
+        "/bisect",
+        "Bisect history with a test command to find the culprit",
+    ),
 ];
 
 fn env_flag(name: &str) -> bool {
@@ -986,8 +998,6 @@ pub fn short_path(path: &str) -> String {
     }
     if parts.len() > 2 {
         parts[parts.len() - 2..].join("/")
-    } else if parts.is_empty() {
-        trimmed.to_string()
     } else {
         trimmed.to_string()
     }
@@ -1204,8 +1214,10 @@ pub enum Effect {
     },
     SetAgent(String),
     Compact,
+    CompactPreview,
     RefreshWorkspace,
     GitCommand(String),
+    GitWorkflowCommand(String),
     UndoLast,
     ListCheckpoints,
     RevertToCheckpoint(u64),
@@ -1922,9 +1934,9 @@ impl TuiState {
             PaletteItem::new(
                 "cmd:/compact",
                 "Compact conversation",
-                "Compact the conversation now",
+                "Compact the conversation now, or preview what compaction will keep",
                 "/compact",
-                &["compact", "summarize", "context"],
+                &["compact", "summarize", "context", "preview"],
             ),
             PaletteItem::new(
                 "cmd:/undo",
@@ -6271,6 +6283,9 @@ impl TuiState {
                 return vec![Effect::RefreshPermissions];
             }
             "/compact" => {
+                if argument.trim().eq_ignore_ascii_case("preview") {
+                    return vec![Effect::CompactPreview];
+                }
                 return vec![Effect::Compact];
             }
             "/diff" => {
@@ -6282,6 +6297,30 @@ impl TuiState {
                 self.tab = SideTab::Git;
                 self.sidebar_open = true;
                 return vec![Effect::GitCommand(argument.to_string())];
+            }
+            "/stack" => {
+                self.tab = SideTab::Git;
+                self.sidebar_open = true;
+                return vec![Effect::GitWorkflowCommand(format!(
+                    "stack {}",
+                    argument.trim()
+                ))];
+            }
+            "/cherry-pick" => {
+                self.tab = SideTab::Git;
+                self.sidebar_open = true;
+                return vec![Effect::GitWorkflowCommand(format!(
+                    "cherry-pick {}",
+                    argument.trim()
+                ))];
+            }
+            "/bisect" => {
+                self.tab = SideTab::Git;
+                self.sidebar_open = true;
+                return vec![Effect::GitWorkflowCommand(format!(
+                    "bisect {}",
+                    argument.trim()
+                ))];
             }
             "/pr" => {
                 let parts: Vec<&str> = argument.split_whitespace().collect();
@@ -6404,7 +6443,7 @@ impl TuiState {
                 match report.get(name) {
                     Some(snippet) => {
                         self.input = tipple_config::expand_snippet(snippet, args);
-                        self.cursor = self.input.len();
+                        self.cursor = self.char_len();
                         self.refresh_mention();
                     }
                     None => {
@@ -7804,6 +7843,27 @@ mod tests {
     }
 
     #[test]
+    fn snippet_command_places_cursor_in_characters() {
+        let root = std::env::temp_dir().join(format!("tipple-snippet-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join(".tippletree").join("snippets");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("wide.md"),
+            "---\nname: wide\ndescription: multibyte\n---\nExplain — café $ARGUMENTS\n",
+        )
+        .unwrap();
+        let mut state = TuiState::new();
+        state.cwd = root.display().to_string();
+        state.execute_command("/snippet wide src/lib.rs");
+        assert!(state.input.contains("café"));
+        assert_eq!(state.cursor, state.input.chars().count());
+        state.apply(key(KeyCode::Left));
+        assert_eq!(state.cursor, state.input.chars().count() - 1);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn unknown_slash_command_with_arguments_still_submits_for_resolution() {
         let mut state = TuiState::new();
         typed(&mut state, "/custom arg");
@@ -8820,6 +8880,11 @@ mod tests {
         let effects = state.apply(key(KeyCode::Enter));
         assert_eq!(effects, vec![Effect::Compact]);
         assert_eq!(state.input, "");
+
+        typed(&mut state, "/compact preview");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(effects, vec![Effect::CompactPreview]);
+        assert_eq!(state.input, "");
     }
 
     #[test]
@@ -9025,6 +9090,29 @@ mod tests {
         assert_eq!(state.tab, SideTab::Git);
         assert!(state.sidebar_open);
         assert_eq!(state.input, "");
+    }
+
+    #[test]
+    fn git_workflow_slash_commands_emit_workflow_effects() {
+        for (input, expected) in [
+            (
+                "/stack create feature-a main",
+                "stack create feature-a main",
+            ),
+            ("/cherry-pick abc123", "cherry-pick abc123"),
+            ("/bisect cargo test", "bisect cargo test"),
+        ] {
+            let mut state = TuiState::new();
+            typed(&mut state, input);
+            let effects = state.apply(key(KeyCode::Enter));
+            assert_eq!(
+                effects,
+                vec![Effect::GitWorkflowCommand(expected.to_string())]
+            );
+            assert_eq!(state.tab, SideTab::Git);
+            assert!(state.sidebar_open);
+            assert_eq!(state.input, "");
+        }
     }
 
     #[test]
@@ -10807,5 +10895,55 @@ mod tests {
         assert!(card.action.contains("/compact"));
         state.apply(key(KeyCode::Esc));
         assert!(state.error_card.is_none());
+    }
+
+    #[test]
+    fn surface_qa_tui_commands_execute_without_panicking() {
+        let mut state = TuiState::new();
+        let commands = [
+            "/agent",
+            "/animations",
+            "/audit",
+            "/checkpoints",
+            "/ci",
+            "/clear",
+            "/commit",
+            "/compact",
+            "/copy",
+            "/cwd",
+            "/diff",
+            "/edit",
+            "/explain why",
+            "/export",
+            "/find",
+            "/fork qa-fork",
+            "/git status",
+            "/help",
+            "/images",
+            "/issue",
+            "/language",
+            "/memory",
+            "/model",
+            "/mouse",
+            "/new",
+            "/open",
+            "/permissions",
+            "/pr",
+            "/review",
+            "/rewind",
+            "/screen-reader",
+            "/search qa",
+            "/sessions",
+            "/settings",
+            "/skill",
+            "/snippet explain what is this",
+            "/theme",
+            "/tool",
+            "/undo",
+            "/usage",
+        ];
+        for command in commands {
+            let _ = state.execute_command(command);
+        }
     }
 }

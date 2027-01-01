@@ -9,6 +9,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 pub mod agents;
 pub mod commands;
 pub mod context;
+pub mod custom_tools;
 pub mod env_recipe;
 pub mod frontmatter;
 pub mod hooks;
@@ -17,6 +18,7 @@ pub mod install;
 pub mod plugins;
 pub mod profiles;
 pub mod reload;
+pub mod review_checklist;
 pub mod secret_manager;
 pub mod secrets;
 pub mod skills;
@@ -34,8 +36,9 @@ pub use env_recipe::{
 };
 pub use hooks::{HookEntry, HookEvent, HooksConfig, HOOK_EVENTS};
 pub use install::{
-    install_plugin_repo, install_skill_repo, list_plugins, remove_plugin, remove_skill,
-    set_plugin_enabled, update_skill, InstalledPluginOutcome, InstalledSkillOutcome, PluginSummary,
+    find_manifest, install_plugin_repo, install_plugin_tree, install_skill_repo, list_plugins,
+    remove_plugin, remove_skill, set_plugin_enabled, update_skill, InstalledPluginOutcome,
+    InstalledSkillOutcome, PluginSummary,
 };
 pub use plugins::{
     effective_hooks, plugin_hooks, plugin_tool_specs, InstallRegistry, InstalledPlugin,
@@ -78,11 +81,21 @@ fn unversioned_config() -> u32 {
 }
 
 pub mod knowledge;
+pub mod marketplace;
 pub mod memory;
 
+pub use custom_tools::{
+    load_tool_files, parse_tool_file, render_tool_file, tool_dirs, validate_tool_name,
+    CustomToolFile,
+};
 pub use knowledge::{
     format_hits, IngestReport, KnowledgeEntry, KnowledgeError, KnowledgeHit, KnowledgePaths,
     KnowledgeScope, KnowledgeStore,
+};
+pub use marketplace::{
+    compare_versions, find_entry, is_newer_version, is_remote_source, load_index_file,
+    local_index_path, parse_index, search_index, validate_entry, validate_index, MarketplaceConfig,
+    MarketplaceEntry, MarketplaceIndex, MARKETPLACE_INDEX_VERSION, MARKETPLACE_KINDS,
 };
 pub use memory::{MemoryEntry, MemoryError, MemoryPaths, MemoryResolver, MemoryScope, MemoryStore};
 
@@ -674,6 +687,19 @@ impl PolicyPreset {
 #[serde(default)]
 pub struct PolicyConfig {
     pub preset: PolicyPreset,
+    pub rules: Vec<PolicyRuleConfig>,
+    pub shell_allowlist_mode: bool,
+    pub shell_allowlist: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PolicyRuleConfig {
+    pub name: Option<String>,
+    pub action: String,
+    pub pattern: String,
+    pub decision: String,
+    pub reason: Option<String>,
 }
 
 impl PolicyConfig {
@@ -733,8 +759,34 @@ pub struct SessionsConfig {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct MultiRepoConfig {
+    pub repos: Vec<String>,
+    pub base: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct WorkspaceConfig {
     pub path: Option<String>,
+    pub user: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SyncServerConfig {
+    pub url: Option<String>,
+    pub token: Option<String>,
+    pub workspace: String,
+}
+
+impl Default for SyncServerConfig {
+    fn default() -> Self {
+        Self {
+            url: None,
+            token: None,
+            workspace: "default".to_string(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -983,6 +1035,123 @@ impl Default for SecondOpinionConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct ReviewBotConfig {
+    pub name: String,
+    pub focus: String,
+    pub prompt: Option<String>,
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    pub timeout_secs: Option<u64>,
+}
+
+impl Default for ReviewBotConfig {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            focus: String::new(),
+            prompt: None,
+            provider: None,
+            model: None,
+            timeout_secs: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReviewBotsConfig {
+    pub timeout_secs: u64,
+    pub blocking_severities: Vec<String>,
+    pub bots: Vec<ReviewBotConfig>,
+}
+
+impl Default for ReviewBotsConfig {
+    fn default() -> Self {
+        Self {
+            timeout_secs: 60,
+            blocking_severities: vec!["critical".to_string(), "high".to_string()],
+            bots: Vec::new(),
+        }
+    }
+}
+
+impl ReviewBotsConfig {
+    pub fn default_bots() -> Vec<ReviewBotConfig> {
+        vec![
+            ReviewBotConfig {
+                name: "correctness".to_string(),
+                focus: "correctness".to_string(),
+                prompt: Some(
+                    "Look for logic errors, broken edge cases, incorrect error handling, and places the change misses its stated goal."
+                        .to_string(),
+                ),
+                ..ReviewBotConfig::default()
+            },
+            ReviewBotConfig {
+                name: "security".to_string(),
+                focus: "security".to_string(),
+                prompt: Some(
+                    "Look for injection, unsafe input handling, secret exposure, path traversal, and permission mistakes."
+                        .to_string(),
+                ),
+                ..ReviewBotConfig::default()
+            },
+            ReviewBotConfig {
+                name: "tests".to_string(),
+                focus: "tests".to_string(),
+                prompt: Some(
+                    "Look for missing or weak tests, untested branches, and assertions that would not catch the bug."
+                        .to_string(),
+                ),
+                ..ReviewBotConfig::default()
+            },
+            ReviewBotConfig {
+                name: "performance".to_string(),
+                focus: "performance".to_string(),
+                prompt: Some(
+                    "Look for wasteful work on hot paths, unbounded memory or time growth, and needless I/O."
+                        .to_string(),
+                ),
+                ..ReviewBotConfig::default()
+            },
+            ReviewBotConfig {
+                name: "docs".to_string(),
+                focus: "docs".to_string(),
+                prompt: Some(
+                    "Look for stale or missing documentation, comments that contradict the code, and user-facing text that no longer matches behavior."
+                        .to_string(),
+                ),
+                ..ReviewBotConfig::default()
+            },
+        ]
+    }
+
+    pub fn available(&self) -> Vec<ReviewBotConfig> {
+        if self.bots.is_empty() {
+            Self::default_bots()
+        } else {
+            self.bots.clone()
+        }
+    }
+
+    pub fn selected(&self, names: &[String]) -> Vec<ReviewBotConfig> {
+        let available = self.available();
+        if names.is_empty() {
+            return available;
+        }
+        available
+            .into_iter()
+            .filter(|bot| {
+                names
+                    .iter()
+                    .any(|name| name.trim().eq_ignore_ascii_case(bot.name.trim()))
+            })
+            .collect()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PrReviewConfig {
     pub enabled: bool,
     pub max_comments: usize,
@@ -1212,7 +1381,44 @@ pub struct ModelRoleConfig {
     pub model: Option<String>,
     pub provider: Option<String>,
     pub reasoning_effort: Option<String>,
+    pub tier: Option<String>,
     pub fallback: Vec<ModelRouteConfig>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RoutingTierConfig {
+    pub model: Option<String>,
+    pub provider: Option<String>,
+    pub reasoning_effort: Option<String>,
+    pub fallback: Vec<ModelRouteConfig>,
+    pub max_input_cost_per_million: Option<f64>,
+    pub max_output_cost_per_million: Option<f64>,
+    pub require_tools: bool,
+    pub require_images: bool,
+    pub min_context_window: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RoutingConfig {
+    pub enabled: bool,
+    pub default_tier: Option<String>,
+    pub tiers: BTreeMap<String, RoutingTierConfig>,
+    pub role_tiers: BTreeMap<String, String>,
+    pub tool_tiers: BTreeMap<String, String>,
+}
+
+impl Default for RoutingConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            default_tier: None,
+            tiers: BTreeMap::new(),
+            role_tiers: BTreeMap::new(),
+            tool_tiers: BTreeMap::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1348,6 +1554,22 @@ impl Default for SemanticSearchConfig {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DatabaseConfig {
+    pub url: String,
+    pub read_only: bool,
+}
+
+impl Default for DatabaseConfig {
+    fn default() -> Self {
+        Self {
+            url: String::new(),
+            read_only: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LocalConfig {
@@ -1380,6 +1602,23 @@ impl Default for LocalConfig {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct LspServerConfig {
+    pub command: String,
+    pub args: Vec<String>,
+    pub extensions: Vec<String>,
+    pub env: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct LspConfig {
+    pub servers: Vec<LspServerConfig>,
+    pub timeout_secs: Option<u64>,
+    pub diagnostics_timeout_secs: Option<u64>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -1387,6 +1626,7 @@ pub struct Config {
     pub config_version: u32,
     pub general: GeneralConfig,
     pub providers: BTreeMap<String, ProviderConfig>,
+    pub databases: BTreeMap<String, DatabaseConfig>,
     pub local: LocalConfig,
     pub tools: ToolsConfig,
     pub mcp: McpConfig,
@@ -1400,10 +1640,13 @@ pub struct Config {
     pub telemetry: TelemetryConfig,
     pub safe_mode: SafeModeConfig,
     pub second_opinion: SecondOpinionConfig,
+    pub review_bots: ReviewBotsConfig,
     pub long_session: LongSessionConfig,
     pub sessions: SessionsConfig,
     pub sync: SyncConfig,
+    pub sync_server: SyncServerConfig,
     pub workspace: WorkspaceConfig,
+    pub multi_repo: MultiRepoConfig,
     pub auto_pr: AutoPrConfig,
     pub pr_review: PrReviewConfig,
     pub ci_watch: CiWatchConfig,
@@ -1415,11 +1658,14 @@ pub struct Config {
     pub issues: IssuesConfig,
     pub budget: BudgetConfig,
     pub roles: ModelRolesConfig,
+    pub routing: RoutingConfig,
     pub policy: PolicyConfig,
     pub audit: AuditLogConfig,
     pub remote: RemoteConfig,
     pub semantic_search: SemanticSearchConfig,
+    pub marketplace: MarketplaceConfig,
     pub secrets: SecretsConfig,
+    pub lsp: LspConfig,
     #[serde(default)]
     pub keys: BTreeMap<String, String>,
 }
@@ -1430,8 +1676,10 @@ impl Default for Config {
             config_version: CONFIG_VERSION,
             general: GeneralConfig::default(),
             providers: BTreeMap::new(),
+            databases: BTreeMap::new(),
             local: LocalConfig::default(),
             secrets: SecretsConfig::default(),
+            lsp: LspConfig::default(),
             tools: ToolsConfig::default(),
             mcp: McpConfig::default(),
             compaction: CompactionConfig::default(),
@@ -1443,10 +1691,13 @@ impl Default for Config {
             telemetry: TelemetryConfig::default(),
             safe_mode: SafeModeConfig::default(),
             second_opinion: SecondOpinionConfig::default(),
+            review_bots: ReviewBotsConfig::default(),
             long_session: LongSessionConfig::default(),
             sessions: SessionsConfig::default(),
             sync: SyncConfig::default(),
+            sync_server: SyncServerConfig::default(),
             workspace: WorkspaceConfig::default(),
+            multi_repo: MultiRepoConfig::default(),
             auto_pr: AutoPrConfig::default(),
             pr_review: PrReviewConfig::default(),
             ci_watch: CiWatchConfig::default(),
@@ -1458,10 +1709,12 @@ impl Default for Config {
             issues: IssuesConfig::default(),
             budget: BudgetConfig::default(),
             roles: ModelRolesConfig::default(),
+            routing: RoutingConfig::default(),
             policy: PolicyConfig::default(),
             audit: AuditLogConfig::default(),
             remote: RemoteConfig::default(),
             semantic_search: SemanticSearchConfig::default(),
+            marketplace: MarketplaceConfig::default(),
             keys: BTreeMap::new(),
         }
     }
@@ -2160,6 +2413,23 @@ mod tests {
     }
 
     #[test]
+    fn shell_allowlist_config_parses() {
+        let defaults = Config::default();
+        assert!(!defaults.policy.shell_allowlist_mode);
+        assert!(defaults.policy.shell_allowlist.is_empty());
+        let parsed = parse(
+            "[policy]\nshell_allowlist_mode = true\nshell_allowlist = [\"cargo test\", \"git status\"]\n",
+            std::path::Path::new("test.toml"),
+        )
+        .unwrap();
+        assert!(parsed.policy.shell_allowlist_mode);
+        assert_eq!(
+            parsed.policy.shell_allowlist,
+            vec!["cargo test".to_string(), "git status".to_string()]
+        );
+    }
+
+    #[test]
     fn compaction_defaults_and_overrides_parse() {
         let defaults = Config::default();
         assert!(defaults.compaction.enabled);
@@ -2434,6 +2704,54 @@ model = "task-model"
     }
 
     #[test]
+    fn parses_routing_tiers_and_capability_requirements() {
+        let config = parse(
+            r#"
+[routing]
+default_tier = "quality"
+
+[routing.tiers.quality]
+provider = "anthropic"
+model = "claude-sonnet-4-5"
+require_tools = true
+require_images = true
+min_context_window = 100000
+max_input_cost_per_million = 5.0
+max_output_cost_per_million = 25.0
+[[routing.tiers.quality.fallback]]
+provider = "openai"
+model = "gpt-5"
+
+[routing.role_tiers]
+summariser = "budget"
+
+[routing.tool_tiers]
+task = "quality"
+
+[roles.coder]
+tier = "quality"
+"#,
+            Path::new("config.toml"),
+        )
+        .unwrap();
+        assert!(config.routing.enabled);
+        assert_eq!(config.routing.default_tier.as_deref(), Some("quality"));
+        let tier = &config.routing.tiers["quality"];
+        assert_eq!(tier.model.as_deref(), Some("claude-sonnet-4-5"));
+        assert!(tier.require_tools);
+        assert!(tier.require_images);
+        assert_eq!(tier.min_context_window, Some(100000));
+        assert_eq!(tier.max_input_cost_per_million, Some(5.0));
+        assert_eq!(tier.fallback.len(), 1);
+        assert_eq!(config.routing.role_tiers["summariser"], "budget");
+        assert_eq!(config.routing.tool_tiers["task"], "quality");
+        assert_eq!(config.roles.coder.tier.as_deref(), Some("quality"));
+        let defaults = Config::default().routing;
+        assert!(defaults.enabled);
+        assert!(defaults.tiers.is_empty());
+    }
+
+    #[test]
     fn remote_config_parses() {
         let defaults = Config::default().remote;
         assert_eq!(defaults.target, "local");
@@ -2486,6 +2804,41 @@ model = "task-model"
         assert_eq!(semantic.max_results, 6);
         assert_eq!(semantic.max_file_bytes, 4096);
         assert_eq!(semantic.timeout_ms, 2500);
+    }
+
+    #[test]
+    fn example_config_parses_to_defaults() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples")
+            .join("config.toml");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let config: Config = crate::parse(&text, &path).unwrap();
+        assert_eq!(config, Config::default());
+    }
+
+    #[test]
+    fn example_files_parse() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples")
+            .join("tippletree");
+        for name in ["reviewer", "docs-writer"] {
+            let path = root.join("agents").join(format!("{name}.md"));
+            let agent = crate::agents::load_agent_file(&path).unwrap();
+            assert_eq!(agent.name, name);
+            assert!(!agent.prompt.trim().is_empty());
+        }
+        for name in ["review", "test-gaps", "explain-module"] {
+            let path = root.join("commands").join(format!("{name}.md"));
+            let command = crate::commands::load_command_file(&path).unwrap();
+            assert_eq!(command.name, name);
+            assert!(!command.template.trim().is_empty());
+        }
+        let skill = crate::skills::load_skill_file(
+            &root.join("skills").join("release-notes").join("SKILL.md"),
+        )
+        .unwrap();
+        assert_eq!(skill.name, "release-notes");
+        assert!(!skill.instructions.trim().is_empty());
     }
 
     #[test]

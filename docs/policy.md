@@ -58,3 +58,106 @@ The file is append-only JSON lines, so it can be tailed or shipped to
 whatever log pipeline you already have. Secrets are not filtered out of
 argument summaries beyond the 240-character truncation, so keep the default
 path inside the state directory.
+
+## Permission rules as code
+
+`[[policy.rules]]` lets the repo or user config allow or deny specific paths
+and commands, independently of the preset:
+
+```toml
+[[policy.rules]]
+name = "no-private-keys"
+action = "write"          # read | write | exec
+pattern = "**/*.pem"
+decision = "deny"         # allow | deny
+reason = "private keys must stay untouched"
+
+[[policy.rules]]
+action = "write"
+pattern = "src/**"
+decision = "allow"
+
+[[policy.rules]]
+action = "exec"
+pattern = "git push*"
+decision = "deny"
+```
+
+| Field | Meaning |
+| --- | --- |
+| `action` | `read` (read, grep, glob, ls, notebook reads, ast_edit previews), `write` (write, edit, apply_patch, patch, notebook writes and execute, ast_edit writes), or `exec` (shell, background_jobs) |
+| `pattern` | glob over the target: a workspace-relative path for `read`/`write`, or the command string for `exec` |
+| `decision` | `allow`, `ask`, or `deny` |
+| `name` | optional rule label used in messages and the dry run |
+| `reason` | optional explanation printed with the decision |
+
+Rules are evaluated for every read, write, and exec tool call. A matching
+`deny` rule always wins over a matching `allow` rule; when no rule matches, the
+normal permission defaults apply. Paths are normalized against the workspace
+root (so `./src/../src/lib.rs` and `/abs/path/to/workspace/src/lib.rs` both
+match `src/**`). Invalid rules are reported by `tipple config validate`.
+
+Dry-run an action against the configured rules:
+
+```sh
+tipple policy check write certs/server.pem
+tipple policy check exec "git push origin main"
+tipple policy check read src/lib.rs --json
+```
+
+The output names the decision, the matched rule and its reason, so you can
+confirm a rule set before a session runs:
+
+```
+decision: deny
+rule: no-private-keys (write **/*.pem)
+reason: private keys must stay untouched
+target: certs/server.pem
+```
+
+## Shell allowlist mode
+
+For a lighter-touch shell gate, turn on shell allowlist mode. Listed command
+prefixes or glob patterns run without an ask; every other shell command asks,
+while explicit deny rules (policy or `tools.rules`) and the Safeguard/safe-mode
+blocks still win.
+
+```toml
+[policy]
+shell_allowlist_mode = true
+shell_allowlist = [
+  "cargo test",
+  "cargo build",
+  "git status",
+  "cargo *",
+]
+```
+
+- Plain entries are token prefixes: `cargo test` allows `cargo test --workspace`
+  but not `cargo testify`. Entries with glob characters (`*`, `?`, `[`) match
+  the whole normalized command string.
+- Leading environment assignments are ignored for matching, so
+  `RUST_LOG=debug cargo test` matches `cargo test`.
+- Pipelines and operators (`|`, `||`, `&&`, `;`, newline) are split into
+  segments and every segment must match an entry.
+- Subshells, command substitution (`$(...)` and backticks), unbalanced quotes,
+  and empty commands always ask.
+- `sudo` is not stripped: `sudo cargo test` does not match a `cargo test` entry;
+  allowlist `sudo apt-get update` explicitly when needed.
+- With the mode on, a shell command with no matching entry asks even when
+  `tools.permissions.shell` is `allow`.
+
+The dry run includes the allowlist decision and the matched entry:
+
+```sh
+tipple policy check exec "cargo test --workspace"
+# decision: allow
+# rule: shell allowlist `cargo test` (exec cargo test)
+# reason: matched shell allowlist
+# target: cargo test --workspace
+# allow exec `cargo test --workspace`: matches shell allowlist entry `cargo test`
+```
+
+For an unlisted command the dry run reports `decision: ask` and names the
+segment that did not match. Invalid or empty entries are reported by
+`tipple config validate`.

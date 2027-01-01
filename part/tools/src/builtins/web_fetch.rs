@@ -172,17 +172,20 @@ impl Tool for WebFetchTool {
             .and_then(|value| value.to_str().ok())
             .unwrap_or("")
             .to_ascii_lowercase();
-        let bytes = response
-            .bytes()
+        let (bytes, truncated_download) = read_body_capped(response, MAX_DOWNLOAD_BYTES)
             .await
             .map_err(|err| ToolError::Io(err.to_string()))?;
-        let capped = &bytes[..bytes.len().min(MAX_DOWNLOAD_BYTES)];
-        let body = String::from_utf8_lossy(capped);
-        let text = if content_type.contains("html") || body.contains('<') {
+        let body = String::from_utf8_lossy(&bytes);
+        let mut text = if content_type.contains("html") || body.contains('<') {
             html_to_text(&body)
         } else {
             body.to_string()
         };
+        if truncated_download {
+            text.push_str(&format!(
+                "\n[download truncated at {MAX_DOWNLOAD_BYTES} bytes]"
+            ));
+        }
         let content = truncate_output(&text, max_chars);
         let guarded = crate::injection::annotate_untrusted(&content, current.as_str());
         let display = ToolDisplay::new(ToolKind::Other, current.as_str())
@@ -191,9 +194,66 @@ impl Tool for WebFetchTool {
     }
 }
 
+async fn read_body_capped(
+    mut response: reqwest::Response,
+    cap: usize,
+) -> Result<(Vec<u8>, bool), reqwest::Error> {
+    let mut body: Vec<u8> = Vec::new();
+    let mut truncated = false;
+    while let Some(chunk) = response.chunk().await? {
+        let remaining = cap.saturating_sub(body.len());
+        if chunk.len() > remaining {
+            body.extend_from_slice(&chunk[..remaining]);
+            truncated = true;
+            break;
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok((body, truncated))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    async fn serve_once(response: Vec<u8>) -> String {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            if let Ok((mut stream, _)) = listener.accept().await {
+                let mut request = [0u8; 1024];
+                let _ = stream.read(&mut request).await;
+                let _ = stream.write_all(&response).await;
+                let _ = stream.flush().await;
+            }
+        });
+        format!("http://{address}/page")
+    }
+
+    #[tokio::test]
+    async fn download_is_capped_while_streaming() {
+        let mut response = b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".to_vec();
+        response.extend(std::iter::repeat(b'a').take(200_000));
+        let url = serve_once(response).await;
+        let fetched = reqwest::Client::new().get(url).send().await.unwrap();
+        let (body, truncated) = read_body_capped(fetched, 1024).await.unwrap();
+        assert_eq!(body.len(), 1024);
+        assert!(truncated);
+    }
+
+    #[tokio::test]
+    async fn small_download_is_not_truncated() {
+        let mut response =
+            b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello".to_vec();
+        response.shrink_to_fit();
+        let url = serve_once(response).await;
+        let fetched = reqwest::Client::new().get(url).send().await.unwrap();
+        let (body, truncated) = read_body_capped(fetched, 1024).await.unwrap();
+        assert_eq!(body, b"hello");
+        assert!(!truncated);
+    }
 
     #[test]
     fn strips_html_to_readable_text() {

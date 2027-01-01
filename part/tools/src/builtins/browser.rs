@@ -16,6 +16,7 @@ use tipple_sandbox::PathMode;
 
 const MAX_OUTPUT_CHARS: usize = 20_000;
 const MAX_FRAME_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_MESSAGE_BYTES: usize = MAX_FRAME_BYTES as usize;
 const DEFAULT_TIMEOUT_MS: u64 = 15_000;
 const MAX_TIMEOUT_MS: u64 = 120_000;
 const DEFAULT_SCREENSHOT: &str = "screenshot.png";
@@ -59,6 +60,7 @@ struct BrowserSession {
     ws: WsClient,
     profile: Option<PathBuf>,
     next_id: u64,
+    call_timeout: Duration,
 }
 
 fn base64_encode(bytes: &[u8]) -> String {
@@ -225,6 +227,10 @@ impl WsClient {
     }
 
     async fn read_message(&mut self) -> Result<String, String> {
+        self.read_message_capped(MAX_MESSAGE_BYTES).await
+    }
+
+    async fn read_message_capped(&mut self, max_message: usize) -> Result<String, String> {
         let mut assembled = Vec::new();
         loop {
             let header = self.read_bytes(2).await?;
@@ -273,6 +279,9 @@ impl WsClient {
                 }
                 0xA => {}
                 0x1 | 0x2 | 0x0 => {
+                    if assembled.len() + payload.len() > max_message {
+                        return Err("browser message exceeds size limit".to_string());
+                    }
                     assembled.extend_from_slice(&payload);
                     if fin {
                         return String::from_utf8(assembled)
@@ -464,6 +473,7 @@ impl BrowserSession {
                 ws,
                 profile: Some(profile),
                 next_id: 0,
+                call_timeout: Duration::from_millis(DEFAULT_TIMEOUT_MS),
             });
         }
         Err(format!(
@@ -479,7 +489,12 @@ impl BrowserSession {
             ws,
             profile: None,
             next_id: 0,
+            call_timeout: Duration::from_millis(DEFAULT_TIMEOUT_MS),
         })
+    }
+
+    fn set_call_timeout(&mut self, timeout_ms: u64) {
+        self.call_timeout = Duration::from_millis(timeout_ms.clamp(1, MAX_TIMEOUT_MS));
     }
 
     async fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
@@ -487,8 +502,24 @@ impl BrowserSession {
         let id = self.next_id;
         let message = json!({"id": id, "method": method, "params": params});
         self.ws.send_text(&message.to_string()).await?;
+        let deadline = tokio::time::Instant::now() + self.call_timeout;
         loop {
-            let text = self.ws.read_message().await?;
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                return Err(format!(
+                    "{method} timed out after {} ms",
+                    self.call_timeout.as_millis()
+                ));
+            }
+            let text = match tokio::time::timeout(remaining, self.ws.read_message()).await {
+                Ok(result) => result?,
+                Err(_) => {
+                    return Err(format!(
+                        "{method} timed out after {} ms",
+                        self.call_timeout.as_millis()
+                    ))
+                }
+            };
             let value: Value = match serde_json::from_str(&text) {
                 Ok(value) => value,
                 Err(_) => continue,
@@ -557,6 +588,59 @@ impl BrowserSession {
         if let Some(profile) = self.profile.take() {
             let _ = std::fs::remove_dir_all(profile);
         }
+    }
+}
+
+fn prevalidate(action: &str, input: &Value) -> Result<(), String> {
+    match action {
+        "navigate" => {
+            let url = input
+                .get("url")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "missing url".to_string())?;
+            validate_browser_url(url)
+        }
+        "click" | "wait_for" => {
+            input
+                .get("selector")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "missing selector".to_string())?;
+            Ok(())
+        }
+        "type" => {
+            input
+                .get("selector")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "missing selector".to_string())?;
+            input
+                .get("text")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "missing text".to_string())?;
+            Ok(())
+        }
+        "evaluate" => {
+            input
+                .get("script")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "missing script".to_string())?;
+            Ok(())
+        }
+        "viewport" => {
+            let width = input
+                .get("width")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| "missing width".to_string())?;
+            let height = input
+                .get("height")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| "missing height".to_string())?;
+            if width == 0 || height == 0 || width > 10_000 || height > 10_000 {
+                return Err("viewport dimensions must be between 1 and 10000".to_string());
+            }
+            Ok(())
+        }
+        "status" | "screenshot" | "text" => Ok(()),
+        other => Err(format!("unknown action: {other}")),
     }
 }
 
@@ -631,6 +715,9 @@ impl Tool for BrowserTool {
                 cost_usd: None,
             });
         }
+        if let Err(message) = prevalidate(action, &input) {
+            return Ok(browser_error(message, &format!("browser {action}")));
+        }
         let connect = input.get("connect").and_then(Value::as_str);
         let mut guard = self.session.lock().await;
         if guard.is_none() {
@@ -649,6 +736,7 @@ impl Tool for BrowserTool {
                 "browser",
             ));
         };
+        session.set_call_timeout(timeout_ms);
         let outcome: Result<
             (String, Vec<tipple_provider::ImageContent>, ToolKind, String),
             String,
@@ -1023,23 +1111,120 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn click_requires_selector_and_reports_missing_browser() {
+    async fn validates_actions_before_connecting_and_reports_missing_browser() {
         let root = temp_dir("click");
         let tool = BrowserTool::new();
         let ctx = ToolContext::new(&root);
-        let missing = tool
+        let missing_selector = tool
+            .execute(json!({"action": "click"}), &ctx)
+            .await
+            .unwrap();
+        assert!(missing_selector.is_error);
+        assert!(missing_selector.content.contains("missing selector"));
+        let unknown = tool
+            .execute(json!({"action": "scroll"}), &ctx)
+            .await
+            .unwrap();
+        assert!(unknown.is_error);
+        assert!(unknown.content.contains("unknown action: scroll"));
+        let unreachable = tool
             .execute(
-                json!({"action": "click", "connect": "ws://127.0.0.1:1/devtools/page/1"}),
+                json!({"action": "status", "connect": "ws://127.0.0.1:1/devtools/page/1"}),
                 &ctx,
             )
             .await
             .unwrap();
-        assert!(missing.is_error);
-        assert!(missing.content.contains("browser connection failed"));
+        assert!(unreachable.is_error);
+        assert!(unreachable.content.contains("browser connection failed"));
         let closed = tool
             .execute(json!({"action": "close"}), &ctx)
             .await
             .unwrap();
         assert!(closed.content.contains("no browser session"));
+    }
+
+    async fn silent_cdp_connection() -> (String, tokio::task::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buffer = Vec::new();
+            let mut chunk = [0u8; 1024];
+            loop {
+                let read = socket.read(&mut chunk).await.unwrap();
+                if read == 0 {
+                    return;
+                }
+                buffer.extend_from_slice(&chunk[..read]);
+                if buffer.windows(4).any(|window| window == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            socket
+                .write_all(
+                    b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: test\r\n\r\n",
+                )
+                .await
+                .unwrap();
+            let mut sink = [0u8; 512];
+            while socket.read(&mut sink).await.unwrap_or(0) > 0 {}
+        });
+        (format!("ws://{addr}/devtools/page/1"), handle)
+    }
+
+    async fn fragmented_ws_server() -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buffer = Vec::new();
+            let mut chunk = [0u8; 1024];
+            loop {
+                let read = socket.read(&mut chunk).await.unwrap();
+                if read == 0 {
+                    return;
+                }
+                buffer.extend_from_slice(&chunk[..read]);
+                if buffer.windows(4).any(|window| window == b"\r\n\r\n") {
+                    break;
+                }
+            }
+            socket
+                .write_all(
+                    b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: test\r\n\r\n",
+                )
+                .await
+                .unwrap();
+            socket.write_all(&[0x01, 0x05]).await.unwrap();
+            socket.write_all(b"hello").await.unwrap();
+            socket.write_all(&[0x80, 0x05]).await.unwrap();
+            socket.write_all(b"world").await.unwrap();
+            let mut sink = [0u8; 64];
+            let _ = socket.read(&mut sink).await;
+        });
+        format!("ws://{addr}/devtools/page/1")
+    }
+
+    #[tokio::test]
+    async fn call_times_out_when_devtools_stops_answering() {
+        let (url, server) = silent_cdp_connection().await;
+        let mut session = BrowserSession::connect_existing(&url).await.unwrap();
+        session.set_call_timeout(150);
+        let error = session.evaluate("1 + 1").await.unwrap_err();
+        assert!(error.contains("timed out"), "{error}");
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn fragmented_messages_are_capped_and_reassembled() {
+        let url = fragmented_ws_server().await;
+        let mut ws = WsClient::connect(&url).await.unwrap();
+        let error = ws.read_message_capped(8).await.unwrap_err();
+        assert!(error.contains("exceeds size limit"), "{error}");
+
+        let url = fragmented_ws_server().await;
+        let mut ws = WsClient::connect(&url).await.unwrap();
+        let message = ws.read_message_capped(10).await.unwrap();
+        assert_eq!(message, "helloworld");
     }
 }

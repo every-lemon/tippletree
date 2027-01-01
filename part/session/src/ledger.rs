@@ -264,4 +264,140 @@ mod tests {
         assert!((summary.last_days[1].cost_usd - 0.75).abs() < 1e-9);
         assert!((reopened.today_cost(now).unwrap() - 1.0).abs() < 1e-9);
     }
+
+    #[test]
+    fn missing_ledger_reads_empty_and_costs_zero() {
+        let path = temp_path("missing");
+        let ledger = UsageLedger::new(&path);
+        assert_eq!(ledger.path(), path.as_path());
+        assert!(ledger.entries().unwrap().is_empty());
+        assert_eq!(ledger.today_cost(1_700_000_000_000).unwrap(), 0.0);
+        let summary = ledger.summary(2, 1_700_000_000_000).unwrap();
+        assert_eq!(summary.total.requests, 0);
+        assert_eq!(summary.last_days.len(), 2);
+        assert_eq!(summary.last_days[0].requests, 0);
+        assert_eq!(summary.last_days[1].requests, 0);
+    }
+
+    #[test]
+    fn record_creates_nested_parent_directories() {
+        let root = std::env::temp_dir().join(format!(
+            "tipple-ledger-nested-{}-{}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::SeqCst)
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let path = root.join("state").join("usage").join("ledger.jsonl");
+        let ledger = UsageLedger::new(&path);
+        ledger
+            .record(&record(1_700_000_000_000, "anthropic", "model-a", 0.5))
+            .unwrap();
+        assert!(path.is_file());
+        let entries = ledger.entries().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].provider, "anthropic");
+        assert_eq!(entries[0].session.as_deref(), Some("s1"));
+        assert_eq!(entries[0].input_tokens, 100);
+        assert_eq!(entries[0].output_tokens, 50);
+    }
+
+    #[test]
+    fn malformed_and_blank_lines_are_skipped() {
+        let path = temp_path("malformed");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let good =
+            serde_json::to_string(&record(1_700_000_000_000, "openai", "model-a", 0.2)).unwrap();
+        let contents = format!("\n  \nnot json at all\n{good}\n{{\"incomplete\": true}}\n");
+        fs::write(&path, contents).unwrap();
+        let ledger = UsageLedger::new(&path);
+        let entries = ledger.entries().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].model, "model-a");
+        assert_eq!(
+            ledger.summary(1, 1_700_000_000_000).unwrap().total.requests,
+            1
+        );
+    }
+
+    #[test]
+    fn summary_window_fills_gaps_and_uses_at_least_one_day() {
+        let path = temp_path("window");
+        let ledger = UsageLedger::new(&path);
+        let now = 1_700_000_000_000u64;
+        ledger
+            .record(&record(now - 3 * 86_400_000, "anthropic", "model-a", 0.1))
+            .unwrap();
+        ledger
+            .record(&record(now + 3 * 86_400_000, "anthropic", "model-a", 0.4))
+            .unwrap();
+        let default_window = ledger.summary(0, now).unwrap();
+        assert_eq!(default_window.last_days.len(), 1);
+        assert_eq!(default_window.last_days[0].day, day_string(now));
+        assert_eq!(default_window.total.requests, 2);
+        let window = ledger.summary(5, now).unwrap();
+        assert_eq!(window.last_days.len(), 5);
+        assert!(window
+            .last_days
+            .windows(2)
+            .all(|pair| pair[0].day < pair[1].day));
+        assert_eq!(window.last_days[4].day, day_string(now));
+        assert_eq!(window.last_days[4].requests, 0);
+        let today = window
+            .last_days
+            .iter()
+            .find(|day| day.day == day_string(now))
+            .unwrap();
+        assert_eq!(today.cost_usd, 0.0);
+        let past = window
+            .last_days
+            .iter()
+            .find(|day| day.day == day_string(now - 3 * 86_400_000))
+            .unwrap();
+        assert_eq!(past.requests, 1);
+        assert!((past.cost_usd - 0.1).abs() < 1e-9);
+    }
+
+    #[test]
+    fn day_helpers_convert_epochs_and_leap_days() {
+        assert_eq!(day_index(0), 0);
+        assert_eq!(day_index(86_399_999), 0);
+        assert_eq!(day_index(86_400_000), 1);
+        assert_eq!(day_string(0), "1970-01-01");
+        assert_eq!(day_string(1_700_000_000_000), "2023-11-14");
+        assert_eq!(day_string(1_709_164_800_000), "2024-02-29");
+        assert_eq!(day_string(1_709_251_200_000), "2024-03-01");
+        assert_eq!(day_string_from_index(19_723), "2024-01-01");
+        assert!(now_millis() > 1_600_000_000_000);
+    }
+
+    #[test]
+    fn totals_accumulate_every_token_field() {
+        let path = temp_path("tokens");
+        let ledger = UsageLedger::new(&path);
+        let mut first = record(1_700_000_000_000, "anthropic", "model-a", 0.3);
+        first.cache_creation_input_tokens = 40;
+        first.cache_read_input_tokens = 60;
+        let mut second = record(1_700_000_000_000, "anthropic", "model-a", 0.7);
+        second.cache_creation_input_tokens = 10;
+        second.cache_read_input_tokens = 20;
+        ledger.record(&first).unwrap();
+        ledger.record(&second).unwrap();
+        let summary = ledger.summary(1, 1_700_000_000_000).unwrap();
+        assert_eq!(summary.total.requests, 2);
+        assert_eq!(summary.total.input_tokens, 200);
+        assert_eq!(summary.total.output_tokens, 100);
+        assert_eq!(summary.total.cache_creation_input_tokens, 50);
+        assert_eq!(summary.total.cache_read_input_tokens, 80);
+        assert!((summary.total.cost_usd - 1.0).abs() < 1e-9);
+        let day = &summary.last_days[0];
+        assert_eq!(day.requests, 2);
+        assert_eq!(day.input_tokens, 200);
+        assert_eq!(day.cache_creation_input_tokens, 50);
+        assert_eq!(day.cache_read_input_tokens, 80);
+        let model = summary.by_model.get("model-a").unwrap();
+        assert_eq!(model.cache_read_input_tokens, 80);
+        let provider = summary.by_provider.get("anthropic").unwrap();
+        assert_eq!(provider.cache_creation_input_tokens, 50);
+        assert_eq!(summary.by_day.get(&day.day).unwrap().requests, 2);
+    }
 }
