@@ -32,6 +32,51 @@ update staging. No XDG or home-directory paths are used.
 
 ## `config.toml`
 
+### `config_version`
+
+`config_version` is a top-level integer marking the schema version of the file
+(currently `1`). Files written by TippleTree include `config_version = 1`.
+Older or unversioned files still load and are treated as the current version
+in memory, so nothing breaks on upgrade. Run `tipple config migrate` to write
+the upgraded file in place; the previous file is backed up to
+`config.toml.bak` beside it. A file declaring a version newer than this build
+is rejected with an error instead of being downgraded.
+
+```toml
+config_version = 1
+```
+
+`tipple config validate` checks that the file parses and that values are
+usable: provider names are known, budgets are positive finite amounts, key
+chords parse and do not conflict, permission globs are valid, the theme
+exists, and the configured editor program is on `PATH`. Problems are printed
+with their config key path (`error: general.theme: ...`), warnings do not fail
+the command, and any error makes it exit non-zero.
+
+`tipple config show` prints the effective configuration as TOML with secrets
+replaced by `<redacted>`: provider API keys, the web search API key, MCP
+bearer tokens, and MCP server env/header values.
+
+`tipple config set <key> <value>` edits common scalar values in place and
+validates the value before saving:
+
+| Key | Value |
+| --- | --- |
+| `general.model` | default model id (`none`/`unset` clears) |
+| `general.default_provider` | known provider name (`none`/`unset` clears) |
+| `general.theme` (alias `tui.theme`) | built-in or custom theme name |
+| `general.editor` | editor command, e.g. `"code --wait"` |
+| `general.check_for_updates` | `true` or `false` |
+| `general.max_concurrent` | integer at least 1 |
+| `general.log_level` | `error`, `warn`, `info`, `debug`, or `off` |
+| `general.log_file` | log file path |
+| `budget.session_usd`, `budget.daily_usd` | positive amount (`none`/`unset` clears) |
+| `compaction.enabled`, `compaction.threshold`, `compaction.keep_recent_turns` | bool, 0–1 number, integer |
+| `subagents.enabled`, `subagents.max_turns`, `subagents.max_parallel` | bool and positive integers |
+| `sessions.auto_prune_days` | positive integer (`none`/`unset` clears) |
+| `tools.default` | `allow`, `ask`, or `deny` |
+| `keys.<action>` | key chord for a TUI action, e.g. `keys.quit ctrl+q` |
+
 ### `[general]`
 
 | Key | Type | Default | Meaning |
