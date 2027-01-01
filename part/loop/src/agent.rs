@@ -577,7 +577,8 @@ impl AgentLoop {
                 input_schema: definition.input_schema,
             })
             .collect();
-        let context = ToolContext::new(self.cwd.clone());
+        let offline = tipple_config::offline_mode(&tipple_config::load().unwrap_or_default());
+        let context = ToolContext::new(self.cwd.clone()).with_offline(offline);
         let context_bundle = tipple_config::ContextLoader::from_env(&self.cwd).load();
         for warning in &context_bundle.warnings {
             let _ = sink.send(AgentEvent::Error {
@@ -654,6 +655,7 @@ impl AgentLoop {
             .config
             .lint_auto_after_edit
             .unwrap_or(quality_config.lint.auto_after_edit);
+        let audit_auto_after_edit = quality_config.audit.auto_after_edit;
         let snapshot_store = self
             .config
             .snapshot_dir
@@ -663,6 +665,21 @@ impl AgentLoop {
         let snapshot_limits = tipple_tools::SnapshotLimits {
             max_files: snapshot_config.max_files,
             max_bytes: snapshot_config.max_bytes,
+        };
+        let tool_output_config = quality_config.tool_output.clone();
+        let tool_output_store = self
+            .config
+            .tool_output_dir
+            .clone()
+            .map(tipple_tools::OutputStore::new)
+            .unwrap_or_else(tipple_tools::OutputStore::default_state);
+        let tool_output_compress = tipple_tools::CompressConfig {
+            max_chars: self
+                .config
+                .tool_output_max_chars
+                .unwrap_or(tool_output_config.max_chars),
+            head_lines: tool_output_config.head_lines,
+            tail_lines: tool_output_config.tail_lines,
         };
 
         let mut total_usage = TokenUsage::default();
@@ -802,6 +819,35 @@ impl AgentLoop {
                     })
                     .collect();
             }
+        }
+
+        if !self.config.teams.is_empty() && !self.tools.contains("team_task") {
+            let snapshot = self.tools.snapshot();
+            let task_tool = Arc::new(
+                crate::team::TeamTaskTool::new(
+                    self.provider.clone(),
+                    snapshot,
+                    self.config.clone(),
+                    self.cwd.clone(),
+                    sink.clone(),
+                    cancel.clone(),
+                    self.session.clone(),
+                )
+                .with_providers(providers.clone()),
+            );
+            self.tools.register_dynamic(task_tool.clone());
+            self.tools
+                .register_dynamic(Arc::new(crate::team::TeamParallelTool::new(task_tool)));
+            tool_definitions = self
+                .tools
+                .definitions()
+                .into_iter()
+                .map(|definition| ToolDef {
+                    name: definition.name,
+                    description: definition.description,
+                    input_schema: definition.input_schema,
+                })
+                .collect();
         }
 
         if !hooks.is_empty() {
@@ -1084,6 +1130,13 @@ impl AgentLoop {
                 if let Some(system) = effective_system.as_mut() {
                     system.push_str("\n\n");
                     system.push_str(&mcp_context);
+                }
+            }
+            let team_prompt = crate::team::team_system_prompt(&self.config);
+            if !team_prompt.is_empty() {
+                if let Some(system) = effective_system.as_mut() {
+                    system.push_str("\n\n");
+                    system.push_str(&team_prompt);
                 }
             }
             let auto_continue_max = self.config.auto_continue_max;
@@ -1888,6 +1941,59 @@ impl AgentLoop {
                 None => None,
             };
 
+            let audit_target = if audit_auto_after_edit {
+                let mut target = None;
+                for (index, (call, execution, _)) in hook_results.iter().enumerate() {
+                    if matches!(call.name.as_str(), "write" | "edit" | "apply_patch") {
+                        if let Execution::Completed(output) = execution {
+                            if !output.is_error
+                                && checkpoint_paths(&call.name, &call.arguments(), &self.cwd)
+                                    .iter()
+                                    .any(|path| tipple_tools::audit::is_dependency_manifest(path))
+                            {
+                                target = Some(index);
+                            }
+                        }
+                    }
+                }
+                target
+            } else {
+                None
+            };
+            let audit_summary = match audit_target {
+                Some(index) => {
+                    let execution = self
+                        .tools
+                        .execute("dependency_audit", json!({}), &context)
+                        .await;
+                    match execution {
+                        Execution::Completed(output) if !output.is_error => {
+                            let parsed = serde_json::from_str::<Value>(&output.content).ok();
+                            match parsed {
+                                Some(value)
+                                    if value
+                                        .get("count")
+                                        .and_then(Value::as_u64)
+                                        .map(|count| count > 0)
+                                        .unwrap_or(false) =>
+                                {
+                                    Some((
+                                        index,
+                                        tipple_tools::audit::format_audit_report(&value)
+                                            .chars()
+                                            .take(4000)
+                                            .collect::<String>(),
+                                    ))
+                                }
+                                _ => None,
+                            }
+                        }
+                        _ => None,
+                    }
+                }
+                None => None,
+            };
+
             for (index, (call, execution, checkpoint_ids)) in hook_results.into_iter().enumerate() {
                 match execution {
                     Execution::Completed(mut output) => {
@@ -1947,6 +2053,15 @@ impl AgentLoop {
                                 output.content.push_str(summary);
                             }
                         }
+                        if let Some((target, summary)) = &audit_summary {
+                            if *target == index {
+                                if !output.content.trim().is_empty() {
+                                    output.content.push_str("\n\n");
+                                }
+                                output.content.push_str("[audit]\n");
+                                output.content.push_str(summary);
+                            }
+                        }
                         if let Some((_, snapshot)) = snapshot_notes
                             .iter()
                             .find(|(call_id, _)| call_id == &call.id)
@@ -1983,10 +2098,22 @@ impl AgentLoop {
                             }
                             hook_context.extend(outcome.context);
                         }
+                        let mut content = output.content;
+                        if tool_output_config.compress
+                            && content.chars().count() > tool_output_compress.max_chars
+                        {
+                            if let Ok(stored) = tool_output_store.save(&content) {
+                                content = tipple_tools::compress_output(
+                                    &content,
+                                    &stored.id,
+                                    &tool_output_compress,
+                                );
+                            }
+                        }
                         let _ = sink.send(AgentEvent::ToolOutput {
                             id: call.id.clone(),
                             name: call.name.clone(),
-                            content: output.content.clone(),
+                            content: content.clone(),
                             is_error: output.is_error,
                             display: output.display.clone(),
                         });
@@ -1994,11 +2121,8 @@ impl AgentLoop {
                             id: call.id.clone(),
                             name: call.name.clone(),
                         });
-                        let mut blocks = vec![Content::tool_result(
-                            call.id,
-                            output.content,
-                            output.is_error,
-                        )];
+                        let mut blocks =
+                            vec![Content::tool_result(call.id, content, output.is_error)];
                         for image in &output.images {
                             blocks.push(Content::Image(image.sanitize_for_session()));
                         }
@@ -4068,6 +4192,80 @@ mod tests {
         };
         assert!(tool_content.contains("[lint]"));
         assert!(tool_content.contains("unused variable"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    struct HugeTool;
+
+    #[async_trait::async_trait]
+    impl Tool for HugeTool {
+        fn name(&self) -> &str {
+            "huge"
+        }
+
+        fn description(&self) -> &str {
+            "mock huge tool"
+        }
+
+        fn input_schema(&self) -> Value {
+            json!({"type": "object"})
+        }
+
+        async fn execute(
+            &self,
+            _input: Value,
+            _ctx: &ToolContext,
+        ) -> Result<ToolOutput, ToolError> {
+            let text = (1..=2000)
+                .map(|line| format!("row {line} huge payload"))
+                .collect::<Vec<String>>()
+                .join("\n");
+            Ok(ToolOutput::new(
+                text,
+                ToolDisplay::new(ToolKind::Other, "huge"),
+            ))
+        }
+    }
+
+    #[tokio::test]
+    async fn oversized_tool_output_is_compressed_and_stored() {
+        let dir = std::env::temp_dir().join(format!("tipple-loop-output-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let outputs = dir.join("outputs");
+        let mut registry = registry_with(&[]);
+        registry.register(Arc::new(HugeTool));
+        registry.set_permission("huge", Permission::Allow);
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![
+                tool_events("call_1", "huge", json!({})),
+                text_events("done"),
+            ],
+        ));
+        let loop_config = LoopConfig::new("model")
+            .with_tool_output_dir(&outputs)
+            .with_tool_output_max_chars(600);
+        let agent = AgentLoop::new(provider, Arc::new(registry), loop_config, &dir);
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("go")], cancel);
+        let outcome = handle.await.unwrap();
+        let _ = drain(&mut rx);
+        let tool_content = match &outcome.messages[2].content[0] {
+            Content::ToolResult { content, .. } => content.clone(),
+            other => panic!("unexpected content: {other:?}"),
+        };
+        assert!(tool_content.contains("[tool output compressed:"));
+        assert!(tool_content.contains("row 1 huge payload"));
+        assert!(tool_content.contains("row 2000 huge payload"));
+        assert!(!tool_content.contains("row 1000 huge payload"));
+        assert!(tool_content.chars().count() < 2000);
+        let store = tipple_tools::OutputStore::new(&outputs);
+        let stored = store.list();
+        assert_eq!(stored.len(), 1);
+        assert!(tool_content.contains(&stored[0].id));
+        let full = store.load(&stored[0].id).unwrap();
+        assert!(full.contains("row 1000 huge payload"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

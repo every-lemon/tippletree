@@ -55,6 +55,18 @@ impl Chord {
             "end" => KeyCode::End,
             "pageup" | "pgup" => KeyCode::PageUp,
             "pagedown" | "pgdn" => KeyCode::PageDown,
+            "f1" => KeyCode::F(1),
+            "f2" => KeyCode::F(2),
+            "f3" => KeyCode::F(3),
+            "f4" => KeyCode::F(4),
+            "f5" => KeyCode::F(5),
+            "f6" => KeyCode::F(6),
+            "f7" => KeyCode::F(7),
+            "f8" => KeyCode::F(8),
+            "f9" => KeyCode::F(9),
+            "f10" => KeyCode::F(10),
+            "f11" => KeyCode::F(11),
+            "f12" => KeyCode::F(12),
             "space" => KeyCode::Char(' '),
             "," => KeyCode::Char(','),
             "?" => KeyCode::Char('?'),
@@ -130,6 +142,7 @@ impl Chord {
             KeyCode::PageDown => "pagedown".to_string(),
             KeyCode::Char(' ') => "space".to_string(),
             KeyCode::Char(ch) => ch.to_ascii_lowercase().to_string(),
+            KeyCode::F(number) => format!("f{number}"),
             other => format!("{other:?}").to_ascii_lowercase(),
         };
         parts.push(key);
@@ -149,6 +162,7 @@ pub enum Action {
     ToggleSidebar,
     CycleAgent,
     CopyLastReply,
+    ExplainSelection,
     Find,
     WorkspaceSearch,
     Settings,
@@ -177,7 +191,7 @@ pub struct ActionSpec {
     pub description: &'static str,
 }
 
-pub const ACTIONS: [ActionSpec; 29] = [
+pub const ACTIONS: [ActionSpec; 30] = [
     ActionSpec { action: Action::Quit, name: "quit", default: "ctrl+c", description: "Cancel streaming turn or quit" },
     ActionSpec { action: Action::Leader, name: "leader", default: "ctrl+x", description: "Leader prefix: p palette, m model, n new, s sessions, a agent, b sidebar, t theme, ? help" },
     ActionSpec { action: Action::CommandPalette, name: "command_palette", default: "ctrl+p", description: "Open the command palette" },
@@ -188,6 +202,7 @@ pub const ACTIONS: [ActionSpec; 29] = [
     ActionSpec { action: Action::ToggleSidebar, name: "toggle_sidebar", default: "ctrl+b", description: "Show or hide the sidebar" },
     ActionSpec { action: Action::CycleAgent, name: "cycle_agent", default: "ctrl+g", description: "Cycle agent modes" },
     ActionSpec { action: Action::CopyLastReply, name: "copy_last_reply", default: "ctrl+shift+y", description: "Copy the last assistant reply" },
+    ActionSpec { action: Action::ExplainSelection, name: "explain_selection", default: "ctrl+shift+e", description: "Explain selected text, the composer draft, or the last command" },
     ActionSpec { action: Action::Find, name: "find", default: "ctrl+f", description: "Search the transcript" },
     ActionSpec { action: Action::WorkspaceSearch, name: "workspace_search", default: "ctrl+shift+f", description: "Search workspace files" },
     ActionSpec { action: Action::Settings, name: "settings", default: "ctrl+,", description: "Open settings overlay" },
@@ -209,6 +224,52 @@ pub const ACTIONS: [ActionSpec; 29] = [
     ActionSpec { action: Action::OpenFile, name: "open_file", default: "o", description: "Open selected transcript file reference" },
 ];
 
+pub struct KeyPreset {
+    pub name: &'static str,
+    pub description: &'static str,
+    pub bindings: &'static [(&'static str, &'static str)],
+}
+
+pub const PRESETS: [KeyPreset; 3] = [
+    KeyPreset {
+        name: "vim",
+        description: "Vim-style leader prefix, yank shortcut, and split window keys",
+        bindings: &[
+            ("leader", "ctrl+w"),
+            ("close_tab", "ctrl+q"),
+            ("copy_last_reply", "ctrl+y"),
+        ],
+    },
+    KeyPreset {
+        name: "emacs",
+        description: "Emacs-style M-x palette, incremental search, and yank keys",
+        bindings: &[
+            ("command_palette", "alt+x"),
+            ("find", "ctrl+s"),
+            ("copy_last_reply", "alt+w"),
+            ("help", "ctrl+h"),
+            ("toggle_sidebar", "alt+b"),
+        ],
+    },
+    KeyPreset {
+        name: "chrome",
+        description: "Browser-style tabs, bookmarks sidebar toggle, and F1 help",
+        bindings: &[
+            ("help", "f1"),
+            ("toggle_sidebar", "ctrl+shift+b"),
+            ("copy_last_reply", "ctrl+shift+c"),
+            ("command_palette", "ctrl+shift+p"),
+            ("clear_transcript", "ctrl+shift+l"),
+        ],
+    },
+];
+
+pub fn preset(name: &str) -> Option<&'static KeyPreset> {
+    PRESETS
+        .iter()
+        .find(|preset| preset.name.eq_ignore_ascii_case(name.trim()))
+}
+
 #[derive(Debug, Clone)]
 pub struct Keymap {
     bindings: Vec<(Action, Chord)>,
@@ -225,12 +286,32 @@ impl Keymap {
     pub fn from_config(overrides: &BTreeMap<String, String>) -> Self {
         let mut bindings: Vec<(Action, Chord)> = Vec::new();
         let mut warnings: Vec<String> = Vec::new();
+        let mut preset_bindings: BTreeMap<&str, &str> = BTreeMap::new();
+        if let Some(name) = overrides.get("preset") {
+            match preset(name) {
+                Some(found) => {
+                    for (action, chord) in found.bindings {
+                        preset_bindings.insert(action, chord);
+                    }
+                }
+                None => warnings.push(format!(
+                    "unknown keybinding preset `{name}`; using defaults"
+                )),
+            }
+        }
         for spec in ACTIONS.iter() {
-            if let Ok(chord) = Chord::parse(spec.default) {
+            let text = preset_bindings
+                .get(spec.name)
+                .copied()
+                .unwrap_or(spec.default);
+            if let Ok(chord) = Chord::parse(text) {
                 bindings.push((spec.action, chord));
             }
         }
         for (name, text) in overrides {
+            if name == "preset" {
+                continue;
+            }
             let Some(spec) = ACTIONS.iter().find(|spec| spec.name == name) else {
                 warnings.push(format!("unknown keybinding action `{name}` ignored"));
                 continue;
@@ -344,6 +425,48 @@ mod tests {
         assert!(keymap.warnings.iter().any(|w| w.contains("mystery")));
         assert!(keymap.warnings.iter().any(|w| w.contains("find")));
         assert_eq!(keymap.display_for(Action::Find), "ctrl+f");
+    }
+
+    #[test]
+    fn presets_remap_actions_and_keep_other_defaults() {
+        let vim = Keymap::from_config(&BTreeMap::from([("preset".to_string(), "vim".to_string())]));
+        assert_eq!(vim.display_for(Action::Leader), "ctrl+w");
+        assert_eq!(vim.display_for(Action::CloseTab), "ctrl+q");
+        assert_eq!(vim.display_for(Action::CopyLastReply), "ctrl+y");
+        assert_eq!(vim.display_for(Action::Quit), "ctrl+c");
+        assert!(vim.warnings.is_empty());
+        let emacs = Keymap::from_config(&BTreeMap::from([(
+            "preset".to_string(),
+            "emacs".to_string(),
+        )]));
+        assert_eq!(emacs.display_for(Action::CommandPalette), "alt+x");
+        assert_eq!(emacs.display_for(Action::Find), "ctrl+s");
+        assert_eq!(emacs.display_for(Action::Help), "ctrl+h");
+        let chrome = Keymap::from_config(&BTreeMap::from([(
+            "preset".to_string(),
+            "chrome".to_string(),
+        )]));
+        assert_eq!(chrome.display_for(Action::Help), "f1");
+        assert_eq!(chrome.display_for(Action::ToggleSidebar), "ctrl+shift+b");
+        assert_eq!(chrome.display_for(Action::NextTab), "ctrl+tab");
+        assert_eq!(Chord::parse("f1").unwrap().display(), "f1");
+    }
+
+    #[test]
+    fn preset_allows_explicit_overrides_and_warns_on_unknown_preset() {
+        let keymap = Keymap::from_config(&BTreeMap::from([
+            ("preset".to_string(), "emacs".to_string()),
+            ("find".to_string(), "ctrl+r".to_string()),
+        ]));
+        assert_eq!(keymap.display_for(Action::Find), "ctrl+r");
+        assert_eq!(keymap.display_for(Action::CommandPalette), "alt+x");
+        assert!(keymap.warnings.is_empty());
+        let unknown = Keymap::from_config(&BTreeMap::from([(
+            "preset".to_string(),
+            "nope".to_string(),
+        )]));
+        assert_eq!(unknown.display_for(Action::Quit), "ctrl+c");
+        assert!(unknown.warnings.iter().any(|w| w.contains("nope")));
     }
 
     #[test]

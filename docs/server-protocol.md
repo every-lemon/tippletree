@@ -36,6 +36,7 @@ Result:
     "tools": true,
     "permissions": true,
     "sessions": true,
+    "sessionDiff": true,
     "modelList": true,
     "review": true,
     "diff": true,
@@ -142,6 +143,64 @@ Result:
       "messageCount": 4,
       "agentMode": "general",
       "todoCount": 2
+    }
+  ]
+}
+```
+
+### `session/diff`
+
+Compares the transcripts of two stored sessions, such as two runs of the same
+task. Transcripts are flattened into steps (text, tool call, tool result, and
+optionally thinking blocks) and aligned with a longest-common-subsequence
+diff; modified steps of the same role and kind pair into `changed` entries.
+`includeThinking`, `ignoreWhitespace`, and `onlyChanges` are optional and
+default to `false`.
+
+Params:
+
+```json
+{
+  "left": "abc123",
+  "right": "def456",
+  "includeThinking": false,
+  "ignoreWhitespace": false,
+  "onlyChanges": false
+}
+```
+
+Result:
+
+```json
+{
+  "left": {
+    "id": "abc123",
+    "title": "Fix failing test",
+    "model": "gpt-5",
+    "cwd": "/repo",
+    "messages": 4,
+    "steps": 6,
+    "turns": 2,
+    "usage": { "input_tokens": 120, "output_tokens": 40 },
+    "costUsd": 0.0012
+  },
+  "right": { "id": "def456", "messages": 4, "steps": 6, "turns": 2 },
+  "summary": {
+    "same": 5,
+    "changed": 1,
+    "removed": 0,
+    "added": 0,
+    "identical": false
+  },
+  "entries": [
+    {
+      "op": "changed",
+      "leftIndex": 2,
+      "rightIndex": 2,
+      "role": "assistant",
+      "kind": "tool_call",
+      "left": "shell {\"command\":\"cargo test\"}",
+      "right": "shell {\"command\":\"cargo test --lib\"}"
     }
   ]
 }
