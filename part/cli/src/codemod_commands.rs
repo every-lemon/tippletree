@@ -305,6 +305,7 @@ fn run_recipe(args: CodemodRunArgs) -> Output {
             .unwrap_or_else(|_| PathBuf::from("."))
             .join(&args.dir)
     };
+    let root = std::fs::canonicalize(&root).unwrap_or(root);
     if !root.is_dir() {
         return Output::error(format!(
             "tipple: codemod: not a directory: {}",
