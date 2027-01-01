@@ -36,8 +36,9 @@ writes `config.toml` for you.
 
 | Command | What it does |
 | --- | --- |
-| `tipple [--theme <name>] [--cwd <path>]` | Launch the interactive TUI (alternate screen, mouse, themes); `--theme` or `TIPPLE_TREE_THEME` picks `dark`, `light`, `high-contrast`, `forest`, `sunset`, and `--cwd` starts in a workspace |
+| `tipple [--theme <name>] [--cwd <path>]` | Launch the interactive TUI (alternate screen, mouse, themes); `--theme` or `TIPPLE_TREE_THEME` picks `dark`, `light`, `high-contrast`, `forest`, `sunset`, or a custom theme, and `--cwd` starts in a workspace |
 | `tipple run [prompt]` | One-shot agent run; flags `--model`, `--provider`, `--cwd`, `--max-turns`, `--resume <session>`, `--agent <name>`, `--demo`, `--json` |
+| `tipple serve [--model <name>] [--provider <p>] [--agent <name>]` | Headless JSON-RPC 2.0 app-server on stdin/stdout for editor integrations; honours `--cwd` and `--demo`, streams turn notifications, relays permission requests, and exits cleanly when stdin closes |
 | `tipple models [provider]` | List the provider catalog and mark the configured default |
 | `tipple auth set <provider> [key]` | Save a provider API key to config (prompts on a TTY) |
 | `tipple auth status` | Show which providers resolve from config, env, or not at all |
@@ -110,8 +111,11 @@ writes `config.toml` for you.
   removes session grants; `Esc` cancels a running turn, `Ctrl+C` twice exits.
 - Transcript find (`Ctrl+F`, `n/N` to jump) and visual copy mode (`v` in
   transcript focus, copied with OSC 52 — no external clipboard tool).
-- Five themes and a settings overlay (`Ctrl+,`) with live theme preview,
-  mouse capture, and reduced-motion toggles.
+- Five built-in themes plus custom TOML themes loaded from
+  `~/.config/tippletree/themes/` and `.tippletree/themes/` (project overrides
+  user; a starter template is written on first use; `tipple themes list` shows
+  what is available), and a settings overlay (`Ctrl+,`) with live theme
+  preview, mouse capture, and reduced-motion toggles.
 - Session picker (`/sessions`): resume, create, rename, delete, search
   (type to filter through the core search with matching snippets), export
   (`e`) or import (`i`) sessions; titles show in the picker and status bar.
@@ -145,7 +149,7 @@ it.
 
 ```toml
 [general]
-theme = "dark"                       # dark | light | high-contrast | forest | sunset
+theme = "dark"                       # dark | light | high-contrast | forest | sunset | custom name
 default_provider = "anthropic"
 default_model = "claude-sonnet-4-5"
 

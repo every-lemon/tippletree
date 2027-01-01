@@ -26,6 +26,7 @@ pub struct ServeOptions {
     pub config: Config,
     pub session_store: SessionStore,
     pub provider_factory: ProviderFactory,
+    pub default_agent: Option<String>,
 }
 
 impl ServeOptions {
@@ -44,6 +45,7 @@ impl ServeOptions {
             config,
             session_store,
             provider_factory,
+            default_agent: None,
         }
     }
 }
@@ -459,8 +461,9 @@ impl Server {
             .get("agent")
             .and_then(Value::as_str)
             .filter(|value| !value.trim().is_empty())
-            .unwrap_or("general")
-            .to_string();
+            .map(str::to_string)
+            .or_else(|| self.options.default_agent.clone())
+            .unwrap_or_else(|| "general".to_string());
         let cwd_text = cwd.to_string_lossy().to_string();
         let session = self
             .options
@@ -655,7 +658,11 @@ impl Server {
             .map(str::to_string)
             .or_else(|| self.options.config.general.default_provider.clone())
             .unwrap_or_else(|| "openai".to_string());
-        let agent = state.agent_mode.clone().unwrap_or_else(|| "general".to_string());
+        let agent = state
+            .agent_mode
+            .clone()
+            .or_else(|| self.options.default_agent.clone())
+            .unwrap_or_else(|| "general".to_string());
         self.sessions.insert(
             session_id.clone(),
             ActiveSession {
@@ -982,6 +989,7 @@ mod tests {
             config,
             session_store: SessionStore::new(dir),
             provider_factory: Arc::new(move |_, _| Ok(provider.clone())),
+            default_agent: None,
         }
     }
 

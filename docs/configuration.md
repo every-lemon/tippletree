@@ -36,7 +36,7 @@ update staging. No XDG or home-directory paths are used.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `theme` | string | `"default"` | TUI theme: `dark`, `light`, `high-contrast`, `forest`, `sunset` |
+| `theme` | string | `"default"` | TUI theme: `dark`, `light`, `high-contrast`, `forest`, `sunset`, or the name of a custom theme file |
 | `default_provider` | string | unset | provider used when `--provider` is not passed |
 | `default_model` | string | unset | model used when `--model` is not passed |
 | `fallback_models` | array of strings | `[]` | models tried in order when the primary model errors |
@@ -56,6 +56,40 @@ caches the answer in the state directory (never blocking startup), and shows
 `update available: vX.Y.Z — run tipple update` in the status bar when a newer
 release exists. Offline checks fail silently and are retried the next day.
 Set `check_for_updates = false` to turn the check off.
+
+### Custom themes
+
+The TUI ships five built-in themes (`dark`, `light`, `high-contrast`,
+`forest`, `sunset`) and also loads custom themes from two folders:
+
+- `$XDG_CONFIG_HOME/tippletree/themes/<name>.toml` (user themes; on first use
+  a `template.toml.example` starter template is written there)
+- `.tippletree/themes/<name>.toml` in the workspace (project themes; these
+  override user themes with the same name, and user themes override built-ins)
+
+The file name (without `.toml`) becomes the theme name. Each file is a table
+of hex colour tokens; the ones the TUI uses are `accent`, `shimmer_base`,
+`shimmer_peak`, `background`, `foreground`, `muted`, `error`, `warning`,
+`success`, `code_bg`, `code_fg`, `user`, `tool`, `reasoning`, `selected_bg`,
+and `selected_fg`. Values accept `#rrggbb` (or `#rgb`) hex, and any token left
+out keeps the `dark` default:
+
+```toml
+# ~/.config/tippletree/themes/aurora.toml
+accent = "#7fd1ff"
+background = "#0b1020"
+foreground = "#e3ecff"
+selected_bg = "#7fd1ff"
+selected_fg = "#0b1020"
+```
+
+Custom themes are validated on load: unparsable TOML, non-string values,
+unknown tokens, and values that are not hex colours are reported (for example
+by `tipple themes list`, which prints warnings to stderr) and the malformed
+file is skipped without affecting the TUI. Custom themes sit alongside
+built-ins in the `/theme` picker (command palette and `/theme <name>`), the
+settings overlay cycle, `--theme <name>`, and `[general] theme`; selecting a
+theme persists the name in `[general] theme`.
 
 ### `[providers.<name>]`
 

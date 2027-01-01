@@ -11,7 +11,7 @@ flags work before or after the subcommand.
 | `--cwd <path>` | start the TUI in this workspace directory (top-level; `tipple run` also accepts `--cwd`) |
 | `--agent <name>` | run as `general`, `plan`, `explore`, or a custom agent name (from `.tippletree/agents` or the config dir) |
 | `--demo` | use the offline scripted provider (same as `TIPPLETREE_DEMO=1`) |
-| `--theme <name>` | TUI colour theme: `dark`, `light`, `high-contrast`, `forest`, `sunset` |
+| `--theme <name>` | TUI colour theme: `dark`, `light`, `high-contrast`, `forest`, `sunset`, or any theme listed by `tipple themes list` |
 | `-h`, `--help` | print help |
 
 `tipple` with no subcommand launches the interactive TUI when stdin/stdout
@@ -27,7 +27,7 @@ tipple --demo
 
 The TUI has a `/` palette (`/agent`, `/skill`, `/compact`, `/undo`,
 `/checkpoints`, `/diff`, `/copy`, `/tool`, `/export`, `/usage`, `/cwd`, `/memory`, `/permissions`, `/model`, `/sessions`,
-`/new`, `/settings`, `/theme`, `/find`, `/mouse`, `/animations`, `/clear`,
+`/new`, `/settings`, `/theme [name]`, `/find`, `/mouse`, `/animations`, `/clear`,
 `/help`, `/quit`), `@` file mentions, command templates, and an `@`-mention
 context injector. `/cwd [path]` switches the workspace (starting a new session
 rooted there); with no path it opens a workspace picker that browses from the
@@ -50,6 +50,80 @@ themes, side-panel tabs, and keybinding help. Each entry shows a short
 description and its shortcut hint, and runs through the same dispatch path as
 the matching keybinding or slash command. Press `Ctrl+,` for settings and
 `Ctrl+G` to cycle agent modes.
+
+## `tipple serve`
+
+Starts the headless JSON-RPC 2.0 app-server on stdin/stdout, with no TUI and
+no log output on stdout (diagnostics go to stderr). It uses the same config,
+providers, tool registry, sessions, and permission checks as `tipple run`;
+`--cwd`, `--agent`, `--model`, and `--provider` set the defaults for new
+sessions, and `--demo` selects the offline demo provider. The command exits
+cleanly when stdin closes.
+
+```sh
+tipple serve --cwd /repo --model gpt-5 --agent general
+tipple --demo serve
+```
+
+A minimal newline-delimited JSON client:
+
+```python
+import json, subprocess
+
+proc = subprocess.Popen(
+    ["tipple", "--demo", "serve"],
+    stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+)
+
+def send(msg):
+    proc.stdin.write(json.dumps(msg) + "\n")
+    proc.stdin.flush()
+
+def read():
+    return json.loads(proc.stdout.readline())
+
+send({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+print(read())
+
+send({"jsonrpc": "2.0", "id": 2, "method": "session/new", "params": {"cwd": "."}})
+session = read()["result"]["sessionId"]
+
+send({"jsonrpc": "2.0", "id": 3, "method": "session/prompt",
+      "params": {"sessionId": session, "input": "say hello"}})
+while True:
+    msg = read()
+    if msg.get("method") == "permission/request":
+        send({"jsonrpc": "2.0", "id": msg["id"], "result": "allow_once"})
+    elif msg.get("id") == 3:
+        break
+    else:
+        print(msg.get("method"), msg.get("params"))
+
+proc.stdin.close()
+proc.wait()
+```
+
+When a tool needs approval the server sends a `permission/request` and waits
+for `allow_once`, `always`, or `deny`; nothing is auto-allowed. See
+[server-protocol.md](server-protocol.md) for the full method and notification
+reference.
+
+## `tipple themes list`
+
+Lists every available theme with its source: `built-in`, `user`
+(`$XDG_CONFIG_HOME/tippletree/themes/<name>.toml`), or `project`
+(`.tippletree/themes/<name>.toml`). Malformed theme files are skipped and
+reported on stderr.
+
+```sh
+tipple themes list
+```
+
+The first run writes a starter template to
+`$XDG_CONFIG_HOME/tippletree/themes/template.toml.example` so the full token
+list is discoverable. Copy it to `<name>.toml`, edit the hex colours, and pick
+the new theme with `/theme <name>`, the command palette, the settings overlay,
+`--theme <name>`, or `[general] theme`.
 
 ## `tipple run`
 
