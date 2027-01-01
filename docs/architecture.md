@@ -109,6 +109,7 @@ Built-in tools registered in `ToolRegistry`:
 - Language servers: `lsp` (generic LSP client for TypeScript, Python, Go, and Rust servers with diagnostics, hover, definition, and document symbols; edited non-Rust files get LSP diagnostics appended to the tool result)
 - Packages: `package_projects`, `package_add`, and `package_remove` for cargo, npm, pnpm, yarn, uv, and pip with lockfile snapshots and rollback
 - Testing: `test_run` (cargo, go, vitest, jest, npm, pytest detection with structured failure parsing)
+- Build loop: `fix_build` (build check plus auto-fixer loop with progress detection)
 - Planning: `todo`
 - Output: `tool_output` (reads, searches, and lists stored copies of tool
   results the loop compressed because they exceeded the `[tools.tool_output]`
@@ -133,7 +134,9 @@ message, usage, custom, and compaction events. The store supports create,
 load/resume, delete, list summaries, child sessions for subagents, image
 reference persistence with bounded inline data, and title updates. File
 checkpoints are stored per session under the checkpoints state directory and
-undo operations append a `checkpoint_revert` session event. Interrupted turns
+undo operations append a `checkpoint_revert` session event. Rewinding to an
+earlier turn truncates the transcript to that turn, reverts every checkpoint
+captured after it, and appends a `session_rewind` session event. Interrupted turns
 are detected from the trailing messages (unanswered user prompt, unresolved
 tool calls, or unanswered tool results) and repaired before a resumed turn
 continues from the exact persisted message.
