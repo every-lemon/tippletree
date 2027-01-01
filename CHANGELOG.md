@@ -4,6 +4,11 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- Release pre-flight checks: `tipple release` planning now rejects an empty
+  commit range, an existing target tag, and a requested version that is not
+  greater than the current one, before `--apply` writes the manifest,
+  changelog, or a release commit.
+
 - Shell allowlist mode for policy rules: `[policy] shell_allowlist_mode = true` with `shell_allowlist` command prefixes or glob patterns lets listed shell commands run without asking while everything else asks, with explicit denies still winning, conservative handling of env assignments, pipelines, subshells, and sudo, and dry-run explanations naming the matched entry.
 - SQL tool `indexes` action: lists each index with its table, name,
   uniqueness, and indexed columns for SQLite (`PRAGMA index_list`/`index_info`,
@@ -471,7 +476,10 @@ First release of TippleTree, a terminal coding agent.
   missing reference docs, broken relative markdown links in `docs/` and
   `README.md`, documented commands that do not exist, and commands that are
   missing from `docs/commands.md`, exiting `1` on drift; `tipple docs list`
-  names the generated files.
+  names the generated files. `tipple docs generate --check` reports stale
+  reference files without writing, and the `docs_reference` integration test
+  fails CI when the committed reference drifts from the CLI, tool registry, or
+  slash-command table.
 - Static docs site generator: `tipple docs site [--dir docs] [--out site]`
   renders every `docs/**/*.md` page plus `README.md` as `index.html`, with a
   sidebar navigation, a shared stylesheet, a `search-index.json` of page
@@ -755,3 +763,4 @@ First release of TippleTree, a terminal coding agent.
 - Debug adapter framing limits: the DAP client reads header lines through the bounded line reader and rejects a `Content-Length` over 16 MiB, matching the LSP client, instead of allocating a buffer of the declared size; documented in docs/hardening.md.
 - Updater download limits: `tipple update` streams release assets with a 128 MiB cap and a 120 second request timeout instead of buffering the whole response, and reports an error when either is exceeded; documented in docs/hardening.md.
 - Replay fixture drain: `tipple replay` and the replay test helper no longer wait for the event channel to close, which never happened because the loop registers subagent tools that hold a sender clone for as long as the agent lives; queued events are drained instead, so the replay CLI and its tests finish instead of hanging.
+- Pending approval order: the approval relay now bumps a new approval's `createdAt` past the latest pending one, so `list_pending()` keeps insertion order even when several approvals arrive inside the same millisecond (previously a flaky HashMap order); covered by `pending_approvals_keep_insertion_order_within_one_millisecond`.
