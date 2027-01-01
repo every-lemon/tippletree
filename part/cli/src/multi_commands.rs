@@ -310,7 +310,7 @@ mod tests {
         let manifest = root.join(".tippletree").join("repos.toml");
         std::fs::write(
             &manifest,
-            "[workspace]\nbase = \"main\"\nbranch = \"feature/retry\"\n\n[[repo]]\nname = \"api\"\npath = \"../api\"\n\n[[repo]]\nname = \"web\"\npath = \"../web\"\nbranch = \"feature/web\"\n",
+            "[workspace]\nbase = \"main\"\nbranch = \"feature/retry\"\n\n[[repo]]\nname = \"api\"\npath = \"api\"\n\n[[repo]]\nname = \"web\"\npath = \"web\"\nbranch = \"feature/web\"\n",
         )
         .unwrap();
 
