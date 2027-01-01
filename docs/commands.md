@@ -1252,7 +1252,8 @@ tipple skills remove deploy
 ## `tipple plugins`
 
 Plugins are git repositories with a `.tipple-plugin.toml` manifest (name,
-version, optional skills directory, optional hook entry points). Installed
+version, optional skills directory, optional hook entry points, optional
+sandboxed WASM `[[tools]]`). Installed
 plugins live in `$XDG_CONFIG_HOME/tippletree/plugins/<name>/` and are
 recorded in `installed.json`.
 

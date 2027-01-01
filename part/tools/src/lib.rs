@@ -39,6 +39,7 @@ pub mod test_runner;
 pub mod triage;
 pub mod types;
 pub mod util;
+pub mod wasm_plugin;
 
 pub use auto_pr::{
     create_auto_pr, default_base, format_report, read_conventions, slugify, AutoPrOptions,
