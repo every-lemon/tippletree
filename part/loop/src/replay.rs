@@ -550,7 +550,11 @@ pub async fn replay_fixture(
     drop(sink);
     let mut events = Vec::new();
     while let Some(event) = receiver.recv().await {
+        let terminal = matches!(event, AgentEvent::Done { .. });
         events.push(event);
+        if terminal {
+            break;
+        }
     }
     let transcript = render_transcript(&events);
     let text = transcript_text(&events);
