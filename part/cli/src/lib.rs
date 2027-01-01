@@ -537,16 +537,22 @@ pub enum SessionsAction {
         #[arg(
             long,
             default_value = "md",
-            help = "Output format: json, md, html, or cast (asciinema v2)"
+            help = "Output format: json, md, html, cast, openai, or anthropic"
         )]
         format: String,
         #[arg(short, long, help = "Write to a file instead of stdout")]
         output: Option<PathBuf>,
     },
-    #[command(about = "Import a session exported as JSON")]
+    #[command(about = "Import a session from JSON, OpenAI, or Anthropic messages")]
     Import {
-        #[arg(help = "Path to an exported JSON file")]
+        #[arg(help = "Path to an exported JSON or message file")]
         file: PathBuf,
+        #[arg(
+            long,
+            default_value = "auto",
+            help = "Input format: auto, json, openai, or anthropic"
+        )]
+        format: String,
     },
     #[command(about = "Resume an interrupted long session")]
     Long {
@@ -3813,6 +3819,8 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                 let rendered = match lower.as_str() {
                     "json" => store.export_json(&id),
                     "md" | "markdown" => store.export_markdown(&id),
+                    "openai" => store.export_openai(&id),
+                    "anthropic" => store.export_anthropic(&id),
                     "html" => store.load(&id).map(|state| {
                         let theme_name = load_config()
                             .map(|config| config.general.theme)
@@ -3823,7 +3831,7 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                     "cast" | "asciinema" => store.export_cast(&id),
                     other => {
                         return Output::error(format!(
-                            "tipple sessions: unknown format: {other} (use json, md, html, or cast)"
+                            "tipple sessions: unknown format: {other} (use json, md, html, cast, openai, or anthropic)"
                         ))
                     }
                 };
@@ -3841,10 +3849,22 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                     None => Output::ok(format!("{contents}\n")),
                 }
             }
-            SessionsAction::Import { file } => match store.import_json_from(&file) {
-                Ok(session) => Output::ok(format!("imported session {}\n", session.id())),
-                Err(err) => Output::error(format!("tipple sessions: {err}")),
-            },
+            SessionsAction::Import { file, format } => {
+                let lower = format.trim().to_ascii_lowercase();
+                let result = match lower.as_str() {
+                    "json" | "native" | "tippletree" => store.import_json_from(&file),
+                    "auto" | "openai" | "anthropic" => store.import_messages_from(&file, &lower),
+                    other => {
+                        return Output::error(format!(
+                            "tipple sessions: unknown format: {other} (use auto, json, openai, or anthropic)"
+                        ))
+                    }
+                };
+                match result {
+                    Ok(session) => Output::ok(format!("imported session {}\n", session.id())),
+                    Err(err) => Output::error(format!("tipple sessions: {err}")),
+                }
+            }
             SessionsAction::Search {
                 query,
                 cwd,
