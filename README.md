@@ -38,6 +38,7 @@ writes `config.toml` for you.
 | --- | --- |
 | `tipple [--theme <name>] [--cwd <path>]` | Launch the interactive TUI (alternate screen, mouse, themes); `--theme` or `TIPPLE_TREE_THEME` picks `dark`, `light`, `high-contrast`, `forest`, `sunset`, or a custom theme, and `--cwd` starts in a workspace |
 | `tipple run [prompt]` | One-shot agent run; flags `--model`, `--provider`, `--cwd`, `--max-turns`, `--resume <session>`, `--agent <name>`, `--demo`, `--json` |
+| `tipple serve [--model <name>] [--provider <p>] [--agent <name>]` | Headless JSON-RPC 2.0 app-server on stdin/stdout for editor integrations; honours `--cwd` and `--demo`, streams turn notifications, relays permission requests, and exits cleanly when stdin closes |
 | `tipple models [provider]` | List the provider catalog and mark the configured default |
 | `tipple auth set <provider> [key]` | Save a provider API key to config (prompts on a TTY) |
 | `tipple auth status` | Show which providers resolve from config, env, or not at all |
