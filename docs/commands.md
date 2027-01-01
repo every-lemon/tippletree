@@ -45,10 +45,13 @@ tipple --demo
 
 The TUI has a `/` palette (`/agent`, `/skill`, `/compact`, `/undo`,
 `/checkpoints`, `/diff`, `/copy`, `/tool`, `/export`, `/usage`, `/cwd`, `/memory`, `/permissions`, `/model`, `/sessions`,
-`/new`, `/settings`, `/theme [name|editor]`, `/edit`, `/rewind [n]`, `/open <path>[:line]`, `/search <query>`, `/find`, `/mouse`, `/animations`, `/clear`,
+`/new`, `/settings`, `/theme [name|editor]`, `/edit`, `/rewind [n]`, `/open <path>[:line]`, `/search <query>`, `/find`, `/explain [text]`, `/mouse`, `/animations`, `/clear`,
 `/help`, `/quit`), `@` file mentions (including image attachments such as
 `@shot.png`), `Ctrl+V` clipboard image attachments (Linux `wl-paste`/`xclip`), command
-templates, and an `@`-mention context injector. Image chips show filename,
+templates, and an `@`-mention context injector. `Ctrl+Shift+E` (or
+`/explain [text]`, or `e` in visual mode) sends the selected transcript blocks,
+the composer draft, or the last tool command to the agent as an "Explain this"
+prompt. Image chips show filename,
 dimensions, and size; `Alt+Backspace` removes the last chip before sending, and
 text-only models warn and drop attachments cleanly. `/cwd [path]` switches the workspace (starting a new session
 rooted there); with no path it opens a workspace picker that browses from the
@@ -585,6 +588,50 @@ paths, and `git_commit` refuses to commit when the scan finds secrets unless
 `allow_secrets` is set. The app-server exposes `commit/scan` and `commit/create`
 with `commit/scanned` and `commit/finished` notifications.
 
+## `tipple signing [status|setup]`
+
+Show or configure commit signing. `status` reports the signing format
+(`openpgp`/`ssh`), `user.signingkey`, `commit.gpgsign`/`tag.gpgsign`, whether
+the signing tool (`gpg` or `ssh-keygen`) is on PATH, the SSH allowed-signers
+file, and why signing is not ready yet.
+
+`setup` configures the repository:
+
+- `tipple signing setup` (default `--format ssh`) creates an ed25519 SSH key at
+  `~/.config/tippletree/signing/id_ed25519` (unless `--key <path>` points at an
+  existing key), writes its public key into an `allowed_signers` file next to
+  it, and sets `gpg.format=ssh`, `user.signingkey`, `commit.gpgsign=true`, and
+  `gpg.ssh.allowedSignersFile`.
+- `tipple signing setup --format gpg --key <key-id>` sets `gpg.format=openpgp`,
+  `user.signingkey <key-id>`, and `commit.gpgsign=true`.
+
+```sh
+tipple signing status
+tipple signing setup --email dev@example.com
+tipple signing setup --format gpg --key ABCD1234
+```
+
+Chat has `/signing [status|setup ssh|setup gpg <key>]`. The app-server exposes
+`signing/status`.
+
+## `tipple protect [branch]`
+
+Check GitHub branch protection for a branch (default: the current branch) via
+`gh api repos/<owner>/<name>/branches/<branch>/protection`, using the `origin`
+remote or `--repo owner/name`. Prints whether the branch is protected, the
+required status checks, required approving reviews, admin enforcement, whether
+force pushes and deletions are allowed, and notes when the branch has no
+protection rule. `tipple pr create` runs the same check for its base branch and
+prints a `note:` line when a merge will need required checks or reviews.
+
+```sh
+tipple protect
+tipple protect main --json
+```
+
+Chat has `/protect [branch]`. The app-server exposes `protection/check` with a
+`protection/checked` notification.
+
 ## `tipple git <args>`
 
 Pass-through to the system `git` command in the workspace (or `--cwd`). The
@@ -1085,8 +1132,13 @@ binary fails verification the previous binary is restored.
 versions plus the release asset without downloading anything. Already-latest,
 no-release, and offline outcomes are reported cleanly without crashing.
 
+`--channel stable|beta|nightly` selects the release channel for this run and
+overrides `[general] update_channel` (`beta` accepts pre-releases and `rc`
+builds, `nightly` accepts nightly pre-releases too).
+
 ```sh
 tipple update --check
+tipple update --channel beta
 tipple update
 ```
 

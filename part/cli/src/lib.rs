@@ -329,6 +329,42 @@ pub struct CommitArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct SigningArgs {
+    #[command(subcommand)]
+    pub action: Option<SigningAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum SigningAction {
+    #[command(about = "Show the commit signing configuration")]
+    Status {
+        #[arg(long, help = "Emit the status as JSON")]
+        json: bool,
+    },
+    #[command(about = "Configure commit signing (ssh key or gpg key id)")]
+    Setup {
+        #[arg(long, default_value = "ssh", help = "Signing format: ssh or gpg")]
+        format: String,
+        #[arg(long, help = "SSH key path or GPG key id")]
+        key: Option<String>,
+        #[arg(long, help = "Email for the allowed signers entry")]
+        email: Option<String>,
+        #[arg(long, help = "Emit the status as JSON")]
+        json: bool,
+    },
+}
+
+#[derive(Args, Debug)]
+pub struct ProtectArgs {
+    #[arg(help = "Branch to inspect (default: current branch)")]
+    pub branch: Option<String>,
+    #[arg(long, help = "Repository in owner/repo form")]
+    pub repo: Option<String>,
+    #[arg(long, help = "Emit the status as JSON")]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
 pub struct CiArgs {
     #[command(subcommand)]
     pub action: CiAction,
@@ -919,6 +955,12 @@ pub struct UpdateArgs {
         help = "Only check for a newer release"
     )]
     pub check: bool,
+    #[arg(
+        long,
+        value_name = "CHANNEL",
+        help = "Release channel: stable, beta, or nightly (overrides general.update_channel)"
+    )]
+    pub channel: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -1000,6 +1042,10 @@ pub enum Command {
     Issue(IssueArgs),
     #[command(about = "Scan staged changes for secrets, then commit")]
     Commit(CommitArgs),
+    #[command(about = "Show or configure commit signing (SSH or GPG)")]
+    Signing(SigningArgs),
+    #[command(about = "Check GitHub branch protection for the current branch")]
+    Protect(ProtectArgs),
     #[command(about = "Show usage totals by day, model, and provider")]
     Usage(UsageArgs),
     #[command(
@@ -2214,6 +2260,66 @@ fn commit_command(args: CommitArgs, cwd: Option<PathBuf>) -> Output {
     }
 }
 
+fn signing_command(args: SigningArgs, cwd: Option<PathBuf>) -> Output {
+    let directory =
+        cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    match args.action.unwrap_or(SigningAction::Status { json: false }) {
+        SigningAction::Status { json } => match tipple_tools::signing_status(&directory) {
+            Ok(status) if json => match serde_json::to_string_pretty(&status) {
+                Ok(json) => Output::ok(format!("{json}\n")),
+                Err(err) => Output::error(format!("tipple signing: {err}")),
+            },
+            Ok(status) => Output::ok(tipple_tools::format_signing_status(&status)),
+            Err(err) => Output::error(format!("tipple signing: {err}")),
+        },
+        SigningAction::Setup {
+            format,
+            key,
+            email,
+            json,
+        } => {
+            let result = match format.to_ascii_lowercase().as_str() {
+                "ssh" => {
+                    tipple_tools::setup_ssh_signing(&directory, key.as_deref(), email.as_deref())
+                }
+                "gpg" | "openpgp" => {
+                    let key = key
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty());
+                    match key {
+                        Some(key) => tipple_tools::setup_gpg_signing(&directory, key),
+                        None => Err("--key <gpg-key-id> is required for gpg signing".to_string()),
+                    }
+                }
+                other => Err(format!("unknown signing format `{other}` (use ssh or gpg)")),
+            };
+            match result {
+                Ok(status) if json => match serde_json::to_string_pretty(&status) {
+                    Ok(json) => Output::ok(format!("{json}\n")),
+                    Err(err) => Output::error(format!("tipple signing: {err}")),
+                },
+                Ok(status) => Output::ok(tipple_tools::format_signing_status(&status)),
+                Err(err) => Output::error(format!("tipple signing: {err}")),
+            }
+        }
+    }
+}
+
+fn protect_command(args: ProtectArgs, cwd: Option<PathBuf>) -> Output {
+    let directory =
+        cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    match tipple_tools::branch_protection(&directory, args.branch.as_deref(), args.repo.as_deref())
+    {
+        Ok(status) if args.json => match serde_json::to_string_pretty(&status) {
+            Ok(json) => Output::ok(format!("{json}\n")),
+            Err(err) => Output::error(format!("tipple protect: {err}")),
+        },
+        Ok(status) => Output::ok(tipple_tools::format_protection(&status)),
+        Err(err) => Output::error(format!("tipple protect: {err}")),
+    }
+}
+
 fn ci_command(args: CiArgs, cwd: Option<PathBuf>) -> Output {
     let directory =
         cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
@@ -2976,11 +3082,21 @@ fn update_error_notice(err: &tipple_updater::UpdateError) -> Option<String> {
 }
 
 async fn update_command(args: UpdateArgs) -> Output {
-    if tipple_config::offline_mode(&tipple_config::load().unwrap_or_default()) {
+    let config = tipple_config::load().unwrap_or_default();
+    if tipple_config::offline_mode(&config) {
         return Output::error(
             "tipple update: offline mode is enabled; network access is disabled".to_string(),
         );
     }
+    let channel_name = args
+        .channel
+        .clone()
+        .unwrap_or_else(|| config.general.update_channel.clone());
+    let Some(channel) = tipple_updater::UpdateChannel::parse(&channel_name) else {
+        return Output::error(format!(
+            "tipple update: unknown channel `{channel_name}` (use stable, beta, or nightly)"
+        ));
+    };
     let client = tipple_updater::GitHubClient::new();
     let installed = match std::env::current_exe() {
         Ok(path) => path,
@@ -2988,9 +3104,10 @@ async fn update_command(args: UpdateArgs) -> Output {
     };
     let staging_dir = tipple_config::paths().update_staging_dir;
     let mut stdout = io::stdout().lock();
-    let outcome = match tipple_updater::prepare_update(
+    let outcome = match tipple_updater::prepare_update_for_channel(
         &client,
         tipple_core::VERSION,
+        channel,
         args.check,
         &installed,
         &staging_dir,
@@ -4694,6 +4811,8 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Ci(args)) => ci_command(args, cli.cwd.clone()),
         Some(Command::Issue(args)) => with_runtime(issue_command(args, cli.cwd.clone())),
         Some(Command::Commit(args)) => commit_command(args, cli.cwd.clone()),
+        Some(Command::Signing(args)) => signing_command(args, cli.cwd.clone()),
+        Some(Command::Protect(args)) => protect_command(args, cli.cwd.clone()),
         Some(Command::Serve(args)) => with_runtime(serve_command(args, agent, demo)),
         Some(Command::Keys(args)) => keys_command(args),
         Some(Command::Update(args)) => with_runtime(update_command(args)),
@@ -5642,6 +5761,40 @@ mod tests {
                 _ => panic!("expected pr review"),
             },
             _ => panic!("expected pr"),
+        }
+    }
+
+    #[test]
+    fn signing_and_protect_commands_parse() {
+        match Cli::try_parse_from(["tipple", "signing", "setup", "--format", "ssh", "--json"])
+            .expect("parse signing setup")
+            .command
+        {
+            Some(Command::Signing(args)) => match args.action {
+                Some(SigningAction::Setup { format, json, .. }) => {
+                    assert_eq!(format, "ssh");
+                    assert!(json);
+                }
+                _ => panic!("expected signing setup"),
+            },
+            _ => panic!("expected signing"),
+        }
+        match Cli::try_parse_from(["tipple", "signing"])
+            .expect("parse signing")
+            .command
+        {
+            Some(Command::Signing(args)) => assert!(args.action.is_none()),
+            _ => panic!("expected signing"),
+        }
+        match Cli::try_parse_from(["tipple", "protect", "main", "--repo", "acme/demo"])
+            .expect("parse protect")
+            .command
+        {
+            Some(Command::Protect(args)) => {
+                assert_eq!(args.branch.as_deref(), Some("main"));
+                assert_eq!(args.repo.as_deref(), Some("acme/demo"));
+            }
+            _ => panic!("expected protect"),
         }
     }
 

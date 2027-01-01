@@ -21,6 +21,7 @@ pub mod review;
 pub mod rust_support;
 pub mod semantic;
 pub mod shell_session;
+pub mod signing;
 pub mod snapshot;
 pub mod triage;
 pub mod types;
@@ -74,6 +75,10 @@ pub use review::{
 pub use rust_support::{
     detect_project, diagnostics_json, lsp_action, parse_cargo_messages, run_cargo, RustDiagnostic,
     RustProjectInfo,
+};
+pub use signing::{
+    branch_protection, format_protection, format_signing_status, protection_summary,
+    setup_gpg_signing, setup_ssh_signing, signing_status, ProtectionStatus, SigningStatus,
 };
 pub use snapshot::{is_risky_command, RestoreReport, SnapshotLimits, SnapshotMeta, SnapshotStore};
 pub use triage::{

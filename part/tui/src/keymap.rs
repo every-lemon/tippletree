@@ -162,6 +162,7 @@ pub enum Action {
     ToggleSidebar,
     CycleAgent,
     CopyLastReply,
+    ExplainSelection,
     Find,
     WorkspaceSearch,
     Settings,
@@ -190,7 +191,7 @@ pub struct ActionSpec {
     pub description: &'static str,
 }
 
-pub const ACTIONS: [ActionSpec; 29] = [
+pub const ACTIONS: [ActionSpec; 30] = [
     ActionSpec { action: Action::Quit, name: "quit", default: "ctrl+c", description: "Cancel streaming turn or quit" },
     ActionSpec { action: Action::Leader, name: "leader", default: "ctrl+x", description: "Leader prefix: p palette, m model, n new, s sessions, a agent, b sidebar, t theme, ? help" },
     ActionSpec { action: Action::CommandPalette, name: "command_palette", default: "ctrl+p", description: "Open the command palette" },
@@ -201,6 +202,7 @@ pub const ACTIONS: [ActionSpec; 29] = [
     ActionSpec { action: Action::ToggleSidebar, name: "toggle_sidebar", default: "ctrl+b", description: "Show or hide the sidebar" },
     ActionSpec { action: Action::CycleAgent, name: "cycle_agent", default: "ctrl+g", description: "Cycle agent modes" },
     ActionSpec { action: Action::CopyLastReply, name: "copy_last_reply", default: "ctrl+shift+y", description: "Copy the last assistant reply" },
+    ActionSpec { action: Action::ExplainSelection, name: "explain_selection", default: "ctrl+shift+e", description: "Explain selected text, the composer draft, or the last command" },
     ActionSpec { action: Action::Find, name: "find", default: "ctrl+f", description: "Search the transcript" },
     ActionSpec { action: Action::WorkspaceSearch, name: "workspace_search", default: "ctrl+shift+f", description: "Search workspace files" },
     ActionSpec { action: Action::Settings, name: "settings", default: "ctrl+,", description: "Open settings overlay" },
