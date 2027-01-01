@@ -3745,18 +3745,56 @@ fn draw_review_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
     };
     let progress = state.overlay_progress();
     let width = area.width.saturating_sub(6).min(88);
+    let hint_width = width.saturating_sub(4) as usize;
+    let hint_lines: Vec<Line> = if let Some(buffer) = &review.editing {
+        vec![
+            Line::from(Span::styled(
+                format!(
+                    "  Edit hunk {}/{} (Enter save · Esc cancel):",
+                    review.selected + 1,
+                    review.change.hunks.len()
+                ),
+                Style::default().fg(theme.accent),
+            )),
+            Line::from(Span::styled(
+                format!("  {buffer}"),
+                Style::default().fg(theme.foreground),
+            )),
+        ]
+    } else {
+        wrap_text(
+            "↑↓ hunk · a approve · r reject · e edit · A/R all · Enter apply · Esc reject",
+            hint_width,
+        )
+        .into_iter()
+        .map(|chunk| {
+            Line::from(Span::styled(
+                format!("  {chunk}"),
+                Style::default().fg(theme.muted),
+            ))
+        })
+        .collect()
+    };
+    let max_rows = 24usize.min(area.height.saturating_sub(2) as usize);
+    let reserved = hint_lines.len().min(max_rows);
+    let budget = max_rows.saturating_sub(reserved);
     let mut lines: Vec<Line> = Vec::new();
-    lines.push(Line::from(Span::styled(
-        format!("  {}", review.change.summary()),
-        Style::default()
-            .fg(theme.foreground)
-            .add_modifier(Modifier::BOLD),
-    )));
+    if budget > 0 {
+        lines.push(Line::from(Span::styled(
+            format!("  {}", review.change.summary()),
+            Style::default()
+                .fg(theme.foreground)
+                .add_modifier(Modifier::BOLD),
+        )));
+    }
     let hunk_count = review.change.hunks.len();
     let start = review.selected.saturating_sub(1);
     let mut shown = 0usize;
     for index in start..hunk_count {
         if shown >= 3 {
+            break;
+        }
+        if lines.len() >= budget {
             break;
         }
         let Some(hunk) = review.change.hunks.get(index) else {
@@ -3783,45 +3821,24 @@ fn draw_review_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
             }),
         )));
         let max_lines = if index == review.selected { 10 } else { 2 };
-        for line in hunk.old_lines.iter().take(max_lines) {
+        let mut room = budget.saturating_sub(lines.len());
+        for line in hunk.old_lines.iter().take(max_lines.min(room)) {
             lines.push(Line::from(Span::styled(
                 format!("      -{line}"),
                 Style::default().fg(theme.error),
             )));
+            room -= 1;
         }
-        for line in hunk.new_lines.iter().take(max_lines) {
+        for line in hunk.new_lines.iter().take(max_lines.min(room)) {
             lines.push(Line::from(Span::styled(
                 format!("      +{line}"),
                 Style::default().fg(theme.success),
             )));
+            room -= 1;
         }
         shown += 1;
     }
-    if let Some(buffer) = &review.editing {
-        lines.push(Line::from(Span::styled(
-            format!(
-                "  Edit hunk {}/{} (Enter save · Esc cancel):",
-                review.selected + 1,
-                hunk_count
-            ),
-            Style::default().fg(theme.accent),
-        )));
-        lines.push(Line::from(Span::styled(
-            format!("  {buffer}"),
-            Style::default().fg(theme.foreground),
-        )));
-    } else {
-        let hint_width = width.saturating_sub(4) as usize;
-        for chunk in wrap_text(
-            "↑↓ hunk · a approve · r reject · e edit · A/R all · Enter apply · Esc reject",
-            hint_width,
-        ) {
-            lines.push(Line::from(Span::styled(
-                format!("  {chunk}"),
-                Style::default().fg(theme.muted),
-            )));
-        }
-    }
+    lines.extend(hint_lines);
     let height = (lines.len() as u16 + 2).clamp(6, 26).min(area.height);
     let overlay = animated_rect(area, width, height, progress);
     frame.render_widget(Clear, overlay);
@@ -6848,5 +6865,38 @@ mod tests {
             text.contains("reject"),
             "review reject hint clipped: {text}"
         );
+    }
+
+    #[test]
+    fn review_overlay_keeps_hint_with_a_large_hunk() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.review = Some(crate::state::ReviewPrompt::new(
+            1,
+            tipple_tools::PendingChange {
+                tool: "write".to_string(),
+                path: "a.txt".to_string(),
+                full_path: "/tmp/a.txt".to_string(),
+                old_content: String::new(),
+                new_content: String::new(),
+                hunks: vec![
+                    tipple_tools::PendingHunk {
+                        old_start: 0,
+                        new_start: 0,
+                        old_lines: (0..12).map(|i| format!("old line {i}")).collect(),
+                        new_lines: (0..12).map(|i| format!("new line {i}")).collect(),
+                    },
+                    tipple_tools::PendingHunk {
+                        old_start: 20,
+                        new_start: 20,
+                        old_lines: (0..4).map(|i| format!("tail old {i}")).collect(),
+                        new_lines: (0..4).map(|i| format!("tail new {i}")).collect(),
+                    },
+                ],
+            },
+        ));
+        let text = render(&mut state, 100, 30);
+        assert!(text.contains("old line 0"), "diff body missing: {text}");
+        assert!(text.contains("Esc reject"), "review hint clipped: {text}");
     }
 }
