@@ -18,8 +18,10 @@ pub mod profiles;
 pub mod reload;
 pub mod secrets;
 pub mod skills;
+pub mod snippets;
 
 pub use agents::{AgentDefinition, AgentLoadReport, AgentLoader, AgentMode};
+pub use snippets::{builtin_snippets, expand_snippet, Snippet, SnippetLoadReport, SnippetLoader};
 pub use commands::{
     expand_template, split_arguments, CommandError, CommandInvocation, CommandLoadReport,
     CommandLoader, CommandResolver, CommandTemplate,

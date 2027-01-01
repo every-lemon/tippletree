@@ -1,4 +1,5 @@
 pub mod agent_commands;
+pub mod snippet_commands;
 pub mod attach_commands;
 pub mod chat;
 pub mod config_commands;
@@ -760,6 +761,23 @@ pub struct AgentArgs {
     pub action: Option<AgentAction>,
 }
 
+#[derive(Args, Debug)]
+pub struct SnippetsArgs {
+    #[command(subcommand)]
+    pub action: Option<SnippetAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum SnippetAction {
+    #[command(about = "List built-in and user-defined prompt snippets")]
+    List,
+    #[command(about = "Show one snippet's prompt and source")]
+    Show {
+        #[arg(help = "Snippet name")]
+        name: String,
+    },
+}
+
 #[derive(Subcommand, Debug)]
 pub enum AgentAction {
     #[command(about = "List built-in and user-defined agents")]
@@ -1176,6 +1194,8 @@ pub enum Command {
     Local(LocalArgs),
     #[command(about = "List or show built-in and user-defined agents")]
     Agent(AgentArgs),
+    #[command(about = "List or show prompt snippets")]
+    Snippets(SnippetsArgs),
     #[command(about = "Diagnose the installation and environment")]
     Doctor,
     #[command(about = "Inspect lifecycle hooks")]
@@ -5062,6 +5082,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Mcp(args)) => with_runtime(mcp_commands::mcp_command(args)),
         Some(Command::Local(args)) => with_runtime(local_commands::local_command(args)),
         Some(Command::Agent(args)) => agent_commands::agent_command(args),
+        Some(Command::Snippets(args)) => snippet_commands::snippet_command(args),
         Some(Command::Notify(args)) => notify::notify_command(args),
         Some(Command::Doctor) => {
             let (report, code) = doctor::run();
