@@ -5561,7 +5561,7 @@ mod tests {
         let mut state = TuiState::new();
         typed(&mut state, "/");
         assert!(state.palette_active());
-        assert_eq!(state.palette_matches().len(), 28);
+        assert_eq!(state.palette_matches().len(), 29);
         typed(&mut state, "he");
         assert_eq!(state.palette_matches().len(), 1);
         assert_eq!(state.palette_matches()[0].0, "/help");
