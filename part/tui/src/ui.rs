@@ -2778,7 +2778,11 @@ fn draw_session_picker(frame: &mut Frame, state: &TuiState, area: Rect) {
         )));
     } else {
         lines.push(Line::from(Span::styled(
-            " ↑↓ move · Enter resume · n new · r rename · t tags · f folder · p pin · e export · i import · d delete · Esc cancel",
+            " ↑↓ move · Enter resume · n new · r rename · t tags · f folder",
+            Style::default().fg(theme.muted),
+        )));
+        lines.push(Line::from(Span::styled(
+            " p pin · e export · i import · d delete · Esc cancel",
             Style::default().fg(theme.muted),
         )));
     }
