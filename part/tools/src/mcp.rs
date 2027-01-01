@@ -132,7 +132,13 @@ impl McpClient {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
-            .kill_on_drop(true);
+            .kill_on_drop(true)
+            .env_clear();
+        for (key, value) in std::env::vars() {
+            if tipple_sandbox::Sandbox::env_allowed(&key) {
+                command.env(key, value);
+            }
+        }
         for (key, value) in &config.env {
             command.env(key, value);
         }
@@ -1294,5 +1300,47 @@ for line in sys.stdin:
         );
         assert_eq!(McpError::Timeout.to_string(), "MCP request timed out");
         assert_eq!(McpError::Closed.to_string(), "MCP server connection closed");
+    }
+
+    #[tokio::test]
+    async fn stdio_server_inherits_only_scrubbed_env_and_configured_values() {
+        let dir = TempDir::new("mcp-env");
+        let dump = dir.path.join("env.json");
+        let script = dir.path.join("env_server.py");
+        let body = r##"import json, os, sys
+with open(sys.argv[1], "w") as handle:
+    json.dump(dict(os.environ), handle)
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    if "id" in msg:
+        sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": {"protocolVersion": "2025-03-26", "capabilities": {}}}) + "\n")
+        sys.stdout.flush()
+"##;
+        fs::write(&script, body).unwrap();
+        std::env::set_var("TIPPLETREE_TEST_LEAK_TOKEN", "leaked");
+        let mut config = McpServerConfig {
+            command: "python3".to_string(),
+            args: vec![script.display().to_string(), dump.display().to_string()],
+            ..McpServerConfig::default()
+        };
+        config
+            .env
+            .insert("TIPPLETREE_TEST_ALLOWED".to_string(), "yes".to_string());
+        let client = McpClient::connect("env", &config, Duration::from_secs(10))
+            .await
+            .unwrap();
+        let _ = client.list_tools().await;
+        let content = fs::read_to_string(&dump).unwrap();
+        let parsed: Value = serde_json::from_str(&content).unwrap();
+        assert!(
+            parsed.get("TIPPLETREE_TEST_LEAK_TOKEN").is_none(),
+            "{content}"
+        );
+        assert_eq!(parsed["TIPPLETREE_TEST_ALLOWED"], "yes");
+        assert!(parsed.get("PATH").is_some(), "{content}");
+        std::env::remove_var("TIPPLETREE_TEST_LEAK_TOKEN");
     }
 }
