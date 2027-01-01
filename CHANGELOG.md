@@ -577,6 +577,7 @@ First release of TippleTree, a terminal coding agent.
 
 ### Core features
 
+- Tool argument validation: every tool call is checked against the tool's JSON schema before permissions are resolved or the tool runs, rejecting missing required arguments, wrong types, values outside an enum, unknown arguments, strings over 1 MiB, and over-deep nesting with an `invalid arguments for <tool>` error; covered by a table-driven test over every built-in tool in `part/tools/tests/input_validation.rs`.
 - Semantic code search: the `code_search` tool and `tipple code-search` CLI
   build a cached tree-sitter symbol index (Rust, TypeScript/JavaScript, Python,
   Go) with per-file size/mtime tracking for incremental rebuilds, ranked
