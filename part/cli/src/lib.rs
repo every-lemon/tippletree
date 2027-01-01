@@ -1,5 +1,6 @@
 pub mod agent_commands;
 pub mod approval_commands;
+pub mod artifact_commands;
 pub mod attach_commands;
 pub mod audit_commands;
 pub mod bench_commands;
@@ -1881,6 +1882,8 @@ pub enum Command {
     Serve(ServeArgs),
     #[command(about = "List or set TUI keybindings")]
     Keys(KeysArgs),
+    #[command(about = "Write brand-styled diagram, report, changelog, and PDF artifacts")]
+    Artifacts(artifact_commands::ArtifactsArgs),
     #[command(about = "Generate the reference docs and check them for drift")]
     Docs(DocsArgs),
     #[command(about = "Send a desktop terminal notification with an optional bell")]
@@ -7709,6 +7712,7 @@ fn command_label(command: Option<&Command>) -> &'static str {
         Some(Command::RecordLast(_)) => "record-last",
         Some(Command::ShellHook { .. }) => "shell-hook",
         Some(Command::Docs(_)) => "docs",
+        Some(Command::Artifacts(_)) => "artifacts",
         Some(Command::Notify(_)) => "notify",
         Some(Command::Man(_)) => "man",
         _ => "other",
@@ -7822,6 +7826,9 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Release(args)) => release_command(args, cli.cwd.clone()),
         Some(Command::Serve(args)) => with_runtime(serve_command(args, agent, demo)),
         Some(Command::Keys(args)) => keys_command(args),
+        Some(Command::Artifacts(args)) => {
+            artifact_commands::artifacts_command(args, cli.cwd.clone())
+        }
         Some(Command::Docs(args)) => docs_commands::docs_command(args),
         Some(Command::Sync(args)) => sync_commands::sync_command(args),
         Some(Command::Workspace(args)) => workspace_commands::workspace_command(args),
