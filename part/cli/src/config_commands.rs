@@ -91,6 +91,70 @@ pub fn validate_config(
         ));
     }
 
+    for (team_name, team) in &config.teams {
+        if team_name.trim().is_empty() {
+            issues.push(ConfigIssue::error("teams", "team name must not be empty"));
+            continue;
+        }
+        if team.members.is_empty() {
+            issues.push(ConfigIssue::error(
+                format!("teams.{team_name}"),
+                "team has no members (add [[teams.<name>.members]])",
+            ));
+            continue;
+        }
+        let mut seen: Vec<String> = Vec::new();
+        for (index, member) in team.members.iter().enumerate() {
+            let key = format!("teams.{team_name}.members[{index}]");
+            if member.name.trim().is_empty() {
+                issues.push(ConfigIssue::error(
+                    key,
+                    "team member name must not be empty",
+                ));
+                continue;
+            }
+            let lowered = member.name.trim().to_ascii_lowercase();
+            if seen.contains(&lowered) {
+                issues.push(ConfigIssue::error(
+                    key.clone(),
+                    format!("duplicate team member name '{}'", member.name),
+                ));
+            } else {
+                seen.push(lowered);
+            }
+            if member.max_turns == Some(0) {
+                issues.push(ConfigIssue::error(key, "max_turns must be at least 1"));
+            }
+        }
+    }
+
+    if !matches!(
+        config
+            .safeguard
+            .egress
+            .mode
+            .trim()
+            .to_ascii_lowercase()
+            .as_str(),
+        "strict" | "standard" | "off"
+    ) {
+        issues.push(ConfigIssue::error(
+            "safeguard.egress.mode",
+            format!(
+                "unknown safeguard egress mode '{}' (use strict, standard, or off)",
+                config.safeguard.egress.mode
+            ),
+        ));
+    }
+    for pattern in &config.safeguard.egress.secret_patterns {
+        if regex::Regex::new(pattern).is_err() {
+            issues.push(ConfigIssue::error(
+                "safeguard.egress.secret_patterns",
+                format!("invalid secret pattern '{pattern}'"),
+            ));
+        }
+    }
+
     if let Some(provider) = config
         .general
         .default_provider
@@ -132,6 +196,23 @@ pub fn validate_config(
                     format!("budget amount must be a positive finite number, got {amount}"),
                 ));
             }
+        }
+    }
+    if config.budget.warn_at.len() > 8 {
+        issues.push(ConfigIssue::error(
+            "budget.warn_at",
+            format!(
+                "at most 8 alert thresholds are supported, got {}",
+                config.budget.warn_at.len()
+            ),
+        ));
+    }
+    for (index, fraction) in config.budget.warn_at.iter().enumerate() {
+        if !fraction.is_finite() || *fraction <= 0.0 || *fraction >= 1.0 {
+            issues.push(ConfigIssue::error(
+                format!("budget.warn_at[{index}]"),
+                format!("alert threshold must be a fraction between 0 and 1, got {fraction}"),
+            ));
         }
     }
     if let (Some(session), Some(daily)) = (config.budget.session_usd, config.budget.daily_usd) {
@@ -259,6 +340,50 @@ pub fn validate_config(
         ));
     }
 
+    let backend = config.semantic_search.backend.trim().to_ascii_lowercase();
+    if !matches!(backend.as_str(), "auto" | "fallback" | "ollama" | "openai") {
+        issues.push(ConfigIssue::error(
+            "semantic_search.backend",
+            format!(
+                "unknown backend `{}` (expected auto, fallback, ollama, or openai)",
+                config.semantic_search.backend
+            ),
+        ));
+    }
+    if config.semantic_search.chunk_lines < 5 {
+        issues.push(ConfigIssue::error(
+            "semantic_search.chunk_lines",
+            format!(
+                "must be at least 5, got {}",
+                config.semantic_search.chunk_lines
+            ),
+        ));
+    }
+    if config.semantic_search.max_file_bytes < 1024 {
+        issues.push(ConfigIssue::error(
+            "semantic_search.max_file_bytes",
+            format!(
+                "must be at least 1024, got {}",
+                config.semantic_search.max_file_bytes
+            ),
+        ));
+    }
+    if config.semantic_search.max_results == 0 {
+        issues.push(ConfigIssue::error(
+            "semantic_search.max_results",
+            "must be at least 1",
+        ));
+    }
+    if config.semantic_search.timeout_ms < 100 {
+        issues.push(ConfigIssue::error(
+            "semantic_search.timeout_ms",
+            format!(
+                "must be at least 100, got {}",
+                config.semantic_search.timeout_ms
+            ),
+        ));
+    }
+
     if let Some(editor) = &config.general.editor {
         match EditorCommand::from_setting(editor) {
             None => issues.push(ConfigIssue::error(
@@ -381,6 +506,38 @@ fn parse_usize(key: &str, value: &str, minimum: usize) -> Result<usize, String> 
     Ok(parsed)
 }
 
+fn parse_thresholds(key: &str, value: &str) -> Result<Vec<f64>, String> {
+    if is_unset(value) {
+        return Ok(vec![0.8]);
+    }
+    let mut parsed: Vec<f64> = Vec::new();
+    for part in value.split(',') {
+        let fraction: f64 = part
+            .trim()
+            .parse()
+            .map_err(|_| format!("{key}: expected comma-separated fractions, got `{value}`"))?;
+        if !fraction.is_finite() || fraction <= 0.0 || fraction >= 1.0 {
+            return Err(format!(
+                "{key}: thresholds must be between 0 and 1, got `{part}`"
+            ));
+        }
+        if !parsed
+            .iter()
+            .any(|existing| (*existing - fraction).abs() < f64::EPSILON)
+        {
+            parsed.push(fraction);
+        }
+    }
+    if parsed.is_empty() {
+        return Err(format!("{key}: expected at least one threshold"));
+    }
+    if parsed.len() > 8 {
+        return Err(format!("{key}: at most 8 thresholds are supported"));
+    }
+    parsed.sort_by(f64::total_cmp);
+    Ok(parsed)
+}
+
 fn parse_amount(key: &str, value: &str) -> Result<Option<f64>, String> {
     if is_unset(value) {
         return Ok(None);
@@ -445,6 +602,45 @@ pub fn apply_config_set(
                 Ok(format!("general.theme = {theme}"))
             }
         }
+        "semantic_search.backend" => {
+            let lowered = value.to_ascii_lowercase();
+            if !matches!(lowered.as_str(), "auto" | "fallback" | "ollama" | "openai") {
+                Err(format!(
+                    "semantic_search.backend: expected auto, fallback, ollama, or openai, got `{value}`"
+                ))
+            } else {
+                config.semantic_search.backend = lowered.clone();
+                Ok(format!("semantic_search.backend = {lowered}"))
+            }
+        }
+        "semantic_search.base_url" => {
+            if is_unset(value) {
+                config.semantic_search.base_url = None;
+                Ok("semantic_search.base_url = (unset)".to_string())
+            } else {
+                config.semantic_search.base_url = Some(value.to_string());
+                Ok(format!("semantic_search.base_url = {value}"))
+            }
+        }
+        "semantic_search.model" => {
+            if is_unset(value) {
+                config.semantic_search.model = None;
+                Ok("semantic_search.model = (unset)".to_string())
+            } else {
+                config.semantic_search.model = Some(value.to_string());
+                Ok(format!("semantic_search.model = {value}"))
+            }
+        }
+        "semantic_search.max_results" => {
+            let parsed = parse_usize(key, value, 1)?;
+            config.semantic_search.max_results = parsed;
+            Ok(format!("semantic_search.max_results = {parsed}"))
+        }
+        "semantic_search.chunk_lines" => {
+            let parsed = parse_usize(key, value, 5)?;
+            config.semantic_search.chunk_lines = parsed;
+            Ok(format!("semantic_search.chunk_lines = {parsed}"))
+        }
         "general.editor" => {
             if is_unset(value) {
                 config.general.editor = None;
@@ -460,6 +656,11 @@ pub fn apply_config_set(
             let parsed = parse_bool(key, value)?;
             config.general.check_for_updates = parsed;
             Ok(format!("general.check_for_updates = {parsed}"))
+        }
+        "general.offline" => {
+            let parsed = parse_bool(key, value)?;
+            config.general.offline = parsed;
+            Ok(format!("general.offline = {parsed}"))
         }
         "general.max_concurrent" => {
             let parsed = parse_usize(key, value, 1)?;
@@ -512,6 +713,16 @@ pub fn apply_config_set(
                     .map(|v| v.to_string())
                     .unwrap_or_else(|| "(unset)".to_string())
             ))
+        }
+        "budget.warn_at" => {
+            let parsed = parse_thresholds(key, value)?;
+            let display = parsed
+                .iter()
+                .map(|fraction| fraction.to_string())
+                .collect::<Vec<_>>()
+                .join(", ");
+            config.budget.warn_at = parsed;
+            Ok(format!("budget.warn_at = {display}"))
         }
         "compaction.enabled" => {
             let parsed = parse_bool(key, value)?;
@@ -652,6 +863,11 @@ pub fn apply_config_set(
             let parsed = parse_bool(key, value)?;
             config.ci_watch.enabled = parsed;
             Ok(format!("ci_watch.enabled = {parsed}"))
+        }
+        "safe_mode.enabled" => {
+            let parsed = parse_bool(key, value)?;
+            config.safe_mode.enabled = parsed;
+            Ok(format!("safe_mode.enabled = {parsed}"))
         }
         "ci_watch.auto_push_fixes" => {
             let parsed = parse_bool(key, value)?;
@@ -1055,6 +1271,7 @@ mod tests {
             .insert("madeup".to_string(), Default::default());
         config.budget.session_usd = Some(-5.0);
         config.budget.daily_usd = Some(0.0);
+        config.budget.warn_at = vec![0.8, 1.5];
         config.keys.insert("quit".to_string(), "ctrl+".to_string());
         config
             .keys
@@ -1075,6 +1292,7 @@ mod tests {
         assert!(joined.contains("error: providers.madeup: unknown provider"));
         assert!(joined.contains("error: budget.session_usd:"));
         assert!(joined.contains("error: budget.daily_usd:"));
+        assert!(joined.contains("error: budget.warn_at[1]:"));
         assert!(joined.contains("error: keys.quit: invalid key chord"));
         assert!(joined.contains("warning: keys.not_an_action: unknown keybinding action"));
         assert!(joined.contains("error: tools.rules.shell: invalid glob pattern"));
@@ -1216,6 +1434,25 @@ mod tests {
         )
         .unwrap();
         assert_eq!(config.budget.session_usd, None);
+        let out = apply_config_set(
+            &mut config,
+            "budget.warn_at",
+            "0.95, 0.5, 0.5",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap();
+        assert_eq!(out, "budget.warn_at = 0.5, 0.95");
+        assert_eq!(config.budget.warn_at, vec![0.5, 0.95]);
+        apply_config_set(
+            &mut config,
+            "budget.warn_at",
+            "none",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap();
+        assert_eq!(config.budget.warn_at, vec![0.8]);
         apply_config_set(
             &mut config,
             "general.check_for_updates",
@@ -1225,6 +1462,15 @@ mod tests {
         )
         .unwrap();
         assert!(!config.general.check_for_updates);
+        apply_config_set(
+            &mut config,
+            "general.offline",
+            "true",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap();
+        assert!(config.general.offline);
         apply_config_set(
             &mut config,
             "general.max_concurrent",
@@ -1252,6 +1498,15 @@ mod tests {
         )
         .unwrap();
         assert_eq!(config.tools.default, Permission::Allow);
+        apply_config_set(
+            &mut config,
+            "safe_mode.enabled",
+            "true",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap();
+        assert!(config.safe_mode.enabled);
         apply_config_set(
             &mut config,
             "keys.quit",
@@ -1302,6 +1557,15 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.contains("positive finite"));
+        let err = apply_config_set(
+            &mut config,
+            "budget.warn_at",
+            "0.5, 1.0",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap_err();
+        assert!(err.contains("budget.warn_at"));
         let err = apply_config_set(
             &mut config,
             "general.max_concurrent",
