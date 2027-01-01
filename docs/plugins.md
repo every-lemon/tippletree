@@ -223,6 +223,26 @@ A local directory source is accepted for development and is recorded as
 directory. Plugins are installed enabled; use `tipple plugins disable <name>`
 to turn one off.
 
+### Updating installed plugins
+
+`tipple plugins update [name]` compares the version recorded for each
+installed plugin with the index entry of the same name and reinstalls the
+plugins whose index version is newer. With no name it walks every installed
+plugin; with a name it updates only that one and fails if it is not installed.
+
+```sh
+tipple plugins update
+tipple plugins update rust-review
+tipple plugins update --index ./index.json --json
+```
+
+Each plugin reports one of `updated` (`1.0.0 -> 1.2.0`), `up to date`,
+`ahead of index` (the installed version is newer than the index entry),
+`not in index`, or `failed: <reason>`. A failed update leaves the installed
+files and registry record untouched and exits non-zero. Versions are compared
+numerically segment by segment (`1.10.0` is newer than `1.9.9`; a pre-release
+suffix sorts before the plain version).
+
 ## Layout
 
 | Path | What it holds |
