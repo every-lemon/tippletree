@@ -27,54 +27,66 @@
 | `assets/brand/tippletree-terminal.txt` | Terminal block-art mark in plain (no colour) and ANSI 24-bit colour variants |
 | `assets/brand/preview-*.png` | Rasterised previews of the above (`preview-brand-sheet.png` is the overview) |
 
-Every SVG is hand-written, uses only paths, circles, and rounded rectangles, and
-has no external fonts or embedded rasters. The wordmark is drawn as monoline
-letter paths, so it renders identically everywhere.
+Every SVG is hand-written. The mark is three flat shapes with no strokes,
+gradients, or filters; the wordmark is live text in a system sans stack, so
+there are no embedded fonts or rasters.
 
 ## Mark construction
 
-- Crown: three overlapping discs drawn as one deep-green path.
-- Tipple: a warm amber droplet held in the crown, plus two smaller teal drips
-  falling either side of the trunk.
-- Trunk: a rounded teal bar whose roots are the code brackets `<` and `>`.
-- In the monochrome variant the droplet is punched out of the crown with
-  `fill-rule="evenodd"` so the mark stays readable with a single ink.
+- Crown: one deep-green ellipse.
+- Trunk: one rounded deep-green bar.
+- Tipple: one amber droplet centred in the crown.
+- In the monochrome variant the crown and droplet merge into one solid Snow
+  shape with the droplet punched out (`fill-rule="evenodd"`).
+
+The mark works on its own at 16 px and needs no tagline or ornament.
+
+## Wordmark
+
+The lockup sets "TippleTree" in a geometric sans at weight 700 with tight
+negative tracking (-0.024em), using the stack:
+
+```
+Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+"Helvetica Neue", Arial, sans-serif
+```
+
+"Tipple" is Ink and "Tree" is Canopy Green; the monochrome lockup sets the whole
+word in Snow. Keep the word on one line and never draw custom letterforms.
 
 ## Palette
 
 | Name | Hex | Where |
 | --- | --- | --- |
-| Canopy | `#1F7A4C` | Crown of the mark |
-| Tipple Teal | `#0FA3A3` | Trunk, roots, falling drips |
-| Amber | `#F2A63B` | The droplet in the crown |
-| Ink | `#0D1F1A` | Wordmark and text on light surfaces |
+| Canopy Green | `#1F7A4C` | Crown, trunk, "Tree" in the wordmark |
+| Tipple Amber | `#F0A233` | The droplet in the crown |
+| Ink | `#0D1F1A` | "Tipple" in the wordmark and text on light surfaces |
 | Snow | `#EAF4EE` | Monochrome lockup and text on dark surfaces |
 
-The logo uses the first three; Ink and Snow are ink colours for light and dark
-surfaces. Keep to these five for brand assets rather than introducing new
-shades.
+That is the whole palette: two brand colours plus ink and snow. Do not add new
+hues for brand assets.
 
 ## Clear space and minimum size
 
-- Clear space: keep at least the height of the amber droplet's bulb (about one
-  quarter of the mark height, 40 units in the 160-unit icon box) free on every
-  side of the lockup or icon.
+- Clear space: keep at least the width of the trunk (20 units in the 128-unit
+  icon box, about one sixth of the mark height) free on every side of the
+  lockup or icon.
 - Minimum size for the horizontal lockup: 160 px wide on screen, 32 mm in
   print. Below that, switch to the icon-only mark.
-- Minimum size for the icon: 24 px (16 px for a favicon, where the crown and
-  droplet still read as a tree).
-- Minimum size for the terminal mark: 28 columns wide; the art is 28 columns by
-  14 rows and the TUI hides it on narrower panes.
+- Minimum size for the icon: 16 px (favicon size; the crown, droplet, and trunk
+  still read).
+- Minimum size for the terminal mark: 16 columns wide; the art is 16 columns by
+  8 rows and the TUI shows the text-only splash on narrower panes.
 
 ## Terminal art
 
 `assets/brand/tippletree-terminal.txt` holds two sections separated by a blank
 line:
 
-- `plain: block characters only, no colour` — the compact mark in `▀ ▄ █`
-  half blocks with the amber droplet as negative space. Safe on any terminal.
-- `ansi: 24-bit colour half blocks` — the same grid in truecolor with Canopy,
-  Tipple Teal, and Amber, ending each row with `ESC[0m`.
+- `plain: blocks and bullet drop, no colour` — the compact mark in `▀ ▄ █` half
+  blocks with the amber droplet drawn as `●`. Safe on any terminal.
+- `ansi: 24-bit colour` — the same grid in truecolor with Canopy Green and
+  Tipple Amber, ending each row with `ESC[0m`.
 
 Print a section straight to a terminal:
 
