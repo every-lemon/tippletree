@@ -14,6 +14,7 @@ flags work before or after the subcommand.
 | `--theme <name>` | TUI colour theme: `dark`, `light`, `high-contrast`, `forest`, `sunset`, or any theme listed by `tipple themes list` |
 | `--log-level <level>` | enable file logging (`error`, `warn`, `info`, `debug`, or `off`) to `<state dir>/logs/tippletree.log`; off by default |
 | `--profile <name>` | apply a named config profile for this run (`none` disables profiles) |
+| `--offline` | refuse network calls and allow only local model providers (`TIPPLETREE_OFFLINE=1` or `[general] offline = true` also enable it) |
 | `-h`, `--help` | print help |
 
 `tipple` with no subcommand launches the interactive TUI when stdin/stdout
@@ -311,6 +312,7 @@ Custom agents and commands are listed with `tipple agent list` and
 | `--cwd <dir>` | working directory for tools and relative paths |
 | `--max-turns <n>` | maximum agent turns |
 | `--subagent <agent>` | run the prompt directly as a subagent agent type (built-in or custom) |
+| `--team <team>` | run as the orchestrator of a configured agent team (see [teams.md](teams.md)) |
 | `--resume <session-id>` | prepend the history of a saved session; with no prompt, resume an interrupted turn from its last persisted message |
 | `--json` | emit one JSON line per agent event instead of formatted text |
 | `--agent <name>` | run as a built-in or custom agent |
@@ -649,6 +651,33 @@ tipple auth remove anthropic
 Keys are resolved from `<PROVIDER>_API_KEY`, then the OS keychain (or
 `~/.config/tippletree/secrets.toml` fallback), then plaintext config.toml.
 
+## `tipple search --semantic <query>`
+
+Rank code chunks by meaning. The first query for a workspace builds the
+chunk index lazily (a progress line is printed to stderr) and stores it under
+`$XDG_STATE_HOME/tippletree/semantic/`; later queries refresh only changed
+files. Files ignored by `.gitignore`, binaries, symlinks, and files larger
+than `semantic_search.max_file_bytes` are skipped. With a local embedding
+backend configured (`ollama` or `openai`-compatible llama.cpp) results use
+cosine similarity; otherwise a deterministic token/symbol/path overlap
+ranking runs offline. Each hit shows `path:start-end`, the symbol, a snippet,
+and why it matched.
+
+```sh
+tipple search --semantic "parse the config file"
+tipple search --semantic --rebuild --json "session persistence"
+tipple search --semantic --cwd /repo --limit 5 "retry backoff"
+```
+
+Flags: `--semantic` (required), `--rebuild` (ignore the cached index),
+`--cwd <dir>` (workspace to index, defaults to the current directory),
+`--limit <n>`, and `--json`.
+
+The same search is available to the agent as the `semantic_search` tool
+(`query`, optional `path`, `limit`, `rebuild`) and in the TUI workspace search
+overlay (`Ctrl+Shift+F`): cycle fields with `Tab` to `mode` and press `Enter`
+to switch between text and semantic search.
+
 ## `tipple sessions`
 
 Without options, lists saved sessions (title, id, model, message count,
@@ -719,6 +748,32 @@ files; `tipple doctor` reports the current index size and points here.
 | `--format <json\|md>` | output format, default `md` |
 | `-o`, `--output <file>` | write to a file instead of stdout |
 
+### `tipple sessions diff <left> <right>`
+
+Compare the transcripts of two saved sessions, such as two runs of the same
+task. Each transcript is flattened into steps (text, tool calls, tool results,
+and image references; reasoning blocks only with `--include-thinking`) and
+aligned with a longest-common-subsequence diff. A changed step pairs with a
+step of the same role and kind into a `changed` entry; unpaired steps show as
+`removed` or `added`. The output starts with per-side headers (id, title,
+model, message/step/turn counts, tokens, cost) and a count of identical,
+changed, removed, and added steps, followed by `-`/`+` diff lines.
+
+| Flag | Meaning |
+| --- | --- |
+| `--json` | emit the full diff as JSON (`left`, `right`, `entries`, counts) |
+| `--only-changes` | hide identical steps in text output |
+| `--include-thinking` | also compare reasoning/thinking blocks |
+| `--ignore-whitespace` | collapse whitespace before comparing text |
+| `--max-chars <n>` | truncate each displayed side to N characters (default 500, `0` for no limit) |
+| `-o`, `--output <file>` | write the diff to a file instead of stdout |
+
+```sh
+tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1
+tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1 --only-changes --ignore-whitespace
+tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1 --json -o diff.json
+```
+
 ### `tipple sessions import <file>`
 
 Import a session previously exported as JSON; prints the new session id.
@@ -734,6 +789,7 @@ tipple sessions search "render cache" --since 7
 tipple sessions reindex
 tipple sessions export 1a2cd91e9c3f34405 --format md -o session.md
 tipple sessions export 1a2cd91e9c3f34405 --format json -o dump.json
+tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1 --only-changes
 tipple sessions import dump.json
 tipple sessions prune --older-than 30
 ```
@@ -945,6 +1001,7 @@ defaults (theme, default provider/model, tool permissions, providers).
 | `tipple config profile off [--global]` | clear the project or global profile selection |
 | `tipple config profile set <name> <key> <value>` | validate and set a scalar key inside a profile |
 | `tipple config profile delete <name>` | delete a saved profile |
+| `tipple search --semantic <query>` | search code semantically with the local chunk index; `--rebuild`, `--cwd`, `--limit`, `--json` |
 
 ```sh
 tipple config validate
@@ -1011,6 +1068,26 @@ Generate shell completions for `bash`, `zsh`, `fish`, `elvish`, or
 tipple completions zsh > ~/.zfunc/_tipple
 ```
 
+## `tipple man [command...] [--dir <path>] [--list]`
+
+Print a roff man page for `tipple` or any subcommand, including nested
+commands such as `sessions export`. With no command it prints the top-level
+`tipple(1)` page; `--list` prints every page name; `--dir <path>` writes every
+page into that directory as `NAME.1` files, ready for a `man` search path.
+
+```sh
+tipple man | man -l -
+tipple man run | man -l -
+tipple man sessions export
+tipple man --list
+tipple man --dir ~/.local/share/man/man1
+```
+
+Pages are generated from the live command tree, so every subcommand and flag
+is covered without a separate doc to maintain. The install script runs
+`tipple man --dir` into `~/.local/share/man/man1` so `man tipple` and
+`man tipple-run` work after installation.
+
 ## `tipple jobs`
 
 List, inspect, follow, and stop background shell jobs that outlive a turn.
@@ -1033,69 +1110,19 @@ In the TUI, key `7` (or the command palette's **Panel: Jobs**) opens the Jobs
 side-panel tab and a `● N jobs` chip appears in the status bar while jobs are
 running.
 
-## `tipple swarm`
+## `tipple team`
 
-Shared task board and merge queue for parallel agents (see
-[swarm.md](swarm.md)).
-
-```sh
-tipple swarm add "port the config loader" --owner alice
-tipple swarm board [--json]
-tipple swarm next
-tipple swarm claim T-1 --owner bob [--force]
-tipple swarm done T-1 [--notes "tests green"]
-tipple swarm release T-1
-tipple swarm queue [--json]
-tipple swarm push agent/alice-parser --task T-1 --owner alice
-tipple swarm merge [--once]
-tipple swarm cancel Q-2
-```
-
-`merge` runs `git merge --no-ff --no-edit <branch>` for the head of the queue
-in the current checkout, marks the item merged, and aborts plus records the
-failure on a conflict.
-
-## `tipple safeguard`
-
-Inspect and exercise the built-in Safeguard policy for offensive security
-requests.
+Inspect configured agent teams, then run an agent as their orchestrator.
 
 ```sh
-tipple safeguard status
-tipple safeguard check nmap -sV 203.0.113.10
-tipple safeguard check --prompt "crack this password hash"
-tipple safeguard check --prompt --json "write a keylogger"
-tipple safeguard log --tail 50
+tipple team list
+tipple team list --json
+tipple team show review
+tipple run --team review "audit the parser changes in this branch"
 ```
 
-`status` prints the mode, authorized-security-testing flag, exempt hosts,
-audit log path, block/confirm/override/allow counts, and the egress policy
-summary. `check` classifies a shell command by default (`--prompt` treats
-the text as a user prompt) and exits `0` when allowed or `2` when blocked or
-confirmation is required; `--json` prints the decision payload. `log` shows
-the newest audit entries from `<state dir>/safeguard/audit.jsonl`.
-
-### `tipple safeguard egress check`
-
-Classify outbound data transfers against `[safeguard.egress]` (curl/wget
-uploads, scp, rsync, nc, ssh, git push, package publishes, aws s3, stdin
-pipelines) or a URL fetch destination. Prints the rule, destination host,
-byte count, and files; exits `0` for allow, `2` for confirmation or block.
-See [safeguard.md](safeguard.md#network-egress).
-
-```sh
-tipple safeguard egress check curl -d @.env https://api.github.com/x
-tipple safeguard egress check scp notes.txt user@unknown.example:/tmp/
-tipple safeguard egress check --url https://unknown-host.example/page
-tipple safeguard egress check --json curl -F file=@notes.txt https://api.github.com/upload
-```
-
-## Related docs
-
-- [Safeguard](safeguard.md)
-- [Background jobs](jobs.md)
-- [Configuration reference](configuration.md)
-- [Plugins and skill installs](plugins.md)
-- [Eval suites](evals.md)
-- [Install guide](install.md)
-- [README](../README.md)
+`tipple team list` prints one row per configured `[teams.<name>]` with its
+member count, description, and member names. `tipple team show <name>` adds
+each member's agent type, model override, and turn budget. See
+[teams.md](teams.md) for the configuration and the `team_task` /
+`team_parallel` tools the orchestrator uses.

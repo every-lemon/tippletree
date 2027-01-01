@@ -17,6 +17,7 @@ pub mod quality;
 pub mod registry;
 pub mod review;
 pub mod rust_support;
+pub mod semantic;
 pub mod shell_session;
 pub mod snapshot;
 pub mod types;

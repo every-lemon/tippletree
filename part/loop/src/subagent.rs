@@ -68,14 +68,14 @@ pub struct SubagentTool {
     providers: BTreeMap<String, Arc<dyn Provider>>,
     tools: ToolRegistry,
     parent_sandbox: Arc<Sandbox>,
-    config: LoopConfig,
+    pub(crate) config: LoopConfig,
     cwd: PathBuf,
     sink: EventSink,
     cancel: Cancellation,
     parent_session: Option<Arc<Session>>,
     session_store: Arc<SessionStore>,
     custom_agents: BTreeMap<String, AgentDefinition>,
-    agent_types: Vec<String>,
+    pub(crate) agent_types: Vec<String>,
     description: String,
 }
 
@@ -90,7 +90,11 @@ impl SubagentTool {
         parent_session: Option<Arc<Session>>,
     ) -> Self {
         let parent_sandbox = parent_tools.sandbox().clone();
-        let tools = parent_tools.subset(None, &["task", "parallel_tasks"], parent_sandbox.clone());
+        let tools = parent_tools.subset(
+            None,
+            &["task", "parallel_tasks", "team_task", "team_parallel"],
+            parent_sandbox.clone(),
+        );
         let session_store = Arc::new(match &parent_session {
             Some(session) => session.store().clone(),
             None => SessionStore::default_store(),
@@ -300,18 +304,27 @@ impl Tool for SubagentTool {
     }
 }
 
-struct SubagentRun {
-    subagent_id: String,
-    kind_label: String,
-    final_text: String,
-    turns: usize,
-    input_tokens: u32,
-    output_tokens: u32,
-    cache_creation_input_tokens: u32,
-    cache_read_input_tokens: u32,
-    cost_usd: Option<f64>,
-    status: &'static str,
-    is_error: bool,
+pub(crate) struct SubagentRun {
+    pub(crate) subagent_id: String,
+    pub(crate) kind_label: String,
+    pub(crate) final_text: String,
+    pub(crate) turns: usize,
+    pub(crate) input_tokens: u32,
+    pub(crate) output_tokens: u32,
+    pub(crate) cache_creation_input_tokens: u32,
+    pub(crate) cache_read_input_tokens: u32,
+    pub(crate) cost_usd: Option<f64>,
+    pub(crate) status: &'static str,
+    pub(crate) is_error: bool,
+    pub(crate) history: Vec<Message>,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct SubagentOverrides {
+    pub model: Option<String>,
+    pub max_turns: Option<usize>,
+    pub role_note: Option<String>,
+    pub history: Vec<Message>,
 }
 
 impl SubagentTool {
@@ -321,6 +334,24 @@ impl SubagentTool {
         kind_text: &str,
         subagent_id: String,
         tool_name: &str,
+    ) -> Result<SubagentRun, ToolError> {
+        self.run_with(
+            prompt,
+            kind_text,
+            subagent_id,
+            tool_name,
+            SubagentOverrides::default(),
+        )
+        .await
+    }
+
+    pub(crate) async fn run_with(
+        &self,
+        prompt: &str,
+        kind_text: &str,
+        subagent_id: String,
+        tool_name: &str,
+        overrides: SubagentOverrides,
     ) -> Result<SubagentRun, ToolError> {
         let custom = self.custom_agents.get(kind_text).cloned();
         let builtin = if custom.is_none() {
@@ -335,7 +366,10 @@ impl SubagentTool {
             (None, Some(kind)) => kind.as_str().to_string(),
             (None, None) => kind_text.to_string(),
         };
-        let configured_model = self.config.subagent_models.get(&kind_label).cloned();
+        let configured_model = overrides
+            .model
+            .clone()
+            .or_else(|| self.config.subagent_models.get(&kind_label).cloned());
         let specific_model = match (&custom, builtin) {
             (Some(agent), _) => agent
                 .model
@@ -349,11 +383,15 @@ impl SubagentTool {
             .first()
             .map(|route| route.model.clone())
             .unwrap_or_else(|| self.config.model.clone());
-        let max_turns = self
-            .config
-            .subagent_type_max_turns
-            .get(&kind_label)
-            .copied()
+        let max_turns = overrides
+            .max_turns
+            .map(|turns| turns.max(1))
+            .or_else(|| {
+                self.config
+                    .subagent_type_max_turns
+                    .get(&kind_label)
+                    .copied()
+            })
             .unwrap_or(self.config.subagent_max_turns);
         let (system_prompt, read_only, tool_allowlist, permissions) = match (&custom, builtin) {
             (Some(agent), _) => {
@@ -390,6 +428,13 @@ impl SubagentTool {
             }
         };
 
+        let system_prompt = match &overrides.role_note {
+            Some(note) if !note.trim().is_empty() => {
+                format!("{system_prompt}\n\n{}", note.trim())
+            }
+            _ => system_prompt,
+        };
+
         let child_sandbox = Arc::new(self.parent_sandbox.subagent_view());
         let include_refs: Option<Vec<&str>> = match &tool_allowlist {
             Some(names) => Some(names.iter().map(String::as_str).collect()),
@@ -398,7 +443,7 @@ impl SubagentTool {
         };
         let mut child_registry = self.tools.subset(
             include_refs.as_deref(),
-            &["task", "parallel_tasks"],
+            &["task", "parallel_tasks", "team_task", "team_parallel"],
             child_sandbox,
         );
         for (tool, permission) in permissions {
@@ -456,7 +501,8 @@ impl SubagentTool {
             child_cancel_signal.cancel();
         });
         let timeout_secs = self.config.subagent_timeout_secs.max(1);
-        let messages = vec![Message::user(prompt)];
+        let mut messages = overrides.history;
+        messages.push(Message::user(prompt));
         let mut timed_out = false;
         let outcome = {
             let run_future = child_loop.run(messages, &child_sink, &child_cancel);
@@ -488,6 +534,7 @@ impl SubagentTool {
                 cost_usd: None,
                 status: "timeout",
                 is_error: true,
+                history: Vec::new(),
             });
         };
 
@@ -526,6 +573,7 @@ impl SubagentTool {
             cost_usd: outcome.cost_usd,
             status,
             is_error: status != "ok",
+            history: outcome.messages,
         })
     }
 }

@@ -96,6 +96,18 @@ pub struct GeneralConfig {
     pub editor: Option<String>,
     pub max_concurrent: usize,
     pub profile: Option<String>,
+    pub offline: bool,
+}
+
+pub fn offline_mode(config: &Config) -> bool {
+    if let Ok(value) = std::env::var("TIPPLETREE_OFFLINE") {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "1" | "true" | "yes" | "on" => return true,
+            "0" | "false" | "no" | "off" => return false,
+            _ => {}
+        }
+    }
+    config.general.offline
 }
 
 impl Default for GeneralConfig {
@@ -111,6 +123,7 @@ impl Default for GeneralConfig {
             editor: None,
             max_concurrent: 2,
             profile: None,
+            offline: false,
         }
     }
 }
@@ -498,6 +511,50 @@ impl Default for SubagentsConfig {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TeamMemberConfig {
+    pub name: String,
+    pub agent: String,
+    pub description: String,
+    pub model: Option<String>,
+    pub max_turns: Option<usize>,
+}
+
+impl Default for TeamMemberConfig {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            agent: "general".to_string(),
+            description: String::new(),
+            model: None,
+            max_turns: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TeamConfig {
+    pub description: String,
+    pub members: Vec<TeamMemberConfig>,
+}
+
+impl TeamConfig {
+    pub fn member(&self, name: &str) -> Option<&TeamMemberConfig> {
+        self.members
+            .iter()
+            .find(|member| member.name.eq_ignore_ascii_case(name))
+    }
+
+    pub fn member_names(&self) -> Vec<&str> {
+        self.members
+            .iter()
+            .map(|member| member.name.as_str())
+            .collect()
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SessionsConfig {
@@ -859,6 +916,34 @@ impl Default for ModelRolesConfig {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct SemanticSearchConfig {
+    pub enabled: bool,
+    pub backend: String,
+    pub base_url: Option<String>,
+    pub model: Option<String>,
+    pub max_file_bytes: usize,
+    pub chunk_lines: usize,
+    pub max_results: usize,
+    pub timeout_ms: u64,
+}
+
+impl Default for SemanticSearchConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            backend: "auto".to_string(),
+            base_url: None,
+            model: None,
+            max_file_bytes: 262_144,
+            chunk_lines: 40,
+            max_results: 10,
+            timeout_ms: 15_000,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Config {
     #[serde(default = "unversioned_config")]
     pub config_version: u32,
@@ -868,6 +953,8 @@ pub struct Config {
     pub mcp: McpConfig,
     pub compaction: CompactionConfig,
     pub subagents: SubagentsConfig,
+    #[serde(default)]
+    pub teams: BTreeMap<String, TeamConfig>,
     pub hooks: HooksConfig,
     pub review: ReviewConfig,
     pub safeguard: SafeguardConfig,
@@ -881,6 +968,7 @@ pub struct Config {
     pub issues: IssuesConfig,
     pub budget: BudgetConfig,
     pub roles: ModelRolesConfig,
+    pub semantic_search: SemanticSearchConfig,
     #[serde(default)]
     pub keys: BTreeMap<String, String>,
 }
@@ -895,6 +983,7 @@ impl Default for Config {
             mcp: McpConfig::default(),
             compaction: CompactionConfig::default(),
             subagents: SubagentsConfig::default(),
+            teams: BTreeMap::new(),
             hooks: HooksConfig::default(),
             review: ReviewConfig::default(),
             safeguard: SafeguardConfig::default(),
@@ -908,6 +997,7 @@ impl Default for Config {
             issues: IssuesConfig::default(),
             budget: BudgetConfig::default(),
             roles: ModelRolesConfig::default(),
+            semantic_search: SemanticSearchConfig::default(),
             keys: BTreeMap::new(),
         }
     }
@@ -1530,6 +1620,31 @@ mod tests {
     }
 
     #[test]
+    fn team_config_parses() {
+        let defaults = Config::default();
+        assert!(defaults.teams.is_empty());
+        let dir = TempDir::new("teams");
+        let path = dir.path.join("config.toml");
+        fs::write(
+            &path,
+            "[teams.review]\ndescription = \"review crew\"\n\n[[teams.review.members]]\nname = \"scout\"\nagent = \"explore\"\ndescription = \"maps the codebase\"\n\n[[teams.review.members]]\nname = \"critic\"\ndescription = \"finds bugs\"\nmodel = \"claude-haiku-4-5\"\nmax_turns = 3\n",
+        )
+        .unwrap();
+        let loaded = load_from(&path).unwrap();
+        let team = loaded.teams.get("review").unwrap();
+        assert_eq!(team.description, "review crew");
+        assert_eq!(team.member_names(), vec!["scout", "critic"]);
+        let scout = team.member("scout").unwrap();
+        assert_eq!(scout.agent, "explore");
+        assert_eq!(scout.description, "maps the codebase");
+        assert_eq!(scout.max_turns, None);
+        let critic = team.member("CRITIC").unwrap();
+        assert_eq!(critic.agent, "general");
+        assert_eq!(critic.model.as_deref(), Some("claude-haiku-4-5"));
+        assert_eq!(critic.max_turns, Some(3));
+    }
+
+    #[test]
     fn compaction_defaults_and_overrides_parse() {
         let defaults = Config::default();
         assert!(defaults.compaction.enabled);
@@ -1801,6 +1916,28 @@ model = "task-model"
             config.roles.tools["task"].model.as_deref(),
             Some("task-model")
         );
+    }
+
+    #[test]
+    fn semantic_search_config_parses() {
+        let defaults = Config::default().semantic_search;
+        assert!(defaults.enabled);
+        assert_eq!(defaults.backend, "auto");
+        assert_eq!(defaults.chunk_lines, 40);
+        assert_eq!(defaults.max_results, 10);
+        let config = crate::parse(
+            "[semantic_search]\nenabled = true\nbackend = \"ollama\"\nbase_url = \"http://127.0.0.1:11434\"\nmodel = \"nomic-embed-text\"\nchunk_lines = 24\nmax_results = 6\nmax_file_bytes = 4096\ntimeout_ms = 2500\n",
+            Path::new("config.toml"),
+        )
+        .unwrap();
+        let semantic = config.semantic_search;
+        assert_eq!(semantic.backend, "ollama");
+        assert_eq!(semantic.base_url.as_deref(), Some("http://127.0.0.1:11434"));
+        assert_eq!(semantic.model.as_deref(), Some("nomic-embed-text"));
+        assert_eq!(semantic.chunk_lines, 24);
+        assert_eq!(semantic.max_results, 6);
+        assert_eq!(semantic.max_file_bytes, 4096);
+        assert_eq!(semantic.timeout_ms, 2500);
     }
 
     #[test]
