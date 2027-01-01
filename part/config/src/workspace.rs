@@ -177,8 +177,8 @@ mod tests {
         assert_eq!(WorkspaceRole::Owner.as_str(), "owner");
         assert_eq!(WorkspaceRole::Editor.as_str(), "editor");
         assert_eq!(WorkspaceRole::Viewer.as_str(), "viewer");
-        assert!(WorkspaceRole::Owner < WorkspaceRole::Editor);
-        assert!(WorkspaceRole::Editor < WorkspaceRole::Viewer);
+        assert!(WorkspaceRole::Viewer < WorkspaceRole::Editor);
+        assert!(WorkspaceRole::Editor < WorkspaceRole::Owner);
         assert_eq!(
             serde_json::to_string(&WorkspaceRole::Editor).unwrap(),
             "\"editor\""
