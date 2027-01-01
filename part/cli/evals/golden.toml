@@ -44,7 +44,7 @@ id=$(basename "$session" .jsonl)
 [[cases.checks]]
 type = "command"
 command = "sh .golden/session-replay.sh"
-stdout_contains = '"version": 2'
+stdout_contains = '"version":2'
 
 [[cases]]
 name = "patch-tool"
