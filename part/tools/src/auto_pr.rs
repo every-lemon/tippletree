@@ -261,8 +261,7 @@ fn instructions_text(
 fn extract_url(text: &str) -> Option<String> {
     for token in text.split_whitespace() {
         if let Some(index) = token.find("https://") {
-            let candidate = token[index..]
-                .trim_end_matches(|ch: char| matches!(ch, '.' | ',' | ')' | ']' | '"' | '\''));
+            let candidate = token[index..].trim_end_matches(['.', ',', ')', ']', '"', '\'']);
             if !candidate.is_empty() {
                 return Some(candidate.to_string());
             }
@@ -657,7 +656,7 @@ fn finish(
         .and_then(|status| crate::signing::protection_summary(&status));
     match capture(&gh, &args, repo) {
         Ok((true, stdout, _)) => {
-            report.url = extract_url(&stdout).or_else(|| Some(stdout));
+            report.url = extract_url(&stdout).or(Some(stdout));
             Ok(report)
         }
         Ok((false, stdout, stderr)) => {

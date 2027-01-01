@@ -311,11 +311,11 @@ pub async fn run_long_session(
             if state
                 .config
                 .total_budget_usd
-                .map_or(false, |cap| state.total_cost_usd >= cap)
+                .is_some_and(|cap| state.total_cost_usd >= cap)
                 || state
                     .config
                     .turn_budget_usd
-                    .map_or(false, |cap| tick_cost >= cap)
+                    .is_some_and(|cap| tick_cost >= cap)
             {
                 stop_reason = "budget".to_string();
                 break;

@@ -214,6 +214,6 @@ async fn resumed_session_continues_from_saved_state() {
     let (sink, _rx) = tokio::sync::mpsc::unbounded_channel();
     let second = run_long_session(agent, first.history, options, sink, Cancellation::new()).await;
     assert_eq!(second.state.stop_reason.as_deref(), Some("goal_met"));
-    assert!(second.state.ticks >= first.state.ticks + 1);
+    assert!(second.state.ticks > first.state.ticks);
     let _ = std::fs::remove_dir_all(&dir);
 }

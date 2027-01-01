@@ -795,7 +795,7 @@ fn escape_html(text: &str) -> String {
         .replace('"', "&quot;")
 }
 
-pub fn render_html(reports: &[Value]) -> String {
+fn render_cards(reports: &[Value]) -> String {
     let mut cards = String::new();
     for report in reports {
         let repo = escape_html(report.get("repo").and_then(Value::as_str).unwrap_or("repo"));
@@ -860,6 +860,10 @@ pub fn render_html(reports: &[Value]) -> String {
 <h3>Hotspots</h3><ul class=\"hot\">{hotspot_rows}</ul></section>"
         ));
     }
+    cards
+}
+
+fn render_page(cards: &str, tail: &str) -> String {
     format!(
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
 <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
@@ -881,8 +885,16 @@ h1{{margin:0 0 24px;font-size:24px}}\
 .hot li:last-child{{border-bottom:0}}\
 .hot span{{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}\
 .hot b{{color:#8b93a3;font-weight:500;white-space:nowrap}}\
-</style></head><body><h1>Repository health</h1><div class=\"grid\">{cards}</div></body></html>"
+</style></head><body><h1>Repository health</h1><div class=\"grid\">{cards}</div>{tail}</body></html>"
     )
+}
+
+pub fn render_html(reports: &[Value]) -> String {
+    render_page(&render_cards(reports), "")
+}
+
+pub fn render_html_with_tail(reports: &[Value], tail: &str) -> String {
+    render_page(&render_cards(reports), tail)
 }
 
 #[cfg(test)]

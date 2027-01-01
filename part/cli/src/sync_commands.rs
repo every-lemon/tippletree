@@ -1,0 +1,897 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde::{Deserialize, Serialize};
+use tipple_config::Paths;
+
+use crate::{Output, SyncAction, SyncArgs};
+
+const SETTINGS_PREFIX: &str = "settings/";
+const SESSIONS_PREFIX: &str = "sessions/";
+const STATE_FILE: &str = "sync-state.json";
+const CONFLICT_SUFFIX: &str = ".sync-conflict";
+const REDACTED: &str = "<redacted>";
+const SECRET_KEYS: [&str; 5] = [
+    "api_key",
+    "bearer_token",
+    "github_token",
+    "linear_api_key",
+    "web_search_api_key",
+];
+const SECRET_TABLES: [&str; 2] = ["env", "headers"];
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncState {
+    #[serde(default)]
+    pub files: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatusReport {
+    pub remote: String,
+    pub branch: String,
+    pub clone: String,
+    pub local_files: usize,
+    pub remote_files: usize,
+    pub pending_pull: Vec<String>,
+    pub pending_push: Vec<String>,
+    pub last_synced: usize,
+}
+
+impl StatusReport {
+    fn text(&self) -> String {
+        let mut text = format!(
+            "remote: {}\nbranch: {}\nclone: {}\nlocal files: {}\nremote files: {}\npending pull: {}\npending push: {}\nlast synced files: {}",
+            self.remote,
+            self.branch,
+            self.clone,
+            self.local_files,
+            self.remote_files,
+            self.pending_pull.len(),
+            self.pending_push.len(),
+            self.last_synced
+        );
+        for item in &self.pending_pull {
+            text.push_str(&format!("\n  pull {item}"));
+        }
+        for item in &self.pending_push {
+            text.push_str(&format!("\n  push {item}"));
+        }
+        text
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SyncReport {
+    pub remote: String,
+    pub branch: String,
+    pub pulled: Vec<String>,
+    pub pushed: Vec<String>,
+    pub unchanged: usize,
+    pub conflicts: Vec<String>,
+}
+
+impl SyncReport {
+    fn text(&self) -> String {
+        let mut text = format!(
+            "remote: {} (branch {})\npulled: {}\npushed: {}\nunchanged: {}\nconflicts: {}",
+            self.remote,
+            self.branch,
+            self.pulled.len(),
+            self.pushed.len(),
+            self.unchanged,
+            self.conflicts.len()
+        );
+        for (label, items) in [("pulled", &self.pulled), ("pushed", &self.pushed)] {
+            for item in items {
+                text.push_str(&format!("\n  {label} {item}"));
+            }
+        }
+        for item in &self.conflicts {
+            text.push_str(&format!(
+                "\n  conflict {item} (local kept, remote copy saved)"
+            ));
+        }
+        text
+    }
+}
+
+struct SyncContext {
+    paths: Paths,
+    remote: String,
+    branch: String,
+    include_settings: bool,
+    include_sessions: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Direction {
+    Pull,
+    Push,
+    Both,
+}
+
+impl Direction {
+    fn allows_up(self) -> bool {
+        !matches!(self, Direction::Pull)
+    }
+
+    fn allows_down(self) -> bool {
+        !matches!(self, Direction::Push)
+    }
+}
+
+pub fn sync_command(args: SyncArgs) -> Output {
+    let paths = tipple_config::paths();
+    let config = tipple_config::load().unwrap_or_default();
+    let action = args.action.unwrap_or(SyncAction::Run);
+    if let SyncAction::Remote { url } = action {
+        return set_remote(&paths, &url);
+    }
+    let Some(remote) = config
+        .sync
+        .remote
+        .clone()
+        .filter(|value| !value.trim().is_empty())
+    else {
+        return Output::error(
+            "tipple sync: no sync remote configured; run `tipple sync remote <git-url>` first"
+                .to_string(),
+        );
+    };
+    let mut context = SyncContext {
+        paths,
+        remote: remote.trim().to_string(),
+        branch: config.sync.branch.clone(),
+        include_settings: config.sync.settings,
+        include_sessions: config.sync.sessions,
+    };
+    if context.branch.trim().is_empty() {
+        context.branch = "main".to_string();
+    }
+    match action {
+        SyncAction::Status => match status_report(&context) {
+            Ok(report) => {
+                if args.json {
+                    emit_json(&report)
+                } else {
+                    Output::ok(format!("{}\n", report.text()))
+                }
+            }
+            Err(err) => Output::error(format!("tipple sync: {err}")),
+        },
+        SyncAction::Pull | SyncAction::Push | SyncAction::Run => {
+            let direction = match action {
+                SyncAction::Pull => Direction::Pull,
+                SyncAction::Push => Direction::Push,
+                _ => Direction::Both,
+            };
+            match run_sync(&context, direction) {
+                Ok(report) => {
+                    if direction.allows_down() && !report.pulled.is_empty() {
+                        let _ = tipple_session::SessionStore::from_paths(&context.paths).reindex();
+                    }
+                    if args.json {
+                        emit_json(&report)
+                    } else {
+                        Output::ok(report.text())
+                    }
+                }
+                Err(err) => Output::error(format!("tipple sync: {err}")),
+            }
+        }
+        SyncAction::Remote { .. } => Output::error("tipple sync: unreachable".to_string()),
+    }
+}
+
+fn emit_json<T: Serialize>(report: &T) -> Output {
+    match serde_json::to_string_pretty(report) {
+        Ok(text) => Output::ok(format!("{text}\n")),
+        Err(err) => Output::error(format!("tipple sync: {err}")),
+    }
+}
+
+fn set_remote(paths: &Paths, url: &str) -> Output {
+    let trimmed = url.trim();
+    if trimmed.is_empty() {
+        return Output::error("tipple sync: remote url is empty".to_string());
+    }
+    let mut config = tipple_config::load_from(&paths.config_file).unwrap_or_default();
+    config.sync.remote = Some(trimmed.to_string());
+    match tipple_config::save_to(&config, &paths.config_file) {
+        Ok(()) => Output::ok(format!("sync remote set to {trimmed}\n")),
+        Err(err) => Output::error(format!("tipple sync: {err}")),
+    }
+}
+
+fn sync_repo_dir(paths: &Paths) -> PathBuf {
+    paths.state_dir.join("sync")
+}
+
+fn state_path(paths: &Paths) -> PathBuf {
+    paths.state_dir.join(STATE_FILE)
+}
+
+fn load_state(path: &Path) -> SyncState {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+fn save_state(path: &Path, state: &SyncState) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|err| format!("{}: {err}", parent.display()))?;
+    }
+    let text = serde_json::to_string_pretty(state).map_err(|err| err.to_string())?;
+    fs::write(path, text).map_err(|err| format!("{}: {err}", path.display()))
+}
+
+fn hash_bytes(bytes: &[u8]) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
+fn context(paths: &Paths, remote: &str, branch: &str) -> SyncContext {
+    SyncContext {
+        paths: paths.clone(),
+        remote: remote.to_string(),
+        branch: branch.to_string(),
+        include_settings: true,
+        include_sessions: true,
+    }
+}
+
+fn run_sync(ctx: &SyncContext, direction: Direction) -> Result<SyncReport, String> {
+    let dir = sync_repo_dir(&ctx.paths);
+    ensure_repo(&ctx.remote, &ctx.branch, &dir)?;
+    let mut report = reconcile(ctx, &dir, direction)?;
+    report.remote = ctx.remote.clone();
+    report.branch = ctx.branch.clone();
+    if direction.allows_up() && !report.pushed.is_empty() {
+        commit_and_push(&dir, &ctx.branch)?;
+    }
+    Ok(report)
+}
+
+fn status_report(ctx: &SyncContext) -> Result<StatusReport, String> {
+    let dir = sync_repo_dir(&ctx.paths);
+    let local = collect_local(ctx)?;
+    let repo = collect_repo(&dir, ctx);
+    let state = load_state(&state_path(&ctx.paths));
+    let mut pending_pull = Vec::new();
+    let mut pending_push = Vec::new();
+    for rel in local.keys().chain(repo.keys()).collect::<BTreeSet<_>>() {
+        let local_hash = local.get(rel).map(|bytes| hash_bytes(bytes));
+        let repo_hash = repo.get(rel).map(|bytes| hash_bytes(bytes));
+        if local_hash == repo_hash {
+            continue;
+        }
+        let last = state.files.get(rel);
+        match (&local_hash, &repo_hash) {
+            (Some(_), None) => pending_push.push(rel.clone()),
+            (None, Some(_)) => pending_pull.push(rel.clone()),
+            (Some(hash), Some(_)) if last == Some(hash) => pending_pull.push(rel.clone()),
+            (Some(_), Some(_)) => pending_push.push(rel.clone()),
+            (None, None) => {}
+        }
+    }
+    Ok(StatusReport {
+        remote: ctx.remote.clone(),
+        branch: ctx.branch.clone(),
+        clone: dir.display().to_string(),
+        local_files: local.len(),
+        remote_files: repo.len(),
+        pending_pull,
+        pending_push,
+        last_synced: state.files.len(),
+    })
+}
+
+fn reconcile(ctx: &SyncContext, dir: &Path, direction: Direction) -> Result<SyncReport, String> {
+    let local = collect_local(ctx)?;
+    let repo = collect_repo(dir, ctx);
+    let state_file = state_path(&ctx.paths);
+    let mut state = load_state(&state_file);
+    let mut report = SyncReport::default();
+    let mut names: BTreeSet<String> = BTreeSet::new();
+    names.extend(local.keys().cloned());
+    names.extend(repo.keys().cloned());
+    for rel in names {
+        let local_bytes = local.get(&rel);
+        let repo_bytes = repo.get(&rel);
+        let local_hash = local_bytes.map(|bytes| hash_bytes(bytes));
+        let repo_hash = repo_bytes.map(|bytes| hash_bytes(bytes));
+        if local_hash == repo_hash {
+            if let Some(hash) = local_hash {
+                state.files.insert(rel, hash);
+                report.unchanged += 1;
+            }
+            continue;
+        }
+        let last = state.files.get(&rel).cloned();
+        enum Action {
+            Up,
+            Down,
+            Conflict,
+            Idle,
+        }
+        let action = match (&local_hash, &repo_hash) {
+            (Some(_), None) => Action::Up,
+            (None, Some(_)) => Action::Down,
+            (Some(hash), Some(_)) if last.as_deref() == Some(hash.as_str()) => Action::Down,
+            (Some(_), Some(remote_hash)) if last.as_deref() == Some(remote_hash.as_str()) => {
+                Action::Up
+            }
+            (Some(_), Some(_)) => Action::Conflict,
+            (None, None) => Action::Idle,
+        };
+        match action {
+            Action::Idle => {}
+            Action::Up => {
+                if direction.allows_up() {
+                    let bytes = local
+                        .get(&rel)
+                        .ok_or_else(|| format!("missing local file {rel}"))?;
+                    write_repo_file(dir, &rel, bytes)?;
+                    if let Some(hash) = local_hash {
+                        state.files.insert(rel.clone(), hash);
+                    }
+                    report.pushed.push(rel);
+                }
+            }
+            Action::Down => {
+                if direction.allows_down() {
+                    let bytes = repo
+                        .get(&rel)
+                        .ok_or_else(|| format!("missing remote file {rel}"))?;
+                    write_local_file(ctx, &rel, bytes)?;
+                    if let Some(hash) = repo_hash {
+                        state.files.insert(rel.clone(), hash);
+                    }
+                    report.pulled.push(rel);
+                }
+            }
+            Action::Conflict => {
+                if direction.allows_down() {
+                    let bytes = repo
+                        .get(&rel)
+                        .ok_or_else(|| format!("missing remote file {rel}"))?;
+                    if let Some(target) = local_target(&ctx.paths, &rel) {
+                        let conflict_path = conflict_target(&target);
+                        if let Some(parent) = conflict_path.parent() {
+                            fs::create_dir_all(parent)
+                                .map_err(|err| format!("{}: {err}", parent.display()))?;
+                        }
+                        fs::write(&conflict_path, bytes)
+                            .map_err(|err| format!("{}: {err}", conflict_path.display()))?;
+                    }
+                }
+                if direction.allows_up() {
+                    let bytes = local
+                        .get(&rel)
+                        .ok_or_else(|| format!("missing local file {rel}"))?;
+                    write_repo_file(dir, &rel, bytes)?;
+                    if let Some(hash) = local_hash {
+                        state.files.insert(rel.clone(), hash);
+                    }
+                    report.pushed.push(rel.clone());
+                }
+                report.conflicts.push(rel);
+            }
+        }
+    }
+    save_state(&state_file, &state)?;
+    Ok(report)
+}
+
+fn conflict_target(target: &Path) -> PathBuf {
+    let mut name = target
+        .file_name()
+        .map(|value| value.to_os_string())
+        .unwrap_or_default();
+    name.push(CONFLICT_SUFFIX);
+    target.with_file_name(name)
+}
+
+fn write_repo_file(dir: &Path, rel: &str, bytes: &[u8]) -> Result<(), String> {
+    let target = safe_join(dir, rel)?;
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).map_err(|err| format!("{}: {err}", parent.display()))?;
+    }
+    fs::write(&target, bytes).map_err(|err| format!("{}: {err}", target.display()))
+}
+
+fn write_local_file(ctx: &SyncContext, rel: &str, bytes: &[u8]) -> Result<(), String> {
+    let Some(target) = local_target(&ctx.paths, rel) else {
+        return Ok(());
+    };
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).map_err(|err| format!("{}: {err}", parent.display()))?;
+    }
+    if rel == "settings/config.toml" {
+        let local_text = fs::read_to_string(&target).unwrap_or_default();
+        let remote_text = String::from_utf8_lossy(bytes).into_owned();
+        let merged = merge_config_text(&local_text, &remote_text)?;
+        return fs::write(&target, merged).map_err(|err| format!("{}: {err}", target.display()));
+    }
+    fs::write(&target, bytes).map_err(|err| format!("{}: {err}", target.display()))
+}
+
+fn safe_join(root: &Path, rel: &str) -> Result<PathBuf, String> {
+    let mut target = root.to_path_buf();
+    for part in rel.split('/') {
+        if part.is_empty() || part == "." || part == ".." {
+            return Err(format!("refusing sync path {rel}"));
+        }
+        target.push(part);
+    }
+    Ok(target)
+}
+
+fn local_target(paths: &Paths, rel: &str) -> Option<PathBuf> {
+    if let Some(rest) = rel.strip_prefix(SESSIONS_PREFIX) {
+        if rest.contains('/') {
+            return None;
+        }
+        return Some(paths.sessions_dir.join(rest));
+    }
+    let rest = rel.strip_prefix(SETTINGS_PREFIX)?;
+    if rest == "config.toml" {
+        return Some(paths.config_file.clone());
+    }
+    let mut target = paths.config_dir.clone();
+    for part in rest.split('/') {
+        if part.is_empty() || part == "." || part == ".." {
+            return None;
+        }
+        target.push(part);
+    }
+    Some(target)
+}
+
+fn collect_local(ctx: &SyncContext) -> Result<BTreeMap<String, Vec<u8>>, String> {
+    let mut files = BTreeMap::new();
+    if ctx.include_settings {
+        let config_dir = &ctx.paths.config_dir;
+        if ctx.paths.config_file.is_file() {
+            let text = fs::read_to_string(&ctx.paths.config_file)
+                .map_err(|err| format!("{}: {err}", ctx.paths.config_file.display()))?;
+            let redacted = redact_config_text(&text);
+            files.insert("settings/config.toml".to_string(), redacted.into_bytes());
+        }
+        for name in ["tui.toml", "memory.md"] {
+            let path = config_dir.join(name);
+            if let Ok(bytes) = fs::read(&path) {
+                files.insert(format!("settings/{name}"), bytes);
+            }
+        }
+        for dir in ["agents", "commands", "skills"] {
+            collect_dir(
+                &config_dir.join(dir),
+                &format!("settings/{dir}"),
+                &mut files,
+            );
+        }
+    }
+    if ctx.include_sessions {
+        if let Ok(entries) = fs::read_dir(&ctx.paths.sessions_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|value| value.to_str()) != Some("jsonl") {
+                    continue;
+                }
+                let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
+                    continue;
+                };
+                if name.ends_with(CONFLICT_SUFFIX) {
+                    continue;
+                }
+                if let Ok(bytes) = fs::read(&path) {
+                    files.insert(format!("{SESSIONS_PREFIX}{name}"), bytes);
+                }
+            }
+        }
+    }
+    Ok(files)
+}
+
+fn collect_dir(dir: &Path, prefix: &str, out: &mut BTreeMap<String, Vec<u8>>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
+            continue;
+        };
+        if name.ends_with(CONFLICT_SUFFIX) {
+            continue;
+        }
+        let rel = format!("{prefix}/{name}");
+        if path.is_dir() {
+            collect_dir(&path, &rel, out);
+        } else if let Ok(bytes) = fs::read(&path) {
+            out.insert(rel, bytes);
+        }
+    }
+}
+
+fn collect_repo(dir: &Path, ctx: &SyncContext) -> BTreeMap<String, Vec<u8>> {
+    let mut files = BTreeMap::new();
+    if dir.is_dir() {
+        for prefix in [SETTINGS_PREFIX, SESSIONS_PREFIX] {
+            if prefix == SETTINGS_PREFIX && !ctx.include_settings {
+                continue;
+            }
+            if prefix == SESSIONS_PREFIX && !ctx.include_sessions {
+                continue;
+            }
+            let root = dir.join(prefix.trim_end_matches('/'));
+            collect_repo_dir(&root, prefix.trim_end_matches('/'), &mut files);
+        }
+    }
+    files
+}
+
+fn collect_repo_dir(dir: &Path, prefix: &str, out: &mut BTreeMap<String, Vec<u8>>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
+            continue;
+        };
+        if name == ".git" || name.ends_with(CONFLICT_SUFFIX) {
+            continue;
+        }
+        let rel = format!("{prefix}/{name}");
+        if path.is_dir() {
+            collect_repo_dir(&path, &rel, out);
+        } else if let Ok(bytes) = fs::read(&path) {
+            out.insert(rel, bytes);
+        }
+    }
+}
+
+fn redact_config_text(text: &str) -> String {
+    let Ok(value) = toml::from_str::<toml::Value>(text) else {
+        return String::new();
+    };
+    let redacted = redact_value(value);
+    toml::to_string_pretty(&redacted).unwrap_or_default()
+}
+
+fn redact_value(value: toml::Value) -> toml::Value {
+    match value {
+        toml::Value::Table(table) => {
+            let mut out = toml::map::Map::new();
+            for (key, child) in table {
+                if SECRET_KEYS.contains(&key.as_str()) {
+                    out.insert(key, toml::Value::String(REDACTED.to_string()));
+                } else if SECRET_TABLES.contains(&key.as_str()) {
+                    out.insert(key, redact_all_values(child));
+                } else {
+                    out.insert(key, redact_value(child));
+                }
+            }
+            toml::Value::Table(out)
+        }
+        toml::Value::Array(items) => {
+            toml::Value::Array(items.into_iter().map(redact_value).collect())
+        }
+        other => other,
+    }
+}
+
+fn redact_all_values(value: toml::Value) -> toml::Value {
+    match value {
+        toml::Value::Table(table) => toml::Value::Table(
+            table
+                .into_iter()
+                .map(|(key, child)| (key, redact_all_values(child)))
+                .collect(),
+        ),
+        toml::Value::Array(items) => {
+            toml::Value::Array(items.into_iter().map(redact_all_values).collect())
+        }
+        _ => toml::Value::String(REDACTED.to_string()),
+    }
+}
+
+fn merge_config_text(local: &str, remote: &str) -> Result<String, String> {
+    let mut local_value: toml::Value = toml::from_str(local)
+        .map_err(|err| format!("local config.toml is not valid TOML: {err}"))?;
+    let remote_value: toml::Value = toml::from_str(remote)
+        .map_err(|err| format!("remote config.toml is not valid TOML: {err}"))?;
+    merge_tables(&mut local_value, &remote_value);
+    toml::to_string_pretty(&local_value).map_err(|err| err.to_string())
+}
+
+fn merge_tables(local: &mut toml::Value, remote: &toml::Value) {
+    let (Some(local_table), Some(remote_table)) = (local.as_table_mut(), remote.as_table()) else {
+        return;
+    };
+    for (key, remote_child) in remote_table {
+        if SECRET_KEYS.contains(&key.as_str()) || SECRET_TABLES.contains(&key.as_str()) {
+            continue;
+        }
+        match local_table.get_mut(key) {
+            Some(local_child) => {
+                if remote_child.is_table() {
+                    merge_tables(local_child, remote_child);
+                } else {
+                    *local_child = remote_child.clone();
+                }
+            }
+            None => {
+                local_table.insert(key.clone(), redact_value(remote_child.clone()));
+            }
+        }
+    }
+}
+
+fn git(dir: &Path, args: &[&str]) -> Result<String, String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .map_err(|err| format!("git {}: {err}", args.join(" ")))?;
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    } else {
+        Err(format!(
+            "git {} failed: {}",
+            args.join(" "),
+            String::from_utf8_lossy(&output.stderr).trim()
+        ))
+    }
+}
+
+fn ensure_repo(remote: &str, branch: &str, dir: &Path) -> Result<(), String> {
+    if !dir.join(".git").is_dir() {
+        fs::create_dir_all(dir).map_err(|err| format!("{}: {err}", dir.display()))?;
+        git(dir, &["init"])?;
+    }
+    let remotes = git(dir, &["remote"]).unwrap_or_default();
+    if remotes.lines().any(|line| line.trim() == "origin") {
+        git(dir, &["remote", "set-url", "origin", remote])?;
+    } else {
+        git(dir, &["remote", "add", "origin", remote])?;
+    }
+    let heads = git(dir, &["ls-remote", "--heads", "origin", branch]).unwrap_or_default();
+    if heads.trim().is_empty() {
+        let _ = git(dir, &["checkout", "-B", branch]);
+        return Ok(());
+    }
+    git(dir, &["fetch", "origin", branch])?;
+    git(
+        dir,
+        &["checkout", "-B", branch, &format!("origin/{branch}")],
+    )?;
+    Ok(())
+}
+
+fn commit_and_push(dir: &Path, branch: &str) -> Result<(), String> {
+    git(dir, &["add", "-A"])?;
+    let status = git(dir, &["status", "--porcelain"])?;
+    if !status.trim().is_empty() {
+        git(
+            dir,
+            &["commit", "-m", "Sync tippletree settings and sessions"],
+        )?;
+    }
+    git(dir, &["push", "origin", branch]).map(|_| ())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    fn temp_root(name: &str) -> PathBuf {
+        let id = COUNTER.fetch_add(1, Ordering::SeqCst);
+        let root =
+            std::env::temp_dir().join(format!("tipple-sync-{name}-{}-{id}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    fn fake_paths(root: &Path) -> Paths {
+        let config_dir = root.join("config");
+        let state_dir = root.join("state");
+        let sessions_dir = state_dir.join("sessions");
+        fs::create_dir_all(&config_dir).unwrap();
+        fs::create_dir_all(&sessions_dir).unwrap();
+        Paths {
+            portable: false,
+            config_file: config_dir.join("config.toml"),
+            config_dir,
+            sessions_dir,
+            update_staging_dir: state_dir.join("update"),
+            state_dir,
+        }
+    }
+
+    fn test_context(root: &Path, remote: &str) -> SyncContext {
+        context(&fake_paths(root), remote, "main")
+    }
+
+    fn git_available() -> bool {
+        Command::new("git")
+            .arg("--version")
+            .output()
+            .map(|out| out.status.success())
+            .unwrap_or(false)
+    }
+
+    #[test]
+    fn redacts_provider_keys_in_synced_config() {
+        let text =
+            "[providers.anthropic]\napi_key = \"sk-secret\"\n\n[general]\ntheme = \"dark\"\n";
+        let redacted = redact_config_text(text);
+        assert!(!redacted.contains("sk-secret"));
+        assert!(redacted.contains(REDACTED));
+        assert!(redacted.contains("dark"));
+    }
+
+    #[test]
+    fn redacts_mcp_env_and_headers() {
+        let text = "[mcp.servers.github]\ncommand = \"gh\"\nbearer_token = \"tok-1\"\n[mcp.servers.github.env]\nGITHUB_TOKEN = \"ghp_secret\"\n";
+        let redacted = redact_config_text(text);
+        assert!(!redacted.contains("tok-1"));
+        assert!(!redacted.contains("ghp_secret"));
+        assert!(redacted.contains("github"));
+    }
+
+    #[test]
+    fn merge_keeps_local_secrets_and_takes_remote_settings() {
+        let local =
+            "[providers.anthropic]\napi_key = \"sk-secret\"\n\n[general]\ntheme = \"light\"\n";
+        let remote =
+            "[providers.anthropic]\napi_key = \"<redacted>\"\n\n[general]\ntheme = \"dark\"\n";
+        let merged = merge_config_text(local, remote).unwrap();
+        assert!(merged.contains("sk-secret"));
+        assert!(merged.contains("dark"));
+    }
+
+    #[test]
+    fn pushes_new_local_files_into_the_repo() {
+        let root = temp_root("push");
+        let ctx = test_context(&root, "unused");
+        fs::write(ctx.paths.config_dir.join("memory.md"), "- remember\n").unwrap();
+        let dir = root.join("repo");
+        fs::create_dir_all(&dir).unwrap();
+        let report = reconcile(&ctx, &dir, Direction::Both).unwrap();
+        assert_eq!(report.pushed, vec!["settings/memory.md".to_string()]);
+        assert_eq!(
+            fs::read_to_string(dir.join("settings/memory.md")).unwrap(),
+            "- remember\n"
+        );
+        fs::write(ctx.paths.sessions_dir.join("s1.jsonl"), "{}\n").unwrap();
+        let report = reconcile(&ctx, &dir, Direction::Both).unwrap();
+        assert_eq!(report.pushed, vec!["sessions/s1.jsonl".to_string()]);
+        assert!(ctx.include_settings);
+    }
+
+    #[test]
+    fn pulls_new_remote_files_into_place() {
+        let root = temp_root("pull");
+        let ctx = test_context(&root, "unused");
+        let dir = root.join("repo");
+        fs::create_dir_all(dir.join("settings/agents")).unwrap();
+        fs::write(dir.join("settings/agents/reviewer.md"), "review\n").unwrap();
+        fs::write(dir.join("settings/memory.md"), "- remote note\n").unwrap();
+        fs::create_dir_all(dir.join("sessions")).unwrap();
+        fs::write(dir.join("sessions/remote.jsonl"), "{}\n").unwrap();
+        let report = reconcile(&ctx, &dir, Direction::Pull).unwrap();
+        assert!(report.pulled.contains(&"settings/memory.md".to_string()));
+        assert_eq!(
+            fs::read_to_string(ctx.paths.config_dir.join("agents/reviewer.md")).unwrap(),
+            "review\n"
+        );
+        assert_eq!(
+            fs::read_to_string(ctx.paths.sessions_dir.join("remote.jsonl")).unwrap(),
+            "{}\n"
+        );
+    }
+
+    #[test]
+    fn remote_change_wins_when_local_is_untouched() {
+        let root = temp_root("down");
+        let ctx = test_context(&root, "unused");
+        let dir = root.join("repo");
+        fs::create_dir_all(dir.join("settings")).unwrap();
+        fs::write(dir.join("settings/memory.md"), "v1\n").unwrap();
+        reconcile(&ctx, &dir, Direction::Both).unwrap();
+        fs::write(dir.join("settings/memory.md"), "v2\n").unwrap();
+        let report = reconcile(&ctx, &dir, Direction::Both).unwrap();
+        assert_eq!(report.pulled, vec!["settings/memory.md".to_string()]);
+        assert_eq!(
+            fs::read_to_string(ctx.paths.config_dir.join("memory.md")).unwrap(),
+            "v2\n"
+        );
+    }
+
+    #[test]
+    fn concurrent_edits_keep_local_and_save_a_conflict_copy() {
+        let root = temp_root("conflict");
+        let ctx = test_context(&root, "unused");
+        let dir = root.join("repo");
+        fs::create_dir_all(dir.join("settings")).unwrap();
+        fs::write(dir.join("settings/memory.md"), "v1\n").unwrap();
+        reconcile(&ctx, &dir, Direction::Both).unwrap();
+        fs::write(dir.join("settings/memory.md"), "remote v2\n").unwrap();
+        fs::write(ctx.paths.config_dir.join("memory.md"), "local v2\n").unwrap();
+        let report = reconcile(&ctx, &dir, Direction::Both).unwrap();
+        assert_eq!(report.conflicts, vec!["settings/memory.md".to_string()]);
+        assert_eq!(
+            fs::read_to_string(ctx.paths.config_dir.join("memory.md")).unwrap(),
+            "local v2\n"
+        );
+        assert_eq!(
+            fs::read_to_string(ctx.paths.config_dir.join("memory.md.sync-conflict")).unwrap(),
+            "remote v2\n"
+        );
+        assert_eq!(
+            fs::read_to_string(dir.join("settings/memory.md")).unwrap(),
+            "local v2\n"
+        );
+    }
+
+    #[test]
+    fn rejects_paths_that_escape_the_root() {
+        assert!(safe_join(Path::new("/tmp"), "../evil").is_err());
+        assert!(safe_join(Path::new("/tmp"), "settings/../evil").is_err());
+        assert!(safe_join(Path::new("/tmp"), "settings/memory.md").is_ok());
+    }
+
+    #[test]
+    fn git_round_trip_syncs_two_machines() {
+        if !git_available() {
+            return;
+        }
+        std::env::set_var("GIT_AUTHOR_NAME", "Tipple Test");
+        std::env::set_var("GIT_AUTHOR_EMAIL", "test@example.com");
+        std::env::set_var("GIT_COMMITTER_NAME", "Tipple Test");
+        std::env::set_var("GIT_COMMITTER_EMAIL", "test@example.com");
+        let root = temp_root("git");
+        let bare = root.join("remote.git");
+        fs::create_dir_all(&bare).unwrap();
+        git(&bare, &["init", "--bare", "--initial-branch", "main"]).unwrap();
+        let url = bare.to_string_lossy().into_owned();
+
+        let machine_a = test_context(&root.join("a"), &url);
+        fs::write(machine_a.paths.config_dir.join("memory.md"), "- from a\n").unwrap();
+        fs::write(
+            &machine_a.paths.config_file,
+            "[providers.anthropic]\napi_key = \"sk-secret\"\n",
+        )
+        .unwrap();
+        let report = run_sync(&machine_a, Direction::Both).unwrap();
+        assert!(!report.pushed.is_empty());
+        assert!(report.conflicts.is_empty());
+
+        let machine_b = test_context(&root.join("b"), &url);
+        let report = run_sync(&machine_b, Direction::Both).unwrap();
+        assert!(report.pulled.contains(&"settings/memory.md".to_string()));
+        assert_eq!(
+            fs::read_to_string(machine_b.paths.config_dir.join("memory.md")).unwrap(),
+            "- from a\n"
+        );
+        assert!(!fs::read_to_string(machine_b.paths.config_file)
+            .unwrap()
+            .contains("sk-secret"));
+    }
+}
