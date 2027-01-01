@@ -48,10 +48,10 @@ path = ""                            # default <state dir>/audit/tool-calls.json
 Read the log:
 
 ```sh
-tipple audit log                     # last 20 entries
-tipple audit log --tail 100
-tipple audit log --tool shell
-tipple audit log --json
+tipple audit-log                     # last 20 entries
+tipple audit-log --tail 100
+tipple audit-log --tool shell
+tipple audit-log --json
 ```
 
 The file is append-only JSON lines, so it can be tailed or shipped to

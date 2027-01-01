@@ -336,6 +336,22 @@ Actions: `quit`, `command_palette`, `new_tab`, `close_tab`, `next_tab`,
 `sessions_tab`, `jobs_tab`, and `open_file`. `tipple keys` lists the effective chords and `tipple keys set
 <action> <chord>` writes one to config.
 
+Three presets change the default chords while keeping the rest of the
+defaults: `vim` (leader `ctrl+w`, close tab `ctrl+q`, copy reply `ctrl+y`),
+`emacs` (palette `alt+x`, find `ctrl+s`, copy reply `alt+w`, help `ctrl+h`,
+sidebar `alt+b`), and `chrome` (help `f1`, sidebar `ctrl+shift+b`, copy reply
+`ctrl+shift+c`, palette `ctrl+shift+p`, clear `ctrl+shift+l`). Set one with
+`keys.preset = "vim"`, and individual `[keys]` entries still override the
+preset. `tipple keys preset list` prints the presets and
+`tipple keys preset <name|default>` switches or resets them. Function keys
+`f1` through `f12` are valid chords.
+
+```toml
+[keys]
+preset = "emacs"
+find = "ctrl+r"
+```
+
 ### Opening files in an editor
 
 Transcript file references — paths in `read`/`write`/`edit` tool cards,
@@ -507,7 +523,7 @@ permission = "allow"
 
 See [snapshots.md](snapshots.md).
 
-#### Lint and coverage: `[tools.lint]` and `[tools.coverage]`
+#### Lint, coverage, and audit: `[tools.lint]`, `[tools.coverage]`, `[tools.audit]`
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -516,8 +532,22 @@ See [snapshots.md](snapshots.md).
 | `lint.timeout` | milliseconds | `120000` | linter timeout |
 | `coverage.command` | string | `""` | override the auto-detected coverage command |
 | `coverage.timeout` | milliseconds | `120000` | coverage run timeout |
+| `audit.auto_after_edit` | bool | `false` | append `[audit]` findings when an edit touches a dependency manifest |
+| `audit.command` | string | `""` | override the auto-detected dependency audit command |
+| `audit.timeout` | milliseconds | `180000` | dependency audit run timeout |
 
 See [quality.md](quality.md).
+
+#### Tool output: `[tools.tool_output]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `compress` | bool | `true` | compress oversized tool results before they reach the model |
+| `max_chars` | integer | `20000` | character budget for one tool result; larger results are stored and compressed |
+| `head_lines` | integer | `80` | leading lines kept in the compressed result |
+| `tail_lines` | integer | `40` | trailing lines kept in the compressed result |
+
+See [tool-output.md](tool-output.md).
 
 #### Shell: `[tools.shell]`
 
@@ -872,6 +902,33 @@ stage_all = true
 sign = false
 ```
 
+### `[approval_push]`
+
+Forward `permission/request` approvals from `tipple serve --web` to a phone and
+let the phone approve or deny through the web client.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `enabled` | bool | `false` | send a push notification for each permission request |
+| `provider` | string | `"ntfy"` | `ntfy` (topic URL, headers + body) or `json` (JSON POST payload) |
+| `url` | string | `""` | ntfy topic URL such as `https://ntfy.sh/my-topic`, or a JSON webhook URL |
+| `public_url` | string | bind address | base URL reachable from the phone, used to build the approval link |
+| `timeout_secs` | integer | `0` | auto-deny after this many seconds; `0` waits forever |
+
+```toml
+[approval_push]
+enabled = true
+provider = "ntfy"
+url = "https://ntfy.sh/my-tippletree-topic"
+public_url = "http://192.168.1.20:8787"
+timeout_secs = 300
+```
+
+When no approval arrives before `timeout_secs`, the request is denied and the
+desktop client shows the resolution; the approval link and the phone page are
+served by the same `--web` server, so the phone must be able to reach
+`public_url`. Push delivery uses the `curl` binary.
+
 ### `[budget]`
 
 | Key | Type | Default | Meaning |
@@ -905,7 +962,9 @@ Written by the settings overlay (`Ctrl+,`). Keys:
 | `mouse` | bool | `true` | mouse capture |
 | `animations` | bool | `true` | shimmer and motion effects; `false` is reduced motion |
 | `wrap` | bool | `true` | wrap long transcript lines |
-| `notify` | bool | `true` | bell + OSC 777 notification when a long turn ends while unfocused |
+| `notify` | bool | `true` | OSC 777 notification when a long turn ends or an approval is needed while unfocused |
+| `notify_sound` | bool | `true` | ring the terminal bell with each notification |
+| `notify_command` | string | empty | shell command run on each notification, with `TIPPLETREE_NOTIFY_TITLE` and `TIPPLETREE_NOTIFY_BODY` set |
 
 ## Markdown definition files
 

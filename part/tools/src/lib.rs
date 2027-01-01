@@ -1,4 +1,5 @@
 pub mod ast;
+pub mod audit;
 pub mod auto_pr;
 pub mod bisect;
 pub mod builtins;
@@ -11,6 +12,7 @@ pub mod git_ops;
 pub mod issues;
 pub mod lsp_support;
 pub mod mcp;
+pub mod output;
 pub mod packages;
 pub mod pr_review;
 pub mod quality;
@@ -60,6 +62,7 @@ pub use mcp::{
     McpPromptCommand, McpPromptResult, McpReport, McpResource, McpResourceContent, McpResourceTool,
     McpTool, McpToolDefinition,
 };
+pub use output::{compress_output, CompressConfig, OutputStore, StoredOutput};
 pub use pr_review::{
     format_review_report, review_pr, PrReviewOptions, PrReviewReport, ReviewGroup, ReviewItem,
 };

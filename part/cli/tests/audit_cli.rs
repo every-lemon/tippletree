@@ -47,14 +47,14 @@ fn audit_log_prints_entries_and_filters_by_tool() {
     ];
     fs::write(&log, lines.join("\n") + "\n").unwrap();
 
-    let all = run_tipple(&root, &["audit", "log"]);
+    let all = run_tipple(&root, &["audit-log"]);
     assert!(all.status.success());
     let text = String::from_utf8_lossy(&all.stdout);
     assert!(text.contains("allow\tshell"), "log: {text}");
     assert!(text.contains("deny\twrite"), "log: {text}");
     assert!(text.contains("error=blocked"), "log: {text}");
 
-    let json = run_tipple(&root, &["audit", "log", "--json"]);
+    let json = run_tipple(&root, &["audit-log", "--json"]);
     assert!(json.status.success());
     let payload: serde_json::Value =
         serde_json::from_slice(&json.stdout).expect("audit log --json parses");
@@ -63,7 +63,7 @@ fn audit_log_prints_entries_and_filters_by_tool() {
     assert_eq!(entries[0]["tool"], "shell");
     assert_eq!(entries[1]["decision"], "deny");
 
-    let shell = run_tipple(&root, &["audit", "log", "--tool", "shell", "--tail", "1"]);
+    let shell = run_tipple(&root, &["audit-log", "--tool", "shell", "--tail", "1"]);
     assert!(shell.status.success());
     let text = String::from_utf8_lossy(&shell.stdout);
     assert!(text.contains("allow\tshell"), "filtered: {text}");

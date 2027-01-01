@@ -16,6 +16,11 @@ First release of TippleTree, a terminal coding agent.
   workspace by ignoring `allow_path` exceptions for writes and checking shell
   redirects and file-writing commands; subagents inherit the mode; documented
   in docs/safe-mode.md.
+- Explain hotkey: `Ctrl+Shift+E` (or `/explain [text]`, or `e` in visual mode)
+  sends the selected transcript blocks, the composer draft, or the last tool
+  command to the agent as an "Explain this" prompt, fenced as code; while a
+  turn is streaming the prompt is placed in the composer, and the keybinding is
+  remappable as `explain_selection`.
 - Environment recipes: `.tippletree/env.md` markdown recipes (level-2 headings
   with fenced shell steps and descriptions) load from the workspace or nearest
   ancestor, are listed compactly in the agent system prompt, and are exposed
@@ -26,6 +31,11 @@ First release of TippleTree, a terminal coding agent.
   `--list` lists every page name, and `--dir <path>` writes all pages as
   `NAME.1` files; the generated pages cover the live command tree and the
   install script writes them into `~/.local/share/man/man1`.
+- Keybinding presets: `vim`, `emacs`, and `chrome` profiles for the TUI via
+  `[keys] preset = "<name>"` (per-action overrides still win) or
+  `tipple keys preset list|<name>|default`; function keys `f1`–`f12` are
+  accepted in chords, and `tipple config set keys.preset <name>` validates the
+  preset name.
 - `tipple commit` with a built-in secret scan: blocks commits when the staged
   diff contains AWS keys, GitHub/Slack/Stripe/OpenAI/Anthropic/Google/npm
   tokens, JWTs, private key blocks, or high-entropy `password`/`token`/`secret`
@@ -35,6 +45,15 @@ First release of TippleTree, a terminal coding agent.
   `git_commit`; app-server `commit/scan` and `commit/create` with
   `commit/scanned` and `commit/finished` notifications; `[commit]` config
   (`scan_secrets`, `allow_secrets`, `stage_all`, `sign`).
+- Approval forwarding to a phone: `tipple serve --web` registers each
+  `permission/request` as a forwarded approval, pushes its mobile `/approve`
+  link through an ntfy topic or generic JSON webhook (`[approval_push]`
+  `enabled`, `provider`, `url`, `public_url`, `timeout_secs`), and serves
+  `/approve`, `GET|POST /api/approval`, and `GET /api/approvals` so the phone
+  can Approve once, Always allow, or Deny through the same approval gate; the
+  desktop approval modal shows the phone link and push status, expires
+  unanswered approvals as a deny, and streams `approval/pending`,
+  `approval/pushed`, and `approval/resolved` events.
 - OS keychain for API keys and config profiles: `tipple auth set` stores keys in libsecret (`secret-tool`) or the macOS Keychain with a `0600` `secrets.toml` fallback, `auth status|remove|migrate` report and manage sources, and plaintext keys move out of `config.toml`; named profiles (`profiles/<name>.toml` overlays) switch per project via `.tippletree/profile`, `--profile`, or `general.profile` with `tipple config profile list|show|create|use|off|set|delete`; TUI, chat, and `tipple serve` hot-reload config edits with validation, keeping the last good config and reporting invalid edits (`config/reloaded` / `config/error`).
 - Semantic code search: `semantic_search` tool, `tipple search --semantic <query>` (`--rebuild`, `--json`), and a semantic mode toggle in the TUI search overlay; symbol-aware code chunking, a lazy incremental index under the state directory keyed by canonical repo (gitignored, binary, symlink, and oversized files skipped), optional local embeddings via Ollama/llama.cpp with a deterministic offline token/symbol ranking fallback, and `[semantic_search]` config.
 - Role-based model routing (`[roles]`): planner, coder, summariser, and subagent defaults plus per-tool overrides, provider/model/reasoning route selection, ordered fallback chains with short backoff for rate limits/5xx/timeouts/context overflow, non-fallback auth reporting, cost-aware summariser defaults, `tipple models roles`, and role details in `tipple config show`.
@@ -113,7 +132,8 @@ First release of TippleTree, a terminal coding agent.
 - File checkpoints: `tipple undo [--list|--all] [--session <id>]`.
 - Global `--agent`, `--demo`, and `--theme` flags.
 - Subagents: `task`/`parallel_tasks` child runs with parent-linked sessions, final-report-only return, configurable max turns/timeout, nesting depth cutoff, sandbox/permission narrowing, child usage/cost folded into parent totals, streamed TUI cards, `tipple run` stderr status lines, app-server events, `/subagents` in chat, and `tipple run --subagent <agent>`.
-- Policy presets and tool-call audit log: `[policy] preset = "strict" | "balanced" | "yolo"` sets a baseline of tool permissions, Safeguard mode, subagents, and auto-PR (applied at load after profiles, explicit settings win); `[audit]` writes every tool call with its allow/ask/deny decision, session, truncated arguments, and denial reason to JSONL, read back with `tipple audit log [--tail N] [--tool NAME] [--json]`.
+- Policy presets and tool-call audit log: `[policy] preset = "strict" | "balanced" | "yolo"` sets a baseline of tool permissions, Safeguard mode, subagents, and auto-PR (applied at load after profiles, explicit settings win); `[audit]` writes every tool call with its allow/ask/deny decision, session, truncated arguments, and denial reason to JSONL, read back with `tipple audit-log [--tail N] [--tool NAME] [--json]`.
+- Swarm mode: a file-backed shared task board (`T-N` tasks with status, owner, branch, notes) and a FIFO merge queue (`Q-N` items); `swarm_board` and `swarm_queue` agent tools, `tipple swarm board|add|claim|done|release|next|queue|push|merge|cancel`, and `tipple swarm merge` landing queued branches with `git merge --no-ff` while aborting and recording conflicts as failures.
 - Agent teams: named teammate rosters under `[teams.<name>]` with `[[teams.<name>.members]]` (`name`, `agent` type, `description`, `model`, `max_turns`); the loop registers `team_task` (dispatch to one teammate, which keeps its conversation between calls unless `reset=true`) and `team_parallel` (concurrent members capped by `subagents.max_parallel`), builds the roster into the orchestrator's system prompt, and adds `tipple run --team <name>` plus `tipple team list|show`.
 - User-defined agents (`agents/*.md` with name/description/model/provider/tools/mode/permissions frontmatter) and custom slash commands (`commands/*.md` with description/agent/model and `$ARGUMENTS`/`$1` placeholders), with `tipple agent list|show`, project-over-global precedence, warning-only handling of bad/duplicate files, and resolution in TUI, chat, and `tipple run /name args`.
 - MCP support: `[mcp.<name>]` stdio and streamable HTTP server config (legacy `[mcp.servers.<name>]` also accepted), namespaced `mcp__<server>__<tool>` registration with schema passthrough and permission/sandbox gating, per-server timeouts, clean shutdown, and `tipple mcp list|add|remove|test` CLI commands.
@@ -173,6 +193,13 @@ First release of TippleTree, a terminal coding agent.
 
 ### TUI
 
+- Notifications and sound: the TUI sends an OSC 777 desktop notification and
+  rings the terminal bell when a long turn finishes or a tool approval is
+  requested while the terminal is unfocused; `tui.toml` gains `notify_sound`
+  and `notify_command` (with `TIPPLETREE_NOTIFY_TITLE`/`TIPPLETREE_NOTIFY_BODY`
+  in the command environment), the settings overlay toggles notification
+  sound, and `tipple notify [--title T] [--no-bell] <message>` sends the same
+  notification from scripts and hooks.
 - Streaming transcript with markdown rendering, syntax-highlighted code,
   collapsible reasoning, tool cards with status and elapsed time, and
   sticky-tail scrolling.
@@ -239,6 +266,13 @@ First release of TippleTree, a terminal coding agent.
   bound attempts with `--max-steps` and per-commit `--timeout-ms`, and return
   the culprit commit, patch excerpt, command steps, and `git revert` hint;
   documented in docs/bisect.md.
+- Tool output compression: the agent loop saves any tool result over
+  `[tools.tool_output] max_chars` (default 20,000) to the `tool-output` state
+  directory and hands the model a head/tail summary with the omitted line and
+  character counts plus the stored id; the new `tool_output` tool (default
+  allow) reads numbered line ranges, greps with a regex, or lists stored
+  outputs, and `head_lines`/`tail_lines`/`compress` tune the split;
+  documented in docs/tool-output.md.
 - Debugger-driven agent: DAP client over JSON/stdio with adapter detection
   for LLDB (`lldb-dap`/`lldb-vscode` for Rust/C/C++), debugpy for Python, and
   Node adapters; `debug_launch`, `debug_breakpoint`, `debug_step`,
@@ -264,6 +298,13 @@ First release of TippleTree, a terminal coding agent.
   output into structured issues or line coverage percentages, and support
   command overrides; `[tools.lint] auto_after_edit` appends `[lint]` issues to
   edit results; documented in docs/quality.md.
+- Dependency audit: `dependency_audit` built-in tool and `tipple audit`
+  (plus chat/TUI `/audit`) run `cargo audit`, `npm audit`, or `pip-audit`, or a
+  configured command, and return vulnerabilities sorted by severity with
+  advisory id, package, version, fixed versions, and links (`--fix`,
+  `--command`, `--json`); `[tools.audit] auto_after_edit` appends `[audit]`
+  findings when an edit touches a dependency manifest; documented in
+  docs/quality.md.
 - Snapshot sandbox: the `snapshot` tool and `tipple snapshot
   list|create|restore|delete` capture the workspace filesystem (skipping VCS
   and build directories) and restore it, removing files created since the

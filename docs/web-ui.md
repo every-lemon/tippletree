@@ -76,6 +76,10 @@ messages on the same stdio/duplex framing and exposes:
 | `POST /api/rpc` | required | Send one JSON-RPC request/response through the app-server |
 | `GET /api/events` | required | SSE stream of app-server notifications and server-to-client requests |
 | `POST /api/permission` | required | Answer a `permission/request` with `allow_once`, `always`, or `deny` |
+| `GET /approve` | public shell | Serve the mobile approval page (`?id=<approvalId>&token=<token>`) |
+| `GET /api/approval?id=<id>` | required | Read one forwarded approval (`approvalId`, `tool`, `input`, `status`, `decision`, `url`) |
+| `POST /api/approval` | required | Approve or deny a forwarded approval with `{"id", "decision"}` |
+| `GET /api/approvals` | required | List pending forwarded approvals |
 | `POST /api/review` | required | Answer a `review/request` with hunk choices |
 | `POST /api/second_opinion` | required | Answer a `second_opinion/request` with `resolved` or an override reason |
 | `POST /api/prompt` | required | Convenience prompt submission through `session/prompt` |
@@ -86,6 +90,49 @@ Tokens are accepted from `Authorization: Bearer <token>`,
 `tipple_token` cookie. API calls without a valid token receive `401`. Model
 output, tool output, paths, and diffs are written with DOM text nodes; the
 client never injects model output through `innerHTML`.
+
+## Approval forwarding to a phone
+
+Every `permission/request` that reaches the web server is also registered as a
+forwarded approval with its own short id (`apr-N`) and an approval URL built
+from the server address (or `[approval_push] public_url`). The desktop client
+keeps working as before and its approval modal now shows the phone link and
+the push status; the app-server approval gate accepts an answer from either
+client, whichever arrives first.
+
+When `[approval_push] enabled = true` and `url` is set, each forwarded
+approval triggers a push so the phone can answer without a terminal:
+
+- `provider = "ntfy"` POSTs the approval preview and link to an ntfy topic with
+  `Title`, `Click` (the approval page), `Actions` (a view button), `Priority`,
+  and `Tags` headers.
+- `provider = "json"` POSTs `{type, approvalId, requestId, tool, input,
+  sessionId, createdAt, expiresAt, url}` as `application/json` to a generic
+  webhook.
+
+Opening the link on the phone renders `/approve`, a small mobile page that
+fetches the pending approval through `/api/approval` and offers **Approve
+once**, **Always allow**, and **Deny**. The response is relayed to the same
+app-server approval gate, so the waiting tool call continues immediately, the
+desktop modal closes, and the transcript gets an `approval answered from
+phone` note. SSE events `approval/pending`, `approval/pushed`, and
+`approval/resolved` carry the same state to connected clients.
+
+```toml
+[approval_push]
+enabled = true
+provider = "ntfy"
+url = "https://ntfy.sh/my-tippletree-topic"
+public_url = "http://192.168.1.20:8787"
+timeout_secs = 300
+```
+
+Bind `tipple serve --web --host 0.0.0.0` (trusted LAN only) or use a tunnel so
+the phone can reach `public_url`. With `timeout_secs` set, unanswered
+approvals expire as a deny. The approval page uses the same access token as
+`/ui`, so the link is a bearer credential; anyone with the link can answer
+that one approval and reach the rest of the API, so keep the notification
+channel private.
 
 ## Exposure rules and security
 
