@@ -17,6 +17,7 @@ file by hand; rerun `tipple docs generate` after adding or changing a tool.
 | `debug_launch` | from config | Launch a debug session (LLDB for Rust/C/C++, debugpy for Python, js-debug for Node) and return the session id |
 | `debug_step` | allow | Resume or step a debug session: continue, next, stepIn, stepOut, or pause |
 | `debug_stop` | allow | Terminate the active debug session cleanly |
+| `dependency_audit` | allow | Run the project dependency audit (cargo audit, npm audit, pip-audit, or a configured command) and return known vulnerabilities with severity, fixed versions, and advisory links |
 | `edit` | from config | Replace an exact string in a file |
 | `git_blame` | allow | Show per-line git blame for a workspace file, optionally limited to a line range |
 | `git_branch` | ask | List, create, switch, rename, or delete git branches |
@@ -43,6 +44,7 @@ file by hand; rerun `tipple docs generate` after adding or changing a tool.
 | `issue_label` | from config | Add labels to a GitHub issue |
 | `issue_list` | from config | List or search issues from GitHub Issues or Linear |
 | `issue_show` | from config | Read one issue with its comments from GitHub Issues or Linear |
+| `issue_triage` | from config | Triage open issues: suggest labels, duplicates, an assignee, and a plan; dry run unless apply is true |
 | `lint` | allow | Run the project linter (cargo clippy, eslint, ruff, go vet, or a configured command) and return structured issues |
 | `lsp` | allow | Query language server diagnostics, hover, definition, or document symbols for TypeScript, Python, Go, or Rust files |
 | `package_add` | ask | Add a dependency with the project's package manager (cargo add, npm install, pnpm/yarn add, uv add, pip install plus requirements.txt), snapshotting the manifest and lockfile and rolling back on failure; needs confirm: true and an allowed permission prompt |
@@ -58,7 +60,11 @@ file by hand; rerun `tipple docs generate` after adding or changing a tool.
 | `semantic_search` | allow | Search code by meaning with a local chunk index (embeddings when a local model is configured, otherwise a deterministic token and symbol ranking) |
 | `shell` | from config | Run a shell command in the working directory; persistent mode keeps cwd, env, and shell state between calls |
 | `snapshot` | allow | Create, list, restore, or delete workspace filesystem snapshots for rolling back risky changes |
+| `swarm_board` | from config | Shared task board for parallel agents: add a task, list tasks, claim one, complete it, release it, or read the next open task |
+| `swarm_queue` | from config | FIFO merge queue for parallel agents: enqueue a finished branch, list the queue, read the next queued branch, or mark it merged, failed, or cancelled |
+| `test_run` | allow | Run the project's test runner (cargo test, vitest, jest, npm test, pytest, or go test) and return structured results with pass/fail counts and failing test names, files, lines, and messages |
 | `todo` | allow | Replace the agent's structured task list with items that have id, content, and status (pending, in_progress, completed) |
+| `tool_output` | allow | Read, search, or list the full text of tool output that was compressed before reaching the model |
 | `web_fetch` | from config | Fetch an HTTP(S) URL and return readable text with HTML stripped and output size capped |
 | `web_search` | ask | Search the public web and return structured results (title, url, snippet). Use web_fetch to read a result. |
 | `write` | from config | Write content to a file, creating parent directories as needed |

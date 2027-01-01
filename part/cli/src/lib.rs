@@ -3,6 +3,7 @@ pub mod attach_commands;
 pub mod chat;
 pub mod config_commands;
 pub mod docs_commands;
+pub mod docs_site;
 pub mod doctor;
 pub mod env_commands;
 pub mod eval_commands;
@@ -1284,6 +1285,17 @@ pub enum DocsAction {
     },
     #[command(about = "List the generated reference documents")]
     List,
+    #[command(about = "Build a static HTML docs site from the markdown docs")]
+    Site {
+        #[arg(long, default_value = "docs", help = "Documentation directory to read")]
+        dir: PathBuf,
+        #[arg(
+            long,
+            default_value = "site",
+            help = "Directory to write the HTML site into"
+        )]
+        out: PathBuf,
+    },
 }
 
 #[derive(Args, Debug)]

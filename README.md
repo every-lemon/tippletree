@@ -307,6 +307,7 @@ markdown answer.
 
 - [docs/commands.md](docs/commands.md) — every CLI command and flag with examples
 - [docs/reference/cli.md](docs/reference/cli.md) — generated CLI, tool, and slash-command reference (`tipple docs generate`, checked with `tipple docs check`)
+- `tipple docs site` — build a browsable static HTML site from these docs (`--out site`)
 - [docs/plugins.md](docs/plugins.md) — skill installs and the plugin manifest format
 - [docs/evals.md](docs/evals.md) — eval suites, checks, and regression workflow
 - [docs/configuration.md](docs/configuration.md) — full config.toml, tui.toml, and state layout reference

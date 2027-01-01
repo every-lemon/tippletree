@@ -344,15 +344,9 @@ fn check_links(
 fn documented_commands(content: &str) -> Vec<String> {
     let mut names = Vec::new();
     for line in content.lines() {
-        let trimmed = line.trim();
-        let Some(after_hashes) = trimmed.strip_prefix('#') else {
-            continue;
-        };
-        let heading = after_hashes.trim_start_matches('#').trim();
-        for part in heading.split('`').skip(1).step_by(2) {
+        for part in line.split('`').skip(1).step_by(2) {
             let part = part.trim();
             if part == "tipple" {
-                names.push(String::new());
                 continue;
             }
             let Some(rest) = part.strip_prefix("tipple ") else {
@@ -535,6 +529,7 @@ pub fn docs_command(args: DocsArgs) -> Output {
         None | Some(DocsAction::List) => list_docs(),
         Some(DocsAction::Generate { dir }) => generate_docs(&dir),
         Some(DocsAction::Check { dir, json }) => check_command(&dir, json),
+        Some(DocsAction::Site { dir, out }) => crate::docs_site::site_command(&dir, &out),
     }
 }
 
