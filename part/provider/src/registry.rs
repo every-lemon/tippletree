@@ -371,7 +371,6 @@ mod tests {
             safe_mode: Default::default(),
             telemetry: Default::default(),
             second_opinion: Default::default(),
-            review_bots: Default::default(),
             auto_pr: Default::default(),
             pr_review: Default::default(),
             ci_watch: Default::default(),
