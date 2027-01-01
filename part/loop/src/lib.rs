@@ -10,6 +10,7 @@ pub mod handoff;
 pub mod hooks;
 pub mod long_session;
 pub mod pool;
+pub mod replay;
 pub mod routing;
 pub mod second_opinion;
 pub mod skills;
