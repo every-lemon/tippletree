@@ -1,10 +1,11 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
@@ -103,6 +104,115 @@ pub async fn serve_web_with(
 
 const EVENT_HISTORY: usize = 512;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum TaskStatus {
+    Queued,
+    Running,
+    Completed,
+    Failed,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TaskRecord {
+    id: String,
+    prompt: String,
+    cwd: Option<String>,
+    status: TaskStatus,
+    session_id: Option<String>,
+    result: Option<Value>,
+    error: Option<String>,
+    created_at: u64,
+}
+
+#[derive(Debug, Default)]
+struct TaskStore {
+    next_id: u64,
+    tasks: BTreeMap<String, TaskRecord>,
+}
+
+impl TaskStore {
+    fn enqueue(&mut self, prompt: String, cwd: Option<String>) -> TaskRecord {
+        self.next_id += 1;
+        let id = format!("task-{}", self.next_id);
+        let record = TaskRecord {
+            id: id.clone(),
+            prompt,
+            cwd,
+            status: TaskStatus::Queued,
+            session_id: None,
+            result: None,
+            error: None,
+            created_at: now_millis(),
+        };
+        self.tasks.insert(id, record.clone());
+        record
+    }
+
+    fn counts(&self) -> Value {
+        let mut counts = BTreeMap::<&str, u64>::new();
+        for status in [
+            TaskStatus::Queued,
+            TaskStatus::Running,
+            TaskStatus::Completed,
+            TaskStatus::Failed,
+        ] {
+            counts.insert(
+                match status {
+                    TaskStatus::Queued => "queued",
+                    TaskStatus::Running => "running",
+                    TaskStatus::Completed => "completed",
+                    TaskStatus::Failed => "failed",
+                },
+                0,
+            );
+        }
+        for task in self.tasks.values() {
+            let key = match task.status {
+                TaskStatus::Queued => "queued",
+                TaskStatus::Running => "running",
+                TaskStatus::Completed => "completed",
+                TaskStatus::Failed => "failed",
+            };
+            if let Some(count) = counts.get_mut(key) {
+                *count += 1;
+            }
+        }
+        json!(counts)
+    }
+}
+
+fn now_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+async fn bridge_call(
+    in_tx: &mpsc::UnboundedSender<String>,
+    pending: &Arc<Mutex<HashMap<String, oneshot::Sender<Value>>>>,
+    request_id: String,
+    method: &str,
+    params: Value,
+) -> io::Result<Value> {
+    let id = Value::String(request_id);
+    let message = json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "method": method,
+        "params": params,
+    });
+    let (tx, rx) = oneshot::channel();
+    pending.lock().unwrap().insert(id_key(&id), tx);
+    in_tx
+        .send(message.to_string())
+        .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "app-server closed"))?;
+    rx.await
+        .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "app-server closed"))
+}
+
 #[derive(Debug, Clone)]
 struct EventRecord {
     id: u64,
@@ -116,6 +226,8 @@ struct Bridge {
     events: broadcast::Sender<Value>,
     numbered_events: broadcast::Sender<EventRecord>,
     event_history: Arc<Mutex<VecDeque<EventRecord>>>,
+    tasks: Arc<Mutex<TaskStore>>,
+    task_tx: mpsc::UnboundedSender<String>,
     pending: Arc<Mutex<HashMap<String, oneshot::Sender<Value>>>>,
     relay: Arc<ApprovalRelay>,
     next_id: AtomicU64,
@@ -198,6 +310,94 @@ impl Bridge {
             events.clone(),
         ));
         let relay_for_reader = relay.clone();
+        let tasks = Arc::new(Mutex::new(TaskStore::default()));
+        let (task_tx, mut task_rx) = mpsc::unbounded_channel::<String>();
+        {
+            let tasks = tasks.clone();
+            let in_tx = in_tx.clone();
+            let pending = pending.clone();
+            tokio::spawn(async move {
+                let mut call_id = 0u64;
+                while let Some(task_id) = task_rx.recv().await {
+                    let (prompt, cwd) = {
+                        let mut store = tasks.lock().unwrap();
+                        let Some(task) = store.tasks.get_mut(&task_id) else {
+                            continue;
+                        };
+                        task.status = TaskStatus::Running;
+                        (task.prompt.clone(), task.cwd.clone())
+                    };
+                    let cwd = cwd.unwrap_or_else(|| {
+                        std::env::current_dir()
+                            .map(|path| path.display().to_string())
+                            .unwrap_or_else(|_| ".".to_string())
+                    });
+                    call_id += 1;
+                    let session_response = bridge_call(
+                        &in_tx,
+                        &pending,
+                        format!("headless-{task_id}-{call_id}-new"),
+                        "session/new",
+                        json!({"cwd": cwd}),
+                    )
+                    .await;
+                    let session_id = match session_response {
+                        Ok(value) => match session_id_from_response(&value) {
+                            Some(session_id) => session_id,
+                            None => {
+                                let message = rpc_error_message(&value);
+                                let mut store = tasks.lock().unwrap();
+                                if let Some(task) = store.tasks.get_mut(&task_id) {
+                                    task.status = TaskStatus::Failed;
+                                    task.error = Some(message);
+                                }
+                                continue;
+                            }
+                        },
+                        Err(err) => {
+                            let mut store = tasks.lock().unwrap();
+                            if let Some(task) = store.tasks.get_mut(&task_id) {
+                                task.status = TaskStatus::Failed;
+                                task.error = Some(err.to_string());
+                            }
+                            continue;
+                        }
+                    };
+                    {
+                        let mut store = tasks.lock().unwrap();
+                        if let Some(task) = store.tasks.get_mut(&task_id) {
+                            task.session_id = Some(session_id.clone());
+                        }
+                    }
+                    call_id += 1;
+                    let prompt_response = bridge_call(
+                        &in_tx,
+                        &pending,
+                        format!("headless-{task_id}-{call_id}-prompt"),
+                        "session/prompt",
+                        json!({"sessionId": session_id, "input": prompt}),
+                    )
+                    .await;
+                    let mut store = tasks.lock().unwrap();
+                    if let Some(task) = store.tasks.get_mut(&task_id) {
+                        match prompt_response {
+                            Ok(value) if value.get("error").is_none() => {
+                                task.status = TaskStatus::Completed;
+                                task.result = value.get("result").cloned();
+                            }
+                            Ok(value) => {
+                                task.status = TaskStatus::Failed;
+                                task.error = Some(rpc_error_message(&value));
+                            }
+                            Err(err) => {
+                                task.status = TaskStatus::Failed;
+                                task.error = Some(err.to_string());
+                            }
+                        }
+                    }
+                }
+            });
+        }
         tokio::spawn(async move {
             let mut reader = BufReader::new(bridge_read);
             let mut line = String::new();
@@ -236,6 +436,8 @@ impl Bridge {
             events,
             numbered_events,
             event_history,
+            tasks,
+            task_tx,
             pending,
             relay,
             next_id: AtomicU64::new(1),
@@ -293,6 +495,23 @@ impl Bridge {
 
 fn id_key(id: &Value) -> String {
     serde_json::to_string(id).unwrap_or_else(|_| "null".to_string())
+}
+
+fn session_id_from_response(value: &Value) -> Option<String> {
+    value
+        .get("result")
+        .and_then(|result| result.get("sessionId"))
+        .and_then(Value::as_str)
+        .map(str::to_string)
+}
+
+fn rpc_error_message(value: &Value) -> String {
+    value
+        .get("error")
+        .and_then(|error| error.get("message"))
+        .and_then(Value::as_str)
+        .unwrap_or("app-server request failed")
+        .to_string()
 }
 
 struct HttpRequest {
@@ -477,6 +696,27 @@ fn authorized(req: &HttpRequest, token: &str) -> bool {
     request_token(req)
         .map(|candidate| token_equal(&candidate, token))
         .unwrap_or(false)
+}
+
+impl Bridge {
+    fn enqueue_task(&self, prompt: String, cwd: Option<String>) -> TaskRecord {
+        let task = self.tasks.lock().unwrap().enqueue(prompt, cwd);
+        let _ = self.task_tx.send(task.id.clone());
+        task
+    }
+
+    fn task(&self, id: &str) -> Option<TaskRecord> {
+        self.tasks.lock().unwrap().tasks.get(id).cloned()
+    }
+
+    fn list_tasks(&self) -> Value {
+        let store = self.tasks.lock().unwrap();
+        json!({"tasks": store.tasks.values().cloned().collect::<Vec<_>>()})
+    }
+
+    fn task_counts(&self) -> Value {
+        self.tasks.lock().unwrap().counts()
+    }
 }
 
 async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result<()> {
@@ -750,6 +990,7 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
                 "jobs".to_string(),
                 jobs.get("jobs").cloned().unwrap_or_else(|| json!([])),
             );
+            object.insert("tasks".to_string(), bridge.task_counts());
         }
         return write_json(&mut writer, 200, status).await;
     }
@@ -770,6 +1011,56 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
         return match bridge.request("session/prompt", params).await {
             Ok(response) => write_json(&mut writer, 200, response).await,
             Err(err) => write_json(&mut writer, 502, json!({"error": err.to_string()})).await,
+        };
+    }
+    if path == "/tasks" {
+        if !authorized(&req, &bridge.token) {
+            return write_json(&mut writer, 401, json!({"error": "unauthorized"})).await;
+        }
+        if req.method == "GET" {
+            return write_json(&mut writer, 200, bridge.list_tasks()).await;
+        }
+        if req.method == "POST" {
+            let Some(body) = req.body_json() else {
+                return write_json(&mut writer, 400, json!({"error": "invalid json"})).await;
+            };
+            let prompt = body
+                .get("prompt")
+                .or_else(|| body.get("input"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .unwrap_or_default()
+                .to_string();
+            if prompt.is_empty() {
+                return write_json(&mut writer, 400, json!({"error": "prompt is required"})).await;
+            }
+            let cwd = body.get("cwd").and_then(Value::as_str).map(str::to_string);
+            let task = bridge.enqueue_task(prompt, cwd);
+            return write_json(&mut writer, 202, json!(task)).await;
+        }
+        return write_json(&mut writer, 405, json!({"error": "method not allowed"})).await;
+    }
+    if let Some(rest) = path.strip_prefix("/tasks/") {
+        if !authorized(&req, &bridge.token) {
+            return write_json(&mut writer, 401, json!({"error": "unauthorized"})).await;
+        }
+        if req.method != "GET" {
+            return write_json(&mut writer, 405, json!({"error": "method not allowed"})).await;
+        }
+        if let Some(task_id) = rest.strip_suffix("/events") {
+            if bridge.task(task_id).is_none() {
+                return write_json(&mut writer, 404, json!({"error": "task not found"})).await;
+            }
+            let last_event_id = req
+                .headers
+                .get("last-event-id")
+                .or_else(|| req.query.get("last_event_id"))
+                .and_then(|value| value.trim().parse::<u64>().ok());
+            return stream_task_sse(&mut writer, &bridge, task_id, last_event_id).await;
+        }
+        return match bridge.task(rest) {
+            Some(task) => write_json(&mut writer, 200, json!(task)).await,
+            None => write_json(&mut writer, 404, json!({"error": "task not found"})).await,
         };
     }
     write_json(&mut writer, 404, json!({"error": "not found"})).await
@@ -863,6 +1154,85 @@ async fn stream_sse(
                 match event {
                     Ok(record) => {
                         if record.id <= last_sent {
+                            continue;
+                        }
+                        if write_sse_record(writer, &record).await.is_err() {
+                            break;
+                        }
+                        last_sent = record.id;
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
+            }
+            _ = ping.tick() => {
+                if writer.write_all(b": ping\n\n").await.is_err() {
+                    break;
+                }
+                if writer.flush().await.is_err() {
+                    break;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn event_session_id(record: &EventRecord) -> Option<&str> {
+    record
+        .value
+        .get("params")
+        .and_then(|params| params.get("sessionId"))
+        .and_then(Value::as_str)
+}
+
+async fn stream_task_sse(
+    writer: &mut tokio::net::tcp::OwnedWriteHalf,
+    bridge: &Bridge,
+    task_id: &str,
+    last_event_id: Option<u64>,
+) -> io::Result<()> {
+    let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-cache, no-transform\r\nConnection: keep-alive\r\nX-Accel-Buffering: no\r\nX-Content-Type-Options: nosniff\r\n\r\n";
+    writer.write_all(head.as_bytes()).await?;
+    writer
+        .write_all(b"event: ready\ndata: {\"ok\":true}\n\n")
+        .await?;
+    writer.flush().await?;
+    let mut rx = bridge.numbered_events.subscribe();
+    let mut last_sent = last_event_id.unwrap_or(0);
+    let session_id = bridge.task(task_id).and_then(|task| task.session_id);
+    if let (Some(last_event_id), Some(session_id)) = (last_event_id, session_id) {
+        let replay: Vec<EventRecord> = bridge
+            .event_history
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|record| {
+                record.id > last_event_id && event_session_id(record) == Some(session_id.as_str())
+            })
+            .cloned()
+            .collect();
+        for record in replay {
+            if write_sse_record(writer, &record).await.is_err() {
+                return Ok(());
+            }
+            last_sent = record.id;
+        }
+    }
+    let mut ping = tokio::time::interval(std::time::Duration::from_secs(15));
+    ping.tick().await;
+    loop {
+        tokio::select! {
+            event = rx.recv() => {
+                match event {
+                    Ok(record) => {
+                        if record.id <= last_sent {
+                            continue;
+                        }
+                        let Some(session_id) = bridge.task(task_id).and_then(|task| task.session_id) else {
+                            continue;
+                        };
+                        if event_session_id(&record) != Some(session_id.as_str()) {
                             continue;
                         }
                         if write_sse_record(writer, &record).await.is_err() {
@@ -1538,6 +1908,119 @@ mod tests {
         assert!(!authorized(&req, "other"));
         let anonymous = request_with(HashMap::new(), HashMap::new());
         assert!(!authorized(&anonymous, "good"));
+    }
+
+    #[tokio::test]
+    async fn headless_tasks_run_prompt_and_report_status() {
+        let (handle, dir) = start_test_server().await;
+        let (status, _, _) = http_request(
+            handle.addr,
+            "POST",
+            "/tasks",
+            None,
+            Some(r#"{"prompt":"missing auth"}"#),
+        )
+        .await;
+        assert_eq!(status, 401);
+        let (status, _, _) = http_request(
+            handle.addr,
+            "POST",
+            "/tasks",
+            Some("test-token"),
+            Some(r#"{"prompt":"   "}"#),
+        )
+        .await;
+        assert_eq!(status, 400);
+        let (status, body, _) = http_request(
+            handle.addr,
+            "POST",
+            "/tasks",
+            Some("test-token"),
+            Some(r#"{"prompt":"hello headless","cwd":"/tmp"}"#),
+        )
+        .await;
+        assert_eq!(status, 202);
+        let created: Value = serde_json::from_str(&body).unwrap();
+        let task_id = created["id"].as_str().unwrap().to_string();
+        assert_eq!(created["status"], "queued");
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut task = Value::Null;
+        loop {
+            let (status, body, _) = http_request(
+                handle.addr,
+                "GET",
+                &format!("/tasks/{task_id}"),
+                Some("test-token"),
+                None,
+            )
+            .await;
+            assert_eq!(status, 200);
+            task = serde_json::from_str(&body).unwrap();
+            if task["status"] == "completed" || task["status"] == "failed" {
+                break;
+            }
+            if tokio::time::Instant::now() > deadline {
+                panic!("task did not finish: {task}");
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert_eq!(task["status"], "completed", "{task}");
+        assert!(task["sessionId"].is_string(), "{task}");
+        assert_eq!(task["result"]["stopReason"], "end_turn", "{task}");
+
+        let (status, body, _) =
+            http_request(handle.addr, "GET", "/tasks", Some("test-token"), None).await;
+        assert_eq!(status, 200);
+        let listed: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(listed["tasks"][0]["id"], task_id);
+
+        let (status, body, _) =
+            http_request(handle.addr, "GET", "/api/status", Some("test-token"), None).await;
+        assert_eq!(status, 200);
+        let status_json: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(status_json["tasks"]["completed"], 1);
+        assert_eq!(status_json["tasks"]["queued"], 0);
+
+        let mut stream = TcpStream::connect(handle.addr).await.unwrap();
+        stream
+            .write_all(
+                format!(
+                    "GET /tasks/{task_id}/events HTTP/1.1\r\nHost: {}\r\nAuthorization: Bearer test-token\r\nLast-Event-ID: 0\r\n\r\n",
+                    handle.addr
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut status_line = String::new();
+        reader.read_line(&mut status_line).await.unwrap();
+        assert!(status_line.contains("200"), "{status_line}");
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).await.unwrap();
+            if line.trim().is_empty() {
+                break;
+            }
+        }
+        let ready = read_sse_until(&mut reader, |value| value.get("ok").is_some()).await;
+        assert_eq!(ready.len(), 1);
+        let events = read_sse_until(&mut reader, |value| {
+            value.get("method").and_then(Value::as_str) == Some("turn/complete")
+        })
+        .await;
+        assert!(events.iter().any(|event| {
+            event.get("method").and_then(Value::as_str) == Some("message/delta")
+                && event["params"]["text"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("web hello")
+        }));
+        assert!(events
+            .iter()
+            .all(|event| { event["params"]["sessionId"].as_str() == task["sessionId"].as_str() }));
+        handle.task.abort();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

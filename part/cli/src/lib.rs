@@ -30,6 +30,7 @@ pub mod marketplace_author;
 pub mod marketplace_commands;
 pub mod marketplace_install;
 pub mod mcp_commands;
+pub mod mock_commands;
 pub mod multi_commands;
 pub mod notify;
 pub mod perf_commands;
@@ -1305,6 +1306,38 @@ pub struct PluginsArgs {
     pub action: Option<PluginsAction>,
 }
 
+#[derive(Args, Debug)]
+pub struct MockArgs {
+    #[command(subcommand)]
+    pub action: Option<MockAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum MockAction {
+    #[command(about = "Validate a mock route table")]
+    Check {
+        #[arg(help = "Route table file (defaults to .tippletree/mock-routes.toml)")]
+        routes: Option<String>,
+        #[arg(long, help = "Print the routes as JSON")]
+        json: bool,
+    },
+    #[command(about = "Serve the routes over HTTP until interrupted")]
+    Serve {
+        #[arg(help = "Route table file (defaults to .tippletree/mock-routes.toml)")]
+        routes: Option<String>,
+        #[arg(long, default_value = "127.0.0.1", help = "Address to bind")]
+        host: String,
+        #[arg(
+            long,
+            default_value_t = 8080,
+            help = "Port to bind (0 picks a free port)"
+        )]
+        port: u16,
+        #[arg(long, help = "Do not log requests")]
+        quiet: bool,
+    },
+}
+
 #[derive(Subcommand, Debug)]
 pub enum PluginsAction {
     #[command(about = "List installed plugins")]
@@ -2324,6 +2357,8 @@ pub enum Command {
     Skills(SkillsArgs),
     #[command(about = "List, install, remove, enable, or disable plugins")]
     Plugins(PluginsArgs),
+    #[command(about = "Serve canned HTTP responses from a route table")]
+    Mock(MockArgs),
     #[command(about = "List and run eval suites for regression testing")]
     Eval(EvalArgs),
     #[command(about = "Run commands in Docker, devcontainer, or SSH targets")]
@@ -9314,6 +9349,12 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Bisect(args)) => with_runtime(bisect_command(args)),
         Some(Command::Skills(args)) => skills_command(args),
         Some(Command::Plugins(args)) => with_runtime(extension_commands::plugins_command(args)),
+        Some(Command::Mock(args)) => with_runtime(mock_commands::mock_command(
+            args.action.unwrap_or(MockAction::Check {
+                routes: None,
+                json: false,
+            }),
+        )),
         Some(Command::Search(args)) => search_command(args),
         Some(Command::CodeSearch(args)) => code_search_command(args),
         Some(Command::Eval(args)) => with_runtime(eval_commands::eval_command(args, demo)),

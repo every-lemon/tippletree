@@ -1949,6 +1949,22 @@ tipple skills update deploy
 tipple skills remove deploy
 ```
 
+## `tipple mock`
+
+Serve canned HTTP responses from a route table for tests and offline runs. The
+table lives in `.tippletree/mock-routes.toml` unless a path is passed; see
+[http-client.md](http-client.md) for the fields.
+
+| Command | What it does |
+| --- | --- |
+| `tipple mock check [routes] [--json]` | Validate the route table and print the routes without binding a socket |
+| `tipple mock serve [routes] [--host <addr>] [--port <n>] [--quiet]` | Serve the routes over HTTP until interrupted; `--port 0` picks a free port |
+
+```sh
+tipple mock check
+tipple mock serve --port 8080
+```
+
 ## `tipple plugins`
 
 Plugins are git repositories with a `.tipple-plugin.toml` manifest (name,
