@@ -365,6 +365,20 @@ impl Tool for GatedTool {
                     return self.inner.execute(input, ctx).await;
                 }
                 let decision = self.gate.request(self.inner.name(), &input).await;
+                let pattern =
+                    tipple_tools::approval_telemetry::default_pattern(self.inner.name(), &input);
+                let label = match decision {
+                    ApprovalDecision::AllowOnce => "allow_once",
+                    ApprovalDecision::AlwaysAllow => "always_allow",
+                    ApprovalDecision::Deny => "deny",
+                };
+                let _ = tipple_tools::approval_telemetry::record_approval(
+                    &tipple_config::paths().state_dir,
+                    self.inner.name(),
+                    &pattern,
+                    label,
+                    "server",
+                );
                 match decision {
                     ApprovalDecision::AllowOnce => self.inner.execute(input, ctx).await,
                     ApprovalDecision::AlwaysAllow => {

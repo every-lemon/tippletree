@@ -902,6 +902,30 @@ tipple explain --ask "how do I run the tests and where is the CLI wired?"
 | `--ask <question>` | answer the question with the `explore` agent using the overview as context |
 | `--model`, `--provider` | override the model or provider for `--ask` |
 
+## `tipple approvals`
+
+Summarize recorded approval decisions and suggest policy rules from what you
+approve repeatedly. The TUI and app-server record every `ask` decision (tool,
+pattern, allow once / always allow / deny, source) to
+`<state dir>/approvals.jsonl`.
+
+```sh
+tipple approvals                    # summary and suggested [tools.rules] entries
+tipple approvals --threshold 5      # require more approvals before suggesting
+tipple approvals --json             # structured summary and suggestions
+tipple approvals --apply            # write the suggested rules into config.toml
+tipple approvals --clear            # delete the recorded approvals log
+```
+
+A rule is suggested when the same tool and pattern was approved at least
+`--threshold` times (default 3) and never denied, and the rule is not already
+configured. Suggested entries print as ready-to-paste TOML:
+
+```toml
+[tools.rules.shell]
+"cargo *" = "allow"
+```
+
 ## `tipple models [provider]`
 
 List the static model catalog, marking the configured default. Pass a
