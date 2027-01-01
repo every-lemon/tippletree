@@ -260,7 +260,10 @@ pub fn validate_config(
     }
 
     let remote_target = config.remote.target.trim().to_ascii_lowercase();
-    if !matches!(remote_target.as_str(), "local" | "docker" | "devcontainer" | "ssh") {
+    if !matches!(
+        remote_target.as_str(),
+        "local" | "docker" | "devcontainer" | "ssh"
+    ) {
         issues.push(ConfigIssue::error(
             "remote.target",
             format!(
@@ -501,7 +504,10 @@ pub fn apply_config_set(
         }
         "remote.target" => {
             let lowered = value.to_ascii_lowercase();
-            if !matches!(lowered.as_str(), "local" | "docker" | "devcontainer" | "ssh") {
+            if !matches!(
+                lowered.as_str(),
+                "local" | "docker" | "devcontainer" | "ssh"
+            ) {
                 Err(format!(
                     "remote.target: expected local, docker, devcontainer, or ssh, got `{value}`"
                 ))
@@ -577,10 +583,9 @@ pub fn apply_config_set(
                 config.remote.ssh.port = None;
                 Ok("remote.ssh.port = (unset)".to_string())
             } else {
-                let port: u16 = value
-                    .trim()
-                    .parse()
-                    .map_err(|_| format!("remote.ssh.port: expected a port number, got `{value}`"))?;
+                let port: u16 = value.trim().parse().map_err(|_| {
+                    format!("remote.ssh.port: expected a port number, got `{value}`")
+                })?;
                 if port == 0 {
                     return Err("remote.ssh.port: must be between 1 and 65535".to_string());
                 }

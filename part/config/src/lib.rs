@@ -1821,14 +1821,20 @@ model = "task-model"
         assert_eq!(remote.workspace.as_deref(), Some("/tmp/work"));
         assert_eq!(remote.docker.image.as_deref(), Some("ubuntu:24.04"));
         assert_eq!(remote.docker.network.as_deref(), Some("none"));
-        assert_eq!(remote.docker.env.get("RUST_LOG").map(String::as_str), Some("debug"));
+        assert_eq!(
+            remote.docker.env.get("RUST_LOG").map(String::as_str),
+            Some("debug")
+        );
         assert_eq!(remote.ssh.host.as_deref(), Some("dev.example"));
         assert_eq!(remote.ssh.user.as_deref(), Some("ci"));
         assert_eq!(remote.ssh.port, Some(2222));
         assert_eq!(remote.ssh.identity.as_deref(), Some("/tmp/key"));
         assert_eq!(remote.ssh.remote_root, "/srv/app");
         assert!(remote.ssh.sync);
-        assert_eq!(remote.ssh.options, vec!["-o".to_string(), "BatchMode=yes".to_string()]);
+        assert_eq!(
+            remote.ssh.options,
+            vec!["-o".to_string(), "BatchMode=yes".to_string()]
+        );
     }
 
     #[test]

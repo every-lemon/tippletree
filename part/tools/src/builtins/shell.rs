@@ -84,9 +84,7 @@ impl Tool for ShellTool {
                 .map(str::trim)
                 .filter(|path| !path.is_empty())
                 .map(std::path::PathBuf::from)
-                .unwrap_or_else(|| {
-                    std::env::current_dir().unwrap_or_else(|_| cwd.clone())
-                });
+                .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| cwd.clone()));
             return match crate::remote::run_command(
                 &remote_config,
                 Some(&remote_target),
@@ -113,11 +111,7 @@ impl Tool for ShellTool {
                         cost_usd: None,
                     })
                 }
-                Err(err) => Ok(ToolOutput::error(
-                    ToolKind::Shell,
-                    "shell",
-                    err.to_string(),
-                )),
+                Err(err) => Ok(ToolOutput::error(ToolKind::Shell, "shell", err.to_string())),
             };
         }
         let persistent = loaded_config.tools.shell.persistent;

@@ -28,7 +28,10 @@ impl fmt::Display for RemoteError {
             Self::Invalid(message) => write!(f, "remote execution: {message}"),
             Self::MissingProgram(message) => write!(f, "remote execution: {message}"),
             Self::Spawn { program, message } => {
-                write!(f, "remote execution: failed to start `{program}`: {message}")
+                write!(
+                    f,
+                    "remote execution: failed to start `{program}`: {message}"
+                )
             }
             Self::Io(message) => write!(f, "remote execution io error: {message}"),
             Self::CommandFailed { program, message } => {
@@ -186,16 +189,17 @@ fn env_map(value: Option<&Value>) -> BTreeMap<String, String> {
     map
 }
 
-pub fn parse_devcontainer(workspace: &Path, config_path: &Path) -> Result<DevcontainerSpec, RemoteError> {
-    let raw = fs::read_to_string(config_path).map_err(|err| RemoteError::Invalid(format!(
-        "cannot read {}: {err}",
-        config_path.display()
-    )))?;
+pub fn parse_devcontainer(
+    workspace: &Path,
+    config_path: &Path,
+) -> Result<DevcontainerSpec, RemoteError> {
+    let raw = fs::read_to_string(config_path).map_err(|err| {
+        RemoteError::Invalid(format!("cannot read {}: {err}", config_path.display()))
+    })?;
     let cleaned = strip_jsonc(&raw);
-    let value: Value = serde_json::from_str(&cleaned).map_err(|err| RemoteError::Invalid(format!(
-        "cannot parse {}: {err}",
-        config_path.display()
-    )))?;
+    let value: Value = serde_json::from_str(&cleaned).map_err(|err| {
+        RemoteError::Invalid(format!("cannot parse {}: {err}", config_path.display()))
+    })?;
     let base_dir = config_path
         .parent()
         .map(Path::to_path_buf)
@@ -219,7 +223,8 @@ pub fn parse_devcontainer(workspace: &Path, config_path: &Path) -> Result<Devcon
             "Dockerfile".to_string()
         } else {
             return Err(RemoteError::Invalid(
-                "devcontainer build must be an object with dockerfile or a context path".to_string(),
+                "devcontainer build must be an object with dockerfile or a context path"
+                    .to_string(),
             ));
         };
         if let Some(build_obj) = build.as_object() {
@@ -302,7 +307,13 @@ pub fn status(config: &RemoteConfig, workspace: &Path) -> RemoteStatus {
         .and_then(|path| parse_devcontainer(workspace, path).ok())
         .and_then(|spec| spec.image);
     let ssh_destination = config.ssh.host.as_deref().map(|host| {
-        match config.ssh.user.as_deref().map(str::trim).filter(|user| !user.is_empty()) {
+        match config
+            .ssh
+            .user
+            .as_deref()
+            .map(str::trim)
+            .filter(|user| !user.is_empty())
+        {
             Some(user) => format!("{user}@{host}"),
             None => host.to_string(),
         }
@@ -329,23 +340,38 @@ pub fn format_status(status: &RemoteStatus) -> String {
     let mut out = String::new();
     out.push_str(&format!("target: {}\n", status.target));
     out.push_str(&format!("workspace: {}\n", status.workspace.display()));
-    out.push_str(&format!("docker: {}\n", availability(&status.docker_program, "docker")));
-    out.push_str(&format!("docker.image: {}\n", status.docker_image.as_deref().unwrap_or("(unset)")));
+    out.push_str(&format!(
+        "docker: {}\n",
+        availability(&status.docker_program, "docker")
+    ));
+    out.push_str(&format!(
+        "docker.image: {}\n",
+        status.docker_image.as_deref().unwrap_or("(unset)")
+    ));
     out.push_str(&format!(
         "docker.container: {}\n",
         status.docker_container.as_deref().unwrap_or("(unset)")
     ));
-    out.push_str(&format!("ssh: {}\n", availability(&status.ssh_program, "ssh")));
+    out.push_str(&format!(
+        "ssh: {}\n",
+        availability(&status.ssh_program, "ssh")
+    ));
     out.push_str(&format!(
         "ssh.destination: {}\n",
         status.ssh_destination.as_deref().unwrap_or("(unset)")
     ));
-    out.push_str(&format!("rsync: {}\n", availability(&status.rsync_program, "rsync")));
+    out.push_str(&format!(
+        "rsync: {}\n",
+        availability(&status.rsync_program, "rsync")
+    ));
     match &status.devcontainer_config {
         Some(path) => out.push_str(&format!(
             "devcontainer: {} (image: {})\n",
             path.display(),
-            status.devcontainer_image.as_deref().unwrap_or("(built from Dockerfile)")
+            status
+                .devcontainer_image
+                .as_deref()
+                .unwrap_or("(built from Dockerfile)")
         )),
         None => out.push_str("devcontainer: not found\n"),
     }
@@ -380,7 +406,11 @@ fn relative_cwd(workspace: &Path, cwd: &Path) -> String {
 
 fn join_posix(root: &str, relative: &str) -> String {
     let root = root.trim();
-    let base = if root.is_empty() { "." } else { root.trim_end_matches('/') };
+    let base = if root.is_empty() {
+        "."
+    } else {
+        root.trim_end_matches('/')
+    };
     if relative.is_empty() {
         base.to_string()
     } else if base == "." {
@@ -392,7 +422,11 @@ fn join_posix(root: &str, relative: &str) -> String {
 
 fn join_posix_absolute(root: &str, relative: &str) -> String {
     let base = root.trim();
-    let base = if base.is_empty() { "/workspace" } else { base.trim_end_matches('/') };
+    let base = if base.is_empty() {
+        "/workspace"
+    } else {
+        base.trim_end_matches('/')
+    };
     if relative.is_empty() {
         base.to_string()
     } else {
@@ -427,7 +461,11 @@ async fn finish_child(
             drop(stdin);
         }
     }
-    match tokio::time::timeout(Duration::from_millis(timeout_ms.max(100)), child.wait_with_output()).await
+    match tokio::time::timeout(
+        Duration::from_millis(timeout_ms.max(100)),
+        child.wait_with_output(),
+    )
+    .await
     {
         Ok(Ok(output)) => Ok(RemoteRun {
             target: target.to_string(),
@@ -456,11 +494,7 @@ fn spawn_error(program: &str, err: std::io::Error) -> RemoteError {
     }
 }
 
-async fn run_local(
-    cwd: &Path,
-    command: &str,
-    timeout_ms: u64,
-) -> Result<RemoteRun, RemoteError> {
+async fn run_local(cwd: &Path, command: &str, timeout_ms: u64) -> Result<RemoteRun, RemoteError> {
     let mut process = Command::new("bash");
     process
         .arg("-c")
@@ -470,9 +504,7 @@ async fn run_local(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let child = process
-        .spawn()
-        .map_err(|err| spawn_error("bash", err))?;
+    let child = process.spawn().map_err(|err| spawn_error("bash", err))?;
     finish_child(child, "local", timeout_ms, None).await
 }
 
@@ -520,9 +552,7 @@ async fn build_devcontainer_image(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let child = build
-        .spawn()
-        .map_err(|err| spawn_error(program, err))?;
+    let child = build.spawn().map_err(|err| spawn_error(program, err))?;
     let run = finish_child(child, "docker", timeout_ms, None).await?;
     if run.timed_out || run.exit_code != 0 {
         return Err(RemoteError::CommandFailed {
@@ -555,14 +585,14 @@ async fn run_docker(
         let workdir = join_posix_absolute(&config.docker.workdir, &relative);
         let mut process = Command::new(program);
         process
-            .args(["exec", "-i", "-w", &workdir, container, "bash", "-lc", command])
+            .args([
+                "exec", "-i", "-w", &workdir, container, "bash", "-lc", command,
+            ])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
-        let child = process
-            .spawn()
-            .map_err(|err| spawn_error(program, err))?;
+        let child = process.spawn().map_err(|err| spawn_error(program, err))?;
         return finish_child(child, "docker", timeout, None).await;
     }
     let mut env: BTreeMap<String, String> = config.docker.env.clone();
@@ -638,10 +668,12 @@ async fn run_docker(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let child = process
-        .spawn()
-        .map_err(|err| spawn_error(program, err))?;
-    let target = if devcontainer { "devcontainer" } else { "docker" };
+    let child = process.spawn().map_err(|err| spawn_error(program, err))?;
+    let target = if devcontainer {
+        "devcontainer"
+    } else {
+        "docker"
+    };
     finish_child(child, target, timeout, None).await
 }
 
@@ -695,14 +727,22 @@ pub async fn sync_workspace(
     let destination = ssh_destination(config)?;
     let remote_root = {
         let root = config.ssh.remote_root.trim();
-        if root.is_empty() { "." } else { root }
+        if root.is_empty() {
+            "."
+        } else {
+            root
+        }
     };
     let workspace = canonical(workspace);
     let source = format!("{}/", workspace.display());
     let remote_path = format!(
         "{}:{}/",
         destination,
-        if remote_root == "." { ".".to_string() } else { remote_root.trim_end_matches('/').to_string() }
+        if remote_root == "." {
+            ".".to_string()
+        } else {
+            remote_root.trim_end_matches('/').to_string()
+        }
     );
     let transport = {
         let mut command = String::from("ssh");
@@ -720,9 +760,7 @@ pub async fn sync_workspace(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let child = process
-        .spawn()
-        .map_err(|err| spawn_error("rsync", err))?;
+    let child = process.spawn().map_err(|err| spawn_error("rsync", err))?;
     let run = finish_child(child, "ssh", timeout, None).await?;
     if run.timed_out || run.exit_code != 0 {
         return Err(RemoteError::CommandFailed {
@@ -730,7 +768,11 @@ pub async fn sync_workspace(
             message: run.output.trim().to_string(),
         });
     }
-    Ok(format!("synced {} to {remote_path}\n{}", workspace.display(), run.output.trim()))
+    Ok(format!(
+        "synced {} to {remote_path}\n{}",
+        workspace.display(),
+        run.output.trim()
+    ))
 }
 
 async fn run_ssh(
@@ -749,7 +791,11 @@ async fn run_ssh(
     let relative = relative_cwd(&workspace, cwd);
     let remote_root = {
         let root = config.ssh.remote_root.trim();
-        if root.is_empty() { "." } else { root }
+        if root.is_empty() {
+            "."
+        } else {
+            root
+        }
     };
     let remote_dir = join_posix(remote_root, &relative);
     let remote_command = format!("cd {} && bash -s", shell_quote(&remote_dir));
@@ -762,9 +808,7 @@ async fn run_ssh(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
-    let child = process
-        .spawn()
-        .map_err(|err| spawn_error("ssh", err))?;
+    let child = process.spawn().map_err(|err| spawn_error("ssh", err))?;
     finish_child(child, "ssh", timeout, Some(command)).await
 }
 
@@ -778,7 +822,9 @@ pub async fn run_command(
 ) -> Result<RemoteRun, RemoteError> {
     let target = validate_target(target_override.unwrap_or(&config.target))?;
     if command.trim().is_empty() {
-        return Err(RemoteError::Invalid("command must not be empty".to_string()));
+        return Err(RemoteError::Invalid(
+            "command must not be empty".to_string(),
+        ));
     }
     match target.as_str() {
         "local" => {
@@ -801,10 +847,8 @@ mod tests {
 
     fn temp_root(label: &str) -> PathBuf {
         let id = COUNTER.fetch_add(1, Ordering::SeqCst);
-        let root = std::env::temp_dir().join(format!(
-            "tipple-remote-{label}-{}-{id}",
-            std::process::id()
-        ));
+        let root =
+            std::env::temp_dir().join(format!("tipple-remote-{label}-{}-{id}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         root
@@ -836,7 +880,10 @@ mod tests {
         assert_eq!(spec.workspace_folder, "/src");
         assert_eq!(spec.env.get("RUST_LOG").map(String::as_str), Some("debug"));
         assert_eq!(spec.mounts.len(), 1);
-        assert_eq!(find_devcontainer_config(&root).as_deref(), Some(config_path.as_path()));
+        assert_eq!(
+            find_devcontainer_config(&root).as_deref(),
+            Some(config_path.as_path())
+        );
 
         let build_path = config_dir.join("devcontainer.json");
         fs::write(
@@ -847,7 +894,10 @@ mod tests {
         fs::write(root.join("Dockerfile"), "FROM scratch\n").unwrap();
         let built = parse_devcontainer(&root, &build_path).unwrap();
         assert_eq!(built.image, None);
-        assert_eq!(built.dockerfile.as_deref(), Some(root.join("Dockerfile").as_path()));
+        assert_eq!(
+            built.dockerfile.as_deref(),
+            Some(root.join("Dockerfile").as_path())
+        );
         assert_eq!(built.workspace_folder, "/workspace");
         assert_eq!(built.env.get("MODE").map(String::as_str), Some("test"));
     }
@@ -899,9 +949,16 @@ mod tests {
     async fn local_target_runs_commands_and_reports_exit_code() {
         let root = temp_root("local");
         let config = RemoteConfig::default();
-        let run = run_command(&config, Some("local"), &root, &root, "echo hello-remote", Some(5000))
-            .await
-            .unwrap();
+        let run = run_command(
+            &config,
+            Some("local"),
+            &root,
+            &root,
+            "echo hello-remote",
+            Some(5000),
+        )
+        .await
+        .unwrap();
         assert!(!run.timed_out);
         assert_eq!(run.exit_code, 0);
         assert!(run.output.contains("hello-remote"), "{}", run.output);

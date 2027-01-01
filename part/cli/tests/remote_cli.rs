@@ -114,9 +114,15 @@ fn remote_status_and_docker_run_use_fake_docker() {
     let recorded = log(&root);
     assert!(recorded.contains("run --rm -i -v"), "{recorded}");
     assert!(recorded.contains(":/workspace -w /workspace"), "{recorded}");
-    assert!(recorded.contains("--network none ubuntu:24.04 bash -lc echo hi"), "{recorded}");
+    assert!(
+        recorded.contains("--network none ubuntu:24.04 bash -lc echo hi"),
+        "{recorded}"
+    );
 
-    let local = run_tipple(&root, &["remote", "run", "--target", "local", "echo", "local-ok"]);
+    let local = run_tipple(
+        &root,
+        &["remote", "run", "--target", "local", "echo", "local-ok"],
+    );
     assert!(local.status.success(), "{}", stderr(&local));
     assert!(stdout(&local).contains("local-ok"), "{}", stdout(&local));
 }
@@ -137,7 +143,11 @@ fn remote_devcontainer_builds_image_and_honours_workspace_folder() {
 
     let status = run_tipple(&root, &["remote", "status"]);
     assert!(status.status.success(), "{}", stderr(&status));
-    assert!(stdout(&status).contains("devcontainer:"), "{}", stdout(&status));
+    assert!(
+        stdout(&status).contains("devcontainer:"),
+        "{}",
+        stdout(&status)
+    );
 
     let run = run_tipple(&root, &["remote", "run", "cargo", "test"]);
     assert!(run.status.success(), "{}", stderr(&run));
@@ -147,8 +157,14 @@ fn remote_devcontainer_builds_image_and_honours_workspace_folder() {
         stdout(&run)
     );
     let recorded = log(&root);
-    assert!(recorded.contains("image inspect tippletree-devcontainer-"), "{recorded}");
-    assert!(recorded.contains("build -t tippletree-devcontainer-"), "{recorded}");
+    assert!(
+        recorded.contains("image inspect tippletree-devcontainer-"),
+        "{recorded}"
+    );
+    assert!(
+        recorded.contains("build -t tippletree-devcontainer-"),
+        "{recorded}"
+    );
     assert!(recorded.contains("-w /src"), "{recorded}");
     assert!(recorded.contains("-e RUST_LOG=info"), "{recorded}");
 }
@@ -176,7 +192,10 @@ fn remote_ssh_run_sends_command_on_stdin_and_sync_uses_rsync() {
     assert!(sync.status.success(), "{}", stderr(&sync));
     assert!(stdout(&sync).contains("synced"), "{}", stdout(&sync));
     let recorded = log(&root);
-    assert!(recorded.contains("rsync -az --delete -e ssh -p 2222 -i /tmp/key"), "{recorded}");
+    assert!(
+        recorded.contains("rsync -az --delete -e ssh -p 2222 -i /tmp/key"),
+        "{recorded}"
+    );
     assert!(recorded.contains("ci@dev.example:/srv/app/"), "{recorded}");
 }
 
@@ -187,7 +206,11 @@ fn remote_config_errors_and_validation_are_clear() {
     write_config(&root, "[remote]\ntarget = \"docker\"\n");
     let run = run_tipple(&root, &["remote", "run", "echo", "hi"]);
     assert!(!run.status.success());
-    assert!(stderr(&run).contains("remote.docker.image"), "{}", stderr(&run));
+    assert!(
+        stderr(&run).contains("remote.docker.image"),
+        "{}",
+        stderr(&run)
+    );
 
     write_config(&root, "[remote]\ntarget = \"ssh\"\n");
     let validate = run_tipple(&root, &["config", "validate"]);
@@ -205,5 +228,9 @@ fn remote_config_errors_and_validation_are_clear() {
 
     let empty = run_tipple(&root, &["remote", "run"]);
     assert!(!empty.status.success());
-    assert!(stderr(&empty).contains("must not be empty"), "{}", stderr(&empty));
+    assert!(
+        stderr(&empty).contains("must not be empty"),
+        "{}",
+        stderr(&empty)
+    );
 }

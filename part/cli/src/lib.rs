@@ -992,7 +992,11 @@ pub enum RemoteAction {
         cwd: Option<PathBuf>,
         #[arg(long, help = "Timeout in milliseconds")]
         timeout_ms: Option<u64>,
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true, help = "Command to run")]
+        #[arg(
+            trailing_var_arg = true,
+            allow_hyphen_values = true,
+            help = "Command to run"
+        )]
         command: Vec<String>,
     },
     #[command(about = "Sync the workspace to the SSH remote root with rsync")]
