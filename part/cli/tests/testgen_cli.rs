@@ -54,7 +54,10 @@ fn testgen_dry_run_ranks_gaps_and_excludes_tests() {
     let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     assert!(output.status.success(), "stderr: {stderr}");
-    assert!(stdout.contains("coverage: 50.0% via custom coverage"), "{stdout}");
+    assert!(
+        stdout.contains("coverage: 50.0% via custom coverage"),
+        "{stdout}"
+    );
     assert!(stdout.contains("src/low.py"), "{stdout}");
     assert!(stdout.contains("uncovered: 3-4, 9"), "{stdout}");
     assert!(!stdout.contains("tests/low_test.py"), "{stdout}");

@@ -3965,7 +3965,10 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
             ("r / t / s", "toggle reasoning / tool / subagent"),
             ("1 2 3 4", "side panel tab (focus transcript)"),
             ("Ctrl+B", "toggle side panel"),
-            ("Ctrl+G", "cycle agent mode (general / plan / explore / testgen)"),
+            (
+                "Ctrl+G",
+                "cycle agent mode (general / plan / explore / testgen)",
+            ),
             ("Ctrl+Shift+Y", "copy the last assistant reply"),
             (
                 "Ctrl+Shift+E",
