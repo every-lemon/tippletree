@@ -193,3 +193,68 @@ pub async fn plugins_command(args: PluginsArgs) -> Output {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn plugin(name: &str, enabled: bool) -> tipple_config::PluginSummary {
+        tipple_config::PluginSummary {
+            name: name.to_string(),
+            version: "1.2.3".to_string(),
+            enabled,
+            source: "github:owner/repo".to_string(),
+            commit: "abcdef1234567890".to_string(),
+            skills_dir: None,
+            hook_count: 0,
+            error: None,
+        }
+    }
+
+    #[test]
+    fn short_commit_truncates_to_twelve_characters() {
+        assert_eq!(short_commit("abcdef1234567890"), "abcdef123456");
+        assert_eq!(short_commit("abc"), "abc");
+        assert_eq!(short_commit(""), "");
+    }
+
+    #[test]
+    fn format_plugins_reports_when_empty() {
+        assert_eq!(format_plugins(&[]), "no plugins installed\n");
+    }
+
+    #[test]
+    fn format_plugins_renders_state_source_and_skills() {
+        let mut first = plugin("alpha", true);
+        first.skills_dir = Some(PathBuf::from("/plugins/alpha/skills"));
+        first.hook_count = 2;
+        let second = plugin("beta", false);
+        let text = format_plugins(&[first, second]);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(
+            lines[0],
+            "alpha  enabled  v1.2.3  github:owner/repo at abcdef123456  skills=/plugins/alpha/skills  hooks=2"
+        );
+        assert_eq!(
+            lines[1],
+            "beta  disabled  v1.2.3  github:owner/repo at abcdef123456  skills=none  hooks=0"
+        );
+    }
+
+    #[test]
+    fn format_plugins_appends_manifest_error_line() {
+        let mut broken = plugin("broken", false);
+        broken.error = Some("missing plugin.toml".to_string());
+        let text = format_plugins(&[broken]);
+        assert!(text.contains("  manifest error: missing plugin.toml\n"));
+    }
+
+    #[test]
+    fn list_and_show_skills_actions_defer_to_the_skills_command() {
+        assert!(skills_action(SkillsAction::List).is_none());
+        assert!(skills_action(SkillsAction::Show {
+            name: "demo".to_string()
+        })
+        .is_none());
+    }
+}
