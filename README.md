@@ -109,6 +109,9 @@ writes `config.toml` for you.
   `[tools] rules`, `d`/`Enter`/`Esc` deny — never defaults to allow).
   `/permissions` lists config rules and session grants, toggles decisions, and
   removes session grants; `Esc` cancels a running turn, `Ctrl+C` twice exits.
+- Multi-session tabs: `Ctrl+T` new tab, `Ctrl+W` close (confirming when a
+  turn is streaming), `Alt+1..9`/`Ctrl+Tab` switch; each tab keeps its own
+  transcript, composer draft, scroll position, and session.
 - Workspace search overlay (`Ctrl+Shift+F` or `/search <query>`): background
   content search with debounce, include-glob and case-sensitivity filters,
   matches grouped by file with line numbers and snippets, capped results with

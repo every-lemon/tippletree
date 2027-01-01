@@ -139,11 +139,42 @@ fn draw_tab_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
         format!("session: {session_label} · {}/{}", state.provider, state.model),
         Style::default().fg(theme.foreground),
     );
+    let mut left_spans = vec![brand, separator.clone()];
+    let tabs = state.tab_labels();
+    for (index, (label, active, streaming)) in tabs.iter().enumerate() {
+        let marker = if *streaming {
+            "◐"
+        } else if *active {
+            "●"
+        } else {
+            "○"
+        };
+        let style = if *active {
+            Style::default()
+                .fg(theme.selected_fg)
+                .bg(theme.accent)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(theme.muted)
+        };
+        left_spans.push(Span::styled(
+            format!("{marker}{} {} ", index + 1, label),
+            style,
+        ));
+    }
+    left_spans.push(separator);
+    left_spans.push(session);
+    if state.tab_close_confirm {
+        left_spans.push(Span::styled(
+            " │ close streaming tab? y/Esc ",
+            Style::default().fg(theme.warning),
+        ));
+    }
     let hint = Span::styled(
-        " [Ctrl+B] sidebar  [Ctrl+C] quit ",
+        " [Ctrl+T] tab [Ctrl+W] close [Ctrl+B] sidebar ",
         Style::default().fg(theme.muted),
     );
-    let left = Line::from(vec![brand, separator, session]);
+    let left = Line::from(left_spans);
     let right_width = (hint.width() as u16).min(area.width);
     let left_area = Rect::new(
         area.x,

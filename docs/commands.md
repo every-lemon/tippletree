@@ -70,6 +70,13 @@ indicator. `Tab` moves between the query, include-glob filter, and case
 sensitive toggle (`Space`/`Enter` switches it); `↑↓` selects a match and
 `Enter` opens it at the line in your editor.
 
+Session tabs: `Ctrl+T` opens a new session tab, `Ctrl+W` closes the current
+tab (if a turn is streaming, `y` confirms closing and cancels it, `Esc` keeps
+it), `Alt+1` … `Alt+9` jumps to a tab, and `Ctrl+Tab`/`Ctrl+Shift+Tab` cycles
+tabs. The tab bar shows each tab's title or prompt snippet with a `●` active
+marker and a `◐` streaming marker, and switching preserves each tab's
+transcript, composer draft and scroll position.
+
 Press `Ctrl+P` (or the leader chord `Ctrl+X` then `p`) to
 open the command palette: a fuzzy, recently-used-first list of app actions
 such as new/switch/search sessions, export, model switching, agents, skills,
