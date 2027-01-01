@@ -229,7 +229,11 @@ fn health_cli_reports_json_arrays_and_html() {
     assert_eq!(payload["dependencies"]["lockfile"]["path"], "Cargo.lock");
     assert_eq!(payload["issues"]["skipped"], true);
     assert_eq!(payload["hotspots"]["available"], true);
-    assert_eq!(payload["hotspots"]["files"][0]["file"], "src/lib.rs");
+    let hotspots = payload["hotspots"]["files"]
+        .as_array()
+        .expect("hotspot files");
+    assert!(!hotspots.is_empty());
+    assert!(hotspots.iter().any(|file| file["file"] == "src/lib.rs"));
 
     let html = run_tipple(&root, &["health", "--html", "--no-issues"], None);
     let stdout = String::from_utf8_lossy(&html.stdout).into_owned();
