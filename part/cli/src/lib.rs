@@ -883,6 +883,24 @@ pub enum SafeguardAction {
         #[arg(long, help = "Emit raw JSON lines")]
         json: bool,
     },
+    #[command(about = "Classify outbound data transfers against the egress policy")]
+    Egress {
+        #[command(subcommand)]
+        action: EgressAction,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum EgressAction {
+    #[command(about = "Check a shell command or URL for an outbound data transfer")]
+    Check {
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, help = "Shell command to classify")]
+        command: Vec<String>,
+        #[arg(long, help = "Classify a URL fetch instead of a shell command")]
+        url: Option<String>,
+        #[arg(long, help = "Emit the decision as JSON")]
+        json: bool,
+    },
 }
 
 #[derive(Args, Debug)]

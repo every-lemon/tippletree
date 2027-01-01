@@ -75,6 +75,12 @@ pub fn argument_details(tool: &str, input: &str) -> Vec<(String, String)> {
             push("path", string_arg(&value, &["path"]));
         }
         "web_fetch" => push("url", string_arg(&value, &["url"])),
+        "safeguard" => {
+            push("rule", string_arg(&value, &["rule"]));
+            push("category", string_arg(&value, &["category"]));
+            push("reason", string_arg(&value, &["reason"]));
+            push("alternative", string_arg(&value, &["alternative"]));
+        }
         "web_search" => push("query", string_arg(&value, &["query"])),
         "memory" => {
             push("action", string_arg(&value, &["action"]));

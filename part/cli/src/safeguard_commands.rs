@@ -3,7 +3,7 @@ use std::io::{IsTerminal, Write};
 use serde_json::json;
 use tipple_safeguard::{load_audit_log, status_json, Decision, Safeguard, Surface};
 
-use crate::{Output, SafeguardAction, SafeguardArgs};
+use crate::{EgressAction, Output, SafeguardAction, SafeguardArgs};
 
 pub struct CliConfirmer;
 
@@ -54,8 +54,9 @@ pub fn safeguard_command(args: SafeguardArgs) -> Output {
         SafeguardAction::Status => {
             let status = status_json(&safeguard);
             let hosts = safeguard.exempt_hosts().join(", ");
+            let policy = safeguard.egress_policy();
             Output::ok(format!(
-                "mode: {}\nauthorized_security_testing: {}\nexempt_hosts: {}\naudit_log: {}\nentries: {} (blocks: {}, confirms: {}, overrides: {})",
+                "mode: {}\nauthorized_security_testing: {}\nexempt_hosts: {}\naudit_log: {}\nentries: {} (blocks: {}, confirms: {}, overrides: {}, allowed: {})\negress: mode={} allow_hosts={} deny_hosts={} max_auto_approve_bytes={}",
                 safeguard.mode().label(),
                 safeguard.authorized(),
                 hosts,
@@ -63,7 +64,16 @@ pub fn safeguard_command(args: SafeguardArgs) -> Output {
                 status["entries"],
                 status["blocks"],
                 status["confirms"],
-                status["overrides"]
+                status["overrides"],
+                status["allowed"],
+                policy.mode.label(),
+                policy.allow_hosts.join(","),
+                if policy.deny_hosts.is_empty() {
+                    "-".to_string()
+                } else {
+                    policy.deny_hosts.join(",")
+                },
+                policy.max_auto_approve_bytes
             ))
         }
         SafeguardAction::Check { text, prompt, json } => {
@@ -162,5 +172,95 @@ pub fn safeguard_command(args: SafeguardArgs) -> Output {
                 .collect();
             Output::ok(lines.join("\n"))
         }
+        SafeguardAction::Egress { action } => match action {
+            EgressAction::Check { command, url, json } => {
+                egress_check(&safeguard, command, url, json)
+            }
+        },
+    }
+}
+
+fn egress_check(
+    safeguard: &Safeguard,
+    command: Vec<String>,
+    url: Option<String>,
+    json: bool,
+) -> Output {
+    let policy = safeguard.egress_policy();
+    let outcome = match url {
+        Some(url) => tipple_safeguard::check_url(policy, "web_fetch", &url),
+        None => {
+            let joined = command.join(" ");
+            if joined.trim().is_empty() {
+                return Output::error(
+                    "tipple safeguard egress check: provide a command or --url".to_string(),
+                );
+            }
+            let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+            tipple_safeguard::egress::check_command(policy, &joined, &cwd)
+        }
+    };
+    let Some(outcome) = outcome else {
+        if json {
+            return Output::ok(
+                serde_json::json!({
+                    "decision": "allow",
+                    "rule": null,
+                    "egress_mode": policy.mode.label()
+                })
+                .to_string(),
+            );
+        }
+        return Output::ok(format!(
+            "allowed: no outbound data transfer detected (egress mode {})",
+            policy.mode.label()
+        ));
+    };
+    let code = if outcome.decision.is_allowed() { 0 } else { 2 };
+    if json {
+        let payload = serde_json::json!({
+            "decision": outcome.verdict(),
+            "rule": outcome.rule,
+            "category": outcome.finding.category.label(),
+            "destination": outcome.destination,
+            "host": outcome.host,
+            "bytes": outcome.bytes,
+            "files": outcome.files,
+            "reason": outcome.finding.reason,
+            "alternative": outcome.finding.alternative,
+            "egress_mode": policy.mode.label()
+        })
+        .to_string();
+        return Output {
+            stdout: payload,
+            stderr: String::new(),
+            code,
+        };
+    }
+    let verdict = match outcome.verdict() {
+        "allow" => "allowed",
+        "confirm" => "confirmation required",
+        _ => "blocked",
+    };
+    let text = format!(
+        "{}: rule `{}` ({})\ndestination: {}\nhost: {}\nbytes: {}\nfiles: {}\nreason: {}\nalternative: {}",
+        verdict,
+        outcome.rule,
+        outcome.finding.category.label(),
+        outcome.destination,
+        outcome.host.clone().unwrap_or_else(|| "-".to_string()),
+        outcome.bytes,
+        if outcome.files.is_empty() {
+            "-".to_string()
+        } else {
+            outcome.files.join(", ")
+        },
+        outcome.finding.reason,
+        outcome.finding.alternative
+    );
+    Output {
+        stdout: text,
+        stderr: String::new(),
+        code,
     }
 }
