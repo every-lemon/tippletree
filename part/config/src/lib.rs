@@ -11,6 +11,8 @@ pub mod commands;
 pub mod context;
 pub mod frontmatter;
 pub mod hooks;
+pub mod install;
+pub mod plugins;
 pub mod skills;
 
 pub use agents::{AgentDefinition, AgentLoadReport, AgentLoader, AgentMode};
@@ -20,6 +22,14 @@ pub use commands::{
 };
 pub use context::{ConfigLoader, ContextBundle, ContextDocument, ContextLoader, ContextScope};
 pub use hooks::{HookEntry, HookEvent, HooksConfig, HOOK_EVENTS};
+pub use plugins::{
+    effective_hooks, plugin_hooks, InstallRegistry, InstalledPlugin, InstalledSkill, PluginHook,
+    PluginManifest, MANIFEST_FILE, PLUGINS_DIR, REGISTRY_FILE, SKILLS_DIR,
+};
+pub use install::{
+    install_plugin_repo, install_skill_repo, list_plugins, remove_plugin, remove_skill,
+    set_plugin_enabled, update_skill, InstalledPluginOutcome, InstalledSkillOutcome, PluginSummary,
+};
 pub use skills::{
     parse_skill, SkillDefinition, SkillError, SkillInvocation, SkillLoadReport, SkillLoader,
     SkillResolver,

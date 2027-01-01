@@ -474,16 +474,61 @@ Show spend and token totals from the usage ledger by day, model, and provider.
 
 ## `tipple skills`
 
-`tipple skills` lists loaded skills with name, description, path, and
-whether each came from the project or user directory.
+`tipple skills` or `tipple skills list` lists loaded skills with name,
+description, path, and whether each came from the project, user, or a
+plugin directory.
 
 `tipple skills show <name>` prints the resolved instructions
 (`# Skill: <name>` plus its description and body). Unknown names exit 1 and
 list what is available.
 
+`tipple skills add <git-url> [--ref <ref>] [--force]` shallow-clones the
+repository, validates every `SKILL.md` (root or `skills/<name>/SKILL.md`),
+and copies the skills into `$XDG_CONFIG_HOME/tippletree/skills/<name>/` with
+the fetched commit recorded in `installed.json`. `--ref` installs a branch,
+tag, or ref instead of the default branch; `--force` replaces a skill folder
+in that directory that was not installed by TippleTree. Invalid frontmatter
+or unsafe names abort before anything is written.
+
+`tipple skills update [name]` re-fetches each installed skill from its
+recorded source and re-pins the new commit. `tipple skills remove <name>`
+deletes the installed skill folder and its record.
+
 ```sh
 tipple skills
 tipple skills show reviewer
+tipple skills add https://github.com/acme/tipple-skills
+tipple skills add ./team-skills --ref v1.2.0
+tipple skills update deploy
+tipple skills remove deploy
+```
+
+## `tipple plugins`
+
+Plugins are git repositories with a `.tipple-plugin.toml` manifest (name,
+version, optional skills directory, optional hook entry points). Installed
+plugins live in `$XDG_CONFIG_HOME/tippletree/plugins/<name>/` and are
+recorded in `installed.json`.
+
+| Command | What it does |
+| --- | --- |
+| `tipple plugins list` | List installed plugins with state, version, source commit, skills directory, and hook count |
+| `tipple plugins add <git-url> [--ref <ref>] [--force]` | Clone and validate a plugin manifest, then install it enabled |
+| `tipple plugins enable <name>` | Enable a plugin's skills and hooks |
+| `tipple plugins disable <name>` | Keep the files but stop contributing skills and hooks |
+| `tipple plugins remove <name>` | Delete the plugin folder and its record |
+
+Enabled plugin skills load between global skills and project skills, and
+plugin hook entries run through the same hook engine as `config.toml`
+entries. See [plugins.md](plugins.md) for the manifest format and safety
+rules.
+
+```sh
+tipple plugins add https://github.com/acme/deploy-kit
+tipple plugins list
+tipple plugins disable deploy-kit
+tipple plugins enable deploy-kit
+tipple plugins remove deploy-kit
 ```
 
 ## `tipple hooks list`
@@ -588,5 +633,6 @@ tipple completions zsh > ~/.zfunc/_tipple
 ## Related docs
 
 - [Configuration reference](configuration.md)
+- [Plugins and skill installs](plugins.md)
 - [Install guide](install.md)
 - [README](../README.md)
