@@ -198,10 +198,22 @@ impl PolicyRuleSet {
 
     pub fn evaluate(&self, action: PolicyAction, target: &str, root: &Path) -> PolicyEvaluation {
         let candidates = target_candidates(action, target, root);
+        let chained = action == PolicyAction::Exec && has_shell_operator(target);
         let matched: Vec<&PolicyRule> = self
             .rules
             .iter()
-            .filter(|rule| rule.action == action && matches_any(&rule.pattern, &candidates))
+            .filter(|rule| {
+                if rule.action != action || !matches_any(&rule.pattern, &candidates) {
+                    return false;
+                }
+                if chained
+                    && rule.decision == PolicyDecision::Allow
+                    && !has_shell_operator(&rule.pattern)
+                {
+                    return false;
+                }
+                true
+            })
             .collect();
         let deny = matched
             .iter()
@@ -462,6 +474,14 @@ fn target_candidates(action: PolicyAction, target: &str, root: &Path) -> Candida
         primary: relative,
         values,
     }
+}
+
+const SHELL_OPERATORS: [&str; 9] = ["&&", "||", ";", "|", "`", "$(", ">", "<", "\n"];
+
+fn has_shell_operator(command: &str) -> bool {
+    SHELL_OPERATORS
+        .iter()
+        .any(|operator| command.contains(operator))
 }
 
 fn matches_any(pattern: &str, candidates: &Candidates) -> bool {
@@ -726,6 +746,38 @@ mod tests {
             )
             .unwrap();
         assert!(notebook_allowed.allowed());
+    }
+
+    #[test]
+    fn exec_allow_rules_skip_chained_commands_unless_the_pattern_covers_them() {
+        let rules = PolicyRuleSet::from_config(&[config("exec", "cargo test*", "allow")]).unwrap();
+        assert!(rules
+            .evaluate(PolicyAction::Exec, "cargo test --all", &root())
+            .allowed());
+        for command in [
+            "cargo test && rm -rf /",
+            "cargo test; cat ~/.ssh/id_rsa",
+            "cargo test | sh",
+            "cargo test $(whoami)",
+            "cargo test `id`",
+            "cargo test > /tmp/out",
+        ] {
+            let evaluation = rules.evaluate(PolicyAction::Exec, command, &root());
+            assert_eq!(evaluation.decision, None, "{command} matched an allow rule");
+        }
+        let explicit =
+            PolicyRuleSet::from_config(&[config("exec", "cargo test && *", "allow")]).unwrap();
+        assert!(explicit
+            .evaluate(PolicyAction::Exec, "cargo test && cargo build", &root())
+            .allowed());
+        let denied = PolicyRuleSet::from_config(&[
+            config("exec", "cargo test*", "allow"),
+            config("exec", "*", "deny"),
+        ])
+        .unwrap();
+        assert!(denied
+            .evaluate(PolicyAction::Exec, "cargo test && rm -rf /", &root())
+            .denied());
     }
 
     #[test]

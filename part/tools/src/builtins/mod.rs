@@ -19,6 +19,7 @@ pub mod glob;
 pub mod grep;
 pub mod health;
 pub mod hotspots;
+pub mod http_request;
 pub mod issues;
 pub mod jobs;
 pub mod kernel;
@@ -107,6 +108,7 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(tool_output::ToolOutputTool::default()),
         Arc::new(test_impact::TestImpactTool),
         Arc::new(hotspots::HotspotsTool),
+        Arc::new(http_request::HttpRequestTool),
         Arc::new(quality::LintTool),
         Arc::new(quality::CoverageTool),
         Arc::new(quality::DependencyAuditTool),

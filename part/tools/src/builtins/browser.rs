@@ -17,6 +17,7 @@ use tipple_sandbox::PathMode;
 const MAX_OUTPUT_CHARS: usize = 20_000;
 const MAX_FRAME_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_MESSAGE_BYTES: usize = MAX_FRAME_BYTES as usize;
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 const DEFAULT_TIMEOUT_MS: u64 = 15_000;
 const MAX_TIMEOUT_MS: u64 = 120_000;
 const DEFAULT_SCREENSHOT: &str = "screenshot.png";
@@ -146,6 +147,10 @@ fn encode_text_frame(payload: &str) -> Vec<u8> {
 
 impl WsClient {
     async fn connect(url: &str) -> Result<Self, String> {
+        Self::connect_with_timeout(url, HANDSHAKE_TIMEOUT).await
+    }
+
+    async fn connect_with_timeout(url: &str, timeout: Duration) -> Result<Self, String> {
         let stripped = url
             .strip_prefix("ws://")
             .ok_or_else(|| format!("unsupported websocket url: {url}"))?;
@@ -154,8 +159,9 @@ impl WsClient {
             None => (stripped, "/"),
         };
         let host = host_port.split(':').next().unwrap_or(host_port);
-        let mut stream = TcpStream::connect(host_port)
+        let mut stream = tokio::time::timeout(timeout, TcpStream::connect(host_port))
             .await
+            .map_err(|_| "browser connection failed: timed out".to_string())?
             .map_err(|err| format!("browser connection failed: {err}"))?;
         let key_seed = format!(
             "{}-{}-{}",
@@ -188,9 +194,9 @@ impl WsClient {
                 buffer.drain(..position + 4);
                 return Ok(Self { stream, buffer });
             }
-            let read = stream
-                .read(&mut chunk)
+            let read = tokio::time::timeout(timeout, stream.read(&mut chunk))
                 .await
+                .map_err(|_| "browser handshake timed out".to_string())?
                 .map_err(|err| err.to_string())?;
             if read == 0 {
                 return Err("browser closed the connection during handshake".to_string());
@@ -1226,5 +1232,30 @@ mod tests {
         let mut ws = WsClient::connect(&url).await.unwrap();
         let message = ws.read_message_capped(10).await.unwrap();
         assert_eq!(message, "helloworld");
+    }
+
+    #[tokio::test]
+    async fn connect_times_out_on_a_silent_handshake() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = [0u8; 1024];
+            let _ = socket.read(&mut request).await;
+            tokio::time::sleep(Duration::from_secs(30)).await;
+        });
+        let started = tokio::time::Instant::now();
+        let result = WsClient::connect_with_timeout(
+            &format!("ws://{addr}/devtools/page/1"),
+            Duration::from_millis(50),
+        )
+        .await;
+        let error = match result {
+            Ok(_) => panic!("handshake should have timed out"),
+            Err(error) => error,
+        };
+        assert!(error.contains("handshake timed out"), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(5));
+        server.abort();
     }
 }

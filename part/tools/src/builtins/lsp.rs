@@ -67,7 +67,7 @@ impl Tool for LspTool {
         json!({
             "type": "object",
             "properties": {
-                "action": {"type": "string", "enum": ["diagnostics", "hover", "definition", "symbols", "references", "rename"]},
+                "action": {"type": "string", "enum": ["diagnostics", "hover", "definition", "symbols", "references", "rename", "code_action"]},
                 "path": {"type": "string"},
                 "files": {
                     "type": "array",
@@ -77,6 +77,8 @@ impl Tool for LspTool {
                 "line": {"type": "integer", "description": "1-based line number"},
                 "character": {"type": "integer", "description": "0-based character column"},
                 "new_name": {"type": "string", "description": "New symbol name for rename"},
+                "title": {"type": "string", "description": "Code action title to apply; omit to list actions"},
+                "index": {"type": "integer", "description": "Code action index from the listing to apply"},
                 "apply": {"type": "boolean", "description": "Apply the returned workspace edits in place (default true); false returns the raw edit"}
             },
             "required": ["action"]
@@ -154,6 +156,34 @@ impl Tool for LspTool {
                 line,
                 character,
                 new_name,
+                apply,
+                Some(&write_check),
+            )
+            .await
+        } else if action == "code_action" {
+            let title = input.get("title").and_then(Value::as_str);
+            let index = input
+                .get("index")
+                .and_then(Value::as_u64)
+                .map(|value| value as usize);
+            let apply = input.get("apply").and_then(Value::as_bool).unwrap_or(true);
+            let sandbox = ctx.sandbox.clone();
+            let write_check = move |target: &Path| -> Result<(), String> {
+                match &sandbox {
+                    Some(sandbox) => sandbox
+                        .check_path(&target.to_string_lossy(), tipple_sandbox::PathMode::Write)
+                        .map(|_| ())
+                        .map_err(|err| err.to_string()),
+                    None => Ok(()),
+                }
+            };
+            lsp_support::lsp_code_action(
+                &cwd,
+                &path,
+                line,
+                character,
+                title,
+                index,
                 apply,
                 Some(&write_check),
             )
