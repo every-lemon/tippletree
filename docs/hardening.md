@@ -12,7 +12,7 @@ The check reads the crate list from the root `Cargo.toml` workspace members, so 
 
 Timing-sensitive integration tests repeat in a separate CI workflow so intermittent failures surface before they reach main:
 
-- `.github/workflows/flake.yml` reruns the CLI library tests and the pty, platform, surface-extras, experience, serve, and approvals suites five times every six hours, and on manual dispatch with a `rounds` input.
+- `.github/workflows/flake.yml` reruns the CLI library tests and the pty, platform, surface-extras, experience, serve, and approvals suites five times once a day, and on manual dispatch with a `rounds` input.
 - `scripts/flake-hunt.sh [rounds] -- <command>` repeats any test command locally and exits non-zero on the first failing round.
 
 ## Soak
