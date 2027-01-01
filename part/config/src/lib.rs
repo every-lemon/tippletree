@@ -706,7 +706,38 @@ impl Default for CommitConfig {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TriageRuleConfig {
+    pub label: String,
+    pub keywords: Vec<String>,
+    pub paths: Vec<String>,
+    pub assignee: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TriageConfig {
+    pub rules: Vec<TriageRuleConfig>,
+    pub assignees: Vec<String>,
+    pub duplicate_threshold: f64,
+    pub comment: bool,
+    pub limit: usize,
+}
+
+impl Default for TriageConfig {
+    fn default() -> Self {
+        Self {
+            rules: Vec::new(),
+            assignees: Vec::new(),
+            duplicate_threshold: 0.5,
+            comment: true,
+            limit: 10,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct IssuesConfig {
     pub provider: String,
@@ -717,6 +748,7 @@ pub struct IssuesConfig {
     pub linear_team_id: Option<String>,
     pub linear_endpoint: Option<String>,
     pub labels: Vec<String>,
+    pub triage: TriageConfig,
 }
 
 impl Default for IssuesConfig {
@@ -730,6 +762,7 @@ impl Default for IssuesConfig {
             linear_team_id: None,
             linear_endpoint: None,
             labels: Vec::new(),
+            triage: TriageConfig::default(),
         }
     }
 }

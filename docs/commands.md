@@ -511,8 +511,8 @@ Work with issues on GitHub Issues (via an authenticated `gh`, or the REST API
 when a token is available) or Linear (GraphQL with `LINEAR_API_KEY` /
 `[issues] linear_api_key`). Issue operations are also first-class agent tools
 (`issue_list`, `issue_show`, `issue_create`, `issue_comment`, `issue_close`,
-`issue_label`, `issue_assign`) so mutating calls follow the normal permission
-rules.
+`issue_label`, `issue_assign`, `issue_triage`) so mutating calls follow the
+normal permission rules.
 
 | Command | Meaning |
 | --- | --- |
@@ -523,6 +523,7 @@ rules.
 | `tipple issue close <id>` | close an issue |
 | `tipple issue label <id> <label>...` | add labels (GitHub) |
 | `tipple issue assign <id> <login>` | assign an issue (GitHub) |
+| `tipple issue triage [id...] [--apply] [--no-comment] [--limit N]` | label, dedupe, assign, and propose a plan (dry run unless `--apply`); see [docs/triage.md](triage.md) |
 
 Global flags: `--provider github|linear`, `--repo owner/name`, `--json`.
 
@@ -531,6 +532,7 @@ tipple issue list --state open
 tipple issue show 42
 tipple issue create "Parser crash on empty input" --label bug
 tipple issue comment 42 "Fixed in #57"
+tipple issue triage --apply
 tipple issue --provider linear show ENG-12
 ```
 

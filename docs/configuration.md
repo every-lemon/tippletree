@@ -92,6 +92,7 @@ validates the value before saving:
 | `issues.repo`, `issues.linear_team_id` | repository `owner/name` or Linear team id (`none` clears) |
 | `issues.github_token`, `issues.linear_api_key` | token/key (`none` clears; stored value is redacted in output) |
 | `issues.labels` | comma-separated default labels (`none` clears) |
+| `issues.triage` | table: `rules`, `assignees`, `duplicate_threshold`, `comment`, `limit` (see [docs/triage.md](triage.md)) |
 | `tools.default` | `allow`, `ask`, or `deny` |
 | `keys.<action>` | key chord for a TUI action, e.g. `keys.quit ctrl+q` |
 
@@ -718,7 +719,21 @@ Keys are read from this config or the environment (`GITHUB_TOKEN` / `GH_TOKEN`,
 provider = "github"
 linear_team_id = "team-uuid"
 labels = ["triage"]
+
+[issues.triage]
+assignees = ["alice", "bob"]
+duplicate_threshold = 0.5
+comment = true
+limit = 10
+
+[[issues.triage.rules]]
+label = "bug"
+keywords = ["crash", "panic", "regression"]
 ```
+
+`[issues.triage]` drives `tipple issue triage` and the `issue_triage` tool:
+rule-based labels, duplicate matches, least-loaded assignment, and a proposed
+plan (dry run unless `--apply`). See [docs/triage.md](triage.md).
 
 ### `[commit]`
 

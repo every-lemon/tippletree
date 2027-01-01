@@ -82,6 +82,7 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(issues::IssueCloseTool),
         Arc::new(issues::IssueLabelTool),
         Arc::new(issues::IssueAssignTool),
+        Arc::new(issues::IssueTriageTool),
         Arc::new(debug::DebugLaunchTool::new(debug_manager.clone())),
         Arc::new(debug::DebugBreakpointTool::new(debug_manager.clone())),
         Arc::new(debug::DebugStepTool::new(debug_manager.clone())),
