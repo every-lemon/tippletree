@@ -219,6 +219,12 @@ First release of TippleTree, a terminal coding agent.
 - Config schema versioning (`config_version = 1`) with in-memory upgrade for unversioned files and `tipple config migrate` writing the upgraded file with a `config.toml.bak` backup.
 - `tipple config validate` (provider names, budgets, key chords, rule globs, theme, editor with key-path errors and non-zero exit), `tipple config show` (redacted secrets), and `tipple config set <key> <value>` for common scalar settings.
 - Friendly provider/loop error mapping with actionable messages, TUI error cards, class-specific `tipple run` exit codes, and `--verbose` raw detail.
+- OpenAI and Anthropic message-format session exchange:
+  `tipple sessions export <id> --format openai|anthropic` writes Chat
+  Completions messages (with `tool_calls`/`tool` messages) or an Anthropic
+  Messages document (top-level `system`, `text`/`tool_use`/`tool_result`
+  blocks), and `tipple sessions import <file> [--format auto|json|openai|anthropic]`
+  imports message files back into a new session with auto-detection.
 - Self-contained HTML transcript export via `tipple sessions export --format html` and TUI `/export html`/`.html` paths.
 - Customizable `[keys]` TUI keybindings with validation, conflict warnings, `tipple keys` listing and `tipple keys set`.
 - Multi-session tabs with per-tab workers streaming concurrently, Ctrl+T/Ctrl+W/Alt+1..9/Ctrl+Tab switching, and per-tab transcript, draft, and scroll state.
