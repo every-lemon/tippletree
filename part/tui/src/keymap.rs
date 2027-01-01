@@ -136,6 +136,7 @@ impl Chord {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
     Quit,
+    Leader,
     CommandPalette,
     NewTab,
     CloseTab,
@@ -171,8 +172,9 @@ pub struct ActionSpec {
     pub description: &'static str,
 }
 
-pub const ACTIONS: [ActionSpec; 27] = [
+pub const ACTIONS: [ActionSpec; 28] = [
     ActionSpec { action: Action::Quit, name: "quit", default: "ctrl+c", description: "Cancel streaming turn or quit" },
+    ActionSpec { action: Action::Leader, name: "leader", default: "ctrl+x", description: "Leader prefix: p palette, m model, n new, s sessions, a agent, b sidebar, t theme, ? help" },
     ActionSpec { action: Action::CommandPalette, name: "command_palette", default: "ctrl+p", description: "Open the command palette" },
     ActionSpec { action: Action::NewTab, name: "new_tab", default: "ctrl+t", description: "Open a new session tab" },
     ActionSpec { action: Action::CloseTab, name: "close_tab", default: "ctrl+w", description: "Close the current tab" },

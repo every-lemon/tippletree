@@ -90,6 +90,31 @@ pub fn draw(frame: &mut Frame, state: &mut TuiState) {
         draw_sidebar(frame, state, sidebar);
     }
     draw_overlays(frame, state, area, rects);
+    draw_toast(frame, state, area);
+}
+
+fn draw_toast(frame: &mut Frame, state: &TuiState, area: Rect) {
+    let Some(info) = &state.info else {
+        return;
+    };
+    let theme = state.theme;
+    let max_width = area.width.saturating_sub(4).min(64).max(8) as usize;
+    let text = format!(" {} ", truncate_display(info, max_width.saturating_sub(2)));
+    let width = (text.chars().count() as u16).min(area.width.max(1));
+    let x = area.x + area.width.saturating_sub(width + 2);
+    let y = area.y + 1;
+    let toast = Rect::new(x, y, width, 1);
+    frame.render_widget(Clear, toast);
+    frame.render_widget(
+        Paragraph::new(Span::styled(
+            text,
+            Style::default()
+                .fg(theme.selected_fg)
+                .bg(theme.accent)
+                .add_modifier(Modifier::BOLD),
+        )),
+        toast,
+    );
 }
 
 fn color_parts(color: Color) -> (f32, f32, f32) {
@@ -4986,6 +5011,18 @@ mod tests {
         }];
         let text = render(&mut state, 120, 30);
         assert_eq!(text.matches("tipple-demo.md").count(), 1);
+    }
+
+    #[test]
+    fn toast_renders_and_expires() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.info = Some("copied 12 chars".to_string());
+        let text = render(&mut state, 100, 30);
+        assert!(text.contains("copied 12 chars"));
+        state.apply(Event::Tick(7_000));
+        let text = render(&mut state, 100, 30);
+        assert!(!text.contains("copied 12 chars"));
     }
 
     #[test]

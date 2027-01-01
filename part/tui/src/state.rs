@@ -1032,6 +1032,7 @@ pub struct TuiState {
     pub quit: bool,
     pub had_user_message: bool,
     pub info: Option<String>,
+    pub toast_started_ms: u64,
     pub mouse_enabled: bool,
     pub reduced_motion: bool,
     pub prefs_dirty: bool,
@@ -1173,6 +1174,7 @@ impl TuiState {
             quit: false,
             had_user_message: false,
             info: None,
+            toast_started_ms: 0,
             mouse_enabled: true,
             reduced_motion: false,
             prefs_dirty: false,
@@ -2270,6 +2272,20 @@ impl TuiState {
     }
 
     pub fn apply(&mut self, event: Event) -> Vec<Effect> {
+        let previous_info = self.info.clone();
+        let effects = self.apply_inner(event);
+        if self.info != previous_info && self.info.is_some() {
+            self.toast_started_ms = self.elapsed_ms;
+        }
+        if self.info.is_some()
+            && self.elapsed_ms.saturating_sub(self.toast_started_ms) > 6_000
+        {
+            self.info = None;
+        }
+        effects
+    }
+
+    fn apply_inner(&mut self, event: Event) -> Vec<Effect> {
         match event {
             Event::Tick(dt) => {
                 self.elapsed_ms = self.elapsed_ms.saturating_add(dt);
@@ -3265,12 +3281,42 @@ impl TuiState {
         }
         if self.leader_pending {
             self.leader_pending = false;
-            if matches!(key.code, KeyCode::Char('p') | KeyCode::Char('P'))
-                && !key.modifiers.contains(KeyModifiers::CONTROL)
-            {
-                self.open_command_palette();
-            }
-            return Vec::new();
+            return match key.code {
+                KeyCode::Char('p') | KeyCode::Char('P') => {
+                    self.open_command_palette();
+                    Vec::new()
+                }
+                KeyCode::Char('m') | KeyCode::Char('M') => {
+                    self.model_picker = Some(ModelPicker {
+                        filter: String::new(),
+                        selected: 0,
+                    });
+                    Vec::new()
+                }
+                KeyCode::Char('n') | KeyCode::Char('N') => self.execute_command("/new"),
+                KeyCode::Char('s') | KeyCode::Char('S') => self.execute_command("/sessions"),
+                KeyCode::Char('a') | KeyCode::Char('A') => self.cycle_agent(),
+                KeyCode::Char('b') | KeyCode::Char('B') => {
+                    self.sidebar_open = !self.sidebar_open;
+                    if self.sidebar_open && self.tab == SideTab::Usage {
+                        return vec![Effect::RefreshUsage];
+                    }
+                    Vec::new()
+                }
+                KeyCode::Char('t') | KeyCode::Char('T') => self.execute_command("/theme"),
+                KeyCode::Char('?') | KeyCode::Char('/') => {
+                    self.help_open = true;
+                    Vec::new()
+                }
+                KeyCode::Esc => Vec::new(),
+                _ => {
+                    self.info = Some(
+                        "leader: p palette · m model · n new · s sessions · a agent · b sidebar · t theme · ? help"
+                            .to_string(),
+                    );
+                    Vec::new()
+                }
+            };
         }
         if self.command_palette.is_some() {
             return self.handle_command_palette_key(key);
@@ -3295,12 +3341,12 @@ impl TuiState {
             self.settings_selected = 0;
             return Vec::new();
         }
-        if key.modifiers.contains(KeyModifiers::CONTROL)
-            && matches!(key.code, KeyCode::Char('x') | KeyCode::Char('X'))
-            && self.model_picker.is_none()
-        {
+        if self.keymap.matches(Action::Leader, &key) && self.model_picker.is_none() {
             self.leader_pending = true;
-            self.info = Some("leader: p command palette".to_string());
+            self.info = Some(
+                "leader: p palette · m model · n new · s sessions · a agent · b sidebar · t theme · ? help"
+                    .to_string(),
+            );
             return Vec::new();
         }
         if self.review.is_some() {
@@ -6250,6 +6296,27 @@ mod tests {
             .push(Message::new(Role::User, "a very long first prompt that will be shortened"));
         let labels = state.tab_labels();
         assert!(labels.iter().any(|(label, _, _)| label.ends_with('…')));
+    }
+
+    #[test]
+    fn leader_chords_open_model_sessions_and_sidebar() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.apply(Event::Key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Char('x'),
+            crossterm::event::KeyModifiers::CONTROL,
+        )));
+        assert!(state.leader_pending);
+        state.apply(key(KeyCode::Char('m')));
+        assert!(state.model_picker.is_some());
+        state.model_picker = None;
+        state.apply(Event::Key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Char('x'),
+            crossterm::event::KeyModifiers::CONTROL,
+        )));
+        let before = state.sidebar_open;
+        state.apply(key(KeyCode::Char('b')));
+        assert_ne!(state.sidebar_open, before);
     }
 
     #[test]

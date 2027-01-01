@@ -364,3 +364,8 @@ automatically. Idle frames render statically with no continuous redraw cost.
   Tab labels size to the available bar width; the status bar uses compact
   priority segments at narrow widths so agent, permission, session, cwd, and
   branch stay visible.
+- **Leader keys and toasts**: `Ctrl+X` (configurable as `leader`) opens a
+  one-key leader layer: `p` command palette, `m` model picker, `n` new tab,
+  `s` session picker, `a` cycle agent, `b` toggle sidebar, `t` theme, and
+  `?` help. Existing direct bindings continue to work. Ephemeral feedback
+  appears as a top-right toast and clears automatically.
