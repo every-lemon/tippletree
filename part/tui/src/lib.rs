@@ -2,6 +2,7 @@ pub mod app;
 pub mod core;
 pub mod demo;
 pub mod fileopen;
+pub mod search;
 pub mod diagnostics;
 pub mod memory;
 pub mod mentions;

@@ -5,6 +5,7 @@ use ratatui::layout::Rect;
 use ratatui::text::Line;
 
 use crate::fileopen::FileRef;
+use crate::search::{group_matches, SearchGroup, SearchMatch, SearchOutput};
 use crate::mentions::{active_mention_token, fuzzy_filter, replace_mention_token};
 use crate::theme::{theme_by_name, theme_count, theme_index, theme_name_at, Theme};
 
@@ -32,7 +33,7 @@ pub const BUILTIN_AGENTS: [(&str, &str); 3] = [
 
 pub const LONG_TURN_MS: u64 = 1500;
 
-pub const COMMANDS: [(&str, &str); 27] = [
+pub const COMMANDS: [(&str, &str); 28] = [
     ("/agent", "Switch agent mode (general, plan, explore)"),
     ("/usage", "Show usage totals from the ledger"),
     ("/cwd", "Switch workspace directory"),
@@ -53,6 +54,7 @@ pub const COMMANDS: [(&str, &str); 27] = [
     ("/find", "Search the transcript"),
     ("/edit", "Edit and resend the last user message"),
     ("/open", "Open a workspace file in the editor"),
+    ("/search", "Search workspace file contents"),
     ("/rewind", "Rewind to an earlier user message"),
     ("/theme", "Pick a theme by name, or cycle with no name"),
     ("/mouse", "Toggle mouse capture"),
@@ -409,6 +411,88 @@ pub struct RewindPicker {
     pub selected: usize,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchFocus {
+    Query,
+    Glob,
+    Case,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkspaceSearch {
+    pub query: String,
+    pub include_glob: String,
+    pub case_sensitive: bool,
+    pub focus: SearchFocus,
+    pub matches: Vec<SearchMatch>,
+    pub groups: Vec<SearchGroup>,
+    pub truncated: bool,
+    pub error: Option<String>,
+    pub selected: usize,
+    pub loading: bool,
+    pub dirty: bool,
+    pub due_ms: u64,
+    pub seq: u64,
+    pub accepted_seq: u64,
+}
+
+impl WorkspaceSearch {
+    pub fn new(query: String, now_ms: u64) -> Self {
+        Self {
+            query,
+            include_glob: String::new(),
+            case_sensitive: false,
+            focus: SearchFocus::Query,
+            matches: Vec::new(),
+            groups: Vec::new(),
+            truncated: false,
+            error: None,
+            selected: 0,
+            loading: false,
+            dirty: true,
+            due_ms: now_ms + SEARCH_DEBOUNCE_MS,
+            seq: 0,
+            accepted_seq: 0,
+        }
+    }
+
+    pub fn mark_dirty(&mut self, now_ms: u64) {
+        self.dirty = true;
+        self.due_ms = now_ms + SEARCH_DEBOUNCE_MS;
+    }
+
+    pub fn apply_output(&mut self, seq: u64, output: SearchOutput) {
+        if seq < self.accepted_seq {
+            return;
+        }
+        self.accepted_seq = seq;
+        self.matches = output.matches;
+        self.groups = group_matches(&self.matches);
+        self.truncated = output.truncated;
+        self.error = output.error;
+        self.loading = false;
+        if self.selected >= self.matches.len() {
+            self.selected = self.matches.len().saturating_sub(1);
+        }
+    }
+
+    pub fn selected_match(&self) -> Option<&SearchMatch> {
+        self.matches.get(self.selected)
+    }
+}
+
+pub const SEARCH_DEBOUNCE_MS: u64 = 120;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SearchRequest {
+    pub seq: u64,
+    pub cwd: String,
+    pub query: String,
+    pub include_glob: String,
+    pub case_sensitive: bool,
+    pub limit: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RewindConfirm {
     pub keep: usize,
@@ -509,6 +593,7 @@ pub enum AppEvent {
     CheckpointsUpdated(usize),
     CheckpointsList(Vec<CheckpointEntry>),
     CheckpointsReverted { count: usize, paths: Vec<String> },
+    SearchResults { seq: u64, output: SearchOutput },
     SkillsLoaded(Vec<(String, String)>),
     SessionSearchResults(Vec<SessionSearchEntry>),
     UpdateAvailable(String),
@@ -664,6 +749,7 @@ pub struct TuiState {
     pub rewind_picker: Option<RewindPicker>,
     pub rewind_confirm: Option<RewindConfirm>,
     pub edit_rewind: Option<usize>,
+    pub workspace_search: Option<WorkspaceSearch>,
     pub file_links: Vec<FileRef>,
     pub selected_file: usize,
     pub touched_files: Vec<String>,
@@ -788,6 +874,7 @@ impl TuiState {
             rewind_picker: None,
             rewind_confirm: None,
             edit_rewind: None,
+            workspace_search: None,
             file_links: Vec::new(),
             selected_file: 0,
             touched_files: Vec::new(),
@@ -997,6 +1084,7 @@ impl TuiState {
             PaletteItem::new("cmd:/edit", "Edit last message", "Edit and resend the last user message", "/edit", &["edit", "resend", "retry"]),
             PaletteItem::new("cmd:/rewind", "Rewind conversation", "Jump back to an earlier user message", "/rewind", &["rewind", "truncate", "back"]),
             PaletteItem::new("cmd:/open", "Open file", "Open a workspace file in your editor", "/open", &["open", "edit", "file", "editor"]),
+            PaletteItem::new("cmd:/search", "Search workspace", "Search file contents across the workspace", "/search", &["search", "grep", "find", "content"]),
             PaletteItem::new("cmd:/diff", "Open diff panel", "Workspace changes in the side panel", "/diff", &["diff", "changes", "panel"]),
             PaletteItem::new("cmd:/find", "Find in transcript", "Search the transcript", "Ctrl+F", &["find", "search", "transcript"]),
             PaletteItem::new("cmd:/copy", "Copy last reply", "Copy the last assistant reply", "Ctrl+Shift+Y", &["copy", "clipboard", "reply"]),
@@ -1664,6 +1752,7 @@ impl TuiState {
             || self.model_picker.is_some()
             || self.help_open
             || self.session_picker.is_some()
+            || self.workspace_search.is_some()
             || self.rewind_picker.is_some()
             || self.rewind_confirm.is_some()
             || self.onboarding.is_some()
@@ -2090,6 +2179,11 @@ impl TuiState {
                     selected: 0,
                 });
             }
+            AppEvent::SearchResults { seq, output } => {
+                if let Some(search) = self.workspace_search.as_mut() {
+                    search.apply_output(seq, output);
+                }
+            }
             AppEvent::SkillsLoaded(skills) => {
                 self.skills = skills;
             }
@@ -2497,6 +2591,12 @@ impl TuiState {
             return Vec::new();
         }
         if key.modifiers.contains(KeyModifiers::CONTROL)
+            && key.modifiers.contains(KeyModifiers::SHIFT)
+            && matches!(key.code, KeyCode::Char('f') | KeyCode::Char('F'))
+        {
+            return self.open_workspace_search(String::new());
+        }
+        if key.modifiers.contains(KeyModifiers::CONTROL)
             && matches!(key.code, KeyCode::Char('f'))
         {
             self.find = Some(FindState {
@@ -2522,6 +2622,9 @@ impl TuiState {
         }
         if self.skill_picker.is_some() {
             return self.handle_skill_picker_key(key);
+        }
+        if self.workspace_search.is_some() {
+            return self.handle_search_key(key);
         }
         if self.rewind_picker.is_some() {
             return self.handle_rewind_picker_key(key);
@@ -2699,6 +2802,135 @@ impl TuiState {
                 self.scroll_from_bottom = 0;
                 Vec::new()
             }
+        }
+    }
+
+    pub fn open_workspace_search(&mut self, query: String) -> Vec<Effect> {
+        let search = WorkspaceSearch::new(query.trim().to_string(), self.elapsed_ms);
+        self.workspace_search = Some(search);
+        Vec::new()
+    }
+
+    pub fn take_search_request(&mut self) -> Option<SearchRequest> {
+        let search = self.workspace_search.as_mut()?;
+        if !search.dirty || search.query.trim().is_empty() || self.elapsed_ms < search.due_ms {
+            return None;
+        }
+        search.dirty = false;
+        search.loading = true;
+        search.seq += 1;
+        Some(SearchRequest {
+            seq: search.seq,
+            cwd: self.cwd.clone(),
+            query: search.query.clone(),
+            include_glob: search.include_glob.clone(),
+            case_sensitive: search.case_sensitive,
+            limit: crate::search::MAX_SEARCH_RESULTS,
+        })
+    }
+
+    fn handle_search_key(&mut self, key: KeyEvent) -> Vec<Effect> {
+        let Some(search) = self.workspace_search.as_mut() else {
+            return Vec::new();
+        };
+        match key.code {
+            KeyCode::Esc => {
+                self.workspace_search = None;
+                return Vec::new();
+            }
+            KeyCode::Tab => {
+                search.focus = match search.focus {
+                    SearchFocus::Query => SearchFocus::Glob,
+                    SearchFocus::Glob => SearchFocus::Case,
+                    SearchFocus::Case => SearchFocus::Query,
+                };
+                return Vec::new();
+            }
+            KeyCode::Up => {
+                search.selected = search.selected.saturating_sub(1);
+                return Vec::new();
+            }
+            KeyCode::Down => {
+                if search.selected + 1 < search.matches.len() {
+                    search.selected += 1;
+                }
+                return Vec::new();
+            }
+            KeyCode::Enter => {
+                if search.focus == SearchFocus::Case {
+                    search.case_sensitive = !search.case_sensitive;
+                    let now = self.elapsed_ms;
+                    if let Some(search) = self.workspace_search.as_mut() {
+                        search.mark_dirty(now);
+                    }
+                    return Vec::new();
+                }
+                let selected = self
+                    .workspace_search
+                    .as_ref()
+                    .and_then(|search| search.selected_match().cloned());
+                if let Some(item) = selected {
+                    self.workspace_search = None;
+                    return vec![Effect::OpenFile {
+                        path: item.path,
+                        line: Some(item.line),
+                    }];
+                }
+                return Vec::new();
+            }
+            KeyCode::Char(' ') if search.focus == SearchFocus::Case => {
+                search.case_sensitive = !search.case_sensitive;
+                let now = self.elapsed_ms;
+                if let Some(search) = self.workspace_search.as_mut() {
+                    search.mark_dirty(now);
+                }
+                return Vec::new();
+            }
+            KeyCode::Backspace => {
+                let changed = match search.focus {
+                    SearchFocus::Query => search.query.pop().is_some(),
+                    SearchFocus::Glob => search.include_glob.pop().is_some(),
+                    SearchFocus::Case => false,
+                };
+                if changed {
+                    let now = self.elapsed_ms;
+                    if let Some(search) = self.workspace_search.as_mut() {
+                        search.mark_dirty(now);
+                    }
+                }
+                return Vec::new();
+            }
+            KeyCode::Char(ch)
+                if !key.modifiers.contains(KeyModifiers::CONTROL)
+                    && !key.modifiers.contains(KeyModifiers::ALT) =>
+            {
+                let changed = match search.focus {
+                    SearchFocus::Query => {
+                        search.query.push(ch);
+                        true
+                    }
+                    SearchFocus::Glob => {
+                        search.include_glob.push(ch);
+                        true
+                    }
+                    SearchFocus::Case => {
+                        if ch == 'c' || ch == 'C' {
+                            search.case_sensitive = !search.case_sensitive;
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                };
+                if changed {
+                    let now = self.elapsed_ms;
+                    if let Some(search) = self.workspace_search.as_mut() {
+                        search.mark_dirty(now);
+                    }
+                }
+                return Vec::new();
+            }
+            _ => return Vec::new(),
         }
     }
 
@@ -3678,6 +3910,9 @@ impl TuiState {
                 self.settings_open = true;
                 self.settings_selected = 0;
             }
+            "/search" => {
+                return self.open_workspace_search(argument.to_string());
+            }
             "/open" => {
                 if argument.is_empty() {
                     return self.open_selected_file();
@@ -4471,7 +4706,7 @@ mod tests {
         let mut state = TuiState::new();
         typed(&mut state, "/");
         assert!(state.palette_active());
-        assert_eq!(state.palette_matches().len(), 27);
+        assert_eq!(state.palette_matches().len(), 28);
         typed(&mut state, "he");
         assert_eq!(state.palette_matches().len(), 1);
         assert_eq!(state.palette_matches()[0].0, "/help");
@@ -6489,6 +6724,124 @@ mod tests {
             }]
         );
         let _ = std::fs::remove_dir_all(&workspace);
+    }
+
+    #[test]
+    fn search_overlay_query_filters_and_debounce() {
+        let mut state = TuiState::new();
+        state.cwd = "/repo".to_string();
+        typed(&mut state, "/search needle");
+        state.apply(key(KeyCode::Enter));
+        let search = state.workspace_search.as_ref().expect("search overlay open");
+        assert_eq!(search.query, "needle");
+        assert_eq!(search.focus, SearchFocus::Query);
+        assert!(state.take_search_request().is_none());
+        state.apply(Event::Tick(130));
+        let request = state.take_search_request().expect("debounced request");
+        assert_eq!(request.query, "needle");
+        assert_eq!(request.cwd, "/repo");
+        assert_eq!(request.limit, crate::search::MAX_SEARCH_RESULTS);
+        assert!(!request.case_sensitive);
+        assert_eq!(request.include_glob, "");
+        state.apply(key(KeyCode::Tab));
+        typed(&mut state, "*.rs");
+        state.apply(key(KeyCode::Tab));
+        state.apply(key(KeyCode::Char(' ')));
+        {
+            let search = state.workspace_search.as_ref().unwrap();
+            assert_eq!(search.focus, SearchFocus::Case);
+            assert_eq!(search.include_glob, "*.rs");
+            assert!(search.case_sensitive);
+        }
+        assert!(state.take_search_request().is_none());
+        state.apply(Event::Tick(130));
+        let request = state.take_search_request().expect("filtered request");
+        assert_eq!(request.include_glob, "*.rs");
+        assert!(request.case_sensitive);
+        assert_eq!(request.seq, 2);
+    }
+
+    #[test]
+    fn search_results_group_select_open_and_mark_more() {
+        let mut state = TuiState::new();
+        let modifiers = KeyModifiers::CONTROL | KeyModifiers::SHIFT;
+        state.apply(Event::Key(KeyEvent::new(KeyCode::Char('F'), modifiers)));
+        assert!(state.workspace_search.is_some());
+        state.workspace_search.as_mut().unwrap().query = "needle".to_string();
+        state.workspace_search.as_mut().unwrap().mark_dirty(state.elapsed_ms);
+        state.apply(Event::Tick(130));
+        let request = state.take_search_request().unwrap();
+        let output = crate::search::SearchOutput {
+            matches: vec![
+                crate::search::SearchMatch {
+                    path: "src/a.rs".to_string(),
+                    line: 3,
+                    text: "let needle = 1;".to_string(),
+                },
+                crate::search::SearchMatch {
+                    path: "src/a.rs".to_string(),
+                    line: 9,
+                    text: "needle again".to_string(),
+                },
+                crate::search::SearchMatch {
+                    path: "README.md".to_string(),
+                    line: 1,
+                    text: "needle docs".to_string(),
+                },
+            ],
+            truncated: true,
+            error: None,
+        };
+        state.apply(Event::App(AppEvent::SearchResults {
+            seq: request.seq,
+            output,
+        }));
+        let search = state.workspace_search.as_ref().unwrap();
+        assert_eq!(search.matches.len(), 3);
+        assert_eq!(search.groups.len(), 2);
+        assert_eq!(search.groups[0].path, "src/a.rs");
+        assert_eq!(search.groups[0].matches.len(), 2);
+        assert!(search.truncated);
+        state.apply(key(KeyCode::Down));
+        assert_eq!(state.workspace_search.as_ref().unwrap().selected, 1);
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(
+            effects,
+            vec![Effect::OpenFile {
+                path: "src/a.rs".to_string(),
+                line: Some(9)
+            }]
+        );
+        assert!(state.workspace_search.is_none());
+    }
+
+    #[test]
+    fn stale_search_results_are_ignored() {
+        let mut state = TuiState::new();
+        state.workspace_search = Some(WorkspaceSearch::new("needle".to_string(), 0));
+        state.elapsed_ms = 200;
+        let request = state.take_search_request().unwrap();
+        let mut search = state.workspace_search.take().unwrap();
+        search.apply_output(request.seq + 1, SearchOutput {
+            matches: vec![crate::search::SearchMatch {
+                path: "new.rs".to_string(),
+                line: 1,
+                text: "new".to_string(),
+            }],
+            truncated: false,
+            error: None,
+        });
+        search.apply_output(request.seq, SearchOutput {
+            matches: vec![crate::search::SearchMatch {
+                path: "old.rs".to_string(),
+                line: 1,
+                text: "old".to_string(),
+            }],
+            truncated: false,
+            error: None,
+        });
+        assert_eq!(search.matches.len(), 1);
+        assert_eq!(search.matches[0].path, "new.rs");
     }
 
 }

@@ -6,6 +6,7 @@ use ratatui::widgets::{Block, Clear, Paragraph};
 use ratatui::Frame;
 
 use crate::state::{
+    SearchFocus,
     CachedMessage, Focus, Hit, HitKind, Message, MessageCacheKey, OnboardingStep, Part, PaneRects,
     Role, SideTab, ToolCall, ToolStatus, TuiState, COMMANDS,
 };
@@ -2335,6 +2336,130 @@ fn draw_rewind_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
     }
 }
 
+fn draw_search_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
+    let Some(search) = &state.workspace_search else {
+        return;
+    };
+    let theme = state.theme;
+    let progress = state.overlay_progress();
+    let height = area.height.saturating_sub(4).min(26).max(8);
+    let width = area.width.saturating_sub(6).min(96);
+    let rect = animated_rect(area, width, height, progress);
+    frame.render_widget(Clear, rect);
+    let block = Block::bordered()
+        .border_style(Style::default().fg(fade_color(theme.accent, progress)))
+        .title(Span::styled(
+            " Search workspace ",
+            overlay_title_style(progress, theme.accent),
+        ));
+    let focus_style = |focused: bool| {
+        if focused {
+            Style::default()
+                .fg(theme.selected_fg)
+                .bg(theme.accent)
+                .add_modifier(Modifier::BOLD)
+        } else {
+            Style::default().fg(theme.foreground)
+        }
+    };
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    lines.push(Line::from(Span::styled(
+        format!(
+            " {}: {}",
+            if search.focus == SearchFocus::Query { "▸" } else { " " },
+            search.query
+        ),
+        focus_style(search.focus == SearchFocus::Query),
+    )));
+    lines.push(Line::from(Span::styled(
+        format!(
+            " {}glob: {}",
+            if search.focus == SearchFocus::Glob { "▸" } else { " " },
+            if search.include_glob.is_empty() {
+                "(any)"
+            } else {
+                search.include_glob.as_str()
+            }
+        ),
+        focus_style(search.focus == SearchFocus::Glob),
+    )));
+    lines.push(Line::from(Span::styled(
+        format!(
+            " {}case sensitive: {} [space toggles]",
+            if search.focus == SearchFocus::Case { "▸" } else { " " },
+            if search.case_sensitive { "on" } else { "off" }
+        ),
+        focus_style(search.focus == SearchFocus::Case),
+    )));
+    lines.push(Line::from(""));
+    if let Some(error) = &search.error {
+        lines.push(Line::from(Span::styled(
+            format!("  {error}"),
+            Style::default().fg(theme.error),
+        )));
+    } else if search.loading && search.matches.is_empty() {
+        lines.push(Line::from(Span::styled(
+            "  searching…",
+            Style::default().fg(theme.muted),
+        )));
+    } else if search.matches.is_empty() && !search.query.trim().is_empty() {
+        lines.push(Line::from(Span::styled(
+            "  no matches",
+            Style::default().fg(theme.muted),
+        )));
+    }
+    let max_rows = height.saturating_sub(6) as usize;
+    let mut rows = 0usize;
+    let mut flat_index = 0usize;
+    'groups: for group in &search.groups {
+        if rows >= max_rows {
+            break;
+        }
+        lines.push(Line::from(Span::styled(
+            format!("  {}", group.path),
+            Style::default()
+                .fg(theme.accent)
+                .add_modifier(Modifier::BOLD),
+        )));
+        rows += 1;
+        for item in &group.matches {
+            if rows >= max_rows {
+                break 'groups;
+            }
+            let selected = flat_index == search.selected;
+            let style = if selected {
+                Style::default()
+                    .fg(theme.selected_fg)
+                    .bg(theme.accent)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(theme.foreground)
+            };
+            let marker = if selected { "▸" } else { " " };
+            lines.push(Line::from(Span::styled(
+                format!("  {marker} {}: {}  {}", item.line, item.text, ""),
+                style,
+            )));
+            rows += 1;
+            flat_index += 1;
+        }
+    }
+    if search.truncated {
+        lines.push(Line::from(Span::styled(
+            format!(
+                "  … more matches not shown (cap {})",
+                crate::search::MAX_SEARCH_RESULTS
+            ),
+            Style::default().fg(theme.warning),
+        )));
+    }
+    lines.push(Line::from(Span::styled(
+        "  Tab field · ↑↓ select · Enter open · Esc close",
+        Style::default().fg(theme.muted),
+    )));
+    frame.render_widget(Paragraph::new(lines).block(block), rect);
+}
+
 fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRects) {
     let theme = state.theme;
     let progress = state.overlay_progress();
@@ -2344,6 +2469,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
     draw_approval_overlay(frame, state, area);
     draw_session_picker(frame, state, area);
     draw_rewind_overlay(frame, state, area);
+    draw_search_overlay(frame, state, area);
     if state.palette_active() && state.model_picker.is_none() && !state.help_open {
         let matches = state.palette_matches();
         let height = (matches.len().max(1) as u16) + 2;
@@ -3968,7 +4094,8 @@ mod tests {
         ));
         let text = render(&mut state, 140, 34);
         assert!(text.contains("Workspace"));
-        assert!(text.contains(root.display().to_string().as_str()));
+        assert!(text.contains("in  "));
+        assert!(text.contains("type to filter"));
         assert!(text.contains("alpha"));
         assert!(text.contains("Enter open"));
         state.workspace_picker = None;
