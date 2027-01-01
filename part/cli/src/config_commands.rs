@@ -79,6 +79,24 @@ pub fn validate_config(
     }
 
     if !matches!(
+        config
+            .general
+            .update_channel
+            .trim()
+            .to_ascii_lowercase()
+            .as_str(),
+        "stable" | "beta" | "nightly"
+    ) {
+        issues.push(ConfigIssue::error(
+            "general.update_channel",
+            format!(
+                "unknown update channel `{}` (use stable, beta, or nightly)",
+                config.general.update_channel
+            ),
+        ));
+    }
+
+    if !matches!(
         config.safeguard.mode.trim().to_ascii_lowercase().as_str(),
         "strict" | "standard" | "off"
     ) {
@@ -681,6 +699,16 @@ pub fn apply_config_set(
             let parsed = parse_bool(key, value)?;
             config.general.offline = parsed;
             Ok(format!("general.offline = {parsed}"))
+        }
+        "general.update_channel" => {
+            let lowered = value.to_ascii_lowercase();
+            if !matches!(lowered.as_str(), "stable" | "beta" | "nightly") {
+                return Err(format!(
+                    "general.update_channel: expected stable, beta, or nightly, got `{value}`"
+                ));
+            }
+            config.general.update_channel = lowered.clone();
+            Ok(format!("general.update_channel = {lowered}"))
         }
         "general.max_concurrent" => {
             let parsed = parse_usize(key, value, 1)?;
@@ -1339,6 +1367,7 @@ mod tests {
             .or_default()
             .insert("[".to_string(), Permission::Allow);
         config.general.theme = "missing-theme".to_string();
+        config.general.update_channel = "hourly".to_string();
         config.general.editor = Some("definitely-not-a-real-editor-xyz".to_string());
 
         let issues = validate_config(&config, THEMES, known_providers(), &|_| false);
@@ -1353,6 +1382,7 @@ mod tests {
         assert!(joined.contains("warning: keys.not_an_action: unknown keybinding action"));
         assert!(joined.contains("error: tools.rules.shell: invalid glob pattern"));
         assert!(joined.contains("error: general.theme: unknown theme"));
+        assert!(joined.contains("error: general.update_channel:"));
         assert!(joined.contains("error: general.editor: editor program"));
         assert!(has_errors(&issues));
     }
@@ -1529,6 +1559,15 @@ mod tests {
         assert!(config.general.offline);
         apply_config_set(
             &mut config,
+            "general.update_channel",
+            "Beta",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap();
+        assert_eq!(config.general.update_channel, "beta");
+        apply_config_set(
+            &mut config,
             "general.max_concurrent",
             "4",
             THEMES,
@@ -1622,6 +1661,15 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.contains("budget.warn_at"));
+        let err = apply_config_set(
+            &mut config,
+            "general.update_channel",
+            "hourly",
+            THEMES,
+            known_providers(),
+        )
+        .unwrap_err();
+        assert!(err.contains("general.update_channel"));
         let err = apply_config_set(
             &mut config,
             "general.max_concurrent",

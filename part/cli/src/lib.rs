@@ -918,6 +918,12 @@ pub struct UpdateArgs {
         help = "Only check for a newer release"
     )]
     pub check: bool,
+    #[arg(
+        long,
+        value_name = "CHANNEL",
+        help = "Release channel: stable, beta, or nightly (overrides general.update_channel)"
+    )]
+    pub channel: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -2950,11 +2956,21 @@ fn update_error_notice(err: &tipple_updater::UpdateError) -> Option<String> {
 }
 
 async fn update_command(args: UpdateArgs) -> Output {
-    if tipple_config::offline_mode(&tipple_config::load().unwrap_or_default()) {
+    let config = tipple_config::load().unwrap_or_default();
+    if tipple_config::offline_mode(&config) {
         return Output::error(
             "tipple update: offline mode is enabled; network access is disabled".to_string(),
         );
     }
+    let channel_name = args
+        .channel
+        .clone()
+        .unwrap_or_else(|| config.general.update_channel.clone());
+    let Some(channel) = tipple_updater::UpdateChannel::parse(&channel_name) else {
+        return Output::error(format!(
+            "tipple update: unknown channel `{channel_name}` (use stable, beta, or nightly)"
+        ));
+    };
     let client = tipple_updater::GitHubClient::new();
     let installed = match std::env::current_exe() {
         Ok(path) => path,
@@ -2962,9 +2978,10 @@ async fn update_command(args: UpdateArgs) -> Output {
     };
     let staging_dir = tipple_config::paths().update_staging_dir;
     let mut stdout = io::stdout().lock();
-    let outcome = match tipple_updater::prepare_update(
+    let outcome = match tipple_updater::prepare_update_for_channel(
         &client,
         tipple_core::VERSION,
+        channel,
         args.check,
         &installed,
         &staging_dir,
