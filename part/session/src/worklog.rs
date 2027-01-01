@@ -209,8 +209,8 @@ impl WorklogStore {
         };
         fs::create_dir_all(&self.root)
             .map_err(|err| format!("cannot create {}: {err}", self.root.display()))?;
-        let mut line = serde_json::to_string(&entry)
-            .map_err(|err| format!("cannot encode entry: {err}"))?;
+        let mut line =
+            serde_json::to_string(&entry).map_err(|err| format!("cannot encode entry: {err}"))?;
         line.push('\n');
         let mut file = OpenOptions::new()
             .create(true)
@@ -279,7 +279,10 @@ impl WorklogStore {
     }
 
     pub fn summary(&self, entries: &[WorklogEntry]) -> WorklogSummary {
-        fn totals<F: Fn(&WorklogEntry) -> String>(entries: &[WorklogEntry], key: F) -> Vec<WorklogTotal> {
+        fn totals<F: Fn(&WorklogEntry) -> String>(
+            entries: &[WorklogEntry],
+            key: F,
+        ) -> Vec<WorklogTotal> {
             let mut map: std::collections::BTreeMap<String, (u64, usize)> =
                 std::collections::BTreeMap::new();
             for entry in entries {

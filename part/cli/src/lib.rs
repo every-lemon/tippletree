@@ -943,6 +943,9 @@ pub struct AuditArgs {
     pub fix: bool,
     #[arg(long, help = "Override the dependency audit command")]
     pub command: Option<String>,
+}
+
+#[derive(Args, Debug)]
 pub struct WorklogArgs {
     #[command(subcommand)]
     pub action: Option<WorklogAction>,
@@ -4330,7 +4333,11 @@ pub fn format_usage_json(view: &tipple_tui::usage::UsageView, days: u64) -> Stri
     serde_json::to_string_pretty(&usage_json_value(view, days)).unwrap_or_default()
 }
 
-fn worklog_filter(session: Option<String>, task: Option<String>, since: Option<u64>) -> tipple_session::WorklogFilter {
+fn worklog_filter(
+    session: Option<String>,
+    task: Option<String>,
+    since: Option<u64>,
+) -> tipple_session::WorklogFilter {
     let since_ms = since.map(|days| {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -4369,10 +4376,7 @@ fn worklog_command(args: WorklogArgs) -> Output {
             }
         }
         Some(WorklogAction::Stop) => match store.stop() {
-            Ok(entry) => Output::ok(format!(
-                "{}\n",
-                tipple_session::format_entry_line(&entry)
-            )),
+            Ok(entry) => Output::ok(format!("{}\n", tipple_session::format_entry_line(&entry))),
             Err(err) => Output::error(format!("tipple worklog: {err}")),
         },
         Some(WorklogAction::Add {
@@ -4386,10 +4390,7 @@ fn worklog_command(args: WorklogArgs) -> Output {
             }
             let duration_ms = (minutes * 60_000.0).round() as u64;
             match store.add(&task, session.as_deref(), duration_ms, note.as_deref()) {
-                Ok(entry) => Output::ok(format!(
-                    "{}\n",
-                    tipple_session::format_entry_line(&entry)
-                )),
+                Ok(entry) => Output::ok(format!("{}\n", tipple_session::format_entry_line(&entry))),
                 Err(err) => Output::error(format!("tipple worklog: {err}")),
             }
         }
