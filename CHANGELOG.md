@@ -113,6 +113,7 @@ First release of TippleTree, a terminal coding agent.
   the related docs pages, and `tipple init` prints where to find them.
 
 ### CLI
+- Session files migrate on open: loading a session written before the schema `version` field (or at an older version) rewrites its header to the current version atomically, keeping every message and event line; if the file cannot be rewritten the session still loads.
 - Session file schema version: the session header line now records a `version` (current 2), and files written before the field existed load as version 1, exposed as `SessionState.schema_version`; documented in docs/configuration.md.
 - `grep` with an explicit file `path` now reports the file relative to the working directory and applies the `glob` filter to it, so `path: "src/main.rs", glob: "*.rs"` matches as expected instead of comparing the filter against an absolute path.
 - Anthropic export keeps thinking signatures: `tipple sessions export --format anthropic` now writes the `signature` of each thinking block, so re-importing the export restores the block the Anthropic API expects instead of a signature-less copy.
