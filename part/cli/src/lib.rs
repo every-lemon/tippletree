@@ -5059,6 +5059,21 @@ fn command_label(command: Option<&Command>) -> &'static str {
         Some(Command::Serve(_)) => "serve",
         Some(Command::Keys(_)) => "keys",
         Some(Command::Completions { .. }) => "completions",
+        Some(Command::Signing(_)) => "signing",
+        Some(Command::Protect(_)) => "protect",
+        Some(Command::Audit(_)) => "audit",
+        Some(Command::Worklog(_)) => "worklog",
+        Some(Command::Local(_)) => "local",
+        Some(Command::Search(_)) => "search",
+        Some(Command::Swarm(_)) => "swarm",
+        Some(Command::Team(_)) => "team",
+        Some(Command::FixLast(_)) => "fix-last",
+        Some(Command::RecordLast(_)) => "record-last",
+        Some(Command::ShellHook { .. }) => "shell-hook",
+        Some(Command::Docs(_)) => "docs",
+        Some(Command::Notify(_)) => "notify",
+        Some(Command::Man(_)) => "man",
+        _ => "other",
     }
 }
 
