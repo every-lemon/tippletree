@@ -223,6 +223,7 @@ writes `config.toml` for you.
 - Repo map: `repo_map` tool, `tipple map`, and the TUI Map panel tab list each supported source file's symbols and resolved dependencies, ranked by dependency centrality (PageRank over the file graph); see [docs/repo-map.md](docs/repo-map.md).
 - Test-impact mapping: `test_impact` tool and `tipple impact [files...] [--json]` map changed files to the tests likely affected by naming convention (Rust, TypeScript/JavaScript, Python, Go) and by the dependency graph; see [docs/test-impact.md](docs/test-impact.md).
 - Hotspot analysis: `hotspots` tool and `tipple hotspots [path] [--days N] [--limit N] [--json]` rank source files by git churn times tree-sitter cyclomatic complexity; see [docs/hotspots.md](docs/hotspots.md).
+- Cost accounting per request: each provider request is priced with cache-aware rates (cache reads 0.1x, cache writes 1.25x) and written to the usage ledger with its turn and request number; `LoopOutcome::turn_usage`, `tipple usage`, and the TUI Usage tab report per-turn and running session cost; see [docs/cost-accounting.md](docs/cost-accounting.md).
 - Failure log analyzer: `tipple failure-log [file|-] [--context N] [--top N] [--json]` extracts frames from Rust panics, Cargo test failures, Python tracebacks, JavaScript/TypeScript stacks, Go panics, and compiler errors, resolves them to workspace source with context lines and the last commit per file, and ranks likely culprits; see [docs/commands.md](docs/commands.md).
 - Structural search and AST edits: `ast_search` (tree-sitter queries across
   Rust, TypeScript/JavaScript, Python, and Go) and `ast_edit` (capture-based
@@ -355,12 +356,15 @@ writes `config.toml` for you.
 - Update notice: the TUI checks GitHub releases at most once a day (cached
   in the state dir, never blocking startup) and shows an `update available`
   hint in the status bar; turn it off with `[general] check_for_updates = false`.
-- Usage and budgets: `/usage` opens the Usage side panel (today, last seven
-  days, by model, by provider, with bar charts) from the real usage ledger;
-  `[budget] session_usd` / `daily_usd` caps raise warning notices at each
-  `budget.warn_at` threshold (default 80%) and stop the turn at the cap.
-  `tipple usage` prints the same breakdown and `tipple doctor` lists
-  configured caps.
+- Usage and budgets: `/usage` opens the Usage side panel (session running cost,
+  a row per turn, today, last seven days, by model, by provider, with bar
+  charts) from the real usage ledger; each request is recorded with its turn
+  and request number and cache-aware pricing (cache reads 0.1x, cache writes
+  1.25x); `[budget] session_usd` / `daily_usd` caps raise warning notices at
+  each `budget.warn_at` threshold (default 80%) and stop the turn at the cap.
+  `tipple usage` prints the same breakdown plus the latest session's per-turn
+  costs and `tipple doctor` lists configured caps; see
+  [docs/cost-accounting.md](docs/cost-accounting.md).
 - Offline mode: `--offline`, `TIPPLETREE_OFFLINE=1`, or `[general] offline = true`
   blocks network tools (`web_search`, `web_fetch`, issue trackers), skips
   update checks, and registers only local model providers (`ollama` or a
@@ -560,6 +564,7 @@ command reference, and the generated reference pages in sync.
 - [docs/install.md](docs/install.md), [docs/architecture.md](docs/architecture.md),
 - [docs/repo-map.md](docs/repo-map.md) — repository map: symbols, dependency graph, ranking, tool, CLI, and TUI panel
 - [docs/hotspots.md](docs/hotspots.md) — hotspot analysis: churn and complexity scoring, tool, and CLI
+- [docs/cost-accounting.md](docs/cost-accounting.md) — per-request token and cost accounting, cache-aware pricing, budgets
   [docs/security.md](docs/security.md), [docs/tui-design.md](docs/tui-design.md)
 
 ## Safeguard

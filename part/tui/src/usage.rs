@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use tipple_session::{UsageLedger, UsageSummary, UsageTotals};
+use tipple_session::{SessionUsage, TurnUsage, UsageLedger, UsageSummary, UsageTotals};
 
 pub const DEFAULT_DAYS: usize = 7;
 
@@ -34,12 +34,26 @@ pub struct UsageDayView {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TurnUsageView {
+    pub turn: u32,
+    pub totals: UsageTotalsView,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SessionUsageView {
+    pub session: String,
+    pub total: UsageTotalsView,
+    pub turns: Vec<TurnUsageView>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UsageView {
     pub total: UsageTotalsView,
     pub today: UsageTotalsView,
     pub last_days: Vec<UsageDayView>,
     pub by_model: Vec<(String, UsageTotalsView)>,
     pub by_provider: Vec<(String, UsageTotalsView)>,
+    pub session: Option<SessionUsageView>,
 }
 
 pub fn micros(cost_usd: f64) -> u64 {
@@ -119,22 +133,105 @@ pub fn from_summary(summary: &UsageSummary) -> UsageView {
         last_days,
         by_model: sorted_groups(&summary.by_model),
         by_provider: sorted_groups(&summary.by_provider),
+        session: None,
     }
 }
 
+pub fn from_session_usage(usage: &SessionUsage) -> SessionUsageView {
+    SessionUsageView {
+        session: usage.session.clone(),
+        total: UsageTotalsView::from_totals(&usage.total),
+        turns: usage
+            .turns
+            .iter()
+            .map(|turn| TurnUsageView {
+                turn: turn.turn,
+                totals: UsageTotalsView::from_totals(&turn.totals),
+            })
+            .collect(),
+    }
+}
+
+pub fn from_summary_with_session(
+    summary: &UsageSummary,
+    session: Option<&SessionUsage>,
+) -> UsageView {
+    let mut view = from_summary(summary);
+    view.session = session.map(from_session_usage);
+    view
+}
+
 pub fn load_view(ledger: &UsageLedger, days: usize, now_ms: u64) -> Result<UsageView, String> {
+    load_view_for_session(ledger, days, now_ms, None)
+}
+
+pub fn load_view_for_session(
+    ledger: &UsageLedger,
+    days: usize,
+    now_ms: u64,
+    session_id: Option<&str>,
+) -> Result<UsageView, String> {
     let summary = ledger
         .summary(days, now_ms)
         .map_err(|err| err.to_string())?;
-    Ok(from_summary(&summary))
+    let session = match session_id {
+        Some(id) if !id.is_empty() => ledger.session_usage(id).map_err(|err| err.to_string())?,
+        _ => ledger
+            .latest_session_usage()
+            .map_err(|err| err.to_string())?,
+    };
+    Ok(from_summary_with_session(&summary, session.as_ref()))
 }
 
 pub fn load_default(days: usize) -> Result<UsageView, String> {
-    load_view(
+    load_default_for_session(days, None)
+}
+
+pub fn load_default_for_session(
+    days: usize,
+    session_id: Option<&str>,
+) -> Result<UsageView, String> {
+    load_view_for_session(
         &UsageLedger::default_state(),
         days,
         tipple_session::ledger::now_millis(),
+        session_id,
     )
+}
+
+fn session_lines(view: &UsageView, bar_width: usize) -> Vec<String> {
+    let session = match &view.session {
+        Some(session) => session,
+        None => return vec!["Session    (none)".to_string()],
+    };
+    let mut lines = vec![format!(
+        "Session {}  {}  {} requests  {} tokens",
+        session.session,
+        cost_text(session.total.cost_micros),
+        session.total.requests,
+        session.total.tokens()
+    )];
+    if session.turns.is_empty() {
+        lines.push("  (no per-turn rows)".to_string());
+        return lines;
+    }
+    let max_turn = session
+        .turns
+        .iter()
+        .map(|turn| turn.totals.cost_micros)
+        .max()
+        .unwrap_or(0);
+    for turn in &session.turns {
+        lines.push(format!(
+            "  turn {:<3} {}  {}  {} tok  {} req",
+            turn.turn,
+            bar(turn.totals.cost_micros, max_turn, bar_width),
+            cost_text(turn.totals.cost_micros),
+            turn.totals.tokens(),
+            turn.totals.requests
+        ));
+    }
+    lines
 }
 
 pub fn summary_lines(view: &UsageView, days: usize, bar_width: usize) -> Vec<String> {
@@ -147,6 +244,8 @@ pub fn summary_lines(view: &UsageView, days: usize, bar_width: usize) -> Vec<Str
         view.today.requests,
         view.today.tokens()
     ));
+    lines.push(String::new());
+    lines.extend(session_lines(view, bar_width));
     lines.push(String::new());
     lines.push("Last days".to_string());
     let max_day = view
@@ -297,5 +396,79 @@ mod tests {
         let text = summary_lines(&view, 7, 8).join("\n");
         assert!(text.contains("(none)"));
         assert!(text.contains("Today      $0.0000  0 requests  0 tokens"));
+        assert!(text.contains("Session    (none)"));
+    }
+
+    #[test]
+    fn session_lines_report_running_cost_and_per_turn_rows() {
+        let usage = SessionUsage {
+            session: "s1".to_string(),
+            total: totals(0.9, 300, 90, 3),
+            turns: vec![
+                TurnUsage {
+                    turn: 1,
+                    totals: totals(0.3, 100, 30, 1),
+                },
+                TurnUsage {
+                    turn: 2,
+                    totals: totals(0.6, 200, 60, 2),
+                },
+            ],
+        };
+        let mut view = from_summary(&sample_summary());
+        view.session = Some(from_session_usage(&usage));
+        let text = summary_lines(&view, 7, 8).join("\n");
+        assert!(text.contains("Session s1  $0.9000  3 requests  390 tokens"));
+        assert!(text.contains("turn 1"));
+        assert!(text.contains("turn 2"));
+        assert!(text.contains("$0.3000"));
+        assert!(text.contains("$0.6000"));
+        assert!(text.contains("2 req"));
+    }
+
+    #[test]
+    fn session_without_turn_rows_renders_a_placeholder() {
+        let usage = SessionUsage {
+            session: "s2".to_string(),
+            total: totals(0.1, 10, 5, 1),
+            turns: Vec::new(),
+        };
+        let mut view = from_summary(&sample_summary());
+        view.session = Some(from_session_usage(&usage));
+        let text = summary_lines(&view, 7, 8).join("\n");
+        assert!(text.contains("Session s2"));
+        assert!(text.contains("(no per-turn rows)"));
+    }
+
+    #[test]
+    fn load_view_for_session_reads_turn_rows_from_the_ledger() {
+        let dir = std::env::temp_dir().join(format!("tipple-usage-view-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let ledger = UsageLedger::new(dir.join("ledger.jsonl"));
+        let record = |session: &str, turn: u32, cost: f64| tipple_session::UsageRecord {
+            timestamp: 1_700_000_000_000,
+            session: Some(session.to_string()),
+            turn,
+            request: turn,
+            provider: "anthropic".to_string(),
+            model: "model-a".to_string(),
+            input_tokens: 100,
+            output_tokens: 20,
+            cache_creation_input_tokens: 0,
+            cache_read_input_tokens: 0,
+            cost_usd: cost,
+        };
+        ledger.record(&record("s1", 1, 0.25)).unwrap();
+        ledger.record(&record("s1", 2, 0.50)).unwrap();
+        ledger.record(&record("s2", 1, 0.10)).unwrap();
+        let now = 1_700_000_000_000;
+        let explicit = load_view_for_session(&ledger, 7, now, Some("s1")).unwrap();
+        let session = explicit.session.as_ref().unwrap();
+        assert_eq!(session.session, "s1");
+        assert_eq!(session.turns.len(), 2);
+        assert_eq!(session.turns[1].turn, 2);
+        assert_eq!(session.turns[1].totals.cost_micros, 500_000);
+        let latest = load_view(&ledger, 7, now).unwrap();
+        assert_eq!(latest.session.unwrap().session, "s2");
     }
 }

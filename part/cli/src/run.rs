@@ -483,7 +483,7 @@ async fn stream_history_cancel(
                     saw_error = true;
                     exit_code = 1;
                 }
-                AgentEvent::Usage { .. } => {}
+                AgentEvent::Usage { .. } | AgentEvent::RequestUsage { .. } => {}
                 AgentEvent::Compacted { .. } | AgentEvent::ContextUsage { .. } => {}
                 AgentEvent::SubagentEvent { subagent_id, event } => {
                     if let Some(line) = format_subagent_status(subagent_id, event) {

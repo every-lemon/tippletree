@@ -240,7 +240,11 @@ impl Session {
 }
 
 pub fn refresh_usage(state: &mut TuiState) {
-    if let Ok(view) = crate::usage::load_default(crate::usage::DEFAULT_DAYS) {
+    let session_id = state.session_id.trim().to_string();
+    let session_id = (!session_id.is_empty()).then_some(session_id);
+    if let Ok(view) =
+        crate::usage::load_default_for_session(crate::usage::DEFAULT_DAYS, session_id.as_deref())
+    {
         state.apply(Event::App(AppEvent::UsageLedger(view)));
     }
 }

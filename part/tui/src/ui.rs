@@ -2374,6 +2374,53 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line> {
                         ),
                     ]));
                     lines.push(Line::from(Span::styled(
+                        "  session",
+                        Style::default().fg(theme.muted),
+                    )));
+                    match &usage.session {
+                        None => {
+                            lines.push(Line::from(Span::styled(
+                                "    (none)",
+                                Style::default().fg(theme.muted),
+                            )));
+                        }
+                        Some(session) => {
+                            lines.push(Line::from(vec![
+                                Span::styled(
+                                    format!(
+                                        "    {}",
+                                        crate::usage::cost_text(session.total.cost_micros)
+                                    ),
+                                    Style::default().fg(theme.foreground),
+                                ),
+                                Span::styled(
+                                    format!(
+                                        "  {} req  {} tok",
+                                        session.total.requests,
+                                        session.total.tokens()
+                                    ),
+                                    Style::default().fg(theme.muted),
+                                ),
+                            ]));
+                            for turn in &session.turns {
+                                lines.push(Line::from(vec![
+                                    Span::styled(
+                                        format!("    turn {:<3}", turn.turn),
+                                        Style::default().fg(theme.muted),
+                                    ),
+                                    Span::styled(
+                                        format!(
+                                            " {}  {} tok",
+                                            crate::usage::cost_text(turn.totals.cost_micros),
+                                            turn.totals.tokens()
+                                        ),
+                                        Style::default().fg(theme.foreground),
+                                    ),
+                                ]));
+                            }
+                        }
+                    }
+                    lines.push(Line::from(Span::styled(
                         format!("  last {} days", usage.last_days.len()),
                         Style::default().fg(theme.muted),
                     )));
@@ -6070,6 +6117,24 @@ mod tests {
                     requests: 2,
                 },
             )],
+            session: Some(crate::usage::SessionUsageView {
+                session: "s1".to_string(),
+                total: crate::usage::UsageTotalsView {
+                    cost_micros: 1_250_000,
+                    input_tokens: 100,
+                    output_tokens: 50,
+                    requests: 3,
+                },
+                turns: vec![crate::usage::TurnUsageView {
+                    turn: 1,
+                    totals: crate::usage::UsageTotalsView {
+                        cost_micros: 1_250_000,
+                        input_tokens: 100,
+                        output_tokens: 50,
+                        requests: 3,
+                    },
+                }],
+            }),
         };
         state.apply(Event::App(AppEvent::UsageLedger(view)));
         let text = render(&mut state, 120, 40);
@@ -6082,6 +6147,10 @@ mod tests {
         assert!(text.contains("demo-model"));
         assert!(text.contains("by provider"));
         assert!(text.contains("█"));
+        assert!(text.contains("session"));
+        assert!(text.contains("$1.2500"));
+        assert!(text.contains("3 req"));
+        assert!(text.contains("turn 1"));
     }
 
     #[test]

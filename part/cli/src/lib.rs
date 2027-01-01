@@ -7873,6 +7873,24 @@ pub fn usage_json_value(view: &tipple_tui::usage::UsageView, days: u64) -> serde
             })
         })
         .collect();
+    let session = match &view.session {
+        Some(session) => serde_json::json!({
+            "session": session.session,
+            "total": usage_totals_json(&session.total),
+            "turns": session
+                .turns
+                .iter()
+                .map(|turn| serde_json::json!({
+                    "turn": turn.turn,
+                    "requests": turn.totals.requests,
+                    "cost_usd": turn.totals.cost_micros as f64 / 1_000_000.0,
+                    "input_tokens": turn.totals.input_tokens,
+                    "output_tokens": turn.totals.output_tokens,
+                }))
+                .collect::<Vec<_>>(),
+        }),
+        None => serde_json::Value::Null,
+    };
     serde_json::json!({
         "days": days,
         "total": usage_totals_json(&view.total),
@@ -7880,6 +7898,7 @@ pub fn usage_json_value(view: &tipple_tui::usage::UsageView, days: u64) -> serde
         "last_days": last_days,
         "by_model": by_model,
         "by_provider": by_provider,
+        "session": session,
     })
 }
 
@@ -10879,6 +10898,24 @@ mod tests {
             }],
             by_model: vec![("demo-model".to_string(), totals.clone())],
             by_provider: vec![("demo".to_string(), totals)],
+            session: Some(tipple_tui::usage::SessionUsageView {
+                session: "s1".to_string(),
+                total: UsageTotalsView {
+                    cost_micros: 1_250_000,
+                    input_tokens: 100,
+                    output_tokens: 50,
+                    requests: 3,
+                },
+                turns: vec![tipple_tui::usage::TurnUsageView {
+                    turn: 1,
+                    totals: UsageTotalsView {
+                        cost_micros: 1_250_000,
+                        input_tokens: 100,
+                        output_tokens: 50,
+                        requests: 3,
+                    },
+                }],
+            }),
         };
         let report = format_usage_report(&view, 7);
         assert!(report.contains("Usage (last 7 days)"));
@@ -10895,6 +10932,12 @@ mod tests {
         assert_eq!(json["last_days"][0]["day"], "2027-01-01");
         assert_eq!(json["by_model"]["demo-model"]["input_tokens"], 100);
         assert_eq!(json["by_provider"]["demo"]["requests"], 3);
+        assert_eq!(json["session"]["session"], "s1");
+        assert_eq!(json["session"]["total"]["cost_usd"], 1.25);
+        assert_eq!(json["session"]["turns"][0]["turn"], 1);
+        assert_eq!(json["session"]["turns"][0]["requests"], 3);
+        assert!(report.contains("Session s1"));
+        assert!(report.contains("turn 1"));
     }
 
     #[test]

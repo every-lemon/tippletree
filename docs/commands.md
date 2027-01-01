@@ -1779,12 +1779,17 @@ version beside it as `<name>.sync-conflict`.
 
 ## `tipple usage`
 
-Show spend and token totals from the usage ledger by day, model, and provider.
+Show spend and token totals from the usage ledger by day, model, and provider,
+plus the running cost of the latest session and one row per turn.
 
 | Flag | Meaning |
 | --- | --- |
 | `--days <n>` | number of days in the daily breakdown (default 7) |
-| `--json` | emit totals as JSON: `total`, `today`, `last_days`, `by_model`, `by_provider` |
+| `--json` | emit totals as JSON: `total`, `today`, `last_days`, `by_model`, `by_provider`, and `session` (`session`, `total`, `turns`, or `null`) |
+
+See [cost-accounting.md](cost-accounting.md) for the per-request record fields,
+cache-aware pricing, and the budget rules. The Usage side panel shows the same
+session and per-turn figures; see [tui-design.md](tui-design.md).
 
 ## `tipple audit`
 

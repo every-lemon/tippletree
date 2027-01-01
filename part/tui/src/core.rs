@@ -597,6 +597,7 @@ pub fn agent_event_to_app_events(event: AgentEvent) -> Vec<AppEvent> {
                 .map(|cost| (cost * 1_000_000.0) as u64)
                 .unwrap_or(0),
         }],
+        AgentEvent::RequestUsage { .. } => Vec::new(),
         AgentEvent::Done { .. } => Vec::new(),
         AgentEvent::Compacted { saved_tokens } => vec![AppEvent::Compacted { saved_tokens }],
         AgentEvent::ContextUsage {
@@ -765,6 +766,7 @@ fn subagent_text(event: &AgentEvent) -> String {
         }
         AgentEvent::PermissionRequired { tool, .. } => format!("\npermission required: {tool}\n"),
         AgentEvent::Usage { .. }
+        | AgentEvent::RequestUsage { .. }
         | AgentEvent::ContextUsage { .. }
         | AgentEvent::TurnStarted { .. } => String::new(),
         AgentEvent::SafeguardBlocked { rule, decision, .. } => {
@@ -1041,6 +1043,7 @@ impl Worker {
                     messages: outcome.history,
                     usage: Default::default(),
                     cost_usd: Some(outcome.state.total_cost_usd),
+                    turn_usage: Vec::new(),
                     turns: 0,
                     stop_reason: tipple_provider::StopReason::EndTurn,
                     permission_required: None,

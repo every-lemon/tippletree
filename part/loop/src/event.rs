@@ -49,6 +49,14 @@ pub enum AgentEvent {
         total_usage: TokenUsage,
         cost_usd: Option<f64>,
     },
+    RequestUsage {
+        turn: usize,
+        request: usize,
+        provider: String,
+        model: String,
+        usage: TokenUsage,
+        cost_usd: Option<f64>,
+    },
     Done {
         stop_reason: StopReason,
         turns: usize,

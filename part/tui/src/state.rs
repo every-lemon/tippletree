@@ -9639,6 +9639,7 @@ mod tests {
                     requests: 1,
                 },
             )],
+            session: None,
         };
         state.apply(Event::App(AppEvent::UsageLedger(view.clone())));
         assert_eq!(state.usage, Some(view));

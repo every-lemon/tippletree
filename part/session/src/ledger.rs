@@ -12,6 +12,10 @@ use crate::error::SessionError;
 pub struct UsageRecord {
     pub timestamp: u64,
     pub session: Option<String>,
+    #[serde(default)]
+    pub turn: u32,
+    #[serde(default)]
+    pub request: u32,
     pub provider: String,
     pub model: String,
     pub input_tokens: u32,
@@ -40,6 +44,27 @@ impl UsageTotals {
         self.cache_read_input_tokens += record.cache_read_input_tokens as u64;
         self.requests += 1;
     }
+
+    pub fn cache_tokens(&self) -> u64 {
+        self.cache_creation_input_tokens + self.cache_read_input_tokens
+    }
+
+    pub fn prompt_tokens(&self) -> u64 {
+        self.input_tokens + self.cache_tokens()
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TurnUsage {
+    pub turn: u32,
+    pub totals: UsageTotals,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SessionUsage {
+    pub session: String,
+    pub total: UsageTotals,
+    pub turns: Vec<TurnUsage>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -165,6 +190,60 @@ impl UsageLedger {
             .map(|totals| totals.cost_usd)
             .unwrap_or(0.0))
     }
+
+    pub fn latest_session(&self) -> Result<Option<String>, SessionError> {
+        Ok(self
+            .entries()?
+            .into_iter()
+            .filter_map(|record| record.session)
+            .next_back())
+    }
+
+    pub fn session_usage(&self, session: &str) -> Result<Option<SessionUsage>, SessionError> {
+        let records = self.entries()?;
+        Ok(session_usage_from_records(&records, session))
+    }
+
+    pub fn latest_session_usage(&self) -> Result<Option<SessionUsage>, SessionError> {
+        let records = self.entries()?;
+        let latest = match records
+            .iter()
+            .filter_map(|record| record.session.as_deref())
+            .next_back()
+        {
+            Some(session) => session.to_string(),
+            None => return Ok(None),
+        };
+        Ok(session_usage_from_records(&records, &latest))
+    }
+}
+
+pub fn session_usage_from_records(records: &[UsageRecord], session: &str) -> Option<SessionUsage> {
+    let mut usage = SessionUsage {
+        session: session.to_string(),
+        ..Default::default()
+    };
+    let mut turns: BTreeMap<u32, UsageTotals> = BTreeMap::new();
+    let mut seen = false;
+    for record in records {
+        if record.session.as_deref() != Some(session) {
+            continue;
+        }
+        seen = true;
+        usage.total.add(record);
+        if record.turn > 0 {
+            let totals = turns.entry(record.turn).or_default();
+            totals.add(record);
+        }
+    }
+    if !seen {
+        return None;
+    }
+    usage.turns = turns
+        .into_iter()
+        .map(|(turn, totals)| TurnUsage { turn, totals })
+        .collect();
+    Some(usage)
 }
 
 pub fn now_millis() -> u64 {
@@ -224,6 +303,8 @@ mod tests {
         UsageRecord {
             timestamp: ts,
             session: Some("s1".to_string()),
+            turn: 0,
+            request: 0,
             provider: provider.to_string(),
             model: model.to_string(),
             input_tokens: 100,
@@ -399,5 +480,61 @@ mod tests {
         let provider = summary.by_provider.get("anthropic").unwrap();
         assert_eq!(provider.cache_creation_input_tokens, 50);
         assert_eq!(summary.by_day.get(&day.day).unwrap().requests, 2);
+    }
+
+    #[test]
+    fn session_usage_groups_requests_by_turn() {
+        let path = temp_path("session-turns");
+        let ledger = UsageLedger::new(&path);
+        let mut first = record(1_700_000_000_000, "anthropic", "model-a", 0.25);
+        first.turn = 1;
+        first.request = 1;
+        first.cache_creation_input_tokens = 30;
+        first.cache_read_input_tokens = 20;
+        let mut second = record(1_700_000_001_000, "anthropic", "model-a", 0.5);
+        second.turn = 2;
+        second.request = 2;
+        let mut third = record(1_700_000_002_000, "openai", "model-b", 0.75);
+        third.turn = 2;
+        third.request = 3;
+        third.session = Some("s2".to_string());
+        for record in [&first, &second, &third] {
+            ledger.record(record).unwrap();
+        }
+        let usage = ledger.session_usage("s1").unwrap().unwrap();
+        assert_eq!(usage.session, "s1");
+        assert_eq!(usage.total.requests, 2);
+        assert!((usage.total.cost_usd - 0.75).abs() < 1e-9);
+        assert_eq!(usage.total.prompt_tokens(), 250);
+        assert_eq!(usage.total.cache_tokens(), 50);
+        assert_eq!(usage.turns.len(), 2);
+        assert_eq!(usage.turns[0].turn, 1);
+        assert_eq!(usage.turns[0].totals.requests, 1);
+        assert!((usage.turns[0].totals.cost_usd - 0.25).abs() < 1e-9);
+        assert_eq!(usage.turns[0].totals.cache_read_input_tokens, 20);
+        assert_eq!(usage.turns[1].turn, 2);
+        assert_eq!(usage.turns[1].totals.requests, 1);
+        assert_eq!(usage.turns[1].totals.output_tokens, 50);
+        assert!(ledger.session_usage("missing").unwrap().is_none());
+        assert_eq!(ledger.latest_session().unwrap().as_deref(), Some("s2"));
+        let latest = ledger.latest_session_usage().unwrap().unwrap();
+        assert_eq!(latest.session, "s2");
+        assert_eq!(latest.total.requests, 1);
+    }
+
+    #[test]
+    fn records_without_turn_stay_out_of_turn_rows() {
+        let path = temp_path("legacy");
+        let ledger = UsageLedger::new(&path);
+        ledger
+            .record(&record(1_700_000_000_000, "anthropic", "model-a", 0.1))
+            .unwrap();
+        let usage = ledger.session_usage("s1").unwrap().unwrap();
+        assert_eq!(usage.total.requests, 1);
+        assert!(usage.turns.is_empty());
+        assert!(UsageLedger::new(temp_path("legacy-empty"))
+            .latest_session_usage()
+            .unwrap()
+            .is_none());
     }
 }

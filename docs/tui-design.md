@@ -360,7 +360,8 @@ automatically. Idle frames render statically with no continuous redraw cost.
   ellipsize long rows instead of clipping mid-word.
 - **Sidebar and sessions**: collapsible right panel with an overlay mode
   below 100 columns, a persistent agent/model/MCP context header, Files,
-  Diff, Todo, Usage, Git, and Sessions tabs, deduplicated touched-file
+  Diff, Todo, Usage (session running cost, one row per turn, today, last
+  days, by model, by provider), Git, and Sessions tabs, deduplicated touched-file
   entries, and timestamped session titles with message counts and models.
   Tab labels size to the available bar width; the status bar uses compact
   priority segments at narrow widths so agent, permission, session, cwd, and

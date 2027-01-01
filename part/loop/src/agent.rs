@@ -39,6 +39,7 @@ pub struct LoopOutcome {
     pub messages: Vec<Message>,
     pub usage: TokenUsage,
     pub cost_usd: Option<f64>,
+    pub turn_usage: Vec<tipple_session::TurnUsage>,
     pub turns: usize,
     pub stop_reason: StopReason,
     pub permission_required: Option<PermissionRequest>,
@@ -860,6 +861,8 @@ impl AgentLoop {
         let mut total_cost = 0.0;
         let mut has_cost = false;
         let mut turns = 0usize;
+        let mut request_count = 0usize;
+        let mut turn_usage_rows: Vec<tipple_session::TurnUsage> = Vec::new();
         let mut ladder = crate::ladder::FailureLadder::new(self.config.failure_ladder_max_attempts);
         let mut stop_reason = StopReason::EndTurn;
         let mut permission_required: Option<PermissionRequest> = None;
@@ -1166,6 +1169,7 @@ impl AgentLoop {
                     messages,
                     usage: total_usage,
                     cost_usd: if has_cost { Some(total_cost) } else { None },
+                    turn_usage: Vec::new(),
                     turns: 0,
                     stop_reason: StopReason::ContentFilter,
                     permission_required: None,
@@ -1632,6 +1636,15 @@ impl AgentLoop {
                     has_cost = true;
                 }
                 let cost_so_far = if has_cost { Some(total_cost) } else { None };
+                request_count += 1;
+                let _ = sink.send(AgentEvent::RequestUsage {
+                    turn: turns,
+                    request: request_count,
+                    provider: self.provider.name().to_string(),
+                    model: active_route.model.clone(),
+                    usage: turn_usage.clone(),
+                    cost_usd: turn_cost,
+                });
                 let _ = sink.send(AgentEvent::Usage {
                     turn: turns,
                     turn_usage: turn_usage.clone(),
@@ -1651,6 +1664,8 @@ impl AgentLoop {
                 let record = UsageRecord {
                     timestamp: record_time,
                     session: self.session_id().map(str::to_string),
+                    turn: turns as u32,
+                    request: request_count as u32,
                     provider: self.provider.name().to_string(),
                     model: active_route.model.clone(),
                     input_tokens: turn_usage.input_tokens,
@@ -1664,6 +1679,17 @@ impl AgentLoop {
                         message: format!("usage ledger: {err}"),
                     });
                 }
+                turn_usage_rows.push(tipple_session::TurnUsage {
+                    turn: turns as u32,
+                    totals: tipple_session::UsageTotals {
+                        cost_usd: record.cost_usd,
+                        input_tokens: turn_usage.input_tokens as u64,
+                        output_tokens: turn_usage.output_tokens as u64,
+                        cache_creation_input_tokens: turn_usage.cache_creation_input_tokens as u64,
+                        cache_read_input_tokens: turn_usage.cache_read_input_tokens as u64,
+                        requests: 1,
+                    },
+                });
                 let session_spent = if has_cost { total_cost } else { 0.0 };
                 let mut warnings: Vec<(String, f64, f64)> = Vec::new();
                 let mut exceeded: Option<(String, f64, f64)> = None;
@@ -2646,6 +2672,7 @@ impl AgentLoop {
             messages,
             usage: total_usage,
             cost_usd: if has_cost { Some(total_cost) } else { None },
+            turn_usage: turn_usage_rows,
             turns,
             stop_reason,
             permission_required,
@@ -2908,6 +2935,21 @@ mod tests {
                 cache_creation_input_tokens: 0,
                 cache_read_input_tokens: 0,
             })),
+            Ok(StreamEvent::Done {
+                stop_reason: StopReason::EndTurn,
+            }),
+        ]
+    }
+
+    fn cached_text_events(
+        text: &str,
+        usage: TokenUsage,
+    ) -> Vec<Result<StreamEvent, ProviderError>> {
+        vec![
+            Ok(StreamEvent::TextDelta {
+                text: text.to_string(),
+            }),
+            Ok(StreamEvent::Usage(usage)),
             Ok(StreamEvent::Done {
                 stop_reason: StopReason::EndTurn,
             }),
@@ -4195,18 +4237,104 @@ mod tests {
         let agent = AgentLoop::new(provider, registry, config, dir.clone());
         let cancel = Cancellation::new();
         let (mut rx, handle) = agent.run_in_background(vec![Message::user("hello")], cancel);
-        let _ = handle.await.unwrap();
+        let outcome = handle.await.unwrap();
         let _ = drain(&mut rx);
         let ledger = tipple_session::UsageLedger::new(&ledger_path);
         let records = ledger.entries().unwrap();
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].provider, "anthropic");
         assert_eq!(records[0].model, "model");
+        assert_eq!(records[0].turn, 1);
+        assert_eq!(records[0].request, 1);
         assert_eq!(records[0].input_tokens, 1_000_000);
         assert_eq!(records[0].output_tokens, 1_000_000);
         assert!((records[0].cost_usd - 1.0).abs() < 1e-6);
+        assert_eq!(outcome.turn_usage.len(), 1);
+        assert_eq!(outcome.turn_usage[0].turn, 1);
+        assert_eq!(outcome.turn_usage[0].totals.requests, 1);
+        assert_eq!(outcome.turn_usage[0].totals.input_tokens, 1_000_000);
         let reopened = tipple_session::UsageLedger::new(&ledger_path);
         assert_eq!(reopened.entries().unwrap().len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn request_usage_events_carry_cache_tokens_and_turn_rows() {
+        let dir = std::env::temp_dir().join(format!("tipple-loop-requests-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let ledger_path = dir.join("ledger.jsonl");
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![
+                tool_events("call_1", "echo", json!({"text": "hi"})),
+                cached_text_events(
+                    "done",
+                    TokenUsage {
+                        input_tokens: 1_000_000,
+                        output_tokens: 100_000,
+                        cache_creation_input_tokens: 200_000,
+                        cache_read_input_tokens: 500_000,
+                    },
+                ),
+            ],
+        ));
+        let registry = Arc::new(registry_with(&["echo"]));
+        let config = LoopConfig::new("model")
+            .with_ledger_path(&ledger_path)
+            .with_pricing(3.0, 15.0);
+        let agent = AgentLoop::new(provider, registry, config, dir.clone());
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("hello")], cancel);
+        let outcome = handle.await.unwrap();
+        let events = drain(&mut rx);
+
+        let requests: Vec<(usize, usize, TokenUsage, Option<f64>)> = events
+            .iter()
+            .filter_map(|event| match event {
+                AgentEvent::RequestUsage {
+                    turn,
+                    request,
+                    usage,
+                    cost_usd,
+                    ..
+                } => Some((*turn, *request, usage.clone(), *cost_usd)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(requests.len(), 2);
+        assert_eq!(requests[0].0, 1);
+        assert_eq!(requests[0].1, 1);
+        assert_eq!(requests[1].0, 2);
+        assert_eq!(requests[1].1, 2);
+        assert_eq!(requests[1].2.cache_read_input_tokens, 500_000);
+        assert_eq!(requests[1].2.cache_creation_input_tokens, 200_000);
+        assert!((requests[1].3.unwrap() - 5.4).abs() < 1e-6);
+
+        assert_eq!(outcome.turn_usage.len(), 2);
+        assert_eq!(outcome.turn_usage[0].turn, 1);
+        assert_eq!(outcome.turn_usage[1].turn, 2);
+        assert_eq!(outcome.turn_usage[1].totals.requests, 1);
+        assert_eq!(outcome.turn_usage[1].totals.input_tokens, 1_000_000);
+        assert_eq!(outcome.turn_usage[1].totals.output_tokens, 100_000);
+        assert_eq!(
+            outcome.turn_usage[1].totals.cache_creation_input_tokens,
+            200_000
+        );
+        assert_eq!(
+            outcome.turn_usage[1].totals.cache_read_input_tokens,
+            500_000
+        );
+        assert!((outcome.turn_usage[1].totals.cost_usd - 5.4).abs() < 1e-6);
+        assert!((outcome.cost_usd.unwrap() - 5.4).abs() < 1e-6);
+
+        let records = tipple_session::UsageLedger::new(&ledger_path)
+            .entries()
+            .unwrap();
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[1].turn, 2);
+        assert_eq!(records[1].request, 2);
+        assert_eq!(records[1].cache_read_input_tokens, 500_000);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

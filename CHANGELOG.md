@@ -4,6 +4,14 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- Token and cost accounting per request: every provider request now
+  records prompt, completion, cache creation, cache read, and cost in the
+  usage ledger with its turn and running request number, and emits
+  `AgentEvent::RequestUsage`; `LoopOutcome::turn_usage` carries a per-turn
+  ledger summary, and the TUI Usage tab plus `tipple usage` show the running
+  session cost and one row per turn (`--json` adds a `session` object);
+  documented in docs/cost-accounting.md.
+
 - SQL tool `indexes` action: lists each index with its table, name,
   uniqueness, and indexed columns for SQLite (`PRAGMA index_list`/`index_info`,
   skipping internal `sqlite_autoindex_*` entries), PostgreSQL (`pg_indexes`),
