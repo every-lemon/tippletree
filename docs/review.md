@@ -31,6 +31,27 @@ The tool result reported back to the model records how many hunks were
 applied, and a rejected change is returned as a tool error without touching
 the file.
 
+## Repository review checklist
+
+A repo can declare a review checklist in `.tipple/review.md`. Bullet lines
+(`- item`, `* item`) and numbered lines (`1. item`) become numbered items
+(`R1`, `R2`, ...); checkboxes (`- [ ] item`) and headings are accepted, and
+fenced code blocks are ignored.
+
+The checklist is appended to the agent system prompt so every turn knows the
+items it must satisfy. The second-opinion review gate also receives the
+checklist and is asked to report an unmet item as a `high` finding whose
+reason starts with the item id (`R2: ...`), which makes it block the change.
+Inspect the active checklist with `tipple checklist [--json] [path]`.
+
+```markdown
+# Review checklist
+
+- [ ] No `unwrap` in production code
+- [ ] New behaviour is covered by tests
+- Changelog updated
+```
+
 ## Second-opinion review gate
 
 The second-opinion gate sends the working-tree diff, task prompt, and a short

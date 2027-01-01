@@ -4,6 +4,7 @@ pub mod attach_commands;
 pub mod audit_commands;
 pub mod bench_commands;
 pub mod chat;
+pub mod checklist_commands;
 pub mod config_commands;
 pub mod dashboard;
 pub mod docs_commands;
@@ -274,6 +275,14 @@ pub struct RecordLastArgs {
     pub cwd: Option<String>,
     #[arg(last = true, help = "Failed command and its arguments, after --")]
     pub command: Vec<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct ChecklistArgs {
+    #[arg(help = "Repository directory (defaults to the current directory)")]
+    pub path: Option<String>,
+    #[arg(long, help = "Print the checklist as JSON")]
+    pub json: bool,
 }
 
 #[derive(Args, Debug)]
@@ -1818,6 +1827,8 @@ pub enum Command {
     Attach(AttachArgs),
     #[command(about = "Run the second-opinion review gate on the working-tree diff")]
     Review(ReviewArgs),
+    #[command(about = "Show the repository review checklist from .tipple/review.md")]
+    Checklist(ChecklistArgs),
     #[command(about = "Summarize recorded approvals and suggest policy rules from repeated ones")]
     Approvals(ApprovalsArgs),
     #[command(about = "Explain the last failed shell command and propose a corrected command")]
@@ -3871,11 +3882,15 @@ async fn review_command(args: ReviewArgs) -> Output {
         &writer_model,
         &provider_names,
     );
-    let outcome = tipple_loop::run_second_opinion(
+    let checklist = tipple_config::review_checklist::load_review_checklist(&cwd)
+        .map(|checklist| tipple_config::review_checklist::prompt_section(&checklist))
+        .filter(|section| !section.is_empty());
+    let outcome = tipple_loop::run_second_opinion_with_checklist(
         &second,
         "manual review --diff",
         "working-tree changes",
         &diff,
+        checklist.as_deref(),
         &routes,
         &providers,
     )
@@ -7425,6 +7440,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Bug(args)) => telemetry_commands::bug_command(args),
         Some(Command::Attach(args)) => attach_commands::attach_command(args),
         Some(Command::Review(args)) => with_runtime(review_command(args)),
+        Some(Command::Checklist(args)) => checklist_commands::checklist_command(args),
         Some(Command::Approvals(args)) => approval_commands::approvals_command(args),
         Some(Command::FixLast(args)) => {
             with_runtime(fix_last_commands::fix_last_command(args, demo))

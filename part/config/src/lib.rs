@@ -17,6 +17,7 @@ pub mod install;
 pub mod plugins;
 pub mod profiles;
 pub mod reload;
+pub mod review_checklist;
 pub mod secret_manager;
 pub mod secrets;
 pub mod skills;
