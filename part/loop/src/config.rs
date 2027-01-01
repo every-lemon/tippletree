@@ -260,7 +260,7 @@ impl LoopConfig {
         self
     }
 
-    pub fn with_audit(mut self, audit: &tipple_config::AuditConfig) -> Self {
+    pub fn with_audit(mut self, audit: &tipple_config::AuditLogConfig) -> Self {
         self.audit_log = if audit.enabled {
             Some(
                 audit

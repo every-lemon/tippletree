@@ -680,12 +680,12 @@ impl PolicyConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct AuditConfig {
+pub struct AuditLogConfig {
     pub enabled: bool,
     pub path: Option<String>,
 }
 
-impl Default for AuditConfig {
+impl Default for AuditLogConfig {
     fn default() -> Self {
         Self {
             enabled: true,
@@ -1177,7 +1177,7 @@ pub struct Config {
     pub budget: BudgetConfig,
     pub roles: ModelRolesConfig,
     pub policy: PolicyConfig,
-    pub audit: AuditConfig,
+    pub audit: AuditLogConfig,
     pub semantic_search: SemanticSearchConfig,
     #[serde(default)]
     pub keys: BTreeMap<String, String>,
@@ -1210,7 +1210,7 @@ impl Default for Config {
             budget: BudgetConfig::default(),
             roles: ModelRolesConfig::default(),
             policy: PolicyConfig::default(),
-            audit: AuditConfig::default(),
+            audit: AuditLogConfig::default(),
             semantic_search: SemanticSearchConfig::default(),
             keys: BTreeMap::new(),
         }
