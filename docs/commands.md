@@ -2291,7 +2291,9 @@ Check GitHub Releases for a newer Linux x86_64 build, download the asset and
 its `SHA256SUMS` file into the state update directory
 (`$XDG_STATE_HOME/tippletree/update/`, or `tippletree-data/state/update/` in
 portable mode), verify the checksum, stage it, and then re-exec into
-`tipple --apply-update <staged-binary>`. The updater verifies the staged
+`tipple --apply-update <staged-binary>`. The asset is a gzip tarball holding a
+`tipple` entry or the Windows `.zip` asset holding `tipple.exe`; the binary is
+extracted from whichever archive was selected. The updater verifies the staged
 binary checksum again, atomically replaces the installed binary with a backup,
 and runs the new binary with `--verify-update`, which checks its version and
 health, reports success, and removes the staged files and backup. If the new
