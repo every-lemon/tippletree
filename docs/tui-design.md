@@ -341,3 +341,14 @@ calls spin, overlays fade/slide, and a short "done" flourish marks a finished
 turn. `[tui] animations = "off"`, `/animations`, or reduced-motion prefs
 freeze all motion; non-TTY sessions and `TERM=dumb` disable animation
 automatically. Idle frames render statically with no continuous redraw cost.
+
+## OpenCode-style interaction map
+
+- **Chat view**: sticky bottom composer; transcript blocks for user,
+  assistant, tool, reasoning, and subagent output; click or `t` expands a
+  tool card with args and output; streaming shows a caret; a vertical
+  scrollbar tracks the visible window; `G` jumps to the newest output; copy
+  is available via `Ctrl+Shift+Y`, `/copy`, and visual mode.
+- **Prompt composer**: multiline editing with `Shift+Enter`, Up/Down history,
+  `/` fuzzy command palette with descriptions, `@` file autocomplete, image
+  paste with chips, and a persistent hint row above the status bar.

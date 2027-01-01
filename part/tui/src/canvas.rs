@@ -1,5 +1,5 @@
 pub use tipple_term::{Buffer, Color, Constraint, Layout, Line, Modifier, Rect, Span, Style};
-use tipple_term::{Block as TermBlock, Cell};
+use tipple_term::{Block as TermBlock, Cell, Scrollbar};
 
 pub struct Block {
     inner: TermBlock,
@@ -180,6 +180,21 @@ impl<'a> Frame<'a> {
 
     pub fn cursor_position(&self) -> Option<(u16, u16)> {
         self.cursor
+    }
+
+    pub fn scrollbar(
+        &mut self,
+        area: Rect,
+        position: usize,
+        content_length: usize,
+        viewport_length: usize,
+        style: Style,
+        thumb_style: Style,
+    ) {
+        Scrollbar::vertical(position, content_length, viewport_length)
+            .style(style)
+            .thumb_style(thumb_style)
+            .render(area, self.buffer);
     }
 
     pub fn dim_area(&mut self, area: Rect, color: Color) {
