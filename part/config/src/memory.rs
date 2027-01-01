@@ -256,7 +256,7 @@ pub fn prompt_from_entries(
     let mut used = lines[0].len();
     if !global.is_empty() && !project.is_empty() {
         lines.push("Sources: global and project memory.".to_string());
-        used += lines.last().unwrap().len();
+        used += lines.last().map(|line| line.len()).unwrap_or(0);
     }
     let mut current_scope = None;
     let mut count = 0;

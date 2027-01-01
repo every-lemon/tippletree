@@ -627,8 +627,8 @@ fn extract_snippet(text: &str, needle_lower: &str) -> Option<String> {
     let char_pos = lower[..byte_pos].chars().count();
     let chars: Vec<char> = text.chars().collect();
     let needle_chars = needle_lower.chars().count();
-    let start = char_pos.saturating_sub(60);
-    let end = (char_pos + needle_chars + 60).min(chars.len());
+    let start = char_pos.saturating_sub(60).min(chars.len());
+    let end = (char_pos + needle_chars + 60).min(chars.len()).max(start);
     let mut snippet = String::new();
     if start > 0 {
         snippet.push('…');

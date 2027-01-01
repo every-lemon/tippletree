@@ -5,10 +5,13 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 fn send(value: &Value) {
+    let line = match serde_json::to_string(value) {
+        Ok(line) => line,
+        Err(_) => return,
+    };
     let mut stdout = io::stdout();
-    let line = serde_json::to_string(value).unwrap();
-    writeln!(stdout, "{line}").unwrap();
-    stdout.flush().unwrap();
+    let _ = writeln!(stdout, "{line}");
+    let _ = stdout.flush();
 }
 
 fn main() {

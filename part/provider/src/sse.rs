@@ -4,11 +4,15 @@ pub struct SseEvent {
     pub data: String,
 }
 
+pub const MAX_SSE_BUFFER_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_SSE_EVENT_BYTES: usize = 8 * 1024 * 1024;
+
 #[derive(Debug, Default)]
 pub struct SseParser {
     buffer: Vec<u8>,
     event: Option<String>,
     data_lines: Vec<String>,
+    data_bytes: usize,
 }
 
 impl SseParser {
@@ -28,6 +32,10 @@ impl SseParser {
             let text = String::from_utf8_lossy(&line).into_owned();
             self.process_line(&text, &mut events);
         }
+        if self.buffer.len() > MAX_SSE_BUFFER_BYTES {
+            self.buffer.clear();
+            self.reset_event();
+        }
         events
     }
 
@@ -38,11 +46,16 @@ impl SseParser {
     pub fn finish(&mut self) -> Vec<SseEvent> {
         let mut events = Vec::new();
         if !self.buffer.is_empty() {
-            let remaining = String::from_utf8_lossy(&self.buffer).into_owned();
-            self.buffer.clear();
-            for line in remaining.split('\n') {
-                let trimmed = line.strip_suffix('\r').unwrap_or(line);
-                self.process_line(trimmed, &mut events);
+            if self.buffer.len() > MAX_SSE_BUFFER_BYTES {
+                self.buffer.clear();
+                self.reset_event();
+            } else {
+                let remaining = String::from_utf8_lossy(&self.buffer).into_owned();
+                self.buffer.clear();
+                for line in remaining.split('\n') {
+                    let trimmed = line.strip_suffix('\r').unwrap_or(line);
+                    self.process_line(trimmed, &mut events);
+                }
             }
         }
         self.flush(&mut events);
@@ -63,9 +76,23 @@ impl SseParser {
         };
         match field {
             "event" => self.event = Some(value.to_string()),
-            "data" => self.data_lines.push(value.to_string()),
+            "data" => {
+                let next = self.data_bytes.saturating_add(value.len() + 1);
+                if next > MAX_SSE_EVENT_BYTES {
+                    self.reset_event();
+                } else {
+                    self.data_bytes = next;
+                    self.data_lines.push(value.to_string());
+                }
+            }
             _ => {}
         }
+    }
+
+    fn reset_event(&mut self) {
+        self.event = None;
+        self.data_lines.clear();
+        self.data_bytes = 0;
     }
 
     fn flush(&mut self, events: &mut Vec<SseEvent>) {
@@ -75,6 +102,7 @@ impl SseParser {
         let data = self.data_lines.join("\n");
         let event = self.event.take();
         self.data_lines.clear();
+        self.data_bytes = 0;
         if data.is_empty() && event.is_none() {
             return;
         }
@@ -171,6 +199,37 @@ mod tests {
             vec![SseEvent {
                 event: None,
                 data: "héllo 世界".to_string()
+            }]
+        );
+    }
+
+    #[test]
+    fn drops_oversized_unterminated_buffer_and_recovers() {
+        let mut parser = SseParser::new();
+        assert!(parser.push_bytes(&vec![b'a'; MAX_SSE_BUFFER_BYTES + 1]).is_empty());
+        let events = parser.push_str("data: ok\n\n");
+        assert_eq!(
+            events,
+            vec![SseEvent {
+                event: None,
+                data: "ok".to_string()
+            }]
+        );
+    }
+
+    #[test]
+    fn drops_oversized_event_data_and_recovers() {
+        let mut parser = SseParser::new();
+        let line = format!("data: {}\n", "x".repeat(1024 * 1024));
+        for _ in 0..8 {
+            assert!(parser.push_str(&line).is_empty());
+        }
+        let events = parser.push_str("data: ok\n\n");
+        assert_eq!(
+            events,
+            vec![SseEvent {
+                event: None,
+                data: "ok".to_string()
             }]
         );
     }

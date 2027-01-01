@@ -37,7 +37,7 @@ pub async fn snapshot(cwd: &Path) -> Option<String> {
     let changed: Vec<&str> = status
         .lines()
         .filter(|line| line.len() > 3)
-        .map(|line| line[3..].trim())
+        .filter_map(|line| line.get(3..).map(str::trim))
         .collect();
     let summary = if changed.is_empty() {
         "clean".to_string()

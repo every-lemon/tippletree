@@ -2,24 +2,67 @@ use std::io;
 
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt};
 
+pub const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
+const MAX_HEADER_BYTES: usize = 64 * 1024;
+
+async fn read_line_limited<R: AsyncBufRead + Unpin>(
+    reader: &mut R,
+    max_bytes: usize,
+) -> io::Result<Option<String>> {
+    let mut buffer = Vec::new();
+    loop {
+        let available = reader.fill_buf().await?;
+        if available.is_empty() {
+            if buffer.is_empty() {
+                return Ok(None);
+            }
+            return Ok(Some(String::from_utf8_lossy(&buffer).into_owned()));
+        }
+        if let Some(position) = available.iter().position(|byte| *byte == b'\n') {
+            if buffer.len() + position + 1 > max_bytes {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "header line exceeds size limit",
+                ));
+            }
+            buffer.extend_from_slice(&available[..=position]);
+            reader.consume(position + 1);
+            return Ok(Some(String::from_utf8_lossy(&buffer).into_owned()));
+        }
+        if buffer.len() + available.len() > max_bytes {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "header line exceeds size limit",
+            ));
+        }
+        buffer.extend_from_slice(available);
+        let consumed = available.len();
+        reader.consume(consumed);
+    }
+}
+
 pub async fn read_message<R: AsyncBufRead + Unpin>(reader: &mut R) -> io::Result<Option<String>> {
     loop {
-        let mut line = String::new();
-        let read = reader.read_line(&mut line).await?;
-        if read == 0 {
-            return Ok(None);
-        }
+        let line = match read_line_limited(reader, MAX_HEADER_BYTES).await? {
+            Some(line) => line,
+            None => return Ok(None),
+        };
         let trimmed = line.trim_end_matches(['\r', '\n']);
         if trimmed.is_empty() {
             continue;
         }
         if let Some(length) = parse_content_length(trimmed) {
+            if length > MAX_FRAME_BYTES {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "frame exceeds size limit",
+                ));
+            }
             loop {
-                let mut header = String::new();
-                let read = reader.read_line(&mut header).await?;
-                if read == 0 {
-                    return Ok(None);
-                }
+                let header = match read_line_limited(reader, MAX_HEADER_BYTES).await? {
+                    Some(header) => header,
+                    None => return Ok(None),
+                };
                 let header = header.trim_end_matches(['\r', '\n']);
                 if header.is_empty() {
                     break;
@@ -39,4 +82,35 @@ fn parse_content_length(header: &str) -> Option<usize> {
         return None;
     }
     value.trim().parse::<usize>().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::BufReader;
+
+    #[tokio::test]
+    async fn reads_ndjson_and_content_length_frames() {
+        let input = b"{\"a\":1}\nContent-Length: 7\r\nX-Test: 1\r\n\r\n{\"b\":2}";
+        let mut reader = BufReader::new(&input[..]);
+        assert_eq!(read_message(&mut reader).await.unwrap().unwrap(), "{\"a\":1}");
+        assert_eq!(read_message(&mut reader).await.unwrap().unwrap(), "{\"b\":2}");
+        assert!(read_message(&mut reader).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn rejects_oversized_content_length() {
+        let input = format!("Content-Length: {}\r\n\r\n", MAX_FRAME_BYTES + 1);
+        let mut reader = BufReader::new(input.as_bytes());
+        let error = read_message(&mut reader).await.unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[tokio::test]
+    async fn rejects_oversized_header_line() {
+        let input = vec![b'a'; MAX_HEADER_BYTES + 1];
+        let mut reader = BufReader::new(&input[..]);
+        let error = read_message(&mut reader).await.unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
 }

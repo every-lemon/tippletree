@@ -295,7 +295,11 @@ impl SubagentTool {
                 None,
                 BTreeMap::new(),
             ),
-            (None, None) => unreachable!(),
+            (None, None) => {
+                return Err(ToolError::InvalidArgs(format!(
+                    "unknown subagent type: {kind_text}"
+                )));
+            }
         };
 
         let child_sandbox = Arc::new(self.parent_sandbox.subagent_view());
