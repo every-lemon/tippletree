@@ -51,3 +51,14 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+
+## Rust crate dependencies
+
+The workspace's Cargo.lock dependency tree was audited for license
+compatibility. Reviewed license expressions are permissive or permissively
+dual/triple-licensed: MIT, Apache-2.0, BSD-3-Clause, ISC, Zlib, 0BSD,
+Unicode-3.0, CDLA-Permissive-2.0, and combinations of those. The only
+LGPL-bearing entry is `r-efi`, offered as `MIT OR Apache-2.0 OR
+LGPL-2.1-or-later`; the permissive alternatives are used. No dependency adds
+a copyleft-only obligation.

@@ -6,7 +6,6 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-tipple-core.workspace = true
 tipple-config.workspace = true
 tipple-provider.workspace = true
 tipple-sandbox.workspace = true

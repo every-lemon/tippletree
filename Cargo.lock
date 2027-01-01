@@ -1411,7 +1411,6 @@ version = "0.0.1"
 dependencies = [
  "serde",
  "serde_json",
- "tipple-core",
  "toml",
 ]
 
@@ -1428,7 +1427,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tipple-config",
- "tipple-core",
  "tipple-provider",
  "tipple-sandbox",
  "tipple-session",
@@ -1452,7 +1450,6 @@ dependencies = [
  "serde_json",
  "sha2",
  "tipple-config",
- "tipple-core",
  "tokio",
 ]
 
@@ -1465,7 +1462,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tipple-config",
- "tipple-core",
 ]
 
 [[package]]
@@ -1474,10 +1470,8 @@ version = "0.0.1"
 dependencies = [
  "async-trait",
  "futures-util",
- "serde",
  "serde_json",
  "tipple-config",
- "tipple-core",
  "tipple-loop",
  "tipple-provider",
  "tipple-session",
@@ -1492,7 +1486,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tipple-config",
- "tipple-core",
  "tipple-provider",
 ]
 
@@ -1514,7 +1507,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tipple-config",
- "tipple-core",
  "tipple-provider",
  "tipple-sandbox",
  "tokio",
@@ -1554,7 +1546,6 @@ dependencies = [
  "serde_json",
  "sha2",
  "tar",
- "tipple-config",
  "tipple-core",
  "tokio",
 ]

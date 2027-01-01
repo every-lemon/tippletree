@@ -6,7 +6,6 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-tipple-core.workspace = true
 tipple-config.workspace = true
 async-trait = "0.1"
 base64 = "0.22"

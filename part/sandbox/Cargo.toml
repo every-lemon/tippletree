@@ -6,7 +6,6 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-tipple-core.workspace = true
 tipple-config.workspace = true
 glob = "0.3"
 libc = "0.2"

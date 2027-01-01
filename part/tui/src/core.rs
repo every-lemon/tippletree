@@ -142,6 +142,7 @@ impl PermissionRuntime {
         }
     }
 
+    #[cfg(test)]
     fn with_config_path(config: &Config, workspace: PathBuf, config_path: PathBuf) -> Self {
         Self {
             config: config.clone(),
