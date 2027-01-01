@@ -112,6 +112,14 @@ First release of TippleTree, a terminal coding agent.
 
 ### Core features
 
+- Generic language server client: the `lsp` tool and an auto-detected LSP
+  pipeline for TypeScript/JavaScript (`typescript-language-server`), Python
+  (`pyright-langserver`, `pyright`, `pylsp`), Go (`gopls`), and Rust
+  (`rust-analyzer`) with initialize, didOpen/didChange, publishDiagnostics,
+  hover, definition, and document symbols. Diagnostics for edited TypeScript,
+  Python, and Go files are appended to the edit result in the agent loop, and
+  the existing `rust_lsp` tool now shares the same client; documented in
+  docs/lsp.md.
 - Multi-provider support (Anthropic, OpenAI-compatible endpoints, Gemini,
   Bedrock, Copilot, and local providers) with retries, streaming, model
   fallback, and context-overflow recovery.

@@ -1,0 +1,795 @@
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde_json::{json, Value};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{Child, ChildStdin, ChildStdout};
+
+const TYPESCRIPT_SERVERS: &[(&str, &[&str])] = &[("typescript-language-server", &["--stdio"])];
+const PYTHON_SERVERS: &[(&str, &[&str])] = &[
+    ("pyright-langserver", &["--stdio"]),
+    ("pyright", &["--langserver"]),
+    ("pylsp", &[]),
+];
+const GO_SERVERS: &[(&str, &[&str])] = &[("gopls", &[])];
+const RUST_SERVERS: &[(&str, &[&str])] = &[("rust-analyzer", &[])];
+
+const DIAGNOSTICS_TIMEOUT: Duration = Duration::from_secs(15);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Language {
+    TypeScript,
+    Python,
+    Go,
+    Rust,
+}
+
+impl Language {
+    pub fn from_path(path: &Path) -> Option<Self> {
+        let extension = path
+            .extension()
+            .and_then(|value| value.to_str())?
+            .to_ascii_lowercase();
+        match extension.as_str() {
+            "ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs" => Some(Self::TypeScript),
+            "py" | "pyi" => Some(Self::Python),
+            "go" => Some(Self::Go),
+            "rs" => Some(Self::Rust),
+            _ => None,
+        }
+    }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::TypeScript => "typescript",
+            Self::Python => "python",
+            Self::Go => "go",
+            Self::Rust => "rust",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::TypeScript => "TypeScript",
+            Self::Python => "Python",
+            Self::Go => "Go",
+            Self::Rust => "Rust",
+        }
+    }
+
+    pub fn language_id(self, path: &Path) -> &'static str {
+        let extension = path
+            .extension()
+            .and_then(|value| value.to_str())
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        match (self, extension.as_str()) {
+            (Self::TypeScript, "tsx") => "typescriptreact",
+            (Self::TypeScript, "jsx") => "javascriptreact",
+            (Self::TypeScript, "js" | "mjs" | "cjs") => "javascript",
+            (Self::TypeScript, _) => "typescript",
+            (Self::Python, _) => "python",
+            (Self::Go, _) => "go",
+            (Self::Rust, _) => "rust",
+        }
+    }
+
+    pub fn servers(self) -> &'static [(&'static str, &'static [&'static str])] {
+        match self {
+            Self::TypeScript => TYPESCRIPT_SERVERS,
+            Self::Python => PYTHON_SERVERS,
+            Self::Go => GO_SERVERS,
+            Self::Rust => RUST_SERVERS,
+        }
+    }
+
+    pub fn candidates(self) -> Vec<&'static str> {
+        self.servers().iter().map(|(command, _)| *command).collect()
+    }
+
+    pub fn install_hint(self) -> &'static str {
+        match self {
+            Self::TypeScript => "npm install -g typescript-language-server typescript",
+            Self::Python => "pip install pyright (or python-lsp-server for pylsp)",
+            Self::Go => "go install golang.org/x/tools/gopls@latest",
+            Self::Rust => "rustup component add rust-analyzer",
+        }
+    }
+}
+
+pub fn language_for_path(path: &Path) -> Option<Language> {
+    Language::from_path(path)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerSpec {
+    pub language: Language,
+    pub command: String,
+    pub args: Vec<String>,
+}
+
+impl ServerSpec {
+    pub fn name(&self) -> &str {
+        &self.command
+    }
+}
+
+pub fn find_executable(command: &str) -> Option<PathBuf> {
+    if command.contains('/') {
+        let path = PathBuf::from(command);
+        return is_executable(&path).then_some(path);
+    }
+    let paths = std::env::var_os("PATH")?;
+    std::env::split_paths(&paths)
+        .map(|directory| directory.join(command))
+        .find(|candidate| is_executable(candidate))
+}
+
+fn is_executable(path: &Path) -> bool {
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !metadata.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+pub fn detect_server(language: Language) -> Option<ServerSpec> {
+    for (command, args) in language.servers() {
+        if find_executable(command).is_some() {
+            return Some(ServerSpec {
+                language,
+                command: command.to_string(),
+                args: args.iter().map(|arg| arg.to_string()).collect(),
+            });
+        }
+    }
+    None
+}
+
+pub fn missing_server_message(language: Language) -> String {
+    format!(
+        "no {} language server found (tried {}); install with: {}",
+        language.label(),
+        language.candidates().join(", "),
+        language.install_hint()
+    )
+}
+
+pub struct LspClient {
+    child: Child,
+    stdin: ChildStdin,
+    reader: BufReader<ChildStdout>,
+    next_id: i64,
+    versions: HashMap<String, i32>,
+    spec: ServerSpec,
+}
+
+impl LspClient {
+    pub async fn start(cwd: &Path, language: Language) -> Result<Self, String> {
+        let spec = detect_server(language).ok_or_else(|| missing_server_message(language))?;
+        Self::start_with(cwd, spec).await
+    }
+
+    pub async fn start_with(cwd: &Path, spec: ServerSpec) -> Result<Self, String> {
+        let mut child = tokio::process::Command::new(&spec.command)
+            .args(&spec.args)
+            .current_dir(cwd)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .spawn()
+            .map_err(|err| format!("{} is not available: {err}", spec.command))?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| format!("{} stdin unavailable", spec.command))?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| format!("{} stdout unavailable", spec.command))?;
+        let mut client = Self {
+            child,
+            stdin,
+            reader: BufReader::new(stdout),
+            next_id: 1,
+            versions: HashMap::new(),
+            spec,
+        };
+        let root_uri = format!("file://{}", cwd.display());
+        let root_name = cwd
+            .file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or("workspace")
+            .to_string();
+        client
+            .request(
+                "initialize",
+                json!({
+                    "processId": std::process::id(),
+                    "rootUri": root_uri,
+                    "workspaceFolders": [{"uri": root_uri, "name": root_name}],
+                    "capabilities": {
+                        "textDocument": {
+                            "synchronization": {"didSave": false},
+                            "publishDiagnostics": {},
+                            "hover": {"contentFormat": ["plaintext", "markdown"]},
+                            "definition": {},
+                            "documentSymbol": {"hierarchicalDocumentSymbolSupport": true}
+                        },
+                        "workspace": {"workspaceFolders": true}
+                    }
+                }),
+            )
+            .await?;
+        client.notify("initialized", json!({})).await?;
+        Ok(client)
+    }
+
+    pub fn server_name(&self) -> &str {
+        self.spec.name()
+    }
+
+    pub async fn stop(mut self) {
+        let _ = self.notify("shutdown", Value::Null).await;
+        let _ = self.notify("exit", Value::Null).await;
+        let _ = self.child.kill().await;
+    }
+
+    async fn send(&mut self, value: &Value) -> Result<(), String> {
+        let body = serde_json::to_vec(value).map_err(|err| err.to_string())?;
+        let header = format!("Content-Length: {}\r\n\r\n", body.len());
+        self.stdin
+            .write_all(header.as_bytes())
+            .await
+            .map_err(|err| err.to_string())?;
+        self.stdin
+            .write_all(&body)
+            .await
+            .map_err(|err| err.to_string())?;
+        self.stdin.flush().await.map_err(|err| err.to_string())
+    }
+
+    pub async fn notify(&mut self, method: &str, params: Value) -> Result<(), String> {
+        self.send(&json!({"jsonrpc": "2.0", "method": method, "params": params}))
+            .await
+    }
+
+    pub async fn request(&mut self, method: &str, params: Value) -> Result<Value, String> {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))
+            .await?;
+        loop {
+            let message = self.read_message_timeout(REQUEST_TIMEOUT, method).await?;
+            if message.get("id").and_then(Value::as_i64) == Some(id) {
+                if let Some(error) = message.get("error") {
+                    return Err(error.to_string());
+                }
+                return Ok(message.get("result").cloned().unwrap_or(Value::Null));
+            }
+        }
+    }
+
+    async fn read_message_timeout(&mut self, timeout: Duration, context: &str) -> Result<Value, String> {
+        match tokio::time::timeout(timeout, self.read_message()).await {
+            Ok(result) => result,
+            Err(_) => Err(format!("{context} timed out")),
+        }
+    }
+
+    async fn read_message(&mut self) -> Result<Value, String> {
+        loop {
+            let message = self.read_raw().await?;
+            if message.get("id").is_some() && message.get("method").is_some() {
+                let id = message.get("id").cloned().unwrap_or(Value::Null);
+                let method = message
+                    .get("method")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let result = match method {
+                    "workspace/configuration" => {
+                        let count = message
+                            .pointer("/params/items")
+                            .and_then(Value::as_array)
+                            .map(Vec::len)
+                            .unwrap_or(0);
+                        json!(vec![Value::Null; count])
+                    }
+                    _ => Value::Null,
+                };
+                self.send(&json!({"jsonrpc": "2.0", "id": id, "result": result}))
+                    .await?;
+                continue;
+            }
+            return Ok(message);
+        }
+    }
+
+    async fn read_raw(&mut self) -> Result<Value, String> {
+        let mut length = None;
+        loop {
+            let mut line = String::new();
+            let read = self
+                .reader
+                .read_line(&mut line)
+                .await
+                .map_err(|err| err.to_string())?;
+            if read == 0 {
+                return Err(format!("{} closed stdout", self.spec.command));
+            }
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                break;
+            }
+            if let Some(value) = trimmed.strip_prefix("Content-Length:") {
+                length = value.trim().parse::<usize>().ok();
+            }
+        }
+        let length = length.ok_or_else(|| "missing Content-Length".to_string())?;
+        let mut buffer = vec![0u8; length];
+        self.reader
+            .read_exact(&mut buffer)
+            .await
+            .map_err(|err| err.to_string())?;
+        serde_json::from_slice(&buffer).map_err(|err| err.to_string())
+    }
+
+    pub async fn open_document(&mut self, path: &Path, text: &str) -> Result<String, String> {
+        let uri = format!("file://{}", path.display());
+        self.notify(
+            "textDocument/didOpen",
+            json!({
+                "textDocument": {
+                    "uri": uri,
+                    "languageId": self.spec.language.language_id(path),
+                    "version": 1,
+                    "text": text
+                }
+            }),
+        )
+        .await?;
+        self.versions.insert(uri.clone(), 1);
+        Ok(uri)
+    }
+
+    pub async fn change_document(&mut self, uri: &str, text: &str) -> Result<(), String> {
+        let version = self.versions.get(uri).copied().unwrap_or(0) + 1;
+        self.versions.insert(uri.to_string(), version);
+        self.notify(
+            "textDocument/didChange",
+            json!({
+                "textDocument": {"uri": uri, "version": version},
+                "contentChanges": [{"text": text}]
+            }),
+        )
+        .await
+    }
+
+    pub async fn close_document(&mut self, uri: &str) -> Result<(), String> {
+        self.versions.remove(uri);
+        self.notify(
+            "textDocument/didClose",
+            json!({"textDocument": {"uri": uri}}),
+        )
+        .await
+    }
+
+    pub async fn diagnostics(&mut self, uri: &str) -> Result<Vec<Value>, String> {
+        let deadline = tokio::time::Instant::now() + DIAGNOSTICS_TIMEOUT;
+        loop {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                return Err(format!(
+                    "{} diagnostics timed out",
+                    self.spec.command
+                ));
+            }
+            let message = self
+                .read_message_timeout(remaining, &format!("{} diagnostics", self.spec.command))
+                .await?;
+            if message.get("method").and_then(Value::as_str) == Some("textDocument/publishDiagnostics") {
+                if let Some(params) = message.get("params") {
+                    if params.get("uri").and_then(Value::as_str) == Some(uri) {
+                        return Ok(params
+                            .get("diagnostics")
+                            .and_then(Value::as_array)
+                            .cloned()
+                            .unwrap_or_default());
+                    }
+                }
+            }
+        }
+    }
+
+    pub async fn hover(&mut self, uri: &str, line: u32, character: u32) -> Result<Value, String> {
+        self.request(
+            "textDocument/hover",
+            json!({
+                "textDocument": {"uri": uri},
+                "position": {"line": line, "character": character}
+            }),
+        )
+        .await
+    }
+
+    pub async fn definition(&mut self, uri: &str, line: u32, character: u32) -> Result<Value, String> {
+        self.request(
+            "textDocument/definition",
+            json!({
+                "textDocument": {"uri": uri},
+                "position": {"line": line, "character": character}
+            }),
+        )
+        .await
+    }
+
+    pub async fn symbols(&mut self, uri: &str) -> Result<Value, String> {
+        self.request(
+            "textDocument/documentSymbol",
+            json!({"textDocument": {"uri": uri}}),
+        )
+        .await
+    }
+}
+
+pub fn format_diagnostics(diagnostics: &[Value]) -> Vec<Value> {
+    diagnostics.iter().map(format_diagnostic).collect()
+}
+
+fn format_diagnostic(item: &Value) -> Value {
+    let severity = item.get("severity").and_then(Value::as_u64).unwrap_or(1);
+    let level = match severity {
+        2 => "warning",
+        3 => "info",
+        4 => "hint",
+        _ => "error",
+    };
+    let code = item.get("code").map(|code| match code {
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    });
+    let start = item.pointer("/range/start");
+    let line = start
+        .and_then(|value| value.get("line"))
+        .and_then(Value::as_u64)
+        .map(|value| value + 1);
+    let character = start
+        .and_then(|value| value.get("character"))
+        .and_then(Value::as_u64);
+    json!({
+        "level": level,
+        "message": item.get("message").and_then(Value::as_str).unwrap_or(""),
+        "code": code,
+        "source": item.get("source").and_then(Value::as_str),
+        "line": line,
+        "character": character,
+    })
+}
+
+pub async fn lsp_action(
+    cwd: &Path,
+    action: &str,
+    path: &Path,
+    line: Option<u32>,
+    character: Option<u32>,
+) -> Result<Value, String> {
+    let language = language_for_path(path)
+        .ok_or_else(|| format!("unsupported language for {}", path.display()))?;
+    let text = std::fs::read_to_string(path)
+        .map_err(|err| format!("cannot read {}: {err}", path.display()))?;
+    let mut client = LspClient::start(cwd, language).await?;
+    let server = client.server_name().to_string();
+    let result = async {
+        let uri = client.open_document(path, &text).await?;
+        match action {
+            "diagnostics" => {
+                let raw = client.diagnostics(&uri).await?;
+                let diagnostics = format_diagnostics(&raw);
+                Ok(summarize(language, &server, &diagnostics))
+            }
+            "hover" => client.hover(&uri, line.unwrap_or(0), character.unwrap_or(0)).await,
+            "definition" => client.definition(&uri, line.unwrap_or(0), character.unwrap_or(0)).await,
+            "symbols" => client.symbols(&uri).await,
+            other => Err(format!("unknown lsp action `{other}`")),
+        }
+    }
+    .await;
+    client.stop().await;
+    result
+}
+
+fn summarize(language: Language, server: &str, diagnostics: &[Value]) -> Value {
+    let errors = diagnostics
+        .iter()
+        .filter(|item| item.get("level").and_then(Value::as_str) == Some("error"))
+        .count();
+    let warnings = diagnostics
+        .iter()
+        .filter(|item| item.get("level").and_then(Value::as_str) == Some("warning"))
+        .count();
+    json!({
+        "language": language.id(),
+        "server": server,
+        "count": diagnostics.len(),
+        "errors": errors,
+        "warnings": warnings,
+        "diagnostics": diagnostics,
+    })
+}
+
+pub async fn diagnostics_for_files(cwd: &Path, files: &[PathBuf]) -> Result<Value, String> {
+    let mut grouped: Vec<(Language, Vec<PathBuf>)> = Vec::new();
+    for file in files {
+        let Some(language) = language_for_path(file) else {
+            continue;
+        };
+        if let Some((_, paths)) = grouped.iter_mut().find(|(item, _)| *item == language) {
+            paths.push(file.clone());
+        } else {
+            grouped.push((language, vec![file.clone()]));
+        }
+    }
+    if grouped.is_empty() {
+        return Err("no supported language files to check".to_string());
+    }
+    let mut diagnostics: Vec<Value> = Vec::new();
+    let mut servers: Vec<String> = Vec::new();
+    let mut notes: Vec<String> = Vec::new();
+    for (language, paths) in grouped {
+        let Some(spec) = detect_server(language) else {
+            notes.push(missing_server_message(language));
+            continue;
+        };
+        let server = spec.name().to_string();
+        let mut client = LspClient::start_with(cwd, spec).await?;
+        servers.push(server.clone());
+        for path in paths {
+            let text = match std::fs::read_to_string(&path) {
+                Ok(text) => text,
+                Err(err) => {
+                    notes.push(format!("cannot read {}: {err}", path.display()));
+                    continue;
+                }
+            };
+            let uri = match client.open_document(&path, &text).await {
+                Ok(uri) => uri,
+                Err(message) => {
+                    notes.push(format!("{}: {message}", path.display()));
+                    continue;
+                }
+            };
+            match client.diagnostics(&uri).await {
+                Ok(raw) => {
+                    for item in format_diagnostics(&raw) {
+                        let mut item = item;
+                        if let Some(object) = item.as_object_mut() {
+                            object.insert("file".to_string(), json!(path.display().to_string()));
+                            object.insert("language".to_string(), json!(language.id()));
+                            object.insert("server".to_string(), json!(server));
+                        }
+                        diagnostics.push(item);
+                    }
+                }
+                Err(message) => notes.push(format!("{}: {message}", path.display())),
+            }
+            let _ = client.close_document(&uri).await;
+        }
+        client.stop().await;
+    }
+    if servers.is_empty() {
+        return Err(notes.join("; "));
+    }
+    let errors = diagnostics
+        .iter()
+        .filter(|item| item.get("level").and_then(Value::as_str) == Some("error"))
+        .count();
+    let warnings = diagnostics
+        .iter()
+        .filter(|item| item.get("level").and_then(Value::as_str) == Some("warning"))
+        .count();
+    Ok(json!({
+        "files": files.len(),
+        "servers": servers,
+        "count": diagnostics.len(),
+        "errors": errors,
+        "warnings": warnings,
+        "diagnostics": diagnostics,
+        "notes": notes,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MOCK_SERVER: &str = r#"import json
+import sys
+
+docs = {}
+
+def read_msg():
+    headers = {}
+    line = sys.stdin.buffer.readline()
+    if not line:
+        return None
+    while line not in (b"\r\n", b"\n", b""):
+        key, _, value = line.decode().partition(":")
+        headers[key.strip().lower()] = value.strip()
+        line = sys.stdin.buffer.readline()
+    length = int(headers.get("content-length", "0"))
+    body = sys.stdin.buffer.read(length)
+    return json.loads(body.decode())
+
+def send(msg):
+    body = json.dumps(msg).encode()
+    sys.stdout.buffer.write(b"Content-Length: %d\r\n\r\n" % len(body))
+    sys.stdout.buffer.write(body)
+    sys.stdout.buffer.flush()
+
+def publish(uri):
+    text = docs.get(uri, "")
+    diagnostics = []
+    if "bad" in text:
+        diagnostics.append({
+            "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 3}},
+            "severity": 1,
+            "code": "demo-bad",
+            "source": "mock-lsp",
+            "message": "found bad token"
+        })
+    send({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": uri, "diagnostics": diagnostics}})
+
+while True:
+    msg = read_msg()
+    if msg is None:
+        break
+    method = msg.get("method")
+    if method == "initialize":
+        send({"jsonrpc": "2.0", "id": msg["id"], "result": {"capabilities": {"hoverProvider": True, "definitionProvider": True, "documentSymbolProvider": True}}})
+        send({"jsonrpc": "2.0", "id": 900, "method": "workspace/configuration", "params": {"items": [{"section": "demo"}]}})
+    elif method == "initialized":
+        pass
+    elif method == "textDocument/didOpen":
+        doc = msg["params"]["textDocument"]
+        docs[doc["uri"]] = doc["text"]
+        publish(doc["uri"])
+    elif method == "textDocument/didChange":
+        uri = msg["params"]["textDocument"]["uri"]
+        docs[uri] = msg["params"]["contentChanges"][-1]["text"]
+        publish(uri)
+    elif method == "textDocument/didClose":
+        uri = msg["params"]["textDocument"]["uri"]
+        docs.pop(uri, None)
+        send({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": uri, "diagnostics": []}})
+    elif method == "textDocument/hover":
+        uri = msg["params"]["textDocument"]["uri"]
+        send({"jsonrpc": "2.0", "id": msg["id"], "result": {"contents": {"kind": "plaintext", "value": "hover:" + docs.get(uri, "")}}})
+    elif method == "textDocument/definition":
+        send({"jsonrpc": "2.0", "id": msg["id"], "result": [{"uri": msg["params"]["textDocument"]["uri"], "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}}]})
+    elif method == "textDocument/documentSymbol":
+        send({"jsonrpc": "2.0", "id": msg["id"], "result": [{"name": "demo", "kind": 12, "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}, "selectionRange": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}}]})
+    elif method == "shutdown":
+        send({"jsonrpc": "2.0", "id": msg["id"], "result": None})
+    elif method == "exit":
+        break
+"#;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("tipple-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn detects_languages_by_extension() {
+        assert_eq!(Language::from_path(Path::new("app.ts")), Some(Language::TypeScript));
+        assert_eq!(Language::from_path(Path::new("app.tsx")), Some(Language::TypeScript));
+        assert_eq!(Language::from_path(Path::new("app.js")), Some(Language::TypeScript));
+        assert_eq!(Language::from_path(Path::new("main.py")), Some(Language::Python));
+        assert_eq!(Language::from_path(Path::new("main.go")), Some(Language::Go));
+        assert_eq!(Language::from_path(Path::new("main.rs")), Some(Language::Rust));
+        assert_eq!(Language::from_path(Path::new("notes.txt")), None);
+        assert_eq!(Language::TypeScript.language_id(Path::new("view.tsx")), "typescriptreact");
+        assert_eq!(Language::TypeScript.language_id(Path::new("view.js")), "javascript");
+        assert_eq!(Language::Python.language_id(Path::new("main.py")), "python");
+        assert_eq!(Language::Go.candidates(), vec!["gopls"]);
+        assert_eq!(
+            Language::Python.candidates(),
+            vec!["pyright-langserver", "pyright", "pylsp"]
+        );
+    }
+
+    #[test]
+    fn formats_diagnostics_with_one_based_lines() {
+        let raw = vec![json!({
+            "range": {"start": {"line": 4, "character": 2}, "end": {"line": 4, "character": 9}},
+            "severity": 2,
+            "code": 2322,
+            "source": "ts",
+            "message": "type mismatch"
+        })];
+        let formatted = format_diagnostics(&raw);
+        assert_eq!(formatted[0]["level"], "warning");
+        assert_eq!(formatted[0]["line"], 5);
+        assert_eq!(formatted[0]["character"], 2);
+        assert_eq!(formatted[0]["code"], "2322");
+    }
+
+    #[test]
+    fn finds_executable_by_absolute_path() {
+        let dir = temp_dir("lsp-exec");
+        let script = dir.join("mock-server");
+        std::fs::write(&script, "#!/bin/sh\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        assert!(find_executable(&script.to_string_lossy()).is_some());
+        assert!(find_executable(&dir.join("missing-server").to_string_lossy()).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn mock_language_server_roundtrip() {
+        if find_executable("python3").is_none() {
+            return;
+        }
+        let dir = temp_dir("lsp-mock");
+        let script = dir.join("mock_lsp.py");
+        std::fs::write(&script, MOCK_SERVER).unwrap();
+        let doc = dir.join("demo.ts");
+        std::fs::write(&doc, "const ok = 1;\n").unwrap();
+        let spec = ServerSpec {
+            language: Language::TypeScript,
+            command: "python3".to_string(),
+            args: vec!["-u".to_string(), script.display().to_string()],
+        };
+        let mut client = LspClient::start_with(&dir, spec).await.unwrap();
+        assert_eq!(client.server_name(), "python3");
+        let uri = client.open_document(&doc, "const ok = 1;\n").await.unwrap();
+        let clean = client.diagnostics(&uri).await.unwrap();
+        assert!(clean.is_empty());
+        client.change_document(&uri, "const bad = 1;\n").await.unwrap();
+        let broken = client.diagnostics(&uri).await.unwrap();
+        assert_eq!(broken.len(), 1);
+        let formatted = format_diagnostics(&broken);
+        assert_eq!(formatted[0]["level"], "error");
+        assert_eq!(formatted[0]["code"], "demo-bad");
+        assert_eq!(formatted[0]["message"], "found bad token");
+        assert_eq!(formatted[0]["line"], 1);
+        let hover = client.hover(&uri, 0, 0).await.unwrap();
+        assert!(hover.to_string().contains("hover:const bad"));
+        let definition = client.definition(&uri, 0, 0).await.unwrap();
+        assert_eq!(definition.as_array().map(Vec::len), Some(1));
+        let symbols = client.symbols(&uri).await.unwrap();
+        assert_eq!(symbols[0]["name"], "demo");
+        client.close_document(&uri).await.unwrap();
+        client.stop().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn diagnostics_rejects_unsupported_files() {
+        let dir = temp_dir("lsp-unsupported");
+        let file = dir.join("notes.txt");
+        std::fs::write(&file, "hello").unwrap();
+        let result = diagnostics_for_files(&dir, &[file]).await;
+        assert!(result.unwrap_err().contains("no supported language files"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
