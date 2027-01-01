@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -138,6 +138,8 @@ impl HubStore {
 }
 
 const MAX_REQUEST_BODY_BYTES: usize = 8 * 1024 * 1024;
+const MAX_CLIENT_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+const HUB_IO_TIMEOUT: Duration = Duration::from_secs(30);
 
 enum ReadError {
     TooLarge,
@@ -372,6 +374,7 @@ pub struct HubClient {
     prefix: String,
     token: String,
     workspace: String,
+    timeout: Duration,
 }
 
 impl HubClient {
@@ -401,6 +404,7 @@ impl HubClient {
             prefix,
             token: token.to_string(),
             workspace: workspace.to_string(),
+            timeout: HUB_IO_TIMEOUT,
         })
     }
 
@@ -473,9 +477,27 @@ impl HubClient {
         path: &str,
         body: Option<String>,
     ) -> Result<(u16, String), String> {
-        let mut stream = TcpStream::connect((self.host.as_str(), self.port))
-            .await
-            .map_err(|err| format!("cannot reach hub {}:{}: {err}", self.host, self.port))?;
+        let deadline = tokio::time::Instant::now() + self.timeout;
+        let mut stream = match tokio::time::timeout(
+            self.timeout,
+            TcpStream::connect((self.host.as_str(), self.port)),
+        )
+        .await
+        {
+            Ok(Ok(stream)) => stream,
+            Ok(Err(err)) => {
+                return Err(format!(
+                    "cannot reach hub {}:{}: {err}",
+                    self.host, self.port
+                ))
+            }
+            Err(_) => {
+                return Err(format!(
+                    "timed out reaching hub {}:{}",
+                    self.host, self.port
+                ))
+            }
+        };
         let payload = body.unwrap_or_default();
         let request = format!(
             "{method} {}{path} HTTP/1.1\r\nHost: {}:{}\r\nAuthorization: Bearer {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
@@ -485,15 +507,44 @@ impl HubClient {
             self.token,
             payload.len()
         );
-        stream
-            .write_all(request.as_bytes())
-            .await
-            .map_err(|err| err.to_string())?;
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            return Err(format!("hub {}:{} request timed out", self.host, self.port));
+        }
+        match tokio::time::timeout(remaining, stream.write_all(request.as_bytes())).await {
+            Ok(Ok(())) => {}
+            Ok(Err(err)) => return Err(err.to_string()),
+            Err(_) => return Err(format!("hub {}:{} request timed out", self.host, self.port)),
+        }
         let mut response = Vec::new();
-        stream
-            .read_to_end(&mut response)
-            .await
-            .map_err(|err| err.to_string())?;
+        let mut chunk = [0u8; 8192];
+        loop {
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if remaining.is_zero() {
+                return Err(format!(
+                    "hub {}:{} response timed out",
+                    self.host, self.port
+                ));
+            }
+            match tokio::time::timeout(remaining, stream.read(&mut chunk)).await {
+                Ok(Ok(0)) => break,
+                Ok(Ok(read)) => {
+                    if response.len() + read > MAX_CLIENT_RESPONSE_BYTES {
+                        return Err(format!(
+                            "hub response exceeded {MAX_CLIENT_RESPONSE_BYTES} bytes"
+                        ));
+                    }
+                    response.extend_from_slice(&chunk[..read]);
+                }
+                Ok(Err(err)) => return Err(err.to_string()),
+                Err(_) => {
+                    return Err(format!(
+                        "hub {}:{} response timed out",
+                        self.host, self.port
+                    ))
+                }
+            }
+        }
         let text = String::from_utf8_lossy(&response).into_owned();
         let (head, body) = text
             .split_once("\r\n\r\n")
@@ -611,6 +662,42 @@ mod tests {
         let from_a = client_a.records().await.unwrap();
         assert_eq!(from_a[0].content, "- from b");
         assert_eq!(from_a[0].version, 2);
+    }
+
+    #[tokio::test]
+    async fn client_rejects_endless_hub_responses() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            if let Ok((mut stream, _)) = listener.accept().await {
+                let mut request = [0u8; 1024];
+                let _ = stream.read(&mut request).await;
+                let chunk = vec![b'a'; 8192];
+                while stream.write_all(&chunk).await.is_ok() {}
+            }
+        });
+        let client = HubClient::new(&format!("http://127.0.0.1:{port}"), "tok", "team").unwrap();
+        let error = client.records().await.unwrap_err();
+        assert!(error.contains("exceeded"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn client_times_out_on_a_stalled_hub() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            if let Ok((mut stream, _)) = listener.accept().await {
+                let mut request = [0u8; 1024];
+                let _ = stream.read(&mut request).await;
+                tokio::time::sleep(Duration::from_secs(3)).await;
+                let _ = stream.shutdown().await;
+            }
+        });
+        let mut client =
+            HubClient::new(&format!("http://127.0.0.1:{port}"), "tok", "team").unwrap();
+        client.timeout = Duration::from_millis(200);
+        let error = client.records().await.unwrap_err();
+        assert!(error.contains("timed out"), "{error}");
     }
 
     #[tokio::test]
