@@ -85,7 +85,7 @@ decision = "deny"
 
 | Field | Meaning |
 | --- | --- |
-| `action` | `read` (read, grep, glob, ls), `write` (write, edit, apply_patch), or `exec` (shell, background_jobs) |
+| `action` | `read` (read, grep, glob, ls, notebook reads, ast_edit previews), `write` (write, edit, apply_patch, patch, notebook writes and execute, ast_edit writes), or `exec` (shell, background_jobs) |
 | `pattern` | glob over the target: a workspace-relative path for `read`/`write`, or the command string for `exec` |
 | `decision` | `allow` or `deny` |
 | `name` | optional rule label used in messages and the dry run |

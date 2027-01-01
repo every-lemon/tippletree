@@ -25,6 +25,7 @@ First release of TippleTree, a terminal coding agent.
   the related docs pages, and `tipple init` prints where to find them.
 
 ### CLI
+- Policy rules cover the `ast_edit` tool (write rules for edits, read rules for previews unless `write` is false), and `notebook` reads map to read rules while execute and write-back map to write rules.
 - Tool-call audit log redaction: recorded arguments are scrubbed before they are written, replacing sensitive fields (tokens, secrets, passwords, credentials, authorization headers), `NAME=value` lines with those names, `Bearer` tokens, `ghp_`/`sk-`/`AKIA`-style prefixes, and secret query parameters with `[redacted]`; `tipple audit-log` prints the redacted text.
 - Profiling and performance baselines: `tipple perf run` times a fixed set of hot-path workloads (commit-subject analysis, injection scan, line diff, output truncation, test-path classification) as ns/iter, `--save-baseline <label>` stores one under `<state dir>/perf/`, and `--baseline <label> --threshold <pct>` compares against it and exits 1 naming every workload that regressed past the threshold (default 10 percent); `tipple perf sample [-- <command>]` names the hottest functions from `perf record`/`perf report` when the kernel allows it and falls back to a timing-wrapper ranking with the reason printed; `tipple perf list` shows stored baselines; documented in docs/perf.md.
 - Tool output spool is bounded: large tool outputs saved under the state directory are evicted oldest-first beyond 200 files or 50 MB, keeping the newest output.
