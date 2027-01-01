@@ -522,6 +522,7 @@ command reference, and the generated reference pages in sync.
 - [docs/capabilities.md](docs/capabilities.md) — the `probe_capabilities` tool for context, output limits, and tool-calling support
 - [docs/local-models.md](docs/local-models.md) — local model servers with Ollama and llama.cpp
 - [docs/bench.md](docs/bench.md) — benchmarking model routes with `tipple bench`
+- [docs/perf.md](docs/perf.md) — timing hot paths, stored baselines, and `tipple perf sample`
 - [docs/evals.md](docs/evals.md) — eval suites, checks, and regression workflow
 - [docs/mcp.md](docs/mcp.md) — MCP servers over stdio or streamable HTTP
 - [docs/plugins.md](docs/plugins.md) — skill installs and the plugin manifest format

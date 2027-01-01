@@ -1794,6 +1794,31 @@ tipple bench pick --role coder --apply
 
 See [bench.md](bench.md) for scoring, saved runs, and role picking.
 
+## `tipple perf`
+
+`tipple perf` times hot-path workloads, stores named baselines, and profiles
+the hottest functions of a run.
+
+| Command | Meaning |
+| --- | --- |
+| `tipple perf run` | time the workloads and compare against `--baseline <label>` (flags `--iterations`, `--filter`, `--save-baseline <label>`, `--threshold <pct>`, `--json`) |
+| `tipple perf sample [-- <command>]` | name the hottest functions via `perf` or the timing-wrapper fallback (flags `--iterations`, `--top <n>`, `--json`) |
+| `tipple perf list [--json]` | list stored baselines |
+
+```sh
+tipple perf run --save-baseline main
+tipple perf run --baseline main --threshold 10
+tipple perf sample --iterations 50 --top 5
+tipple perf sample -- cargo build
+tipple perf list
+```
+
+`tipple perf run` exits 1 when any workload is slower than its stored baseline
+by more than the threshold (default 10 percent) and names the regressed
+workloads on stderr.
+
+See [perf.md](perf.md) for workloads, baselines, and the sampler.
+
 ## `tipple hooks list`
 
 Print the lifecycle hooks loaded from `[[hooks.entries]]`, one per line:
