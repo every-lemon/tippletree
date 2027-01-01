@@ -187,6 +187,41 @@ impl Sandbox {
         self.grants.lock().unwrap().clone()
     }
 
+    pub fn denial_reason(&self, tool: &str, args: &Value) -> Option<String> {
+        if tool == "shell" {
+            if let Some(command) = args.get("command").and_then(Value::as_str) {
+                if let Some(program) = forbidden_shell_reason(command) {
+                    return Some(format!("`{program}` is not allowed"));
+                }
+                if self.safe_mode {
+                    if let Some(reason) = self.safe_mode_shell_denial(command) {
+                        return Some(reason);
+                    }
+                }
+            }
+        }
+        if self.safe_mode {
+            if let Some(reason) = self.safe_mode_denial(tool, args) {
+                return Some(reason);
+            }
+        }
+        if let Some(evaluation) = self
+            .policy_rules
+            .evaluate_tool(tool, args, &self.workspace_root)
+        {
+            if evaluation.denied() {
+                return Some(evaluation.explanation);
+            }
+        }
+        let candidates = argument_candidates(tool, args, &self.workspace_root);
+        if let Some(rule) = self.best_matching_rule(tool, &candidates) {
+            if rule.decision == Decision::Deny {
+                return Some(format!("{tool} is denied by rule `{}`", rule.pattern));
+            }
+        }
+        None
+    }
+
     pub fn resolve(&self, tool: &str, args: &Value) -> Decision {
         let fallback = *self.default_permission.read().unwrap();
         self.resolve_with_default(tool, args, fallback)
