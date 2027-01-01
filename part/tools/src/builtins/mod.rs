@@ -1,8 +1,8 @@
 pub mod apply_patch;
 pub mod ast;
 pub mod bisect;
-pub mod browser;
 pub mod bootstrap;
+pub mod browser;
 pub mod build_fix;
 pub mod capability;
 pub mod commit;
