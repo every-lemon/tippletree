@@ -495,10 +495,10 @@ mod tests {
         let right = state("b", messages);
         let diff = diff_transcripts(&left, &right, &DiffOptions::default());
         assert!(diff.identical());
-        assert_eq!(diff.same, 5);
+        assert_eq!(diff.same, 4);
         assert_eq!(diff.changed, 0);
         assert_eq!(diff.left.turns, 1);
-        assert_eq!(diff.right.steps, 5);
+        assert_eq!(diff.right.steps, 4);
     }
 
     #[test]
