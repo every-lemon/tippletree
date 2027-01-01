@@ -59,6 +59,7 @@ struct BrowserSession {
     ws: WsClient,
     profile: Option<PathBuf>,
     next_id: u64,
+    call_timeout: Duration,
 }
 
 fn base64_encode(bytes: &[u8]) -> String {
@@ -274,6 +275,9 @@ impl WsClient {
                 0xA => {}
                 0x1 | 0x2 | 0x0 => {
                     assembled.extend_from_slice(&payload);
+                    if assembled.len() as u64 > MAX_FRAME_BYTES {
+                        return Err("browser message exceeds size limit".to_string());
+                    }
                     if fin {
                         return String::from_utf8(assembled)
                             .map_err(|err| format!("invalid browser message: {err}"));
@@ -464,6 +468,7 @@ impl BrowserSession {
                 ws,
                 profile: Some(profile),
                 next_id: 0,
+                call_timeout: Duration::from_millis(DEFAULT_TIMEOUT_MS),
             });
         }
         Err(format!(
@@ -479,6 +484,7 @@ impl BrowserSession {
             ws,
             profile: None,
             next_id: 0,
+            call_timeout: Duration::from_millis(DEFAULT_TIMEOUT_MS),
         })
     }
 
@@ -487,23 +493,29 @@ impl BrowserSession {
         let id = self.next_id;
         let message = json!({"id": id, "method": method, "params": params});
         self.ws.send_text(&message.to_string()).await?;
-        loop {
-            let text = self.ws.read_message().await?;
-            let value: Value = match serde_json::from_str(&text) {
-                Ok(value) => value,
-                Err(_) => continue,
-            };
-            if value.get("id").and_then(Value::as_u64) == Some(id) {
-                if let Some(error) = value.get("error") {
-                    let message = error
-                        .get("message")
-                        .and_then(Value::as_str)
-                        .unwrap_or("unknown error");
-                    return Err(format!("{method} failed: {message}"));
+        let timeout = self.call_timeout;
+        let exchange = async {
+            loop {
+                let text = self.ws.read_message().await?;
+                let value: Value = match serde_json::from_str(&text) {
+                    Ok(value) => value,
+                    Err(_) => continue,
+                };
+                if value.get("id").and_then(Value::as_u64) == Some(id) {
+                    if let Some(error) = value.get("error") {
+                        let message = error
+                            .get("message")
+                            .and_then(Value::as_str)
+                            .unwrap_or("unknown error");
+                        return Err(format!("{method} failed: {message}"));
+                    }
+                    return Ok(value.get("result").cloned().unwrap_or(Value::Null));
                 }
-                return Ok(value.get("result").cloned().unwrap_or(Value::Null));
             }
-        }
+        };
+        tokio::time::timeout(timeout, exchange)
+            .await
+            .map_err(|_| format!("{method} timed out after {} ms", timeout.as_millis()))?
     }
 
     async fn evaluate(&mut self, expression: &str) -> Result<Value, String> {
@@ -705,6 +717,7 @@ impl Tool for BrowserTool {
                 "browser",
             ));
         };
+        session.call_timeout = Duration::from_millis(timeout_ms);
         let outcome: Result<
             (String, Vec<tipple_provider::ImageContent>, ToolKind, String),
             String,
@@ -952,7 +965,7 @@ impl Tool for BrowserTool {
 mod tests {
     use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
-    use tokio::net::TcpListener;
+    use tokio::net::{TcpListener, TcpStream};
 
     fn temp_dir(label: &str) -> PathBuf {
         let nanos = SystemTime::now()
@@ -1075,6 +1088,71 @@ mod tests {
         let mut session = BrowserSession::connect_existing(&url).await.unwrap();
         let value = session.evaluate("1 + 1").await.unwrap();
         assert_eq!(value, json!("ok"));
+        server.abort();
+    }
+
+    async fn accept_websocket(listener: &TcpListener) -> TcpStream {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut buffer = Vec::new();
+        let mut chunk = [0u8; 1024];
+        loop {
+            let read = socket.read(&mut chunk).await.unwrap();
+            if read == 0 {
+                break;
+            }
+            buffer.extend_from_slice(&chunk[..read]);
+            if buffer.windows(4).any(|window| window == b"\r\n\r\n") {
+                break;
+            }
+        }
+        socket
+            .write_all(
+                b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: test\r\n\r\n",
+            )
+            .await
+            .unwrap();
+        socket
+    }
+
+    #[tokio::test]
+    async fn call_times_out_when_devtools_stops_answering() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let mut socket = accept_websocket(&listener).await;
+            let mut sink = [0u8; 4096];
+            while socket.read(&mut sink).await.unwrap_or(0) > 0 {}
+        });
+        let url = format!("ws://{addr}/devtools/page/1");
+        let mut session = BrowserSession::connect_existing(&url).await.unwrap();
+        session.call_timeout = Duration::from_millis(150);
+        let error = session.evaluate("1 + 1").await.unwrap_err();
+        assert!(error.contains("timed out"), "{error}");
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn fragmented_messages_are_capped() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let mut socket = accept_websocket(&listener).await;
+            let payload = vec![b'a'; 1024 * 1024];
+            let mut frame = Vec::with_capacity(payload.len() + 10);
+            frame.push(0x02);
+            frame.push(127);
+            frame.extend_from_slice(&(payload.len() as u64).to_be_bytes());
+            frame.extend_from_slice(&payload);
+            for _ in 0..70 {
+                if socket.write_all(&frame).await.is_err() {
+                    return;
+                }
+            }
+        });
+        let url = format!("ws://{addr}/devtools/page/1");
+        let mut ws = WsClient::connect(&url).await.unwrap();
+        let error = ws.read_message().await.unwrap_err();
+        assert!(error.contains("exceeds size limit"), "{error}");
         server.abort();
     }
 
