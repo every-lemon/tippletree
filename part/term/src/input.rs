@@ -250,7 +250,8 @@ impl InputParser {
             }
             if self.in_paste {
                 if let Some(position) = find_bytes(&self.buffer, b"\x1b[201~") {
-                    self.paste_buffer.extend_from_slice(&self.buffer[..position]);
+                    self.paste_buffer
+                        .extend_from_slice(&self.buffer[..position]);
                     self.buffer.drain(..position + 6);
                     let text = String::from_utf8_lossy(&self.paste_buffer).into_owned();
                     self.paste_buffer.clear();
@@ -303,10 +304,7 @@ impl InputParser {
                         b'S' => Some(KeyCode::F(4)),
                         _ => None,
                     } {
-                        events.push(InputEvent::Key(KeyEvent::new(
-                            code,
-                            Modifiers::none(),
-                        )));
+                        events.push(InputEvent::Key(KeyEvent::new(code, Modifiers::none())));
                     }
                     continue;
                 }
@@ -498,10 +496,7 @@ fn ascii_key(byte: u8) -> Option<KeyCode> {
 
 fn ascii_event(byte: u8) -> Option<InputEvent> {
     if let Some(code) = ascii_key(byte) {
-        return Some(InputEvent::Key(KeyEvent::new(
-            code,
-            Modifiers::none(),
-        )));
+        return Some(InputEvent::Key(KeyEvent::new(code, Modifiers::none())));
     }
     match byte {
         0 => Some(InputEvent::Key(KeyEvent::new(
@@ -725,7 +720,10 @@ mod tests {
         assert!(parser.feed(b"\x1b").is_empty());
         assert_eq!(
             parser.finish(),
-            vec![InputEvent::Key(KeyEvent::new(KeyCode::Esc, Modifiers::none()))]
+            vec![InputEvent::Key(KeyEvent::new(
+                KeyCode::Esc,
+                Modifiers::none()
+            ))]
         );
         assert_eq!(
             parser.feed(b"\x1b[Z"),

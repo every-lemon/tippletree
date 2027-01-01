@@ -91,7 +91,11 @@ impl Logger {
                 rotate(&self.path, self.backups);
             }
         }
-        if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&self.path) {
+        if let Ok(mut file) = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)
+        {
             let _ = file.write_all(line.as_bytes());
         }
     }
@@ -334,10 +338,7 @@ pub fn write_crash_report(
     report.push_str(&format!("version: {}\n", tipple_core::version_string()));
     report.push_str(&format!("platform: {}\n", platform_label()));
     report.push_str(&format!("time: {}\n", format_timestamp(SystemTime::now())));
-    report.push_str(&format!(
-        "location: {}\n",
-        location.unwrap_or("unknown")
-    ));
+    report.push_str(&format!("location: {}\n", location.unwrap_or("unknown")));
     report.push_str(&format!("message: {}\n", message));
     let log_file = log_path
         .map(Path::to_path_buf)
@@ -434,7 +435,10 @@ mod tests {
 
     #[test]
     fn scrubs_known_secrets_and_bearer_tokens() {
-        let secrets = vec!["sk-super-secret-value".to_string(), "ghp_abcdef123456".to_string()];
+        let secrets = vec![
+            "sk-super-secret-value".to_string(),
+            "ghp_abcdef123456".to_string(),
+        ];
         let line = "request headers Authorization: Bearer tok12345 key=sk-super-secret-value other=ghp_abcdef123456";
         let cleaned = scrub_secrets(line, &secrets);
         assert!(!cleaned.contains("sk-super-secret-value"));
@@ -452,7 +456,11 @@ mod tests {
             .with_secrets(vec!["topsecretvalue".to_string()]);
         logger.log(LogLevel::Debug, "tipple", "debug should be filtered");
         logger.log(LogLevel::Info, "cli", "using key topsecretvalue");
-        logger.log(LogLevel::Error, "core", "failed Authorization: Bearer abcdef");
+        logger.log(
+            LogLevel::Error,
+            "core",
+            "failed Authorization: Bearer abcdef",
+        );
         let text = fs::read_to_string(&path).unwrap();
         assert!(!text.contains("debug should be filtered"));
         assert!(text.contains("INFO"));
@@ -473,7 +481,11 @@ mod tests {
         let path = dir.join("logs").join("tippletree.log");
         let logger = Logger::new(path.clone(), LogLevel::Debug, 120, 3);
         for index in 0..20 {
-            logger.log(LogLevel::Info, "rotate", &format!("line number {index} with padding to force rotation"));
+            logger.log(
+                LogLevel::Info,
+                "rotate",
+                &format!("line number {index} with padding to force rotation"),
+            );
         }
         assert!(path.exists());
         assert!(path.with_file_name("tippletree.log.1").exists());
@@ -501,7 +513,11 @@ mod tests {
         let logs = dir.join("logs");
         fs::create_dir_all(&logs).unwrap();
         let log_path = logs.join("tippletree.log");
-        fs::write(&log_path, "2027-01-01T00:00:00.000Z INFO  cli: recent log line\n").unwrap();
+        fs::write(
+            &log_path,
+            "2027-01-01T00:00:00.000Z INFO  cli: recent log line\n",
+        )
+        .unwrap();
         let report_path = write_crash_report(
             &dir,
             Some(&log_path),
@@ -510,7 +526,11 @@ mod tests {
         )
         .unwrap();
         let report = fs::read_to_string(&report_path).unwrap();
-        assert!(report_path.file_name().unwrap().to_string_lossy().starts_with("crash-"));
+        assert!(report_path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .starts_with("crash-"));
         assert!(report.contains("TippleTree crash report"));
         assert!(report.contains("version: tippletree"));
         assert!(report.contains(&format!("platform: {}", platform_label())));

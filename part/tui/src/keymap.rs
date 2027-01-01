@@ -16,7 +16,11 @@ impl Chord {
         let mut alt = false;
         let mut shift = false;
         let mut key: Option<String> = None;
-        let parts: Vec<&str> = text.split('+').map(str::trim).filter(|p| !p.is_empty()).collect();
+        let parts: Vec<&str> = text
+            .split('+')
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .collect();
         if parts.is_empty() {
             return Err("empty key chord".to_string());
         }
@@ -281,13 +285,7 @@ impl Keymap {
     pub fn rows(&self) -> Vec<(&'static str, String, &'static str)> {
         ACTIONS
             .iter()
-            .map(|spec| {
-                (
-                    spec.name,
-                    self.display_for(spec.action),
-                    spec.description,
-                )
-            })
+            .map(|spec| (spec.name, self.display_for(spec.action), spec.description))
             .collect()
     }
 }
@@ -323,7 +321,10 @@ mod tests {
         let plain = KeyEvent::new(KeyCode::Char('p'), KeyModifiers::NONE);
         assert!(!chord.matches(&plain));
         let shift = Chord::parse("ctrl+shift+f").unwrap();
-        let event = KeyEvent::new(KeyCode::Char('F'), KeyModifiers::CONTROL | KeyModifiers::SHIFT);
+        let event = KeyEvent::new(
+            KeyCode::Char('F'),
+            KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+        );
         assert!(shift.matches(&event));
     }
 

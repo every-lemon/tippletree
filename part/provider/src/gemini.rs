@@ -40,7 +40,10 @@ impl GeminiProvider {
     }
 
     pub fn stream_endpoint(&self, model: &str) -> String {
-        format!("{}/models/{}:streamGenerateContent?alt=sse", self.base_url, model)
+        format!(
+            "{}/models/{}:streamGenerateContent?alt=sse",
+            self.base_url, model
+        )
     }
 
     pub fn models_endpoint(&self) -> String {
@@ -353,7 +356,11 @@ impl Provider for GeminiProvider {
                 .and_then(|value| value.to_str().ok())
                 .map(str::to_string);
             let body = response.text().await.unwrap_or_default();
-            return Err(crate::provider::status_error(status, body, retry_after.as_deref()));
+            return Err(crate::provider::status_error(
+                status,
+                body,
+                retry_after.as_deref(),
+            ));
         }
         let payload: Value = response
             .json()
@@ -390,7 +397,11 @@ impl Provider for GeminiProvider {
                 .and_then(|value| value.to_str().ok())
                 .map(str::to_string);
             let body = response.text().await.unwrap_or_default();
-            return Err(crate::provider::status_error(status, body, retry_after.as_deref()));
+            return Err(crate::provider::status_error(
+                status,
+                body,
+                retry_after.as_deref(),
+            ));
         }
         Ok(sse_response_stream(
             response.bytes_stream(),
@@ -404,7 +415,10 @@ mod tests {
     use super::*;
     use crate::types::{Message, ToolDef};
 
-    fn collect(decoder: &mut GeminiDecoder, events: &[&str]) -> Vec<Result<StreamEvent, ProviderError>> {
+    fn collect(
+        decoder: &mut GeminiDecoder,
+        events: &[&str],
+    ) -> Vec<Result<StreamEvent, ProviderError>> {
         let mut out = Vec::new();
         for data in events {
             out.extend(decoder.decode(&SseEvent {
@@ -445,12 +459,24 @@ mod tests {
         assert_eq!(body["systemInstruction"]["parts"][0]["text"], "be nice");
         assert_eq!(body["contents"][0]["role"], "user");
         assert_eq!(body["contents"][1]["role"], "model");
-        assert_eq!(body["contents"][1]["parts"][0]["functionCall"]["name"], "shell");
-        assert_eq!(body["contents"][2]["parts"][0]["functionResponse"]["name"], "shell");
-        assert_eq!(body["contents"][2]["parts"][0]["functionResponse"]["response"]["content"], "out");
+        assert_eq!(
+            body["contents"][1]["parts"][0]["functionCall"]["name"],
+            "shell"
+        );
+        assert_eq!(
+            body["contents"][2]["parts"][0]["functionResponse"]["name"],
+            "shell"
+        );
+        assert_eq!(
+            body["contents"][2]["parts"][0]["functionResponse"]["response"]["content"],
+            "out"
+        );
         assert_eq!(body["tools"][0]["functionDeclarations"][0]["name"], "shell");
         assert_eq!(body["generationConfig"]["maxOutputTokens"], 256);
-        assert_eq!(body["generationConfig"]["thinkingConfig"]["thinkingBudget"], 512);
+        assert_eq!(
+            body["generationConfig"]["thinkingConfig"]["thinkingBudget"],
+            512
+        );
     }
 
     #[test]
@@ -467,11 +493,22 @@ mod tests {
         let events: Vec<StreamEvent> = events.into_iter().map(Result::unwrap).collect();
         assert!(matches!(&events[0], StreamEvent::ReasoningDelta { text } if text == "hmm"));
         assert!(matches!(&events[1], StreamEvent::TextDelta { text } if text == "Hello"));
-        assert!(matches!(&events[2], StreamEvent::Usage(usage) if usage.input_tokens == 10 && usage.output_tokens == 4 && usage.cache_read_input_tokens == 2));
-        assert!(matches!(&events[3], StreamEvent::ToolCallStart { id, name } if name == "shell" && id == "call_0"));
-        assert!(matches!(&events[4], StreamEvent::ToolCallDone { name, arguments, .. } if name == "shell" && arguments == &json!({"cmd": "ls"})));
+        assert!(
+            matches!(&events[2], StreamEvent::Usage(usage) if usage.input_tokens == 10 && usage.output_tokens == 4 && usage.cache_read_input_tokens == 2)
+        );
+        assert!(
+            matches!(&events[3], StreamEvent::ToolCallStart { id, name } if name == "shell" && id == "call_0")
+        );
+        assert!(
+            matches!(&events[4], StreamEvent::ToolCallDone { name, arguments, .. } if name == "shell" && arguments == &json!({"cmd": "ls"}))
+        );
         let tail = decoder.finish();
-        assert!(matches!(tail.last(), Some(Ok(StreamEvent::Done { stop_reason: StopReason::EndTurn }))));
+        assert!(matches!(
+            tail.last(),
+            Some(Ok(StreamEvent::Done {
+                stop_reason: StopReason::EndTurn
+            }))
+        ));
     }
 
     #[test]
@@ -509,7 +546,8 @@ mod tests {
 
     #[test]
     fn exposes_endpoints() {
-        let provider = GeminiProvider::with_base_url("key", Some("https://example.test/".to_string()));
+        let provider =
+            GeminiProvider::with_base_url("key", Some("https://example.test/".to_string()));
         assert_eq!(provider.name(), "gemini");
         assert_eq!(
             provider.stream_endpoint("gemini-2.5-pro"),

@@ -34,7 +34,11 @@ fn write_manifest(staging: &Path, version: &str, sha256: &str) {
         serde_json::to_string_pretty(&manifest).unwrap(),
     )
     .unwrap();
-    fs::write(staging.join("checksums.txt"), format!("{sha256}  tipple-linux-x86_64\n")).unwrap();
+    fs::write(
+        staging.join("checksums.txt"),
+        format!("{sha256}  tipple-linux-x86_64\n"),
+    )
+    .unwrap();
 }
 
 #[test]
@@ -68,9 +72,15 @@ fn apply_update_replaces_binary_verifies_and_cleans_up() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "stdout: {stdout} stderr: {stderr}");
-    assert!(stdout.contains("verified staged update"), "stdout: {stdout}");
+    assert!(
+        stdout.contains("verified staged update"),
+        "stdout: {stdout}"
+    );
     assert!(stdout.contains("health: ok"), "stdout: {stdout}");
-    assert!(stdout.contains("installed and verified"), "stdout: {stdout}");
+    assert!(
+        stdout.contains("installed and verified"),
+        "stdout: {stdout}"
+    );
     assert_eq!(fs::read(&target).unwrap(), new_bytes);
     assert!(!backup.exists());
     assert!(!staging.exists());

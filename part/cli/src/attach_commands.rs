@@ -10,10 +10,17 @@ type SharedWriter = Arc<Mutex<Box<dyn Write + Send>>>;
 
 pub fn attach_command(args: AttachArgs) -> Output {
     let sessions = tipple_server::live::list();
-    let Some(id) = args.id.as_deref().map(str::trim).filter(|value| !value.is_empty()) else {
+    let Some(id) = args
+        .id
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    else {
         return Output::ok(crate::format_live_sessions(&sessions));
     };
-    let entry = sessions.into_iter().find(|session| session.session_id == id);
+    let entry = sessions
+        .into_iter()
+        .find(|session| session.session_id == id);
     let (url, token) = if let Some(url) = args.url.clone() {
         let token = args
             .token
@@ -21,12 +28,10 @@ pub fn attach_command(args: AttachArgs) -> Output {
             .or_else(|| entry.as_ref().and_then(|session| session.token.clone()));
         match token {
             Some(token) => (url, token),
-            None => {
-                return Output::error(
-                    "tipple attach: a web token is required (pass --token or use the live registry)"
-                        .to_string(),
-                )
-            }
+            None => return Output::error(
+                "tipple attach: a web token is required (pass --token or use the live registry)"
+                    .to_string(),
+            ),
         }
     } else {
         let Some(entry) = entry else {
@@ -184,7 +189,10 @@ fn format_event(value: &Value) -> Option<String> {
         "turn/complete" => Some("\nturn complete\n".to_string()),
         "turn/error" => Some(format!(
             "\nerror: {}\n",
-            params.get("message").and_then(Value::as_str).unwrap_or("turn failed")
+            params
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("turn failed")
         )),
         "session/attached" => Some(format!(
             "\n[attach] client {} attached\n",
@@ -196,7 +204,10 @@ fn format_event(value: &Value) -> Option<String> {
         )),
         "session/writer" => Some(format!(
             "\n[attach] writer changed {} -> {}\n",
-            params.get("previous").and_then(Value::as_str).unwrap_or("?"),
+            params
+                .get("previous")
+                .and_then(Value::as_str)
+                .unwrap_or("?"),
             params.get("writer").and_then(Value::as_str).unwrap_or("?")
         )),
         "second_opinion/report" => {
@@ -223,7 +234,10 @@ fn client_label(params: &Value) -> String {
 }
 
 fn format_message(value: &Value) -> String {
-    let role = value.get("role").and_then(Value::as_str).unwrap_or("message");
+    let role = value
+        .get("role")
+        .and_then(Value::as_str)
+        .unwrap_or("message");
     let text = value
         .get("content")
         .and_then(Value::as_array)
@@ -290,7 +304,10 @@ pub fn run_attach<R: BufRead>(
             writer,
             "Another client owns this session; prompts are last-writer-wins and noted in the transcript."
         );
-        let _ = writeln!(writer, "Type a prompt to send it, or /detach to leave the session running.");
+        let _ = writeln!(
+            writer,
+            "Type a prompt to send it, or /detach to leave the session running."
+        );
         if let Some(messages) = attached.get("messages").and_then(Value::as_array) {
             for message in messages {
                 let line = format_message(message);

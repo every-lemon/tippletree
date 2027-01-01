@@ -85,8 +85,8 @@ impl UsageLedger {
         if let Some(parent) = self.path.parent() {
             fs::create_dir_all(parent).map_err(|err| SessionError::Io(err.to_string()))?;
         }
-        let mut line = serde_json::to_string(record)
-            .map_err(|err| SessionError::Parse(err.to_string()))?;
+        let mut line =
+            serde_json::to_string(record).map_err(|err| SessionError::Parse(err.to_string()))?;
         line.push('\n');
         let mut file = OpenOptions::new()
             .create(true)
@@ -213,10 +213,8 @@ mod tests {
 
     fn temp_path(label: &str) -> PathBuf {
         let id = COUNTER.fetch_add(1, Ordering::SeqCst);
-        let dir = std::env::temp_dir().join(format!(
-            "tipple-ledger-{label}-{}-{id}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("tipple-ledger-{label}-{}-{id}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let path = dir.join("ledger.jsonl");
         path
@@ -242,9 +240,15 @@ mod tests {
         let ledger = UsageLedger::new(&path);
         let day1 = 1_700_000_000_000u64;
         let day2 = day1 + 86_400_000;
-        ledger.record(&record(day1, "anthropic", "model-a", 0.25)).unwrap();
-        ledger.record(&record(day1, "anthropic", "model-b", 0.50)).unwrap();
-        ledger.record(&record(day2, "openai", "model-a", 1.00)).unwrap();
+        ledger
+            .record(&record(day1, "anthropic", "model-a", 0.25))
+            .unwrap();
+        ledger
+            .record(&record(day1, "anthropic", "model-b", 0.50))
+            .unwrap();
+        ledger
+            .record(&record(day2, "openai", "model-a", 1.00))
+            .unwrap();
         let reopened = UsageLedger::new(&path);
         assert_eq!(reopened.entries().unwrap().len(), 3);
         let now = day2 + 10_000;

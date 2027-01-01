@@ -92,9 +92,7 @@ pub fn execute_git_action(cwd: &Path, action: &GitAction) -> Result<String, Stri
         }),
         GitAction::Stage(path) => git_ops::stage_paths(cwd, &[path.clone()]),
         GitAction::Unstage(path) => git_ops::unstage_paths(cwd, &[path.clone()]),
-        GitAction::StageHunk { path, hunk, line } => {
-            git_ops::stage_hunk(cwd, path, *hunk, *line)
-        }
+        GitAction::StageHunk { path, hunk, line } => git_ops::stage_hunk(cwd, path, *hunk, *line),
         GitAction::RevertHunk { path, hunk } => git_ops::revert_hunk(cwd, path, *hunk),
         GitAction::Discard { path, confirmed } => {
             if !*confirmed {
@@ -174,8 +172,16 @@ pub fn execute_git_action(cwd: &Path, action: &GitAction) -> Result<String, Stri
 pub fn run_git_command(cwd: &Path, raw: &str) -> Result<String, String> {
     let tokens: Vec<&str> = raw.split_whitespace().collect();
     let command = tokens.first().copied().unwrap_or("status");
-    let rest: Vec<String> = tokens.iter().skip(1).map(|value| value.to_string()).collect();
-    let sanitized: Vec<String> = rest.iter().filter(|value| *value != "--yes").cloned().collect();
+    let rest: Vec<String> = tokens
+        .iter()
+        .skip(1)
+        .map(|value| value.to_string())
+        .collect();
+    let sanitized: Vec<String> = rest
+        .iter()
+        .filter(|value| *value != "--yes")
+        .cloned()
+        .collect();
     let action = match command {
         "status" => GitAction::Status,
         "stage" | "add" => {
@@ -189,9 +195,7 @@ pub fn run_git_command(cwd: &Path, raw: &str) -> Result<String, String> {
                 GitAction::Stage(sanitized.first().cloned().unwrap_or_default())
             }
         }
-        "unstage" | "reset" => {
-            GitAction::Unstage(sanitized.first().cloned().unwrap_or_default())
-        }
+        "unstage" | "reset" => GitAction::Unstage(sanitized.first().cloned().unwrap_or_default()),
         "discard" | "revert" => GitAction::Discard {
             path: sanitized.first().cloned().unwrap_or_default(),
             confirmed: rest.iter().any(|value| value == "--yes"),
@@ -235,15 +239,11 @@ pub fn run_git_command(cwd: &Path, raw: &str) -> Result<String, String> {
                 });
             }
             match sanitized[0].as_str() {
-                "checkout" | "switch" => GitAction::Checkout(
-                    sanitized.get(1).cloned().unwrap_or_default(),
-                ),
-                "create" => GitAction::CreateBranch(
-                    sanitized.get(1).cloned().unwrap_or_default(),
-                ),
-                "delete" => GitAction::DeleteBranch(
-                    sanitized.get(1).cloned().unwrap_or_default(),
-                ),
+                "checkout" | "switch" => {
+                    GitAction::Checkout(sanitized.get(1).cloned().unwrap_or_default())
+                }
+                "create" => GitAction::CreateBranch(sanitized.get(1).cloned().unwrap_or_default()),
+                "delete" => GitAction::DeleteBranch(sanitized.get(1).cloned().unwrap_or_default()),
                 other => GitAction::Checkout(other.to_string()),
             }
         }
@@ -252,10 +252,16 @@ pub fn run_git_command(cwd: &Path, raw: &str) -> Result<String, String> {
             Some("push") => GitAction::StashPush(sanitized.get(1).cloned()),
             Some("pop") => GitAction::StashPop,
             Some("apply") => GitAction::StashApply(
-                sanitized.get(1).and_then(|value| value.parse().ok()).unwrap_or(0),
+                sanitized
+                    .get(1)
+                    .and_then(|value| value.parse().ok())
+                    .unwrap_or(0),
             ),
             Some("drop") => GitAction::StashDrop(
-                sanitized.get(1).and_then(|value| value.parse().ok()).unwrap_or(0),
+                sanitized
+                    .get(1)
+                    .and_then(|value| value.parse().ok())
+                    .unwrap_or(0),
             ),
             Some(other) => return Err(format!("unknown stash subcommand: {other}")),
         },
@@ -269,7 +275,10 @@ pub fn run_git_command(cwd: &Path, raw: &str) -> Result<String, String> {
             path: sanitized.get(1).cloned().unwrap_or_default(),
         },
         "log" => GitAction::Log(
-            sanitized.first().and_then(|value| value.parse().ok()).unwrap_or(10),
+            sanitized
+                .first()
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(10),
         ),
         "blame" => GitAction::Blame(sanitized.first().cloned().unwrap_or_default()),
         other => return Err(format!("unknown git subcommand: {other}")),
@@ -316,7 +325,14 @@ mod tests {
         git(&dir, &["add", "-A"]);
         git(&dir, &["commit", "-q", "-m", "Initial"]);
         std::fs::write(dir.join("a.txt"), "two\n").unwrap();
-        assert!(execute_git_action(&dir, &GitAction::Discard { path: "a.txt".to_string(), confirmed: false }).is_err());
+        assert!(execute_git_action(
+            &dir,
+            &GitAction::Discard {
+                path: "a.txt".to_string(),
+                confirmed: false
+            }
+        )
+        .is_err());
         execute_git_action(&dir, &GitAction::Stage("a.txt".to_string())).unwrap();
         let panel = refresh_git_panel(&dir);
         assert_eq!(panel.status.unwrap().staged, 1);

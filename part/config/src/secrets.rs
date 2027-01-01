@@ -56,7 +56,11 @@ impl fmt::Display for SecretError {
                 write!(f, "keychain command `{program}` failed: {message}")
             }
             Self::Parse { path, message } => {
-                write!(f, "secret store parse error at {}: {message}", path.display())
+                write!(
+                    f,
+                    "secret store parse error at {}: {message}",
+                    path.display()
+                )
             }
         }
     }
@@ -283,10 +287,12 @@ impl KeychainStore {
                     })?;
             }
         }
-        child.wait_with_output().map_err(|err| SecretError::Command {
-            program: self.binary.display().to_string(),
-            message: err.to_string(),
-        })
+        child
+            .wait_with_output()
+            .map_err(|err| SecretError::Command {
+                program: self.binary.display().to_string(),
+                message: err.to_string(),
+            })
     }
 }
 
@@ -305,10 +311,7 @@ impl SecretStore for KeychainStore {
     fn get(&self, account: &str) -> Result<Option<String>, SecretError> {
         match self.program {
             KeychainProgram::SecretTool => {
-                let output = self.run(
-                    &["lookup", "service", SERVICE, "account", account],
-                    None,
-                )?;
+                let output = self.run(&["lookup", "service", SERVICE, "account", account], None)?;
                 if !output.status.success() {
                     return Ok(None);
                 }
@@ -317,14 +320,7 @@ impl SecretStore for KeychainStore {
             }
             KeychainProgram::Security => {
                 let output = self.run(
-                    &[
-                        "find-generic-password",
-                        "-a",
-                        account,
-                        "-s",
-                        SERVICE,
-                        "-w",
-                    ],
+                    &["find-generic-password", "-a", account, "-s", SERVICE, "-w"],
                     None,
                 )?;
                 if !output.status.success() {
@@ -342,13 +338,7 @@ impl SecretStore for KeychainStore {
                 let label = format!("TippleTree API key ({account})");
                 self.run(
                     &[
-                        "store",
-                        "--label",
-                        &label,
-                        "service",
-                        SERVICE,
-                        "account",
-                        account,
+                        "store", "--label", &label, "service", SERVICE, "account", account,
                     ],
                     Some(value),
                 )?
@@ -383,13 +373,7 @@ impl SecretStore for KeychainStore {
                 self.run(&["clear", "service", SERVICE, "account", account], None)?
             }
             KeychainProgram::Security => self.run(
-                &[
-                    "delete-generic-password",
-                    "-a",
-                    account,
-                    "-s",
-                    SERVICE,
-                ],
+                &["delete-generic-password", "-a", account, "-s", SERVICE],
                 None,
             )?,
         };
@@ -497,7 +481,10 @@ mod tests {
         store.set("openai", "sk-openai").unwrap();
         assert_eq!(store.get("anthropic").unwrap().as_deref(), Some("sk-ant"));
         let reloaded = FileStore::new(path.clone());
-        assert_eq!(reloaded.get("openai").unwrap().as_deref(), Some("sk-openai"));
+        assert_eq!(
+            reloaded.get("openai").unwrap().as_deref(),
+            Some("sk-openai")
+        );
         assert!(reloaded.remove("anthropic").unwrap());
         assert!(!reloaded.remove("anthropic").unwrap());
         assert_eq!(reloaded.get("anthropic").unwrap(), None);

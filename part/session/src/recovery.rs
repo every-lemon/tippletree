@@ -5,12 +5,16 @@ pub const INTERRUPTED_TOOL_MESSAGE: &str =
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum InterruptedTurn {
-    UserPrompt { message: Message },
+    UserPrompt {
+        message: Message,
+    },
     PendingToolCalls {
         call_ids: Vec<String>,
         call_names: Vec<String>,
     },
-    PendingContinuation { tool_results: usize },
+    PendingContinuation {
+        tool_results: usize,
+    },
 }
 
 impl InterruptedTurn {
@@ -150,7 +154,10 @@ mod tests {
     fn detects_dangling_tool_calls_and_repairs_them() {
         let mut messages = vec![Message::user("list files"), tool_call_message()];
         match detect_interrupted(&messages) {
-            Some(InterruptedTurn::PendingToolCalls { call_ids, call_names }) => {
+            Some(InterruptedTurn::PendingToolCalls {
+                call_ids,
+                call_names,
+            }) => {
                 assert_eq!(call_ids, vec!["call_1"]);
                 assert_eq!(call_names, vec!["shell"]);
             }
