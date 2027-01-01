@@ -724,6 +724,7 @@ mod tests {
             session_store: store,
             provider_factory: factory,
             default_agent: Some("general".to_string()),
+            on_config_reload: None,
         };
         (options, dir)
     }
