@@ -188,6 +188,10 @@ writes `config.toml` for you.
   ...) and roll back restored and removed files on demand; limits and
   auto-snapshot are configurable under `[tools.snapshot]`; see
   [docs/snapshots.md](docs/snapshots.md).
+- Handoff notes: when a run hits `max_turns` or a provider error switches the
+  loop to a fallback model, a short system note with the reason, original
+  goal, last step, and open todos is written into the session and the running
+  history so the next turn or model continues cleanly.
 - Tool output compression: tool results over `[tools.tool_output] max_chars`
   (default 20,000) are saved to the state directory and replaced with a
   head/tail summary that names the stored id; the `tool_output` tool pages,

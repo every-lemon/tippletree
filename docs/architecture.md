@@ -79,6 +79,13 @@ snapshot when the workspace is a repo, and hook context. Each turn:
 and `PermissionRequired` are part of the public event stream consumed by CLI
 and TUI adapters.
 
+When a run stops at `max_turns`, or when a provider error switches the loop to
+a fallback model, the loop appends a short system handoff note to the session
+and the running history: the reason (turn limit or model switch), the original
+goal, the last tool result or assistant step, and any open todos. The next turn
+or the next model therefore starts with the state it needs instead of replaying
+the work from scratch.
+
 ## Providers
 
 Adapters implement `Provider::stream_chat` and `list_models`:

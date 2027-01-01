@@ -5,6 +5,7 @@ pub mod compaction;
 pub mod config;
 pub mod event;
 pub mod git_context;
+pub mod handoff;
 pub mod hooks;
 pub mod long_session;
 pub mod routing;
@@ -21,6 +22,7 @@ pub use compaction::{
 };
 pub use config::{default_system_prompt, LoopConfig, DEFAULT_MAX_TURNS};
 pub use event::{AgentEvent, PermissionRequest};
+pub use handoff::{build_handoff_note, handoff_text, HandoffReason};
 pub use hooks::{
     matcher_matches, HookEngine, HookOutcome, HookReport, HookStatus, MAX_HOOK_OUTPUT_BYTES,
 };
