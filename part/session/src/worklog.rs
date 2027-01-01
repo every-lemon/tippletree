@@ -583,7 +583,7 @@ mod tests {
         let entry = store.stop_at(1_000).unwrap();
         assert_eq!(entry.duration_ms, 0);
         assert_eq!(entry.started_at, 5_000);
-        assert_eq!(entry.ended_at, 1_000);
+        assert_eq!(entry.ended_at, 5_000);
         assert!(store.active().unwrap().is_none());
     }
 

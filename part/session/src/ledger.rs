@@ -360,8 +360,8 @@ mod tests {
     #[test]
     fn day_helpers_convert_epochs_and_leap_days() {
         assert_eq!(day_index(0), 0);
-        assert_eq!(day_index(86_399), 0);
-        assert_eq!(day_index(86_400), 1);
+        assert_eq!(day_index(86_399_999), 0);
+        assert_eq!(day_index(86_400_000), 1);
         assert_eq!(day_string(0), "1970-01-01");
         assert_eq!(day_string(1_700_000_000_000), "2023-11-14");
         assert_eq!(day_string(1_709_164_800_000), "2024-02-29");
