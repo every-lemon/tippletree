@@ -49,6 +49,12 @@ pub struct Cli {
     #[arg(
         long,
         global = true,
+        help = "Safe mode for untrusted repositories: no network, no package installs, writes confined to the workspace"
+    )]
+    pub safe: bool,
+    #[arg(
+        long,
+        global = true,
         help = "Colour theme for the TUI: tippletree, dark, light, high-contrast, forest, sunset, or a custom theme from `tipple themes list`"
     )]
     pub theme: Option<String>,
@@ -3560,6 +3566,9 @@ pub fn execute(cli: Cli) -> Output {
     if cli.demo {
         std::env::set_var("TIPPLETREE_DEMO", "1");
     }
+    if cli.safe {
+        std::env::set_var(tipple_config::SAFE_MODE_ENV, "1");
+    }
     if let Some(theme) = &cli.theme {
         if let Err(output) = apply_theme_override(theme) {
             return output;
@@ -3666,6 +3675,9 @@ where
         Ok(cli) => {
             if cli.demo {
                 std::env::set_var("TIPPLETREE_DEMO", "1");
+            }
+            if cli.safe {
+                std::env::set_var(tipple_config::SAFE_MODE_ENV, "1");
             }
             setup_logging(cli.log_level.as_deref());
             if let Some(theme) = &cli.theme {
@@ -4853,6 +4865,16 @@ mod tests {
             }
             _ => panic!("expected git command"),
         }
+    }
+
+    #[test]
+    fn safe_flag_parses_globally() {
+        let cli = Cli::try_parse_from(["tipple", "--safe", "run", "hello"]).unwrap();
+        assert!(cli.safe);
+        let cli = Cli::try_parse_from(["tipple", "run", "--safe", "hello"]).unwrap();
+        assert!(cli.safe);
+        let cli = Cli::try_parse_from(["tipple", "run", "hello"]).unwrap();
+        assert!(!cli.safe);
     }
 
 }

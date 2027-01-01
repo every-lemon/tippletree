@@ -8,6 +8,24 @@ pub const PROFILES_DIR: &str = "profiles";
 pub const PROJECT_DIR: &str = ".tippletree";
 pub const PROJECT_PROFILE_FILE: &str = "profile";
 pub const PROFILE_ENV: &str = "TIPPLETREE_PROFILE";
+pub const SAFE_MODE_ENV: &str = "TIPPLE_SAFE_MODE";
+pub const SAFE_MODE_MARKER: &str = "safe-mode";
+
+pub fn safe_mode_requested(cwd: &Path, lookup: &dyn Fn(&str) -> Option<String>) -> bool {
+    if let Some(value) = lookup(SAFE_MODE_ENV) {
+        let lowered = value.trim().to_ascii_lowercase();
+        if matches!(lowered.as_str(), "1" | "true" | "yes" | "on") {
+            return true;
+        }
+    }
+    let marker = Path::new(PROJECT_DIR).join(SAFE_MODE_MARKER);
+    for ancestor in cwd.ancestors() {
+        if ancestor.join(&marker).is_file() {
+            return true;
+        }
+    }
+    false
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct LoadedConfig {
@@ -192,10 +210,13 @@ pub fn load_detailed_from(
 ) -> Result<LoadedConfig, ConfigError> {
     let base = load_from(&paths.config_file)?;
     let (profile, project_profile) = resolve_active_profile(&base, cwd, lookup);
-    let config = match &profile {
+    let mut config = match &profile {
         Some(name) => apply_profile(&base, paths, name)?,
         None => base,
     };
+    if safe_mode_requested(cwd, lookup) {
+        config.safe_mode.enabled = true;
+    }
     Ok(LoadedConfig {
         config,
         config_path: paths.config_file.clone(),
@@ -380,5 +401,37 @@ mod tests {
         assert_eq!(read_project_profile(&path).as_deref(), Some("home"));
         assert!(clear_project_profile(&cwd).unwrap());
         assert!(!clear_project_profile(&cwd).unwrap());
+    }
+
+    #[test]
+    fn safe_mode_env_and_marker_enable_safe_mode() {
+        let root = temp_root("safe");
+        let paths = test_paths(&root);
+        let cwd = root.join("work").join("repo");
+        fs::create_dir_all(cwd.join(PROJECT_DIR)).unwrap();
+        let loaded = load_detailed_from(&paths, &cwd, &no_env).unwrap();
+        assert!(!loaded.config.safe_mode.enabled);
+        fs::write(cwd.join(PROJECT_DIR).join(SAFE_MODE_MARKER), "").unwrap();
+        let loaded = load_detailed_from(&paths, &cwd, &no_env).unwrap();
+        assert!(loaded.config.safe_mode.enabled);
+        fs::remove_file(cwd.join(PROJECT_DIR).join(SAFE_MODE_MARKER)).unwrap();
+        let enabled = |key: &str| {
+            if key == SAFE_MODE_ENV {
+                Some("1".to_string())
+            } else {
+                None
+            }
+        };
+        let loaded = load_detailed_from(&paths, &cwd, &enabled).unwrap();
+        assert!(loaded.config.safe_mode.enabled);
+        let disabled = |key: &str| {
+            if key == SAFE_MODE_ENV {
+                Some("off".to_string())
+            } else {
+                None
+            }
+        };
+        let loaded = load_detailed_from(&paths, &cwd, &disabled).unwrap();
+        assert!(!loaded.config.safe_mode.enabled);
     }
 }

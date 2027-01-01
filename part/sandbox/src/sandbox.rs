@@ -20,6 +20,7 @@ pub struct Sandbox {
     grants: Mutex<Vec<Rule>>,
     limits: ResourceLimits,
     ask_as_deny: bool,
+    safe_mode: bool,
     web: WebPolicy,
 }
 
@@ -37,6 +38,7 @@ impl Sandbox {
             grants: Mutex::new(Vec::new()),
             limits: ResourceLimits::default(),
             ask_as_deny: false,
+            safe_mode: false,
             web: WebPolicy::default(),
         }
     }
@@ -53,6 +55,7 @@ impl Sandbox {
             grants: Mutex::new(self.grants.lock().unwrap().clone()),
             limits: self.limits,
             ask_as_deny: true,
+            safe_mode: self.safe_mode,
             web: self.web.clone(),
         }
     }
@@ -85,7 +88,17 @@ impl Sandbox {
             }
         }
         sandbox.rules = rules;
+        sandbox.safe_mode = config.safe_mode.enabled;
         sandbox
+    }
+
+    pub fn with_safe_mode(mut self, enabled: bool) -> Self {
+        self.safe_mode = enabled;
+        self
+    }
+
+    pub fn safe_mode(&self) -> bool {
+        self.safe_mode
     }
 
     pub fn with_config_file(mut self, path: impl Into<PathBuf>) -> Self {
@@ -173,6 +186,9 @@ impl Sandbox {
                 }
             }
         }
+        if self.safe_mode && self.safe_mode_denial(tool, args).is_some() {
+            return Decision::Deny;
+        }
         let candidates = argument_candidates(tool, args, &self.workspace_root);
         let best = self.best_matching_rule(tool, &candidates);
         if let Some(rule) = &best {
@@ -247,10 +263,11 @@ impl Sandbox {
             }
         }
         let inside = resolved.starts_with(&self.workspace_root);
-        let allowed = self
-            .allowed_paths
-            .iter()
-            .any(|allowed| resolved.starts_with(allowed));
+        let allowed = (!self.safe_mode || mode == PathMode::Read)
+            && self
+                .allowed_paths
+                .iter()
+                .any(|allowed| resolved.starts_with(allowed));
         if !inside && !allowed {
             return Err(SandboxError::Escape(format!(
                 "{} is outside workspace {}",
@@ -319,6 +336,141 @@ impl Sandbox {
             .collect();
         names.sort();
         names
+    }
+
+    fn safe_mode_denial(&self, tool: &str, args: &Value) -> Option<String> {
+        match tool {
+            "web_fetch" | "web_search" => {
+                return Some("network access is disabled in safe mode".to_string());
+            }
+            "issue_list" | "issue_show" | "issue_create" | "issue_comment" | "issue_close"
+            | "issue_label" | "issue_assign" | "git_sync" | "git_pr" => {
+                return Some("network access is disabled in safe mode".to_string());
+            }
+            name if name.starts_with("mcp__") => {
+                return Some("MCP tools are disabled in safe mode".to_string());
+            }
+            "shell" => {
+                if let Some(command) = args.get("command").and_then(Value::as_str) {
+                    return self.safe_mode_shell_denial(command);
+                }
+            }
+            _ => {}
+        }
+        None
+    }
+
+    fn safe_mode_shell_denial(&self, command: &str) -> Option<String> {
+        let tokens = shell_tokens(command);
+        if tokens.is_empty() {
+            return None;
+        }
+        for (index, token) in tokens.iter().enumerate() {
+            let program = token.rsplit('/').next().unwrap_or(token);
+            if NETWORK_PROGRAMS.contains(&program) {
+                return Some(format!(
+                    "network command `{program}` is blocked in safe mode"
+                ));
+            }
+            if program == "git" {
+                if let Some(subcommand) = tokens.get(index + 1) {
+                    if matches!(
+                        subcommand.as_str(),
+                        "clone"
+                            | "fetch"
+                            | "pull"
+                            | "push"
+                            | "ls-remote"
+                            | "submodule"
+                            | "remote"
+                    ) {
+                        return Some(format!(
+                            "`git {subcommand}` uses the network and is blocked in safe mode"
+                        ));
+                    }
+                }
+            }
+        }
+        if let Some(reason) = install_denial(&tokens) {
+            return Some(reason);
+        }
+        self.safe_mode_write_denial(&tokens)
+    }
+
+    fn safe_mode_write_denial(&self, tokens: &[String]) -> Option<String> {
+        let mut paths: Vec<String> = Vec::new();
+        let mut index = 0;
+        while index < tokens.len() {
+            let token = tokens[index].as_str();
+            if let Some(rest) = token
+                .strip_prefix(">>")
+                .or_else(|| token.strip_prefix('>'))
+            {
+                if rest.is_empty() {
+                    if let Some(next) = tokens.get(index + 1) {
+                        paths.push(next.clone());
+                    }
+                } else if !rest.starts_with('&') {
+                    paths.push(rest.to_string());
+                }
+            }
+            if let Some(rest) = token.strip_prefix("of=") {
+                if !rest.is_empty() {
+                    paths.push(rest.to_string());
+                }
+            }
+            let program = token.rsplit('/').next().unwrap_or(token);
+            if WRITE_PROGRAMS.contains(&program) {
+                for argument in tokens.iter().skip(index + 1) {
+                    if argument.starts_with('-') {
+                        continue;
+                    }
+                    paths.push(argument.clone());
+                }
+            }
+            index += 1;
+        }
+        for path in paths {
+            if let Some(reason) = self.outside_workspace_reason(&path) {
+                return Some(reason);
+            }
+        }
+        None
+    }
+
+    fn outside_workspace_reason(&self, raw: &str) -> Option<String> {
+        let trimmed = raw.trim_matches(|character: char| {
+            matches!(
+                character,
+                '"' | '\'' | ',' | ';' | '(' | ')' | '[' | ']' | '{' | '}' | '`'
+            )
+        });
+        if trimmed.is_empty() || trimmed.starts_with('-') || trimmed.starts_with('$') {
+            return None;
+        }
+        let expanded = if trimmed == "~" {
+            self.home_dir
+                .as_ref()
+                .map(|home| home.to_string_lossy().to_string())?
+        } else if let Some(rest) = trimmed.strip_prefix("~/") {
+            match &self.home_dir {
+                Some(home) => home.join(rest).to_string_lossy().to_string(),
+                None => return Some("cannot resolve home path in safe mode".to_string()),
+            }
+        } else {
+            trimmed.to_string()
+        };
+        if !expanded.starts_with('/') {
+            return None;
+        }
+        let normalized = normalize_lexical(Path::new(&expanded));
+        if normalized.starts_with(&self.workspace_root) {
+            None
+        } else {
+            Some(format!(
+                "writing outside the workspace is blocked in safe mode: {trimmed}"
+            ))
+        }
     }
 }
 
@@ -418,6 +570,157 @@ fn forbidden_shell_reason(command: &str) -> Option<String> {
         let program = token.rsplit('/').next().unwrap_or(token);
         if BLOCKED.contains(&program) {
             return Some(program.to_string());
+        }
+    }
+    None
+}
+
+const NETWORK_PROGRAMS: [&str; 20] = [
+    "curl",
+    "wget",
+    "nc",
+    "ncat",
+    "netcat",
+    "ssh",
+    "scp",
+    "sftp",
+    "rsync",
+    "ftp",
+    "telnet",
+    "socat",
+    "aria2c",
+    "http",
+    "https",
+    "ping",
+    "dig",
+    "nslookup",
+    "traceroute",
+    "nmap",
+];
+
+const WRITE_PROGRAMS: [&str; 14] = [
+    "cp", "mv", "rm", "rmdir", "chmod", "chown", "chgrp", "ln", "mkdir", "touch", "tee",
+    "truncate", "dd", "install",
+];
+
+fn shell_tokens(command: &str) -> Vec<String> {
+    command
+        .split(|character: char| {
+            character.is_whitespace()
+                || matches!(character, ';' | '|' | '&' | '(' | ')' | '`' | '\n')
+        })
+        .filter(|token| !token.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn install_denial(tokens: &[String]) -> Option<String> {
+    let normalized: Vec<String> = tokens
+        .iter()
+        .map(|token| {
+            token
+                .rsplit('/')
+                .next()
+                .unwrap_or(token)
+                .to_ascii_lowercase()
+        })
+        .collect();
+    for (index, token) in normalized.iter().enumerate() {
+        let next = normalized.get(index + 1).map(String::as_str);
+        let third = normalized.get(index + 2).map(String::as_str);
+        let blocked = match token.as_str() {
+            "npm" | "pnpm" | "bun" => matches!(
+                next,
+                Some(
+                    "install"
+                        | "i"
+                        | "ci"
+                        | "add"
+                        | "update"
+                        | "up"
+                        | "uninstall"
+                        | "remove"
+                        | "exec"
+                        | "dlx"
+                        | "create"
+                )
+            ),
+            "yarn" => match next {
+                None => true,
+                Some(command) => matches!(
+                    command,
+                    "install"
+                        | "add"
+                        | "up"
+                        | "upgrade"
+                        | "remove"
+                        | "dlx"
+                        | "create"
+                        | "exec"
+                ),
+            },
+            "pip" | "pip3" => matches!(next, Some("install" | "download" | "wheel")),
+            "pipx" => matches!(next, Some("install" | "run" | "upgrade")),
+            "uv" => matches!(
+                next,
+                Some("pip" | "add" | "sync" | "tool" | "venv" | "lock" | "run")
+            ),
+            "poetry" | "pdm" | "hatch" | "pixi" => matches!(
+                next,
+                Some("add" | "install" | "update" | "sync" | "lock" | "run")
+            ),
+            "gem" => matches!(next, Some("install" | "update")),
+            "bundle" => matches!(next, Some("install" | "update" | "add")),
+            "composer" => matches!(next, Some("install" | "require" | "update")),
+            "cargo" => matches!(
+                next,
+                Some(
+                    "install"
+                        | "add"
+                        | "update"
+                        | "fetch"
+                        | "publish"
+                        | "login"
+                        | "search"
+                        | "uninstall"
+                        | "generate-lockfile"
+                )
+            ),
+            "go" => matches!(next, Some("install" | "get" | "mod")),
+            "apt" | "apt-get" | "yum" | "dnf" | "apk" | "zypper" | "pacman" | "brew" | "port" => {
+                matches!(
+                    next,
+                    Some(
+                        "install"
+                            | "add"
+                            | "upgrade"
+                            | "update"
+                            | "refresh"
+                            | "dist-upgrade"
+                            | "-s"
+                            | "-syu"
+                            | "-syyu"
+                    )
+                )
+            }
+            "conda" | "mamba" => matches!(next, Some("install" | "create" | "update" | "env")),
+            "nix" | "nix-env" => matches!(
+                next,
+                Some("install" | "profile" | "shell" | "build" | "develop")
+            ),
+            "rustup" => matches!(
+                next,
+                Some("update" | "install" | "component" | "toolchain" | "target")
+            ),
+            "docker" | "podman" => matches!(next, Some("pull" | "run" | "build" | "login" | "push")),
+            "make" => matches!(next, Some("install")),
+            "python" | "python3" => next == Some("-m") && third == Some("pip"),
+            _ => false,
+        };
+        if blocked {
+            return Some(format!(
+                "package installs are blocked in safe mode: `{token}`"
+            ));
         }
     }
     None
@@ -789,5 +1092,124 @@ mod tests {
         let sandbox = Sandbox::from_config(&config, &dir.path);
         assert_eq!(sandbox.resolve("read", &json!({"path": "a"})), Decision::Allow);
         assert_eq!(sandbox.resolve("write", &json!({"path": "a"})), Decision::Deny);
+    }
+
+    fn safe_mode_config() -> Config {
+        let mut config = Config::default();
+        config.tools.default = Permission::Allow;
+        config.safe_mode.enabled = true;
+        config
+    }
+
+    #[test]
+    fn safe_mode_blocks_network_and_installs() {
+        let dir = TempDir::new("safe-mode-network");
+        let sandbox = Sandbox::from_config(&safe_mode_config(), &dir.path);
+        assert!(sandbox.safe_mode());
+        assert_eq!(
+            sandbox.resolve("web_fetch", &json!({"url": "https://example.com"})),
+            Decision::Deny
+        );
+        assert_eq!(
+            sandbox.resolve("web_search", &json!({"query": "rust"})),
+            Decision::Deny
+        );
+        assert_eq!(
+            sandbox.resolve("mcp__docs__lookup", &json!({})),
+            Decision::Deny
+        );
+        assert_eq!(
+            sandbox.resolve("issue_list", &json!({})),
+            Decision::Deny
+        );
+        for command in [
+            "curl https://example.com",
+            "wget https://example.com/file",
+            "git push origin main",
+            "git clone https://example.com/repo",
+            "npm install left-pad",
+            "npm ci",
+            "pnpm add vite",
+            "yarn add react",
+            "pip install requests",
+            "python3 -m pip install requests",
+            "uv pip install ruff",
+            "cargo install ripgrep",
+            "cargo add serde",
+            "apt-get install curl",
+            "brew install jq",
+            "go install example.com/tool@latest",
+            "docker pull alpine",
+        ] {
+            assert_eq!(
+                sandbox.resolve("shell", &json!({"command": command})),
+                Decision::Deny,
+                "{command}"
+            );
+        }
+        for command in [
+            "cargo test --workspace",
+            "npm test",
+            "git status",
+            "ls -la",
+            "python3 script.py",
+        ] {
+            assert_eq!(
+                sandbox.resolve("shell", &json!({"command": command})),
+                Decision::Allow,
+                "{command}"
+            );
+        }
+    }
+
+    #[test]
+    fn safe_mode_confines_writes_to_workspace() {
+        let dir = TempDir::new("safe-mode-writes");
+        let workspace = dir.path.join("workspace");
+        let outside = dir.path.join("outside");
+        let home = dir.path.join("home");
+        fs::create_dir_all(&workspace).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::create_dir_all(&home).unwrap();
+        let sandbox = Sandbox::from_config(&safe_mode_config(), &workspace)
+            .allow_path(&outside)
+            .with_home_dir(&home);
+        assert!(sandbox.check_path(outside.to_str().unwrap(), PathMode::Read).is_ok());
+        assert!(matches!(
+            sandbox.check_path(outside.to_str().unwrap(), PathMode::Write),
+            Err(SandboxError::Escape(_))
+        ));
+        assert!(sandbox.check_path("src/main.rs", PathMode::Write).is_ok());
+        assert_eq!(
+            sandbox.resolve("shell", &json!({"command": "echo hi > src/out.txt"})),
+            Decision::Allow
+        );
+        for command in [
+            "echo hi > /etc/hosts",
+            "echo hi >> /tmp/outside.txt",
+            "cp file /opt/elsewhere",
+            "rm -rf /usr/local/bin",
+            "tee /var/log/app.log",
+            "echo hi > ~/.bashrc",
+            "dd if=/dev/zero of=/dev/sda",
+        ] {
+            assert_eq!(
+                sandbox.resolve("shell", &json!({"command": command})),
+                Decision::Deny,
+                "{command}"
+            );
+        }
+    }
+
+    #[test]
+    fn safe_mode_propagates_to_subagents() {
+        let dir = TempDir::new("safe-mode-subagent");
+        let sandbox = Sandbox::from_config(&safe_mode_config(), &dir.path);
+        let child = sandbox.subagent_view();
+        assert!(child.safe_mode());
+        assert_eq!(
+            child.resolve("shell", &json!({"command": "curl https://example.com"})),
+            Decision::Deny
+        );
     }
 }

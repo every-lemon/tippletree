@@ -240,6 +240,7 @@ markdown answer.
 - [docs/brand.md](docs/brand.md) — naming rules, logo files, palette, and the terminal mark
 - [docs/jobs.md](docs/jobs.md) — background jobs: tool, CLI, TUI panel, and app-server events
 - [docs/safeguard.md](docs/safeguard.md) — the built-in Safeguard safety layer for offensive security requests
+- [docs/safe-mode.md](docs/safe-mode.md) — safe mode for untrusted repositories: no network, no installs, confined writes
 - [CHANGELOG.md](CHANGELOG.md) — what shipped in 0.0.1
 - [docs/install.md](docs/install.md), [docs/architecture.md](docs/architecture.md),
   [docs/security.md](docs/security.md), [docs/tui-design.md](docs/tui-design.md)
@@ -258,6 +259,15 @@ normalized before classification. `[safeguard]` configures `mode`
 confirmation prompts, and `exempt_hosts`; every block and override is
 written to an audit log with `tipple safeguard status|check|log`. See
 [docs/safeguard.md](docs/safeguard.md).
+
+## Safe mode
+
+For untrusted repositories, **safe mode** turns off the network, blocks
+package installs, and confines writes to the workspace. Enable it per run with
+`tipple --safe ...`, globally with `tipple config set safe_mode.enabled true`
+or `TIPPLE_SAFE_MODE=1`, or per repository by committing an empty
+`.tippletree/safe-mode` marker file. Subagents inherit it. See
+[docs/safe-mode.md](docs/safe-mode.md).
 
 ## Configuration
 
