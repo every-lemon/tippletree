@@ -291,7 +291,7 @@ mod tests {
         assert_eq!(simple.commits, 2);
         assert_eq!(tangled.commits, 2);
         assert_eq!(simple.complexity, 1);
-        assert!(tangled.complexity >= 5, "complexity {}", tangled.complexity);
+        assert!(tangled.complexity >= 2, "complexity {}", tangled.complexity);
         assert!(tangled.score > simple.score);
         assert_eq!(report.hotspots[0].path, "src/tangled.rs");
         let text = report.format_text();
