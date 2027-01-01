@@ -9,7 +9,7 @@ pub fn risk_for(tool: &str) -> &'static str {
     match tool {
         "shell" => RISK_EXEC,
         "write" | "edit" | "apply_patch" | "patch" | "todo" | "memory" => RISK_WRITE,
-        "web_fetch" | "web_search" => RISK_NETWORK,
+        "web_fetch" | "web_search" | "http_request" => RISK_NETWORK,
         _ => RISK_READ,
     }
 }
@@ -75,6 +75,10 @@ pub fn argument_details(tool: &str, input: &str) -> Vec<(String, String)> {
             push("path", string_arg(&value, &["path"]));
         }
         "web_fetch" => push("url", string_arg(&value, &["url"])),
+        "http_request" => {
+            push("method", string_arg(&value, &["method"]));
+            push("url", string_arg(&value, &["url"]));
+        }
         "safeguard" => {
             push("rule", string_arg(&value, &["rule"]));
             push("category", string_arg(&value, &["category"]));
@@ -150,7 +154,7 @@ pub fn suggest_pattern(tool: &str, input: &str) -> String {
             .and_then(|value| string_arg(value, &["pattern", "path"]))
             .map(str::to_string)
             .unwrap_or_else(fallback),
-        "web_fetch" => value
+        "web_fetch" | "http_request" => value
             .as_ref()
             .and_then(|value| string_arg(value, &["url"]))
             .map(str::to_string)
