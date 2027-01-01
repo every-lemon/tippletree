@@ -323,7 +323,7 @@ pub fn validate_package_spec(spec: &str) -> Result<String, String> {
 
 pub fn package_name(spec: &str) -> String {
     let cut = spec
-        .find(|ch: char| matches!(ch, '=' | '<' | '>' | '!' | '~' | '[' | ' ' | '@' | ';'))
+        .find(['=', '<', '>', '!', '~', '[', ' ', '@', ';'])
         .unwrap_or(spec.len());
     spec[..cut].trim().to_string()
 }

@@ -86,16 +86,12 @@ pub use memory::{MemoryEntry, MemoryError, MemoryPaths, MemoryResolver, MemorySc
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[derive(Default)]
 pub enum Permission {
     Allow,
+    #[default]
     Ask,
     Deny,
-}
-
-impl Default for Permission {
-    fn default() -> Self {
-        Self::Ask
-    }
 }
 
 fn default_theme() -> String {
@@ -861,14 +857,9 @@ impl Default for SafeguardConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+#[derive(Default)]
 pub struct SafeModeConfig {
     pub enabled: bool,
-}
-
-impl Default for SafeModeConfig {
-    fn default() -> Self {
-        Self { enabled: false }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

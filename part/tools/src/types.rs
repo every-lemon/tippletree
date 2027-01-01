@@ -21,17 +21,13 @@ pub enum ToolKind {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum ToolSource {
+    #[default]
     Builtin,
     Mcp,
     Custom,
     Subagent,
-}
-
-impl Default for ToolSource {
-    fn default() -> Self {
-        Self::Builtin
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

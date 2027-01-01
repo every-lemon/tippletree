@@ -6,6 +6,7 @@ pub mod demo;
 pub mod diagnostics;
 pub mod errors;
 pub mod export_html;
+pub mod export_pdf;
 pub mod fileopen;
 pub mod git_panel;
 pub mod i18n;

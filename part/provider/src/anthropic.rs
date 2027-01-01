@@ -230,25 +230,13 @@ struct ToolAccum {
     input_json: String,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct AnthropicDecoder {
     tool_calls: BTreeMap<usize, ToolAccum>,
     usage: TokenUsage,
     stop_reason: Option<StopReason>,
     done_sent: bool,
     error_sent: bool,
-}
-
-impl Default for AnthropicDecoder {
-    fn default() -> Self {
-        Self {
-            tool_calls: BTreeMap::new(),
-            usage: TokenUsage::default(),
-            stop_reason: None,
-            done_sent: false,
-            error_sent: false,
-        }
-    }
 }
 
 impl AnthropicDecoder {

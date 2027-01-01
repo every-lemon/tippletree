@@ -1,4 +1,5 @@
 pub mod agent_commands;
+pub mod approval_commands;
 pub mod attach_commands;
 pub mod audit_commands;
 pub mod bench_commands;
@@ -25,6 +26,7 @@ pub mod swarm_commands;
 pub mod sync_commands;
 pub mod team_commands;
 pub mod telemetry_commands;
+pub mod testgen_commands;
 pub mod watch_commands;
 
 use std::io::{self, IsTerminal, Write};
@@ -53,7 +55,7 @@ pub struct Cli {
     #[arg(
         long,
         global = true,
-        help = "Agent to run as: general, plan, explore, or a custom agent name"
+        help = "Agent to run as: general, plan, explore, testgen, or a custom agent name"
     )]
     pub agent: Option<String>,
     #[arg(
@@ -232,6 +234,37 @@ pub struct ExplainArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct TestgenArgs {
+    #[arg(help = "Only consider files whose path contains one of these substrings")]
+    pub paths: Vec<String>,
+    #[arg(
+        long,
+        value_name = "N",
+        help = "How many lowest-coverage files to target (default 5)"
+    )]
+    pub top: Option<usize>,
+    #[arg(
+        long,
+        value_name = "PCT",
+        help = "Fail when line coverage stays below this percentage"
+    )]
+    pub target: Option<f64>,
+    #[arg(
+        long,
+        help = "Print the coverage gap plan and prompt without calling a model"
+    )]
+    pub dry_run: bool,
+    #[arg(long, help = "Skip the post-run coverage check")]
+    pub no_verify: bool,
+    #[arg(short, long, help = "Model to use")]
+    pub model: Option<String>,
+    #[arg(long, help = "Provider to use")]
+    pub provider: Option<String>,
+    #[arg(long, help = "Maximum agent turns")]
+    pub max_turns: Option<usize>,
+}
+
+#[derive(Args, Debug)]
 pub struct RecordLastArgs {
     #[arg(long, help = "Exit status of the failed command")]
     pub exit_code: i32,
@@ -241,6 +274,22 @@ pub struct RecordLastArgs {
     pub cwd: Option<String>,
     #[arg(last = true, help = "Failed command and its arguments, after --")]
     pub command: Vec<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct ApprovalsArgs {
+    #[arg(
+        long,
+        default_value_t = 3,
+        help = "Minimum approvals of the same tool and pattern before suggesting a rule"
+    )]
+    pub threshold: usize,
+    #[arg(long, help = "Write the suggested rules into the config")]
+    pub apply: bool,
+    #[arg(long, help = "Print the telemetry summary and suggestions as JSON")]
+    pub json: bool,
+    #[arg(long, help = "Delete the recorded approvals log")]
+    pub clear: bool,
 }
 
 #[derive(Args, Debug)]
@@ -647,14 +696,14 @@ pub enum SessionsAction {
         #[arg(long, help = "Only show pinned sessions")]
         pinned: bool,
     },
-    #[command(about = "Export a session as JSON or markdown")]
+    #[command(about = "Export a session as JSON, markdown, HTML, or PDF")]
     Export {
         #[arg(help = "Session id")]
         id: String,
         #[arg(
             long,
             default_value = "md",
-            help = "Output format: json, md, html, cast, openai, or anthropic"
+            help = "Output format: json, md, html, cast (asciinema v2), pdf, openai, or anthropic"
         )]
         format: String,
         #[arg(short, long, help = "Write to a file instead of stdout")]
@@ -1750,6 +1799,11 @@ pub enum Command {
     Watch(WatchArgs),
     #[command(about = "Shared task board and merge queue for parallel agents")]
     Swarm(SwarmArgs),
+    #[command(
+        name = "impact",
+        about = "Map changed files to the tests likely to be affected"
+    )]
+    Impact(ImpactArgs),
     #[command(about = "Inspect the safeguard policy, check text, and read its audit log")]
     Safeguard(SafeguardArgs),
     #[command(about = "List and inspect configured agent teams")]
@@ -1764,6 +1818,8 @@ pub enum Command {
     Attach(AttachArgs),
     #[command(about = "Run the second-opinion review gate on the working-tree diff")]
     Review(ReviewArgs),
+    #[command(about = "Summarize recorded approvals and suggest policy rules from repeated ones")]
+    Approvals(ApprovalsArgs),
     #[command(about = "Explain the last failed shell command and propose a corrected command")]
     FixLast(FixLastArgs),
     #[command(about = "Record a failed shell command for `tipple fix-last`")]
@@ -1777,6 +1833,8 @@ pub enum Command {
         about = "Explain the repository layout, languages, entry points, and build/test commands"
     )]
     Explain(ExplainArgs),
+    #[command(about = "Write tests for the least-covered code using coverage gaps")]
+    Testgen(TestgenArgs),
     #[command(about = "Start the JSON-RPC app-server on stdin/stdout")]
     Serve(ServeArgs),
     #[command(about = "List or set TUI keybindings")]
@@ -2122,6 +2180,11 @@ pub enum SafeguardAction {
         text: Vec<String>,
         #[arg(long, help = "Check as a user prompt instead of a shell command")]
         prompt: bool,
+        #[arg(
+            long,
+            help = "Scan untrusted text (repo, issue, or web content) for prompt injection"
+        )]
+        injection: bool,
         #[arg(long, help = "Emit the decision as JSON")]
         json: bool,
     },
@@ -2227,6 +2290,14 @@ pub enum BugAction {
         )]
         out: Option<PathBuf>,
     },
+}
+
+#[derive(Args, Debug)]
+pub struct ImpactArgs {
+    #[arg(help = "Changed files to map (defaults to working-tree changes from git)")]
+    pub files: Vec<String>,
+    #[arg(long, help = "Emit the impact report as JSON")]
+    pub json: bool,
 }
 
 #[derive(Args, Debug)]
@@ -2917,6 +2988,22 @@ fn map_command(args: MapArgs, cwd: Option<PathBuf>) -> Output {
         Output::ok(map.to_json())
     } else {
         Output::ok(map.format_text(args.limit, args.symbols))
+    }
+}
+
+fn impact_command(args: ImpactArgs, cwd: Option<PathBuf>) -> Output {
+    let base =
+        cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let files = if args.files.is_empty() {
+        tipple_tools::changed_files_from_git(&base)
+    } else {
+        args.files
+    };
+    let report = tipple_tools::impacted_tests(&base, &files);
+    if args.json {
+        Output::ok(report.to_json())
+    } else {
+        Output::ok(report.format_text())
     }
 }
 
@@ -4907,22 +4994,45 @@ async fn sessions_command(args: SessionsArgs) -> Output {
             SessionsAction::Long { id } => resume_long_session_command(&id).await,
             SessionsAction::Export { id, format, output } => {
                 let lower = format.trim().to_ascii_lowercase();
-                let rendered = match lower.as_str() {
-                    "json" => store.export_json(&id),
-                    "md" | "markdown" => store.export_markdown(&id),
-                    "openai" => store.export_openai(&id),
-                    "anthropic" => store.export_anthropic(&id),
-                    "html" => store.load(&id).map(|state| {
-                        let theme_name = load_config()
-                            .map(|config| config.general.theme)
-                            .unwrap_or_default();
-                        let theme = tipple_tui::theme::theme_by_name(&theme_name);
-                        tipple_tui::export_html::render_session_html(&state, &theme)
-                    }),
-                    "cast" | "asciinema" => store.export_cast(&id),
+                let rendered: Result<Vec<u8>, String> = match lower.as_str() {
+                    "json" => store
+                        .export_json(&id)
+                        .map(String::into_bytes)
+                        .map_err(|err| err.to_string()),
+                    "md" | "markdown" => store
+                        .export_markdown(&id)
+                        .map(String::into_bytes)
+                        .map_err(|err| err.to_string()),
+                    "openai" => store
+                        .export_openai(&id)
+                        .map(String::into_bytes)
+                        .map_err(|err| err.to_string()),
+                    "anthropic" => store
+                        .export_anthropic(&id)
+                        .map(String::into_bytes)
+                        .map_err(|err| err.to_string()),
+                    "html" => store
+                        .load(&id)
+                        .map(|state| {
+                            let theme_name = load_config()
+                                .map(|config| config.general.theme)
+                                .unwrap_or_default();
+                            let theme = tipple_tui::theme::theme_by_name(&theme_name);
+                            tipple_tui::export_html::render_session_html(&state, &theme)
+                                .into_bytes()
+                        })
+                        .map_err(|err| err.to_string()),
+                    "cast" | "asciinema" => store
+                        .export_cast(&id)
+                        .map(String::into_bytes)
+                        .map_err(|err| err.to_string()),
+                    "pdf" => store
+                        .load(&id)
+                        .map(|state| tipple_tui::export_pdf::render_session_pdf(&state))
+                        .map_err(|err| err.to_string()),
                     other => {
                         return Output::error(format!(
-                            "tipple sessions: unknown format: {other} (use json, md, html, cast, openai, or anthropic)"
+                            "tipple sessions: unknown format: {other} (use json, md, html, cast, openai, anthropic, or pdf)"
                         ))
                     }
                 };
@@ -4937,7 +5047,13 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                         }
                         Output::ok(format!("exported session {id} to {}\n", path.display()))
                     }
-                    None => Output::ok(format!("{contents}\n")),
+                    None => match String::from_utf8(contents) {
+                        Ok(text) => Output::ok(format!("{text}\n")),
+                        Err(_) => Output::error(
+                            "tipple sessions: binary exports need an output file (-o <path>)"
+                                .to_string(),
+                        ),
+                    },
                 }
             }
             SessionsAction::Import { file, format } => {
@@ -5613,7 +5729,7 @@ async fn bisect_command(args: BisectArgs) -> Output {
                 ));
                 if let Some(diff) = result["diff"].as_str() {
                     if !diff.trim().is_empty() {
-                        out.push_str("\n");
+                        out.push('\n');
                         out.push_str(diff);
                     }
                 }
@@ -7298,6 +7414,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Git(args)) => git_command(args, cli.cwd.clone()),
         Some(Command::Jobs(args)) => jobs_command(args),
         Some(Command::Map(args)) => map_command(args, cli.cwd.clone()),
+        Some(Command::Impact(args)) => impact_command(args, cli.cwd.clone()),
         Some(Command::Safeguard(args)) => safeguard_commands::safeguard_command(args),
         Some(Command::AuditLog(args)) => audit_commands::audit_command(args),
         Some(Command::Watch(args)) => watch_commands::watch_command(args),
@@ -7308,12 +7425,14 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Bug(args)) => telemetry_commands::bug_command(args),
         Some(Command::Attach(args)) => attach_commands::attach_command(args),
         Some(Command::Review(args)) => with_runtime(review_command(args)),
+        Some(Command::Approvals(args)) => approval_commands::approvals_command(args),
         Some(Command::FixLast(args)) => {
             with_runtime(fix_last_commands::fix_last_command(args, demo))
         }
         Some(Command::RecordLast(args)) => fix_last_commands::record_last_command(args),
         Some(Command::ShellHook { shell }) => fix_last_commands::shell_hook_command(&shell),
         Some(Command::Explain(args)) => with_runtime(explain_commands::explain_command(args, demo)),
+        Some(Command::Testgen(args)) => with_runtime(testgen_commands::testgen_command(args, demo)),
         Some(Command::Pr(args)) => pr_command(args, cli.cwd.clone()),
         Some(Command::Ci(args)) => ci_command(args, cli.cwd.clone()),
         Some(Command::Issue(args)) => with_runtime(issue_command(args, cli.cwd.clone())),
@@ -7440,6 +7559,30 @@ mod tests {
     use super::*;
     use tipple_config::ProviderConfig;
     use tipple_provider::ModelInfo;
+
+    #[test]
+    fn impact_flags_parse() {
+        let cli =
+            Cli::try_parse_from(["tipple", "impact", "src/a.rs", "src/b.rs", "--json"]).unwrap();
+        match cli.command {
+            Some(Command::Impact(args)) => {
+                assert_eq!(
+                    args.files,
+                    vec!["src/a.rs".to_string(), "src/b.rs".to_string()]
+                );
+                assert!(args.json);
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+        let defaults = Cli::try_parse_from(["tipple", "impact"]).unwrap();
+        match defaults.command {
+            Some(Command::Impact(args)) => {
+                assert!(args.files.is_empty());
+                assert!(!args.json);
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
 
     #[test]
     fn map_flags_parse() {

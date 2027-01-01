@@ -56,6 +56,7 @@ source as `builtin` (user agents show their file path):
 | `debug` | primary | debugger, cargo, shell ask | reproduce, bisect, instrument, fix, regression test |
 | `review` | primary | read-only, git diff/status/log | critic with severities and file:line |
 | `test` | primary | read/glob/grep/write/edit/shell, writes ask | tests and coverage, no production changes without asking |
+| `testgen` | subagent | all tools | coverage-guided test generation driven by `tipple testgen` |
 | `docs` | primary | read/write/edit, shell deny | docs, changelog, comments |
 | `refactor` | primary | edit/ast tools, shell ask | behaviour-preserving small steps |
 | `git` | primary | git tools only, write/edit/shell deny | commits, branches, PRs, rebases |

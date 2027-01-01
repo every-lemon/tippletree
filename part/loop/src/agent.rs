@@ -195,10 +195,10 @@ impl AgentLoop {
             .unwrap_or_else(|| compaction::context_window_for(&route.provider, &route.model))
     }
 
-    fn provider_for_route<'a>(
+    fn provider_for_route(
         &self,
         route: &Route,
-        providers: &'a BTreeMap<String, Arc<dyn Provider>>,
+        providers: &BTreeMap<String, Arc<dyn Provider>>,
     ) -> Result<Arc<dyn Provider>, ProviderError> {
         let wanted = route.provider.to_ascii_lowercase();
         providers
@@ -1068,7 +1068,7 @@ impl AgentLoop {
                     &messages,
                     &self.tools.todo_list().items(),
                 );
-                self.persist_message(&sink, &note);
+                self.persist_message(sink, &note);
                 messages.push(note);
                 let _ = sink.send(AgentEvent::Error {
                     message: format!("maximum turns ({}) reached", self.config.max_turns),

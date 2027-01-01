@@ -10,8 +10,8 @@ final answer plus usage/cost flows back into the parent's context.
 Each child gets:
 
 - A fresh conversation context containing only the task prompt and its own
-  system prompt (built-in `general`, `explore`, or `plan`, or any custom agent
-  from `agents/*.md`).
+  system prompt (built-in `general`, `explore`, `plan`, or `testgen`, or any
+  custom agent from `agents/*.md`).
 - Its own session in the state directory, linked to the parent via
   `parent_id`; inspect saved sessions with `tipple sessions` or `/subagents` in
   `tipple chat`.

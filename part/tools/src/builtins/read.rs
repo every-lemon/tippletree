@@ -79,9 +79,11 @@ impl Tool for ReadTool {
         let numbered = truncate_output(&numbered, MAX_CONTENT_CHARS);
         ctx.record_content(&full_path, &content);
         let preview = first_lines(&numbered, 12);
+        let source = path_to_display(&full_path);
+        let guarded = crate::injection::annotate_untrusted(&numbered, &source);
         Ok(ToolOutput::new(
-            numbered,
-            ToolDisplay::new(ToolKind::Read, path_to_display(&full_path)).with_preview(preview),
+            guarded,
+            ToolDisplay::new(ToolKind::Read, source).with_preview(preview),
         ))
     }
 }
@@ -107,7 +109,7 @@ mod tests {
             .await
             .unwrap();
         assert!(!output.is_error);
-        assert!(output.content.contains("2\tone") == false);
+        assert!(!output.content.contains("2\tone"));
         assert!(output.content.contains("    2\ttwo"));
         assert!(output.content.contains("    3\tthree"));
         assert!(!output.content.contains("four"));

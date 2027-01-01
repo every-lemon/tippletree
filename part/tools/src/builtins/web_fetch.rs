@@ -184,9 +184,10 @@ impl Tool for WebFetchTool {
             body.to_string()
         };
         let content = truncate_output(&text, max_chars);
+        let guarded = crate::injection::annotate_untrusted(&content, current.as_str());
         let display = ToolDisplay::new(ToolKind::Other, current.as_str())
-            .with_preview(first_lines(&content, 12));
-        Ok(ToolOutput::new(content, display))
+            .with_preview(first_lines(&guarded, 12));
+        Ok(ToolOutput::new(guarded, display))
     }
 }
 

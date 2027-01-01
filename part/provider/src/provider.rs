@@ -145,10 +145,8 @@ pub fn status_error(status: u16, body: String, retry_after: Option<&str>) -> Pro
             retry_after_ms: parse_retry_after(retry_after),
         };
     }
-    if status == 400 || status == 413 || status == 422 {
-        if is_context_overflow_text(&detail) {
-            return ProviderError::ContextOverflow(detail);
-        }
+    if (status == 400 || status == 413 || status == 422) && is_context_overflow_text(&detail) {
+        return ProviderError::ContextOverflow(detail);
     }
     ProviderError::Protocol {
         status: Some(status),
