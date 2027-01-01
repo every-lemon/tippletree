@@ -1156,4 +1156,119 @@ mod tests {
         handle.task.abort();
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    fn request_with(
+        query: HashMap<String, String>,
+        headers: HashMap<String, String>,
+    ) -> HttpRequest {
+        HttpRequest {
+            method: "GET".to_string(),
+            path: "/api/events".to_string(),
+            query,
+            headers,
+            body: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn generated_tokens_are_hex_and_unique() {
+        let first = generate_token();
+        let second = generate_token();
+        assert!(matches!(first.len(), 40 | 48));
+        assert!(first.chars().all(|ch| ch.is_ascii_hexdigit()));
+        assert_ne!(first, second);
+    }
+
+    #[test]
+    fn percent_decoding_and_query_parsing() {
+        assert_eq!(percent_decode("hello+world"), "hello world");
+        assert_eq!(percent_decode("a%20b"), "a b");
+        assert_eq!(percent_decode("bad%ZZ"), "bad%ZZ");
+        assert_eq!(percent_decode("100%"), "100%");
+        assert_eq!(percent_decode("%E2%9C%93"), "\u{2713}");
+        let query = parse_query("token=a%20b+c&empty=&flag&bad=%ZZ&x=1&x=2");
+        assert_eq!(query.get("token").map(String::as_str), Some("a b c"));
+        assert_eq!(query.get("empty").map(String::as_str), Some(""));
+        assert_eq!(query.get("flag").map(String::as_str), Some(""));
+        assert_eq!(query.get("bad").map(String::as_str), Some("%ZZ"));
+        assert!(parse_query("").is_empty());
+        assert!(parse_query("&&").is_empty());
+    }
+
+    #[test]
+    fn token_comparison_requires_exact_match() {
+        assert!(token_equal("secret-token", "secret-token"));
+        assert!(!token_equal("secret-token", "secret-tokem"));
+        assert!(!token_equal("secret", "secret-token"));
+        assert!(token_equal("", ""));
+    }
+
+    #[test]
+    fn request_token_prefers_query_then_headers_then_bearer_then_cookie() {
+        let mut headers = HashMap::new();
+        headers.insert("x-tipple-token".to_string(), "from-header".to_string());
+        headers.insert(
+            "authorization".to_string(),
+            "Bearer from-bearer".to_string(),
+        );
+        headers.insert(
+            "cookie".to_string(),
+            "a=1; tipple_token=from-cookie; b=2".to_string(),
+        );
+        let mut query = HashMap::new();
+        query.insert("token".to_string(), "from-query".to_string());
+        assert_eq!(
+            request_token(&request_with(query.clone(), headers.clone())).as_deref(),
+            Some("from-query")
+        );
+        let mut empty_query = HashMap::new();
+        empty_query.insert("token".to_string(), String::new());
+        assert_eq!(
+            request_token(&request_with(empty_query, headers.clone())).as_deref(),
+            Some("from-header")
+        );
+        let mut bearer = HashMap::new();
+        bearer.insert("authorization".to_string(), "bearer lower".to_string());
+        bearer.insert("cookie".to_string(), "tipple_token=from-cookie".to_string());
+        assert_eq!(
+            request_token(&request_with(HashMap::new(), bearer)).as_deref(),
+            Some("lower")
+        );
+        let mut cookie_only = HashMap::new();
+        cookie_only.insert(
+            "cookie".to_string(),
+            "other=1; tipple_token=from-cookie".to_string(),
+        );
+        assert_eq!(
+            request_token(&request_with(HashMap::new(), cookie_only)).as_deref(),
+            Some("from-cookie")
+        );
+        let mut basic = HashMap::new();
+        basic.insert("authorization".to_string(), "Basic abc".to_string());
+        assert!(request_token(&request_with(HashMap::new(), basic)).is_none());
+        assert!(request_token(&request_with(HashMap::new(), HashMap::new())).is_none());
+    }
+
+    #[test]
+    fn authorized_accepts_matching_credentials_only() {
+        let mut headers = HashMap::new();
+        headers.insert("authorization".to_string(), "Bearer good".to_string());
+        let req = request_with(HashMap::new(), headers);
+        assert!(authorized(&req, "good"));
+        assert!(!authorized(&req, "other"));
+        let anonymous = request_with(HashMap::new(), HashMap::new());
+        assert!(!authorized(&anonymous, "good"));
+    }
+
+    #[test]
+    fn body_json_reads_valid_payloads() {
+        let mut req = request_with(HashMap::new(), HashMap::new());
+        req.body = b"{\"a\":1}".to_vec();
+        assert_eq!(
+            req.body_json().and_then(|value| value["a"].as_u64()),
+            Some(1)
+        );
+        req.body = b"not json".to_vec();
+        assert!(req.body_json().is_none());
+    }
 }

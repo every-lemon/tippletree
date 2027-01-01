@@ -20,6 +20,16 @@ pub enum CoverageKind {
     PytestCov,
     GoCover,
     JestSummary,
+    Auto,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CoverageFile {
+    pub file: String,
+    pub percent: f64,
+    pub covered: u64,
+    pub total: u64,
+    pub gaps: Vec<(u32, u32)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -134,7 +144,7 @@ pub fn detect_coverage(
                     args: args.to_vec(),
                     label: "custom coverage".to_string(),
                 },
-                CoverageKind::JestSummary,
+                CoverageKind::Auto,
             ));
         }
     }
@@ -142,7 +152,7 @@ pub fn detect_coverage(
         return Some((
             QualityCommand::new(
                 "cargo",
-                &["llvm-cov", "--workspace", "--json", "--summary-only"],
+                &["llvm-cov", "--workspace", "--json"],
                 "cargo llvm-cov",
             ),
             CoverageKind::LlvmCov,
@@ -421,7 +431,219 @@ pub fn parse_coverage(
         CoverageKind::PytestCov => parse_pytest_cov(artifact.unwrap_or(stdout)),
         CoverageKind::GoCover => parse_go_cover(artifact.unwrap_or(stdout)),
         CoverageKind::JestSummary => parse_jest_summary(artifact.unwrap_or(stdout)),
+        CoverageKind::Auto => parse_coverage_auto(stdout, artifact),
     }
+}
+
+pub fn parse_coverage_auto(stdout: &str, artifact: Option<&str>) -> Result<Value, String> {
+    let text = if stdout.trim().is_empty() {
+        artifact.unwrap_or("")
+    } else {
+        stdout
+    };
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err("coverage command produced no output".to_string());
+    }
+    if trimmed.starts_with('{') {
+        let value: Value = serde_json::from_str(trimmed)
+            .map_err(|err| format!("cannot parse coverage json: {err}"))?;
+        if value.get("data").and_then(Value::as_array).is_some() {
+            return parse_llvm_cov(trimmed);
+        }
+        if value.get("totals").is_some() {
+            return parse_pytest_cov(trimmed);
+        }
+        if value.get("total").is_some() || value.get("lines").is_some() {
+            return parse_jest_summary(trimmed);
+        }
+        return Err(
+            "unrecognised coverage json (expected llvm-cov, coverage.py, or jest summary)"
+                .to_string(),
+        );
+    }
+    if trimmed.contains("mode:") {
+        return parse_go_cover(trimmed);
+    }
+    Err("unrecognised coverage output (expected llvm-cov JSON, coverage.py JSON, jest summary JSON, or a go cover profile)".to_string())
+}
+
+fn line_ranges(lines: &[u32]) -> Vec<(u32, u32)> {
+    let mut sorted = lines.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+    let mut ranges: Vec<(u32, u32)> = Vec::new();
+    for line in sorted {
+        match ranges.last_mut() {
+            Some((_, end)) if line <= *end + 1 => *end = (*end).max(line),
+            _ => ranges.push((line, line)),
+        }
+    }
+    ranges
+}
+
+fn merge_ranges(mut ranges: Vec<(u32, u32)>) -> Vec<(u32, u32)> {
+    ranges.sort_by_key(|range| (range.0, range.1));
+    let mut merged: Vec<(u32, u32)> = Vec::new();
+    for (start, end) in ranges {
+        match merged.last_mut() {
+            Some((_, last_end)) if start <= *last_end + 1 => *last_end = (*last_end).max(end),
+            _ => merged.push((start, end)),
+        }
+    }
+    merged
+}
+
+fn gaps_json(gaps: &[(u32, u32)]) -> Value {
+    Value::Array(
+        gaps.iter()
+            .take(20)
+            .map(|(start, end)| json!([start, end]))
+            .collect(),
+    )
+}
+
+pub fn format_gap_ranges(gaps: &[(u32, u32)]) -> String {
+    gaps.iter()
+        .take(12)
+        .map(|(start, end)| {
+            if start == end {
+                format!("{start}")
+            } else {
+                format!("{start}-{end}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn parse_go_location(location: &str) -> Option<(String, u32, u32)> {
+    let (file, rest) = location.rsplit_once(':')?;
+    let (start, end) = rest.split_once(',')?;
+    let start_line = start.split('.').next()?.parse::<u32>().ok()?;
+    let end_line = end.split('.').next()?.parse::<u32>().ok()?;
+    if file.is_empty() {
+        return None;
+    }
+    Some((file.to_string(), start_line, end_line))
+}
+
+fn llvm_uncovered_ranges(segments: &[Value]) -> Vec<(u32, u32)> {
+    let mut points: Vec<(u32, u64, bool, bool)> = Vec::new();
+    for segment in segments {
+        let Some(values) = segment.as_array() else {
+            continue;
+        };
+        let Some(line) = values.first().and_then(Value::as_u64) else {
+            continue;
+        };
+        let count = values.get(2).and_then(Value::as_u64).unwrap_or(0);
+        let has_count = values.get(3).and_then(Value::as_bool).unwrap_or(false);
+        let is_gap = values.get(5).and_then(Value::as_bool).unwrap_or(false);
+        points.push((line as u32, count, has_count, is_gap));
+    }
+    points.sort_by_key(|point| point.0);
+    let mut ranges = Vec::new();
+    for (index, (line, count, has_count, is_gap)) in points.iter().enumerate() {
+        if !*has_count || *is_gap || *count > 0 {
+            continue;
+        }
+        let next_line = points[index + 1..]
+            .iter()
+            .map(|point| point.0)
+            .find(|next| *next > *line);
+        let end = match next_line {
+            Some(next) => next - 1,
+            None => *line,
+        };
+        ranges.push((*line, end));
+    }
+    merge_ranges(ranges)
+}
+
+pub fn coverage_files(summary: &Value) -> Vec<CoverageFile> {
+    summary
+        .get("files")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let file = item.get("file").and_then(Value::as_str)?.to_string();
+                    let gaps = item
+                        .get("gaps")
+                        .and_then(Value::as_array)
+                        .map(|ranges| {
+                            ranges
+                                .iter()
+                                .filter_map(|range| {
+                                    let pair = range.as_array()?;
+                                    let start = pair.first()?.as_u64()? as u32;
+                                    let end = pair
+                                        .get(1)
+                                        .and_then(Value::as_u64)
+                                        .map(|value| value as u32)
+                                        .unwrap_or(start);
+                                    Some((start, end))
+                                })
+                                .collect::<Vec<_>>()
+                        })
+                        .unwrap_or_default();
+                    Some(CoverageFile {
+                        file,
+                        percent: item.get("percent").and_then(Value::as_f64).unwrap_or(0.0),
+                        covered: item.get("covered").and_then(Value::as_u64).unwrap_or(0),
+                        total: item.get("total").and_then(Value::as_u64).unwrap_or(0),
+                        gaps,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+pub fn is_test_path(path: &str) -> bool {
+    let normalized = path.replace('\\', "/").to_ascii_lowercase();
+    let name = normalized.rsplit('/').next().unwrap_or(&normalized);
+    normalized
+        .split('/')
+        .any(|part| part == "tests" || part == "test" || part == "__tests__")
+        || name.starts_with("test_")
+        || name.contains("_test.")
+        || name.contains(".test.")
+        || name.contains("_spec.")
+        || name.contains(".spec.")
+}
+
+pub fn priority_files(files: &[CoverageFile], paths: &[String], top: usize) -> Vec<CoverageFile> {
+    let filters: Vec<String> = paths
+        .iter()
+        .map(|path| path.trim().replace('\\', "/").to_ascii_lowercase())
+        .filter(|path| !path.is_empty())
+        .collect();
+    let mut selected: Vec<CoverageFile> = files
+        .iter()
+        .filter(|file| file.total > 0 || !file.gaps.is_empty())
+        .filter(|file| !filters.is_empty() || !is_test_path(&file.file))
+        .filter(|file| {
+            filters.is_empty()
+                || filters.iter().any(|filter| {
+                    file.file
+                        .replace('\\', "/")
+                        .to_ascii_lowercase()
+                        .contains(filter)
+                })
+        })
+        .cloned()
+        .collect();
+    selected.sort_by(|left, right| {
+        left.percent
+            .partial_cmp(&right.percent)
+            .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| left.file.cmp(&right.file))
+    });
+    selected.truncate(top.max(1));
+    selected
 }
 
 fn parse_llvm_cov(stdout: &str) -> Result<Value, String> {
@@ -443,11 +665,17 @@ fn parse_llvm_cov(stdout: &str) -> Result<Value, String> {
             items
                 .iter()
                 .map(|file| {
+                    let gaps = file
+                        .get("segments")
+                        .and_then(Value::as_array)
+                        .map(|segments| llvm_uncovered_ranges(segments))
+                        .unwrap_or_default();
                     json!({
                         "file": file.get("filename").and_then(Value::as_str).unwrap_or(""),
                         "percent": file.pointer("/summary/lines/percent").and_then(Value::as_f64).unwrap_or(0.0),
                         "covered": file.pointer("/summary/lines/covered").and_then(Value::as_u64).unwrap_or(0),
                         "total": file.pointer("/summary/lines/count").and_then(Value::as_u64).unwrap_or(0),
+                        "gaps": gaps_json(&gaps),
                     })
                 })
                 .collect()
@@ -470,10 +698,24 @@ fn parse_pytest_cov(contents: &str) -> Result<Value, String> {
             entries
                 .iter()
                 .map(|(file, data)| {
+                    let missing: Vec<u32> = data
+                        .get("missing_lines")
+                        .and_then(Value::as_array)
+                        .map(|lines| {
+                            lines
+                                .iter()
+                                .filter_map(|line| line.as_u64().map(|value| value as u32))
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let gaps = line_ranges(&missing);
                     json!({
                         "file": file,
                         "percent": data.pointer("/summary/percent_covered").and_then(Value::as_f64).unwrap_or(0.0),
+                        "covered": data.pointer("/summary/covered_lines").and_then(Value::as_u64).unwrap_or(0),
+                        "total": data.pointer("/summary/num_statements").and_then(Value::as_u64).unwrap_or(0),
                         "missing_lines": data.pointer("/summary/missing_lines").and_then(Value::as_u64).unwrap_or(0),
+                        "gaps": gaps_json(&gaps),
                     })
                 })
                 .collect()
@@ -483,7 +725,7 @@ fn parse_pytest_cov(contents: &str) -> Result<Value, String> {
 }
 
 fn parse_go_cover(profile: &str) -> Result<Value, String> {
-    let mut totals: std::collections::BTreeMap<String, (u64, u64)> =
+    let mut totals: std::collections::BTreeMap<String, (u64, u64, Vec<(u32, u32)>)> =
         std::collections::BTreeMap::new();
     let mut statements_total = 0u64;
     let mut statements_covered = 0u64;
@@ -503,13 +745,19 @@ fn parse_go_cover(profile: &str) -> Result<Value, String> {
             .next()
             .and_then(|value| value.parse::<u64>().ok())
             .unwrap_or(0);
-        let file = location.split(':').next().unwrap_or(location).to_string();
-        let entry = totals.entry(file).or_insert((0, 0));
+        let parsed = parse_go_location(location);
+        let file = match &parsed {
+            Some((file, _, _)) => file.clone(),
+            None => location.split(':').next().unwrap_or(location).to_string(),
+        };
+        let entry = totals.entry(file).or_insert((0, 0, Vec::new()));
         entry.0 += statements;
         statements_total += statements;
         if count > 0 {
             entry.1 += statements;
             statements_covered += statements;
+        } else if let Some((_, start, end)) = parsed {
+            entry.2.push((start, end));
         }
     }
     let percent = if statements_total == 0 {
@@ -519,12 +767,14 @@ fn parse_go_cover(profile: &str) -> Result<Value, String> {
     };
     let files: Vec<Value> = totals
         .iter()
-        .map(|(file, (total, covered))| {
+        .map(|(file, (total, covered, gap_blocks))| {
+            let gaps = merge_ranges(gap_blocks.clone());
             json!({
                 "file": file,
                 "percent": if *total == 0 { 0.0 } else { (*covered as f64 / *total as f64) * 100.0 },
                 "covered": covered,
                 "total": total,
+                "gaps": gaps_json(&gaps),
             })
         })
         .collect();
@@ -549,6 +799,7 @@ fn parse_jest_summary(contents: &str) -> Result<Value, String> {
                 "percent": data.pointer("/lines/pct").and_then(Value::as_f64).unwrap_or(0.0),
                 "covered": data.pointer("/lines/covered").and_then(Value::as_u64).unwrap_or(0),
                 "total": data.pointer("/lines/total").and_then(Value::as_u64).unwrap_or(0),
+                "gaps": [],
             }));
         }
     }
@@ -568,7 +819,7 @@ pub async fn run_coverage(
         CoverageKind::PytestCov => Some(cwd.join("coverage.json")),
         CoverageKind::GoCover => Some(cwd.join("coverage.out")),
         CoverageKind::JestSummary => Some(cwd.join("coverage").join("coverage-summary.json")),
-        CoverageKind::LlvmCov => None,
+        CoverageKind::LlvmCov | CoverageKind::Auto => None,
     };
     let artifact = match artifact_path {
         Some(path) => Some(std::fs::read_to_string(&path).map_err(|err| {
@@ -692,5 +943,62 @@ mod tests {
         assert_eq!(custom.program, "custom-lint");
         assert_eq!(custom.args, vec!["--strict"]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parses_pytest_missing_line_gaps() {
+        let artifact = r#"{"totals":{"percent_covered":75.0},"files":{"pkg/a.py":{"missing_lines":[4,5,6,12],"summary":{"percent_covered":50.0,"missing_lines":4}}}}"#;
+        let summary = parse_coverage(CoverageKind::PytestCov, "", Some(artifact)).unwrap();
+        assert_eq!(summary["files"][0]["gaps"], json!([[4, 6], [12, 12]]));
+    }
+
+    #[test]
+    fn parses_go_cover_gap_blocks() {
+        let profile = "mode: set\nexample.com/app/main.go:5.10,7.2 2 1\nexample.com/app/main.go:9.1,10.2 1 0\nexample.com/app/main.go:12.1,14.2 1 0\n";
+        let summary = parse_coverage(CoverageKind::GoCover, "", Some(profile)).unwrap();
+        assert_eq!(summary["files"][0]["file"], "example.com/app/main.go");
+        assert_eq!(summary["files"][0]["gaps"], json!([[9, 10], [12, 14]]));
+    }
+
+    #[test]
+    fn parses_llvm_cov_segment_gaps() {
+        let output = r#"{"data":[{"files":[{"filename":"src/lib.rs","summary":{"lines":{"count":10,"covered":6,"percent":60.0}},"segments":[[1,1,1,true,true,false],[4,1,0,true,true,false],[7,1,3,true,true,false],[9,1,0,true,false,false],[10,1,0,true,true,true]]}],"totals":{"lines":{"count":10,"covered":6,"percent":60.0}}}]}"#;
+        let summary = parse_coverage(CoverageKind::LlvmCov, output, None).unwrap();
+        assert_eq!(summary["files"][0]["gaps"], json!([[4, 6], [9, 9]]));
+    }
+
+    #[test]
+    fn parses_custom_coverage_output_automatically() {
+        let go = "mode: set\nexample.com/app/main.go:5.10,7.2 2 0\n";
+        let summary = parse_coverage(CoverageKind::Auto, go, None).unwrap();
+        assert_eq!(summary["files"][0]["gaps"], json!([[5, 7]]));
+        let llvm = r#"{"data":[{"files":[{"filename":"src/lib.rs","summary":{"lines":{"count":2,"covered":1,"percent":50.0}}}],"totals":{"lines":{"count":2,"covered":1,"percent":50.0}}}]}"#;
+        let summary = parse_coverage(CoverageKind::Auto, llvm, None).unwrap();
+        assert_eq!(summary["percent"], 50.0);
+        assert!(parse_coverage(CoverageKind::Auto, "not coverage", None).is_err());
+    }
+
+    #[test]
+    fn ranks_priority_files_by_coverage_and_skips_tests() {
+        let summary = json!({
+            "files": [
+                {"file": "src/high.rs", "percent": 90.0, "covered": 9, "total": 10, "gaps": []},
+                {"file": "src/low.rs", "percent": 20.0, "covered": 2, "total": 10, "gaps": [[12, 18]]},
+                {"file": "tests/low_test.rs", "percent": 0.0, "covered": 0, "total": 5, "gaps": []},
+                {"file": "src/empty.rs", "percent": 0.0, "covered": 0, "total": 0, "gaps": []}
+            ]
+        });
+        let files = coverage_files(&summary);
+        let ranked = priority_files(&files, &[], 5);
+        assert_eq!(ranked.len(), 2);
+        assert_eq!(ranked[0].file, "src/low.rs");
+        assert_eq!(ranked[0].gaps, vec![(12, 18)]);
+        let filtered = priority_files(&files, &["high".to_string()], 5);
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].file, "src/high.rs");
+        assert!(is_test_path("pkg/tests/flow.py"));
+        assert!(is_test_path("src/parser_test.rs"));
+        assert!(!is_test_path("src/parser.rs"));
+        assert_eq!(format_gap_ranges(&[(4, 4), (9, 12)]), "4, 9-12");
     }
 }

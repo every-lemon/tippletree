@@ -365,6 +365,20 @@ impl Tool for GatedTool {
                     return self.inner.execute(input, ctx).await;
                 }
                 let decision = self.gate.request(self.inner.name(), &input).await;
+                let pattern =
+                    tipple_tools::approval_telemetry::default_pattern(self.inner.name(), &input);
+                let label = match decision {
+                    ApprovalDecision::AllowOnce => "allow_once",
+                    ApprovalDecision::AlwaysAllow => "always_allow",
+                    ApprovalDecision::Deny => "deny",
+                };
+                let _ = tipple_tools::approval_telemetry::record_approval(
+                    &tipple_config::paths().state_dir,
+                    self.inner.name(),
+                    &pattern,
+                    label,
+                    "server",
+                );
                 match decision {
                     ApprovalDecision::AllowOnce => self.inner.execute(input, ctx).await,
                     ApprovalDecision::AlwaysAllow => {
@@ -2569,6 +2583,12 @@ fn agent_instructions(cwd: &Path, agent: &str) -> (Option<String>, Option<Vec<St
                 return (
                     Some("You are in plan mode. Inspect the workspace with read-only tools and return a concrete step-by-step plan. Do not modify files.".to_string()),
                     Some(vec!["read".to_string(), "glob".to_string(), "grep".to_string()]),
+                )
+            }
+            SubagentType::Testgen => {
+                return (
+                    Some("You are in test-generation mode. Write tests for existing code: read the target files and their uncovered paths, add or update test files only, run the tests to verify they pass, and never modify production source files.".to_string()),
+                    None,
                 )
             }
         }
