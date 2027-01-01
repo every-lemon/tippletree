@@ -472,10 +472,18 @@ pub fn install_panic_hook() {
             let secrets = known_secrets(&config);
             let workspace = std::env::current_dir().ok();
             let safe_message = redact_crash_text(&message, workspace.as_deref(), &secrets);
+            let safe_location = redact_crash_text(
+                location.as_deref().unwrap_or("unknown"),
+                workspace.as_deref(),
+                &secrets,
+            );
+            let thread = std::thread::current();
+            let name = thread.name().unwrap_or("unnamed").to_string();
             eprintln!(
-                "tipple: panic: {safe_message}\ntipple: crash report written to {}",
+                "tipple: panic in thread '{name}' at {safe_location}: {safe_message}\ntipple: crash report written to {}",
                 path.display()
             );
+            return;
         }
         previous(info);
     }));
