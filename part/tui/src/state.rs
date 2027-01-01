@@ -6781,7 +6781,7 @@ mod tests {
         let mut state = TuiState::new();
         typed(&mut state, "/");
         assert!(state.palette_active());
-        assert_eq!(state.palette_matches().len(), 33);
+        assert_eq!(state.palette_matches().len(), 34);
         assert!(state
             .palette_matches()
             .iter()
@@ -7654,6 +7654,7 @@ mod tests {
         }));
         state.apply(Event::App(AppEvent::ToolCallProgress("ls -la".to_string())));
         state.apply(Event::App(AppEvent::ToolCallCompleted { ok: true }));
+        state.apply(Event::App(AppEvent::MessageCompleted));
         state.apply(key(KeyCode::Tab));
         state.apply(key(KeyCode::Char('v')));
         state.apply(key(KeyCode::Char('k')));
@@ -7675,6 +7676,7 @@ mod tests {
         }));
         state.apply(Event::App(AppEvent::ToolCallProgress("ok".to_string())));
         state.apply(Event::App(AppEvent::ToolCallCompleted { ok: true }));
+        state.apply(Event::App(AppEvent::MessageCompleted));
         let effects = state.apply(Event::Key(KeyEvent::new(
             KeyCode::Char('E'),
             KeyModifiers::CONTROL | KeyModifiers::SHIFT,
