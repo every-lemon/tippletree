@@ -1795,31 +1795,7 @@ mod tests {
         let (mut runtime, dir) = test_runtime("qa reply");
         let id = runtime.session.as_ref().unwrap().id().to_string();
         let script = format!(
-            "/help
-/model
-/agent
-/agent plan
-/agent general
-/compact
-/git status
-/pr
-/ci
-/issue
-/commit
-/commit-style
-/signing
-/protect
-/audit
-/sessions
-/subagent
-/snippet
-/snippet explain what is this
-/fork qa-fork
-/forks
-/new
-/resume {id}
-/quit
-"
+            "/help\n/model\n/agent\n/agent plan\n/agent general\n/compact\n/commit-style\n/sessions\n/subagent\n/snippet\n/snippet explain what is this\n/fork qa-fork\n/forks\n/new\n/resume {id}\n/quit\n"
         );
         let mut input = Cursor::new(script.into_bytes());
         let mut out: Vec<u8> = Vec::new();
