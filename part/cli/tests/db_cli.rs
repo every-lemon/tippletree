@@ -283,3 +283,120 @@ fn db_postgres_queries_when_test_url_is_set() {
     );
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn db_read_only_blocks_write_paths_and_limits_rows() {
+    let root = temp_root("readonly");
+    write_config(&root);
+    let create = run_tipple(
+        &root,
+        &[
+            "db",
+            "query",
+            "local",
+            "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL)",
+            "--write",
+        ],
+    );
+    assert!(create.status.success(), "{}", stderr(&create));
+    let seed = run_tipple(
+        &root,
+        &[
+            "db",
+            "query",
+            "local",
+            "WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 500) INSERT INTO users (name) SELECT 'user-' || x FROM cnt",
+            "--write",
+        ],
+    );
+    assert!(seed.status.success(), "{}", stderr(&seed));
+
+    for statement in [
+        "DELETE FROM users",
+        "PRAGMA user_version = 5",
+        "ATTACH DATABASE 'side.db' AS side",
+        "WITH x AS (SELECT 1) DELETE FROM users",
+    ] {
+        let attempt = run_tipple(&root, &["db", "query", "readonly", statement]);
+        assert!(
+            !attempt.status.success(),
+            "read-only connection accepted `{statement}`: {}",
+            stdout(&attempt)
+        );
+    }
+
+    let count = run_tipple(
+        &root,
+        &[
+            "db",
+            "query",
+            "readonly",
+            "SELECT count(*) AS total FROM users",
+        ],
+    );
+    assert!(count.status.success(), "{}", stderr(&count));
+    assert!(stdout(&count).contains("500"), "{}", stdout(&count));
+
+    let limited = run_tipple(
+        &root,
+        &[
+            "db",
+            "query",
+            "readonly",
+            "SELECT name FROM users ORDER BY id",
+            "--max-rows",
+            "5",
+        ],
+    );
+    assert!(limited.status.success(), "{}", stderr(&limited));
+    let text = stdout(&limited);
+    assert!(text.contains("5 row(s) returned"), "{text}");
+    assert!(text.contains("result truncated at 5 rows"), "{text}");
+
+    let timeout = run_tipple(
+        &root,
+        &[
+            "db",
+            "query",
+            "readonly",
+            "WITH RECURSIVE cnt(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM cnt WHERE x < 200000000) SELECT count(*) FROM cnt",
+            "--timeout-ms",
+            "20",
+        ],
+    );
+    assert!(!timeout.status.success());
+    assert!(
+        stderr(&timeout).contains("timed out"),
+        "{}",
+        stderr(&timeout)
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn db_errors_and_config_show_never_leak_credentials() {
+    let root = temp_root("secrets");
+    write_config(&root);
+    let failing = run_tipple(
+        &root,
+        &[
+            "db",
+            "query",
+            "postgres://user:s3cret@127.0.0.1:1/app",
+            "SELECT 1",
+        ],
+    );
+    assert!(!failing.status.success());
+    let combined = format!("{}{}", stdout(&failing), stderr(&failing));
+    assert!(!combined.contains("s3cret"), "{combined}");
+
+    let shown = run_tipple(&root, &["config", "show"]);
+    assert!(shown.status.success(), "{}", stderr(&shown));
+    let text = stdout(&shown);
+    assert!(
+        text.contains("postgres://user:***@db.example.invalid/app"),
+        "{text}"
+    );
+    assert!(!text.contains("s3cret"), "{text}");
+    let _ = fs::remove_dir_all(&root);
+}
