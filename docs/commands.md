@@ -2041,6 +2041,21 @@ exits `0` when allowed or `2` when blocked or confirmation is required;
 `--json` prints the decision payload. `log` shows the newest audit entries
 from `<state dir>/safeguard/audit.jsonl`.
 
+## `tipple hotspots`
+
+Rank source files by churn times cyclomatic complexity to find the riskiest
+files; see [hotspots.md](hotspots.md) for the scoring rules.
+
+```sh
+tipple hotspots
+tipple hotspots --days 30 --limit 10
+tipple hotspots part/tools --json
+```
+
+The optional positional argument limits the analysis to a subdirectory;
+`--days` (default 90) sets the git history window, `--limit` (default 20)
+caps the list, and `--json` emits `{ days, files, hotspots }`.
+
 ## Related docs
 
 - [Safeguard](safeguard.md)
