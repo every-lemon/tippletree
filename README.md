@@ -157,6 +157,10 @@ writes `config.toml` for you.
   Rust, TypeScript/JavaScript, Python, and Go) and `ast_edit` (capture-based
   replacements and identifier renames with preview), see
   [docs/ast.md](docs/ast.md).
+- Test runner integration: the `test_run` tool detects cargo, go, vitest,
+  jest, npm, and pytest runners, applies name filters, and returns
+  structured pass/fail counts with failing test names, files, lines, and
+  messages; see [docs/testing.md](docs/testing.md).
 - Lint and coverage loops: `lint` (cargo clippy, eslint, ruff, go vet) and
   `coverage` (cargo llvm-cov, go cover, jest, pytest-cov) tools with structured
   results and auto-detection, optional `[tools.lint] auto_after_edit` appending
@@ -304,6 +308,7 @@ markdown answer.
 - [docs/brand.md](docs/brand.md) — naming rules, logo files, palette, and the terminal mark
 - [docs/jobs.md](docs/jobs.md) — background jobs: tool, CLI, TUI panel, and app-server events
 - [docs/packages.md](docs/packages.md) — package manager tools for cargo, npm/pnpm/yarn, and pip/uv
+- [docs/testing.md](docs/testing.md) — test runner detection and the structured `test_run` tool
 - [docs/safeguard.md](docs/safeguard.md) — the built-in Safeguard safety layer for offensive security requests
 - [docs/safe-mode.md](docs/safe-mode.md) — safe mode for untrusted repositories: no network, no installs, confined writes
 - [docs/env.md](docs/env.md) — environment recipes in `.tippletree/env.md` and `tipple env`
