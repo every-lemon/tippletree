@@ -1140,6 +1140,42 @@ Pick the best route per role from a benchmark run
 | `--apply` | Write the winning route into [roles] |  |
 | `--json` | Print the pick as JSON |  |
 
+## `tipple perf`
+
+Time hot paths against a stored baseline and profile the hottest functions
+
+### `tipple perf run`
+
+Time hot-path workloads and compare against a stored baseline
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--iterations <ITERATIONS>` | Iterations per workload | `200` |
+| `--filter <FILTER>` | Run only workloads whose name contains this text |  |
+| `--baseline <BASELINE>` | Baseline label to compare against | `main` |
+| `--save-baseline <LABEL>` | Save this run as a baseline under this label |  |
+| `--threshold <THRESHOLD>` | Fail when a workload regresses by more than this percent | `10` |
+| `--json` | Print the run and comparison as JSON |  |
+
+### `tipple perf sample`
+
+Name the hottest functions of a run via perf or a timing wrapper
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--iterations <ITERATIONS>` | Iterations per workload for the timing wrapper | `200` |
+| `--top <TOP>` | Maximum functions to report | `8` |
+| `--json` | Print the profile as JSON |  |
+| `<COMMAND>` | Command to profile; omit for the built-in workloads |  |
+
+### `tipple perf list`
+
+List stored performance baselines
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--json` | Print the baseline list as JSON |  |
+
 ## `tipple search`
 
 Search code semantically with a local index
@@ -1147,7 +1183,7 @@ Search code semantically with a local index
 | Flag | Description | Default |
 | --- | --- | --- |
 | `<QUERY>` | Query text |  |
-| `--semantic` | Use the local semantic index (embedding or offline token ranking) |  |
+| `--semantic` | Run semantic search over the local index (default; kept for compatibility) |  |
 | `--rebuild` | Rebuild the semantic index from scratch |  |
 | `--cwd <CWD>` | Directory to search (defaults to the working directory) |  |
 | `--limit <LIMIT>` | Maximum number of results |  |

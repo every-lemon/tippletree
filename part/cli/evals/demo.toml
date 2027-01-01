@@ -1,0 +1,20 @@
+name = "demo"
+description = "Offline demo provider smoke test"
+
+[[cases]]
+name = "demo-tour"
+prompt = "Write the demo file, read it back, and summarize the result."
+max_turns = 4
+
+[[cases.checks]]
+type = "file_exists"
+path = "tipple-demo.md"
+
+[[cases.checks]]
+type = "file_contains"
+path = "tipple-demo.md"
+text = "TippleTree demo"
+
+[[cases.checks]]
+type = "output_contains"
+text = "Demo complete"

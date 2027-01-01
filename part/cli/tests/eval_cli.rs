@@ -330,6 +330,18 @@ fn eval_rejects_bad_suites_and_unknown_names() {
 }
 
 #[test]
+fn eval_core_suite_passes_with_demo_provider() {
+    let workspace = Workspace::new("core-demo");
+    let output = workspace.command(&["eval", "run", "core", "--demo"]);
+    assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
+    let text = stdout(&output);
+    assert!(text.contains("PASS write-file"), "{text}");
+    assert!(text.contains("PASS edit-existing"), "{text}");
+    assert!(text.contains("PASS run-command"), "{text}");
+    assert!(text.contains("3 passed, 0 failed"), "{text}");
+}
+
+#[test]
 fn eval_runs_project_suite_by_name_with_demo_provider() {
     let workspace = Workspace::new("demo");
     let dir = workspace.work_dir().join(".tippletree/evals");

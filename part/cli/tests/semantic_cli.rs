@@ -175,12 +175,18 @@ fn semantic_search_falls_back_when_embedding_backend_is_unreachable() {
 }
 
 #[test]
-fn semantic_search_requires_semantic_flag_and_query() {
+fn semantic_search_defaults_to_semantic_and_requires_query() {
     let root = temp_root("flags");
+    write_config(&root, "[semantic_search]\nbackend = \"fallback\"\n");
+    seed_repo(&root.join("work"));
     let plain = run_tipple(&root, &["search", "parse"]);
-    assert!(!plain.status.success());
-    assert!(stderr(&plain).contains("--semantic"), "{}", stderr(&plain));
-    let empty = run_tipple(&root, &["search", "--semantic"]);
+    assert!(plain.status.success(), "{}", stderr(&plain));
+    assert!(
+        stdout(&plain).contains("src/config.rs"),
+        "{}",
+        stdout(&plain)
+    );
+    let empty = run_tipple(&root, &["search"]);
     assert!(!empty.status.success());
     assert!(
         stderr(&empty).contains("must not be empty"),

@@ -555,13 +555,11 @@ fn patch_for_hunk(path: &str, hunk: &GitDiffHunk, line_index: Option<usize>) -> 
                     lines[2] =
                         format!("@@ -{old_start},{old_count_new} +{new_start},{new_count_new} @@");
                     for line in &hunk.lines {
-                        if line == selected {
+                        if line == selected || line.starts_with(' ') {
                             lines.push(line.clone());
-                        } else if line.starts_with(' ') {
-                            lines.push(line.clone());
-                        } else if selected.starts_with('+') && line.starts_with('-') {
-                            lines.push(format!(" {}", &line[1..]));
-                        } else if selected.starts_with('-') && line.starts_with('+') {
+                        } else if (selected.starts_with('+') && line.starts_with('-'))
+                            || (selected.starts_with('-') && line.starts_with('+'))
+                        {
                             lines.push(format!(" {}", &line[1..]));
                         }
                     }

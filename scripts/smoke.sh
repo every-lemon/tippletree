@@ -74,6 +74,11 @@ run "man pages" "$BIN" man --dir "$MAN_DIR"
 run "man run" "$BIN" man run
 expect_contains "man run" "tipple run"
 
+for SHELL_NAME in bash zsh fish powershell elvish; do
+  run "completions $SHELL_NAME" "$BIN" completions "$SHELL_NAME"
+  [ -s "$LOG" ] || fail "completions $SHELL_NAME wrote nothing"
+done
+
 run "doctor" "$BIN" doctor
 
 step "smoke test passed"

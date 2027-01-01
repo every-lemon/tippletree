@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::future::join_all;
-use futures_util::stream::StreamExt;
+use futures_util::stream::{self, StreamExt};
 use serde_json::{json, Value};
 use tipple_config::Config as TippleConfig;
 use tipple_provider::{
@@ -69,6 +69,8 @@ impl PendingToolCall {
 fn route_fallback_eligible(error: &ProviderError) -> bool {
     !error.is_auth() && (error.is_context_overflow() || error.retryable())
 }
+
+const MAX_PARALLEL_READ_CALLS: usize = 4;
 
 pub struct AgentLoop {
     provider: Arc<dyn Provider>,
@@ -411,6 +413,20 @@ impl AgentLoop {
         future.await
     }
 
+    pub fn compaction_preview(
+        &self,
+        messages: &[Message],
+    ) -> Option<compaction::CompactionPreview> {
+        let window = self.effective_context_window();
+        compaction::preview_compaction(
+            messages,
+            window,
+            self.config.compaction_threshold,
+            self.config.compaction_keep_recent_turns,
+            self.config.system.as_deref(),
+        )
+    }
+
     pub async fn compact_now(
         &self,
         messages: &mut Vec<Message>,
@@ -426,26 +442,42 @@ impl AgentLoop {
         sink: &EventSink,
         model: &str,
     ) -> Result<CompactionOutcome, tipple_provider::ProviderError> {
-        let keep_start =
-            match compaction::plan_compaction(messages, self.config.compaction_keep_recent_turns) {
-                Some(index) => index,
-                None => {
-                    return Ok(CompactionOutcome {
-                        compacted: false,
-                        saved_tokens: 0,
-                        removed_messages: 0,
-                    });
-                }
-            };
-        let old_messages = messages[..keep_start].to_vec();
         let window = self.effective_context_window_for(model);
+        let Some(plan) = compaction::plan_budgeted_compaction(
+            messages,
+            window,
+            self.config.compaction_threshold,
+            self.config.compaction_keep_recent_turns,
+            self.config.system.as_deref(),
+        ) else {
+            return Ok(CompactionOutcome {
+                compacted: false,
+                saved_tokens: 0,
+                removed_messages: 0,
+            });
+        };
+        let keep_start = plan.keep_start;
+        let old_messages = messages[..keep_start].to_vec();
         let summary = self
             .summarize_with_role(&old_messages, window, sink)
             .await?;
-        let before_tokens =
-            compaction::estimate_messages_tokens(messages, self.config.system.as_deref(), &[]);
+        let before_tokens = plan.before_tokens;
+        let system_tokens = self
+            .config
+            .system
+            .as_deref()
+            .map(compaction::estimate_text_tokens)
+            .unwrap_or(0);
+        let available = plan
+            .budget_tokens
+            .saturating_sub(system_tokens + plan.kept_tokens);
         let mut compacted_messages = Vec::with_capacity(messages.len() - keep_start + 1);
-        compacted_messages.push(compaction::summary_message(&summary));
+        compacted_messages.push(compaction::bounded_summary_message(
+            &summary,
+            &plan.pinned,
+            &plan.files,
+            available.max(compaction::MIN_SUMMARY_TOKENS),
+        ));
         compacted_messages.extend_from_slice(&messages[keep_start..]);
         let after_tokens = compaction::estimate_messages_tokens(
             &compacted_messages,
@@ -460,6 +492,16 @@ impl AgentLoop {
                 json!({
                     "saved_tokens": saved_tokens,
                     "removed_messages": keep_start,
+                    "budget_tokens": plan.budget_tokens,
+                    "pinned_facts": {
+                        "task": plan.pinned.task,
+                        "open_files": plan.pinned.open_files,
+                        "decisions": plan.pinned.decisions,
+                    },
+                    "file_memory": plan.files.iter().map(|file| json!({
+                        "path": file.path,
+                        "actions": file.actions,
+                    })).collect::<Vec<_>>(),
                     "messages": messages,
                 }),
             );
@@ -487,6 +529,12 @@ impl AgentLoop {
 
     pub fn session_id(&self) -> Option<&str> {
         self.session.as_ref().map(|session| session.id())
+    }
+
+    fn capture_undo_tree(&self, label: &str) {
+        let session = self.session_id().unwrap_or("default");
+        let tree = tipple_tools::UndoTree::default_state();
+        let _ = tree.capture(session, &self.cwd, label);
     }
 
     fn ensure_session_title(&self) {
@@ -557,6 +605,95 @@ impl AgentLoop {
                     message: format!("session write failed: {err}"),
                 });
             }
+        }
+    }
+
+    fn record_ladder_step(
+        &self,
+        step: &crate::ladder::LadderStep,
+        messages: &mut Vec<Message>,
+        sink: &EventSink,
+    ) {
+        let _ = sink.send(AgentEvent::FailureLadder {
+            class: step.class.as_str().to_string(),
+            rung: step.attempt,
+            max: step.max,
+            resolved: false,
+            escalated: step.escalate,
+        });
+        self.record_ladder_event(
+            step.class,
+            step.attempt,
+            step.max,
+            false,
+            step.escalate,
+            sink,
+        );
+        let note = if step.escalate {
+            Message::new(
+                Role::System,
+                vec![Content::text(format!(
+                    "[failure ladder] {} — {}",
+                    step.class.label(),
+                    step.guidance
+                ))],
+            )
+        } else {
+            Message::new(
+                Role::System,
+                vec![Content::text(format!(
+                    "[failure ladder] {} failed; {}",
+                    step.class.label(),
+                    step.guidance
+                ))],
+            )
+        };
+        self.persist_message(sink, &note);
+        messages.push(note);
+    }
+
+    fn record_ladder_resolution(
+        &self,
+        record: &crate::ladder::LadderRecord,
+        max: usize,
+        sink: &EventSink,
+    ) {
+        let _ = sink.send(AgentEvent::FailureLadder {
+            class: record.class.as_str().to_string(),
+            rung: record.rung,
+            max,
+            resolved: true,
+            escalated: false,
+        });
+        self.record_ladder_event(record.class, record.rung, max, true, false, sink);
+    }
+
+    fn record_ladder_event(
+        &self,
+        class: crate::ladder::FailureClass,
+        rung: usize,
+        max: usize,
+        resolved: bool,
+        escalated: bool,
+        sink: &EventSink,
+    ) {
+        let Some(session) = &self.session else {
+            return;
+        };
+        let event = tipple_session::SessionEvent::custom(
+            "failure_ladder",
+            json!({
+                "class": class.as_str(),
+                "rung": rung,
+                "max": max,
+                "resolved": resolved,
+                "escalated": escalated,
+            }),
+        );
+        if let Err(err) = session.append_event(&event) {
+            let _ = sink.send(AgentEvent::Error {
+                message: format!("session write failed: {err}"),
+            });
         }
     }
 
@@ -723,6 +860,7 @@ impl AgentLoop {
         let mut total_cost = 0.0;
         let mut has_cost = false;
         let mut turns = 0usize;
+        let mut ladder = crate::ladder::FailureLadder::new(self.config.failure_ladder_max_attempts);
         let mut stop_reason = StopReason::EndTurn;
         let mut permission_required: Option<PermissionRequest> = None;
         let mut compaction_blocked = false;
@@ -1038,6 +1176,9 @@ impl AgentLoop {
         }
 
         'turns: loop {
+            if turns > 0 {
+                self.capture_undo_tree(&format!("turn {turns}"));
+            }
             let current_todos = self.tools.todo_list().items();
             if current_todos != last_todos {
                 last_todos = current_todos.clone();
@@ -1267,7 +1408,17 @@ impl AgentLoop {
                                 }
                             }
                         }
-                        if route_fallback_eligible(&error) && route_index + 1 < routes.len() {
+                        let class = crate::ladder::classify_provider_error(&error);
+                        let step = if error.is_auth() {
+                            ladder.escalate_now(class)
+                        } else {
+                            ladder.on_failure(class)
+                        };
+                        if !step.escalate
+                            && route_fallback_eligible(&error)
+                            && route_index + 1 < routes.len()
+                        {
+                            self.record_ladder_step(&step, &mut messages, sink);
                             let from = active_route.label();
                             route_index += 1;
                             active_route = routes[route_index].clone();
@@ -1291,6 +1442,21 @@ impl AgentLoop {
                                 .await;
                             continue 'turns;
                         }
+                        if !step.escalate && class == crate::ladder::FailureClass::Network {
+                            self.record_ladder_step(&step, &mut messages, sink);
+                            let delay = crate::ladder::network_backoff_ms(
+                                step.attempt,
+                                crate::ladder::jitter_seed(),
+                            );
+                            tokio::time::sleep(Duration::from_millis(delay)).await;
+                            continue 'turns;
+                        }
+                        let step = if step.escalate {
+                            step
+                        } else {
+                            ladder.escalate_now(class)
+                        };
+                        self.record_ladder_step(&step, &mut messages, sink);
                         let _ = sink.send(AgentEvent::Error {
                             message: error.to_string(),
                         });
@@ -1401,7 +1567,17 @@ impl AgentLoop {
                     let error = stream_error.unwrap_or_else(|| {
                         ProviderError::Parse("provider stream failed".to_string())
                     });
-                    if route_fallback_eligible(&error) && route_index + 1 < routes.len() {
+                    let class = crate::ladder::classify_provider_error(&error);
+                    let step = if error.is_auth() {
+                        ladder.escalate_now(class)
+                    } else {
+                        ladder.on_failure(class)
+                    };
+                    if !step.escalate
+                        && route_fallback_eligible(&error)
+                        && route_index + 1 < routes.len()
+                    {
+                        self.record_ladder_step(&step, &mut messages, sink);
                         let from = active_route.label();
                         route_index += 1;
                         active_route = routes[route_index].clone();
@@ -1424,6 +1600,21 @@ impl AgentLoop {
                         tokio::time::sleep(Duration::from_millis(50 * (route_index as u64))).await;
                         continue 'turns;
                     }
+                    if !step.escalate && class == crate::ladder::FailureClass::Network {
+                        self.record_ladder_step(&step, &mut messages, sink);
+                        let delay = crate::ladder::network_backoff_ms(
+                            step.attempt,
+                            crate::ladder::jitter_seed(),
+                        );
+                        tokio::time::sleep(Duration::from_millis(delay)).await;
+                        continue 'turns;
+                    }
+                    let step = if step.escalate {
+                        step
+                    } else {
+                        ladder.escalate_now(class)
+                    };
+                    self.record_ladder_step(&step, &mut messages, sink);
                     let _ = sink.send(AgentEvent::Error {
                         message: stream_error_message.unwrap_or_else(|| error.to_string()),
                     });
@@ -1735,7 +1926,10 @@ impl AgentLoop {
                 }
                 let mut checkpoint_ids = Vec::new();
                 if self.session.is_some()
-                    && matches!(call.name.as_str(), "write" | "edit" | "apply_patch")
+                    && matches!(
+                        call.name.as_str(),
+                        "write" | "edit" | "apply_patch" | "patch"
+                    )
                 {
                     for path in checkpoint_paths(&call.name, &args, &self.cwd) {
                         if let Ok(record) = checkpoint_store.capture_before(
@@ -1828,25 +2022,38 @@ impl AgentLoop {
                         }
                     }
                 }
+                let call_index = futures.len();
                 futures.push(async move {
                     let execution = registry.execute(&call.name, args, &context).await;
-                    (call, execution, checkpoint_ids)
+                    (call_index, call, execution, checkpoint_ids)
                 });
             }
+            let total_calls = futures.len();
             let results = tokio::select! {
                 biased;
                 _ = cancel.cancelled() => {
                     stop_reason = StopReason::Cancelled;
                     break 'turns;
                 }
-                results = join_all(futures) => results,
+                results = async {
+                    let mut ordered: Vec<Option<(_, _, _)>> =
+                        (0..total_calls).map(|_| None).collect();
+                    let mut stream = stream::iter(futures).buffer_unordered(MAX_PARALLEL_READ_CALLS);
+                    while let Some((index, call, execution, checkpoint_ids)) = stream.next().await {
+                        ordered[index] = Some((call, execution, checkpoint_ids));
+                    }
+                    ordered.into_iter().flatten().collect::<Vec<_>>()
+                } => results,
             };
             hook_results.extend(results);
 
             let diagnostics_target = if self.tools.auto_diagnostics() {
                 let mut target = None;
                 for (index, (call, execution, _)) in hook_results.iter().enumerate() {
-                    if matches!(call.name.as_str(), "write" | "edit" | "apply_patch") {
+                    if matches!(
+                        call.name.as_str(),
+                        "write" | "edit" | "apply_patch" | "patch"
+                    ) {
                         if let Execution::Completed(output) = execution {
                             if !output.is_error {
                                 let files: Vec<String> =
@@ -1886,7 +2093,10 @@ impl AgentLoop {
             let rust_target = if self.cwd.join("Cargo.toml").exists() {
                 let mut target = None;
                 for (index, (call, execution, _)) in hook_results.iter().enumerate() {
-                    if matches!(call.name.as_str(), "write" | "edit" | "apply_patch") {
+                    if matches!(
+                        call.name.as_str(),
+                        "write" | "edit" | "apply_patch" | "patch"
+                    ) {
                         if let Execution::Completed(output) = execution {
                             if !output.is_error
                                 && checkpoint_paths(&call.name, &call.arguments(), &self.cwd)
@@ -1924,7 +2134,10 @@ impl AgentLoop {
             let lsp_target = {
                 let mut target = None;
                 for (index, (call, execution, _)) in hook_results.iter().enumerate() {
-                    if matches!(call.name.as_str(), "write" | "edit" | "apply_patch") {
+                    if matches!(
+                        call.name.as_str(),
+                        "write" | "edit" | "apply_patch" | "patch"
+                    ) {
                         if let Execution::Completed(output) = execution {
                             if !output.is_error {
                                 let files: Vec<String> =
@@ -1983,7 +2196,10 @@ impl AgentLoop {
             let lint_target = if lint_auto_after_edit {
                 let mut target = None;
                 for (index, (call, execution, _)) in hook_results.iter().enumerate() {
-                    if matches!(call.name.as_str(), "write" | "edit" | "apply_patch") {
+                    if matches!(
+                        call.name.as_str(),
+                        "write" | "edit" | "apply_patch" | "patch"
+                    ) {
                         if let Execution::Completed(output) = execution {
                             if !output.is_error {
                                 target = Some(index);
@@ -2019,7 +2235,10 @@ impl AgentLoop {
             let audit_target = if audit_auto_after_edit {
                 let mut target = None;
                 for (index, (call, execution, _)) in hook_results.iter().enumerate() {
-                    if matches!(call.name.as_str(), "write" | "edit" | "apply_patch") {
+                    if matches!(
+                        call.name.as_str(),
+                        "write" | "edit" | "apply_patch" | "patch"
+                    ) {
                         if let Execution::Completed(output) = execution {
                             if !output.is_error
                                 && checkpoint_paths(&call.name, &call.arguments(), &self.cwd)
@@ -2069,6 +2288,7 @@ impl AgentLoop {
                 None => None,
             };
 
+            let mut turn_failure: Option<crate::ladder::FailureClass> = None;
             for (index, (call, execution, checkpoint_ids)) in hook_results.into_iter().enumerate() {
                 match execution {
                     Execution::Completed(mut output) => {
@@ -2181,6 +2401,13 @@ impl AgentLoop {
                             hook_context.extend(outcome.context);
                         }
                         let mut content = output.content;
+                        if output.is_error {
+                            if let Some(class) =
+                                crate::ladder::classify_tool_failure(&call.name, &content)
+                            {
+                                turn_failure = Some(class);
+                            }
+                        }
                         if tool_output_config.compress
                             && content.chars().count() > tool_output_compress.max_chars
                         {
@@ -2290,8 +2517,32 @@ impl AgentLoop {
             if permission_required.is_some() {
                 break;
             }
+            if let Some(class) = turn_failure.take() {
+                let step = ladder.on_failure(class);
+                self.record_ladder_step(&step, &mut messages, sink);
+                if step.escalate {
+                    let _ = sink.send(AgentEvent::Error {
+                        message: format!(
+                            "failure ladder exhausted for {}: {}",
+                            step.class.label(),
+                            step.guidance
+                        ),
+                    });
+                    stop_reason = StopReason::Unknown;
+                    break 'turns;
+                }
+            } else if let Some(record) = ladder.on_success() {
+                self.record_ladder_resolution(&record, ladder.limit(record.class), sink);
+            }
         }
 
+        if matches!(stop_reason, StopReason::EndTurn | StopReason::StopSequence) {
+            if let Some(record) = ladder.on_success() {
+                self.record_ladder_resolution(&record, ladder.limit(record.class), sink);
+            }
+        }
+
+        self.capture_undo_tree("final");
         self.ensure_session_title();
 
         if !hooks.is_empty() {
@@ -2455,7 +2706,7 @@ fn checkpoint_paths(tool: &str, args: &Value, cwd: &std::path::Path) -> Vec<std:
         if let Some(path) = args.get("path").and_then(Value::as_str) {
             push(path);
         }
-    } else if tool == "apply_patch" {
+    } else if tool == "apply_patch" || tool == "patch" {
         if let Some(patch) = args.get("patch").and_then(Value::as_str) {
             for line in patch.lines() {
                 if let Some(rest) = line.strip_prefix("+++ ") {
@@ -2551,8 +2802,11 @@ mod tests {
         }
     }
 
+    type FallibleResponses =
+        Mutex<VecDeque<Result<Vec<Result<StreamEvent, ProviderError>>, ProviderError>>>;
+
     struct FallibleProvider {
-        responses: Mutex<VecDeque<Result<Vec<Result<StreamEvent, ProviderError>>, ProviderError>>>,
+        responses: FallibleResponses,
         requests: Mutex<Vec<ChatRequest>>,
     }
 
@@ -4959,5 +5213,372 @@ mod tests {
         let requests = provider.requests();
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].model, "claude-sonnet-4-5");
+    }
+
+    struct ConcurrencyTool {
+        name: &'static str,
+        active: Arc<AtomicUsize>,
+        max_active: Arc<AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl Tool for ConcurrencyTool {
+        fn name(&self) -> &str {
+            self.name
+        }
+
+        fn description(&self) -> &str {
+            "tracks concurrent executions"
+        }
+
+        fn input_schema(&self) -> Value {
+            json!({"type": "object"})
+        }
+
+        async fn execute(&self, input: Value, _ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+            let now = self.active.fetch_add(1, Ordering::SeqCst) + 1;
+            self.max_active.fetch_max(now, Ordering::SeqCst);
+            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+            self.active.fetch_sub(1, Ordering::SeqCst);
+            Ok(ToolOutput::new(
+                format!("{}:{}", self.name, input),
+                ToolDisplay::new(ToolKind::Other, self.name),
+            ))
+        }
+    }
+
+    #[tokio::test]
+    async fn bounds_parallel_tool_calls_and_preserves_result_order() {
+        let active = Arc::new(AtomicUsize::new(0));
+        let max_active = Arc::new(AtomicUsize::new(0));
+        let mut registry = ToolRegistry::new();
+        registry.register(Arc::new(ConcurrencyTool {
+            name: "read",
+            active: active.clone(),
+            max_active: max_active.clone(),
+        }));
+        registry.set_permission("read", Permission::Allow);
+        let registry = Arc::new(registry);
+        let mut turn = Vec::new();
+        for index in 0..6 {
+            turn.push(Ok(StreamEvent::ToolCallDone {
+                id: format!("call_{index}"),
+                name: "read".to_string(),
+                arguments: json!({"i": index}),
+            }));
+        }
+        turn.push(Ok(StreamEvent::Done {
+            stop_reason: StopReason::ToolUse,
+        }));
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![turn, text_events("done")],
+        ));
+        let agent = AgentLoop::new(provider, registry, LoopConfig::new("model"), ".");
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("many")], cancel);
+        let outcome = tokio::time::timeout(std::time::Duration::from_secs(5), handle)
+            .await
+            .expect("bounded tool execution timed out")
+            .unwrap();
+        let events = drain(&mut rx);
+        assert!(max_active.load(Ordering::SeqCst) <= MAX_PARALLEL_READ_CALLS);
+        let outputs: Vec<String> = events
+            .iter()
+            .filter_map(|event| match event {
+                AgentEvent::ToolOutput { content, .. } => Some(content.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(outputs.len(), 6);
+        for (index, content) in outputs.iter().enumerate() {
+            assert!(content.contains(&format!("\"i\":{index}")), "{content}");
+        }
+        assert_eq!(outcome.turns, 2);
+    }
+
+    struct ErrorTool {
+        name: &'static str,
+        message: String,
+    }
+
+    #[async_trait::async_trait]
+    impl Tool for ErrorTool {
+        fn name(&self) -> &str {
+            self.name
+        }
+
+        fn description(&self) -> &str {
+            "failing mock tool"
+        }
+
+        fn input_schema(&self) -> Value {
+            json!({"type": "object"})
+        }
+
+        async fn execute(
+            &self,
+            _input: Value,
+            _ctx: &ToolContext,
+        ) -> Result<ToolOutput, ToolError> {
+            Ok(ToolOutput::error(
+                ToolKind::Other,
+                self.name,
+                self.message.clone(),
+            ))
+        }
+    }
+
+    fn failing_registry(name: &'static str, message: &str) -> Arc<ToolRegistry> {
+        let mut registry = ToolRegistry::new();
+        registry.register(Arc::new(ErrorTool {
+            name,
+            message: message.to_string(),
+        }));
+        registry.set_permission(name, Permission::Allow);
+        Arc::new(registry)
+    }
+
+    #[tokio::test]
+    async fn failure_ladder_retries_compile_errors_and_records_the_rung() {
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![
+                tool_events("call_1", "build", json!({})),
+                text_events("fixed the build"),
+            ],
+        ));
+        let registry = failing_registry(
+            "build",
+            "error[E0425]: cannot find value `x`\nerror: could not compile `demo`",
+        );
+        let agent = AgentLoop::new(
+            provider,
+            registry,
+            LoopConfig::new("model").with_failure_ladder(3),
+            ".",
+        );
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("build it")], cancel);
+        let outcome = handle.await.unwrap();
+        let events = drain(&mut rx);
+
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::FailureLadder {
+                class,
+                rung: 1,
+                max: 3,
+                resolved: false,
+                escalated: false,
+            } if class == "compile_error"
+        )));
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::FailureLadder {
+                class,
+                rung: 1,
+                resolved: true,
+                ..
+            } if class == "compile_error"
+        )));
+        assert!(outcome.messages.iter().any(|message| {
+            message.role == Role::System
+                && message
+                    .text()
+                    .contains("[failure ladder] compile error failed")
+        }));
+        assert_eq!(outcome.stop_reason, StopReason::EndTurn);
+    }
+
+    #[tokio::test]
+    async fn failure_ladder_escalates_after_exhausting_test_failures() {
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![
+                tool_events("call_1", "test", json!({})),
+                tool_events("call_2", "test", json!({})),
+                tool_events("call_3", "test", json!({})),
+                tool_events("call_4", "test", json!({})),
+            ],
+        ));
+        let registry = failing_registry(
+            "test",
+            "test result: FAILED. 1 passed; 1 failed\nfailures:\n  adds_numbers",
+        );
+        let agent = AgentLoop::new(
+            provider,
+            registry,
+            LoopConfig::new("model").with_failure_ladder(3),
+            ".",
+        );
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("run tests")], cancel);
+        let outcome = handle.await.unwrap();
+        let events = drain(&mut rx);
+
+        let retries = events
+            .iter()
+            .filter(|event| {
+                matches!(
+                    event,
+                    AgentEvent::FailureLadder {
+                        class,
+                        resolved: false,
+                        escalated: false,
+                        ..
+                    } if class == "test_failure"
+                )
+            })
+            .count();
+        assert_eq!(retries, 3);
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::FailureLadder {
+                class,
+                escalated: true,
+                ..
+            } if class == "test_failure"
+        )));
+        assert!(outcome.messages.iter().any(|message| {
+            message.role == Role::System && message.text().contains("escalating to the user")
+        }));
+        assert_eq!(outcome.stop_reason, StopReason::Unknown);
+    }
+
+    #[tokio::test]
+    async fn failure_ladder_escalates_permission_denials_without_retrying() {
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![
+                tool_events("call_1", "copy", json!({})),
+                text_events("should not be reached"),
+            ],
+        ));
+        let registry = failing_registry("copy", "cp: permission denied: /etc/hosts");
+        let agent = AgentLoop::new(
+            provider,
+            registry,
+            LoopConfig::new("model").with_failure_ladder(3),
+            ".",
+        );
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("write it")], cancel);
+        let outcome = handle.await.unwrap();
+        let events = drain(&mut rx);
+
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::FailureLadder {
+                class,
+                escalated: true,
+                ..
+            } if class == "permission"
+        )));
+        assert!(!events.iter().any(|event| matches!(
+            event,
+            AgentEvent::FailureLadder {
+                resolved: false,
+                escalated: false,
+                ..
+            }
+        )));
+        assert_eq!(outcome.stop_reason, StopReason::Unknown);
+    }
+
+    #[tokio::test]
+    async fn failure_ladder_never_loops_past_its_cap() {
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![
+                tool_events("call_1", "build", json!({})),
+                tool_events("call_2", "build", json!({})),
+                tool_events("call_3", "build", json!({})),
+                tool_events("call_4", "build", json!({})),
+                tool_events("call_5", "build", json!({})),
+            ],
+        ));
+        let registry = failing_registry(
+            "build",
+            "error[E0308]: mismatched types\nerror: could not compile `demo`",
+        );
+        let agent = AgentLoop::new(
+            provider.clone(),
+            registry,
+            LoopConfig::new("model").with_failure_ladder(1),
+            ".",
+        );
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("build it")], cancel);
+        let outcome = handle.await.unwrap();
+        let events = drain(&mut rx);
+
+        assert_eq!(provider.requests().len(), 2);
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| matches!(
+                    event,
+                    AgentEvent::FailureLadder {
+                        escalated: false,
+                        ..
+                    }
+                ))
+                .count(),
+            1
+        );
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| matches!(
+                    event,
+                    AgentEvent::FailureLadder {
+                        escalated: true,
+                        ..
+                    }
+                ))
+                .count(),
+            1
+        );
+        assert_eq!(outcome.stop_reason, StopReason::Unknown);
+    }
+
+    #[tokio::test]
+    async fn failure_ladder_retries_network_errors_with_backoff() {
+        let provider = Arc::new(FallibleProvider::new(vec![
+            Err(ProviderError::Network("connection refused".to_string())),
+            Ok(text_events("recovered")),
+        ]));
+        let agent = AgentLoop::new(
+            provider.clone(),
+            Arc::new(registry_with(&["echo"])),
+            LoopConfig::new("model"),
+            ".",
+        );
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("hello")], cancel);
+        let outcome = handle.await.unwrap();
+        let events = drain(&mut rx);
+
+        assert_eq!(outcome.stop_reason, StopReason::EndTurn);
+        assert_eq!(provider.requests().len(), 2);
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::FailureLadder {
+                class,
+                rung: 1,
+                resolved: false,
+                escalated: false,
+                ..
+            } if class == "network"
+        )));
+        assert!(events.iter().any(|event| matches!(
+            event,
+            AgentEvent::FailureLadder {
+                class,
+                resolved: true,
+                ..
+            } if class == "network"
+        )));
     }
 }

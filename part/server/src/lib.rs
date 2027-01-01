@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
@@ -24,6 +24,8 @@ pub mod web;
 
 pub type ProviderFactory =
     Arc<dyn Fn(&str, &str) -> Result<Arc<dyn Provider>, ProviderError> + Send + Sync>;
+
+pub type ConfigReloadHandler = Arc<dyn Fn(&Config) + Send + Sync>;
 
 #[derive(Clone, Debug)]
 pub struct LiveOptions {
@@ -50,7 +52,7 @@ pub struct ServeOptions {
     pub default_agent: Option<String>,
     pub jobs: tipple_jobs::JobRegistry,
     pub live: LiveOptions,
-    pub on_config_reload: Option<Arc<dyn Fn(&Config) + Send + Sync>>,
+    pub on_config_reload: Option<ConfigReloadHandler>,
 }
 
 impl ServeOptions {
@@ -223,7 +225,11 @@ struct ApprovalGate {
     out_tx: mpsc::UnboundedSender<Value>,
     pending: Mutex<HashMap<String, oneshot::Sender<ApprovalDecision>>>,
     always_allowed: Mutex<HashSet<String>>,
+    batch_queue: Mutex<Vec<(String, String, Value)>>,
+    batch_flushing: AtomicBool,
 }
+
+const APPROVAL_BATCH_DELAY_MS: u64 = 15;
 
 impl ApprovalGate {
     fn new(out_tx: mpsc::UnboundedSender<Value>) -> Self {
@@ -232,6 +238,8 @@ impl ApprovalGate {
             out_tx,
             pending: Mutex::new(HashMap::new()),
             always_allowed: Mutex::new(HashSet::new()),
+            batch_queue: Mutex::new(Vec::new()),
+            batch_flushing: AtomicBool::new(false),
         }
     }
 
@@ -247,16 +255,54 @@ impl ApprovalGate {
         let request_id = format!("perm-{}", self.next_id.fetch_add(1, Ordering::SeqCst));
         let (tx, rx) = oneshot::channel();
         self.pending.lock().unwrap().insert(request_id.clone(), tx);
-        let _ = self.out_tx.send(json!({
-            "jsonrpc": "2.0",
-            "id": request_id,
-            "method": "permission/request",
-            "params": {
-                "requestId": request_id,
-                "tool": tool,
-                "input": input
+        let should_flush = {
+            let mut queue = self.batch_queue.lock().unwrap();
+            queue.push((request_id.clone(), tool.to_string(), input.clone()));
+            !self.batch_flushing.swap(true, Ordering::SeqCst)
+        };
+        if should_flush {
+            tokio::time::sleep(std::time::Duration::from_millis(APPROVAL_BATCH_DELAY_MS)).await;
+            let items = {
+                let mut queue = self.batch_queue.lock().unwrap();
+                let items = std::mem::take(&mut *queue);
+                self.batch_flushing.store(false, Ordering::SeqCst);
+                items
+            };
+            if items.len() == 1 {
+                let (request_id, tool, input) = &items[0];
+                let _ = self.out_tx.send(json!({
+                    "jsonrpc": "2.0",
+                    "id": request_id,
+                    "method": "permission/request",
+                    "params": {
+                        "requestId": request_id,
+                        "tool": tool,
+                        "input": input
+                    }
+                }));
+            } else if !items.is_empty() {
+                let batch_id = format!("batch-{}", self.next_id.fetch_add(1, Ordering::SeqCst));
+                let requests: Vec<Value> = items
+                    .iter()
+                    .map(|(request_id, tool, input)| {
+                        json!({
+                            "requestId": request_id,
+                            "tool": tool,
+                            "input": input
+                        })
+                    })
+                    .collect();
+                let _ = self.out_tx.send(json!({
+                    "jsonrpc": "2.0",
+                    "id": batch_id,
+                    "method": "permission/batchRequest",
+                    "params": {
+                        "requestId": batch_id,
+                        "requests": requests
+                    }
+                }));
             }
-        }));
+        }
         match rx.await {
             Ok(decision) => decision,
             Err(_) => ApprovalDecision::Deny,
@@ -264,6 +310,27 @@ impl ApprovalGate {
     }
 
     fn resolve(&self, response: &Value) {
+        if let Some(decisions) = response
+            .get("result")
+            .and_then(|result| result.get("decisions"))
+            .and_then(Value::as_object)
+        {
+            let mut pending = self.pending.lock().unwrap();
+            let pending_ids: Vec<String> = pending.keys().cloned().collect();
+            for (request_id, value) in decisions {
+                if let Some(tx) = pending.remove(request_id) {
+                    let _ = tx.send(parse_decision(Some(value)));
+                }
+            }
+            for request_id in pending_ids {
+                if !decisions.contains_key(&request_id) {
+                    if let Some(tx) = pending.remove(&request_id) {
+                        let _ = tx.send(ApprovalDecision::Deny);
+                    }
+                }
+            }
+            return;
+        }
         let Some(id) = response.get("id").and_then(Value::as_str) else {
             return;
         };
@@ -3411,5 +3478,38 @@ mod tests {
             assert!(first.contains("\"id\":1"));
             assert_eq!(second, body);
         });
+    }
+
+    #[tokio::test]
+    async fn approval_gate_batches_concurrent_requests_with_per_item_decisions() {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let gate = Arc::new(ApprovalGate::new(tx));
+        let first = {
+            let gate = gate.clone();
+            tokio::spawn(async move { gate.request("write", &json!({"path": "a.txt"})).await })
+        };
+        let second = {
+            let gate = gate.clone();
+            tokio::spawn(async move { gate.request("shell", &json!({"command": "echo hi"})).await })
+        };
+        let message = tokio::time::timeout(std::time::Duration::from_secs(1), rx.recv())
+            .await
+            .expect("batch timed out")
+            .expect("batch message");
+        assert_eq!(message["method"], "permission/batchRequest");
+        let requests = message["params"]["requests"].as_array().unwrap();
+        assert_eq!(requests.len(), 2);
+        let first_id = requests[0]["requestId"].as_str().unwrap().to_string();
+        let second_id = requests[1]["requestId"].as_str().unwrap().to_string();
+        let mut decisions = serde_json::Map::new();
+        decisions.insert(first_id, json!("allow_once"));
+        decisions.insert(second_id, json!("deny"));
+        gate.resolve(&json!({
+            "jsonrpc": "2.0",
+            "id": message["id"],
+            "result": { "decisions": decisions }
+        }));
+        assert_eq!(first.await.unwrap(), ApprovalDecision::AllowOnce);
+        assert_eq!(second.await.unwrap(), ApprovalDecision::Deny);
     }
 }

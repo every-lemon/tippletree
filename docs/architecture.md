@@ -75,9 +75,16 @@ snapshot when the workspace is a repo, and hook context. Each turn:
 6. Emits `ToolStart`, `ToolOutput`, `ToolEnd`, `TodoUpdated`, usage updates,
    and finally `Done`.
 
+When a tool result or provider stream fails, the loop classifies the failure
+and walks the failure ladder for its class (see `docs/failure-triage.md`):
+each rung appends a short `[failure ladder]` guidance note and retries, the
+next clean turn records the rung that resolved it as a session
+`failure_ladder` event and a `FailureLadder` event, and an exhausted ladder
+escalates and stops the run.
+
 `ModelFallback`, `AutoContinue`, `Compacted`, `SubagentEvent`, `TodoUpdated`,
-and `PermissionRequired` are part of the public event stream consumed by CLI
-and TUI adapters.
+`FailureLadder`, and `PermissionRequired` are part of the public event stream
+consumed by CLI and TUI adapters.
 
 When a run stops at `max_turns`, or when a provider error switches the loop to
 a fallback model, the loop appends a short system handoff note to the session
@@ -107,9 +114,11 @@ image blocks.
 
 Built-in tools registered in `ToolRegistry`:
 
-- Files: `read`, `read_image`, `write`, `edit`, `apply_patch`
-- Search: `glob`, `grep`
-- Execution: `shell`
+- Files: `read`, `read_image`, `write`, `edit`, `apply_patch`, and `patch`
+  (review-first, conflict-checked, atomic multi-file unified diffs; see
+  [patch.md](patch.md))
+- Search: `glob`, `grep`, `code_search` (tree-sitter symbol index with ranked search over symbols, paths, and contents, cached and rebuilt incrementally)
+- Execution: `shell`, `kernel` (long-lived python/node/ruby sessions with persistent state, timeouts, restart, and close)
 - Data: `sql` (SQLite via python3, PostgreSQL via `psql`, MySQL via `mysql`) and `csv` (summaries, previews, filters, sorting)
 - Data: `notebook` (read and execute Jupyter `.ipynb` cells with the local `python3`, writing captured outputs back)
 - Web: `web_fetch`, `browser` (headless Chromium/Chrome over the DevTools protocol: navigate, click, type, evaluate, text, wait, viewport, screenshots)

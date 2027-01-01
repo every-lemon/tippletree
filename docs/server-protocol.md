@@ -733,6 +733,30 @@ The client responds with one of:
 
 `"always"` allows the tool for the remainder of the server process. A denial returns an error tool result to the model.
 
+When several write/exec calls ask for approval at the same time, the server
+groups them into one `permission/batchRequest` with per-item request ids:
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": "batch-2",
+  "method": "permission/batchRequest",
+  "params": {
+    "requestId": "batch-2",
+    "requests": [
+      { "requestId": "perm-1", "tool": "write", "input": { "path": "a.rs" } },
+      { "requestId": "perm-2", "tool": "shell", "input": { "command": "cargo test" } }
+    ]
+  }
+}
+```
+
+The client answers once with per-item decisions (missing items default to deny):
+
+```json
+{ "jsonrpc": "2.0", "id": "batch-2", "result": { "decisions": { "perm-1": "allow_once", "perm-2": "deny" } } }
+```
+
 ## Errors
 
 JSON-RPC error objects use standard codes:
