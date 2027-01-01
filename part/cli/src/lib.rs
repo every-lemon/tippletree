@@ -7,7 +7,9 @@ pub mod doctor;
 pub mod env_commands;
 pub mod eval_commands;
 pub mod extension_commands;
+pub mod fix_last_commands;
 pub mod init_commands;
+pub mod local_commands;
 pub mod logging;
 pub mod man;
 pub mod mcp_commands;
@@ -182,6 +184,38 @@ pub struct RunArgs {
         help = "Open a pull request for the workspace changes after a successful run"
     )]
     pub pr: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct FixLastArgs {
+    #[arg(
+        long,
+        help = "Print the recorded failure and prompt without calling a model"
+    )]
+    pub dry_run: bool,
+    #[arg(
+        long,
+        help = "Run the suggested corrected command in the recorded directory"
+    )]
+    pub run: bool,
+    #[arg(long, help = "Emit the explanation and suggestion as JSON")]
+    pub json: bool,
+    #[arg(short, long, help = "Model to use")]
+    pub model: Option<String>,
+    #[arg(long, help = "Provider to use")]
+    pub provider: Option<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct RecordLastArgs {
+    #[arg(long, help = "Exit status of the failed command")]
+    pub exit_code: i32,
+    #[arg(long, help = "Captured output of the failed command")]
+    pub output: Option<String>,
+    #[arg(long, help = "Directory the command ran in")]
+    pub cwd: Option<String>,
+    #[arg(last = true, help = "Failed command and its arguments, after --")]
+    pub command: Vec<String>,
 }
 
 #[derive(Args, Debug)]
@@ -911,6 +945,24 @@ pub struct BisectArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct RewindArgs {
+    #[arg(long, help = "Session id (defaults to the most recent session)")]
+    pub session: Option<String>,
+    #[arg(long, help = "List turns without rewinding anything")]
+    pub list: bool,
+    #[arg(
+        long,
+        help = "Turn to rewind to: keeps this turn and drops later ones (0 drops every turn)"
+    )]
+    pub turn: Option<usize>,
+    #[arg(
+        long,
+        help = "Leave workspace files untouched and only rewind the conversation"
+    )]
+    pub no_files: bool,
+}
+
+#[derive(Args, Debug)]
 pub struct SnapshotArgs {
     #[command(subcommand)]
     pub action: Option<SnapshotAction>,
@@ -972,6 +1024,18 @@ pub struct UsageArgs {
     )]
     pub days: u64,
     #[arg(long, help = "Emit usage totals as JSON")]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct StatsArgs {
+    #[arg(
+        long,
+        default_value_t = 30,
+        help = "Days to include in the spend and token analytics"
+    )]
+    pub days: u64,
+    #[arg(long, help = "Emit the analytics as JSON")]
     pub json: bool,
 }
 
@@ -1074,6 +1138,28 @@ pub struct InitArgs {
     pub force: bool,
 }
 
+#[derive(Args, Debug)]
+pub struct LocalArgs {
+    #[command(subcommand)]
+    pub action: Option<LocalAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum LocalAction {
+    #[command(about = "Probe the local model server and show GPU offload settings")]
+    Status {
+        #[arg(long, help = "Print the status as JSON")]
+        json: bool,
+    },
+    #[command(about = "Start the local server with the configured GPU offload flags")]
+    Launch {
+        #[arg(long, help = "Print the server command without starting it")]
+        dry_run: bool,
+    },
+    #[command(about = "Point the default provider and model at the local server")]
+    Use,
+}
+
 #[derive(Subcommand, Debug)]
 pub enum Command {
     #[command(about = "Initialize project or global TippleTree files")]
@@ -1102,6 +1188,8 @@ pub enum Command {
     Protect(ProtectArgs),
     #[command(about = "Show usage totals by day, model, and provider")]
     Usage(UsageArgs),
+    #[command(about = "Show cost analytics: spend, tokens, and models over time")]
+    Stats(StatsArgs),
     #[command(
         about = "Audit dependencies for known vulnerabilities (cargo audit, npm audit, pip-audit)"
     )]
@@ -1116,6 +1204,8 @@ pub enum Command {
     Config(ConfigArgs),
     #[command(about = "List, add, remove, or test MCP servers")]
     Mcp(McpArgs),
+    #[command(about = "Inspect or launch a local Ollama or llama.cpp model server")]
+    Local(LocalArgs),
     #[command(about = "List or show built-in and user-defined agents")]
     Agent(AgentArgs),
     #[command(about = "Diagnose the installation and environment")]
@@ -1124,6 +1214,10 @@ pub enum Command {
     Hooks(HooksArgs),
     #[command(about = "List or revert file checkpoints")]
     Undo(UndoArgs),
+    #[command(
+        about = "List session turns or rewind the workspace and conversation to an earlier turn"
+    )]
+    Rewind(RewindArgs),
     #[command(about = "Create, list, restore, or delete workspace snapshots")]
     Snapshot(SnapshotArgs),
     #[command(about = "Bisect git history to find the commit that introduced a failure")]
@@ -1156,6 +1250,15 @@ pub enum Command {
     Attach(AttachArgs),
     #[command(about = "Run the second-opinion review gate on the working-tree diff")]
     Review(ReviewArgs),
+    #[command(about = "Explain the last failed shell command and propose a corrected command")]
+    FixLast(FixLastArgs),
+    #[command(about = "Record a failed shell command for `tipple fix-last`")]
+    RecordLast(RecordLastArgs),
+    #[command(about = "Print the shell hook that records failed commands for `tipple fix-last`")]
+    ShellHook {
+        #[arg(help = "Shell to print the hook for: bash, zsh, or fish")]
+        shell: String,
+    },
     #[command(about = "Start the JSON-RPC app-server on stdin/stdout")]
     Serve(ServeArgs),
     #[command(about = "List or set TUI keybindings")]
@@ -4026,6 +4129,86 @@ fn undo_command(args: UndoArgs) -> Output {
     }
 }
 
+fn format_turns(turns: &[tipple_session::SessionTurn]) -> String {
+    if turns.is_empty() {
+        return "no turns in this session\n".to_string();
+    }
+    let mut out = String::new();
+    for turn in turns {
+        out.push_str(&format!(
+            "{:>3}  {}  {:>3} msgs  {}\n",
+            turn.index,
+            format_timestamp(turn.ts),
+            turn.messages,
+            turn.preview
+        ));
+    }
+    out
+}
+
+fn rewind_command(args: RewindArgs) -> Output {
+    let store = tipple_session::SessionStore::default_store();
+    let session_id = match &args.session {
+        Some(id) => id.clone(),
+        None => match store.list() {
+            Ok(summaries) => match summaries.first() {
+                Some(summary) => summary.id.clone(),
+                None => return Output::ok("no sessions found\n".to_string()),
+            },
+            Err(err) => return Output::error(format!("tipple rewind: {err}")),
+        },
+    };
+    let session = match store.open(&session_id) {
+        Ok(session) => session,
+        Err(err) => return Output::error(format!("tipple rewind: {err}")),
+    };
+    let turns = match session.turns() {
+        Ok(turns) => turns,
+        Err(err) => return Output::error(format!("tipple rewind: {err}")),
+    };
+    let Some(target) = args.turn else {
+        return Output::ok(format_turns(&turns));
+    };
+    if args.list {
+        return Output::ok(format_turns(&turns));
+    }
+    let outcome = match session.rewind_to_turn(target) {
+        Ok(outcome) => outcome,
+        Err(err) => return Output::error(format!("tipple rewind: {err}")),
+    };
+    if outcome.removed_messages == 0 {
+        return Output::ok(format!(
+            "session {session_id} has nothing after turn {target}: {} turn(s) kept\n",
+            outcome.kept_turns
+        ));
+    }
+    let mut reverted = Vec::new();
+    if !args.no_files {
+        if let Some(cutoff) = outcome.cutoff_ts {
+            let checkpoints = tipple_tools::CheckpointStore::default_state();
+            match checkpoints.revert_after(&session_id, cutoff) {
+                Ok(records) => reverted = records,
+                Err(err) => return Output::error(format!("tipple rewind: {err}")),
+            }
+        }
+    }
+    let mut out = format!(
+        "rewound session {session_id} to turn {}: removed {} message(s) from {} turn(s), reverted {} file checkpoint(s)\n",
+        outcome.kept_turns,
+        outcome.removed_messages,
+        outcome.removed_turns,
+        reverted.len()
+    );
+    for record in &reverted {
+        if record.existed {
+            out.push_str(&format!("  restored {} (#{})\n", record.path, record.id));
+        } else {
+            out.push_str(&format!("  removed {} (#{})\n", record.path, record.id));
+        }
+    }
+    Output::ok(out)
+}
+
 pub fn format_skills(skills: &[tipple_config::SkillDefinition], project_dir: &Path) -> String {
     if skills.is_empty() {
         return "no skills loaded\n".to_string();
@@ -4640,6 +4823,22 @@ fn usage_command(args: UsageArgs) -> Output {
     }
 }
 
+fn stats_command(args: StatsArgs) -> Output {
+    let days = args.days.max(1) as usize;
+    let view = match tipple_tui::stats::load_default(days) {
+        Ok(view) => view,
+        Err(err) => return Output::error(format!("tipple: stats: {err}")),
+    };
+    if args.json {
+        match serde_json::to_string_pretty(&tipple_tui::stats::stats_json(&view)) {
+            Ok(json) => Output::ok(format!("{json}\n")),
+            Err(err) => Output::error(format!("tipple: stats: {err}")),
+        }
+    } else {
+        Output::ok(format!("{}\n", tipple_tui::stats::format_stats(&view)))
+    }
+}
+
 async fn audit_command(args: AuditArgs, cwd: Option<PathBuf>) -> Output {
     let directory =
         cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
@@ -4994,11 +5193,13 @@ pub fn execute(cli: Cli) -> Output {
         },
 
         Some(Command::Usage(args)) => usage_command(args),
+        Some(Command::Stats(args)) => stats_command(args),
         Some(Command::Audit(args)) => with_runtime(audit_command(args, cli.cwd.clone())),
         Some(Command::Worklog(args)) => worklog_command(args),
         Some(Command::Memory(args)) => memory_command(args),
         Some(Command::Hooks(args)) => with_runtime(hooks_command(args)),
         Some(Command::Undo(args)) => undo_command(args),
+        Some(Command::Rewind(args)) => rewind_command(args),
         Some(Command::Snapshot(args)) => snapshot_command(args),
         Some(Command::Bisect(args)) => with_runtime(bisect_command(args)),
         Some(Command::Skills(args)) => skills_command(args),
@@ -5015,6 +5216,11 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Env(args)) => env_commands::env_command(args),
         Some(Command::Attach(args)) => attach_commands::attach_command(args),
         Some(Command::Review(args)) => with_runtime(review_command(args)),
+        Some(Command::FixLast(args)) => {
+            with_runtime(fix_last_commands::fix_last_command(args, demo))
+        }
+        Some(Command::RecordLast(args)) => fix_last_commands::record_last_command(args),
+        Some(Command::ShellHook { shell }) => fix_last_commands::shell_hook_command(&shell),
         Some(Command::Pr(args)) => pr_command(args, cli.cwd.clone()),
         Some(Command::Ci(args)) => ci_command(args, cli.cwd.clone()),
         Some(Command::Issue(args)) => with_runtime(issue_command(args, cli.cwd.clone())),
@@ -5027,6 +5233,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Update(args)) => with_runtime(update_command(args)),
         Some(Command::Config(args)) => config_command(args),
         Some(Command::Mcp(args)) => with_runtime(mcp_commands::mcp_command(args)),
+        Some(Command::Local(args)) => with_runtime(local_commands::local_command(args)),
         Some(Command::Agent(args)) => agent_commands::agent_command(args),
         Some(Command::Notify(args)) => notify::notify_command(args),
         Some(Command::Doctor) => {
@@ -5843,6 +6050,41 @@ mod tests {
     }
 
     #[test]
+    fn rewind_args_parse_and_turn_rows_format() {
+        let cli = Cli::try_parse_from(["tipple", "rewind", "--turn", "2", "--session", "abc"])
+            .expect("parse rewind");
+        match cli.command {
+            Some(Command::Rewind(args)) => {
+                assert_eq!(args.turn, Some(2));
+                assert_eq!(args.session.as_deref(), Some("abc"));
+                assert!(!args.list);
+                assert!(!args.no_files);
+            }
+            _ => panic!("expected rewind"),
+        }
+        let list = Cli::try_parse_from(["tipple", "rewind", "--list", "--no-files"])
+            .expect("parse rewind list");
+        match list.command {
+            Some(Command::Rewind(args)) => {
+                assert!(args.list);
+                assert!(args.no_files);
+            }
+            _ => panic!("expected rewind list"),
+        }
+        let turns = vec![tipple_session::SessionTurn {
+            index: 1,
+            ts: 1_700_000_000_000,
+            preview: "fix parser".to_string(),
+            messages: 3,
+        }];
+        let formatted = format_turns(&turns);
+        assert!(formatted.contains("1  "));
+        assert!(formatted.contains("3 msgs"));
+        assert!(formatted.contains("fix parser"));
+        assert!(format_turns(&[]).contains("no turns"));
+    }
+
+    #[test]
     fn skills_args_parse_and_formats_list_rows() {
         let parsed = Cli::try_parse_from(["tipple", "skills", "show", "reviewer"])
             .expect("parse skills show");
@@ -6321,6 +6563,27 @@ mod tests {
         assert!(json.contains("\"session_id\": \"abc123\""));
         assert!(json.contains("\"score\": 1.5"));
     }
+    #[test]
+    fn stats_args_parse_days_and_json_flag() {
+        let parsed =
+            Cli::try_parse_from(["tipple", "stats", "--days", "14", "--json"]).expect("stats");
+        match parsed.command {
+            Some(Command::Stats(args)) => {
+                assert_eq!(args.days, 14);
+                assert!(args.json);
+            }
+            _ => panic!("expected stats args"),
+        }
+        let defaults = Cli::try_parse_from(["tipple", "stats"]).expect("stats default");
+        match defaults.command {
+            Some(Command::Stats(args)) => {
+                assert_eq!(args.days, 30);
+                assert!(!args.json);
+            }
+            _ => panic!("expected stats args"),
+        }
+    }
+
     #[test]
     fn usage_args_parse_days_and_json_flag() {
         let parsed =

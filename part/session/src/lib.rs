@@ -14,8 +14,9 @@ pub use recovery::{
     detect_interrupted, repair_interrupted, InterruptedTurn, INTERRUPTED_TOOL_MESSAGE,
 };
 pub use store::{
-    Session, SessionEvent, SessionExport, SessionInspection, SessionMeta, SessionSearchFilter,
-    SessionSearchResult, SessionState, SessionStore, SessionSummary, SessionTodo,
+    RewindOutcome, Session, SessionEvent, SessionExport, SessionInspection, SessionMeta,
+    SessionSearchFilter, SessionSearchResult, SessionState, SessionStore, SessionSummary,
+    SessionTodo, SessionTurn,
 };
 pub use worklog::{
     format_duration, format_entries, format_entry_line, format_summary, format_timestamp,

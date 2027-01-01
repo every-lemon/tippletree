@@ -133,6 +133,24 @@ impl CheckpointStore {
         Ok(reverted)
     }
 
+    pub fn revert_after(
+        &self,
+        session: &str,
+        timestamp: u64,
+    ) -> Result<Vec<CheckpointRecord>, CheckpointError> {
+        let records = self.list(session)?;
+        let (kept, reverted): (Vec<CheckpointRecord>, Vec<CheckpointRecord>) = records
+            .into_iter()
+            .partition(|record| record.timestamp < timestamp);
+        for record in reverted.iter().rev() {
+            restore_record(record)?;
+        }
+        if !reverted.is_empty() {
+            self.save(session, &kept)?;
+        }
+        Ok(reverted)
+    }
+
     fn save(&self, session: &str, records: &[CheckpointRecord]) -> Result<(), CheckpointError> {
         fs::create_dir_all(&self.root).map_err(|err| CheckpointError::Io(err.to_string()))?;
         let path = self.session_path(session);
@@ -218,6 +236,45 @@ mod tests {
         assert_eq!(reverted.len(), 1);
         assert_eq!(fs::read_to_string(&file).unwrap(), "one");
         assert!(store.list("session-1").unwrap().is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn revert_after_restores_only_later_records() {
+        let dir = temp_dir("after");
+        let store = CheckpointStore::new(dir.join("state"));
+        let file = dir.join("file.txt");
+        fs::write(&file, "v4").unwrap();
+        let path = file.to_string_lossy().to_string();
+        let record = |id: u64, timestamp: u64, prior: &str| CheckpointRecord {
+            id,
+            session: "session-3".to_string(),
+            tool_call_id: format!("call-{id}"),
+            tool: "write".to_string(),
+            path: path.clone(),
+            timestamp,
+            existed: true,
+            prior_content: Some(prior.to_string()),
+        };
+        store
+            .save(
+                "session-3",
+                &[
+                    record(1, 1000, "v1"),
+                    record(2, 2000, "v2"),
+                    record(3, 3000, "v3"),
+                ],
+            )
+            .unwrap();
+        let reverted = store.revert_after("session-3", 3000).unwrap();
+        assert_eq!(reverted.len(), 1);
+        assert_eq!(reverted[0].id, 3);
+        assert_eq!(fs::read_to_string(&file).unwrap(), "v3");
+        assert_eq!(store.list("session-3").unwrap().len(), 2);
+        let reverted = store.revert_after("session-3", 0).unwrap();
+        assert_eq!(reverted.len(), 2);
+        assert_eq!(fs::read_to_string(&file).unwrap(), "v1");
+        assert!(store.list("session-3").unwrap().is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
 

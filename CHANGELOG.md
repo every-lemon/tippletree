@@ -5,9 +5,19 @@
 First release of TippleTree, a terminal coding agent.
 
 ### CLI
+- "Fix my last command" shell helper: the shell tool records failing commands
+  to `<state dir>/last-error.json` and `tipple fix-last [--dry-run] [--run]
+  [--json]` explains the failure and proposes a corrected command; `tipple
+  record-last` and `tipple shell-hook bash|zsh|fish` capture failures from a
+  real terminal.
 - Consensus edits: `[second_opinion] consensus = true` gates `write`, `edit`, and `apply_patch` (configurable via `consensus_tools`) on approval from a different reviewer model route before the tool runs, returning the rejection reason to the agent; `block_on_unavailable` controls fail-closed behavior when no reviewer route is reachable.
 - Offline mode: `--offline`, `TIPPLETREE_OFFLINE=1`, or `[general] offline = true` refuses network tools (`web_search`, `web_fetch`, issue tracker), disables update checks, and allows only local model providers (`ollama` or a localhost `base_url`); `tipple config set general.offline true` edits the setting.
 - Update channels: `[general] update_channel = "stable" | "beta" | "nightly"` (edited with `tipple config set general.update_channel`) and `tipple update --channel <name>` select which GitHub releases the updater and TUI update notice consider; `stable` accepts published releases only, `beta` adds `-beta`/`-rc` pre-releases, and `nightly` accepts nightly pre-releases too.
+
+- `tipple stats [--days N] [--json]` cost analytics over the usage ledger:
+  spend, input/output and cache tokens, requests, distinct sessions, cost and
+  token averages, the peak day, a daily spend series with bars, and model and
+  provider shares for the rolling window (default 30 days).
 
 - Commit style learning: `tipple commit-style [--limit n] [--suggest path...] [--write] [--json]`
   analyses non-merge history for conventional commits, house prefixes (`Added
@@ -54,6 +64,15 @@ First release of TippleTree, a terminal coding agent.
   `tipple keys preset list|<name>|default`; function keys `f1`–`f12` are
   accepted in chords, and `tipple config set keys.preset <name>` validates the
   preset name.
+- Local model support: the keyless `llamacpp` provider joins `ollama` for
+  llama.cpp `llama-server` and Ollama servers, with a `[local]` config table
+  (`runtime`, `base_url`, `model`, `model_path`, `binary`, `gpu_layers`,
+  `ctx_size`, `threads`, `flash_attn`, `extra_args`) that sets the local
+  endpoint and GPU offload flags; `tipple local status [--json]` probes the
+  server and shows models, loaded VRAM, and offload settings, `tipple local
+  launch [--dry-run]` starts `llama-server` with `-ngl`, `--ctx-size`, `-t`,
+  and `--flash-attn` (or `ollama serve` with `OLLAMA_HOST`), and `tipple local
+  use` routes the default provider and model at the local server.
 - `tipple commit` with a built-in secret scan: blocks commits when the staged
   diff contains AWS keys, GitHub/Slack/Stripe/OpenAI/Anthropic/Google/npm
   tokens, JWTs, private key blocks, or high-entropy `password`/`token`/`secret`
@@ -307,6 +326,12 @@ First release of TippleTree, a terminal coding agent.
   resolve workspace file dependencies (Rust `use`/`mod`, relative TS imports,
   Python imports, Go package imports), and rank files by PageRank centrality
   over the dependency graph; documented in docs/repo-map.md.
+- Undo-aware sessions: `tipple rewind --list` lists a session's turns and
+  `tipple rewind --turn <n>` rewinds it to the end of turn `n` in one step,
+  dropping later messages, reverting every file checkpoint captured after that
+  turn (new `CheckpointStore::revert_after`), and appending a `session_rewind`
+  event; `--no-files` rewinds the conversation only and `--turn 0` rewinds
+  before the first turn; documented in docs/commands.md.
 - Tool output compression: the agent loop saves any tool result over
   `[tools.tool_output] max_chars` (default 20,000) to the `tool-output` state
   directory and hands the model a head/tail summary with the omitted line and
