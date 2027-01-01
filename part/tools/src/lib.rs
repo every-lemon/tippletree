@@ -8,6 +8,7 @@ pub mod ci_watch;
 pub mod commit;
 pub mod custom;
 pub mod dap;
+pub mod fix_loop;
 pub mod git_ops;
 pub mod issues;
 pub mod lsp_support;

@@ -157,6 +157,11 @@ writes `config.toml` for you.
   Rust, TypeScript/JavaScript, Python, and Go) and `ast_edit` (capture-based
   replacements and identifier renames with preview), see
   [docs/ast.md](docs/ast.md).
+- Fix-the-build loop: the `fix_build` tool runs the project build check,
+  applies the project's auto-fixer (cargo fix, eslint --fix, ruff --fix,
+  gofmt), and repeats until the build is clean, the error signature stops
+  changing, or the attempt cap is reached; see
+  [docs/fix-build.md](docs/fix-build.md).
 - Test runner integration: the `test_run` tool detects cargo, go, vitest,
   jest, npm, and pytest runners, applies name filters, and returns
   structured pass/fail counts with failing test names, files, lines, and
@@ -309,6 +314,7 @@ markdown answer.
 - [docs/jobs.md](docs/jobs.md) — background jobs: tool, CLI, TUI panel, and app-server events
 - [docs/packages.md](docs/packages.md) — package manager tools for cargo, npm/pnpm/yarn, and pip/uv
 - [docs/testing.md](docs/testing.md) — test runner detection and the structured `test_run` tool
+- [docs/fix-build.md](docs/fix-build.md) — the `fix_build` loop over build checks and auto-fixers
 - [docs/safeguard.md](docs/safeguard.md) — the built-in Safeguard safety layer for offensive security requests
 - [docs/safe-mode.md](docs/safe-mode.md) — safe mode for untrusted repositories: no network, no installs, confined writes
 - [docs/env.md](docs/env.md) — environment recipes in `.tippletree/env.md` and `tipple env`
