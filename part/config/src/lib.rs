@@ -9,6 +9,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 pub mod agents;
 pub mod commands;
 pub mod context;
+pub mod env_recipe;
 pub mod frontmatter;
 pub mod hooks;
 pub mod install;
@@ -24,6 +25,9 @@ pub use commands::{
     CommandLoader, CommandResolver, CommandTemplate,
 };
 pub use context::{ConfigLoader, ContextBundle, ContextDocument, ContextLoader, ContextScope};
+pub use env_recipe::{
+    parse_env_recipes, EnvRecipe, EnvRecipes, ENV_RECIPE_DIR, ENV_RECIPE_FILE, MAX_RECIPES,
+};
 pub use hooks::{HookEntry, HookEvent, HooksConfig, HOOK_EVENTS};
 pub use install::{
     install_plugin_repo, install_skill_repo, list_plugins, remove_plugin, remove_skill,
@@ -525,11 +529,22 @@ impl Default for AutoPrConfig {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BudgetConfig {
     pub session_usd: Option<f64>,
     pub daily_usd: Option<f64>,
+    pub warn_at: Vec<f64>,
+}
+
+impl Default for BudgetConfig {
+    fn default() -> Self {
+        Self {
+            session_usd: None,
+            daily_usd: None,
+            warn_at: vec![0.8],
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -680,6 +695,9 @@ pub struct SecondOpinionConfig {
     pub blocking_severities: Vec<String>,
     pub timeout_secs: u64,
     pub fallback: Vec<ModelRouteConfig>,
+    pub consensus: bool,
+    pub consensus_tools: Vec<String>,
+    pub block_on_unavailable: bool,
 }
 
 impl Default for SecondOpinionConfig {
@@ -693,6 +711,13 @@ impl Default for SecondOpinionConfig {
             blocking_severities: vec!["critical".to_string(), "high".to_string()],
             timeout_secs: 45,
             fallback: Vec::new(),
+            consensus: false,
+            consensus_tools: vec![
+                "write".to_string(),
+                "edit".to_string(),
+                "apply_patch".to_string(),
+            ],
+            block_on_unavailable: false,
         }
     }
 }
