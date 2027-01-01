@@ -593,7 +593,9 @@ mod tests {
         assert_eq!(report.base, "HEAD~1");
         assert_eq!(report.head, "HEAD");
         assert_eq!(report.internal_files, 1);
-        assert!(report.summary.contains("0 breaking, 0 additive, 1 changed files"));
+        assert!(report
+            .summary
+            .contains("0 breaking, 0 additive, 1 changed files"));
 
         let explicit = compare_refs(
             &dir,
