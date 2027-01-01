@@ -229,9 +229,7 @@ mod tests {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(
             &path,
-            "{\"ts\":1,\"kind\":\"tool\",\"name\":\"shell\"}\
-not json\
-\n{\"ts\":2,\"kind\":\"tool\",\"name\":\"read\"}\n",
+            "{\"ts\":1,\"kind\":\"tool\",\"name\":\"shell\"}\nnot json\n\n{\"ts\":2,\"kind\":\"tool\",\"name\":\"read\"}\n",
         )
         .unwrap();
         let events = telemetry.events();
