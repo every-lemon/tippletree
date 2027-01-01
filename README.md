@@ -264,7 +264,10 @@ writes `config.toml` for you.
   `crash-*.log` report with a printed path, and `tipple doctor` lists the log
   directory and last crash.
 - Transcript find (`Ctrl+F`, `n/N` to jump) and visual copy mode (`v` in
-  transcript focus, copied with OSC 52 — no external clipboard tool).
+  transcript focus, copied with OSC 52 — no external clipboard tool); the
+  explain hotkey (`Ctrl+Shift+E`, `/explain [text]`, or `e` in visual mode)
+  sends selected transcript blocks, the composer draft, or the last tool
+  command to the agent in an "Explain this" prompt.
 - Five built-in themes plus custom TOML themes loaded from
   `~/.config/tippletree/themes/` and `.tippletree/themes/` (project overrides
   user; a starter template is written on first use; `tipple themes list` shows

@@ -26,6 +26,11 @@ First release of TippleTree, a terminal coding agent.
   workspace by ignoring `allow_path` exceptions for writes and checking shell
   redirects and file-writing commands; subagents inherit the mode; documented
   in docs/safe-mode.md.
+- Explain hotkey: `Ctrl+Shift+E` (or `/explain [text]`, or `e` in visual mode)
+  sends the selected transcript blocks, the composer draft, or the last tool
+  command to the agent as an "Explain this" prompt, fenced as code; while a
+  turn is streaming the prompt is placed in the composer, and the keybinding is
+  remappable as `explain_selection`.
 - Environment recipes: `.tippletree/env.md` markdown recipes (level-2 headings
   with fenced shell steps and descriptions) load from the workspace or nearest
   ancestor, are listed compactly in the agent system prompt, and are exposed
