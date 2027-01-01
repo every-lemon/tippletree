@@ -348,7 +348,8 @@ fn percent_decode(value: &str) -> String {
     let mut index = 0;
     while index < bytes.len() {
         if bytes[index] == b'%' && index + 2 < bytes.len() {
-            if let Ok(byte) = u8::from_str_radix(&value[index + 1..index + 3], 16) {
+            let hex = std::str::from_utf8(&bytes[index + 1..index + 3]).unwrap_or("");
+            if let Ok(byte) = u8::from_str_radix(hex, 16) {
                 decoded.push(byte);
                 index += 3;
                 continue;
@@ -469,5 +470,12 @@ mod tests {
         let output = tool.execute(json!({"query": "rust"}), &ctx).await.unwrap();
         assert!(output.is_error);
         assert!(output.content.contains("offline mode"));
+    }
+
+    #[test]
+    fn percent_decode_handles_multibyte_after_percent() {
+        assert_eq!(percent_decode("a%x\u{e9}"), "a%x\u{e9}");
+        assert_eq!(percent_decode("%E2%9C%93"), "\u{2713}");
+        assert_eq!(percent_decode("hello+world"), "hello world");
     }
 }
