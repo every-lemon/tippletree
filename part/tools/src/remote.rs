@@ -378,6 +378,14 @@ pub fn format_status(status: &RemoteStatus) -> String {
     out
 }
 
+fn is_safe_transport_arg(value: &str) -> bool {
+    !value.is_empty()
+        && value.chars().all(|ch| {
+            ch.is_ascii_alphanumeric()
+                || matches!(ch, '/' | '-' | '_' | '.' | ':' | '=' | ',' | '@')
+        })
+}
+
 fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
@@ -748,7 +756,11 @@ pub async fn sync_workspace(
         let mut command = String::from("ssh");
         for arg in ssh_base_args(config) {
             command.push(' ');
-            command.push_str(&shell_quote(&arg));
+            if is_safe_transport_arg(&arg) {
+                command.push_str(&arg);
+            } else {
+                command.push_str(&shell_quote(&arg));
+            }
         }
         command
     };
