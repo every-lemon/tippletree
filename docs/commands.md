@@ -145,6 +145,23 @@ for `allow_once`, `always`, or `deny`; nothing is auto-allowed. See
 [server-protocol.md](server-protocol.md) for the full method and notification
 reference.
 
+## HTML transcript export
+
+`tipple sessions export <id> --format html [-o file]` writes a single
+self-contained HTML file for a saved session, styled with the active theme's
+colours. It contains inline CSS only (no external fonts, scripts, or URLs):
+user/assistant turns, collapsible reasoning blocks, tool calls with status
+and output, highlighted code blocks, and a token/cost footer under the
+TippleTree header.
+
+```sh
+tipple sessions export abc123 --format html -o session.html
+```
+
+In the TUI, `/export html` writes `tipple-transcript.html` in the workspace,
+and `/export path/to/file.html` writes HTML to that path (`.md` or no
+argument still writes markdown).
+
 ## `tipple keys [list]` / `tipple keys set <action> <chord>`
 
 `tipple keys list` (or `tipple keys`) prints every TUI keybinding action with

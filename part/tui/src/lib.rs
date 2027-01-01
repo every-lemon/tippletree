@@ -1,6 +1,7 @@
 pub mod app;
 pub mod core;
 pub mod demo;
+pub mod export_html;
 pub mod fileopen;
 pub mod keymap;
 pub mod search;

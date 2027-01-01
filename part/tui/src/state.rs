@@ -45,7 +45,7 @@ pub const COMMANDS: [(&str, &str); 28] = [
     ("/copy", "Copy the last assistant reply"),
     ("/undo", "Revert the most recent checkpoint"),
     ("/tool", "Expand the last tool output"),
-    ("/export", "Write the transcript as markdown"),
+    ("/export", "Write the transcript as markdown or HTML (`/export html`)"),
     ("/diff", "Open the diff panel for workspace changes"),
     ("/compact", "Compact the conversation now"),
     ("/model", "Switch the active model"),
@@ -1710,18 +1710,26 @@ impl TuiState {
     }
 
     fn export_transcript(&mut self, argument: &str) {
-        let path = if argument.trim().is_empty() {
+        let mut path = if argument.trim().is_empty() {
             "tipple-transcript.md".to_string()
         } else {
             argument.trim().to_string()
         };
-        let markdown = self.transcript_markdown();
+        if path.eq_ignore_ascii_case("html") {
+            path = "tipple-transcript.html".to_string();
+        }
+        let wants_html = path.to_ascii_lowercase().ends_with(".html");
+        let contents = if wants_html {
+            crate::export_html::render_transcript_html(self, &self.theme)
+        } else {
+            self.transcript_markdown()
+        };
         let resolved = if std::path::Path::new(&path).is_absolute() || self.cwd.is_empty() {
             std::path::PathBuf::from(&path)
         } else {
             std::path::Path::new(&self.cwd).join(&path)
         };
-        match std::fs::write(&resolved, markdown) {
+        match std::fs::write(&resolved, contents) {
             Ok(()) => {
                 self.messages.push(Message::new(
                     Role::System,
@@ -7476,5 +7484,36 @@ mod tests {
         assert_eq!(state.session_tabs.len(), 1);
     }
 
+    #[test]
+    fn export_command_writes_html_transcript() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-export-html-{}-{}",
+            std::process::id(),
+            now_millis()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut state = TuiState::new();
+        state.cwd = dir.display().to_string();
+        state.messages
+            .push(Message::new(Role::User, "hello <world>"));
+        typed(&mut state, "/export html");
+        state.apply(key(KeyCode::Enter));
+        let path = dir.join("tipple-transcript.html");
+        let html = std::fs::read_to_string(&path).expect("html export written");
+        assert!(html.starts_with("<!DOCTYPE html>"));
+        assert!(html.contains("TippleTree"));
+        assert!(html.contains("hello &lt;world&gt;"));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut state = TuiState::new();
+        state.cwd = std::env::temp_dir().display().to_string();
+        let custom = state.cwd.clone() + "/tipple-custom-export-test.html";
+        typed(&mut state, "/export tipple-custom-export-test.html");
+        state.apply(key(KeyCode::Enter));
+        let html = std::fs::read_to_string(&custom).unwrap();
+        assert!(html.contains("<!DOCTYPE html>"));
+        let _ = std::fs::remove_file(&custom);
+    }
+
 }
+
 
