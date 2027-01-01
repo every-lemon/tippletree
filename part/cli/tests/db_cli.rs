@@ -244,7 +244,7 @@ CREATE INDEX idx_posts_title ON posts (title);
     );
     assert!(applied.status.success(), "{}", stderr(&applied));
     assert!(
-        stdout(&applied).contains("applied 3 statement(s)"),
+        stdout(&applied).contains("applied 4 statement(s)"),
         "{}",
         stdout(&applied)
     );
