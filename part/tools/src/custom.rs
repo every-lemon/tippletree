@@ -144,8 +144,8 @@ impl Tool for CustomTool {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true)
-            .process_group(0)
             .env_clear();
+        crate::process::isolate_process_group(&mut command);
         for (key, value) in self.sandbox.scrubbed_env() {
             command.env(key, value);
         }
