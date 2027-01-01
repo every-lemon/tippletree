@@ -433,6 +433,7 @@ pub(crate) fn rerun_watch(
         if !tail.trim().is_empty() {
             emit(&tail);
         }
+        snapshot = snapshot_tree(&options.root);
         if options.max_runs > 0 && runs >= options.max_runs {
             return Ok((runs, last_green));
         }
@@ -615,6 +616,62 @@ mod tests {
         assert!(
             lines.iter().any(|line| line.contains("run 1 pass")),
             "{lines:?}"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rerun_watch_ignores_files_written_by_the_command_itself() {
+        let root = temp_root("self-output");
+        fs::write(root.join("a.txt"), "one").unwrap();
+        let first_writer_root = root.clone();
+        let first_writer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(60));
+            fs::write(first_writer_root.join("a.txt"), "two").unwrap();
+        });
+        let second_writer_root = root.clone();
+        let second_writer = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            fs::write(second_writer_root.join("b.txt"), "external").unwrap();
+        });
+        let run_root = root.clone();
+        let mut calls = 0usize;
+        let mut run = |_command: &str| {
+            calls += 1;
+            fs::write(run_root.join("build-output.txt"), format!("run {calls}")).unwrap();
+            CommandOutcome {
+                success: true,
+                code: Some(0),
+                output: String::new(),
+                timed_out: false,
+            }
+        };
+        let mut lines: Vec<String> = Vec::new();
+        let options = RerunOptions {
+            command: "cargo test".to_string(),
+            root: root.clone(),
+            debounce_ms: 10,
+            poll_ms: 10,
+            max_runs: 2,
+            clear: false,
+        };
+        let (runs, _green) =
+            rerun_watch(&options, &mut run, &mut |line| lines.push(line.to_string()))
+                .expect("rerun watch");
+        first_writer.join().unwrap();
+        second_writer.join().unwrap();
+        assert_eq!(runs, 2);
+        assert_eq!(calls, 2);
+        let changes: Vec<&String> = lines
+            .iter()
+            .filter(|line| line.contains("watch: change in "))
+            .collect();
+        assert_eq!(changes.len(), 2, "{lines:?}");
+        assert!(changes[0].contains("a.txt"), "{lines:?}");
+        assert!(changes[1].contains("b.txt"), "{lines:?}");
+        assert!(
+            !changes[1].contains("build-output.txt"),
+            "the command's own output retriggered a run: {lines:?}"
         );
         let _ = fs::remove_dir_all(&root);
     }
