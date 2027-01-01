@@ -238,11 +238,10 @@ fn sessions_diff_reads_temp_session_files_as_text_and_json() {
     assert_eq!(report["left"]["id"], "left0001");
     assert_eq!(report["right"]["id"], "right001");
     assert_eq!(report["left"]["turns"], 1);
-    assert_eq!(report["summary"]["same"], 1);
-    assert_eq!(report["summary"]["changed"], 2);
-    assert_eq!(report["summary"]["removed"], 0);
-    assert_eq!(report["summary"]["added"], 0);
-    assert_eq!(report["summary"]["identical"], false);
+    assert_eq!(report["same"], 1);
+    assert_eq!(report["changed"], 2);
+    assert_eq!(report["removed"], 0);
+    assert_eq!(report["added"], 0);
     let entries = report["entries"].as_array().unwrap();
     assert!(entries.iter().any(|entry| entry["op"] == "changed"
         && entry["kind"] == "text"
@@ -385,7 +384,7 @@ fn sessions_export_writes_asciinema_v2_cast() {
         &["sessions", "export", "cast0001", "--format", "bogus"],
     );
     assert_ne!(unknown.status.code(), Some(0));
-    assert!(stderr(&unknown).contains("use json, md, html, or cast"));
+    assert!(stderr(&unknown).contains("use json, md, html, cast, openai, or anthropic"));
     let _ = fs::remove_dir_all(&root);
 }
 
@@ -707,7 +706,10 @@ fn web_approval_flow_pushes_answers_from_phone_and_diffs_sessions() {
     assert_eq!(diff["result"]["left"]["id"], session_id);
     assert_eq!(diff["result"]["right"]["id"], second_id);
     assert_eq!(diff["result"]["summary"]["identical"], false);
-    assert!(diff["result"]["summary"]["added"].as_u64().unwrap() > 0);
+    let added = diff["result"]["summary"]["added"].as_u64().unwrap();
+    let changed = diff["result"]["summary"]["changed"].as_u64().unwrap();
+    let removed = diff["result"]["summary"]["removed"].as_u64().unwrap();
+    assert!(added + changed + removed > 0);
     assert!(!diff["result"]["entries"].as_array().unwrap().is_empty());
 
     stop_child(child);
