@@ -417,6 +417,9 @@ First release of TippleTree, a terminal coding agent.
 
 ### TUI
 
+- Side panel file, diff, and job lines wrap at the pane width minus their
+  marker prefix, so long paths keep their first characters instead of running
+  past the border.
 - Notifications and sound: the TUI sends an OSC 777 desktop notification and
   rings the terminal bell when a long turn finishes or a tool approval is
   requested while the terminal is unfocused; `tui.toml` gains `notify_sound`
