@@ -272,6 +272,19 @@ fn redirect_policy(
     })
 }
 
+fn describe_request_error(err: reqwest::Error) -> String {
+    let mut message = format!("request failed: {err}");
+    let mut source = std::error::Error::source(&err);
+    while let Some(cause) = source {
+        let text = cause.to_string();
+        if !message.contains(&text) {
+            message.push_str(&format!(": {text}"));
+        }
+        source = cause.source();
+    }
+    message
+}
+
 pub fn url_host(url: &str) -> Option<String> {
     let parsed = reqwest::Url::parse(url.trim()).ok()?;
     parsed.host_str().map(|host| host.to_ascii_lowercase())
@@ -339,10 +352,7 @@ pub async fn send_with_policy(
         request = request.body(body.clone());
     }
 
-    let response = request
-        .send()
-        .await
-        .map_err(|err| format!("request failed: {err}"))?;
+    let response = request.send().await.map_err(describe_request_error)?;
     let status = response.status().as_u16();
     let final_url = response.url().to_string();
     let mut response_headers = BTreeMap::new();
