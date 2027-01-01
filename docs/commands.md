@@ -332,8 +332,10 @@ tipple --log-level debug doctor
 
 If `tipple` panics, a report with the message, location, version, platform,
 and the recent log tail is written to `<state dir>/logs/crash-<timestamp>.log`
-and the path is printed. `tipple doctor` shows the log directory and the last
-crash file if present.
+and the path is printed. `tipple crash-report` prints the last report, `--path` prints only its path,
+`--list` lists recent reports newest first (`--limit N`, default 5), and
+`--json` emits the report with its path and size. `tipple doctor` shows the
+log directory and the last crash file if present.
 
 ## `tipple themes list`
 
