@@ -7,8 +7,10 @@ rust-version.workspace = true
 
 [dependencies]
 tipple-config.workspace = true
+tipple-jobs.workspace = true
 tipple-loop.workspace = true
 tipple-provider.workspace = true
+tipple-safeguard.workspace = true
 tipple-session.workspace = true
 tipple-tools.workspace = true
 async-trait = "0.1"

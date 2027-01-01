@@ -95,6 +95,22 @@ First release of TippleTree, a terminal coding agent.
   logs directory, and doctor reporting of the log dir and last crash.
 - `tipple themes list` showing built-in and custom themes with their source,
   plus the `themes` starter template written on first use.
+- TippleTree Safeguard: a built-in, deterministic safety layer that blocks
+  offensive security work (password/hash cracking, exploitation tooling,
+  third-party network scanning, malware/ransomware, credential theft and
+  phishing, DDoS) at the user prompt and every tool call; rule-named
+  explanations with legitimate alternatives; base64/hex/leet/Unicode/
+  split-word obfuscation normalization; `[safeguard]` config (`mode`,
+  `authorized_security_testing`, `exempt_hosts`), audit log under the state
+  dir, `tipple safeguard status|check|log`, TUI banner plus confirmation
+  dialog, and app-server `safeguard/blocked` events.
+- Background jobs: shell commands that outlive a turn and a restart, with a
+  file-per-job registry under `<state dir>/jobs/` (id, command, cwd, pid,
+  start/end time, status, exit code, output log), `tipple jobs
+  list|show|attach|kill`, the model-facing `background_jobs` tool
+  (`start`/`list`/`output`/`wait`/`kill`), a TUI Jobs side-panel tab
+  (key `7`) with a running-jobs status-bar chip, and app-server
+  `jobs/list`, `jobs/kill`, and `jobs/update` events.
 
 ### TUI
 
@@ -113,8 +129,8 @@ First release of TippleTree, a terminal coding agent.
   `/help`, `/quit`.
 - Session picker with titles, rename (`r`), delete (`d`), search with
   snippets, and export/import (`e` / `i`).
-- Side panel (`Ctrl+B`) with Files, Diff, Todo, and Usage tabs, refreshed
-  after workspace mutations.
+- Side panel (`Ctrl+B`) with Files, Diff, Todo, Usage, Git, Sessions, and Jobs
+  tabs, refreshed after workspace mutations, plus a background-jobs status chip.
 - Settings overlay (`Ctrl+,`): theme, mouse capture, reduced motion,
   word wrap, notifications, permission mode legend, hooks and skills counts.
 - Transcript find (`Ctrl+F`), visual copy mode (`y` via OSC 52), copy last

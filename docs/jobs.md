@@ -1,0 +1,80 @@
+# Background jobs
+
+Background jobs are shell commands that outlive a turn, the TUI, and even a
+restart of the `tipple` process. They are useful for long builds, test suites,
+watching a server log, or any command the model should kick off without
+blocking its turn.
+
+Each job is stored under `<state dir>/jobs/` (default
+`~/.local/state/tippletree/jobs/`, override with `TIPPLE_JOBS_DIR`):
+
+| File | Contents |
+| --- | --- |
+| `<id>.json` | job record: id, command, cwd, pid, start/end time, status, exit code, log path |
+| `<id>.log` | combined stdout and stderr, appended as the process writes |
+| `<id>.exit` | exit code written by the wrapper when the process finishes |
+
+Jobs are started in their own session (`setsid`) so they keep running when
+the agent exits, and their status is reconciled on read: a missing exit file
+with a dead pid is reported as `lost`. Output is tailed from the log file by
+seeking to the last N bytes, so large logs never load entirely into memory.
+
+## Model tool: `background_jobs`
+
+The model can manage jobs directly with the `background_jobs` tool:
+
+| Action | Arguments | Result |
+| --- | --- | --- |
+| `start` | `command`, optional `cwd` | job id, pid, status, command |
+| `list` | — | every known job, newest first |
+| `output` | `id`, optional `lines` (default 40) | job status plus the output tail |
+| `wait` | `id`, optional `timeout_ms` (default 60000, max 600000) | blocks until the job ends or the timeout expires, then returns status, exit code, and output tail |
+| `kill` | `id` | sends SIGTERM to the job process group, escalating to SIGKILL, then reports `killed` |
+
+`start` respects the active sandbox's cwd checks like the `shell` tool. A
+started job returns immediately; the model can `wait` in the same turn or check
+on it in a later turn.
+
+## CLI: `tipple jobs`
+
+```sh
+tipple jobs list
+tipple jobs show <id> [--tail N]
+tipple jobs attach <id> [--lines N]
+tipple jobs kill <id>
+```
+
+- `list` prints id, status, elapsed time, pid, and command.
+- `show` prints the metadata plus the last `--tail` lines (default 30).
+- `attach` prints the last `--lines` lines (default 20) and then follows the
+  log until the job finishes.
+- `kill` stops a running job and prints its final status.
+
+## TUI
+
+- Press `7` (or open the command palette and choose **Panel: Jobs**) to show
+  the Jobs side-panel tab. It lists every job with a status dot, elapsed time,
+  and command, followed by the newest job's output tail.
+- The status bar shows a `● N jobs` chip while any background job is running.
+- The panel refreshes when opened, after tool activity, and once a second
+  while the TUI is running.
+
+## App-server
+
+`tipple serve` exposes background jobs to editor clients:
+
+- Method `jobs/list` returns `{ "jobs": [ ... ] }`.
+- Method `jobs/kill` with `{ "id": "job-..." }` stops a job and returns it.
+- Notification `jobs/update` carries `{ "jobs": [ ... ] }` and is sent on
+  `initialize` when jobs exist, after `background_jobs` tool calls, on turn
+  completion, and whenever job state changes while the server is idle.
+
+Each job object contains `id`, `command`, `cwd`, `pid`, `status`
+(`running`, `exited`, `killed`, or `lost`), `exitCode`, `startedAtMs`,
+`endedAtMs`, `elapsedMs`, `logPath`, and `running`.
+
+## Related docs
+
+- [Command reference](commands.md)
+- [Server protocol](server-protocol.md)
+- [Configuration reference](configuration.md)

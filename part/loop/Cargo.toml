@@ -8,6 +8,7 @@ rust-version.workspace = true
 [dependencies]
 tipple-config.workspace = true
 tipple-provider.workspace = true
+tipple-safeguard.workspace = true
 tipple-tools.workspace = true
 tipple-sandbox.workspace = true
 tipple-session.workspace = true

@@ -305,6 +305,7 @@ mod tests {
             subagents: Default::default(),
             hooks: Default::default(),
             review: Default::default(),
+            safeguard: Default::default(),
             second_opinion: Default::default(),
             auto_pr: Default::default(),
             pr_review: Default::default(),

@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 
-use serde_json::Value;
+use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot};
 use tipple_config::{
     AgentDefinition, AgentLoader, CommandLoader, CommandResolver, Config, HookEvent, Permission,
@@ -153,6 +153,36 @@ impl ChangeReviewer for ReviewState {
         let rx = self.request(change);
         rx.await
             .unwrap_or_else(|_| ReviewResponse::reject_all(change.hunks.len()))
+    }
+}
+
+struct ApprovalConfirmer {
+    approvals: Arc<ApprovalState>,
+}
+
+#[async_trait::async_trait]
+impl tipple_safeguard::Confirmer for ApprovalConfirmer {
+    async fn confirm(
+        &self,
+        finding: &tipple_safeguard::Finding,
+        surface: tipple_safeguard::Surface,
+        tool: Option<&str>,
+    ) -> bool {
+        let rx = self.approvals.request(
+            "safeguard",
+            &json!({
+                "rule": finding.rule,
+                "category": finding.category.label(),
+                "reason": finding.reason,
+                "alternative": finding.alternative,
+                "surface": surface.label(),
+                "tool": tool
+            }),
+        );
+        match rx.await {
+            Ok(ApprovalDecision::AllowOnce) | Ok(ApprovalDecision::AlwaysAllow) => true,
+            _ => false,
+        }
     }
 }
 
@@ -596,6 +626,19 @@ pub fn agent_event_to_app_events(event: AgentEvent) -> Vec<AppEvent> {
                 vec![AppEvent::TurnError(message)]
             }
         }
+        AgentEvent::SafeguardBlocked {
+            rule,
+            category,
+            message,
+            decision,
+            tool,
+        } => vec![AppEvent::SafeguardBlocked {
+            rule,
+            category,
+            message,
+            decision,
+            tool,
+        }],
     }
 }
 
@@ -634,6 +677,9 @@ fn subagent_text(event: &AgentEvent) -> String {
         AgentEvent::Usage { .. }
         | AgentEvent::ContextUsage { .. }
         | AgentEvent::TurnStarted { .. } => String::new(),
+        AgentEvent::SafeguardBlocked {
+            rule, decision, ..
+        } => format!("\n⚠ safeguard {decision}: {rule}\n"),
         AgentEvent::SecondOpinionStarted { .. }
         | AgentEvent::SecondOpinionReport { .. }
         | AgentEvent::SecondOpinionWarning { .. } => String::new(),
@@ -1059,6 +1105,12 @@ impl Worker {
     fn agent_loop_config(&self, name: &str, tools: &ToolRegistry) -> LoopConfig {
         let mut loop_config = LoopConfig::for_provider(&self.provider, &self.model)
             .with_model_roles(&self.config.roles)
+            .with_safeguard(
+                &self.config.safeguard,
+                tipple_safeguard::ConfirmerRef::new(Arc::new(ApprovalConfirmer {
+                    approvals: self.approvals.clone(),
+                })),
+            )
             .with_second_opinion_config(&self.config.second_opinion)
             .with_fallback_models(self.config.general.fallback_models.clone());
         let spec = self.resolve_agent_spec(name);

@@ -730,6 +730,7 @@ mod tests {
             session_store: store,
             provider_factory: factory,
             default_agent: Some("general".to_string()),
+            jobs: tipple_jobs::JobRegistry::from_env(),
             live: Default::default(),
             on_config_reload: None,
         };

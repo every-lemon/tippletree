@@ -6,6 +6,7 @@ pub mod git;
 pub mod glob;
 pub mod issues;
 pub mod grep;
+pub mod jobs;
 pub mod lsp;
 pub mod memory;
 pub mod quality;
@@ -58,6 +59,7 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(git::GitRebaseTool),
         Arc::new(git::GitWorktreeTool),
         Arc::new(git::GitPrTool),
+        Arc::new(jobs::BackgroundJobsTool::new()),
         Arc::new(rust::RustProjectTool),
         Arc::new(rust::RustCheckTool),
         Arc::new(rust::CargoTaskTool),
