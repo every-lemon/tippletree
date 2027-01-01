@@ -413,7 +413,12 @@ impl SessionStore {
             .map(str::trim)
             .filter(|value| !value.is_empty())
             .map(str::to_string)
-            .unwrap_or_else(|| format!("fork-{}", self.forks_of(id).map(|f| f.len()).unwrap_or(0) + 1));
+            .unwrap_or_else(|| {
+                format!(
+                    "fork-{}",
+                    self.forks_of(id).map(|f| f.len()).unwrap_or(0) + 1
+                )
+            });
         let created_at = now_millis();
         let header = RawLine::Meta {
             id: fork_id.clone(),
@@ -425,8 +430,8 @@ impl SessionStore {
             origin_id: Some(id.to_string()),
             label: Some(label_text.clone()),
         };
-        let mut line = serde_json::to_string(&header)
-            .map_err(|err| SessionError::Parse(err.to_string()))?;
+        let mut line =
+            serde_json::to_string(&header).map_err(|err| SessionError::Parse(err.to_string()))?;
         line.push('\n');
         let path = self.session_path(&fork_id);
         let mut file = OpenOptions::new()
@@ -1693,8 +1698,8 @@ pub fn changed_files(state: &SessionState) -> Vec<String> {
 #[cfg(test)]
 mod fork_tests {
     use super::*;
-    use tipple_provider::Content;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use tipple_provider::Content;
 
     static FORK_DIRS: AtomicUsize = AtomicUsize::new(0);
 
@@ -1727,12 +1732,18 @@ mod fork_tests {
         let store = SessionStore::new(&dir.path);
         let session = store.create("/tmp/project", "model-x").unwrap();
         session.append_message(&Message::user("first")).unwrap();
-        session.append_message(&Message::assistant("answer one")).unwrap();
+        session
+            .append_message(&Message::assistant("answer one"))
+            .unwrap();
         session.append_message(&Message::user("second")).unwrap();
-        session.append_message(&Message::assistant("answer two")).unwrap();
+        session
+            .append_message(&Message::assistant("answer two"))
+            .unwrap();
         session.set_agent_mode("plan").unwrap();
 
-        let fork = store.fork_session(session.id(), Some(1), Some("alt")).unwrap();
+        let fork = store
+            .fork_session(session.id(), Some(1), Some("alt"))
+            .unwrap();
         assert_eq!(fork.label, "alt");
         assert_eq!(fork.at_turn, 1);
         assert_eq!(fork.kept_messages, 2);
@@ -1745,7 +1756,9 @@ mod fork_tests {
         assert_eq!(state.cwd, "/tmp/project");
         assert_eq!(state.model, "model-x");
 
-        fork.session.append_message(&Message::user("fork question")).unwrap();
+        fork.session
+            .append_message(&Message::user("fork question"))
+            .unwrap();
         assert_eq!(session.state().unwrap().messages.len(), 4);
         assert_eq!(fork.session.state().unwrap().messages.len(), 3);
 
@@ -1770,23 +1783,24 @@ mod fork_tests {
         let store = SessionStore::new(&dir.path);
         let session = store.create("/tmp/project", "model-x").unwrap();
         session.append_message(&Message::user("do work")).unwrap();
-        session.append_message(&Message::new(
-            Role::Assistant,
-            vec![
-                Content::text("final answer"),
-                Content::tool_use(
-                    "call_1",
-                    "write",
-                    serde_json::json!({"path": "src/a.rs", "content": "x"}),
-                ),
-                Content::tool_use(
-                    "call_2",
-                    "apply_patch",
-                    serde_json::json!({"input": "*** Update File: src/b.rs\n@@\n+a\n"}),
-                ),
-            ],
-        ))
-        .unwrap();
+        session
+            .append_message(&Message::new(
+                Role::Assistant,
+                vec![
+                    Content::text("final answer"),
+                    Content::tool_use(
+                        "call_1",
+                        "write",
+                        serde_json::json!({"path": "src/a.rs", "content": "x"}),
+                    ),
+                    Content::tool_use(
+                        "call_2",
+                        "apply_patch",
+                        serde_json::json!({"input": "*** Update File: src/b.rs\n@@\n+a\n"}),
+                    ),
+                ],
+            ))
+            .unwrap();
         let state = session.state().unwrap();
         assert_eq!(last_assistant_text(&state).as_deref(), Some("final answer"));
         assert_eq!(changed_files(&state), vec!["src/a.rs", "src/b.rs"]);

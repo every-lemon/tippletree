@@ -2215,9 +2215,7 @@ async fn run_worker(
                     }
                 }
                 Some(CoreCommand::NewSession) => worker.new_session(),
-                Some(CoreCommand::ForkSession(label)) => {
-                    worker.fork_session(label.as_deref())
-                }
+                Some(CoreCommand::ForkSession(label)) => worker.fork_session(label.as_deref()),
                 Some(CoreCommand::ResumeSession(id)) => worker.resume_session(&id),
                 Some(CoreCommand::ResumeSessionAt { id, message_index }) => {
                     worker.resume_session_at(&id, Some(message_index))

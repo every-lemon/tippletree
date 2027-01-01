@@ -448,9 +448,18 @@ pub enum SessionsAction {
     Fork {
         #[arg(help = "Session id to fork")]
         id: String,
-        #[arg(long, value_name = "N", help = "Fork after this user turn (defaults to the current end)")]
+        #[arg(
+            long,
+            value_name = "N",
+            help = "Fork after this user turn (defaults to the current end)"
+        )]
         at_turn: Option<usize>,
-        #[arg(long = "name", alias = "label", value_name = "LABEL", help = "Label for the fork")]
+        #[arg(
+            long = "name",
+            alias = "label",
+            value_name = "LABEL",
+            help = "Label for the fork"
+        )]
         name: Option<String>,
     },
     #[command(about = "List forks of a session")]
@@ -3013,8 +3022,10 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                         .collect();
                     return Output::ok(format!(
                         "{}\n",
-                        serde_json::to_string_pretty(&serde_json::json!({ "sessionId": id, "forks": entries }))
-                            .unwrap_or_default()
+                        serde_json::to_string_pretty(
+                            &serde_json::json!({ "sessionId": id, "forks": entries })
+                        )
+                        .unwrap_or_default()
                     ));
                 }
                 Output::ok(format_forks(&store, &id, &forks))
@@ -3178,44 +3189,75 @@ pub fn format_compare(
     let lines_a = wrap_chars(&answer_a, 44);
     let lines_b = wrap_chars(&answer_b, 44);
     let rows = lines_a.len().max(lines_b.len());
-    let mut out = format!("{:<44} | {}\n", format!("{a} ({label_a})"), format!("{b} ({label_b})"));
+    let mut out = format!(
+        "{:<44} | {}\n",
+        format!("{a} ({label_a})"),
+        format!("{b} ({label_b})")
+    );
     out.push_str(&format!("{} | {}\n", "-".repeat(44), "-".repeat(44)));
     for index in 0..rows {
         let left = lines_a.get(index).map(String::as_str).unwrap_or("");
         let right = lines_b.get(index).map(String::as_str).unwrap_or("");
         out.push_str(&format!("{left:<44} | {right}\n"));
     }
-    let files_a: std::collections::BTreeSet<String> =
-        tipple_session::changed_files(&state_a).into_iter().collect();
-    let files_b: std::collections::BTreeSet<String> =
-        tipple_session::changed_files(&state_b).into_iter().collect();
+    let files_a: std::collections::BTreeSet<String> = tipple_session::changed_files(&state_a)
+        .into_iter()
+        .collect();
+    let files_b: std::collections::BTreeSet<String> = tipple_session::changed_files(&state_b)
+        .into_iter()
+        .collect();
     let only_a: Vec<&String> = files_a.difference(&files_b).collect();
     let only_b: Vec<&String> = files_b.difference(&files_a).collect();
     let shared: Vec<&String> = files_a.intersection(&files_b).collect();
     out.push_str(&format!(
         "files changed: only {label_a}: {} | only {label_b}: {} | shared: {}\n",
-        if only_a.is_empty() { "-".to_string() } else { only_a.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ") },
-        if only_b.is_empty() { "-".to_string() } else { only_b.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ") },
-        if shared.is_empty() { "-".to_string() } else { shared.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ") }
+        if only_a.is_empty() {
+            "-".to_string()
+        } else {
+            only_a
+                .iter()
+                .map(|s| s.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        },
+        if only_b.is_empty() {
+            "-".to_string()
+        } else {
+            only_b
+                .iter()
+                .map(|s| s.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        },
+        if shared.is_empty() {
+            "-".to_string()
+        } else {
+            shared
+                .iter()
+                .map(|s| s.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        }
     ));
     out.push_str(&format!(
         "tokens: {label_a} {} in / {} out{} | {label_b} {} in / {} out{}\n",
         state_a.usage.input_tokens,
         state_a.usage.output_tokens,
-        state_a.cost_usd.map(|value| format!(" (${value:.4})")).unwrap_or_default(),
+        state_a
+            .cost_usd
+            .map(|value| format!(" (${value:.4})"))
+            .unwrap_or_default(),
         state_b.usage.input_tokens,
         state_b.usage.output_tokens,
-        state_b.cost_usd.map(|value| format!(" (${value:.4})")).unwrap_or_default()
+        state_b
+            .cost_usd
+            .map(|value| format!(" (${value:.4})"))
+            .unwrap_or_default()
     ));
     Ok(out)
 }
 
-fn compare_sessions(
-    store: &tipple_session::SessionStore,
-    a: &str,
-    b: &str,
-    json: bool,
-) -> Output {
+fn compare_sessions(store: &tipple_session::SessionStore, a: &str, b: &str, json: bool) -> Output {
     if json {
         let state_a = match store.load(a) {
             Ok(state) => state,
@@ -3243,7 +3285,10 @@ fn compare_sessions(
                 "costUsd": state_b.cost_usd
             }
         });
-        return Output::ok(format!("{}\n", serde_json::to_string_pretty(&body).unwrap_or_default()));
+        return Output::ok(format!(
+            "{}\n",
+            serde_json::to_string_pretty(&body).unwrap_or_default()
+        ));
     }
     match format_compare(store, a, b) {
         Ok(text) => Output::ok(text),
@@ -4589,7 +4634,7 @@ mod tests {
             parent_id: None,
             origin_id: None,
             label: None,
-title: None,
+            title: None,
             message_count: 4,
         }];
         let text = format_sessions(&summaries);
@@ -4703,7 +4748,7 @@ title: None,
             parent_id: None,
             origin_id: None,
             label: None,
-title: None,
+            title: None,
             message_count: 4,
         }];
         assert!(format_sessions(&untitled).starts_with("abc123"));
@@ -5382,7 +5427,6 @@ title: None,
         }
     }
 
-
     #[test]
     fn fork_compare_formats_answers_and_files_side_by_side() {
         let dir = std::env::temp_dir().join(format!(
@@ -5396,8 +5440,12 @@ title: None,
         std::fs::create_dir_all(&dir).unwrap();
         let store = tipple_session::SessionStore::new(&dir);
         let parent = store.create("/tmp/project", "model-x").unwrap();
-        parent.append_message(&tipple_provider::Message::user("question")).unwrap();
-        parent.append_message(&tipple_provider::Message::assistant("parent answer")).unwrap();
+        parent
+            .append_message(&tipple_provider::Message::user("question"))
+            .unwrap();
+        parent
+            .append_message(&tipple_provider::Message::assistant("parent answer"))
+            .unwrap();
         let fork_a = store.fork_session(parent.id(), None, Some("a")).unwrap();
         fork_a
             .session

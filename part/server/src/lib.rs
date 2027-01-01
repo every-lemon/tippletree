@@ -964,13 +964,16 @@ impl Server {
             .fork_session(&session_id, at_turn, label.as_deref())
             .map_err(|err| RpcError::new(-32000, format!("failed to fork session: {err}")))?;
         let child_id = fork.session.id().to_string();
-        self.send_notification("session/forked", json!({
-            "parentId": session_id,
-            "childId": child_id,
-            "label": fork.label,
-            "atTurn": fork.at_turn,
-            "keptMessages": fork.kept_messages
-        }));
+        self.send_notification(
+            "session/forked",
+            json!({
+                "parentId": session_id,
+                "childId": child_id,
+                "label": fork.label,
+                "atTurn": fork.at_turn,
+                "keptMessages": fork.kept_messages
+            }),
+        );
         Ok(json!({
             "parentId": session_id,
             "sessionId": child_id,
@@ -994,7 +997,10 @@ impl Server {
             .session_store
             .forks_of(&session_id)
             .map_err(|err| RpcError::new(-32000, format!("failed to list forks: {err}")))?;
-        let entries: Vec<Value> = forks.iter().map(|summary| self.fork_summary_json(summary)).collect();
+        let entries: Vec<Value> = forks
+            .iter()
+            .map(|summary| self.fork_summary_json(summary))
+            .collect();
         Ok(json!({ "sessionId": session_id, "forks": entries }))
     }
 

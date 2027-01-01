@@ -574,7 +574,7 @@ mod tests {
             parent_id: None,
             origin_id: None,
             label: None,
-title: Some("Fix <bug>".to_string()),
+            title: Some("Fix <bug>".to_string()),
             agent_mode: Some("general".to_string()),
             messages: vec![
                 ProviderMessage::user("run <cmd>"),

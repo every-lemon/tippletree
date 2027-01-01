@@ -1027,7 +1027,10 @@ impl ChatRuntime {
                     let _ = writeln!(err, "error: no active session to fork");
                     return true;
                 };
-                match self.store.fork_session(session.id(), None, label.as_deref()) {
+                match self
+                    .store
+                    .fork_session(session.id(), None, label.as_deref())
+                {
                     Ok(fork) => {
                         let new_id = fork.session.id().to_string();
                         let state = fork.session.state().ok();
@@ -1056,7 +1059,11 @@ impl ChatRuntime {
                 };
                 match self.store.forks_of(session.id()) {
                     Ok(forks) => {
-                        let _ = write!(out, "{}", crate::format_forks(&self.store, session.id(), &forks));
+                        let _ = write!(
+                            out,
+                            "{}",
+                            crate::format_forks(&self.store, session.id(), &forks)
+                        );
                     }
                     Err(error) => {
                         let _ = writeln!(err, "error: cannot list forks: {error}");
