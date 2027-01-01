@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::io::{self, stdout, Write};
 use std::time::{Duration, Instant};
 
@@ -118,6 +119,16 @@ impl Backend {
         drained
     }
 
+    pub fn drain_events(&mut self) -> Vec<AppEvent> {
+        let mut events = Vec::new();
+        if let Backend::Core(runtime) = self {
+            while let Some(event) = runtime.try_recv() {
+                events.push(event);
+            }
+        }
+        events
+    }
+
     pub fn tick(&mut self, state: &mut TuiState, dt: u64) {
         if let Backend::Mock(feed) = self {
             state.apply(Event::Tick(dt));
@@ -179,20 +190,64 @@ pub fn refresh_usage(state: &mut TuiState) {
     }
 }
 
-pub fn drive(state: &mut TuiState, backend: &mut Backend, event: Event) -> Vec<Effect> {
+pub fn sync_backends(state: &TuiState, backends: &mut HashMap<u64, Backend>) {
+    let ids: Vec<u64> = state.session_tabs.iter().map(|tab| tab.id).collect();
+    let stale: Vec<u64> = backends
+        .keys()
+        .filter(|id| !ids.contains(id))
+        .cloned()
+        .collect();
+    for id in stale {
+        if let Some(mut backend) = backends.remove(&id) {
+            backend.shutdown();
+        }
+    }
+    for id in ids {
+        if !backends.contains_key(&id) {
+            backends.insert(id, Backend::launch());
+        }
+    }
+}
+
+pub fn drive(
+    state: &mut TuiState,
+    backends: &mut HashMap<u64, Backend>,
+    event: Event,
+) -> Vec<Effect> {
     let mut effects = state.apply(event);
     state.refresh_file_links();
     let returned = effects.clone();
     let refresh = effects.iter().any(|effect| *effect == Effect::RefreshUsage);
     effects.retain(|effect| *effect != Effect::RefreshUsage);
-    backend.dispatch(effects);
-    let drained = backend.drain(state);
+    let active_id = state.active_tab_id();
+    if let Some(backend) = backends.get_mut(&active_id) {
+        backend.dispatch(effects);
+    }
+    sync_backends(state, backends);
+    let active_id = state.active_tab_id();
+    let drained = if let Some(backend) = backends.get_mut(&active_id) {
+        backend.drain(state)
+    } else {
+        false
+    };
     if refresh
         || (drained && state.tab == SideTab::Usage && state.sidebar_open)
     {
         refresh_usage(state);
     }
     returned
+}
+
+fn drain_background_tabs(state: &mut TuiState, backends: &mut HashMap<u64, Backend>) {
+    let active_id = state.active_tab_id();
+    for (tab_id, backend) in backends.iter_mut() {
+        if *tab_id == active_id {
+            continue;
+        }
+        for event in backend.drain_events() {
+            state.apply_tab_event(*tab_id, event);
+        }
+    }
 }
 
 pub fn osc_title_sequence(title: &str) -> String {
@@ -363,8 +418,14 @@ fn event_loop(
     }
     let mut mouse_captured = true;
     let (search_tx, search_rx) = std::sync::mpsc::channel::<AppEvent>();
-    let mut backend = Backend::launch();
-    let _ = backend.drain(&mut state);
+    let mut backends: HashMap<u64, Backend> = HashMap::new();
+    sync_backends(&state, &mut backends);
+    {
+        let active_id = state.active_tab_id();
+        if let Some(backend) = backends.get_mut(&active_id) {
+            let _ = backend.drain(&mut state);
+        }
+    }
     if let Ok(cwd) = std::env::current_dir() {
         let (files, diff) = crate::workspace::scan(&cwd);
         state.apply(Event::App(AppEvent::FilesUpdated(files)));
@@ -396,36 +457,43 @@ fn event_loop(
         if ct_event::poll(timeout)? {
             match ct_event::read()? {
                 CtEvent::Key(key) if key.kind == KeyEventKind::Press => {
-                    let effects = drive(&mut state, &mut backend, Event::Key(key));
+                    let effects = drive(&mut state, &mut backends, Event::Key(key));
                     handle_open_effects(&effects, &mut state, terminal, guard)?;
                 }
                 CtEvent::Mouse(mouse) => {
-                    let effects = drive(&mut state, &mut backend, Event::Mouse(mouse));
+                    let effects = drive(&mut state, &mut backends, Event::Mouse(mouse));
                     handle_open_effects(&effects, &mut state, terminal, guard)?;
                 }
                 CtEvent::Resize(width, height) => {
-                    let effects = drive(&mut state, &mut backend, Event::Resize(width, height));
+                    let effects = drive(&mut state, &mut backends, Event::Resize(width, height));
                     handle_open_effects(&effects, &mut state, terminal, guard)?;
                 }
                 CtEvent::Paste(text) => {
-                    let effects = drive(&mut state, &mut backend, Event::Paste(text));
+                    let effects = drive(&mut state, &mut backends, Event::Paste(text));
                     handle_open_effects(&effects, &mut state, terminal, guard)?;
                 }
                 CtEvent::FocusGained => {
-                    let effects = drive(&mut state, &mut backend, Event::Focus(true));
+                    let effects = drive(&mut state, &mut backends, Event::Focus(true));
                     handle_open_effects(&effects, &mut state, terminal, guard)?;
                 }
                 CtEvent::FocusLost => {
-                    let effects = drive(&mut state, &mut backend, Event::Focus(false));
+                    let effects = drive(&mut state, &mut backends, Event::Focus(false));
                     handle_open_effects(&effects, &mut state, terminal, guard)?;
                 }
                 _ => {}
             }
         }
-        let drained = backend.drain(&mut state);
+        sync_backends(&state, &mut backends);
+        let active_id = state.active_tab_id();
+        let drained = if let Some(backend) = backends.get_mut(&active_id) {
+            backend.drain(&mut state)
+        } else {
+            false
+        };
         if drained && state.tab == SideTab::Usage && state.sidebar_open {
             refresh_usage(&mut state);
         }
+        drain_background_tabs(&mut state, &mut backends);
         if let Some(rx) = &update_rx {
             while let Ok(event) = rx.try_recv() {
                 state.apply(Event::App(event));
@@ -435,8 +503,13 @@ fn event_loop(
         let dt = now.duration_since(last).as_millis() as u64;
         last = now;
         if dt > 0 {
-            backend.tick(&mut state, dt);
+            let active_id = state.active_tab_id();
+            if let Some(backend) = backends.get_mut(&active_id) {
+                backend.tick(&mut state, dt);
+            }
         }
+        sync_backends(&state, &mut backends);
+        drain_background_tabs(&mut state, &mut backends);
         if let Some(request) = state.take_search_request() {
             let tx = search_tx.clone();
             std::thread::spawn(move || {
@@ -488,7 +561,9 @@ fn event_loop(
             state.prefs_dirty = false;
         }
         if state.quit {
-            backend.shutdown();
+            for (_, mut backend) in backends.drain() {
+                backend.shutdown();
+            }
             let mut out = stdout();
             let _ = out.write_all(b"\x1b]2;\x07");
             let _ = out.flush();
