@@ -1171,6 +1171,30 @@ turn stops with a notice naming the cap. Raise `[budget] session_usd` or
 The TUI `/usage` panel and `tipple usage` read the ledger to report totals
 for today, the last days, and by model and provider.
 
+### `[sync]`
+
+Settings and session sync through a git remote you own (`tipple sync`).
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `remote` | string | unset | git URL of the sync repository (set by `tipple sync remote <url>`) |
+| `branch` | string | `main` | branch inside the sync repository |
+| `settings` | bool | `true` | sync `config.toml`, `tui.toml`, `memory.md`, and the agents, commands, and skills folders |
+| `sessions` | bool | `true` | sync session transcripts |
+
+```toml
+[sync]
+remote = "git@github.com:me/tippletree-sync.git"
+branch = "main"
+settings = true
+sessions = true
+```
+
+The synced copy of `config.toml` never carries credentials: `api_key`,
+`bearer_token`, `github_token`, `linear_api_key`, and MCP `env`/`headers`
+values are written as `<redacted>`. Pulling merges the remote settings into the
+local file and keeps the local secrets, and `secrets.toml` is never synced.
+
 ## `tui.toml`
 
 Written by the settings overlay (`Ctrl+,`). Keys:

@@ -740,6 +740,26 @@ pub struct SessionsConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct SyncConfig {
+    pub remote: Option<String>,
+    pub branch: String,
+    pub settings: bool,
+    pub sessions: bool,
+}
+
+impl Default for SyncConfig {
+    fn default() -> Self {
+        Self {
+            remote: None,
+            branch: "main".to_string(),
+            settings: true,
+            sessions: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AutoPrConfig {
     pub enabled: bool,
     pub branch_prefix: String,
@@ -1364,6 +1384,7 @@ pub struct Config {
     pub second_opinion: SecondOpinionConfig,
     pub long_session: LongSessionConfig,
     pub sessions: SessionsConfig,
+    pub sync: SyncConfig,
     pub auto_pr: AutoPrConfig,
     pub pr_review: PrReviewConfig,
     pub ci_watch: CiWatchConfig,
@@ -1404,6 +1425,7 @@ impl Default for Config {
             second_opinion: SecondOpinionConfig::default(),
             long_session: LongSessionConfig::default(),
             sessions: SessionsConfig::default(),
+            sync: SyncConfig::default(),
             auto_pr: AutoPrConfig::default(),
             pr_review: PrReviewConfig::default(),
             ci_watch: CiWatchConfig::default(),
