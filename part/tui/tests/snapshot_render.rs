@@ -2,6 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use tipple_tui::snapshot;
+use tipple_tui::state::{Message, Role, TuiState};
 
 fn snapshot_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -94,5 +95,20 @@ fn readme_captures_match_golden_ansi() {
     assert!(
         report.is_empty(),
         "TUI ANSI captures changed; rerun with TIPPLE_UPDATE_SNAPSHOTS=1 to refresh:\n{report}"
+    );
+}
+
+#[test]
+fn transcript_expands_tab_indentation_to_spaces() {
+    let mut state = TuiState::new();
+    state.had_user_message = true;
+    state
+        .messages
+        .push(Message::new(Role::User, "before\nafter\tcol"));
+    let rendered = snapshot::render_text(&mut state, snapshot::WIDTH, snapshot::HEIGHT);
+    assert!(!rendered.contains('\t'), "tab left in render:\n{rendered}");
+    assert!(
+        rendered.contains("after   col"),
+        "tab was dropped:\n{rendered}"
     );
 }
