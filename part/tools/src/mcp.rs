@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 use tipple_config::{Config, McpServerConfig};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{broadcast, oneshot, Mutex};
 
@@ -17,6 +17,7 @@ use crate::util::first_lines;
 
 pub const DEFAULT_PROTOCOL_VERSION: &str = "2025-06-18";
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(30);
+pub const MAX_STDIO_LINE_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum McpError {
@@ -100,6 +101,39 @@ struct HttpTransport {
 
 type PendingMap = Arc<StdMutex<BTreeMap<u64, oneshot::Sender<Result<Value, McpError>>>>>;
 
+async fn read_bounded_line<R: AsyncBufRead + Unpin>(
+    reader: &mut R,
+    max_bytes: usize,
+) -> std::io::Result<Option<Vec<u8>>> {
+    let mut line: Vec<u8> = Vec::new();
+    loop {
+        let available = reader.fill_buf().await?;
+        if available.is_empty() {
+            return Ok(if line.is_empty() { None } else { Some(line) });
+        }
+        if let Some(position) = available.iter().position(|byte| *byte == b'\n') {
+            if line.len() + position + 1 > max_bytes {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "mcp stdio line exceeds size limit",
+                ));
+            }
+            line.extend_from_slice(&available[..=position]);
+            reader.consume(position + 1);
+            return Ok(Some(line));
+        }
+        let take = available.len();
+        if line.len() + take > max_bytes {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "mcp stdio line exceeds size limit",
+            ));
+        }
+        line.extend_from_slice(available);
+        reader.consume(take);
+    }
+}
+
 pub struct McpClient {
     name: String,
     stdin: Option<Arc<Mutex<ChildStdin>>>,
@@ -154,10 +188,11 @@ impl McpClient {
         let reader_alive = alive.clone();
         let reader_notifications = notifications.clone();
         tokio::spawn(async move {
-            let mut lines = BufReader::new(stdout).lines();
+            let mut reader = BufReader::new(stdout);
             loop {
-                match lines.next_line().await {
-                    Ok(Some(line)) => {
+                match read_bounded_line(&mut reader, MAX_STDIO_LINE_BYTES).await {
+                    Ok(Some(bytes)) => {
+                        let line = String::from_utf8_lossy(&bytes).into_owned();
                         let trimmed = line.trim();
                         if trimmed.is_empty() {
                             continue;
@@ -954,4 +989,40 @@ pub async fn load_mcp_servers(
         }
     }
     report
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn bounded_line_reader_handles_lines_and_rejects_oversized() {
+        let data = b"{\"id\":1}\n\n{\"id\":2}\r\n";
+        let mut reader = BufReader::new(&data[..]);
+        let first = read_bounded_line(&mut reader, 64).await.unwrap().unwrap();
+        assert_eq!(String::from_utf8_lossy(&first).trim(), "{\"id\":1}");
+        let blank = read_bounded_line(&mut reader, 64).await.unwrap().unwrap();
+        assert_eq!(String::from_utf8_lossy(&blank).trim(), "");
+        let second = read_bounded_line(&mut reader, 64).await.unwrap().unwrap();
+        assert_eq!(String::from_utf8_lossy(&second).trim(), "{\"id\":2}");
+        assert!(read_bounded_line(&mut reader, 64).await.unwrap().is_none());
+
+        let unterminated = vec![b'a'; 32];
+        let mut reader = BufReader::new(&unterminated[..]);
+        let err = read_bounded_line(&mut reader, 16).await.unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+
+        let mut huge_line = vec![b'a'; 32];
+        huge_line.push(b'\n');
+        let mut reader = BufReader::new(&huge_line[..]);
+        let err = read_bounded_line(&mut reader, 16).await.unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::InvalidData);
+
+        let exact = b"1234567890123456\n";
+        let mut reader = BufReader::new(&exact[..]);
+        let line = read_bounded_line(&mut reader, 17).await.unwrap().unwrap();
+        assert_eq!(line.len(), 17);
+        let mut reader = BufReader::new(&exact[..]);
+        assert!(read_bounded_line(&mut reader, 16).await.is_err());
+    }
 }
