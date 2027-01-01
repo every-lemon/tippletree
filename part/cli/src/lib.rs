@@ -380,6 +380,31 @@ pub enum SessionsAction {
         #[arg(long, help = "Emit ranked results as JSON")]
         json: bool,
     },
+    #[command(about = "Fork a session into an independent branch")]
+    Fork {
+        #[arg(help = "Session id to fork")]
+        id: String,
+        #[arg(long, value_name = "N", help = "Fork after this user turn (defaults to the current end)")]
+        at_turn: Option<usize>,
+        #[arg(long = "name", alias = "label", value_name = "LABEL", help = "Label for the fork")]
+        name: Option<String>,
+    },
+    #[command(about = "List forks of a session")]
+    Forks {
+        #[arg(help = "Parent session id")]
+        id: String,
+        #[arg(long, help = "Emit forks as JSON")]
+        json: bool,
+    },
+    #[command(about = "Compare two forks side by side")]
+    Compare {
+        #[arg(help = "First session id")]
+        a: String,
+        #[arg(help = "Second session id")]
+        b: String,
+        #[arg(long, help = "Emit the comparison as JSON")]
+        json: bool,
+    },
     #[command(about = "Rebuild the session search index")]
     Reindex,
     #[command(about = "Delete sessions older than a number of days")]
@@ -1290,7 +1315,9 @@ async fn chat_command(args: ChatArgs, agent: Option<String>, demo: bool) -> Outp
                     cwd: cwd.display().to_string(),
                     model: model.clone(),
                     parent_id: None,
-                    title: None,
+                    origin_id: None,
+                    label: None,
+title: None,
                     agent_mode: None,
                     messages: Vec::new(),
                     todos: Vec::new(),
@@ -2738,6 +2765,38 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                     Err(err) => Output::error(format!("tipple sessions: {err}")),
                 };
             }
+            SessionsAction::Fork { id, at_turn, name } => {
+                match store.fork_session(&id, at_turn, name.as_deref()) {
+                    Ok(fork) => Output::ok(format!(
+                        "forked session {id} -> {} ({}, turn {}, {} message{})\n",
+                        fork.session.id(),
+                        fork.label,
+                        fork.at_turn,
+                        fork.kept_messages,
+                        if fork.kept_messages == 1 { "" } else { "s" }
+                    )),
+                    Err(err) => Output::error(format!("tipple sessions fork: {err}")),
+                }
+            }
+            SessionsAction::Forks { id, json } => {
+                let forks = match store.forks_of(&id) {
+                    Ok(forks) => forks,
+                    Err(err) => return Output::error(format!("tipple sessions forks: {err}")),
+                };
+                if json {
+                    let entries: Vec<serde_json::Value> = forks
+                        .iter()
+                        .map(|summary| fork_summary_json(&store, summary))
+                        .collect();
+                    return Output::ok(format!(
+                        "{}\n",
+                        serde_json::to_string_pretty(&serde_json::json!({ "sessionId": id, "forks": entries }))
+                            .unwrap_or_default()
+                    ));
+                }
+                Output::ok(format_forks(&store, &id, &forks))
+            }
+            SessionsAction::Compare { a, b, json } => compare_sessions(&store, &a, &b, json),
             SessionsAction::Reindex => match store.reindex() {
                 Ok(stats) => Output::ok(format!(
                     "indexed {} session{} ({} documents, {} terms)\n",
@@ -2775,6 +2834,199 @@ async fn sessions_command(args: SessionsArgs) -> Output {
     match store.list() {
         Ok(summaries) => Output::ok(format_sessions(&summaries)),
         Err(err) => Output::error(format!("tipple sessions: {err}")),
+    }
+}
+
+pub fn fork_summary_json(
+    store: &tipple_session::SessionStore,
+    summary: &tipple_session::SessionSummary,
+) -> serde_json::Value {
+    let state = store.load(&summary.id).ok();
+    let last_answer = state.as_ref().and_then(tipple_session::last_assistant_text);
+    let files = state
+        .as_ref()
+        .map(tipple_session::changed_files)
+        .unwrap_or_default();
+    let usage = state
+        .as_ref()
+        .map(|value| value.usage.clone())
+        .unwrap_or_default();
+    let cost = state.as_ref().and_then(|value| value.cost_usd);
+    serde_json::json!({
+        "id": summary.id,
+        "label": summary.label,
+        "title": summary.title,
+        "originId": summary.origin_id,
+        "messageCount": summary.message_count,
+        "updatedAt": summary.updated_at,
+        "lastAnswer": last_answer,
+        "changedFiles": files,
+        "usage": {
+            "inputTokens": usage.input_tokens,
+            "outputTokens": usage.output_tokens
+        },
+        "costUsd": cost
+    })
+}
+
+pub fn format_forks(
+    store: &tipple_session::SessionStore,
+    parent: &str,
+    forks: &[tipple_session::SessionSummary],
+) -> String {
+    if forks.is_empty() {
+        return format!("no forks for session {parent}\n");
+    }
+    let mut out = format!("forks of {parent}\n");
+    for summary in forks {
+        let state = store.load(&summary.id).ok();
+        let label = summary
+            .label
+            .clone()
+            .or_else(|| summary.title.clone())
+            .unwrap_or_else(|| "fork".to_string());
+        let answer = state
+            .as_ref()
+            .and_then(tipple_session::last_assistant_text)
+            .unwrap_or_else(|| "(no answer yet)".to_string());
+        let first_line: String = answer
+            .lines()
+            .next()
+            .unwrap_or("")
+            .chars()
+            .take(100)
+            .collect();
+        let usage = state
+            .as_ref()
+            .map(|value| value.usage.clone())
+            .unwrap_or_default();
+        let cost = state
+            .as_ref()
+            .and_then(|value| value.cost_usd)
+            .map(|value| format!(" · ${value:.4}"))
+            .unwrap_or_default();
+        out.push_str(&format!(
+            "  {} [{}] {} in / {} out tokens{cost}\n    answer: {}\n",
+            summary.id, label, usage.input_tokens, usage.output_tokens, first_line
+        ));
+    }
+    out
+}
+
+fn wrap_chars(text: &str, width: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    for raw in text.lines() {
+        let mut current = String::new();
+        for word in raw.split_whitespace() {
+            if !current.is_empty() && current.chars().count() + 1 + word.chars().count() > width {
+                lines.push(std::mem::take(&mut current));
+            }
+            if !current.is_empty() {
+                current.push(' ');
+            }
+            current.push_str(word);
+        }
+        lines.push(current);
+    }
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    lines
+}
+
+pub fn format_compare(
+    store: &tipple_session::SessionStore,
+    a: &str,
+    b: &str,
+) -> Result<String, String> {
+    let state_a = store.load(a).map_err(|err| err.to_string())?;
+    let state_b = store.load(b).map_err(|err| err.to_string())?;
+    let label = |state: &tipple_session::SessionState| {
+        state
+            .label
+            .clone()
+            .or_else(|| state.title.clone())
+            .unwrap_or_else(|| state.id.clone())
+    };
+    let label_a = label(&state_a);
+    let label_b = label(&state_b);
+    let answer_a = tipple_session::last_assistant_text(&state_a)
+        .unwrap_or_else(|| "(no answer yet)".to_string());
+    let answer_b = tipple_session::last_assistant_text(&state_b)
+        .unwrap_or_else(|| "(no answer yet)".to_string());
+    let lines_a = wrap_chars(&answer_a, 44);
+    let lines_b = wrap_chars(&answer_b, 44);
+    let rows = lines_a.len().max(lines_b.len());
+    let mut out = format!("{:<44} | {}\n", format!("{a} ({label_a})"), format!("{b} ({label_b})"));
+    out.push_str(&format!("{} | {}\n", "-".repeat(44), "-".repeat(44)));
+    for index in 0..rows {
+        let left = lines_a.get(index).map(String::as_str).unwrap_or("");
+        let right = lines_b.get(index).map(String::as_str).unwrap_or("");
+        out.push_str(&format!("{left:<44} | {right}\n"));
+    }
+    let files_a: std::collections::BTreeSet<String> =
+        tipple_session::changed_files(&state_a).into_iter().collect();
+    let files_b: std::collections::BTreeSet<String> =
+        tipple_session::changed_files(&state_b).into_iter().collect();
+    let only_a: Vec<&String> = files_a.difference(&files_b).collect();
+    let only_b: Vec<&String> = files_b.difference(&files_a).collect();
+    let shared: Vec<&String> = files_a.intersection(&files_b).collect();
+    out.push_str(&format!(
+        "files changed: only {label_a}: {} | only {label_b}: {} | shared: {}\n",
+        if only_a.is_empty() { "-".to_string() } else { only_a.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ") },
+        if only_b.is_empty() { "-".to_string() } else { only_b.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ") },
+        if shared.is_empty() { "-".to_string() } else { shared.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ") }
+    ));
+    out.push_str(&format!(
+        "tokens: {label_a} {} in / {} out{} | {label_b} {} in / {} out{}\n",
+        state_a.usage.input_tokens,
+        state_a.usage.output_tokens,
+        state_a.cost_usd.map(|value| format!(" (${value:.4})")).unwrap_or_default(),
+        state_b.usage.input_tokens,
+        state_b.usage.output_tokens,
+        state_b.cost_usd.map(|value| format!(" (${value:.4})")).unwrap_or_default()
+    ));
+    Ok(out)
+}
+
+fn compare_sessions(
+    store: &tipple_session::SessionStore,
+    a: &str,
+    b: &str,
+    json: bool,
+) -> Output {
+    if json {
+        let state_a = match store.load(a) {
+            Ok(state) => state,
+            Err(err) => return Output::error(format!("tipple sessions compare: {err}")),
+        };
+        let state_b = match store.load(b) {
+            Ok(state) => state,
+            Err(err) => return Output::error(format!("tipple sessions compare: {err}")),
+        };
+        let body = serde_json::json!({
+            "a": {
+                "id": state_a.id,
+                "label": state_a.label,
+                "lastAnswer": tipple_session::last_assistant_text(&state_a),
+                "changedFiles": tipple_session::changed_files(&state_a),
+                "usage": { "inputTokens": state_a.usage.input_tokens, "outputTokens": state_a.usage.output_tokens },
+                "costUsd": state_a.cost_usd
+            },
+            "b": {
+                "id": state_b.id,
+                "label": state_b.label,
+                "lastAnswer": tipple_session::last_assistant_text(&state_b),
+                "changedFiles": tipple_session::changed_files(&state_b),
+                "usage": { "inputTokens": state_b.usage.input_tokens, "outputTokens": state_b.usage.output_tokens },
+                "costUsd": state_b.cost_usd
+            }
+        });
+        return Output::ok(format!("{}\n", serde_json::to_string_pretty(&body).unwrap_or_default()));
+    }
+    match format_compare(store, a, b) {
+        Ok(text) => Output::ok(text),
+        Err(err) => Output::error(format!("tipple sessions compare: {err}")),
     }
 }
 
@@ -4086,7 +4338,9 @@ mod tests {
             cwd: "/tmp/project".to_string(),
             model: "claude-sonnet-4-5".to_string(),
             parent_id: None,
-            title: None,
+            origin_id: None,
+            label: None,
+title: None,
             message_count: 4,
         }];
         let text = format_sessions(&summaries);
@@ -4198,7 +4452,9 @@ mod tests {
             cwd: "/tmp/project".to_string(),
             model: "claude-sonnet-4-5".to_string(),
             parent_id: None,
-            title: None,
+            origin_id: None,
+            label: None,
+title: None,
             message_count: 4,
         }];
         assert!(format_sessions(&untitled).starts_with("abc123"));
@@ -4855,4 +5111,46 @@ mod tests {
         }
     }
 
+
+    #[test]
+    fn fork_compare_formats_answers_and_files_side_by_side() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-fork-compare-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = tipple_session::SessionStore::new(&dir);
+        let parent = store.create("/tmp/project", "model-x").unwrap();
+        parent.append_message(&tipple_provider::Message::user("question")).unwrap();
+        parent.append_message(&tipple_provider::Message::assistant("parent answer")).unwrap();
+        let fork_a = store.fork_session(parent.id(), None, Some("a")).unwrap();
+        fork_a
+            .session
+            .append_message(&tipple_provider::Message::user("go left"))
+            .unwrap();
+        fork_a
+            .session
+            .append_message(&tipple_provider::Message::assistant("left answer"))
+            .unwrap();
+        let fork_b = store.fork_session(parent.id(), None, Some("b")).unwrap();
+        fork_b
+            .session
+            .append_message(&tipple_provider::Message::assistant("right answer"))
+            .unwrap();
+        let text = format_compare(&store, fork_a.session.id(), fork_b.session.id()).unwrap();
+        assert!(text.contains("left answer"));
+        assert!(text.contains("right answer"));
+        assert!(text.contains("files changed:"));
+        let forks = store.forks_of(parent.id()).unwrap();
+        let listed = format_forks(&store, parent.id(), &forks);
+        assert!(listed.contains("[a]"));
+        assert!(listed.contains("left answer"));
+        assert!(listed.contains("in / 0 out tokens"));
+        assert!(format_forks(&store, "other", &[]).contains("no forks"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

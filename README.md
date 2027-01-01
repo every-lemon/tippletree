@@ -204,6 +204,10 @@ writes `config.toml` for you.
   turn; `/rewind [n]` picks an earlier user turn (offering to revert file
   checkpoints made after it), with `tipple run --resume <id> --rewind <n>`
   parity on the CLI.
+- Session forking: `/fork [label]` in the TUI and chat branches the current
+  session at its transcript, and `tipple sessions fork|forks|compare` (with
+  app-server `session/fork`, `session/forks`, `session/compare`) creates,
+  lists, and compares independent forks.
 - Optional diagnostics: `--log-level` or `[general] log_level` writes a
   size-rotated, secret-scrubbed log to the state directory, panics leave a
   `crash-*.log` report with a printed path, and `tipple doctor` lists the log

@@ -56,6 +56,8 @@ pub struct SessionMeta {
     pub cwd: String,
     pub model: String,
     pub parent_id: Option<String>,
+    pub origin_id: Option<String>,
+    pub label: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -157,6 +159,10 @@ enum RawLine {
         parent_id: Option<String>,
         #[serde(default)]
         title: Option<String>,
+        #[serde(default)]
+        origin_id: Option<String>,
+        #[serde(default)]
+        label: Option<String>,
     },
     Message {
         ts: u64,
@@ -190,6 +196,8 @@ pub struct SessionState {
     pub cwd: String,
     pub model: String,
     pub parent_id: Option<String>,
+    pub origin_id: Option<String>,
+    pub label: Option<String>,
     pub title: Option<String>,
     pub agent_mode: Option<String>,
     pub messages: Vec<Message>,
@@ -219,8 +227,19 @@ pub struct SessionSummary {
     pub cwd: String,
     pub model: String,
     pub parent_id: Option<String>,
+    pub origin_id: Option<String>,
+    pub label: Option<String>,
     pub title: Option<String>,
     pub message_count: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct SessionFork {
+    pub session: Session,
+    pub origin_id: String,
+    pub at_turn: usize,
+    pub kept_messages: usize,
+    pub label: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -323,6 +342,8 @@ impl SessionStore {
             cwd: cwd.into(),
             model: model.into(),
             parent_id,
+            origin_id: None,
+            label: None,
         };
         let header = RawLine::Meta {
             id: meta.id.clone(),
@@ -331,6 +352,8 @@ impl SessionStore {
             model: meta.model.clone(),
             parent_id: meta.parent_id.clone(),
             title: None,
+            origin_id: None,
+            label: None,
         };
         let mut line = serde_json::to_string(&header)
             .map_err(|err| SessionError::Parse(err.to_string()))?;
@@ -348,6 +371,117 @@ impl SessionStore {
             store: self.clone(),
             meta,
         })
+    }
+
+    pub fn fork_session(
+        &self,
+        id: &str,
+        at_turn: Option<usize>,
+        label: Option<&str>,
+    ) -> Result<SessionFork, SessionError> {
+        validate_id(id)?;
+        let state = self.load(id)?;
+        let user_turns = state
+            .messages
+            .iter()
+            .filter(|message| message.role == Role::User)
+            .count();
+        let keep_turns = at_turn.unwrap_or(user_turns);
+        if keep_turns == 0 || keep_turns > user_turns {
+            return Err(SessionError::InvalidFork(format!(
+                "cannot fork at turn {keep_turns}: session has {user_turns} user turn(s)"
+            )));
+        }
+        let mut cutoff = state.messages.len();
+        if at_turn.is_some() {
+            let mut seen = 0usize;
+            for (index, message) in state.messages.iter().enumerate() {
+                if message.role == Role::User {
+                    seen += 1;
+                    if seen == keep_turns + 1 {
+                        cutoff = index;
+                        break;
+                    }
+                }
+            }
+        }
+        let kept = state.messages[..cutoff].to_vec();
+        let fork_id = next_id();
+        validate_id(&fork_id)?;
+        fs::create_dir_all(&self.root).map_err(|err| SessionError::Io(err.to_string()))?;
+        let label_text = label
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("fork-{}", self.forks_of(id).map(|f| f.len()).unwrap_or(0) + 1));
+        let created_at = now_millis();
+        let header = RawLine::Meta {
+            id: fork_id.clone(),
+            created_at,
+            cwd: state.cwd.clone(),
+            model: state.model.clone(),
+            parent_id: None,
+            title: Some(label_text.clone()),
+            origin_id: Some(id.to_string()),
+            label: Some(label_text.clone()),
+        };
+        let mut line = serde_json::to_string(&header)
+            .map_err(|err| SessionError::Parse(err.to_string()))?;
+        line.push('\n');
+        let path = self.session_path(&fork_id);
+        let mut file = OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&path)
+            .map_err(|err| SessionError::Io(err.to_string()))?;
+        file.write_all(line.as_bytes())
+            .map_err(|err| SessionError::Io(err.to_string()))?;
+        file.sync_data()
+            .map_err(|err| SessionError::Io(err.to_string()))?;
+        let fork = Session {
+            store: self.clone(),
+            meta: SessionMeta {
+                id: fork_id.clone(),
+                created_at,
+                cwd: state.cwd.clone(),
+                model: state.model.clone(),
+                parent_id: None,
+                origin_id: Some(id.to_string()),
+                label: Some(label_text.clone()),
+            },
+        };
+        for message in &kept {
+            fork.append_message(message)?;
+        }
+        if let Some(mode) = &state.agent_mode {
+            fork.set_agent_mode(mode)?;
+        }
+        let parent = self.open(id)?;
+        parent.append_event(&SessionEvent::custom(
+            "fork",
+            serde_json::json!({
+                "child_id": fork_id,
+                "at_turn": keep_turns,
+                "label": label_text
+            }),
+        ))?;
+        Ok(SessionFork {
+            session: fork,
+            origin_id: id.to_string(),
+            at_turn: keep_turns,
+            kept_messages: kept.len(),
+            label: label_text,
+        })
+    }
+
+    pub fn forks_of(&self, id: &str) -> Result<Vec<SessionSummary>, SessionError> {
+        let mut forks: Vec<SessionSummary> = self
+            .list()?
+            .into_iter()
+            .filter(|summary| summary.origin_id.as_deref() == Some(id))
+            .collect();
+        forks.sort_by(|left, right| left.created_at.cmp(&right.created_at));
+        Ok(forks)
     }
 
     pub fn load(&self, id: &str) -> Result<SessionState, SessionError> {
@@ -378,6 +512,8 @@ impl SessionStore {
                 cwd: state.cwd,
                 model: state.model,
                 parent_id: state.parent_id,
+                origin_id: state.origin_id,
+                label: state.label,
             },
         })
     }
@@ -422,6 +558,8 @@ impl SessionStore {
                     cwd: state.cwd,
                     model: state.model,
                     parent_id: state.parent_id,
+                    origin_id: state.origin_id,
+                    label: state.label,
                     title: state.title,
                     message_count: state.messages.len(),
                 });
@@ -734,6 +872,8 @@ fn parse_state(id: &str, contents: &str) -> Result<SessionState, SessionError> {
                 model,
                 parent_id,
                 title: header_title,
+                origin_id: header_origin,
+                label: header_label,
             }) => {
                 if meta.is_none() {
                     meta = Some(SessionMeta {
@@ -742,9 +882,16 @@ fn parse_state(id: &str, contents: &str) -> Result<SessionState, SessionError> {
                         cwd,
                         model,
                         parent_id,
+                        origin_id: header_origin.clone(),
+                        label: header_label.clone(),
                     });
                     if let Some(header_title) = header_title {
                         title = Some(header_title);
+                    }
+                    if let Some(value) = header_label {
+                        if title.is_none() {
+                            title = Some(value);
+                        }
                     }
                     updated_at = created_at;
                 }
@@ -807,6 +954,8 @@ fn parse_state(id: &str, contents: &str) -> Result<SessionState, SessionError> {
         cwd: meta.cwd,
         model: meta.model,
         parent_id: meta.parent_id,
+        origin_id: meta.origin_id,
+        label: meta.label,
         title,
         agent_mode,
         messages,
@@ -1459,4 +1608,149 @@ mod tests {
         assert!(store.load(&id).unwrap().messages.is_empty());
     }
 
+}
+
+pub fn last_assistant_text(state: &SessionState) -> Option<String> {
+    state
+        .messages
+        .iter()
+        .rev()
+        .find(|message| message.role == Role::Assistant)
+        .map(Message::text)
+        .map(|text| text.trim().to_string())
+        .filter(|text| !text.is_empty())
+}
+
+pub fn changed_files(state: &SessionState) -> Vec<String> {
+    let mut files: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for message in &state.messages {
+        for block in &message.content {
+            if let tipple_provider::Content::ToolUse { name, input, .. } = block {
+                if !matches!(name.as_str(), "write" | "edit" | "apply_patch") {
+                    continue;
+                }
+                if let Some(path) = input.get("path").and_then(Value::as_str) {
+                    files.insert(path.to_string());
+                } else if let Some(patch) = input
+                    .get("input")
+                    .or_else(|| input.get("patch"))
+                    .and_then(Value::as_str)
+                {
+                    for line in patch.lines() {
+                        if let Some(rest) = line
+                            .strip_prefix("*** Update File: ")
+                            .or_else(|| line.strip_prefix("*** Add File: "))
+                            .or_else(|| line.strip_prefix("*** Delete File: "))
+                        {
+                            files.insert(rest.trim().to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    files.into_iter().collect()
+}
+
+#[cfg(test)]
+mod fork_tests {
+    use super::*;
+    use tipple_provider::Content;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static FORK_DIRS: AtomicUsize = AtomicUsize::new(0);
+
+    struct TestDir {
+        path: PathBuf,
+    }
+
+    impl TestDir {
+        fn new(label: &str) -> Self {
+            let id = FORK_DIRS.fetch_add(1, Ordering::SeqCst);
+            let path = std::env::temp_dir().join(format!(
+                "tipple-session-fork-{label}-{}-{id}",
+                std::process::id()
+            ));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).unwrap();
+            Self { path }
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+
+    #[test]
+    fn forks_copy_transcript_at_turn_and_diverge() {
+        let dir = TestDir::new("fork");
+        let store = SessionStore::new(&dir.path);
+        let session = store.create("/tmp/project", "model-x").unwrap();
+        session.append_message(&Message::user("first")).unwrap();
+        session.append_message(&Message::assistant("answer one")).unwrap();
+        session.append_message(&Message::user("second")).unwrap();
+        session.append_message(&Message::assistant("answer two")).unwrap();
+        session.set_agent_mode("plan").unwrap();
+
+        let fork = store.fork_session(session.id(), Some(1), Some("alt")).unwrap();
+        assert_eq!(fork.label, "alt");
+        assert_eq!(fork.at_turn, 1);
+        assert_eq!(fork.kept_messages, 2);
+        let state = fork.session.state().unwrap();
+        assert_eq!(state.messages.len(), 2);
+        assert_eq!(state.messages[1].text(), "answer one");
+        assert_eq!(state.agent_mode.as_deref(), Some("plan"));
+        assert_eq!(state.origin_id.as_deref(), Some(session.id()));
+        assert_eq!(state.label.as_deref(), Some("alt"));
+        assert_eq!(state.cwd, "/tmp/project");
+        assert_eq!(state.model, "model-x");
+
+        fork.session.append_message(&Message::user("fork question")).unwrap();
+        assert_eq!(session.state().unwrap().messages.len(), 4);
+        assert_eq!(fork.session.state().unwrap().messages.len(), 3);
+
+        let raw = fs::read_to_string(store.session_path(session.id())).unwrap();
+        assert!(raw.contains("\"name\":\"fork\""));
+        assert!(raw.contains(&fork.session.id().to_string()));
+        let forks = store.forks_of(session.id()).unwrap();
+        assert_eq!(forks.len(), 1);
+        assert_eq!(forks[0].id, fork.session.id());
+        assert_eq!(forks[0].label.as_deref(), Some("alt"));
+
+        let full = store.fork_session(session.id(), None, None).unwrap();
+        assert_eq!(full.kept_messages, 4);
+        assert_eq!(full.label, "fork-2");
+        assert!(store.fork_session(session.id(), Some(0), None).is_err());
+        assert!(store.fork_session(session.id(), Some(9), None).is_err());
+    }
+
+    #[test]
+    fn compare_helpers_extract_last_answer_and_changed_files() {
+        let dir = TestDir::new("compare");
+        let store = SessionStore::new(&dir.path);
+        let session = store.create("/tmp/project", "model-x").unwrap();
+        session.append_message(&Message::user("do work")).unwrap();
+        session.append_message(&Message::new(
+            Role::Assistant,
+            vec![
+                Content::text("final answer"),
+                Content::tool_use(
+                    "call_1",
+                    "write",
+                    serde_json::json!({"path": "src/a.rs", "content": "x"}),
+                ),
+                Content::tool_use(
+                    "call_2",
+                    "apply_patch",
+                    serde_json::json!({"input": "*** Update File: src/b.rs\n@@\n+a\n"}),
+                ),
+            ],
+        ))
+        .unwrap();
+        let state = session.state().unwrap();
+        assert_eq!(last_assistant_text(&state).as_deref(), Some("final answer"));
+        assert_eq!(changed_files(&state), vec!["src/a.rs", "src/b.rs"]);
+    }
 }

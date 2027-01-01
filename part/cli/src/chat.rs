@@ -31,6 +31,9 @@ Commands:
   /subagents      list child sessions spawned from this session
   /resume <id>    continue a saved session
   /new            start a new session
+  /fork [label]   fork this session and switch to the fork
+  /forks          list forks of this session
+  /compare <a> <b> compare two forks side by side
   /help           show this help
   /quit           exit chat
 
@@ -56,6 +59,9 @@ pub enum ChatCommand {
     Subagents,
     Resume(Option<String>),
     New,
+    Fork(Option<String>),
+    Forks,
+    Compare(String, String),
     Help,
     Quit,
     Unknown(String),
@@ -89,6 +95,20 @@ pub fn parse_chat_input(input: &str) -> ChatCommand {
         "subagent" | "subagents" => ChatCommand::Subagents,
         "resume" => ChatCommand::Resume(arg),
         "new" => ChatCommand::New,
+        "fork" => ChatCommand::Fork(arg),
+        "forks" => ChatCommand::Forks,
+        "compare" => {
+            let tokens: Vec<String> = arg
+                .as_deref()
+                .unwrap_or("")
+                .split_whitespace()
+                .map(str::to_string)
+                .collect();
+            match (tokens.first(), tokens.get(1)) {
+                (Some(a), Some(b)) => ChatCommand::Compare(a.clone(), b.clone()),
+                _ => ChatCommand::Compare(String::new(), String::new()),
+            }
+        }
         "help" => ChatCommand::Help,
         "quit" | "exit" => ChatCommand::Quit,
         other => ChatCommand::Unknown(other.to_string()),
@@ -942,6 +962,63 @@ impl ChatRuntime {
                 self.start_new_session(out, err);
                 true
             }
+            ChatCommand::Fork(label) => {
+                let Some(session) = self.session.clone() else {
+                    let _ = writeln!(err, "error: no active session to fork");
+                    return true;
+                };
+                match self.store.fork_session(session.id(), None, label.as_deref()) {
+                    Ok(fork) => {
+                        let new_id = fork.session.id().to_string();
+                        let state = fork.session.state().ok();
+                        self.history = state.map(|value| value.messages).unwrap_or_default();
+                        let _ = fork.session.set_agent_mode(&self.agent.name);
+                        self.session = Some(Arc::new(fork.session));
+                        let _ = writeln!(
+                            out,
+                            "forked {} -> {new_id} [{}] at turn {} ({} messages); now on fork",
+                            session.id(),
+                            fork.label,
+                            fork.at_turn,
+                            fork.kept_messages
+                        );
+                    }
+                    Err(error) => {
+                        let _ = writeln!(err, "error: cannot fork: {error}");
+                    }
+                }
+                true
+            }
+            ChatCommand::Forks => {
+                let Some(session) = self.session.clone() else {
+                    let _ = writeln!(err, "error: no active session");
+                    return true;
+                };
+                match self.store.forks_of(session.id()) {
+                    Ok(forks) => {
+                        let _ = write!(out, "{}", crate::format_forks(&self.store, session.id(), &forks));
+                    }
+                    Err(error) => {
+                        let _ = writeln!(err, "error: cannot list forks: {error}");
+                    }
+                }
+                true
+            }
+            ChatCommand::Compare(a, b) => {
+                if a.is_empty() || b.is_empty() {
+                    let _ = writeln!(err, "usage: /compare <session-a> <session-b>");
+                    return true;
+                }
+                match crate::format_compare(&self.store, &a, &b) {
+                    Ok(text) => {
+                        let _ = write!(out, "{text}");
+                    }
+                    Err(error) => {
+                        let _ = writeln!(err, "error: cannot compare: {error}");
+                    }
+                }
+                true
+            }
             ChatCommand::Help => {
                 let _ = write!(out, "{CHAT_HELP}");
                 true
@@ -1110,6 +1187,24 @@ mod tests {
             history: Vec::new(),
         };
         (runtime, dir)
+    }
+
+    #[test]
+    fn fork_chat_commands_parse() {
+        assert_eq!(
+            parse_chat_input("/fork alt"),
+            ChatCommand::Fork(Some("alt".to_string()))
+        );
+        assert_eq!(parse_chat_input("/fork"), ChatCommand::Fork(None));
+        assert_eq!(parse_chat_input("/forks"), ChatCommand::Forks);
+        assert_eq!(
+            parse_chat_input("/compare abc def"),
+            ChatCommand::Compare("abc".to_string(), "def".to_string())
+        );
+        assert_eq!(
+            parse_chat_input("/compare abc"),
+            ChatCommand::Compare(String::new(), String::new())
+        );
     }
 
     #[test]

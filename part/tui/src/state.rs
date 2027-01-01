@@ -38,7 +38,7 @@ pub const BUILTIN_AGENTS: [(&str, &str); 3] = [
 
 pub const LONG_TURN_MS: u64 = 1500;
 
-pub const COMMANDS: [(&str, &str); 32] = [
+pub const COMMANDS: [(&str, &str); 33] = [
     ("/agent", "Switch agent mode (general, plan, explore)"),
     ("/usage", "Show usage totals from the ledger"),
     ("/cwd", "Switch workspace directory"),
@@ -59,6 +59,7 @@ pub const COMMANDS: [(&str, &str); 32] = [
     ("/model", "Switch the active model"),
     ("/sessions", "New fetch, resume, or delete sessions"),
     ("/new", "Start a new session"),
+    ("/fork", "Fork the current session into a new branch"),
     ("/settings", "Open the settings overlay"),
     ("/find", "Search the transcript"),
     ("/edit", "Edit and resend the last user message"),
@@ -1028,6 +1029,7 @@ pub enum Effect {
     ResolveSecondOpinion { request_id: u64, override_reason: Option<String> },
     SwitchModel { provider: String, model: String },
     NewSession,
+    ForkSession(Option<String>),
     ResumeSession(String),
     ResumeSessionAt { id: String, message_index: usize },
     CreatePr { title: Option<String> },
@@ -5137,6 +5139,14 @@ impl TuiState {
             "/new" => {
                 return vec![Effect::NewSession];
             }
+            "/fork" => {
+                let label = argument.trim();
+                return vec![Effect::ForkSession(if label.is_empty() {
+                    None
+                } else {
+                    Some(label.to_string())
+                })];
+            }
             "/find" => {
                 self.find = Some(FindState {
                     active: true,
@@ -6368,6 +6378,20 @@ mod tests {
             vec![Effect::SubmitTemplate("/review src/lib.rs".to_string())]
         );
         assert_eq!(state.input, "");
+    }
+
+    #[test]
+    fn fork_command_emits_session_fork_effect() {
+        let mut state = TuiState::new();
+        let effects = state.execute_command("/fork alt-branch");
+        assert_eq!(
+            effects,
+            vec![Effect::ForkSession(Some("alt-branch".to_string()))]
+        );
+        assert_eq!(
+            state.execute_command("/fork"),
+            vec![Effect::ForkSession(None)]
+        );
     }
 
     #[test]
