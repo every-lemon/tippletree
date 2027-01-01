@@ -442,8 +442,18 @@ fn bench_run_report_and_pick_round_trip() {
     for route in routes {
         assert!(route["cases"].as_u64().unwrap() > 0);
         assert!(route["passed"].as_u64().unwrap() <= route["cases"].as_u64().unwrap());
-        assert_eq!(route["provider"], "demo");
+        let provider = route["provider"].as_str().unwrap_or_default();
+        assert!(
+            provider == "ollama" || provider == "anthropic",
+            "unexpected provider: {provider}"
+        );
     }
+    let providers: Vec<&str> = routes
+        .iter()
+        .map(|route| route["provider"].as_str().unwrap_or_default())
+        .collect();
+    assert!(providers.contains(&"ollama"), "{providers:?}");
+    assert!(providers.contains(&"anthropic"), "{providers:?}");
     let run_id = payload["id"].as_str().unwrap().to_string();
     assert!(run_id.starts_with("bench-"));
     let saved = sandbox
@@ -471,18 +481,24 @@ fn bench_run_report_and_pick_round_trip() {
     assert_eq!(pick.status.code(), Some(0), "stderr: {}", stderr(&pick));
     let picked = stdout(&pick);
     assert!(picked.contains("role coder:"), "{picked}");
-    assert!(
-        picked.contains("roles.coder: set to demo / demo-model"),
-        "{picked}"
-    );
+    let picked_ollama = picked.contains("roles.coder: set to ollama / qwen2.5-coder:7b");
+    let picked_anthropic = picked.contains("roles.coder: set to anthropic / claude-sonnet-4-5");
+    assert!(picked_ollama || picked_anthropic, "{picked}");
     let config = sandbox.config_text();
     assert!(config.contains("roles.coder"), "{config}");
-    assert!(config.contains("demo-model"), "{config}");
+    assert!(
+        config.contains("qwen2.5-coder:7b") || config.contains("claude-sonnet-4-5"),
+        "{config}"
+    );
 
     let pick_json = sandbox.command(&["bench", "pick", "--role", "coder", "--json"]);
     let parsed: serde_json::Value = serde_json::from_str(&stdout(&pick_json)).unwrap();
     assert_eq!(parsed["role"], "coder");
-    assert_eq!(parsed["model"], "demo-model");
+    let picked_model = parsed["model"].as_str().unwrap_or_default();
+    assert!(
+        picked_model == "qwen2.5-coder:7b" || picked_model == "claude-sonnet-4-5",
+        "{parsed}"
+    );
 
     let missing = sandbox.command(&["bench", "report", "bench-nope"]);
     assert_eq!(missing.status.code(), Some(1));
