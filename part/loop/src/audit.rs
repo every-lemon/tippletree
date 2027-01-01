@@ -5,6 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 const MAX_ARGS_CHARS: usize = 240;
 
@@ -19,6 +20,10 @@ pub struct AuditEntry {
     pub args: String,
     #[serde(default)]
     pub error: Option<String>,
+    #[serde(default)]
+    pub prev_hash: String,
+    #[serde(default)]
+    pub hash: String,
 }
 
 pub fn now_ms() -> u64 {
@@ -220,7 +225,10 @@ pub fn record(path: &Path, entry: &AuditEntry) {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let Ok(line) = serde_json::to_string(entry) else {
+    let mut chained = entry.clone();
+    chained.prev_hash = tail_hash(path);
+    chained.hash = entry_hash(&chained);
+    let Ok(line) = serde_json::to_string(&chained) else {
         return;
     };
     if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(path) {
@@ -228,13 +236,102 @@ pub fn record(path: &Path, entry: &AuditEntry) {
     }
 }
 
-pub fn read_entries(path: &Path) -> Vec<AuditEntry> {
+fn tail_hash(path: &Path) -> String {
     let Ok(text) = std::fs::read_to_string(path) else {
-        return Vec::new();
+        return String::new();
     };
     text.lines()
+        .rev()
         .filter_map(|line| serde_json::from_str::<AuditEntry>(line.trim()).ok())
-        .collect()
+        .map(|entry| entry.hash)
+        .find(|hash| !hash.is_empty())
+        .unwrap_or_default()
+}
+
+fn hash_field(hasher: &mut Sha256, value: &str) {
+    hasher.update((value.len() as u64).to_be_bytes());
+    hasher.update(value.as_bytes());
+}
+
+fn hash_optional(hasher: &mut Sha256, value: Option<&str>) {
+    hash_field(hasher, if value.is_some() { "1" } else { "0" });
+    hash_field(hasher, value.unwrap_or_default());
+}
+
+fn entry_hash(entry: &AuditEntry) -> String {
+    let mut hasher = Sha256::new();
+    hash_field(&mut hasher, &entry.prev_hash);
+    hash_field(&mut hasher, &entry.ts_ms.to_string());
+    hash_field(&mut hasher, &entry.tool);
+    hash_field(&mut hasher, &entry.decision);
+    hash_optional(&mut hasher, entry.session_id.as_deref());
+    hash_field(&mut hasher, &entry.args);
+    hash_optional(&mut hasher, entry.error.as_deref());
+    format!("{:x}", hasher.finalize())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ChainProblem {
+    pub line: usize,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ChainReport {
+    pub entries: Vec<AuditEntry>,
+    pub problems: Vec<ChainProblem>,
+    pub legacy_entries: usize,
+}
+
+impl ChainReport {
+    pub fn intact(&self) -> bool {
+        self.problems.is_empty()
+    }
+}
+
+pub fn verify(path: &Path) -> ChainReport {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return ChainReport::default();
+    };
+    let mut report = ChainReport::default();
+    let mut previous = String::new();
+    for (index, line) in text.lines().enumerate() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let line_number = index + 1;
+        let Ok(entry) = serde_json::from_str::<AuditEntry>(trimmed) else {
+            report.problems.push(ChainProblem {
+                line: line_number,
+                reason: "record is not valid JSON".to_string(),
+            });
+            continue;
+        };
+        if entry.hash.is_empty() && entry.prev_hash.is_empty() {
+            report.legacy_entries += 1;
+            report.entries.push(entry);
+            continue;
+        }
+        if entry.prev_hash != previous {
+            report.problems.push(ChainProblem {
+                line: line_number,
+                reason: "previous hash does not match the preceding record".to_string(),
+            });
+        } else if entry_hash(&entry) != entry.hash {
+            report.problems.push(ChainProblem {
+                line: line_number,
+                reason: "hash does not match the record contents".to_string(),
+            });
+        }
+        previous = entry.hash.clone();
+        report.entries.push(entry);
+    }
+    report
+}
+
+pub fn read_entries(path: &Path) -> Vec<AuditEntry> {
+    verify(path).entries
 }
 
 #[cfg(test)]
@@ -296,6 +393,8 @@ mod tests {
                 session_id: Some("s1".to_string()),
                 args: "{\"command\":\"ls\"}".to_string(),
                 error: None,
+                prev_hash: String::new(),
+                hash: String::new(),
             },
         );
         record(
@@ -307,6 +406,8 @@ mod tests {
                 session_id: None,
                 args: "{}".to_string(),
                 error: Some("denied by policy".to_string()),
+                prev_hash: String::new(),
+                hash: String::new(),
             },
         );
         let entries = read_entries(&path);
@@ -314,6 +415,104 @@ mod tests {
         assert_eq!(entries[0].tool, "shell");
         assert_eq!(entries[1].decision, "deny");
         assert_eq!(entries[1].error.as_deref(), Some("denied by policy"));
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::remove_dir_all(parent);
+        }
+    }
+
+    fn chain_path(name: &str) -> std::path::PathBuf {
+        std::env::temp_dir().join(format!(
+            "tipple-audit-{}-{}/{}/tool-calls.jsonl",
+            std::process::id(),
+            now_ms(),
+            name
+        ))
+    }
+
+    fn entry(tool: &str, decision: &str) -> AuditEntry {
+        AuditEntry {
+            ts_ms: 1,
+            tool: tool.to_string(),
+            decision: decision.to_string(),
+            session_id: Some("s1".to_string()),
+            args: "{}".to_string(),
+            error: None,
+            prev_hash: String::new(),
+            hash: String::new(),
+        }
+    }
+
+    #[test]
+    fn record_chains_each_entry_to_the_previous_hash() {
+        let path = chain_path("chain");
+        record(&path, &entry("shell", "allow"));
+        record(&path, &entry("write", "deny"));
+        let report = verify(&path);
+        assert!(report.intact(), "{:?}", report.problems);
+        assert_eq!(report.entries.len(), 2);
+        assert!(report.entries[0].prev_hash.is_empty());
+        assert_eq!(report.entries[1].prev_hash, report.entries[0].hash);
+        assert!(!report.entries[0].hash.is_empty());
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::remove_dir_all(parent);
+        }
+    }
+
+    #[test]
+    fn verify_reports_a_tampered_record() {
+        let path = chain_path("tampered");
+        record(&path, &entry("shell", "allow"));
+        record(&path, &entry("write", "allow"));
+        let text = std::fs::read_to_string(&path).unwrap();
+        let tampered = text.replace("\"decision\":\"allow\"", "\"decision\":\"deny\"");
+        assert_ne!(text, tampered);
+        std::fs::write(&path, tampered).unwrap();
+        let report = verify(&path);
+        assert!(!report.intact());
+        assert_eq!(report.problems[0].line, 1);
+        assert!(report.problems[0].reason.contains("hash does not match"));
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::remove_dir_all(parent);
+        }
+    }
+
+    #[test]
+    fn verify_reports_a_deleted_record() {
+        let path = chain_path("deleted");
+        record(&path, &entry("shell", "allow"));
+        record(&path, &entry("write", "allow"));
+        record(&path, &entry("read", "allow"));
+        let text = std::fs::read_to_string(&path).unwrap();
+        let mut lines: Vec<&str> = text.lines().collect();
+        lines.remove(1);
+        std::fs::write(&path, format!("{}\n", lines.join("\n"))).unwrap();
+        let report = verify(&path);
+        assert!(!report.intact());
+        assert_eq!(report.problems[0].line, 2);
+        assert!(report.problems[0].reason.contains("previous hash"));
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::remove_dir_all(parent);
+        }
+    }
+
+    #[test]
+    fn legacy_records_without_hashes_are_not_tampering() {
+        let path = chain_path("legacy");
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        std::fs::write(
+            &path,
+            "{\"ts_ms\":1,\"tool\":\"shell\",\"decision\":\"allow\",\"args\":\"{}\"}\n",
+        )
+        .unwrap();
+        let report = verify(&path);
+        assert!(report.intact(), "{:?}", report.problems);
+        assert_eq!(report.legacy_entries, 1);
+        record(&path, &entry("write", "allow"));
+        let after = verify(&path);
+        assert!(after.intact(), "{:?}", after.problems);
+        assert_eq!(after.entries.len(), 2);
         if let Some(parent) = path.parent() {
             let _ = std::fs::remove_dir_all(parent);
         }

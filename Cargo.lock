@@ -1893,6 +1893,7 @@ dependencies = [
  "futures-util",
  "serde",
  "serde_json",
+ "sha2",
  "tipple-config",
  "tipple-provider",
  "tipple-safeguard",

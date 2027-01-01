@@ -28,7 +28,13 @@ pub fn audit_command(args: AuditLogArgs) -> Output {
     let path = audit_path(&config);
     {
         let AuditLogArgs { tail, json, tool } = args;
-        let mut entries = tipple_loop::audit::read_entries(&path);
+        let report = tipple_loop::audit::verify(&path);
+        let mut entries = report.entries;
+        let problems: Vec<serde_json::Value> = report
+            .problems
+            .iter()
+            .map(|problem| json!({"line": problem.line, "reason": problem.reason}))
+            .collect();
         if let Some(filter) = tool.as_deref().map(str::trim).filter(|f| !f.is_empty()) {
             entries.retain(|entry| entry.tool == filter);
         }
@@ -38,14 +44,22 @@ pub fn audit_command(args: AuditLogArgs) -> Output {
         if json {
             let payload = json!({
                 "path": path.display().to_string(),
+                "intact": report.problems.is_empty(),
+                "problems": problems,
                 "entries": entries,
             });
             return Output::ok(format!("{payload}\n"));
         }
-        if entries.is_empty() {
+        if entries.is_empty() && problems.is_empty() {
             return Output::ok(format!("no audit entries at {}\n", path.display()));
         }
         let mut out = String::new();
+        for problem in &report.problems {
+            out.push_str(&format!(
+                "warning: audit chain broken at line {}: {}\n",
+                problem.line, problem.reason
+            ));
+        }
         for entry in &entries {
             out.push_str(&format!(
                 "{}\t{}\t{}",

@@ -4,6 +4,12 @@
 
 First release of TippleTree, a terminal coding agent.
 
+The tool-call audit log is now hash-chained: each entry carries the previous
+entry's hash and its own SHA-256 over the entry fields, so a rewritten or
+deleted line is detected. `tipple audit-log` reports the first broken line and
+marks the chain broken in its `--json` output; entries written before the
+chain existed are read as legacy records.
+
 A model-supplied `command` override passed to `lint`, `coverage`,
 `dependency_audit`, `test_run` or `fix_build` is now evaluated like a shell
 command: `[policy]` `exec` rules and safe mode's network and install denial
