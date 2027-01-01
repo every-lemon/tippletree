@@ -4,10 +4,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
+use tipple_config::ApprovalPushConfig;
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 use tokio::sync::{broadcast, mpsc};
-use tipple_config::ApprovalPushConfig;
 
 pub const APPROVAL_PAGE: &str = include_str!("approval_ui.html");
 
@@ -195,12 +195,7 @@ impl ApprovalRelay {
         let Some(id) = response.get("id") else {
             return;
         };
-        let approval_id = self
-            .by_request
-            .lock()
-            .unwrap()
-            .get(&id_key(id))
-            .cloned();
+        let approval_id = self.by_request.lock().unwrap().get(&id_key(id)).cloned();
         let Some(approval_id) = approval_id else {
             return;
         };
@@ -479,7 +474,11 @@ async fn curl_post(url: &str, headers: &[(&str, &str)], body: &str) -> Result<()
 mod tests {
     use super::*;
 
-    fn relay() -> (Arc<ApprovalRelay>, mpsc::UnboundedReceiver<String>, broadcast::Receiver<Value>) {
+    fn relay() -> (
+        Arc<ApprovalRelay>,
+        mpsc::UnboundedReceiver<String>,
+        broadcast::Receiver<Value>,
+    ) {
         let (in_tx, in_rx) = mpsc::unbounded_channel();
         let (events, events_rx) = broadcast::channel(32);
         let relay = Arc::new(ApprovalRelay::new(
@@ -503,7 +502,10 @@ mod tests {
         }));
         let pending = events.recv().await.unwrap();
         assert_eq!(pending["method"], "approval/pending");
-        let approval_id = pending["params"]["approvalId"].as_str().unwrap().to_string();
+        let approval_id = pending["params"]["approvalId"]
+            .as_str()
+            .unwrap()
+            .to_string();
         assert_eq!(pending["params"]["tool"], "shell");
         assert!(pending["params"]["url"]
             .as_str()
@@ -538,7 +540,10 @@ mod tests {
             "params": {"tool": "write", "input": {"path": "a.txt"}}
         }));
         let pending = events.recv().await.unwrap();
-        let approval_id = pending["params"]["approvalId"].as_str().unwrap().to_string();
+        let approval_id = pending["params"]["approvalId"]
+            .as_str()
+            .unwrap()
+            .to_string();
         let _ = events.recv().await.unwrap();
         relay.resolve_from_response(&json!({
             "jsonrpc": "2.0",

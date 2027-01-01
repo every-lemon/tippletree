@@ -569,9 +569,7 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
             return write_json(&mut writer, 400, json!({"error": "missing approval id"})).await;
         };
         return match bridge.relay.get(&approval_id) {
-            Some(approval) => {
-                write_json(&mut writer, 200, json!({"approval": approval})).await
-            }
+            Some(approval) => write_json(&mut writer, 200, json!({"approval": approval})).await,
             None => write_json(&mut writer, 404, json!({"error": "approval not found"})).await,
         };
     }
