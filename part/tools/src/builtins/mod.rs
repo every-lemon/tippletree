@@ -1,6 +1,7 @@
 pub mod apply_patch;
 pub mod ast;
 pub mod bisect;
+pub mod build_fix;
 pub mod commit;
 pub mod csv;
 pub mod debug;
@@ -13,6 +14,7 @@ pub mod issues;
 pub mod jobs;
 pub mod lsp;
 pub mod memory;
+pub mod notebook;
 pub mod packages;
 pub mod quality;
 pub mod read;
@@ -23,6 +25,7 @@ pub mod shell;
 pub mod snapshot;
 pub mod sql;
 pub mod swarm;
+pub mod testing;
 pub mod todo;
 pub mod tool_output;
 pub mod web_fetch;
@@ -85,6 +88,8 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(quality::LintTool),
         Arc::new(quality::CoverageTool),
         Arc::new(quality::DependencyAuditTool),
+        Arc::new(testing::TestRunTool),
+        Arc::new(build_fix::FixBuildTool),
         Arc::new(packages::PackageProjectsTool),
         Arc::new(packages::PackageAddTool),
         Arc::new(packages::PackageRemoveTool),
@@ -92,6 +97,7 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(ast::AstEditTool),
         Arc::new(csv::CsvTool),
         Arc::new(sql::SqlTool),
+        Arc::new(notebook::NotebookTool),
         Arc::new(issues::IssueListTool),
         Arc::new(issues::IssueShowTool),
         Arc::new(issues::IssueCreateTool),
