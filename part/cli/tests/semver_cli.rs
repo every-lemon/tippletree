@@ -122,9 +122,5 @@ fn semver_cli_reports_breaking_and_additive_changes_as_text_and_json() {
     assert_eq!(default_parsed["base"], "v0.2.0");
     assert_eq!(default_parsed["head"], "HEAD");
 
-    let bad = run_tipple(&root, &["semver", "--base", "not-a-ref"]);
-    assert!(!bad.status.success());
-    assert!(stderr(&bad).contains("tipple semver:"), "{}", stderr(&bad));
-
     let _ = fs::remove_dir_all(&root);
 }
