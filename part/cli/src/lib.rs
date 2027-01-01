@@ -72,6 +72,8 @@ pub struct RunArgs {
     pub json: bool,
     #[arg(long, help = "Resume a saved session id")]
     pub resume: Option<String>,
+    #[arg(long, help = "With --resume, drop the last N user turn(s) before running")]
+    pub rewind: Option<usize>,
 }
 
 #[derive(Args, Debug)]
@@ -460,13 +462,49 @@ async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output
         .clone()
         .or_else(|| std::env::current_dir().ok())
         .unwrap_or_else(|| PathBuf::from("."));
-    let resumed_state = match &args.resume {
+    let mut resumed_state = match &args.resume {
         Some(id) => match tipple_session::SessionStore::default_store().resume(id) {
             Ok(state) => Some(state),
             Err(err) => return Output::error(format!("tipple: cannot resume {id}: {err}")),
         },
         None => None,
     };
+    if let Some(count) = args.rewind {
+        let Some(id) = args.resume.as_deref() else {
+            return Output::error("tipple: --rewind requires --resume <id>".to_string());
+        };
+        if count == 0 {
+            return Output::error("tipple: --rewind expects a count of at least 1".to_string());
+        }
+        let user_messages = resumed_state
+            .as_ref()
+            .map(|state| {
+                state
+                    .messages
+                    .iter()
+                    .filter(|message| message.role == tipple_provider::Role::User)
+                    .count()
+            })
+            .unwrap_or(0);
+        if count > user_messages {
+            return Output::error(format!(
+                "tipple: cannot rewind {count} user turn(s): session has {user_messages}"
+            ));
+        }
+        let keep = count - 1;
+        let store = tipple_session::SessionStore::default_store();
+        let truncate = match store.open(id) {
+            Ok(session) => session.truncate_user_messages(keep),
+            Err(err) => return Output::error(format!("tipple: cannot rewind {id}: {err}")),
+        };
+        if let Err(err) = truncate {
+            return Output::error(format!("tipple: cannot rewind {id}: {err}"));
+        }
+        match store.resume(id) {
+            Ok(state) => resumed_state = Some(state),
+            Err(err) => return Output::error(format!("tipple: cannot reload {id}: {err}")),
+        }
+    }
     let restored_agent = agent
         .clone()
         .or_else(|| resumed_state.as_ref().and_then(|state| state.agent_mode.clone()));
@@ -1619,6 +1657,13 @@ mod tests {
         let output = run(["tipple", "auth", "set", "anthropic", "   "]);
         assert_eq!(output.code, 1);
         assert!(output.stderr.contains("empty"));
+    }
+
+    #[test]
+    fn run_rewind_requires_resume() {
+        let output = run(["tipple", "run", "--rewind", "1", "hello"]);
+        assert_eq!(output.code, 1);
+        assert!(output.stderr.contains("--rewind requires --resume"));
     }
 
     #[test]

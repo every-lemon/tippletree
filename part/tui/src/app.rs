@@ -61,6 +61,13 @@ impl Backend {
                         Effect::UndoLast => CoreCommand::UndoLast,
                         Effect::ListCheckpoints => CoreCommand::ListCheckpoints,
                         Effect::RevertToCheckpoint(id) => CoreCommand::RevertToCheckpoint(id),
+                        Effect::Rewind {
+                            keep_user_messages,
+                            revert_checkpoint,
+                        } => CoreCommand::Rewind {
+                            keep_user_messages,
+                            revert_checkpoint,
+                        },
                         Effect::RunSkill(name) => CoreCommand::RunSkill(name),
                         Effect::SearchSessions(query) => CoreCommand::SearchSessions(query),
                         Effect::ExportSession(id) => CoreCommand::ExportSession(id),
