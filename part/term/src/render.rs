@@ -94,6 +94,9 @@ impl DiffRenderer {
             for y in 0..next.height() {
                 for x in 0..next.width() {
                     if let Some(cell) = next.cell(x, y) {
+                        if cell.width == 0 {
+                            continue;
+                        }
                         let style = Style::from(&cell);
                         if style != self.style {
                             output.push_str(&style_sequence(style));
@@ -118,6 +121,9 @@ impl DiffRenderer {
                     output.push_str(&format!("\x1b[{};{}H", y + 1, start + 1));
                     for column in start..x {
                         if let Some(cell) = next.cell(column, y) {
+                            if cell.width == 0 {
+                                continue;
+                            }
                             let style = Style::from(&cell);
                             if style != self.style {
                                 output.push_str(&style_sequence(style));

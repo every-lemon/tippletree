@@ -24,12 +24,43 @@ impl Attrs {
     }
 }
 
+pub fn char_width(ch: char) -> usize {
+    let code = ch as u32;
+    if ch.is_control()
+        || (0x0300..=0x036f).contains(&code)
+        || (0x1ab0..=0x1aff).contains(&code)
+        || (0x1dc0..=0x1dff).contains(&code)
+        || (0x200b..=0x200f).contains(&code)
+        || (0x20d0..=0x20ff).contains(&code)
+        || (0xfe20..=0xfe2f).contains(&code)
+        || code == 0xfeff
+    {
+        return 0;
+    }
+    if (0x1100..=0x115f).contains(&code)
+        || (0x2329..=0x232a).contains(&code)
+        || (0x2e80..=0xa4cf).contains(&code)
+        || (0xac00..=0xd7a3).contains(&code)
+        || (0xf900..=0xfaff).contains(&code)
+        || (0xfe10..=0xfe19).contains(&code)
+        || (0xfe30..=0xfe6f).contains(&code)
+        || (0xff00..=0xff60).contains(&code)
+        || (0xffe0..=0xffe6).contains(&code)
+        || (0x1f300..=0x1faff).contains(&code)
+        || (0x20000..=0x3fffd).contains(&code)
+    {
+        return 2;
+    }
+    1
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Cell {
     pub ch: char,
     pub fg: Color,
     pub bg: Color,
     pub attrs: Attrs,
+    pub width: u8,
 }
 
 impl Default for Cell {
@@ -39,6 +70,7 @@ impl Default for Cell {
             fg: Color::Default,
             bg: Color::Default,
             attrs: Attrs::default(),
+            width: 1,
         }
     }
 }
@@ -47,7 +79,18 @@ impl Cell {
     pub fn new(ch: char) -> Self {
         Self {
             ch,
+            width: char_width(ch).max(1) as u8,
             ..Self::default()
+        }
+    }
+
+    fn continuation(&self) -> Self {
+        Self {
+            ch: ' ',
+            fg: self.fg,
+            bg: self.bg,
+            attrs: self.attrs,
+            width: 0,
         }
     }
 
@@ -138,10 +181,29 @@ impl Buffer {
         self.cells.get(y * self.width + x).copied()
     }
 
-    pub fn set(&mut self, x: usize, y: usize, cell: Cell) -> bool {
-        if x >= self.width || y >= self.height {
+    pub fn set(&mut self, x: usize, y: usize, mut cell: Cell) -> bool {
+        if x >= self.width || y >= self.height || cell.width == 0 {
             return false;
         }
+        if cell.width as usize > self.width - x {
+            cell.width = 1;
+        }
+        let mut changed = false;
+        let current = self.cell(x, y);
+        if current.map(|cell| cell.width) == Some(2) && x + 1 < self.width {
+            changed |= self.set_raw(x + 1, y, Cell::default());
+        }
+        if current.map(|cell| cell.width) == Some(0) && x > 0 {
+            changed |= self.set_raw(x - 1, y, Cell::default());
+        }
+        changed |= self.set_raw(x, y, cell);
+        if cell.width == 2 && x + 1 < self.width {
+            changed |= self.set_raw(x + 1, y, cell.continuation());
+        }
+        changed
+    }
+
+    fn set_raw(&mut self, x: usize, y: usize, cell: Cell) -> bool {
         let index = y * self.width + x;
         if self.cells.get(index) == Some(&cell) {
             return false;
