@@ -56,17 +56,17 @@ fn excerpt_for(normalized: &str, needle: &str) -> String {
     let Some(position) = normalized.find(needle) else {
         return normalized.chars().take(80).collect();
     };
-    let start = position.saturating_sub(30);
-    let slice: String = normalized[start..]
+    let char_start = normalized[..position].chars().count().saturating_sub(30);
+    normalized
         .chars()
+        .skip(char_start)
         .take(120)
         .collect::<String>()
         .trim()
-        .to_string();
-    slice
+        .to_string()
 }
 
-fn contains_any(text: &str, needles: &[&str]) -> Option<&'static str> {
+fn contains_any<'a>(text: &str, needles: &[&'a str]) -> Option<&'a str> {
     for needle in needles {
         if text.contains(needle) {
             return Some(*needle);
