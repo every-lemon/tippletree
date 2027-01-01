@@ -182,7 +182,9 @@ impl KnowledgeStore {
             id: entry_id(scope, &normalized, source),
             text: normalized,
             tags: normalize_tags(tags),
-            source: source.map(|value| value.trim().to_string()).filter(|value| !value.is_empty()),
+            source: source
+                .map(|value| value.trim().to_string())
+                .filter(|value| !value.is_empty()),
             created_at: now,
             updated_at: now,
             scope,
@@ -384,8 +386,8 @@ impl KnowledgeStore {
             version: 1,
             entries: entries.to_vec(),
         };
-        let data = serde_json::to_vec_pretty(&file)
-            .map_err(|err| KnowledgeError::Io(err.to_string()))?;
+        let data =
+            serde_json::to_vec_pretty(&file).map_err(|err| KnowledgeError::Io(err.to_string()))?;
         fs::write(path, data).map_err(|err| KnowledgeError::Io(err.to_string()))
     }
 }
@@ -527,7 +529,10 @@ fn collect_doc_files(root: &Path) -> Vec<PathBuf> {
         let Ok(entries) = fs::read_dir(&dir) else {
             continue;
         };
-        let mut paths: Vec<PathBuf> = entries.filter_map(Result::ok).map(|entry| entry.path()).collect();
+        let mut paths: Vec<PathBuf> = entries
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .collect();
         paths.sort();
         for path in paths.into_iter().rev() {
             let Some(name) = path.file_name().and_then(|value| value.to_str()) else {
@@ -570,7 +575,8 @@ fn chunk_markdown(contents: &str) -> Vec<String> {
     let mut current = String::new();
     for line in contents.lines() {
         let trimmed = line.trim();
-        let is_heading = trimmed.starts_with('#') && trimmed.chars().filter(|c| *c == '#').count() <= 6;
+        let is_heading =
+            trimmed.starts_with('#') && trimmed.chars().filter(|c| *c == '#').count() <= 6;
         if is_heading && !current.trim().is_empty() {
             flush_chunk(&mut chunks, &mut current);
         }
@@ -622,7 +628,10 @@ fn split_long_chunk(text: &str) -> Vec<&str> {
     if start < text.len() {
         pieces.push(text[start..].trim());
     }
-    pieces.into_iter().filter(|piece| !piece.is_empty()).collect()
+    pieces
+        .into_iter()
+        .filter(|piece| !piece.is_empty())
+        .collect()
 }
 
 #[cfg(test)]
@@ -674,9 +683,13 @@ mod tests {
         let hits = store.search("release artifacts", None, 5).unwrap();
         assert_eq!(hits.len(), 1);
         assert!(hits[0].score > 0);
-        let hits = store.search("release", Some(KnowledgeScope::Global), 5).unwrap();
+        let hits = store
+            .search("release", Some(KnowledgeScope::Global), 5)
+            .unwrap();
         assert!(hits.is_empty());
-        let removed = store.remove(Some(KnowledgeScope::Project), "artifacts").unwrap();
+        let removed = store
+            .remove(Some(KnowledgeScope::Project), "artifacts")
+            .unwrap();
         assert_eq!(removed, 1);
         assert!(store.list().unwrap().is_empty());
         let _ = fs::remove_dir_all(&dir);
@@ -693,22 +706,22 @@ mod tests {
         )
         .unwrap();
         fs::write(dir.join("skip.bin"), [0u8, 1, 2]).unwrap();
-        let report = store
-            .ingest_docs(&dir, KnowledgeScope::Project)
-            .unwrap();
+        let report = store.ingest_docs(&dir, KnowledgeScope::Project).unwrap();
         assert_eq!(report.files_scanned, 1);
         assert!(report.chunks_added >= 1);
         let entries = store.list_scope(KnowledgeScope::Project).unwrap();
-        assert!(entries.iter().any(|entry| entry.source.as_deref() == Some("docs/guide.md")));
-        assert!(entries.iter().all(|entry| entry.tags.contains(&DOC_TAG.to_string())));
+        assert!(entries
+            .iter()
+            .any(|entry| entry.source.as_deref() == Some("docs/guide.md")));
+        assert!(entries
+            .iter()
+            .all(|entry| entry.tags.contains(&DOC_TAG.to_string())));
         fs::write(
             docs.join("guide.md"),
             "# Setup\n\nRun cargo build to compile the workspace, then run cargo test.\n",
         )
         .unwrap();
-        let report = store
-            .ingest_docs(&dir, KnowledgeScope::Project)
-            .unwrap();
+        let report = store.ingest_docs(&dir, KnowledgeScope::Project).unwrap();
         assert!(report.entries_removed >= 1);
         let hits = store.search("deployment", None, 5).unwrap();
         assert!(hits.is_empty());
@@ -720,9 +733,13 @@ mod tests {
     #[test]
     fn rejects_empty_and_oversized_entries() {
         let (store, dir) = temp_store("limits");
-        assert!(store.add(KnowledgeScope::Project, "   ", &[], None).is_err());
+        assert!(store
+            .add(KnowledgeScope::Project, "   ", &[], None)
+            .is_err());
         let long = "x".repeat(MAX_KNOWLEDGE_TEXT_CHARS + 1);
-        assert!(store.add(KnowledgeScope::Project, &long, &[], None).is_err());
+        assert!(store
+            .add(KnowledgeScope::Project, &long, &[], None)
+            .is_err());
         let _ = fs::remove_dir_all(&dir);
     }
 }

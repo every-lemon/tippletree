@@ -138,9 +138,14 @@ impl Tool for KnowledgeTool {
                 let tags = Self::tags(&input);
                 let source = input.get("source").and_then(Value::as_str);
                 let scope = scope.unwrap_or(KnowledgeScope::Project);
-                self.store
-                    .add(scope, &text, &tags, source)
-                    .map(|entry| format!("Saved to {} knowledge: {} [{}]", entry.scope.as_str(), entry.text, entry.id))
+                self.store.add(scope, &text, &tags, source).map(|entry| {
+                    format!(
+                        "Saved to {} knowledge: {} [{}]",
+                        entry.scope.as_str(),
+                        entry.text,
+                        entry.id
+                    )
+                })
             }
             "search" => {
                 let query = Self::required_str(&input, "query")?;
@@ -185,7 +190,11 @@ impl Tool for KnowledgeTool {
                         report.files_ingested,
                         report.chunks_unchanged,
                         report.entries_removed,
-                        if report.truncated { ", store cap reached" } else { "" }
+                        if report.truncated {
+                            ", store cap reached"
+                        } else {
+                            ""
+                        }
                     )
                 })
             }

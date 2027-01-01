@@ -894,7 +894,10 @@ pub enum KnowledgeAction {
     },
     #[command(about = "Ingest repository docs and notes into knowledge")]
     Ingest {
-        #[arg(long, help = "Root directory to scan; defaults to the current directory")]
+        #[arg(
+            long,
+            help = "Root directory to scan; defaults to the current directory"
+        )]
         path: Option<PathBuf>,
     },
 }
@@ -903,7 +906,11 @@ pub enum KnowledgeAction {
 pub struct KnowledgeArgs {
     #[command(subcommand)]
     pub action: Option<KnowledgeAction>,
-    #[arg(long, global = true, help = "Use global knowledge instead of project knowledge")]
+    #[arg(
+        long,
+        global = true,
+        help = "Use global knowledge instead of project knowledge"
+    )]
     pub global: bool,
     #[arg(long, global = true, help = "Emit output as JSON")]
     pub json: bool,
@@ -3736,7 +3743,9 @@ fn knowledge_command(args: KnowledgeArgs) -> Output {
             match store.remove(Some(scope), &target) {
                 Ok(removed) => {
                     if removed == 0 {
-                        Output::error(format!("tipple knowledge: no knowledge entry matches: {target}"))
+                        Output::error(format!(
+                            "tipple knowledge: no knowledge entry matches: {target}"
+                        ))
                     } else {
                         Output::ok(format!(
                             "removed {removed} knowledge entr{}",
@@ -3775,7 +3784,11 @@ fn knowledge_command(args: KnowledgeArgs) -> Output {
                             report.files_ingested,
                             report.chunks_unchanged,
                             report.entries_removed,
-                            if report.truncated { ", store cap reached" } else { "" }
+                            if report.truncated {
+                                ", store cap reached"
+                            } else {
+                                ""
+                            }
                         ))
                     }
                 }
