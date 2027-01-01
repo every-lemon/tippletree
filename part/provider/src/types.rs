@@ -370,3 +370,297 @@ impl fmt::Display for ProviderError {
 }
 
 impl std::error::Error for ProviderError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::image::{ImageContent, ImageSource};
+    use serde_json::json;
+
+    fn sample_image() -> ImageContent {
+        ImageContent {
+            media_type: "image/png".to_string(),
+            source: ImageSource::Path {
+                path: "diagram.png".to_string(),
+            },
+            hash: None,
+            size_bytes: None,
+        }
+    }
+
+    #[test]
+    fn message_helpers_build_roles_and_join_text_blocks() {
+        let user = Message::user("hello");
+        assert_eq!(user.role, Role::User);
+        assert_eq!(user.text(), "hello");
+        let assistant = Message::assistant("hi");
+        assert_eq!(assistant.role, Role::Assistant);
+        let mixed = Message::new(
+            Role::Assistant,
+            vec![
+                Content::text("first"),
+                Content::thinking("hidden"),
+                Content::tool_use("call_1", "shell", json!({"command": "ls"})),
+                Content::text("second"),
+            ],
+        );
+        assert_eq!(mixed.text(), "first\nsecond");
+        let tool_only = Message::new(
+            Role::User,
+            vec![Content::tool_result("call_1", "output", true)],
+        );
+        assert_eq!(tool_only.text(), "");
+    }
+
+    #[test]
+    fn user_with_images_skips_empty_text_and_keeps_images() {
+        let image = sample_image();
+        let with_text = Message::user_with_images("look", vec![image.clone()]);
+        assert_eq!(with_text.role, Role::User);
+        assert_eq!(with_text.content.len(), 2);
+        assert_eq!(with_text.content[0], Content::text("look"));
+        assert_eq!(with_text.content[1], Content::image(image.clone()));
+        let only_images = Message::user_with_images("", vec![image.clone()]);
+        assert_eq!(only_images.content, vec![Content::image(image.clone())]);
+        assert!(Message::user_with_images("", Vec::new()).content.is_empty());
+    }
+
+    #[test]
+    fn token_usage_totals_and_merge_keep_cache_counts() {
+        let mut usage = TokenUsage {
+            input_tokens: 10,
+            output_tokens: 5,
+            cache_creation_input_tokens: 100,
+            cache_read_input_tokens: 50,
+        };
+        assert_eq!(usage.total(), 15);
+        usage.merge(&TokenUsage {
+            input_tokens: 7,
+            output_tokens: 3,
+            cache_creation_input_tokens: 0,
+            cache_read_input_tokens: 20,
+        });
+        assert_eq!(
+            usage,
+            TokenUsage {
+                input_tokens: 7,
+                output_tokens: 3,
+                cache_creation_input_tokens: 100,
+                cache_read_input_tokens: 20,
+            }
+        );
+        assert_eq!(TokenUsage::default().total(), 0);
+    }
+
+    #[test]
+    fn model_info_builders_attach_limits_and_pricing() {
+        let info = ModelInfo::new("claude-sonnet-4", "anthropic", 200_000)
+            .with_max_output(8192)
+            .with_pricing(3.0, 15.0);
+        assert_eq!(info.id, "claude-sonnet-4");
+        assert_eq!(info.provider, "anthropic");
+        assert_eq!(info.context_window, 200_000);
+        assert_eq!(info.max_output_tokens, Some(8192));
+        assert_eq!(info.input_cost_per_million, Some(3.0));
+        assert_eq!(info.output_cost_per_million, Some(15.0));
+    }
+
+    #[test]
+    fn content_and_roles_round_trip_through_json() {
+        let message = Message::new(
+            Role::Tool,
+            vec![
+                Content::text("hello"),
+                Content::thinking("plan"),
+                Content::tool_use("call_1", "edit", json!({"path": "a.txt"})),
+                Content::tool_result("call_1", "ok", false),
+                Content::image(sample_image()),
+            ],
+        );
+        let encoded = serde_json::to_value(&message).unwrap();
+        assert_eq!(encoded["role"], "tool");
+        assert_eq!(encoded["content"][0]["type"], "text");
+        assert_eq!(encoded["content"][1]["type"], "thinking");
+        assert_eq!(encoded["content"][2]["type"], "tool_use");
+        assert_eq!(encoded["content"][2]["name"], "edit");
+        assert_eq!(encoded["content"][3]["type"], "tool_result");
+        assert_eq!(encoded["content"][3]["is_error"], false);
+        assert_eq!(encoded["content"][4]["type"], "image");
+        let decoded: Message = serde_json::from_value(encoded).unwrap();
+        assert_eq!(decoded, message);
+        assert_eq!(
+            serde_json::to_string(&StopReason::EndTurn).unwrap(),
+            "\"end_turn\""
+        );
+        assert_eq!(
+            serde_json::to_string(&StopReason::Cancelled).unwrap(),
+            "\"cancelled\""
+        );
+        assert_eq!(
+            serde_json::to_string(&Role::Assistant).unwrap(),
+            "\"assistant\""
+        );
+    }
+
+    #[test]
+    fn context_overflow_text_detects_known_markers_case_insensitively() {
+        assert!(is_context_overflow_text("Error: Context_Length_Exceeded"));
+        assert!(is_context_overflow_text(
+            "This model's maximum context length is 8192 tokens"
+        ));
+        assert!(is_context_overflow_text(
+            "prompt is too long: 200000 tokens"
+        ));
+        assert!(is_context_overflow_text("input is too long for this model"));
+        assert!(is_context_overflow_text("too many tokens in the request"));
+        assert!(is_context_overflow_text("token limit reached"));
+        assert!(is_context_overflow_text("max_tokens too large"));
+        assert!(is_context_overflow_text("request too large"));
+        assert!(is_context_overflow_text("exceeds the context window"));
+        assert!(!is_context_overflow_text("invalid api key"));
+        assert!(!is_context_overflow_text(""));
+    }
+
+    #[test]
+    fn provider_error_classification_controls_retry_and_categories() {
+        let auth = ProviderError::Auth("bad key".to_string());
+        assert!(!auth.retryable());
+        assert!(auth.is_auth());
+        let rate = ProviderError::RateLimit {
+            message: "slow down".to_string(),
+            retry_after_ms: Some(1500),
+        };
+        assert!(rate.retryable());
+        assert!(rate.is_rate_limit());
+        assert_eq!(rate.retry_after_ms(), Some(1500));
+        assert!(!rate.is_auth());
+        assert!(!rate.is_context_overflow());
+        let overflow = ProviderError::ContextOverflow("too big".to_string());
+        assert!(!overflow.retryable());
+        assert!(overflow.is_context_overflow());
+        assert_eq!(overflow.retry_after_ms(), None);
+        assert!(ProviderError::Network("reset".to_string()).retryable());
+        assert!(ProviderError::Http("timeout".to_string()).retryable());
+        assert!(!ProviderError::Parse("bad json".to_string()).retryable());
+        assert!(!ProviderError::Config("missing".to_string()).retryable());
+        assert!(!ProviderError::Unsupported("nope".to_string()).retryable());
+        for status in [408, 429, 500, 503] {
+            assert!(
+                ProviderError::Status {
+                    status,
+                    body: "err".to_string(),
+                }
+                .retryable(),
+                "status {status}"
+            );
+            assert!(
+                ProviderError::Protocol {
+                    status: Some(status),
+                    message: "err".to_string(),
+                }
+                .retryable(),
+                "protocol status {status}"
+            );
+        }
+        assert!(!ProviderError::Status {
+            status: 400,
+            body: "err".to_string(),
+        }
+        .retryable());
+        assert!(!ProviderError::Status {
+            status: 404,
+            body: "missing".to_string(),
+        }
+        .retryable());
+        assert!(!ProviderError::Protocol {
+            status: None,
+            message: "err".to_string(),
+        }
+        .retryable());
+        assert!(!ProviderError::Protocol {
+            status: Some(401),
+            message: "err".to_string(),
+        }
+        .retryable());
+        assert!(ProviderError::Status {
+            status: 400,
+            body: "maximum context length exceeded".to_string(),
+        }
+        .is_context_overflow());
+        assert!(ProviderError::Protocol {
+            status: None,
+            message: "prompt is too long".to_string(),
+        }
+        .is_context_overflow());
+        assert!(!ProviderError::Status {
+            status: 400,
+            body: "bad request".to_string(),
+        }
+        .is_context_overflow());
+        assert!(!ProviderError::Network("context window".to_string()).is_context_overflow());
+    }
+
+    #[test]
+    fn provider_error_display_includes_status_when_present() {
+        assert_eq!(
+            ProviderError::Auth("bad key".to_string()).to_string(),
+            "provider authentication error: bad key"
+        );
+        assert_eq!(
+            ProviderError::RateLimit {
+                message: "slow down".to_string(),
+                retry_after_ms: None,
+            }
+            .to_string(),
+            "provider rate limit: slow down"
+        );
+        assert_eq!(
+            ProviderError::ContextOverflow("c".to_string()).to_string(),
+            "provider context overflow: c"
+        );
+        assert_eq!(
+            ProviderError::Network("n".to_string()).to_string(),
+            "provider network error: n"
+        );
+        assert_eq!(
+            ProviderError::Protocol {
+                status: Some(502),
+                message: "bad gateway".to_string(),
+            }
+            .to_string(),
+            "provider protocol error (status 502): bad gateway"
+        );
+        assert_eq!(
+            ProviderError::Protocol {
+                status: None,
+                message: "closed".to_string(),
+            }
+            .to_string(),
+            "provider protocol error: closed"
+        );
+        assert_eq!(
+            ProviderError::Status {
+                status: 429,
+                body: "rate".to_string(),
+            }
+            .to_string(),
+            "provider returned status 429: rate"
+        );
+        assert_eq!(
+            ProviderError::Http("io".to_string()).to_string(),
+            "provider request failed: io"
+        );
+        assert_eq!(
+            ProviderError::Parse("x".to_string()).to_string(),
+            "provider response parse error: x"
+        );
+        assert_eq!(
+            ProviderError::Config("y".to_string()).to_string(),
+            "provider configuration error: y"
+        );
+        assert_eq!(
+            ProviderError::Unsupported("z".to_string()).to_string(),
+            "provider unsupported: z"
+        );
+    }
+}
