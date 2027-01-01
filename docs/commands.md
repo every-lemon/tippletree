@@ -45,7 +45,7 @@ tipple --demo
 
 The TUI has a `/` palette (`/agent`, `/skill`, `/compact`, `/undo`,
 `/checkpoints`, `/diff`, `/copy`, `/tool`, `/export`, `/usage`, `/cwd`, `/memory`, `/permissions`, `/model`, `/sessions`,
-`/new`, `/settings`, `/theme [name|editor]`, `/edit`, `/rewind [n]`, `/open <path>[:line]`, `/search <query>`, `/find`, `/explain [text]`, `/mouse`, `/animations`, `/clear`,
+`/new`, `/fork [label]`, `/settings`, `/theme [name|editor]`, `/edit`, `/rewind [n]`, `/open <path>[:line]`, `/search <query>`, `/find`, `/explain [text]`, `/mouse`, `/animations`, `/clear`,
 `/help`, `/quit`), `@` file mentions (including image attachments such as
 `@shot.png`), `Ctrl+V` clipboard image attachments (Linux `wl-paste`/`xclip`), command
 templates, and an `@`-mention context injector. `Ctrl+Shift+E` (or
@@ -370,6 +370,9 @@ Slash commands:
 | `/sessions` | list saved sessions |
 | `/resume <id>` | continue a saved session |
 | `/new` | start a new session |
+| `/fork [label]` | copy the current session into an independent branch and switch to it |
+| `/forks` | list forks of the current session with last answers and token usage |
+| `/compare <a> <b>` | show two sessions' last answers, changed files, and usage side by side |
 | `/help` | show chat help |
 | `/quit` | exit chat |
 
@@ -477,6 +480,36 @@ app-server `pr/create` request, which emits a `pr/created` notification with
 the URL, branch, title, `existing` flag and fallback instructions. With
 `[auto_pr] enabled = true` and `run_on_finish = true`, `tipple run` opens the
 PR automatically after a successful run.
+
+## `tipple pr narrative`
+
+Generate a pull request narrative from the branch diff and linked issue. It
+collects the commits ahead of the base, the changed files with line counts,
+groups them by area (`part/tools`, `part/cli`, `.github`, ...), derives
+verification steps from the changed crates (or takes `--verify`), and flags
+risks such as workflow changes, config-surface edits, security-sensitive
+paths, dependency bumps, and broad change sets. Issue codes in the branch name
+(for example `tipple/TIP-13-…`) are picked up automatically and linked as
+`Fixes TIP-13` (numeric references become `Closes #12`).
+
+| Flag | Meaning |
+| --- | --- |
+| `--base <ref>` | base branch or ref to compare against (default `origin/HEAD`, then `main`) |
+| `--issue <ref>` | issue reference to link (number, `#12`, or tracker code) |
+| `--title <text>` | title override (default: first commit subject or branch) |
+| `--verify <step>` | verification step to list (repeatable) |
+| `--out <file>` | write the narrative markdown to a file |
+| `--json` | emit the narrative structure as JSON |
+
+```sh
+tipple pr narrative --issue 42
+tipple pr narrative --base main --out pr-body.md
+```
+
+The generated body is what `tipple pr create` uses when no `--body` is given
+(Summary, Changes, Verification, Risks, and the closing issue line). Chat has
+`/pr narrative [--issue ref] [--base ref]`, and the app-server exposes
+`pr/narrative` with a `pr/narrativeReady` notification.
 
 ## `tipple pr review <number>`
 
@@ -750,6 +783,34 @@ tipple auth remove anthropic
 Keys are resolved from `<PROVIDER>_API_KEY`, then the OS keychain (or
 `~/.config/tippletree/secrets.toml` fallback), then plaintext config.toml.
 
+## `tipple remote`
+
+Run a shell command on a remote execution target configured under
+`[remote]` (see [configuration.md](configuration.md)). Used by the `shell`
+tool automatically when `remote.target` is not `local`.
+
+| Command | What it does |
+| --- | --- |
+| `tipple remote status` | print the configured target, workspace, docker/ssh/rsync availability, and detected devcontainer |
+| `tipple remote run [--target <t>] [--cwd <dir>] [--timeout-ms <n>] <command...>` | run one command on the target (`local`, `docker`, `devcontainer`, or `ssh`); exits with the command's exit code |
+| `tipple remote sync` | rsync the workspace to `remote.ssh.remote_root` over SSH |
+
+```sh
+tipple remote status
+tipple remote run --target local git status
+tipple remote run --target docker cargo test
+tipple remote run cargo test          # uses remote.target from config
+tipple remote sync
+```
+
+Docker and devcontainer targets mount the host workspace at
+`remote.docker.workdir` (default `/workspace`) or the devcontainer's
+`workspaceFolder`; `remote.docker.container` uses `docker exec` in an existing
+container instead. SSH targets run `cd <remote_root>/<relative cwd> && bash -s`
+with the command on stdin; set `remote.ssh.sync = true` to rsync first.
+Commands are one-shot, so the persistent shell session is not used for remote
+targets.
+
 ## `tipple search --semantic <query>`
 
 Rank code chunks by meaning. The first query for a workspace builds the
@@ -844,8 +905,19 @@ files; `tipple doctor` reports the current index size and points here.
 
 | Flag | Meaning |
 | --- | --- |
-| `--format <json\|md>` | output format, default `md` |
+| `--format <json\|md\|html\|cast>` | output format, default `md`; `cast` (alias `asciinema`) writes an asciinema v2 `.cast` replay |
 | `-o`, `--output <file>` | write to a file instead of stdout |
+
+The `cast` format replays the session like a terminal recording: the header
+line carries `version: 2`, `width: 100`, `height: 32`, the session title and
+`TIPPLETREE_SESSION` env, and each output event prints colored user prompts,
+assistant text, thinking, tool calls, truncated tool output, and usage lines
+with timestamps derived from the session's stored event times. Play it with
+`asciinema play session.cast` or any asciinema v2 player.
+
+```sh
+tipple sessions export 1a2cd91e9c3f34405 --format cast -o session.cast
+```
 
 ### `tipple sessions diff <left> <right>`
 
@@ -872,10 +944,39 @@ tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1
 tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1 --only-changes --ignore-whitespace
 tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1 --json -o diff.json
 ```
+```
 
 ### `tipple sessions import <file>`
 
 Import a session previously exported as JSON; prints the new session id.
+
+### `tipple sessions fork <id>`
+
+Copy a session into an independent fork up to a chosen user turn (the whole
+transcript by default), keeping the cwd, model, and agent mode. The fork gets
+its own id and label and records its origin; the parent transcript gets a
+`fork` custom event naming the child, turn, and label.
+
+| Flag | Meaning |
+| --- | --- |
+| `--at-turn <n>` | keep only the first `n` user turns (default: all turns) |
+| `--name <label>` | label for the fork (alias `--label`; default `fork-<n>`) |
+
+### `tipple sessions forks <id>`
+
+List forks of a session with id, label, message count, and timestamps;
+`--json` emits the same fields as JSON.
+
+### `tipple sessions compare <a> <b>`
+
+Compare two sessions (typically a fork and its parent or sibling) side by side:
+id, label, last assistant answer, files changed, token usage, and cost.
+
+```sh
+tipple sessions fork 1a2cd91e9c3f34405 --at-turn 2 --name plan-b
+tipple sessions forks 1a2cd91e9c3f34405
+tipple sessions compare 1a2cd91e9c3f34405 9b4e2f10aa7c55661
+```
 
 ### `tipple sessions prune --older-than <days>`
 
@@ -893,6 +994,20 @@ tipple sessions import dump.json
 tipple sessions prune --older-than 30
 ```
 
+## `tipple stats`
+
+Cost analytics from the usage ledger: spend, tokens (input, output, cache read
+and write), requests, sessions, averages, the peak day, a daily series, and
+per-model and per-provider shares over a rolling window.
+
+| Flag | Meaning |
+| --- | --- |
+| `--days <n>` | days in the window, including today (default 30) |
+| `--json` | emit `days`, `total`, `average`, `peak_day`, `by_day`, `by_model`, and `by_provider` |
+
+```sh
+tipple stats
+tipple stats --days 14 --json
 ## `tipple worklog`
 
 Track time per session and task; entries are stored under the state
@@ -1079,6 +1194,28 @@ tipple undo
 tipple undo --all --session 1a2cd91e9c3f34405
 ```
 
+## `tipple rewind`
+
+Rewind a session to an earlier turn: keeps the turns up to and including the
+target turn, drops every later message from the transcript, and reverts the file
+checkpoints recorded after that turn so the workspace matches what it was at
+the end of the target turn. A `session_rewind` event with the kept turn count
+is appended to the session.
+
+| Flag | Meaning |
+| --- | --- |
+| `--list` | list turns (index, time, message count, prompt preview) without changing anything |
+| `--turn <n>` | keep turns 1..=n and drop later ones; `0` drops every turn |
+| `--no-files` | rewind the conversation only and leave workspace files untouched |
+| `--session <id>` | target a specific session (defaults to the most recent) |
+
+```sh
+tipple rewind --list
+tipple rewind --turn 2
+tipple rewind --turn 0 --session 1a2cd91e9c3f34405
+tipple rewind --turn 1 --list
+```
+
 ## `tipple snapshot`
 
 Capture the workspace tree and roll it back later; the agent loop also takes
@@ -1140,6 +1277,7 @@ defaults (theme, default provider/model, tool permissions, providers).
 | `tipple config profile off [--global]` | clear the project or global profile selection |
 | `tipple config profile set <name> <key> <value>` | validate and set a scalar key inside a profile |
 | `tipple config profile delete <name>` | delete a saved profile |
+| `tipple remote status\|run\|sync` | show the remote target and tool availability, run a command in Docker/devcontainer/SSH, or sync the workspace over SSH |
 | `tipple search --semantic <query>` | search code semantically with the local chunk index; `--rebuild`, `--cwd`, `--limit`, `--json` |
 
 ```sh
@@ -1177,6 +1315,29 @@ tipple env run test --dry-run
 `run` executes each recipe step with `bash -lc` in the workspace, printing
 output and stopping at the first failing step. `--dry-run` only prints the
 commands. See [env.md](env.md) for the file format.
+
+## `tipple telemetry`
+
+Inspect local telemetry events (stored under the state dir, never sent
+anywhere).
+
+```sh
+tipple telemetry
+tipple telemetry summary --json
+tipple telemetry clear
+```
+
+See [telemetry.md](telemetry.md).
+
+## `tipple bug bundle`
+
+Write a redacted diagnostic archive with the doctor report, redacted config,
+platform information, telemetry summary, and newest log tail.
+
+```sh
+tipple bug bundle
+tipple bug bundle --out /tmp/tipple-bundle.tar.gz
+```
 
 ## `tipple update [--check]`
 

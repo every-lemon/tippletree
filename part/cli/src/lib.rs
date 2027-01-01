@@ -18,6 +18,7 @@ pub mod run;
 pub mod safeguard_commands;
 pub mod swarm_commands;
 pub mod team_commands;
+pub mod telemetry_commands;
 
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -248,6 +249,24 @@ pub enum PrAction {
     Create(PrCreateArgs),
     #[command(about = "Read review comments, apply suggested fixes, reply, and re-request review")]
     Review(PrReviewArgs),
+    #[command(about = "Generate a pull request narrative from the diff and linked issue")]
+    Narrative(PrNarrativeArgs),
+}
+
+#[derive(Args, Debug, Default)]
+pub struct PrNarrativeArgs {
+    #[arg(long, help = "Base branch or ref to compare against")]
+    pub base: Option<String>,
+    #[arg(long, help = "Issue reference to link (for example 12 or TIP-13)")]
+    pub issue: Option<String>,
+    #[arg(long, help = "Pull request title override")]
+    pub title: Option<String>,
+    #[arg(long = "verify", help = "Verification step (repeatable)")]
+    pub verification: Vec<String>,
+    #[arg(short, long, help = "Write the narrative to a file")]
+    pub out: Option<PathBuf>,
+    #[arg(long, help = "Emit the narrative as JSON")]
+    pub json: bool,
 }
 
 #[derive(Args, Debug, Default)]
@@ -515,7 +534,11 @@ pub enum SessionsAction {
     Export {
         #[arg(help = "Session id")]
         id: String,
-        #[arg(long, default_value = "md", help = "Output format: json, md, or html")]
+        #[arg(
+            long,
+            default_value = "md",
+            help = "Output format: json, md, html, or cast (asciinema v2)"
+        )]
         format: String,
         #[arg(short, long, help = "Write to a file instead of stdout")]
         output: Option<PathBuf>,
@@ -547,6 +570,40 @@ pub enum SessionsAction {
         )]
         limit: usize,
         #[arg(long, help = "Emit ranked results as JSON")]
+        json: bool,
+    },
+    #[command(about = "Fork a session into an independent branch")]
+    Fork {
+        #[arg(help = "Session id to fork")]
+        id: String,
+        #[arg(
+            long,
+            value_name = "N",
+            help = "Fork after this user turn (defaults to the current end)"
+        )]
+        at_turn: Option<usize>,
+        #[arg(
+            long = "name",
+            alias = "label",
+            value_name = "LABEL",
+            help = "Label for the fork"
+        )]
+        name: Option<String>,
+    },
+    #[command(about = "List forks of a session")]
+    Forks {
+        #[arg(help = "Parent session id")]
+        id: String,
+        #[arg(long, help = "Emit forks as JSON")]
+        json: bool,
+    },
+    #[command(about = "Compare two forks side by side")]
+    Compare {
+        #[arg(help = "First session id")]
+        a: String,
+        #[arg(help = "Second session id")]
+        b: String,
+        #[arg(long, help = "Emit the comparison as JSON")]
         json: bool,
     },
     #[command(about = "Rebuild the session search index")]
@@ -945,6 +1002,24 @@ pub struct BisectArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct RewindArgs {
+    #[arg(long, help = "Session id (defaults to the most recent session)")]
+    pub session: Option<String>,
+    #[arg(long, help = "List turns without rewinding anything")]
+    pub list: bool,
+    #[arg(
+        long,
+        help = "Turn to rewind to: keeps this turn and drops later ones (0 drops every turn)"
+    )]
+    pub turn: Option<usize>,
+    #[arg(
+        long,
+        help = "Leave workspace files untouched and only rewind the conversation"
+    )]
+    pub no_files: bool,
+}
+
+#[derive(Args, Debug)]
 pub struct SnapshotArgs {
     #[command(subcommand)]
     pub action: Option<SnapshotAction>,
@@ -1006,6 +1081,18 @@ pub struct UsageArgs {
     )]
     pub days: u64,
     #[arg(long, help = "Emit usage totals as JSON")]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct StatsArgs {
+    #[arg(
+        long,
+        default_value_t = 30,
+        help = "Days to include in the spend and token analytics"
+    )]
+    pub days: u64,
+    #[arg(long, help = "Emit the analytics as JSON")]
     pub json: bool,
 }
 
@@ -1158,6 +1245,8 @@ pub enum Command {
     Protect(ProtectArgs),
     #[command(about = "Show usage totals by day, model, and provider")]
     Usage(UsageArgs),
+    #[command(about = "Show cost analytics: spend, tokens, and models over time")]
+    Stats(StatsArgs),
     #[command(
         about = "Audit dependencies for known vulnerabilities (cargo audit, npm audit, pip-audit)"
     )]
@@ -1182,6 +1271,10 @@ pub enum Command {
     Hooks(HooksArgs),
     #[command(about = "List or revert file checkpoints")]
     Undo(UndoArgs),
+    #[command(
+        about = "List session turns or rewind the workspace and conversation to an earlier turn"
+    )]
+    Rewind(RewindArgs),
     #[command(about = "Create, list, restore, or delete workspace snapshots")]
     Snapshot(SnapshotArgs),
     #[command(about = "Bisect git history to find the commit that introduced a failure")]
@@ -1192,6 +1285,8 @@ pub enum Command {
     Plugins(PluginsArgs),
     #[command(about = "List and run eval suites for regression testing")]
     Eval(EvalArgs),
+    #[command(about = "Run commands in Docker, devcontainer, or SSH targets")]
+    Remote(RemoteArgs),
     #[command(about = "Search code semantically with a local index")]
     Search(SearchArgs),
     #[command(about = "List built-in and custom themes")]
@@ -1208,6 +1303,10 @@ pub enum Command {
     Team(TeamArgs),
     #[command(about = "List, show, or run environment recipes from .tippletree/env.md")]
     Env(EnvArgs),
+    #[command(about = "Inspect or clear local telemetry events")]
+    Telemetry(TelemetryArgs),
+    #[command(about = "Create a redacted diagnostic bug bundle")]
+    Bug(BugArgs),
     #[command(about = "Attach to a running session from another terminal")]
     Attach(AttachArgs),
     #[command(about = "Run the second-opinion review gate on the working-tree diff")]
@@ -1322,6 +1421,41 @@ pub struct AttachArgs {
         help = "Client label shown in the transcript"
     )]
     pub label: String,
+}
+
+#[derive(Args, Debug)]
+pub struct RemoteArgs {
+    #[command(subcommand)]
+    pub action: Option<RemoteAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum RemoteAction {
+    #[command(about = "Show the configured remote target and available programs")]
+    Status {
+        #[arg(long, help = "Workspace directory (defaults to the working directory)")]
+        cwd: Option<PathBuf>,
+    },
+    #[command(about = "Run a shell command on the configured remote target")]
+    Run {
+        #[arg(long, help = "Target override: local, docker, devcontainer, or ssh")]
+        target: Option<String>,
+        #[arg(long, help = "Working directory on the host workspace")]
+        cwd: Option<PathBuf>,
+        #[arg(long, help = "Timeout in milliseconds")]
+        timeout_ms: Option<u64>,
+        #[arg(
+            trailing_var_arg = true,
+            allow_hyphen_values = true,
+            help = "Command to run"
+        )]
+        command: Vec<String>,
+    },
+    #[command(about = "Sync the workspace to the SSH remote root with rsync")]
+    Sync {
+        #[arg(long, help = "Workspace directory (defaults to the working directory)")]
+        cwd: Option<PathBuf>,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -1515,6 +1649,43 @@ pub enum EnvAction {
         name: String,
         #[arg(long, help = "Print the commands without running them")]
         dry_run: bool,
+    },
+}
+
+#[derive(Args, Debug)]
+pub struct TelemetryArgs {
+    #[command(subcommand)]
+    pub action: Option<TelemetryAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum TelemetryAction {
+    #[command(about = "Show local telemetry status and recent event counts")]
+    Status,
+    #[command(about = "Summarize local telemetry events")]
+    Summary {
+        #[arg(long, help = "Emit the summary as JSON")]
+        json: bool,
+    },
+    #[command(about = "Delete recorded local telemetry events")]
+    Clear,
+}
+
+#[derive(Args, Debug)]
+pub struct BugArgs {
+    #[command(subcommand)]
+    pub action: Option<BugAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum BugAction {
+    #[command(about = "Write a redacted diagnostic bundle archive")]
+    Bundle {
+        #[arg(
+            long,
+            help = "Output archive path (default: <state dir>/bug-bundle.tar.gz)"
+        )]
+        out: Option<PathBuf>,
     },
 }
 
@@ -1945,6 +2116,8 @@ async fn chat_command(args: ChatArgs, agent: Option<String>, demo: bool) -> Outp
                         cwd: cwd.display().to_string(),
                         model: model.clone(),
                         parent_id: None,
+                        origin_id: None,
+                        label: None,
                         title: None,
                         agent_mode: None,
                         messages: Vec::new(),
@@ -2174,8 +2347,38 @@ fn pr_command(args: PrArgs, cwd: Option<PathBuf>) -> Output {
     };
     match args.action {
         Some(PrAction::Review(review)) => pr_review_command(review, &directory, &config),
+        Some(PrAction::Narrative(narrative)) => pr_narrative_command(narrative, &directory),
         Some(PrAction::Create(create)) => pr_create_command(create, &directory, &config),
         None => pr_create_command(args.create, &directory, &config),
+    }
+}
+
+fn pr_narrative_command(args: PrNarrativeArgs, directory: &Path) -> Output {
+    let options = tipple_tools::NarrativeOptions {
+        base: args.base,
+        title: args.title,
+        issue: args.issue,
+        verification: args.verification,
+        ..tipple_tools::NarrativeOptions::default()
+    };
+    match tipple_tools::build_narrative(directory, &options) {
+        Ok(narrative) => {
+            let text = tipple_tools::format_narrative(&narrative);
+            if let Some(path) = args.out {
+                if let Err(err) = std::fs::write(&path, &text) {
+                    return Output::error(format!("tipple pr narrative: {err}"));
+                }
+            }
+            if args.json {
+                match serde_json::to_string_pretty(&narrative) {
+                    Ok(json) => Output::ok(format!("{json}\n")),
+                    Err(err) => Output::error(format!("tipple pr narrative: {err}")),
+                }
+            } else {
+                Output::ok(text)
+            }
+        }
+        Err(err) => Output::error(format!("tipple pr narrative: {err}")),
     }
 }
 
@@ -3653,9 +3856,10 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                         let theme = tipple_tui::theme::theme_by_name(&theme_name);
                         tipple_tui::export_html::render_session_html(&state, &theme)
                     }),
+                    "cast" | "asciinema" => store.export_cast(&id),
                     other => {
                         return Output::error(format!(
-                            "tipple sessions: unknown format: {other} (use json, md, or html)"
+                            "tipple sessions: unknown format: {other} (use json, md, html, or cast)"
                         ))
                     }
                 };
@@ -3695,6 +3899,40 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                     Err(err) => Output::error(format!("tipple sessions: {err}")),
                 };
             }
+            SessionsAction::Fork { id, at_turn, name } => {
+                match store.fork_session(&id, at_turn, name.as_deref()) {
+                    Ok(fork) => Output::ok(format!(
+                        "forked session {id} -> {} ({}, turn {}, {} message{})\n",
+                        fork.session.id(),
+                        fork.label,
+                        fork.at_turn,
+                        fork.kept_messages,
+                        if fork.kept_messages == 1 { "" } else { "s" }
+                    )),
+                    Err(err) => Output::error(format!("tipple sessions fork: {err}")),
+                }
+            }
+            SessionsAction::Forks { id, json } => {
+                let forks = match store.forks_of(&id) {
+                    Ok(forks) => forks,
+                    Err(err) => return Output::error(format!("tipple sessions forks: {err}")),
+                };
+                if json {
+                    let entries: Vec<serde_json::Value> = forks
+                        .iter()
+                        .map(|summary| fork_summary_json(&store, summary))
+                        .collect();
+                    return Output::ok(format!(
+                        "{}\n",
+                        serde_json::to_string_pretty(
+                            &serde_json::json!({ "sessionId": id, "forks": entries })
+                        )
+                        .unwrap_or_default()
+                    ));
+                }
+                Output::ok(format_forks(&store, &id, &forks))
+            }
+            SessionsAction::Compare { a, b, json } => compare_sessions(&store, &a, &b, json),
             SessionsAction::Reindex => match store.reindex() {
                 Ok(stats) => Output::ok(format!(
                     "indexed {} session{} ({} documents, {} terms)\n",
@@ -3768,6 +4006,233 @@ async fn sessions_command(args: SessionsArgs) -> Output {
     match store.list() {
         Ok(summaries) => Output::ok(format_sessions(&summaries)),
         Err(err) => Output::error(format!("tipple sessions: {err}")),
+    }
+}
+
+pub fn fork_summary_json(
+    store: &tipple_session::SessionStore,
+    summary: &tipple_session::SessionSummary,
+) -> serde_json::Value {
+    let state = store.load(&summary.id).ok();
+    let last_answer = state.as_ref().and_then(tipple_session::last_assistant_text);
+    let files = state
+        .as_ref()
+        .map(tipple_session::changed_files)
+        .unwrap_or_default();
+    let usage = state
+        .as_ref()
+        .map(|value| value.usage.clone())
+        .unwrap_or_default();
+    let cost = state.as_ref().and_then(|value| value.cost_usd);
+    serde_json::json!({
+        "id": summary.id,
+        "label": summary.label,
+        "title": summary.title,
+        "originId": summary.origin_id,
+        "messageCount": summary.message_count,
+        "updatedAt": summary.updated_at,
+        "lastAnswer": last_answer,
+        "changedFiles": files,
+        "usage": {
+            "inputTokens": usage.input_tokens,
+            "outputTokens": usage.output_tokens
+        },
+        "costUsd": cost
+    })
+}
+
+pub fn format_forks(
+    store: &tipple_session::SessionStore,
+    parent: &str,
+    forks: &[tipple_session::SessionSummary],
+) -> String {
+    if forks.is_empty() {
+        return format!("no forks for session {parent}\n");
+    }
+    let mut out = format!("forks of {parent}\n");
+    for summary in forks {
+        let state = store.load(&summary.id).ok();
+        let label = summary
+            .label
+            .clone()
+            .or_else(|| summary.title.clone())
+            .unwrap_or_else(|| "fork".to_string());
+        let answer = state
+            .as_ref()
+            .and_then(tipple_session::last_assistant_text)
+            .unwrap_or_else(|| "(no answer yet)".to_string());
+        let first_line: String = answer
+            .lines()
+            .next()
+            .unwrap_or("")
+            .chars()
+            .take(100)
+            .collect();
+        let usage = state
+            .as_ref()
+            .map(|value| value.usage.clone())
+            .unwrap_or_default();
+        let cost = state
+            .as_ref()
+            .and_then(|value| value.cost_usd)
+            .map(|value| format!(" · ${value:.4}"))
+            .unwrap_or_default();
+        out.push_str(&format!(
+            "  {} [{}] {} in / {} out tokens{cost}\n    answer: {}\n",
+            summary.id, label, usage.input_tokens, usage.output_tokens, first_line
+        ));
+    }
+    out
+}
+
+fn wrap_chars(text: &str, width: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    for raw in text.lines() {
+        let mut current = String::new();
+        for word in raw.split_whitespace() {
+            if !current.is_empty() && current.chars().count() + 1 + word.chars().count() > width {
+                lines.push(std::mem::take(&mut current));
+            }
+            if !current.is_empty() {
+                current.push(' ');
+            }
+            current.push_str(word);
+        }
+        lines.push(current);
+    }
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    lines
+}
+
+pub fn format_compare(
+    store: &tipple_session::SessionStore,
+    a: &str,
+    b: &str,
+) -> Result<String, String> {
+    let state_a = store.load(a).map_err(|err| err.to_string())?;
+    let state_b = store.load(b).map_err(|err| err.to_string())?;
+    let label = |state: &tipple_session::SessionState| {
+        state
+            .label
+            .clone()
+            .or_else(|| state.title.clone())
+            .unwrap_or_else(|| state.id.clone())
+    };
+    let label_a = label(&state_a);
+    let label_b = label(&state_b);
+    let answer_a = tipple_session::last_assistant_text(&state_a)
+        .unwrap_or_else(|| "(no answer yet)".to_string());
+    let answer_b = tipple_session::last_assistant_text(&state_b)
+        .unwrap_or_else(|| "(no answer yet)".to_string());
+    let lines_a = wrap_chars(&answer_a, 44);
+    let lines_b = wrap_chars(&answer_b, 44);
+    let rows = lines_a.len().max(lines_b.len());
+    let mut out = format!(
+        "{:<44} | {}\n",
+        format!("{a} ({label_a})"),
+        format!("{b} ({label_b})")
+    );
+    out.push_str(&format!("{} | {}\n", "-".repeat(44), "-".repeat(44)));
+    for index in 0..rows {
+        let left = lines_a.get(index).map(String::as_str).unwrap_or("");
+        let right = lines_b.get(index).map(String::as_str).unwrap_or("");
+        out.push_str(&format!("{left:<44} | {right}\n"));
+    }
+    let files_a: std::collections::BTreeSet<String> = tipple_session::changed_files(&state_a)
+        .into_iter()
+        .collect();
+    let files_b: std::collections::BTreeSet<String> = tipple_session::changed_files(&state_b)
+        .into_iter()
+        .collect();
+    let only_a: Vec<&String> = files_a.difference(&files_b).collect();
+    let only_b: Vec<&String> = files_b.difference(&files_a).collect();
+    let shared: Vec<&String> = files_a.intersection(&files_b).collect();
+    out.push_str(&format!(
+        "files changed: only {label_a}: {} | only {label_b}: {} | shared: {}\n",
+        if only_a.is_empty() {
+            "-".to_string()
+        } else {
+            only_a
+                .iter()
+                .map(|s| s.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        },
+        if only_b.is_empty() {
+            "-".to_string()
+        } else {
+            only_b
+                .iter()
+                .map(|s| s.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        },
+        if shared.is_empty() {
+            "-".to_string()
+        } else {
+            shared
+                .iter()
+                .map(|s| s.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        }
+    ));
+    out.push_str(&format!(
+        "tokens: {label_a} {} in / {} out{} | {label_b} {} in / {} out{}\n",
+        state_a.usage.input_tokens,
+        state_a.usage.output_tokens,
+        state_a
+            .cost_usd
+            .map(|value| format!(" (${value:.4})"))
+            .unwrap_or_default(),
+        state_b.usage.input_tokens,
+        state_b.usage.output_tokens,
+        state_b
+            .cost_usd
+            .map(|value| format!(" (${value:.4})"))
+            .unwrap_or_default()
+    ));
+    Ok(out)
+}
+
+fn compare_sessions(store: &tipple_session::SessionStore, a: &str, b: &str, json: bool) -> Output {
+    if json {
+        let state_a = match store.load(a) {
+            Ok(state) => state,
+            Err(err) => return Output::error(format!("tipple sessions compare: {err}")),
+        };
+        let state_b = match store.load(b) {
+            Ok(state) => state,
+            Err(err) => return Output::error(format!("tipple sessions compare: {err}")),
+        };
+        let body = serde_json::json!({
+            "a": {
+                "id": state_a.id,
+                "label": state_a.label,
+                "lastAnswer": tipple_session::last_assistant_text(&state_a),
+                "changedFiles": tipple_session::changed_files(&state_a),
+                "usage": { "inputTokens": state_a.usage.input_tokens, "outputTokens": state_a.usage.output_tokens },
+                "costUsd": state_a.cost_usd
+            },
+            "b": {
+                "id": state_b.id,
+                "label": state_b.label,
+                "lastAnswer": tipple_session::last_assistant_text(&state_b),
+                "changedFiles": tipple_session::changed_files(&state_b),
+                "usage": { "inputTokens": state_b.usage.input_tokens, "outputTokens": state_b.usage.output_tokens },
+                "costUsd": state_b.cost_usd
+            }
+        });
+        return Output::ok(format!(
+            "{}\n",
+            serde_json::to_string_pretty(&body).unwrap_or_default()
+        ));
+    }
+    match format_compare(store, a, b) {
+        Ok(text) => Output::ok(text),
+        Err(err) => Output::error(format!("tipple sessions compare: {err}")),
     }
 }
 
@@ -4053,6 +4518,86 @@ fn undo_command(args: UndoArgs) -> Output {
         Ok(reverted) => Output::ok(format_undo(&reverted)),
         Err(err) => Output::error(format!("tipple undo: {err}")),
     }
+}
+
+fn format_turns(turns: &[tipple_session::SessionTurn]) -> String {
+    if turns.is_empty() {
+        return "no turns in this session\n".to_string();
+    }
+    let mut out = String::new();
+    for turn in turns {
+        out.push_str(&format!(
+            "{:>3}  {}  {:>3} msgs  {}\n",
+            turn.index,
+            format_timestamp(turn.ts),
+            turn.messages,
+            turn.preview
+        ));
+    }
+    out
+}
+
+fn rewind_command(args: RewindArgs) -> Output {
+    let store = tipple_session::SessionStore::default_store();
+    let session_id = match &args.session {
+        Some(id) => id.clone(),
+        None => match store.list() {
+            Ok(summaries) => match summaries.first() {
+                Some(summary) => summary.id.clone(),
+                None => return Output::ok("no sessions found\n".to_string()),
+            },
+            Err(err) => return Output::error(format!("tipple rewind: {err}")),
+        },
+    };
+    let session = match store.open(&session_id) {
+        Ok(session) => session,
+        Err(err) => return Output::error(format!("tipple rewind: {err}")),
+    };
+    let turns = match session.turns() {
+        Ok(turns) => turns,
+        Err(err) => return Output::error(format!("tipple rewind: {err}")),
+    };
+    let Some(target) = args.turn else {
+        return Output::ok(format_turns(&turns));
+    };
+    if args.list {
+        return Output::ok(format_turns(&turns));
+    }
+    let outcome = match session.rewind_to_turn(target) {
+        Ok(outcome) => outcome,
+        Err(err) => return Output::error(format!("tipple rewind: {err}")),
+    };
+    if outcome.removed_messages == 0 {
+        return Output::ok(format!(
+            "session {session_id} has nothing after turn {target}: {} turn(s) kept\n",
+            outcome.kept_turns
+        ));
+    }
+    let mut reverted = Vec::new();
+    if !args.no_files {
+        if let Some(cutoff) = outcome.cutoff_ts {
+            let checkpoints = tipple_tools::CheckpointStore::default_state();
+            match checkpoints.revert_after(&session_id, cutoff) {
+                Ok(records) => reverted = records,
+                Err(err) => return Output::error(format!("tipple rewind: {err}")),
+            }
+        }
+    }
+    let mut out = format!(
+        "rewound session {session_id} to turn {}: removed {} message(s) from {} turn(s), reverted {} file checkpoint(s)\n",
+        outcome.kept_turns,
+        outcome.removed_messages,
+        outcome.removed_turns,
+        reverted.len()
+    );
+    for record in &reverted {
+        if record.existed {
+            out.push_str(&format!("  restored {} (#{})\n", record.path, record.id));
+        } else {
+            out.push_str(&format!("  removed {} (#{})\n", record.path, record.id));
+        }
+    }
+    Output::ok(out)
 }
 
 pub fn format_skills(skills: &[tipple_config::SkillDefinition], project_dir: &Path) -> String {
@@ -4669,6 +5214,22 @@ fn usage_command(args: UsageArgs) -> Output {
     }
 }
 
+fn stats_command(args: StatsArgs) -> Output {
+    let days = args.days.max(1) as usize;
+    let view = match tipple_tui::stats::load_default(days) {
+        Ok(view) => view,
+        Err(err) => return Output::error(format!("tipple: stats: {err}")),
+    };
+    if args.json {
+        match serde_json::to_string_pretty(&tipple_tui::stats::stats_json(&view)) {
+            Ok(json) => Output::ok(format!("{json}\n")),
+            Err(err) => Output::error(format!("tipple: stats: {err}")),
+        }
+    } else {
+        Output::ok(format!("{}\n", tipple_tui::stats::format_stats(&view)))
+    }
+}
+
 async fn audit_command(args: AuditArgs, cwd: Option<PathBuf>) -> Output {
     let directory =
         cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
@@ -4852,6 +5413,103 @@ fn config_command(args: ConfigArgs) -> Output {
     }
 }
 
+fn remote_workspace(config: &tipple_config::Config, cwd: &Path) -> PathBuf {
+    config
+        .remote
+        .workspace
+        .as_deref()
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .map(|path| {
+            let candidate = PathBuf::from(path);
+            if candidate.is_absolute() {
+                candidate
+            } else {
+                cwd.join(candidate)
+            }
+        })
+        .unwrap_or_else(|| cwd.to_path_buf())
+}
+
+async fn remote_command(args: RemoteArgs) -> Output {
+    let config = match load_config() {
+        Ok(config) => config,
+        Err(output) => return output,
+    };
+    let current = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    match args.action {
+        None | Some(RemoteAction::Status { cwd: None }) => {
+            let status = tipple_tools::remote::status(&config.remote, &current);
+            Output::ok(tipple_tools::remote::format_status(&status))
+        }
+        Some(RemoteAction::Status { cwd: Some(dir) }) => {
+            let root = resolve_cli_cwd(&dir);
+            let status = tipple_tools::remote::status(&config.remote, &root);
+            Output::ok(tipple_tools::remote::format_status(&status))
+        }
+        Some(RemoteAction::Run {
+            target,
+            cwd,
+            timeout_ms,
+            command,
+        }) => {
+            let text = command.join(" ");
+            if text.trim().is_empty() {
+                return Output::error("tipple remote run: command must not be empty".to_string());
+            }
+            let root = cwd
+                .as_deref()
+                .map(resolve_cli_cwd)
+                .unwrap_or_else(|| current.clone());
+            let workspace = remote_workspace(&config, &current);
+            match tipple_tools::remote::run_command(
+                &config.remote,
+                target.as_deref(),
+                &workspace,
+                &root,
+                &text,
+                timeout_ms,
+            )
+            .await
+            {
+                Ok(run) => {
+                    let mut stdout = run.output;
+                    if !stdout.is_empty() && !stdout.ends_with('\n') {
+                        stdout.push('\n');
+                    }
+                    Output {
+                        stdout,
+                        stderr: String::new(),
+                        code: run.exit_code,
+                    }
+                }
+                Err(err) => Output::error(format!("tipple remote run: {err}")),
+            }
+        }
+        Some(RemoteAction::Sync { cwd }) => {
+            let root = cwd
+                .as_deref()
+                .map(resolve_cli_cwd)
+                .unwrap_or_else(|| current.clone());
+            let workspace = remote_workspace(&config, &root);
+            match tipple_tools::remote::sync_workspace(&config.remote, &workspace, None).await {
+                Ok(report) => Output::ok(format!("{report}\n")),
+                Err(err) => Output::error(format!("tipple remote sync: {err}")),
+            }
+        }
+    }
+}
+
+fn resolve_cli_cwd(dir: &Path) -> PathBuf {
+    if dir.is_absolute() {
+        dir.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(dir))
+            .unwrap_or_else(|_| dir.to_path_buf())
+    }
+}
+
 pub fn format_semantic_results(
     query: &str,
     outcome: &tipple_tools::semantic::SemanticOutcome,
@@ -4978,6 +5636,63 @@ pub fn setup_logging(flag: Option<&str>) {
     logging::debug("cli", "command dispatched");
 }
 
+fn command_label(command: Option<&Command>) -> &'static str {
+    match command {
+        None => "tui",
+        Some(Command::Init(_)) => "init",
+        Some(Command::Run(_)) => "run",
+        Some(Command::Chat(_)) => "chat",
+        Some(Command::Models(_)) => "models",
+        Some(Command::Auth(_)) => "auth",
+        Some(Command::Sessions(_)) => "sessions",
+        Some(Command::Pr(_)) => "pr",
+        Some(Command::Ci(_)) => "ci",
+        Some(Command::Issue(_)) => "issue",
+        Some(Command::Commit(_)) => "commit",
+        Some(Command::Usage(_)) => "usage",
+        Some(Command::Memory(_)) => "memory",
+        Some(Command::Update(_)) => "update",
+        Some(Command::Config(_)) => "config",
+        Some(Command::Mcp(_)) => "mcp",
+        Some(Command::Agent(_)) => "agent",
+        Some(Command::Doctor) => "doctor",
+        Some(Command::Hooks(_)) => "hooks",
+        Some(Command::Undo(_)) => "undo",
+        Some(Command::Snapshot(_)) => "snapshot",
+        Some(Command::Bisect(_)) => "bisect",
+        Some(Command::Skills(_)) => "skills",
+        Some(Command::Plugins(_)) => "plugins",
+        Some(Command::Eval(_)) => "eval",
+        Some(Command::Themes(_)) => "themes",
+        Some(Command::Git(_)) => "git",
+        Some(Command::Jobs(_)) => "jobs",
+        Some(Command::Safeguard(_)) => "safeguard",
+        Some(Command::Env(_)) => "env",
+        Some(Command::Telemetry(_)) => "telemetry",
+        Some(Command::Bug(_)) => "bug",
+        Some(Command::Attach(_)) => "attach",
+        Some(Command::Review(_)) => "review",
+        Some(Command::Serve(_)) => "serve",
+        Some(Command::Keys(_)) => "keys",
+        Some(Command::Completions { .. }) => "completions",
+        Some(Command::Signing(_)) => "signing",
+        Some(Command::Protect(_)) => "protect",
+        Some(Command::Audit(_)) => "audit",
+        Some(Command::Worklog(_)) => "worklog",
+        Some(Command::Local(_)) => "local",
+        Some(Command::Search(_)) => "search",
+        Some(Command::Swarm(_)) => "swarm",
+        Some(Command::Team(_)) => "team",
+        Some(Command::FixLast(_)) => "fix-last",
+        Some(Command::RecordLast(_)) => "record-last",
+        Some(Command::ShellHook { .. }) => "shell-hook",
+        Some(Command::Docs(_)) => "docs",
+        Some(Command::Notify(_)) => "notify",
+        Some(Command::Man(_)) => "man",
+        _ => "other",
+    }
+}
+
 pub fn execute(cli: Cli) -> Output {
     if cli.version {
         return Output::ok(tipple_core::version_string());
@@ -5005,6 +5720,11 @@ pub fn execute(cli: Cli) -> Output {
     if let Err(output) = enter_workspace(&cli.cwd) {
         return output;
     }
+    tipple_config::Telemetry::from_env().record(
+        "command",
+        command_label(cli.command.as_ref()),
+        None,
+    );
     if cli.interactive && cli.command.is_none() {
         return with_runtime(chat_command(ChatArgs::default(), agent, demo));
     }
@@ -5023,17 +5743,20 @@ pub fn execute(cli: Cli) -> Output {
         },
 
         Some(Command::Usage(args)) => usage_command(args),
+        Some(Command::Stats(args)) => stats_command(args),
         Some(Command::Audit(args)) => with_runtime(audit_command(args, cli.cwd.clone())),
         Some(Command::Worklog(args)) => worklog_command(args),
         Some(Command::Memory(args)) => memory_command(args),
         Some(Command::Hooks(args)) => with_runtime(hooks_command(args)),
         Some(Command::Undo(args)) => undo_command(args),
+        Some(Command::Rewind(args)) => rewind_command(args),
         Some(Command::Snapshot(args)) => snapshot_command(args),
         Some(Command::Bisect(args)) => with_runtime(bisect_command(args)),
         Some(Command::Skills(args)) => skills_command(args),
         Some(Command::Plugins(args)) => extension_commands::plugins_command(args),
         Some(Command::Search(args)) => search_command(args),
         Some(Command::Eval(args)) => with_runtime(eval_commands::eval_command(args, demo)),
+        Some(Command::Remote(args)) => with_runtime(remote_command(args)),
         Some(Command::Themes(args)) => themes_command(args),
         Some(Command::Git(args)) => git_command(args, cli.cwd.clone()),
         Some(Command::Jobs(args)) => jobs_command(args),
@@ -5041,6 +5764,8 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Swarm(args)) => swarm_commands::swarm_command(args, cli.cwd.as_deref()),
         Some(Command::Team(args)) => team_commands::team_command(args),
         Some(Command::Env(args)) => env_commands::env_command(args),
+        Some(Command::Telemetry(args)) => telemetry_commands::telemetry_command(args),
+        Some(Command::Bug(args)) => telemetry_commands::bug_command(args),
         Some(Command::Attach(args)) => attach_commands::attach_command(args),
         Some(Command::Review(args)) => with_runtime(review_command(args)),
         Some(Command::FixLast(args)) => {
@@ -5621,6 +6346,8 @@ mod tests {
             cwd: "/tmp/project".to_string(),
             model: "claude-sonnet-4-5".to_string(),
             parent_id: None,
+            origin_id: None,
+            label: None,
             title: None,
             message_count: 4,
         }];
@@ -5745,6 +6472,8 @@ mod tests {
             cwd: "/tmp/project".to_string(),
             model: "claude-sonnet-4-5".to_string(),
             parent_id: None,
+            origin_id: None,
+            label: None,
             title: None,
             message_count: 4,
         }];
@@ -5843,6 +6572,41 @@ mod tests {
     }
 
     #[test]
+    fn rewind_args_parse_and_turn_rows_format() {
+        let cli = Cli::try_parse_from(["tipple", "rewind", "--turn", "2", "--session", "abc"])
+            .expect("parse rewind");
+        match cli.command {
+            Some(Command::Rewind(args)) => {
+                assert_eq!(args.turn, Some(2));
+                assert_eq!(args.session.as_deref(), Some("abc"));
+                assert!(!args.list);
+                assert!(!args.no_files);
+            }
+            _ => panic!("expected rewind"),
+        }
+        let list = Cli::try_parse_from(["tipple", "rewind", "--list", "--no-files"])
+            .expect("parse rewind list");
+        match list.command {
+            Some(Command::Rewind(args)) => {
+                assert!(args.list);
+                assert!(args.no_files);
+            }
+            _ => panic!("expected rewind list"),
+        }
+        let turns = vec![tipple_session::SessionTurn {
+            index: 1,
+            ts: 1_700_000_000_000,
+            preview: "fix parser".to_string(),
+            messages: 3,
+        }];
+        let formatted = format_turns(&turns);
+        assert!(formatted.contains("1  "));
+        assert!(formatted.contains("3 msgs"));
+        assert!(formatted.contains("fix parser"));
+        assert!(format_turns(&[]).contains("no turns"));
+    }
+
+    #[test]
     fn skills_args_parse_and_formats_list_rows() {
         let parsed = Cli::try_parse_from(["tipple", "skills", "show", "reviewer"])
             .expect("parse skills show");
@@ -5880,6 +6644,36 @@ mod tests {
         assert!(text.contains("deploy  Ship a release"));
         assert!(text.contains("[user]"));
         assert!(format_skills(&[], project_dir).contains("no skills loaded"));
+    }
+
+    #[test]
+    fn pr_narrative_args_parse() {
+        match Cli::try_parse_from([
+            "tipple",
+            "pr",
+            "narrative",
+            "--base",
+            "main",
+            "--issue",
+            "TIP-13",
+            "--verify",
+            "cargo test --workspace",
+            "--json",
+        ])
+        .expect("parse pr narrative")
+        .command
+        {
+            Some(Command::Pr(args)) => match args.action {
+                Some(PrAction::Narrative(narrative)) => {
+                    assert_eq!(narrative.base.as_deref(), Some("main"));
+                    assert_eq!(narrative.issue.as_deref(), Some("TIP-13"));
+                    assert_eq!(narrative.verification, vec!["cargo test --workspace"]);
+                    assert!(narrative.json);
+                }
+                _ => panic!("expected pr narrative"),
+            },
+            _ => panic!("expected pr"),
+        }
     }
 
     #[test]
@@ -6322,6 +7116,27 @@ mod tests {
         assert!(json.contains("\"score\": 1.5"));
     }
     #[test]
+    fn stats_args_parse_days_and_json_flag() {
+        let parsed =
+            Cli::try_parse_from(["tipple", "stats", "--days", "14", "--json"]).expect("stats");
+        match parsed.command {
+            Some(Command::Stats(args)) => {
+                assert_eq!(args.days, 14);
+                assert!(args.json);
+            }
+            _ => panic!("expected stats args"),
+        }
+        let defaults = Cli::try_parse_from(["tipple", "stats"]).expect("stats default");
+        match defaults.command {
+            Some(Command::Stats(args)) => {
+                assert_eq!(args.days, 30);
+                assert!(!args.json);
+            }
+            _ => panic!("expected stats args"),
+        }
+    }
+
+    #[test]
     fn usage_args_parse_days_and_json_flag() {
         let parsed =
             Cli::try_parse_from(["tipple", "usage", "--days", "3", "--json"]).expect("usage");
@@ -6584,6 +7399,36 @@ mod tests {
     }
 
     #[test]
+    fn telemetry_and_bug_commands_parse() {
+        let cli = Cli::try_parse_from(["tipple", "telemetry", "summary", "--json"]).unwrap();
+        match cli.command {
+            Some(Command::Telemetry(args)) => match args.action {
+                Some(TelemetryAction::Summary { json }) => assert!(json),
+                _ => panic!("expected telemetry summary"),
+            },
+            _ => panic!("expected telemetry command"),
+        }
+        let cli = Cli::try_parse_from(["tipple", "telemetry", "clear"]).unwrap();
+        match cli.command {
+            Some(Command::Telemetry(args)) => {
+                assert!(matches!(args.action, Some(TelemetryAction::Clear)))
+            }
+            _ => panic!("expected telemetry command"),
+        }
+        let cli =
+            Cli::try_parse_from(["tipple", "bug", "bundle", "--out", "/tmp/b.tar.gz"]).unwrap();
+        match cli.command {
+            Some(Command::Bug(args)) => match args.action {
+                Some(BugAction::Bundle { out }) => {
+                    assert_eq!(out.as_deref(), Some(std::path::Path::new("/tmp/b.tar.gz")))
+                }
+                _ => panic!("expected bug bundle"),
+            },
+            _ => panic!("expected bug command"),
+        }
+    }
+
+    #[test]
     fn safe_flag_parses_globally() {
         let cli = Cli::try_parse_from(["tipple", "--safe", "run", "hello"]).unwrap();
         assert!(cli.safe);
@@ -6624,5 +7469,51 @@ mod tests {
             },
             _ => panic!("expected env command"),
         }
+    }
+
+    #[test]
+    fn fork_compare_formats_answers_and_files_side_by_side() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-fork-compare-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = tipple_session::SessionStore::new(&dir);
+        let parent = store.create("/tmp/project", "model-x").unwrap();
+        parent
+            .append_message(&tipple_provider::Message::user("question"))
+            .unwrap();
+        parent
+            .append_message(&tipple_provider::Message::assistant("parent answer"))
+            .unwrap();
+        let fork_a = store.fork_session(parent.id(), None, Some("a")).unwrap();
+        fork_a
+            .session
+            .append_message(&tipple_provider::Message::user("go left"))
+            .unwrap();
+        fork_a
+            .session
+            .append_message(&tipple_provider::Message::assistant("left answer"))
+            .unwrap();
+        let fork_b = store.fork_session(parent.id(), None, Some("b")).unwrap();
+        fork_b
+            .session
+            .append_message(&tipple_provider::Message::assistant("right answer"))
+            .unwrap();
+        let text = format_compare(&store, fork_a.session.id(), fork_b.session.id()).unwrap();
+        assert!(text.contains("left answer"));
+        assert!(text.contains("right answer"));
+        assert!(text.contains("files changed:"));
+        let forks = store.forks_of(parent.id()).unwrap();
+        let listed = format_forks(&store, parent.id(), &forks);
+        assert!(listed.contains("[a]"));
+        assert!(listed.contains("left answer"));
+        assert!(listed.contains("in / 0 out tokens"));
+        assert!(format_forks(&store, "other", &[]).contains("no forks"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
