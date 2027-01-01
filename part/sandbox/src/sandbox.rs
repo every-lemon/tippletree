@@ -187,6 +187,41 @@ impl Sandbox {
         self.grants.lock().unwrap().clone()
     }
 
+    pub fn denial_reason(&self, tool: &str, args: &Value) -> Option<String> {
+        if tool == "shell" {
+            if let Some(command) = args.get("command").and_then(Value::as_str) {
+                if let Some(program) = forbidden_shell_reason(command) {
+                    return Some(format!("`{program}` is not allowed"));
+                }
+                if self.safe_mode {
+                    if let Some(reason) = self.safe_mode_shell_denial(command) {
+                        return Some(reason);
+                    }
+                }
+            }
+        }
+        if self.safe_mode {
+            if let Some(reason) = self.safe_mode_denial(tool, args) {
+                return Some(reason);
+            }
+        }
+        if let Some(evaluation) = self
+            .policy_rules
+            .evaluate_tool(tool, args, &self.workspace_root)
+        {
+            if evaluation.denied() {
+                return Some(evaluation.explanation);
+            }
+        }
+        let candidates = argument_candidates(tool, args, &self.workspace_root);
+        if let Some(rule) = self.best_matching_rule(tool, &candidates) {
+            if rule.decision == Decision::Deny {
+                return Some(format!("{tool} is denied by rule `{}`", rule.pattern));
+            }
+        }
+        None
+    }
+
     pub fn resolve(&self, tool: &str, args: &Value) -> Decision {
         let fallback = *self.default_permission.read().unwrap();
         self.resolve_with_default(tool, args, fallback)
@@ -518,12 +553,26 @@ impl Sandbox {
     }
 }
 
+#[cfg(unix)]
 pub fn kill_process_group(pid: u32) {
     unsafe {
         libc::kill(-(pid as i32), libc::SIGKILL);
     }
 }
 
+#[cfg(windows)]
+pub fn kill_process_group(pid: u32) {
+    let _ = std::process::Command::new("taskkill")
+        .args(["/F", "/T", "/PID", &pid.to_string()])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+}
+
+#[cfg(not(any(unix, windows)))]
+pub fn kill_process_group(_pid: u32) {}
+
+#[cfg(unix)]
 pub fn apply_limits(limits: &ResourceLimits) {
     unsafe {
         if let Some(seconds) = limits.cpu_seconds {
@@ -549,6 +598,9 @@ pub fn apply_limits(limits: &ResourceLimits) {
         }
     }
 }
+
+#[cfg(not(unix))]
+pub fn apply_limits(_limits: &ResourceLimits) {}
 
 fn normalize_lexical(path: &Path) -> PathBuf {
     let mut normalized = PathBuf::new();
@@ -973,6 +1025,7 @@ mod tests {
         assert_eq!(resolved, canonicalize_best(&target));
     }
 
+    #[cfg(unix)]
     #[test]
     fn symlink_escape_is_rejected() {
         let dir = TempDir::new("symlink");

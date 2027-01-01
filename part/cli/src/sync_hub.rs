@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -58,8 +59,37 @@ pub fn hash_text(text: &str) -> String {
     format!("{hash:016x}")
 }
 
+pub const MAX_WORKSPACE_NAME_CHARS: usize = 64;
+
+fn restrict_file(path: &std::path::Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+}
+
+fn restrict_dir(path: &std::path::Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o700));
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+}
+
+static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
 fn valid_name(name: &str) -> bool {
     !name.is_empty()
+        && name.chars().count() <= MAX_WORKSPACE_NAME_CHARS
         && name.chars().all(|character| {
             character.is_ascii_alphanumeric() || character == '-' || character == '_'
         })
@@ -67,11 +97,15 @@ fn valid_name(name: &str) -> bool {
 
 pub struct HubStore {
     root: PathBuf,
+    lock: Mutex<()>,
 }
 
 impl HubStore {
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self {
+            root: root.into(),
+            lock: Mutex::new(()),
+        }
     }
 
     fn workspace_path(&self, workspace: &str) -> Result<PathBuf, String> {
@@ -100,18 +134,32 @@ impl HubStore {
         let path = self.workspace_path(&workspace.name)?;
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|err| format!("{}: {err}", parent.display()))?;
+            restrict_dir(parent);
         }
         let text = serde_json::to_string_pretty(workspace).map_err(|err| err.to_string())?;
-        let tmp = path.with_extension("json.tmp");
+        let counter = TMP_COUNTER.fetch_add(1, Ordering::SeqCst);
+        let tmp = self.root.join(format!(
+            ".{}.{}.{}.tmp",
+            workspace.name,
+            std::process::id(),
+            counter
+        ));
         fs::write(&tmp, text).map_err(|err| format!("{}: {err}", tmp.display()))?;
-        fs::rename(&tmp, &path).map_err(|err| format!("{}: {err}", path.display()))
+        restrict_file(&tmp);
+        let renamed = fs::rename(&tmp, &path);
+        if renamed.is_err() {
+            let _ = fs::remove_file(&tmp);
+        }
+        renamed.map_err(|err| format!("{}: {err}", path.display()))
     }
 
     pub fn records(&self, workspace: &str) -> Result<Vec<Record>, String> {
+        let _guard = self.lock.lock().unwrap_or_else(|err| err.into_inner());
         Ok(self.load(workspace)?.records.into_values().collect())
     }
 
     pub fn conflicts(&self, workspace: &str) -> Result<Vec<ConflictEntry>, String> {
+        let _guard = self.lock.lock().unwrap_or_else(|err| err.into_inner());
         Ok(self.load(workspace)?.conflicts)
     }
 
@@ -126,6 +174,7 @@ impl HubStore {
         if path.trim().is_empty() {
             return Err("record path is empty".to_string());
         }
+        let _guard = self.lock.lock().unwrap_or_else(|err| err.into_inner());
         let mut workspace_data = self.load(workspace)?;
         let current = workspace_data.records.get(path).cloned();
         let current_version = current.as_ref().map(|record| record.version).unwrap_or(0);
@@ -715,6 +764,75 @@ mod tests {
         let store = HubStore::new(temp_root("names"));
         assert!(store.records("../escape").is_err());
         assert!(store.records("").is_err());
+        assert!(store.records("a/b").is_err());
+        assert!(store.records("..").is_err());
+        let longest = "a".repeat(MAX_WORKSPACE_NAME_CHARS);
+        assert!(store.records(&longest).is_ok());
+        let too_long = "a".repeat(MAX_WORKSPACE_NAME_CHARS + 1);
+        assert!(store.records(&too_long).is_err());
+    }
+
+    #[test]
+    fn concurrent_writers_never_both_win() {
+        let root = temp_root("concurrent");
+        let store = Arc::new(HubStore::new(root.join("hub")));
+        let first = store.clone();
+        let second = store.clone();
+        let handle = std::thread::spawn(move || {
+            first
+                .put("team", "settings/memory.md", "- from thread", None, 100)
+                .unwrap()
+        });
+        let other = second
+            .put("team", "settings/memory.md", "- from main", None, 100)
+            .unwrap();
+        let spawned = handle.join().unwrap();
+        let outcomes = [other, spawned];
+        let stored = outcomes
+            .iter()
+            .filter(|outcome| matches!(outcome, PutOutcome::Stored(_)))
+            .count();
+        let conflicted = outcomes
+            .iter()
+            .filter(|outcome| matches!(outcome, PutOutcome::Conflict(_)))
+            .count();
+        assert_eq!(stored, 1);
+        assert_eq!(conflicted, 1);
+        assert_eq!(store.records("team").unwrap()[0].version, 1);
+    }
+
+    #[test]
+    fn records_survive_a_store_restart() {
+        let root = temp_root("restart");
+        let hub = root.join("hub");
+        HubStore::new(&hub)
+            .put("team", "sessions/abc.jsonl", "{}\n", None, 10)
+            .unwrap();
+        let reloaded = HubStore::new(&hub).records("team").unwrap();
+        assert_eq!(reloaded.len(), 1);
+        assert_eq!(reloaded[0].path, "sessions/abc.jsonl");
+        assert_eq!(reloaded[0].content, "{}\n");
+        assert_eq!(reloaded[0].version, 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stored_workspaces_are_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = temp_root("perms");
+        let hub = root.join("hub");
+        let store = HubStore::new(&hub);
+        store
+            .put("team", "settings/memory.md", "- a", None, 10)
+            .unwrap();
+        let mode = fs::metadata(hub.join("team.json"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
+        let dir_mode = fs::metadata(&hub).unwrap().permissions().mode() & 0o777;
+        assert_eq!(dir_mode, 0o700);
     }
 
     #[tokio::test]
