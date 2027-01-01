@@ -137,14 +137,14 @@ async fn notebook_reads_executes_and_reports_errors_end_to_end() {
     let unchanged: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(unchanged["cells"][1]["execution_count"], json!(1));
 
-    let non_code = registry
-        .execute(
-            "notebook",
-            json!({"path": "analysis.ipynb", "action": "execute", "cells": [0]}),
-            &ToolContext::new(dir.clone()),
-        )
-        .await;
-    assert!(non_code.is_err());
+    let non_code = run_tool(
+        &registry,
+        &dir,
+        "notebook",
+        json!({"path": "analysis.ipynb", "action": "execute", "cells": [0]}),
+    )
+    .await;
+    assert!(non_code.is_error);
 
     let diverging = dir.join("broken.ipynb");
     std::fs::write(
@@ -286,23 +286,17 @@ async fn sql_queries_sqlite_and_reports_errors_end_to_end() {
     assert!(missing_table.is_error);
     assert!(missing_table.content.contains("no such table"));
 
-    let missing_query = registry
-        .execute(
-            "sql",
-            json!({"connection": "app.sqlite"}),
-            &ToolContext::new(dir.clone()),
-        )
-        .await;
-    assert!(missing_query.is_err());
+    let missing_query = run_tool(&registry, &dir, "sql", json!({"connection": "app.sqlite"})).await;
+    assert!(missing_query.is_error);
 
-    let unsupported = registry
-        .execute(
-            "sql",
-            json!({"connection": "oracle://db", "query": "SELECT 1"}),
-            &ToolContext::new(dir.clone()),
-        )
-        .await;
-    assert!(unsupported.is_err());
+    let unsupported = run_tool(
+        &registry,
+        &dir,
+        "sql",
+        json!({"connection": "oracle://db", "query": "SELECT 1"}),
+    )
+    .await;
+    assert!(unsupported.is_error);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -397,43 +391,33 @@ async fn csv_summarizes_filters_and_reports_errors_end_to_end() {
     assert!(!head.is_error);
     assert!(head.content.contains("(2 of 4 rows matched, 4 total rows)"));
 
-    let unknown_column = registry
-        .execute(
-            "csv",
-            json!({
-                "path": "people.csv",
-                "action": "filter",
-                "filters": [{"column": "missing", "op": "eq", "value": "1"}]
-            }),
-            &ToolContext::new(dir.clone()),
-        )
-        .await;
-    assert!(unknown_column.is_err());
+    let unknown_column = run_tool(
+        &registry,
+        &dir,
+        "csv",
+        json!({
+            "path": "people.csv",
+            "action": "filter",
+            "filters": [{"column": "missing", "op": "eq", "value": "1"}]
+        }),
+    )
+    .await;
+    assert!(unknown_column.is_error);
 
-    let bad_op = registry
-        .execute(
-            "csv",
-            json!({
-                "path": "people.csv",
-                "action": "filter",
-                "filters": [{"column": "team", "op": "like", "value": "core"}]
-            }),
-            &ToolContext::new(dir.clone()),
-        )
-        .await;
-    assert!(bad_op.is_err());
+    let bad_op = run_tool(
+        &registry,
+        &dir,
+        "csv",
+        json!({
+            "path": "people.csv",
+            "action": "filter",
+            "filters": [{"column": "team", "op": "like", "value": "core"}]
+        }),
+    )
+    .await;
+    assert!(bad_op.is_error);
 
-    let missing_file = registry
-        .execute(
-            "csv",
-            json!({"path": "nope.csv"}),
-            &ToolContext::new(dir.clone()),
-        )
-        .await;
-    match missing_file {
-        Err(_) => {}
-        Ok(Execution::Completed(output)) => assert!(output.is_error),
-        other => panic!("unexpected outcome for missing csv: {other:?}"),
-    }
+    let missing_file = run_tool(&registry, &dir, "csv", json!({"path": "nope.csv"})).await;
+    assert!(missing_file.is_error);
     let _ = std::fs::remove_dir_all(&dir);
 }
