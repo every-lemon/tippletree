@@ -2779,13 +2779,14 @@ fn draw_session_picker(frame: &mut Frame, state: &TuiState, area: Rect) {
             .get(selected.saturating_sub(1))
             .map(|entry| entry.id.clone())
             .unwrap_or_default();
+        let style = Style::default()
+            .fg(theme.accent)
+            .add_modifier(Modifier::BOLD);
+        lines.push(Line::from(Span::styled(format!("  Tags for {id}:"), style)));
+        lines.push(Line::from(Span::styled(format!("  {buffer}▊"), style)));
         lines.push(Line::from(Span::styled(
-            format!(
-                "  Tags for {id} (space or comma separated): {buffer}▊  Enter save · Esc cancel"
-            ),
-            Style::default()
-                .fg(theme.accent)
-                .add_modifier(Modifier::BOLD),
+            "  Enter save · Esc cancel",
+            Style::default().fg(theme.muted),
         )));
     } else if let Some(buffer) = &state.session_folder_edit {
         let id = state
@@ -2793,11 +2794,17 @@ fn draw_session_picker(frame: &mut Frame, state: &TuiState, area: Rect) {
             .get(selected.saturating_sub(1))
             .map(|entry| entry.id.clone())
             .unwrap_or_default();
+        let style = Style::default()
+            .fg(theme.accent)
+            .add_modifier(Modifier::BOLD);
         lines.push(Line::from(Span::styled(
-            format!("  Folder for {id} (empty clears): {buffer}▊  Enter save · Esc cancel"),
-            Style::default()
-                .fg(theme.accent)
-                .add_modifier(Modifier::BOLD),
+            format!("  Folder for {id}:"),
+            style,
+        )));
+        lines.push(Line::from(Span::styled(format!("  {buffer}▊"), style)));
+        lines.push(Line::from(Span::styled(
+            "  Enter save · empty clears · Esc cancel",
+            Style::default().fg(theme.muted),
         )));
     } else if picker.confirm_delete {
         let id = state
@@ -3050,7 +3057,7 @@ fn draw_visual_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
                 .add_modifier(Modifier::BOLD),
         ));
     let mut lines: Vec<Line> = Vec::new();
-    let mut budget = height.saturating_sub(4) as usize;
+    let mut budget = height.saturating_sub(5) as usize;
     for index in low..=high {
         if budget == 0 {
             break;
@@ -3074,7 +3081,11 @@ fn draw_visual_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
     }
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
-        " j/k extend · y or Enter copy (OSC 52) · e explain · b bookmark · Esc cancel",
+        " j/k extend · y/Enter copy (OSC 52)",
+        Style::default().fg(theme.muted),
+    )));
+    lines.push(Line::from(Span::styled(
+        " e explain · b bookmark · Esc",
         Style::default().fg(theme.muted),
     )));
     frame.render_widget(Paragraph::new(lines).block(block), overlay);
@@ -4947,6 +4958,67 @@ mod tests {
         let text = render(&mut state, 100, 30);
         assert!(text.contains("Copy selection"));
         assert!(text.contains("copy this line"));
+    }
+
+    #[test]
+    fn new_overlays_fit_narrow_terminals_without_colour_cues() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.apply(Event::App(AppEvent::SessionsLoaded(vec![
+            crate::state::SessionEntry {
+                id: "abc".to_string(),
+                title: Some("Fix compile".to_string()),
+                model: "claude-sonnet".to_string(),
+                messages: 3,
+                updated_at: 1_700_000_000_000,
+                tags: vec!["bug".to_string(), "ui".to_string()],
+                pinned: true,
+                folder: Some("release".to_string()),
+            },
+        ])));
+        state.session_picker = Some(crate::state::SessionPicker {
+            selected: 1,
+            confirm_delete: false,
+        });
+        let text = render(&mut state, 40, 20);
+        assert!(text.contains('\u{2605}'), "pinned marker missing: {text}");
+        assert!(text.contains("folder:release"), "folder missing: {text}");
+        assert!(text.contains("#bug #ui"), "tags missing: {text}");
+        state.session_tagging = Some("bug ui".to_string());
+        let tagging = render(&mut state, 40, 20);
+        assert!(tagging.contains("Tags for abc:"), "tags prompt: {tagging}");
+        assert!(tagging.contains("bug ui"), "tags buffer: {tagging}");
+        state.session_tagging = None;
+        state.session_folder_edit = Some("release".to_string());
+        let folder = render(&mut state, 40, 20);
+        assert!(
+            folder.contains("Folder for abc:"),
+            "folder prompt: {folder}"
+        );
+        assert!(folder.contains("empty clears"), "folder hint: {folder}");
+        state.session_folder_edit = None;
+        state.session_picker = None;
+
+        state
+            .messages
+            .push(Message::new(Role::Assistant, "copy this".to_string()));
+        state.apply(Event::Key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Tab,
+            crossterm::event::KeyModifiers::NONE,
+        )));
+        state.apply(Event::Key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Char('v'),
+            crossterm::event::KeyModifiers::NONE,
+        )));
+        let visual = render(&mut state, 40, 20);
+        assert!(visual.contains("e explain"), "visual hint: {visual}");
+        assert!(visual.contains("b bookmark"), "visual hint: {visual}");
+
+        state.visual = None;
+        state.help_open = true;
+        let help = render(&mut state, 40, 20);
+        assert!(help.contains("Ctrl+Shift+E"), "help explain row: {help}");
+        assert!(help.contains("b / B"), "help bookmark row: {help}");
     }
 
     #[test]
