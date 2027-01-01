@@ -537,6 +537,10 @@ pub fn render_markdown(text: &str, page_output: &str) -> String {
     out
 }
 
+pub fn site_version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
 pub fn site_css() -> &'static str {
     r#"*{box-sizing:border-box}
 body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;line-height:1.6;color:#1f2a24;background:#f6f8f5}
@@ -563,6 +567,18 @@ a{color:#1d6b45}
 .content blockquote{margin:1rem 0;padding:.2rem 1rem;border-left:4px solid #b8d2c1;background:#f6faf7}
 .site-footer{padding:1rem 1.5rem;text-align:center;font-size:.85rem;color:#5b6f62}
 @media (max-width:760px){.layout{display:block}.site-nav{flex:none;border-bottom:1px solid #e1e8e2}.content{border-left:none;padding:1rem 1rem 2rem}}
+.site-header{display:flex;align-items:baseline;gap:.8rem}
+.site-header .version{font-size:.8rem;opacity:.75}
+.site-header .search-link{margin-left:auto;color:#d7eadf;text-decoration:none;font-size:.9rem}
+.search-form{display:flex;gap:.5rem;margin:1rem 0}
+.search-form input{flex:1;padding:.5rem .7rem;border:1px solid #c9d8ce;border-radius:6px;font-size:1rem}
+.search-form button{padding:.5rem 1rem;border:0;border-radius:6px;background:#1d6b45;color:#fff;font-weight:600;cursor:pointer}
+.search-results{list-style:none;padding:0}
+.search-results li{padding:.7rem 0;border-bottom:1px solid #e4ece6}
+.search-results a{font-weight:600;text-decoration:none}
+.search-results .snippet{margin:.25rem 0 0;color:#44584c;font-size:.92rem}
+.search-results .match{background:#fff2a8}
+.search-empty{color:#5b6f62}
 "#
 }
 
@@ -586,13 +602,13 @@ fn nav_html(current: &SitePage, pages: &[SitePage]) -> String {
     nav
 }
 
-pub fn render_site_page(page: &SitePage, pages: &[SitePage]) -> String {
+pub fn render_site_page(page: &SitePage, pages: &[SitePage], version: &str) -> String {
     let content = std::fs::read_to_string(&page.source).unwrap_or_default();
     let body = render_markdown(&content, &page.output);
     let root = "../".repeat(depth_of(&page.output));
     let nav = nav_html(page, pages);
     format!(
-        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{title} | TippleTree docs</title>\n<link rel=\"stylesheet\" href=\"{root}style.css\">\n</head>\n<body>\n<header class=\"site-header\"><a class=\"brand\" href=\"{root}index.html\">TippleTree</a></header>\n<div class=\"layout\">\n<nav class=\"site-nav\">\n{nav}</nav>\n<main class=\"content\">\n{body}</main>\n</div>\n<footer class=\"site-footer\">Built by <code>tipple docs site</code>.</footer>\n</body>\n</html>\n",
+        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>{title} | TippleTree docs</title>\n<link rel=\"stylesheet\" href=\"{root}style.css\">\n</head>\n<body>\n<header class=\"site-header\"><a class=\"brand\" href=\"{root}index.html\">TippleTree</a><span class=\"version\">v{version}</span><a class=\"search-link\" href=\"{root}search.html\">Search</a></header>\n<div class=\"layout\">\n<nav class=\"site-nav\">\n{nav}</nav>\n<main class=\"content\">\n{body}</main>\n</div>\n<footer class=\"site-footer\">TippleTree docs v{version} · Built by <code>tipple docs site</code>.</footer>\n</body>\n</html>\n",
         title = escape_html(&page.title),
     )
 }
@@ -611,7 +627,19 @@ fn headings_of(source: &Path) -> Vec<String> {
     headings
 }
 
-pub fn search_index(pages: &[SitePage]) -> String {
+fn page_text(source: &Path, limit: usize) -> String {
+    let content = std::fs::read_to_string(source).unwrap_or_default();
+    let plain: Vec<String> = content
+        .lines()
+        .filter(|line| !line.trim().starts_with("```"))
+        .map(|line| line.trim().trim_start_matches('#').trim().to_string())
+        .filter(|line| !line.is_empty())
+        .collect();
+    let joined = plain.join(" ");
+    joined.chars().take(limit).collect()
+}
+
+pub fn search_index(pages: &[SitePage], version: &str) -> String {
     let entries: Vec<serde_json::Value> = pages
         .iter()
         .map(|page| {
@@ -619,13 +647,161 @@ pub fn search_index(pages: &[SitePage]) -> String {
                 "title": page.title,
                 "path": page.output,
                 "headings": headings_of(&page.source),
+                "text": page_text(&page.source, 4000),
             })
         })
         .collect();
-    let value = serde_json::json!({ "pages": entries });
+    let value = serde_json::json!({ "version": version, "pages": entries });
     let mut out = serde_json::to_string_pretty(&value).unwrap_or_else(|_| "{}".to_string());
     out.push('\n');
     out
+}
+
+pub fn search_page(version: &str) -> String {
+    format!(
+        r#"<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Search | TippleTree docs</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="site-header"><a class="brand" href="index.html">TippleTree</a><span class="version">v{version}</span><a class="search-link" href="search.html">Search</a></header>
+<main class="content">
+<h1>Search the docs</h1>
+<form class="search-form" id="search-form">
+<input id="query" type="search" placeholder="Search docs..." autocomplete="off" autofocus>
+<button type="submit">Search</button>
+</form>
+<ul class="search-results" id="results"></ul>
+<p class="search-empty" id="empty" hidden>No matching pages.</p>
+</main>
+<footer class="site-footer">TippleTree docs v{version} · Built by <code>tipple docs site</code>.</footer>
+<script>
+const form = document.getElementById("search-form");
+const input = document.getElementById("query");
+const results = document.getElementById("results");
+const empty = document.getElementById("empty");
+let pages = [];
+function snippet(text, needle) {{
+  if (!needle) return text.slice(0, 160);
+  const index = text.toLowerCase().indexOf(needle.toLowerCase());
+  if (index < 0) return text.slice(0, 160);
+  const start = Math.max(0, index - 60);
+  return (start > 0 ? "…" : "") + text.slice(start, start + 180) + (start + 180 < text.length ? "…" : "");
+}}
+function highlight(text, needle) {{
+  if (!needle) return document.createTextNode(text);
+  const out = document.createElement("span");
+  const lower = text.toLowerCase();
+  const target = needle.toLowerCase();
+  let at = 0;
+  while (true) {{
+    const found = lower.indexOf(target, at);
+    if (found < 0) {{
+      out.appendChild(document.createTextNode(text.slice(at)));
+      break;
+    }}
+    out.appendChild(document.createTextNode(text.slice(at, found)));
+    const mark = document.createElement("mark");
+    mark.className = "match";
+    mark.textContent = text.slice(found, found + target.length);
+    out.appendChild(mark);
+    at = found + target.length;
+  }}
+  return out;
+}}
+function render() {{
+  const query = input.value.trim();
+  const needle = query.toLowerCase();
+  results.replaceChildren();
+  const matches = query
+    ? pages.filter((page) => (page.title + " " + (page.headings || []).join(" ") + " " + (page.text || "")).toLowerCase().includes(needle))
+    : pages;
+  empty.hidden = matches.length > 0;
+  for (const page of matches) {{
+    const item = document.createElement("li");
+    const link = document.createElement("a");
+    link.href = page.path;
+    link.appendChild(highlight(page.title, query));
+    item.appendChild(link);
+    if (query) {{
+      const snippetLine = document.createElement("p");
+      snippetLine.className = "snippet";
+      snippetLine.textContent = snippet(page.text || "", query);
+      item.appendChild(snippetLine);
+    }}
+    results.appendChild(item);
+  }}
+}}
+form.addEventListener("submit", (event) => {{
+  event.preventDefault();
+  render();
+  const url = new URL(window.location.href);
+  if (input.value.trim()) url.searchParams.set("q", input.value.trim());
+  else url.searchParams.delete("q");
+  window.history.replaceState(null, "", url);
+}});
+input.addEventListener("input", render);
+fetch("search-index.json").then((response) => response.json()).then((data) => {{
+  pages = data.pages || [];
+  const initial = new URLSearchParams(window.location.search).get("q");
+  if (initial) input.value = initial;
+  render();
+}});
+</script>
+</body>
+</html>
+"#,
+        version = escape_html(version)
+    )
+}
+
+fn version_dirs(out_dir: &Path, current: &str) -> Vec<String> {
+    let mut versions = vec![current.to_string()];
+    if let Ok(entries) = std::fs::read_dir(out_dir) {
+        for entry in entries.flatten() {
+            if !entry.path().is_dir() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name.starts_with('.') || name == current {
+                continue;
+            }
+            if name.chars().next().is_some_and(|ch| ch.is_ascii_digit()) {
+                versions.push(name);
+            }
+        }
+    }
+    versions.sort();
+    versions
+}
+
+pub fn versions_manifest(versions: &[String], latest: &str) -> String {
+    let items: Vec<serde_json::Value> = versions
+        .iter()
+        .map(|version| {
+            serde_json::json!({
+                "version": version,
+                "path": format!("{version}/index.html"),
+            })
+        })
+        .collect();
+    let mut out = serde_json::to_string_pretty(&serde_json::json!({
+        "latest": latest,
+        "versions": items,
+    }))
+    .unwrap_or_else(|_| "{}".to_string());
+    out.push('\n');
+    out
+}
+
+fn root_redirect(latest: &str) -> String {
+    format!(
+        "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta http-equiv=\"refresh\" content=\"0; url={latest}/index.html\">\n<title>TippleTree docs</title>\n</head>\n<body>\n<p>TippleTree docs v{latest}: <a href=\"{latest}/index.html\">open the documentation</a>.</p>\n</body>\n</html>\n"
+    )
 }
 
 pub fn build_site(docs_dir: &Path, out_dir: &Path) -> Result<SiteBuild, String> {
@@ -637,15 +813,18 @@ pub fn build_site(docs_dir: &Path, out_dir: &Path) -> Result<SiteBuild, String> 
         ));
     }
     std::fs::create_dir_all(out_dir).map_err(|err| format!("{}: {err}", out_dir.display()))?;
+    let version = site_version();
+    let site_dir = out_dir.join(version);
+    std::fs::create_dir_all(&site_dir).map_err(|err| format!("{}: {err}", site_dir.display()))?;
     let mut written = Vec::new();
-    let css_path = out_dir.join("style.css");
+    let css_path = site_dir.join("style.css");
     std::fs::write(&css_path, site_css())
         .map_err(|err| format!("{}: {err}", css_path.display()))?;
     written.push(css_path);
     if let Some(root) = docs_dir.parent() {
         let license = root.join("LICENSE");
         if license.is_file() {
-            let target = out_dir.join("LICENSE");
+            let target = site_dir.join("LICENSE");
             if let Ok(bytes) = std::fs::read(&license) {
                 if std::fs::write(&target, bytes).is_ok() {
                     written.push(target);
@@ -653,20 +832,33 @@ pub fn build_site(docs_dir: &Path, out_dir: &Path) -> Result<SiteBuild, String> 
             }
         }
     }
-    let index_path = out_dir.join("search-index.json");
-    std::fs::write(&index_path, search_index(&pages))
+    let index_path = site_dir.join("search-index.json");
+    std::fs::write(&index_path, search_index(&pages, version))
         .map_err(|err| format!("{}: {err}", index_path.display()))?;
     written.push(index_path);
+    let search_path = site_dir.join("search.html");
+    std::fs::write(&search_path, search_page(version))
+        .map_err(|err| format!("{}: {err}", search_path.display()))?;
+    written.push(search_path);
     for page in &pages {
-        let target = out_dir.join(&page.output);
+        let target = site_dir.join(&page.output);
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent)
                 .map_err(|err| format!("{}: {err}", parent.display()))?;
         }
-        std::fs::write(&target, render_site_page(page, &pages))
+        std::fs::write(&target, render_site_page(page, &pages, version))
             .map_err(|err| format!("{}: {err}", target.display()))?;
         written.push(target);
     }
+    let versions = version_dirs(out_dir, version);
+    let manifest_path = out_dir.join("versions.json");
+    std::fs::write(&manifest_path, versions_manifest(&versions, version))
+        .map_err(|err| format!("{}: {err}", manifest_path.display()))?;
+    written.push(manifest_path);
+    let root_index = out_dir.join("index.html");
+    std::fs::write(&root_index, root_redirect(version))
+        .map_err(|err| format!("{}: {err}", root_index.display()))?;
+    written.push(root_index);
     Ok(SiteBuild { pages, written })
 }
 
@@ -827,22 +1019,34 @@ mod tests {
         let out = root.join("site");
         let build = build_site(&docs, &out).unwrap();
         assert_eq!(build.pages.len(), 4);
+        let version = site_version();
+        let site = out.join(version);
         assert!(out.join("index.html").is_file());
-        assert!(out.join("style.css").is_file());
-        assert!(out.join("commands.html").is_file());
-        assert!(out.join("reference/tools.html").is_file());
-        let index = std::fs::read_to_string(out.join("index.html")).unwrap();
+        assert!(site.join("style.css").is_file());
+        assert!(site.join("commands.html").is_file());
+        assert!(site.join("reference/tools.html").is_file());
+        assert!(site.join("search.html").is_file());
+        let index = std::fs::read_to_string(site.join("index.html")).unwrap();
         assert!(index.contains("href=\"commands.html\""));
         assert!(index.contains("href=\"style.css\""));
-        let nested = std::fs::read_to_string(out.join("reference/tools.html")).unwrap();
+        assert!(index.contains(&format!("v{version}")));
+        assert!(index.contains("href=\"search.html\""));
+        let nested = std::fs::read_to_string(site.join("reference/tools.html")).unwrap();
         assert!(nested.contains("href=\"../commands.html\""));
         assert!(nested.contains("href=\"../style.css\""));
-        let commands = std::fs::read_to_string(out.join("commands.html")).unwrap();
+        let commands = std::fs::read_to_string(site.join("commands.html")).unwrap();
         assert!(commands.contains("href=\"reference/tools.html\""));
-        let search = std::fs::read_to_string(out.join("search-index.json")).unwrap();
+        let search = std::fs::read_to_string(site.join("search-index.json")).unwrap();
         let value: serde_json::Value = serde_json::from_str(&search).unwrap();
         assert_eq!(value["pages"].as_array().unwrap().len(), 4);
+        assert_eq!(value["version"], version);
         assert!(search.contains("reference/tools.html"));
+        let redirect = std::fs::read_to_string(out.join("index.html")).unwrap();
+        assert!(redirect.contains(&format!("{version}/index.html")));
+        let manifest = std::fs::read_to_string(out.join("versions.json")).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+        assert_eq!(value["latest"], version);
+        assert_eq!(value["versions"].as_array().unwrap().len(), 1);
     }
 
     #[test]

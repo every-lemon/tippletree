@@ -78,7 +78,7 @@ pub fn snippet_command(args: SnippetsArgs) -> Output {
                 "no snippet named `{name}` (available: {})",
                 report.names().join(", ")
             ));
-            output.stderr = warning_text;
+            output.stderr.push_str(&warning_text);
             output
         }
     }

@@ -1722,9 +1722,13 @@ the pull requests linked to one another.
 | `--repo <path>` | repository directory (repeatable; defaults to `[multi_repo] repos`) |
 | `--no-pr` | run the prompt without opening pull requests |
 | `--json` | emit per-repository outcomes (`repo`, `run_exit`, `pr_url`, `error`) |
+| `--list` | list the repositories in the workspace manifest instead of running a prompt |
+| `--manifest <file>` | repository manifest to use (defaults to `.tippletree/repos.toml` found from the working directory upwards) |
 
 ```sh
 tipple multi "rename the retry flag to attempts" --repo ../api --repo ../web
+tipple multi --list
+tipple multi --list --json
 ```
 
 Each repository runs `tipple run` in its own directory, then `tipple pr` opens
@@ -1732,6 +1736,42 @@ a pull request titled from the prompt with the prompt in its body. Once every
 repository has a pull request, each body gets a `### Linked pull requests`
 list naming the others, updated through `gh pr edit`. A repository whose run
 exits non-zero is reported and skipped for pull request creation.
+
+### Workspace manifest
+
+`.tippletree/repos.toml` names the repositories that make up one workspace so
+several repositories can be worked on as a unit:
+
+```toml
+[workspace]
+name = "acme"
+base = "main"
+branch = "feature/retry-flag"
+
+[[repo]]
+name = "api"
+path = "../api"
+role = "service"
+
+[[repo]]
+name = "web"
+path = "../web"
+branch = "feature/web-retry"
+```
+
+- `repo.name` is required, unique (case-insensitively), and limited to
+  letters, digits, `-`, `_`, and `.`; `repo.path` is required and resolved
+  relative to the directory that holds `.tippletree/`.
+- `repo.branch` overrides `workspace.branch` for that repository, and
+  `workspace.base` names the branch pull requests target.
+- A manifest may list up to 32 repositories; an empty list, duplicate names,
+  or a missing path fails validation with the manifest path in the message.
+
+`tipple multi --list` resolves each entry and prints the repository name,
+directory, the configured branch, the branch the checkout is actually on (read
+from `.git/HEAD`), and `(missing)` for a path that is not a directory;
+`--json` emits the same fields as an array (`name`, `path`, `branch`,
+`current_branch`, `exists`, `role`).
 ## `tipple tools`
 
 Define custom tools in TOML without touching Rust or `config.toml`. A tool file
@@ -2671,12 +2711,15 @@ coverage. The integration test `docs_reference` runs the same staleness check
 in CI, so a CLI change that alters the reference must regenerate it in the same
 pull request.
 
-`tipple docs site` builds a static HTML site from the markdown docs: one page
-per `docs/**/*.md` file plus `README.md` as `index.html`, with a sidebar
-navigation, a shared `style.css`, and a `search-index.json` listing each page's
-title and headings. Relative `.md` links are rewritten to the matching `.html`
-pages. `--dir` picks the docs directory (default `docs`) and `--out` the output
-directory (default `site`).
+`tipple docs site` builds a versioned static HTML site from the markdown docs:
+one page per `docs/**/*.md` file plus `README.md` as `index.html`, with a
+sidebar navigation, a shared `style.css`, a `search.html` page over a
+`search-index.json` listing each page's title, headings, and text, and a
+`versions.json` manifest of the built versions. Pages are written under
+`<out>/<version>/` (the crate version, currently `0.0.1`), and
+`<out>/index.html` redirects to the current version. Relative `.md` links are
+rewritten to the matching `.html` pages. `--dir` picks the docs directory
+(default `docs`) and `--out` the output directory (default `site`).
 
 ```sh
 tipple docs generate
@@ -2686,6 +2729,12 @@ tipple docs generate --dir site/docs
 tipple docs site
 tipple docs site --out public
 ```
+
+`bash scripts/build-docs-site.sh [out]` builds the site into `site/` (or the
+given directory), building the `tipple` binary first when `TIPPLE` is not set
+to an existing binary. The CI `check` job runs the script and uploads `site/`
+as the `docs-site` artifact. Serve a build locally with
+`python3 -m http.server --directory site 8000`.
 
 ## `tipple notify`
 
