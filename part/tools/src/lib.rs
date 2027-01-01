@@ -14,6 +14,7 @@ pub mod commit_style;
 pub mod conventions;
 pub mod custom;
 pub mod dap;
+pub mod failure_log;
 pub mod failure_triage;
 pub mod fix_loop;
 pub mod git_ops;
@@ -103,7 +104,8 @@ pub use issues::{
     IssueTrackerOptions,
 };
 pub use lsp_support::{
-    detect_server, diagnostics_for_files, language_for_path, Language, LspClient, ServerSpec,
+    detect_server, diagnostics_for_files, language_for_path, missing_server_for_path,
+    resolve_server_for_path, server_spec_for_path, Language, LspClient, ServerSpec,
 };
 pub use mcp::{
     load_mcp_servers, McpCallResult, McpClient, McpError, McpPrompt, McpPromptArgument,

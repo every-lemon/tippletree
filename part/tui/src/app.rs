@@ -94,6 +94,7 @@ impl Backend {
                         }
                         Effect::SetAgent(name) => CoreCommand::SetAgent(name),
                         Effect::Compact => CoreCommand::Compact,
+                        Effect::CompactPreview => CoreCommand::CompactPreview,
                         Effect::RefreshWorkspace => CoreCommand::RefreshWorkspace,
                         Effect::GitCommand(command) => CoreCommand::GitCommand(command),
                         Effect::UndoLast => CoreCommand::UndoLast,

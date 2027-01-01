@@ -802,6 +802,24 @@ See [shell.md](shell.md).
 
 See [debugging.md](debugging.md).
 
+### `[lsp]` and `[[lsp.server]]`
+
+Map file extensions to language server commands for the `lsp` tool and
+automatic diagnostics.
+
+| Field | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `servers` | array | `[]` | list of `[[lsp.server]]` entries checked in order |
+| `timeout_secs` | integer | `30` | request timeout for a language server call |
+| `diagnostics_timeout_secs` | integer | `15` | reserved for diagnostics waits |
+
+Each `[[lsp.server]]` entry has `command` (required), `args`, `extensions`
+(lowercased, with or without a leading dot), and optional `env` key/value
+pairs. The first matching entry wins; when nothing matches, the built-in
+detection for TypeScript, Python, Go, and Rust runs. See
+[lsp.md](lsp.md) for the client handshake, cancellation, and shutdown
+behavior.
+
 ### `[mcp.<name>]`
 
 MCP servers are keyed by name directly under `[mcp]` (the older
@@ -1010,7 +1028,16 @@ The context window comes from the active model's catalog entry (versioned and
 provider-qualified model ids resolve to the same entry) and follows model
 fallbacks. The loop reports live context usage after each provider response
 and after compaction; `/compact` in the TUI and chat mode runs the same
-compaction routine on demand.
+compaction routine on demand, and `/compact preview` prints what will be kept,
+what will be summarized or dropped, the token budget, and the pinned facts
+without changing the conversation.
+
+Compaction v2 is budget-aware: the compacted transcript must fit within
+`threshold × context window` tokens, and when recent turns alone exceed that
+budget the oldest kept turns move into the summary until it fits. Each
+compaction keeps the first task statement, open file paths, and lines starting
+with `Decision:`/`Decided:` verbatim in the summary header, plus per-file
+memory snippets naming the tool actions seen for each path.
 
 ### `[sessions]`
 

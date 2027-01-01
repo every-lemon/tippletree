@@ -8,18 +8,18 @@ use crate::registry::Tool;
 use crate::types::{ToolContext, ToolDisplay, ToolError, ToolKind, ToolOutput};
 use crate::util::first_lines;
 
-struct PatchFile {
-    old_path: Option<String>,
-    new_path: Option<String>,
-    hunks: Vec<Hunk>,
+pub(crate) struct PatchFile {
+    pub(crate) old_path: Option<String>,
+    pub(crate) new_path: Option<String>,
+    pub(crate) hunks: Vec<Hunk>,
 }
 
-struct Hunk {
-    old_start: usize,
-    lines: Vec<HunkLine>,
+pub(crate) struct Hunk {
+    pub(crate) old_start: usize,
+    pub(crate) lines: Vec<HunkLine>,
 }
 
-enum HunkLine {
+pub(crate) enum HunkLine {
     Context(String),
     Remove(String),
     Add(String),
@@ -76,7 +76,7 @@ fn parse_range(raw: &str) -> Result<(usize, usize), String> {
     Ok((start, count))
 }
 
-fn parse_patch(text: &str) -> Result<Vec<PatchFile>, String> {
+pub(crate) fn parse_patch(text: &str) -> Result<Vec<PatchFile>, String> {
     let raw_lines: Vec<&str> = text.lines().collect();
     let mut files = Vec::new();
     let mut index = 0usize;
@@ -156,7 +156,7 @@ fn parse_patch(text: &str) -> Result<Vec<PatchFile>, String> {
     Ok(files)
 }
 
-fn apply_hunks(
+pub(crate) fn apply_hunks(
     content: &str,
     hunks: &[Hunk],
     force_trailing_newline: bool,
