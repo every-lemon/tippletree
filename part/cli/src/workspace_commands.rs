@@ -1021,7 +1021,7 @@ mod tests {
                 })
                 .collect(),
         };
-        write_roles(dir, &members).unwrap();
+        write_members(dir, &members).unwrap();
     }
 
     #[test]
