@@ -6,6 +6,11 @@ First release of TippleTree, a terminal coding agent.
 
 ### CLI
 
+- Environment recipes: `.tippletree/env.md` markdown recipes (level-2 headings
+  with fenced shell steps and descriptions) load from the workspace or nearest
+  ancestor, are listed compactly in the agent system prompt, and are exposed
+  through `tipple env list|show <name>|run <name> [--dry-run]`; `tipple init`
+  creates a template env file; documented in docs/env.md.
 - `tipple commit` with a built-in secret scan: blocks commits when the staged
   diff contains AWS keys, GitHub/Slack/Stripe/OpenAI/Anthropic/Google/npm
   tokens, JWTs, private key blocks, or high-entropy `password`/`token`/`secret`

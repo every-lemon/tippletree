@@ -966,6 +966,21 @@ Invalid edits keep the previous config and report the error.
 See [configuration.md](configuration.md) for the full list of settable keys
 and validation rules.
 
+## `tipple env`
+
+List, show, or run environment recipes from `.tippletree/env.md`.
+
+```sh
+tipple env list
+tipple env show test
+tipple env run test
+tipple env run test --dry-run
+```
+
+`run` executes each recipe step with `bash -lc` in the workspace, printing
+output and stopping at the first failing step. `--dry-run` only prints the
+commands. See [env.md](env.md) for the file format.
+
 ## `tipple update [--check]`
 
 Check GitHub Releases for a newer Linux x86_64 build, download the asset and
