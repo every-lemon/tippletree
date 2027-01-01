@@ -274,6 +274,37 @@ pub async fn stream_agent_with_history(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> i32 {
+    stream_agent_with_history_images(
+        provider,
+        tools,
+        config,
+        cwd,
+        history,
+        prompt,
+        Vec::new(),
+        json,
+        verbose,
+        session,
+        out,
+        err,
+    )
+    .await
+}
+
+pub async fn stream_agent_with_history_images(
+    provider: Arc<dyn Provider>,
+    tools: Arc<ToolRegistry>,
+    config: LoopConfig,
+    cwd: PathBuf,
+    history: Vec<Message>,
+    prompt: String,
+    images: Vec<tipple_provider::ImageContent>,
+    json: bool,
+    verbose: bool,
+    session: Option<Arc<tipple_session::Session>>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
     stream_agent_with_history_cancel(
         provider,
         tools,
@@ -281,6 +312,7 @@ pub async fn stream_agent_with_history(
         cwd,
         history,
         prompt,
+        images,
         json,
         verbose,
         session,
@@ -299,6 +331,7 @@ pub async fn stream_agent_with_history_cancel(
     cwd: PathBuf,
     mut history: Vec<Message>,
     prompt: String,
+    images: Vec<tipple_provider::ImageContent>,
     json: bool,
     verbose: bool,
     session: Option<Arc<tipple_session::Session>>,
@@ -315,7 +348,7 @@ pub async fn stream_agent_with_history_cancel(
     if let Some(mcp_config) = mcp_config {
         agent = agent.with_mcp_config(mcp_config);
     }
-    history.push(Message::user(prompt));
+    history.push(Message::user_with_images(prompt, images));
     let (mut rx, handle) = agent.run_in_background(history, cancel);
     let mut exit_code = 0;
     let mut need_newline = false;

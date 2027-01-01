@@ -330,6 +330,16 @@ command = "/home/me/.config/tippletree/hooks/deny-secrets.sh"
 timeout = 2000
 ```
 
+### Images
+
+Image attachments use PNG, JPEG, GIF, or WebP up to 5 MiB (`MAX_IMAGE_BYTES`).
+The TUI, chat, and `tipple run --image` accept file paths; the TUI also captures
+clipboard images through `wl-paste` or `xclip` on Linux. Attachments are stored
+in sessions as a path plus content hash and re-encoded when sent. Vision
+providers (Anthropic, OpenAI, Gemini, Vertex, OpenRouter and compatible
+endpoints) receive base64 image parts; text-only models receive a warning and a
+prompt note instead of a hard failure.
+
 ### `[long_session]`
 
 | Key | Type | Default | Meaning |

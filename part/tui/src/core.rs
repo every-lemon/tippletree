@@ -758,7 +758,35 @@ impl Worker {
     }
 
     fn start_turn(&mut self, text: String) -> Option<(ActiveTurn, Cancellation)> {
-        let text = crate::mentions::resolve_mentions(&text, &self.cwd);
+        let mut text = crate::mentions::resolve_mentions(&text, &self.cwd);
+        let image_paths = crate::mentions::image_attachment_paths(&text, &self.cwd);
+        let mut images = Vec::new();
+        for path in &image_paths {
+            match tipple_provider::ImageContent::from_path(path, tipple_provider::MAX_IMAGE_BYTES)
+            {
+                Ok(image) => images.push(image),
+                Err(err) => {
+                    self.emit(AppEvent::Info(format!(
+                        "image {} skipped: {err}",
+                        path.display()
+                    )));
+                }
+            }
+        }
+        if !images.is_empty()
+            && !tipple_provider::supports_images(&self.provider, &self.model)
+        {
+            self.emit(AppEvent::Info(format!(
+                "{} does not accept images; dropping {} attachment(s)",
+                self.model,
+                images.len()
+            )));
+            text.push_str(&format!(
+                "\n[{} image attachment(s) omitted: model is text-only]",
+                images.len()
+            ));
+            images.clear();
+        }
         self.ensure_session();
         let provider = match self.resolve_provider() {
             Ok(provider) => provider,
@@ -819,7 +847,7 @@ impl Worker {
                 cancellation,
             ));
         }
-        let user_message = Message::user(text);
+        let user_message = Message::user_with_images(text, images);
         self.append_message(&user_message);
         self.history.push(user_message);
         let agent = AgentLoop::new(provider, tools, loop_config, self.cwd.clone())

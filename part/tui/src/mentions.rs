@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub const MAX_CONTEXT_FILES: usize = 4;
 pub const MAX_FILE_BYTES: usize = 4096;
@@ -162,11 +162,39 @@ pub fn read_mention_file(cwd: &Path, relative: &str) -> Option<MentionContext> {
     })
 }
 
+pub fn is_image_path(path: &str) -> bool {
+    let lower = path.trim().trim_matches(['"', '\'']).to_ascii_lowercase();
+    let ext = lower.rsplit('.').next().unwrap_or("");
+    matches!(ext, "png" | "jpg" | "jpeg" | "gif" | "webp")
+}
+
+pub fn image_attachment_paths(text: &str, cwd: &Path) -> Vec<PathBuf> {
+    let mut found: Vec<PathBuf> = Vec::new();
+    for token in text.split_whitespace() {
+        let candidate = token
+            .trim_start_matches('@')
+            .trim_matches(['"', '\''])
+            .trim_end_matches(|ch: char| matches!(ch, ',' | '.' | ';' | ':' | ')' | ']'));
+        if candidate.is_empty() || !is_image_path(candidate) {
+            continue;
+        }
+        let path = if Path::new(candidate).is_absolute() {
+            PathBuf::from(candidate)
+        } else {
+            cwd.join(candidate)
+        };
+        if path.is_file() && !found.contains(&path) {
+            found.push(path);
+        }
+    }
+    found
+}
+
 pub fn resolve_mentions(prompt: &str, cwd: &Path) -> String {
     let mentions = extract_mentions(prompt);
     let mut context = Vec::new();
     for mention in mentions.into_iter().take(MAX_CONTEXT_FILES) {
-        if mention.contains("..") || mention.starts_with('/') {
+        if mention.contains("..") || mention.starts_with('/') || is_image_path(&mention) {
             continue;
         }
         if let Some(entry) = read_mention_file(cwd, &mention) {
@@ -217,6 +245,27 @@ mod tests {
     fn extract_mentions_dedupes_and_strips_punctuation() {
         let mentions = extract_mentions("check @src/a.rs, and @src/b.rs and @src/a.rs.");
         assert_eq!(mentions, vec!["src/a.rs".to_string(), "src/b.rs".to_string()]);
+    }
+
+    #[test]
+    fn extracts_image_attachment_paths_and_skips_text_embedding() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-mention-images-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let mut png = vec![0u8; 24];
+        png[..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
+        fs::write(dir.join("shot.png"), &png).unwrap();
+        let paths = image_attachment_paths("look at @shot.png please", &dir);
+        assert_eq!(paths.len(), 1);
+        assert!(paths[0].ends_with("shot.png"));
+        assert!(!resolve_mentions("look at @shot.png", &dir).contains("<file-context>"));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
