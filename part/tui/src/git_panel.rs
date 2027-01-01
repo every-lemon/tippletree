@@ -90,15 +90,15 @@ pub fn execute_git_action(cwd: &Path, action: &GitAction) -> Result<String, Stri
             }
             text
         }),
-        GitAction::Stage(path) => git_ops::stage_paths(cwd, &[path.clone()]),
-        GitAction::Unstage(path) => git_ops::unstage_paths(cwd, &[path.clone()]),
+        GitAction::Stage(path) => git_ops::stage_paths(cwd, std::slice::from_ref(path)),
+        GitAction::Unstage(path) => git_ops::unstage_paths(cwd, std::slice::from_ref(path)),
         GitAction::StageHunk { path, hunk, line } => git_ops::stage_hunk(cwd, path, *hunk, *line),
         GitAction::RevertHunk { path, hunk } => git_ops::revert_hunk(cwd, path, *hunk),
         GitAction::Discard { path, confirmed } => {
             if !*confirmed {
                 Err("discard requires confirmation".to_string())
             } else {
-                git_ops::discard_paths(cwd, &[path.clone()])
+                git_ops::discard_paths(cwd, std::slice::from_ref(path))
             }
         }
         GitAction::Checkout(name) => git_ops::checkout_branch(cwd, name),

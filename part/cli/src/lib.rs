@@ -22,6 +22,7 @@ pub mod mcp_commands;
 pub mod notify;
 pub mod run;
 pub mod safeguard_commands;
+pub mod snippet_commands;
 pub mod swarm_commands;
 pub mod sync_commands;
 pub mod team_commands;
@@ -697,7 +698,7 @@ pub enum SessionsAction {
         #[arg(long, help = "Only show pinned sessions")]
         pinned: bool,
     },
-    #[command(about = "Export a session as JSON, markdown, HTML, or PDF")]
+    #[command(about = "Export a session as JSON, markdown, HTML, cast, PDF, OpenAI, or Anthropic")]
     Export {
         #[arg(help = "Session id")]
         id: String,
@@ -1098,6 +1099,23 @@ pub struct ServeArgs {
 pub struct AgentArgs {
     #[command(subcommand)]
     pub action: Option<AgentAction>,
+}
+
+#[derive(Args, Debug)]
+pub struct SnippetsArgs {
+    #[command(subcommand)]
+    pub action: Option<SnippetAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum SnippetAction {
+    #[command(about = "List built-in and user-defined prompt snippets")]
+    List,
+    #[command(about = "Show one snippet's prompt and source")]
+    Show {
+        #[arg(help = "Snippet name")]
+        name: String,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -1758,6 +1776,8 @@ pub enum Command {
     Local(LocalArgs),
     #[command(about = "List or show built-in and user-defined agents")]
     Agent(AgentArgs),
+    #[command(about = "List or show prompt snippets")]
+    Snippets(SnippetsArgs),
     #[command(about = "Diagnose the installation and environment")]
     Doctor,
     #[command(about = "Inspect lifecycle hooks")]
@@ -1805,6 +1825,8 @@ pub enum Command {
         about = "Map changed files to the tests likely to be affected"
     )]
     Impact(ImpactArgs),
+    #[command(about = "Rank files by churn times complexity from git history")]
+    Hotspots(HotspotsArgs),
     #[command(about = "Inspect the safeguard policy, check text, and read its audit log")]
     Safeguard(SafeguardArgs),
     #[command(about = "List and inspect configured agent teams")]
@@ -2351,6 +2373,18 @@ pub struct ImpactArgs {
     #[arg(help = "Changed files to map (defaults to working-tree changes from git)")]
     pub files: Vec<String>,
     #[arg(long, help = "Emit the impact report as JSON")]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct HotspotsArgs {
+    #[arg(help = "Subdirectory to analyse (defaults to the whole workspace)")]
+    pub path: Option<PathBuf>,
+    #[arg(long, default_value_t = 90, help = "History window in days")]
+    pub days: usize,
+    #[arg(long, default_value_t = 20, help = "Maximum hotspots to show")]
+    pub limit: usize,
+    #[arg(long, help = "Emit the report as JSON")]
     pub json: bool,
 }
 
@@ -3060,6 +3094,22 @@ fn impact_command(args: ImpactArgs, cwd: Option<PathBuf>) -> Output {
         Output::ok(report.to_json())
     } else {
         Output::ok(report.format_text())
+    }
+}
+
+fn hotspots_command(args: HotspotsArgs, cwd: Option<PathBuf>) -> Output {
+    let base =
+        cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let subpath = args.path.map(|path| path.to_string_lossy().to_string());
+    match tipple_tools::analyze_hotspots(&base, args.days, args.limit, subpath.as_deref()) {
+        Ok(report) => {
+            if args.json {
+                Output::ok(report.to_json())
+            } else {
+                Output::ok(report.format_text())
+            }
+        }
+        Err(message) => Output::error(format!("tipple hotspots: {message}")),
     }
 }
 
@@ -7533,6 +7583,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Jobs(args)) => jobs_command(args),
         Some(Command::Map(args)) => map_command(args, cli.cwd.clone()),
         Some(Command::Impact(args)) => impact_command(args, cli.cwd.clone()),
+        Some(Command::Hotspots(args)) => hotspots_command(args, cli.cwd.clone()),
         Some(Command::Safeguard(args)) => safeguard_commands::safeguard_command(args),
         Some(Command::AuditLog(args)) => audit_commands::audit_command(args),
         Some(Command::Watch(args)) => watch_commands::watch_command(args),
@@ -7570,6 +7621,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Mcp(args)) => with_runtime(mcp_commands::mcp_command(args)),
         Some(Command::Local(args)) => with_runtime(local_commands::local_command(args)),
         Some(Command::Agent(args)) => agent_commands::agent_command(args),
+        Some(Command::Snippets(args)) => snippet_commands::snippet_command(args),
         Some(Command::Notify(args)) => notify::notify_command(args),
         Some(Command::Doctor) => {
             let (report, code) = doctor::run();
@@ -7678,6 +7730,23 @@ mod tests {
     use super::*;
     use tipple_config::ProviderConfig;
     use tipple_provider::ModelInfo;
+
+    #[test]
+    fn hotspots_flags_parse() {
+        let cli = Cli::try_parse_from([
+            "tipple", "hotspots", "--days", "30", "--limit", "5", "--json", "part",
+        ])
+        .unwrap();
+        match cli.command {
+            Some(Command::Hotspots(args)) => {
+                assert_eq!(args.days, 30);
+                assert_eq!(args.limit, 5);
+                assert!(args.json);
+                assert_eq!(args.path, Some(PathBuf::from("part")));
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
 
     #[test]
     fn impact_flags_parse() {

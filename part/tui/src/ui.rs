@@ -168,7 +168,7 @@ fn draw_toast(frame: &mut Frame, state: &TuiState, area: Rect) {
         return;
     };
     let theme = state.theme;
-    let max_width = area.width.saturating_sub(4).min(64).max(8) as usize;
+    let max_width = area.width.saturating_sub(4).clamp(8, 64) as usize;
     let text = format!(" {} ", truncate_display(info, max_width.saturating_sub(2)));
     let width = (text.chars().count() as u16).min(area.width.max(1));
     let x = area.x + area.width.saturating_sub(width + 2);
@@ -3285,7 +3285,7 @@ fn draw_search_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
     };
     let theme = state.theme;
     let progress = state.overlay_progress();
-    let height = area.height.saturating_sub(4).min(26).max(8);
+    let height = area.height.saturating_sub(4).clamp(8, 26);
     let width = area.width.saturating_sub(6).min(96);
     let rect = animated_rect(area, width, height, progress);
     frame.render_widget(Clear, rect);
@@ -3584,7 +3584,7 @@ fn draw_review_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
             Style::default().fg(theme.muted),
         )));
     }
-    let height = (lines.len() as u16 + 2).min(26).max(6).min(area.height);
+    let height = (lines.len() as u16 + 2).clamp(6, 26).min(area.height);
     let overlay = animated_rect(area, width, height, progress);
     frame.render_widget(Clear, overlay);
     let block = Block::bordered()
@@ -3603,7 +3603,7 @@ fn draw_second_opinion_overlay(frame: &mut Frame, state: &TuiState, area: Rect) 
     };
     let progress = state.overlay_progress();
     let width = area.width.saturating_sub(6).min(92);
-    let height = area.height.saturating_sub(4).min(26).max(10);
+    let height = area.height.saturating_sub(4).clamp(10, 26);
     let overlay = animated_rect(area, width, height, progress);
     frame.render_widget(Clear, overlay);
     let block = Block::bordered()

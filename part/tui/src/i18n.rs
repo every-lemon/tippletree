@@ -1,15 +1,10 @@
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Language {
+    #[default]
     En,
     Es,
     De,
     Fr,
-}
-
-impl Default for Language {
-    fn default() -> Self {
-        Self::En
-    }
 }
 
 pub const LANGUAGES: [Language; 4] = [Language::En, Language::Es, Language::De, Language::Fr];
@@ -144,10 +139,7 @@ impl Language {
 
     pub fn from_code(raw: &str) -> Option<Self> {
         let code = raw.trim().to_ascii_lowercase();
-        let prefix = code
-            .split(|ch| ch == '_' || ch == '-' || ch == '.')
-            .next()
-            .unwrap_or("");
+        let prefix = code.split(['_', '-', '.']).next().unwrap_or("");
         match prefix {
             "en" | "english" => Some(Language::En),
             "es" | "spanish" | "español" | "espanol" => Some(Language::Es),

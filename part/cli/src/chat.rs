@@ -33,6 +33,8 @@ Commands:
   /signing [status|setup ssh|setup gpg <key>] commit signing configuration
   /protect [branch]  check GitHub branch protection for a branch
   /audit [--fix] [command] audit dependencies for known vulnerabilities (cargo audit, npm audit, pip-audit)
+  /snippet <name> expand a saved prompt snippet
+  /snippets       list prompt snippets
   /sessions       list saved sessions
   /subagents      list child sessions spawned from this session
   /resume <id>    continue a saved session
@@ -68,6 +70,7 @@ pub enum ChatCommand {
     Audit(Option<String>),
     Sessions,
     Subagents,
+    Snippet(Option<String>),
     Resume(Option<String>),
     New,
     Fork(Option<String>),
@@ -109,6 +112,7 @@ pub fn parse_chat_input(input: &str) -> ChatCommand {
         "audit" => ChatCommand::Audit(arg),
         "sessions" => ChatCommand::Sessions,
         "subagent" | "subagents" => ChatCommand::Subagents,
+        "snippet" | "snippets" => ChatCommand::Snippet(arg),
         "resume" => ChatCommand::Resume(arg),
         "new" => ChatCommand::New,
         "fork" => ChatCommand::Fork(arg),
@@ -732,6 +736,37 @@ impl ChatRuntime {
             ChatCommand::Quit => false,
             ChatCommand::Prompt(text) => {
                 self.run_turn(text, out, err, false).await;
+                true
+            }
+            ChatCommand::Snippet(raw) => {
+                let raw = raw.unwrap_or_default();
+                let mut parts = raw.splitn(2, char::is_whitespace);
+                let name = parts.next().unwrap_or("").trim();
+                let args = parts.next().unwrap_or("").trim();
+                let cwd = self.cwd.clone();
+                let report = tipple_config::SnippetLoader::from_env(&cwd).load();
+                if name.is_empty() {
+                    let mut listing = String::new();
+                    for snippet in &report.snippets {
+                        listing.push_str(&format!("{}\t{}\n", snippet.name, snippet.description));
+                    }
+                    let _ = write!(out, "{listing}");
+                    return true;
+                }
+                match report.get(name) {
+                    Some(snippet) => {
+                        let prompt = tipple_config::expand_snippet(snippet, args);
+                        self.run_turn(prompt, out, err, false).await;
+                    }
+                    None => {
+                        let _ = writeln!(
+                            err,
+                            "no snippet named `{}` (available: {})",
+                            name,
+                            report.names().join(", ")
+                        );
+                    }
+                }
                 true
             }
             ChatCommand::Model(Some(name)) => {
@@ -1479,6 +1514,11 @@ mod tests {
             ChatCommand::Agent(Some("plan".to_string()))
         );
         assert_eq!(parse_chat_input("/compact"), ChatCommand::Compact);
+        assert_eq!(
+            parse_chat_input("/snippet tests src/lib.rs"),
+            ChatCommand::Snippet(Some("tests src/lib.rs".to_string()))
+        );
+        assert_eq!(parse_chat_input("/snippets"), ChatCommand::Snippet(None));
         assert_eq!(parse_chat_input("/sessions"), ChatCommand::Sessions);
         assert_eq!(parse_chat_input("/subagents"), ChatCommand::Subagents);
         assert_eq!(parse_chat_input("/subagent"), ChatCommand::Subagents);

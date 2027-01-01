@@ -6,6 +6,7 @@ First release of TippleTree, a terminal coding agent.
 
 ### CLI
 
+- Prompt snippet library: built-in `explain`, `review`, `tests`, `refactor`, and `commit` snippets plus user snippets from `$XDG_CONFIG_HOME/tippletree/snippets/*.md` and `.tippletree/snippets/*.md` (project overrides global/built-in), with `$ARGUMENTS` expansion, `tipple snippets list|show`, and chat/TUI `/snippet <name> [args]`.
 - Changelog generation: `tipple changelog` reads git history and renders a
   markdown section grouped into `### Added`, `### Changed`, `### Fixed`, and
   `### Removed` from the repository's `Added for ...` subjects, conventional
@@ -501,6 +502,10 @@ First release of TippleTree, a terminal coding agent.
 
 ### Core features
 
+- Hotspot analysis: the `hotspots` tool and `tipple hotspots [path] [--days N] [--limit N] [--json]`
+  CLI rank source files by git churn times cyclomatic complexity computed from
+  tree-sitter branch nodes for Rust, TypeScript/JavaScript, Python, and Go;
+  documented in docs/hotspots.md.
 - Browser automation: the `browser` tool drives a headless Chromium/Chrome
   session over the DevTools protocol with a built-in WebSocket client,
   supporting navigate, click, type, evaluate, text extraction, selector waits,

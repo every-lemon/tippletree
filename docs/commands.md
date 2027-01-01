@@ -82,7 +82,7 @@ tipple --demo
 
 The TUI has a `/` palette (`/agent`, `/skill`, `/compact`, `/undo`,
 `/checkpoints`, `/diff`, `/copy`, `/tool`, `/export`, `/usage`, `/cwd`, `/memory`, `/permissions`, `/model`, `/sessions`,
-`/new`, `/fork [label]`, `/settings`, `/theme [name|editor]`, `/images`, `/language [code]`, `/screen-reader`, `/edit`, `/rewind [n]`, `/open <path>[:line]`, `/search <query>`, `/find`, `/explain [text]`, `/mouse`, `/animations`, `/clear`,
+`/new`, `/fork [label]`, `/snippet [name] [args]`, `/settings`, `/theme [name|editor]`, `/images`, `/language [code]`, `/screen-reader`, `/edit`, `/rewind [n]`, `/open <path>[:line]`, `/search <query>`, `/find`, `/explain [text]`, `/mouse`, `/animations`, `/clear`,
 `/help`, `/quit`), `@` file mentions (including image attachments such as
 `@shot.png`), `Ctrl+V` clipboard image attachments (Linux `wl-paste`/`xclip`), command
 templates, and an `@`-mention context injector. `Ctrl+Shift+E` (or
@@ -183,8 +183,9 @@ for missing/rejected keys, `a` opens auth help; `Esc` dismisses the card.
 Starts the headless JSON-RPC 2.0 app-server on stdin/stdout, with no TUI and
 no log output on stdout (diagnostics go to stderr). It uses the same config,
 providers, tool registry, sessions, and permission checks as `tipple run`;
-`--cwd`, `--agent`, `--model`, and `--provider` set the defaults for new
-sessions, and `--demo` selects the offline demo provider. Config edits are
+`--agent`, `--model`, and `--provider` set the defaults for new sessions,
+`--demo` selects the offline demo provider, and the global `--cwd` option
+(`tipple --cwd <dir> serve`) sets the workspace root. Config edits are
 picked up before each request and announced with a `config/reloaded`
 notification (invalid edits emit `config/error` and keep the old config). The
 command exits cleanly when stdin closes.
@@ -197,7 +198,7 @@ See [web-ui.md](web-ui.md) for the screens, HTTP routes, and exposure rules
 when binding `--host 0.0.0.0`.
 
 ```sh
-tipple serve --cwd /repo --model gpt-5 --agent general
+tipple --cwd /repo serve --model gpt-5 --agent general
 tipple --demo serve
 tipple serve --web --port 8790
 tipple --demo serve --web --port 0
@@ -439,6 +440,7 @@ Slash commands:
 | `/sessions` | list saved sessions |
 | `/resume <id>` | continue a saved session |
 | `/new` | start a new session |
+| `/snippet <name> [args]` | expand a prompt snippet into a new turn (`/snippets` lists them) |
 | `/fork [label]` | copy the current session into an independent branch and switch to it |
 | `/forks` | list forks of the current session with last answers and token usage |
 | `/compare <a> <b>` | show two sessions' last answers, changed files, and usage side by side |
@@ -456,6 +458,20 @@ Chat sessions persist in the state dir just like `tipple run` and the TUI.
 tipple chat
 tipple -i
 tipple chat --resume abc123
+```
+
+### `tipple snippets`
+
+Prompt snippets are reusable prompts with `$ARGUMENTS` substitution. Five ship
+built in (`explain`, `review`, `tests`, `refactor`, `commit`); user snippets
+live in `$XDG_CONFIG_HOME/tippletree/snippets/*.md` and
+`.tippletree/snippets/*.md` (project overrides global and built-ins). Use
+`tipple snippets list` and `tipple snippets show <name>` to inspect them; chat
+and TUI expand them with `/snippet <name> [args]`.
+
+```sh
+tipple snippets list
+tipple snippets show tests
 ```
 
 ## `tipple agent`
@@ -1220,8 +1236,6 @@ tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1
 tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1 --only-changes --ignore-whitespace
 tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1 --json -o diff.json
 ```
-```
-
 
 ### `tipple sessions import <file> [--format auto\|json\|openai\|anthropic]`
 
@@ -1698,9 +1712,12 @@ both surfaces see the same previews.
 
 The port is taken from `--port` or detected from common dev-server output
 (`http://localhost:5173`, `http://127.0.0.1:3000`, `0.0.0.0:8080`, `[::]:9000`).
-Start waits up to `--timeout` seconds (default `[tools.preview]
-ready_timeout_secs` = 20) for the port to open, fails early with the server's
-output if the process exits, and kills the job if it never listens.
+Start waits up to `--timeout` seconds (default 20) for the port to open,
+fails early with the server's output if the process exits, and kills the job
+if it never listens; the `preview` agent tool uses `[tools.preview]
+ready_timeout_secs` for the same wait. Previews are stored under
+`<state dir>/previews` (override with `TIPPLE_PREVIEWS_DIR`), and their
+background jobs live in the jobs directory.
 
 ```sh
 tipple preview start "npm run dev" --name web
@@ -2084,6 +2101,21 @@ shell command by default (`--prompt` treats the text as a user prompt) and
 exits `0` when allowed or `2` when blocked or confirmation is required;
 `--json` prints the decision payload. `log` shows the newest audit entries
 from `<state dir>/safeguard/audit.jsonl`.
+
+## `tipple hotspots`
+
+Rank source files by churn times cyclomatic complexity to find the riskiest
+files; see [hotspots.md](hotspots.md) for the scoring rules.
+
+```sh
+tipple hotspots
+tipple hotspots --days 30 --limit 10
+tipple hotspots part/tools --json
+```
+
+The optional positional argument limits the analysis to a subdirectory;
+`--days` (default 90) sets the git history window, `--limit` (default 20)
+caps the list, and `--json` emits `{ days, files, hotspots }`.
 
 ## Related docs
 
