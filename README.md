@@ -36,7 +36,7 @@ writes `config.toml` for you.
 
 | Command | What it does |
 | --- | --- |
-| `tipple [--theme <name>]` | Launch the interactive TUI (alternate screen, mouse, themes); `--theme` or `TIPPLE_TREE_THEME` picks `dark`, `light`, `high-contrast`, `forest`, `sunset` |
+| `tipple [--theme <name>] [--cwd <path>]` | Launch the interactive TUI (alternate screen, mouse, themes); `--theme` or `TIPPLE_TREE_THEME` picks `dark`, `light`, `high-contrast`, `forest`, `sunset`, and `--cwd` starts in a workspace |
 | `tipple run [prompt]` | One-shot agent run; flags `--model`, `--provider`, `--cwd`, `--max-turns`, `--resume <session>`, `--agent <name>`, `--demo`, `--json` |
 | `tipple models [provider]` | List the provider catalog and mark the configured default |
 | `tipple auth set <provider> [key]` | Save a provider API key to config (prompts on a TTY) |
@@ -63,6 +63,13 @@ writes `config.toml` for you.
   `/settings`, `/theme`, `/find`, `/mouse`, `/animations`, `/clear`, `/help`,
   `/undo`, `/checkpoints`, `/copy`, `/tool`, `/export`, `/skill`, `/quit`) plus command templates from `.tippletree/commands` and
   `~/.config/tippletree/commands`, and an `@` file mention picker.
+- Workspaces: `/cwd [path]` switches the session root (new session rooted
+  there), with a picker overlay that browses from the current folder upward or
+  accepts a typed path, fuzzy-filters recent projects from
+  `<state dir>/workspaces.json`, and the status bar shows the workspace name,
+  git branch, and a diagnostics marker after edits.
+- Diagnostics tool cards show clean/error/warning counts in the title and
+  color error lines red and warning lines yellow, compactly when collapsed.
 - Command palette (`Ctrl+P`, or `Ctrl+X` then `p`) listing app actions —
   sessions, export, model switching, agents, skills, themes, side-panel tabs,
   and keybinding help — with fuzzy matching, recent choices first, and

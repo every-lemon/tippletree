@@ -1,6 +1,7 @@
 pub mod app;
 pub mod core;
 pub mod demo;
+pub mod diagnostics;
 pub mod mentions;
 pub mod mock;
 pub mod palette;
@@ -12,6 +13,7 @@ pub mod ui;
 pub mod update;
 pub mod usage;
 pub mod workspace;
+pub mod workspaces;
 
 use tipple_core::protocol::Hello;
 

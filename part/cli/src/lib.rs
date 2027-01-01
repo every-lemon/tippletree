@@ -42,6 +42,8 @@ pub struct Cli {
         help = "Colour theme for the TUI: dark, light, high-contrast, forest, sunset"
     )]
     pub theme: Option<String>,
+    #[arg(long, help = "Working directory for the TUI workspace")]
+    pub cwd: Option<PathBuf>,
     #[command(subcommand)]
     pub command: Option<Command>,
 }
@@ -981,6 +983,9 @@ pub fn execute(cli: Cli) -> Output {
             return output;
         }
     }
+    if let Err(output) = enter_workspace(&cli.cwd) {
+        return output;
+    }
     match cli.command {
         None => Output::ok(splash()),
         Some(Command::Run(args)) => with_runtime(run_command(args, agent, demo)),
@@ -1013,6 +1018,24 @@ pub fn execute(cli: Cli) -> Output {
             Output::ok(String::from_utf8_lossy(&buffer).into_owned())
         }
     }
+}
+
+pub fn enter_workspace(cwd: &Option<PathBuf>) -> Result<(), Output> {
+    let Some(cwd) = cwd else {
+        return Ok(());
+    };
+    if !cwd.is_dir() {
+        return Err(Output::error(format!(
+            "tipple: not a directory: {}",
+            cwd.display()
+        )));
+    }
+    std::env::set_current_dir(cwd).map_err(|err| {
+        Output::error(format!(
+            "tipple: cannot enter workspace {}: {err}",
+            cwd.display()
+        ))
+    })
 }
 
 pub fn apply_theme_override(theme: &str) -> Result<String, Output> {
@@ -1048,6 +1071,9 @@ where
                 && io::stdout().is_terminal()
                 && io::stdin().is_terminal()
             {
+                if let Err(output) = enter_workspace(&cli.cwd) {
+                    return output;
+                }
                 launch_tui()
             } else {
                 execute(cli)
@@ -1664,6 +1690,21 @@ mod tests {
         assert_eq!(json["last_days"][0]["day"], "2027-01-01");
         assert_eq!(json["by_model"]["demo-model"]["input_tokens"], 100);
         assert_eq!(json["by_provider"]["demo"]["requests"], 3);
+    }
+
+    #[test]
+    fn top_level_cwd_flag_parses_for_the_tui_and_run_keeps_its_own() {
+        let tui = Cli::try_parse_from(["tipple", "--cwd", "/tmp"]).expect("parse tui cwd");
+        assert_eq!(tui.cwd.as_deref(), Some(std::path::Path::new("/tmp")));
+        assert!(tui.command.is_none());
+        let run = Cli::try_parse_from(["tipple", "run", "--cwd", "/tmp", "hello"])
+            .expect("parse run cwd");
+        match run.command {
+            Some(Command::Run(args)) => {
+                assert_eq!(args.cwd.as_deref(), Some(std::path::Path::new("/tmp")));
+            }
+            _ => panic!("expected run args"),
+        }
     }
 
 }

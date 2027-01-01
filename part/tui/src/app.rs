@@ -83,6 +83,10 @@ impl Backend {
                         },
                         Effect::SaveTheme { theme } => CoreCommand::SaveTheme { theme },
                         Effect::RefreshUsage => continue,
+                        Effect::ChangeWorkspace(path) => {
+                            let _ = crate::workspaces::remember(&path);
+                            CoreCommand::ChangeWorkspace(path)
+                        }
                     };
                     runtime.send(command);
                 }
