@@ -917,6 +917,7 @@ impl AgentLoop {
                     stop_reason: StopReason::ContentFilter,
                     permission_required: None,
                     session_id: self.session_id().map(str::to_string),
+                    second_opinion: None,
                 };
             }
         }
