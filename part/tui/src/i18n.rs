@@ -9,7 +9,7 @@ pub enum Language {
 
 pub const LANGUAGES: [Language; 4] = [Language::En, Language::Es, Language::De, Language::Fr];
 
-const CATALOG: [(&str, [&str; 4]); 18] = [
+const CATALOG: [(&str, [&str; 4]); 48] = [
     ("status.idle", ["idle", "inactivo", "bereit", "inactif"]),
     (
         "status.streaming",
