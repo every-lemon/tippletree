@@ -68,7 +68,7 @@ fn plan_file(file: &PatchFile, ctx: &ToolContext, force: bool) -> Result<FileCha
             let resolved = ctx.check_path(new_path, PathMode::Write)?;
             let mut conflicts = Vec::new();
             let existing = read_existing(&resolved).unwrap_or(None);
-            if existing.is_some() {
+            if existing.is_some() && !force {
                 conflicts.push(format!("{new_path}: file already exists (add target)"));
             } else if !force {
                 if let Err(message) = ctx.ensure_fresh(&resolved) {
@@ -150,7 +150,7 @@ fn plan_file(file: &PatchFile, ctx: &ToolContext, force: bool) -> Result<FileCha
                                 conflicts.push(format!("{new_path}: {message}"));
                             }
                         }
-                        if new_resolved.exists() {
+                        if new_resolved.exists() && !force {
                             conflicts
                                 .push(format!("{new_path}: file already exists (rename target)"));
                         }
