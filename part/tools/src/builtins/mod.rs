@@ -7,6 +7,7 @@ pub mod grep;
 pub mod memory;
 pub mod read;
 pub mod read_image;
+pub mod rust;
 pub mod shell;
 pub mod todo;
 pub mod web_fetch;
@@ -52,5 +53,10 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(git::GitRebaseTool),
         Arc::new(git::GitWorktreeTool),
         Arc::new(git::GitPrTool),
+        Arc::new(rust::RustProjectTool),
+        Arc::new(rust::RustCheckTool),
+        Arc::new(rust::CargoTaskTool),
+        Arc::new(rust::RustFixTool),
+        Arc::new(rust::RustLspTool),
     ]
 }
