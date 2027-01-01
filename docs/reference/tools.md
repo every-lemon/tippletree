@@ -50,6 +50,7 @@ file by hand; rerun `tipple docs generate` after adding or changing a tool.
 | `rust_fix` | ask | Run rustfmt and/or iterative cargo clippy --fix, then re-check diagnostics |
 | `rust_lsp` | allow | Query rust-analyzer diagnostics, hover, definition, or document symbols |
 | `rust_project` | allow | Detect Rust workspace root, packages, targets, and edition |
+| `secret_scan` | allow | Scan staged changes, or given files and directories, for potential secrets before committing |
 | `shell` | from config | Run a shell command in the working directory; persistent mode keeps cwd, env, and shell state between calls |
 | `snapshot` | allow | Create, list, restore, or delete workspace filesystem snapshots for rolling back risky changes |
 | `todo` | allow | Replace the agent's structured task list with items that have id, content, and status (pending, in_progress, completed) |

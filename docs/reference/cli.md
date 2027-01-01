@@ -305,6 +305,19 @@ Assign an issue to a user
 | `<ID>` | Issue number or identifier |  |
 | `<ASSIGNEE>` | Assignee login |  |
 
+## `tipple commit`
+
+Scan staged changes for secrets, then commit
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `-m, --message <MESSAGE>` | Commit message (generated when omitted) |  |
+| `--all` | Stage all changes before committing |  |
+| `--scan-only` | Scan for secrets without committing |  |
+| `--allow-secrets` | Commit even when the secret scan finds matches |  |
+| `--sign` | Sign the commit |  |
+| `--json` | Emit the result as JSON |  |
+
 ## `tipple usage`
 
 Show usage totals by day, model, and provider

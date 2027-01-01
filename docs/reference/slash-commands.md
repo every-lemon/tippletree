@@ -21,6 +21,7 @@ file by hand; rerun `tipple docs generate` after adding or changing a slash comm
 | `/pr` | Commit, push, and open a pull request |
 | `/ci` | Watch pull request CI checks and attempt fixes |
 | `/issue` | Load a tracker issue into context |
+| `/commit` | Scan staged changes for secrets and commit |
 | `/compact` | Compact the conversation now |
 | `/model` | Switch the active model |
 | `/sessions` | New fetch, resume, or delete sessions |
