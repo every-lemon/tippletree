@@ -8,8 +8,16 @@ python3 scripts/check-core-panics.py
 
 The check reads the crate list from the root `Cargo.toml` workspace members, so a new crate is scanned as soon as it joins the workspace. Within a file, only a `mod tests` item behind `#[cfg(test)]` ends the production scan; a test-only helper or a literal mentioning `#[cfg(test)]` mid-file no longer hides the code below it.
 
+## Flake hunt
+
+Timing-sensitive integration tests repeat in a separate CI workflow so intermittent failures surface before they reach main:
+
+- `.github/workflows/flake.yml` reruns the CLI library tests and the pty, platform, surface-extras, experience, serve, and approvals suites five times every six hours, and on manual dispatch with a `rounds` input.
+- `scripts/flake-hunt.sh [rounds] -- <command>` repeats any test command locally and exits non-zero on the first failing round.
+
 ## Input limits
 
+- The web dashboard server reads request lines and headers through the bounded line reader, closing the connection as soon as a line passes 16 KiB instead of buffering to the next newline, and rejects bodies over 32 MiB.
 - The app-server accepts NDJSON lines and Content-Length frames up to 64 KiB per header line and 16 MiB per frame. Oversized input returns an `InvalidData` I/O error instead of allocating an unbounded buffer.
 - The provider event-stream decoder rejects frame declarations larger than 16 MiB, clears malformed buffers, and caps partial buffer accumulation.
 - The SSE parser caps a partial unterminated line buffer at 16 MiB and accumulated event data at 8 MiB, dropping oversized malformed events and recovering on the next frame.

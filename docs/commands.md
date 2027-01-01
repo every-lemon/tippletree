@@ -84,7 +84,9 @@ tipple --theme forest
 tipple --demo
 ```
 
-The TUI has a `/` palette (`/agent`, `/skill`, `/compact`, `/undo`,
+The TUI has a `/` palette (`/agent`, `/skill`, `/compact preview` shows what compaction will keep, summarize, and drop before it runs.
+
+`/compact`, `/undo`,
 `/checkpoints`, `/diff`, `/copy`, `/tool`, `/export`, `/usage`, `/cwd`, `/memory`, `/permissions`, `/model`, `/sessions`,
 `/new`, `/fork [label]`, `/snippet [name] [args]`, `/settings`, `/theme [name|editor]`, `/images`, `/language [code]`, `/screen-reader`, `/edit`, `/rewind [n]`, `/open <path>[:line]`, `/search <query>`, `/find`, `/explain [text]`, `/mouse`, `/animations`, `/clear`,
 `/help`, `/quit`), `@` file mentions (including image attachments such as
@@ -873,6 +875,66 @@ tipple release --bump minor --apply --notes-file dist/notes.md
 gh release create v0.1.0 --notes-file dist/notes.md dist/*
 ```
 
+## `tipple artifacts`
+
+Write a bundle of brand-styled repository artifacts into one directory:
+an architecture diagram, a repository report, a changelog section, PDF
+exports, and an index page tying them together.
+
+| Command | Meaning |
+| --- | --- |
+| `tipple artifacts` | write the bundle into `dist/artifacts` |
+| `tipple artifacts --out <dir>` | write into another directory |
+| `tipple artifacts --from <ref>` | start the changelog range at a ref |
+| `tipple artifacts --version <version>` | version heading for the changelog |
+| `tipple artifacts --json` | emit the artifact list as JSON |
+
+Artifacts written:
+
+| File | Contents |
+| --- | --- |
+| `architecture.svg` | workspace crates as brand-styled cards (Canopy Green, Deep Canopy, Ink, Snow) |
+| `architecture.md` | the same crates as a mermaid diagram |
+| `report.md` | workspace crates with file, line, and test counts plus the provider list |
+| `changelog.md` | section generated from commits since the latest tag |
+| `report.pdf`, `changelog.pdf` | the two markdown documents rendered through the PDF export |
+| `index.html` | index page carrying the theme tokens as CSS custom properties |
+
+```sh
+tipple artifacts
+tipple artifacts --out dist/artifacts --version 0.1.0 --json
+```
+
+## `tipple semver`
+
+Compare the public API of the workspace crates between two git refs and suggest
+a version bump. The analyzer reads `pub fn`, `pub struct`, `pub enum`,
+`pub trait`, `pub const`, `pub static`, `pub type`, and `pub mod` items from
+each crate's `src/` tree at both refs using `git show`, with no network access.
+
+- An item present in the base but missing at the head, or whose signature
+  changed, is **breaking**.
+- An item that exists only at the head is **additive**.
+- Changed files that alter no public item are counted as internal changes.
+
+The suggested bump is major for breaking changes on 1.x and above, minor for
+breaking changes on 0.x, minor for additive changes on 1.x and above, patch for
+additive changes on 0.x, and patch when nothing public changed.
+
+| Command | Meaning |
+| --- | --- |
+| `tipple semver` | compare the latest tag against `HEAD` |
+| `tipple semver --base <ref> --head <ref>` | compare two explicit refs |
+| `tipple semver --json` | emit the report as JSON |
+
+```sh
+tipple semver
+tipple semver --base v0.1.0 --head HEAD --json
+```
+
+The text output is a changelog-ready summary grouped into `### Breaking` and
+`### Added`, headed by the suggested bump (`0.2.0 -> 0.3.0 (minor)`).
+
 ## `tipple git <args>`
 
 Pass-through to the system `git` command in the workspace (or `--cwd`). The
@@ -903,6 +965,12 @@ tipple git log --oneline -5
 | `/git fetch`, `/git pull`, `/git push`, `/git pr` | sync remotes and create a pull request with optional `gh` |
 | `/pr [title]` | commit, push, and open a pull request through the auto-PR flow |
 | `/pr review <n> [--apply]` | read review comments, apply suggested fixes, reply, and re-request review |
+| `/stack [list]` | list tracked stacked branches and their chains |
+| `/stack create <branch> [base]` | create a branch stacked on `base` (default: current branch) and track its parent |
+| `/stack restack [branch]` | rebase a stacked branch onto its updated parent (aborts and reports on conflict) |
+| `/stack submit [branch] [--draft] [--dry-run]` | push the chain and open one pull request per branch, each based on its parent |
+| `/cherry-pick <rev>...` | cherry-pick commits onto the current branch; conflicts abort with the conflicted files listed |
+| `/bisect [--good rev] [--bad rev] <test>` | bisect history with a test command and report the first bad commit |
 | `/ci watch <n> [--once] [--no-fix]` | watch a pull request's CI checks and attempt fixes on failure |
 | `/issue <n>` | load a tracker issue into the transcript and context (`/issue list [query]`, `/issue create <title>`) |
 | `/git log [n]`, `/git blame <path>` | inspect history or line authorship |
@@ -1563,6 +1631,23 @@ kept beside it as `<name>.sync-conflict`. Credentials are never written into
 the sync repository; pulling `config.toml` merges remote settings over the
 local file and leaves the local keys intact.
 
+When no `[sync] remote` is configured but a sync hub is (`tipple sync connect`),
+`tipple sync` / `pull` / `push` / `status` use the hub instead of a git remote:
+`tipple sync` downloads then uploads, and `status` reports pending uploads and
+downloads against the hub. A configured git remote always wins.
+
+Project memory (`.tippletree/memory.md` at the repository root) is synced too,
+as the record `projects/<project>/memory.md` where `<project>` is the
+repository directory name in kebab-case, so the same project shares its memory
+across machines without mixing it with another project's.
+
+Hub listing commands: `tipple sync records [--json]` prints every record stored
+in the workspace with its version, update time, and hash, and
+`tipple sync conflicts [--json]` prints the hub's conflict history — every
+`PUT` that lost to a newer version, with the base and hub versions it saw
+(the hub keeps the last 200). Both read `GET /v1/records` and
+`GET /v1/conflicts`.
+
 ### Sync hub: `tipple sync serve`, `connect`, `upload`, `download`
 
 A machine can act as the sync hub for other machines.
@@ -1789,6 +1874,27 @@ tipple rewind --turn 2 --no-files
 `tipple run --resume <id> --rewind <n>` is the run-time equivalent: it drops
 the last `n` user turns from the transcript before the new prompt, without
 touching workspace files.
+
+## `tipple policy check`
+
+Dry-run the `[[policy.rules]]` allow/deny globs from `[policy]` for one action
+and target, and print the decision, the matched rule, and its reason.
+
+```sh
+tipple policy check write certs/server.pem
+tipple policy check exec "git push origin main"
+tipple policy check read src/lib.rs --json
+```
+
+| Argument | Meaning |
+| --- | --- |
+| `<action>` | `read`, `write`, or `exec` |
+| `<target>` | workspace path for `read`/`write`, command string for `exec` |
+| `--cwd <dir>` | workspace directory used to normalize paths (defaults to cwd) |
+| `--json` | emit the evaluation as JSON |
+
+See [policy.md](policy.md#permission-rules-as-code) for the rule fields and
+precedence.
 
 ## `tipple undo-tree`
 
@@ -2255,6 +2361,30 @@ tipple hotspots part/tools --json
 The optional positional argument limits the analysis to a subdirectory;
 `--days` (default 90) sets the git history window, `--limit` (default 20)
 caps the list, and `--json` emits `{ days, files, hotspots }`.
+
+## `tipple failure-log`
+
+Parse a stack trace or CI log, resolve its frames to workspace files and
+lines, rank the likely culprit, and show the surrounding source plus the last
+commit that touched each candidate file.
+
+```sh
+tipple failure-log crash.log
+cargo test 2>&1 | tipple failure-log -
+tipple failure-log ci.log --context 5 --top 3 --json
+```
+
+The optional positional argument is a log file; omit it or pass `-` to read
+stdin. Recognised formats are Rust panics (new and old `panicked at` forms),
+Rust backtraces, Cargo test failures (`test ... FAILED`, `---- name stdout ----`),
+Python tracebacks, JavaScript/TypeScript stacks, Go panics, compiler error
+locations (`error[E0308]` with `-->`), and bare `file:line:column` references.
+Frames under stdlib, cargo registry, and `node_modules` paths are marked
+external and ranked below project frames; missing files are reported without
+failing. `--context` (default 3) sets source lines shown around each frame,
+`--top` (default 3) caps ranked culprits, and `--json` emits
+`{ failures, frames, culprits, warnings }`. Garbage or empty input produces an
+empty report instead of an error.
 
 ## Related docs
 

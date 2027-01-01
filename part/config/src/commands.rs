@@ -246,11 +246,13 @@ pub fn expand_template(template: &str, arguments: &str) -> String {
 pub fn split_arguments(input: &str) -> Vec<String> {
     let mut args = Vec::new();
     let mut current = String::new();
+    let mut started = false;
     let mut quote: Option<char> = None;
     let mut escaped = false;
     for ch in input.chars() {
         if escaped {
             current.push(ch);
+            started = true;
             escaped = false;
             continue;
         }
@@ -264,19 +266,23 @@ pub fn split_arguments(input: &str) -> Vec<String> {
             } else {
                 current.push(ch);
             }
+            started = true;
             continue;
         }
         if ch == '"' || ch == '\'' {
             quote = Some(ch);
+            started = true;
         } else if ch.is_whitespace() {
-            if !current.is_empty() {
+            if started {
                 args.push(std::mem::take(&mut current));
+                started = false;
             }
         } else {
             current.push(ch);
+            started = true;
         }
     }
-    if !current.is_empty() {
+    if started {
         args.push(current);
     }
     args
@@ -436,5 +442,19 @@ mod tests {
                 "four five".to_string()
             ]
         );
+        assert_eq!(
+            split_arguments("cmd \"\" '' x"),
+            vec![
+                "cmd".to_string(),
+                String::new(),
+                String::new(),
+                "x".to_string()
+            ]
+        );
+        assert_eq!(
+            split_arguments("  spaced   out  "),
+            vec!["spaced".to_string(), "out".to_string()]
+        );
+        assert!(split_arguments("").is_empty());
     }
 }

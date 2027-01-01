@@ -109,6 +109,13 @@ pub fn validate_config(
         ));
     }
 
+    for (index, rule) in config.policy.rules.iter().enumerate() {
+        let key = format!("policy.rules[{index}]");
+        if let Err(err) = tipple_sandbox::PolicyRule::from_config(rule) {
+            issues.push(ConfigIssue::error(key, err));
+        }
+    }
+
     for (team_name, team) in &config.teams {
         if team_name.trim().is_empty() {
             issues.push(ConfigIssue::error("teams", "team name must not be empty"));
@@ -621,6 +628,9 @@ pub fn redacted_config(config: &Config) -> Config {
     }
     if redacted.issues.linear_api_key.is_some() {
         redacted.issues.linear_api_key = Some("<redacted>".to_string());
+    }
+    for database in redacted.databases.values_mut() {
+        database.url = tipple_tools::db::redact_url(&database.url);
     }
     for server in redacted.mcp.servers.values_mut() {
         if server.bearer_token.is_some() {

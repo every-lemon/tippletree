@@ -17,12 +17,24 @@ pub struct Record {
     pub hash: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConflictEntry {
+    pub path: String,
+    pub at: u64,
+    pub base_version: u64,
+    pub hub_version: u64,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Workspace {
     pub name: String,
     #[serde(default)]
     pub records: BTreeMap<String, Record>,
+    #[serde(default)]
+    pub conflicts: Vec<ConflictEntry>,
 }
+
+pub const MAX_CONFLICT_ENTRIES: usize = 200;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PutOutcome {
@@ -78,6 +90,7 @@ impl HubStore {
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(Workspace {
                 name: workspace.to_string(),
                 records: BTreeMap::new(),
+                conflicts: Vec::new(),
             }),
             Err(err) => Err(format!("{}: {err}", path.display())),
         }
@@ -96,6 +109,10 @@ impl HubStore {
 
     pub fn records(&self, workspace: &str) -> Result<Vec<Record>, String> {
         Ok(self.load(workspace)?.records.into_values().collect())
+    }
+
+    pub fn conflicts(&self, workspace: &str) -> Result<Vec<ConflictEntry>, String> {
+        Ok(self.load(workspace)?.conflicts)
     }
 
     pub fn put(
@@ -120,6 +137,17 @@ impl HubStore {
                 updated_at: 0,
                 hash: String::new(),
             });
+            workspace_data.conflicts.push(ConflictEntry {
+                path: path.to_string(),
+                at: updated_at,
+                base_version: base_version.unwrap_or(0),
+                hub_version: current_version,
+            });
+            if workspace_data.conflicts.len() > MAX_CONFLICT_ENTRIES {
+                let excess = workspace_data.conflicts.len() - MAX_CONFLICT_ENTRIES;
+                workspace_data.conflicts.drain(0..excess);
+            }
+            self.save(&workspace_data)?;
             return Ok(PutOutcome::Conflict(conflict));
         }
         let record = Record {
@@ -135,6 +163,13 @@ impl HubStore {
         self.save(&workspace_data)?;
         Ok(PutOutcome::Stored(record))
     }
+}
+
+const MAX_REQUEST_BODY_BYTES: usize = 8 * 1024 * 1024;
+
+enum ReadError {
+    TooLarge,
+    Other(String),
 }
 
 pub struct HubRequest {
@@ -169,28 +204,35 @@ async fn handle_connection(
     store: Arc<HubStore>,
     token: Arc<String>,
 ) -> Result<(), String> {
-    let request = read_request(&mut stream).await?;
+    let request = match read_request(&mut stream).await {
+        Ok(request) => request,
+        Err(ReadError::TooLarge) => {
+            write_response(&mut stream, 413, r#"{"error":"request body too large"}"#).await?;
+            return Ok(());
+        }
+        Err(ReadError::Other(err)) => return Err(err),
+    };
     let (status, body) = respond(&request, &store, &token);
     write_response(&mut stream, status, &body).await
 }
 
-async fn read_request(stream: &mut TcpStream) -> Result<HubRequest, String> {
+async fn read_request(stream: &mut TcpStream) -> Result<HubRequest, ReadError> {
     let mut buffer = Vec::new();
     let mut chunk = [0u8; 1024];
     let header_end = loop {
         let read = stream
             .read(&mut chunk)
             .await
-            .map_err(|err| err.to_string())?;
+            .map_err(|err| ReadError::Other(err.to_string()))?;
         if read == 0 {
-            return Err("connection closed".to_string());
+            return Err(ReadError::Other("connection closed".to_string()));
         }
         buffer.extend_from_slice(&chunk[..read]);
         if let Some(position) = find_subsequence(&buffer, b"\r\n\r\n") {
             break position;
         }
         if buffer.len() > 65_536 {
-            return Err("request headers too large".to_string());
+            return Err(ReadError::Other("request headers too large".to_string()));
         }
     };
     let head = String::from_utf8_lossy(&buffer[..header_end]).into_owned();
@@ -211,11 +253,14 @@ async fn read_request(stream: &mut TcpStream) -> Result<HubRequest, String> {
         .get("content-length")
         .and_then(|value| value.parse::<usize>().ok())
         .unwrap_or(0);
+    if length > MAX_REQUEST_BODY_BYTES {
+        return Err(ReadError::TooLarge);
+    }
     while body.len() < length {
         let read = stream
             .read(&mut chunk)
             .await
-            .map_err(|err| err.to_string())?;
+            .map_err(|err| ReadError::Other(err.to_string()))?;
         if read == 0 {
             break;
         }
@@ -287,6 +332,15 @@ fn respond(request: &HubRequest, store: &HubStore, token: &str) -> (u16, String)
             Err(err) => (400, serde_json::json!({ "error": err }).to_string()),
         };
     }
+    if request.method == "GET" && request.path == "/v1/conflicts" {
+        return match store.conflicts(&workspace) {
+            Ok(conflicts) => (
+                200,
+                serde_json::json!({ "workspace": workspace, "conflicts": conflicts }).to_string(),
+            ),
+            Err(err) => (400, serde_json::json!({ "error": err }).to_string()),
+        };
+    }
     if request.method == "PUT" && request.path == "/v1/records" {
         let payload: serde_json::Value = match serde_json::from_slice(&request.body) {
             Ok(value) => value,
@@ -334,6 +388,7 @@ async fn write_response(stream: &mut TcpStream, status: u16, body: &str) -> Resu
         401 => "Unauthorized",
         404 => "Not Found",
         409 => "Conflict",
+        413 => "Payload Too Large",
         _ => "OK",
     };
     let response = format!(
@@ -407,6 +462,29 @@ impl HubClient {
             .map_err(|err| err.to_string())?
             .unwrap_or_default();
         Ok(records)
+    }
+
+    pub async fn conflicts(&self) -> Result<Vec<ConflictEntry>, String> {
+        let (status, body) = self
+            .request(
+                "GET",
+                &format!("/v1/conflicts?workspace={}", self.workspace),
+                None,
+            )
+            .await?;
+        if status != 200 {
+            return Err(format!("hub returned {status}: {body}"));
+        }
+        let value: serde_json::Value =
+            serde_json::from_str(&body).map_err(|err| err.to_string())?;
+        let conflicts: Vec<ConflictEntry> = value
+            .get("conflicts")
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|err| err.to_string())?
+            .unwrap_or_default();
+        Ok(conflicts)
     }
 
     pub async fn put(
@@ -545,6 +623,27 @@ mod tests {
     }
 
     #[test]
+    fn conflicts_are_recorded_in_the_hub_history() {
+        let root = temp_root("history");
+        let store = HubStore::new(root.join("hub"));
+        store
+            .put("team", "settings/memory.md", "- a", None, 100)
+            .unwrap();
+        store
+            .put("team", "settings/memory.md", "- b", Some(1), 200)
+            .unwrap();
+        store
+            .put("team", "settings/memory.md", "- stale", Some(1), 300)
+            .unwrap();
+        let history = store.conflicts("team").unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].path, "settings/memory.md");
+        assert_eq!(history[0].base_version, 1);
+        assert_eq!(history[0].hub_version, 2);
+        assert_eq!(history[0].at, 300);
+    }
+
+    #[test]
     fn rejects_invalid_workspace_names() {
         let store = HubStore::new(temp_root("names"));
         assert!(store.records("../escape").is_err());
@@ -593,6 +692,39 @@ mod tests {
         let from_a = client_a.records().await.unwrap();
         assert_eq!(from_a[0].content, "- from b");
         assert_eq!(from_a[0].version, 2);
+    }
+
+    #[tokio::test]
+    async fn hub_rejects_oversized_request_bodies() {
+        let root = temp_root("body-limit");
+        let port = {
+            let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            listener.local_addr().unwrap().port()
+        };
+        let storage = root.join("hub");
+        tokio::spawn(async move {
+            let _ = serve(port, "tok".to_string(), storage).await;
+        });
+        let request = format!(
+            "PUT /v1/records?workspace=team HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer tok\r\nContent-Length: {}\r\n\r\n",
+            MAX_REQUEST_BODY_BYTES + 1
+        );
+        let mut response = Vec::new();
+        for attempt in 0..50 {
+            match TcpStream::connect(("127.0.0.1", port)).await {
+                Ok(mut stream) => {
+                    stream.write_all(request.as_bytes()).await.unwrap();
+                    stream.read_to_end(&mut response).await.unwrap();
+                    break;
+                }
+                Err(_) => {
+                    assert!(attempt < 49, "hub did not start");
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                }
+            }
+        }
+        let text = String::from_utf8_lossy(&response);
+        assert!(text.starts_with("HTTP/1.1 413"), "{text}");
     }
 
     #[tokio::test]

@@ -143,19 +143,21 @@ pub fn sync_command(args: SyncArgs) -> Output {
         } => return connect_hub(&paths, url, token, workspace.clone()),
         SyncAction::Upload => return hub_upload(&paths, &config),
         SyncAction::Download => return hub_download(&paths, &config),
+        SyncAction::Records => return hub_records(&paths, &config, args.json),
+        SyncAction::Conflicts => return hub_conflicts(&paths, &config, args.json),
         _ => {}
     }
-    let Some(remote) = config
-        .sync
-        .remote
-        .clone()
-        .filter(|value| !value.trim().is_empty())
-    else {
-        return Output::error(
-            "tipple sync: no sync remote configured; run `tipple sync remote <git-url>` first"
-                .to_string(),
-        );
-    };
+    match sync_backend(&config) {
+        SyncBackend::Hub => return hub_command(&paths, &config, action, args.json),
+        SyncBackend::None => {
+            return Output::error(
+                "tipple sync: no sync backend configured; run `tipple sync remote <git-url>` or `tipple sync connect <url> <token>` first"
+                    .to_string(),
+            )
+        }
+        SyncBackend::Git => {}
+    }
+    let remote = config.sync.remote.clone().unwrap_or_default();
     let mut context = SyncContext {
         paths,
         remote: remote.trim().to_string(),
@@ -201,8 +203,234 @@ pub fn sync_command(args: SyncArgs) -> Output {
         | SyncAction::Serve { .. }
         | SyncAction::Connect { .. }
         | SyncAction::Upload
-        | SyncAction::Download => Output::error("tipple sync: unreachable".to_string()),
+        | SyncAction::Download
+        | SyncAction::Records
+        | SyncAction::Conflicts => Output::error("tipple sync: unreachable".to_string()),
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SyncBackend {
+    Git,
+    Hub,
+    None,
+}
+
+fn sync_backend(config: &tipple_config::Config) -> SyncBackend {
+    let git = config
+        .sync
+        .remote
+        .as_deref()
+        .map(|value| !value.trim().is_empty())
+        .unwrap_or(false);
+    let hub = config
+        .sync_server
+        .url
+        .as_deref()
+        .map(|value| !value.trim().is_empty())
+        .unwrap_or(false);
+    if git {
+        SyncBackend::Git
+    } else if hub {
+        SyncBackend::Hub
+    } else {
+        SyncBackend::None
+    }
+}
+
+fn hub_records(paths: &Paths, config: &tipple_config::Config, json: bool) -> Output {
+    let client = match hub_client(paths) {
+        Ok(client) => client,
+        Err(err) => return Output::error(format!("tipple sync records: {err}")),
+    };
+    let workspace = config.sync_server.workspace.clone();
+    crate::with_runtime(async move {
+        let records = match client.records().await {
+            Ok(records) => records,
+            Err(err) => return Output::error(format!("tipple sync records: {err}")),
+        };
+        if json {
+            let payload = serde_json::json!({ "workspace": workspace, "records": records });
+            return Output::ok(format!("{payload}\n"));
+        }
+        if records.is_empty() {
+            return Output::ok(format!("no records in workspace {workspace}\n"));
+        }
+        let mut text = format!("workspace: {workspace}\nrecords: {}\n", records.len());
+        for record in &records {
+            text.push_str(&format!(
+                "  {} v{} updated {} {}\n",
+                record.path,
+                record.version,
+                record.updated_at,
+                record.hash.chars().take(12).collect::<String>()
+            ));
+        }
+        Output::ok(text)
+    })
+}
+
+fn hub_conflicts(paths: &Paths, config: &tipple_config::Config, json: bool) -> Output {
+    let client = match hub_client(paths) {
+        Ok(client) => client,
+        Err(err) => return Output::error(format!("tipple sync conflicts: {err}")),
+    };
+    let workspace = config.sync_server.workspace.clone();
+    crate::with_runtime(async move {
+        let conflicts = match client.conflicts().await {
+            Ok(conflicts) => conflicts,
+            Err(err) => return Output::error(format!("tipple sync conflicts: {err}")),
+        };
+        if json {
+            let payload = serde_json::json!({ "workspace": workspace, "conflicts": conflicts });
+            return Output::ok(format!("{payload}\n"));
+        }
+        if conflicts.is_empty() {
+            return Output::ok(format!("no conflicts recorded in workspace {workspace}\n"));
+        }
+        let mut text = format!("workspace: {workspace}\nconflicts: {}\n", conflicts.len());
+        for entry in &conflicts {
+            text.push_str(&format!(
+                "  {} at {} base v{} hub v{}\n",
+                entry.path, entry.at, entry.base_version, entry.hub_version
+            ));
+        }
+        Output::ok(text)
+    })
+}
+
+fn hub_command(
+    paths: &Paths,
+    config: &tipple_config::Config,
+    action: SyncAction,
+    json: bool,
+) -> Output {
+    match action {
+        SyncAction::Pull => hub_download(paths, config),
+        SyncAction::Push => hub_upload(paths, config),
+        SyncAction::Run => {
+            let down = hub_download(paths, config);
+            if down.code != 0 {
+                return down;
+            }
+            let up = hub_upload(paths, config);
+            if up.code != 0 {
+                return up;
+            }
+            Output::ok(format!("{}{}", down.stdout, up.stdout))
+        }
+        SyncAction::Status => hub_status(paths, config, json),
+        _ => Output::error("tipple sync: unreachable".to_string()),
+    }
+}
+
+fn hub_status(paths: &Paths, config: &tipple_config::Config, json: bool) -> Output {
+    let client = match hub_client(paths) {
+        Ok(client) => client,
+        Err(err) => return Output::error(format!("tipple sync status: {err}")),
+    };
+    let local = match collect_local(&hub_context(paths, config)) {
+        Ok(local) => local,
+        Err(err) => return Output::error(format!("tipple sync status: {err}")),
+    };
+    let url = config.sync_server.url.clone().unwrap_or_default();
+    let workspace = config.sync_server.workspace.clone();
+    crate::with_runtime(async move {
+        let remote = match client.records().await {
+            Ok(records) => records,
+            Err(err) => return Output::error(format!("tipple sync status: {err}")),
+        };
+        let mut pending_upload = Vec::new();
+        for (rel, bytes) in &local {
+            let content = String::from_utf8_lossy(bytes).into_owned();
+            let same = remote
+                .iter()
+                .any(|record| &record.path == rel && record.content == content);
+            if !same {
+                pending_upload.push(rel.clone());
+            }
+        }
+        let mut pending_download = Vec::new();
+        for record in &remote {
+            let same = local
+                .get(&record.path)
+                .map(|bytes| String::from_utf8_lossy(bytes).into_owned() == record.content)
+                .unwrap_or(false);
+            if !same {
+                pending_download.push(record.path.clone());
+            }
+        }
+        if json {
+            let payload = serde_json::json!({
+                "backend": "hub",
+                "url": url,
+                "workspace": workspace,
+                "local_files": local.len(),
+                "remote_files": remote.len(),
+                "pending_upload": pending_upload,
+                "pending_download": pending_download,
+            });
+            return Output::ok(format!("{payload}\n"));
+        }
+        let mut text = format!(
+            "backend: hub\nurl: {url}\nworkspace: {workspace}\nlocal files: {}\nremote records: {}\npending upload: {}\npending download: {}\n",
+            local.len(),
+            remote.len(),
+            pending_upload.len(),
+            pending_download.len()
+        );
+        for item in &pending_upload {
+            text.push_str(&format!("  upload {item}\n"));
+        }
+        for item in &pending_download {
+            text.push_str(&format!("  download {item}\n"));
+        }
+        Output::ok(text)
+    })
+}
+
+fn project_root(cwd: &Path) -> PathBuf {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(cwd)
+        .args(["rev-parse", "--show-toplevel"])
+        .output();
+    if let Ok(output) = output {
+        if output.status.success() {
+            let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            if !text.is_empty() {
+                return PathBuf::from(text);
+            }
+        }
+    }
+    cwd.to_path_buf()
+}
+
+fn project_key(root: &Path) -> String {
+    let name = root
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or("project");
+    let mut key = String::new();
+    for character in name.chars() {
+        if character.is_ascii_alphanumeric() {
+            key.push(character.to_ascii_lowercase());
+        } else if !key.is_empty() && !key.ends_with('-') {
+            key.push('-');
+        }
+    }
+    let trimmed = key.trim_matches('-').to_string();
+    if trimmed.is_empty() {
+        "project".to_string()
+    } else {
+        trimmed
+    }
+}
+
+fn project_memory_record(cwd: &Path) -> (String, PathBuf) {
+    let root = project_root(cwd);
+    let rel = format!("projects/{}/memory.md", project_key(&root));
+    (rel, root.join(".tippletree").join("memory.md"))
 }
 
 fn serve_hub(port: u16, token: Option<String>, storage: Option<PathBuf>) -> Output {
@@ -324,6 +552,33 @@ fn hub_upload(paths: &Paths, config: &tipple_config::Config) -> Output {
                 Err(err) => return Output::error(format!("tipple sync upload: {err}")),
             }
         }
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let (project_rel, project_file) = project_memory_record(&cwd);
+        if let Ok(content) = fs::read_to_string(&project_file) {
+            let existing = remote.iter().find(|record| record.path == project_rel);
+            if existing
+                .map(|record| record.content == content)
+                .unwrap_or(false)
+            {
+                state.files.insert(project_rel.clone(), hash_text(&content));
+                unchanged += 1;
+            } else {
+                let base = existing.map(|record| record.version);
+                match client.put(&project_rel, &content, base).await {
+                    Ok(PutOutcome::Stored(_)) => {
+                        state.files.insert(project_rel.clone(), hash_text(&content));
+                        uploaded.push(project_rel.clone());
+                    }
+                    Ok(PutOutcome::Conflict(record)) => {
+                        conflicts.push(format!(
+                            "{project_rel} (hub version {} kept)",
+                            record.version
+                        ));
+                    }
+                    Err(err) => return Output::error(format!("tipple sync upload: {err}")),
+                }
+            }
+        }
         if let Err(err) = save_state(&state_file, &state) {
             return Output::error(format!("tipple sync upload: {err}"));
         }
@@ -395,6 +650,49 @@ fn hub_download(paths: &Paths, config: &tipple_config::Config) -> Output {
                     }
                 }
                 conflicts.push(record.path.clone());
+            }
+        }
+        let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let (project_rel, project_file) = project_memory_record(&cwd);
+        if let Some(record) = records.iter().find(|record| record.path == project_rel) {
+            let local_text = fs::read_to_string(&project_file).ok();
+            if local_text.as_deref() == Some(record.content.as_str()) {
+                state
+                    .files
+                    .insert(project_rel.clone(), hash_text(&record.content));
+                unchanged += 1;
+            } else {
+                let local_hash = local_text.as_deref().map(hash_text);
+                let last = state.files.get(&project_rel).cloned();
+                if local_text.is_none() || last.is_some() && last == local_hash {
+                    if let Some(parent) = project_file.parent() {
+                        if let Err(err) = fs::create_dir_all(parent) {
+                            return Output::error(format!(
+                                "tipple sync download: {}: {err}",
+                                parent.display()
+                            ));
+                        }
+                    }
+                    if let Err(err) = fs::write(&project_file, record.content.as_bytes()) {
+                        return Output::error(format!(
+                            "tipple sync download: {}: {err}",
+                            project_file.display()
+                        ));
+                    }
+                    state
+                        .files
+                        .insert(project_rel.clone(), hash_text(&record.content));
+                    pulled.push(project_rel.clone());
+                } else {
+                    let conflict_path = conflict_target(&project_file);
+                    if let Err(err) = fs::write(&conflict_path, record.content.as_bytes()) {
+                        return Output::error(format!(
+                            "tipple sync download: {}: {err}",
+                            conflict_path.display()
+                        ));
+                    }
+                    conflicts.push(project_rel.clone());
+                }
             }
         }
         if let Err(err) = save_state(&state_file, &state) {
@@ -1091,6 +1389,35 @@ mod tests {
         assert!(safe_join(Path::new("/tmp"), "../evil").is_err());
         assert!(safe_join(Path::new("/tmp"), "settings/../evil").is_err());
         assert!(safe_join(Path::new("/tmp"), "settings/memory.md").is_ok());
+    }
+
+    #[test]
+    fn project_memory_records_are_keyed_by_directory() {
+        let root = temp_root("project-memory")
+            .join("My Repo!")
+            .join(".tippletree");
+        fs::create_dir_all(&root).unwrap();
+        let repo_root = root.parent().unwrap().to_path_buf();
+        fs::create_dir_all(repo_root.join(".git")).unwrap();
+        let (rel, file) = project_memory_record(&repo_root);
+        assert!(!rel.is_empty());
+        assert!(rel.ends_with("/memory.md"));
+        assert!(rel.starts_with("projects/"));
+        assert!(file.ends_with(".tippletree/memory.md"));
+        assert_eq!(project_key(Path::new("/tmp/My Repo!")), "my-repo");
+        assert_eq!(project_key(Path::new("/")), "project");
+    }
+
+    #[test]
+    fn sync_backend_prefers_the_git_remote() {
+        let mut config = tipple_config::Config::default();
+        assert_eq!(sync_backend(&config), SyncBackend::None);
+        config.sync_server.url = Some("http://hub:8787".to_string());
+        assert_eq!(sync_backend(&config), SyncBackend::Hub);
+        config.sync.remote = Some("git@example:sync.git".to_string());
+        assert_eq!(sync_backend(&config), SyncBackend::Git);
+        config.sync.remote = Some("  ".to_string());
+        assert_eq!(sync_backend(&config), SyncBackend::Hub);
     }
 
     #[test]

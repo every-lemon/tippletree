@@ -12,8 +12,17 @@ tipple eval suites                          # list built-in and project suites
 tipple eval run core                        # built-in suite
 tipple eval run prompts --model claude-sonnet-4-5
 tipple eval run .tippletree/evals/team.toml --filter write-file --json
-tipple eval run core --demo                 # offline harness smoke test
+tipple eval run core --demo                 # scripted demo provider, see below
 ```
+
+`--demo` swaps in the scripted demo provider, which ignores the case prompt and
+runs its fixed demo script (writes `tipple-demo.md`, reads it back, sets a
+todo). It exercises the harness
+end to end offline, but the `core` suite's file checks (`result.txt`,
+`config.txt`) grade against what a real model would write, so `tipple eval run
+core --demo` reports those two cases as failed. Use a real provider to grade
+`core`; keep `--demo` for checking that the runner, workspace isolation, and
+check plumbing execute.
 
 Suites resolve by path first, then by name in `.tippletree/evals/<name>.toml`
 in the current directory, then among the built-in suites. `tipple eval`
