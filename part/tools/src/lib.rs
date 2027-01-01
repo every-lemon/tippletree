@@ -1,3 +1,4 @@
+pub mod approval_telemetry;
 pub mod ast;
 pub mod audit;
 pub mod auto_pr;

@@ -1,4 +1,5 @@
 pub mod agent_commands;
+pub mod approval_commands;
 pub mod attach_commands;
 pub mod audit_commands;
 pub mod bench_commands;
@@ -241,6 +242,22 @@ pub struct RecordLastArgs {
     pub cwd: Option<String>,
     #[arg(last = true, help = "Failed command and its arguments, after --")]
     pub command: Vec<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct ApprovalsArgs {
+    #[arg(
+        long,
+        default_value_t = 3,
+        help = "Minimum approvals of the same tool and pattern before suggesting a rule"
+    )]
+    pub threshold: usize,
+    #[arg(long, help = "Write the suggested rules into the config")]
+    pub apply: bool,
+    #[arg(long, help = "Print the telemetry summary and suggestions as JSON")]
+    pub json: bool,
+    #[arg(long, help = "Delete the recorded approvals log")]
+    pub clear: bool,
 }
 
 #[derive(Args, Debug)]
@@ -1764,6 +1781,8 @@ pub enum Command {
     Attach(AttachArgs),
     #[command(about = "Run the second-opinion review gate on the working-tree diff")]
     Review(ReviewArgs),
+    #[command(about = "Summarize recorded approvals and suggest policy rules from repeated ones")]
+    Approvals(ApprovalsArgs),
     #[command(about = "Explain the last failed shell command and propose a corrected command")]
     FixLast(FixLastArgs),
     #[command(about = "Record a failed shell command for `tipple fix-last`")]
@@ -7308,6 +7327,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Bug(args)) => telemetry_commands::bug_command(args),
         Some(Command::Attach(args)) => attach_commands::attach_command(args),
         Some(Command::Review(args)) => with_runtime(review_command(args)),
+        Some(Command::Approvals(args)) => approval_commands::approvals_command(args),
         Some(Command::FixLast(args)) => {
             with_runtime(fix_last_commands::fix_last_command(args, demo))
         }
