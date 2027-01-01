@@ -656,6 +656,21 @@ See [review.md](review.md#second-opinion-review-gate) for controls.
 See [subagents.md](subagents.md) for child sessions, permissions, events, and
 CLI usage.
 
+### `[teams.<name>]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `description` | string | `""` | what the team is for; shown to the orchestrator |
+| `members` | array of tables | `[]` | `[[teams.<name>.members]]` entries |
+| `members[].name` | string | required | teammate name the orchestrator addresses |
+| `members[].agent` | string | `general` | agent type: built-in or a custom `agents/*.md` agent |
+| `members[].description` | string | `""` | the teammate's role |
+| `members[].model` | string | unset | model override for this teammate |
+| `members[].max_turns` | integer | unset | turn budget override for this teammate |
+
+See [teams.md](teams.md) for the `team_task` and `team_parallel` tools and
+`tipple run --team`.
+
 ### `[compaction]`
 
 | Key | Type | Default | Meaning |

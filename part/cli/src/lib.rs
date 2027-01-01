@@ -12,6 +12,7 @@ pub mod man;
 pub mod mcp_commands;
 pub mod run;
 pub mod safeguard_commands;
+pub mod team_commands;
 
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -116,6 +117,12 @@ pub struct RunArgs {
         help = "Run as a subagent agent type (built-in or custom)"
     )]
     pub subagent: Option<String>,
+    #[arg(
+        long,
+        value_name = "TEAM",
+        help = "Run as the orchestrator of a configured agent team"
+    )]
+    pub team: Option<String>,
     #[arg(long, help = "Emit agent events as JSON lines")]
     pub json: bool,
     #[arg(long, help = "Include raw provider error detail on stderr")]
@@ -993,6 +1000,8 @@ pub enum Command {
     Jobs(JobsArgs),
     #[command(about = "Inspect the safeguard policy, check text, and read its audit log")]
     Safeguard(SafeguardArgs),
+    #[command(about = "List and inspect configured agent teams")]
+    Team(TeamArgs),
     #[command(about = "List, show, or run environment recipes from .tippletree/env.md")]
     Env(EnvArgs),
     #[command(about = "Attach to a running session from another terminal")]
@@ -1071,6 +1080,26 @@ pub struct GitArgs {
         help = "Arguments passed to git"
     )]
     pub args: Vec<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct TeamArgs {
+    #[command(subcommand)]
+    pub action: Option<TeamAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum TeamAction {
+    #[command(about = "List configured agent teams and their members")]
+    List {
+        #[arg(long, help = "Emit the roster as JSON")]
+        json: bool,
+    },
+    #[command(about = "Show one agent team in detail")]
+    Show {
+        #[arg(help = "Team name")]
+        name: String,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -2369,10 +2398,34 @@ async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output
         loop_config(&provider_name, &model, max_turns)
             .with_model_roles(&config.roles)
             .with_second_opinion_config(&config.second_opinion)
+            .with_teams(&config.teams)
             .with_fallback_models(config.general.fallback_models.clone()),
         &tools,
         &selection,
     );
+    let loop_config = match args.team.as_deref() {
+        Some(team) => {
+            let available = config.teams.keys().cloned().collect::<Vec<_>>().join(", ");
+            match config
+                .teams
+                .keys()
+                .find(|name| name.eq_ignore_ascii_case(team.trim()))
+            {
+                Some(name) => loop_config.with_active_team(name.clone()),
+                None => {
+                    return Output::error(format!(
+                        "tipple: unknown team: {team} (available: {})",
+                        if available.is_empty() {
+                            "none".to_string()
+                        } else {
+                            available
+                        }
+                    ))
+                }
+            }
+        }
+        None => loop_config,
+    };
     let mut stdout = io::stdout().lock();
     let mut stderr = io::stderr().lock();
     let mut images = Vec::new();
@@ -4336,6 +4389,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Git(args)) => git_command(args, cli.cwd.clone()),
         Some(Command::Jobs(args)) => jobs_command(args),
         Some(Command::Safeguard(args)) => safeguard_commands::safeguard_command(args),
+        Some(Command::Team(args)) => team_commands::team_command(args),
         Some(Command::Env(args)) => env_commands::env_command(args),
         Some(Command::Attach(args)) => attach_commands::attach_command(args),
         Some(Command::Review(args)) => with_runtime(review_command(args)),

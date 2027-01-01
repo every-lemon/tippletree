@@ -312,6 +312,7 @@ Custom agents and commands are listed with `tipple agent list` and
 | `--cwd <dir>` | working directory for tools and relative paths |
 | `--max-turns <n>` | maximum agent turns |
 | `--subagent <agent>` | run the prompt directly as a subagent agent type (built-in or custom) |
+| `--team <team>` | run as the orchestrator of a configured agent team (see [teams.md](teams.md)) |
 | `--resume <session-id>` | prepend the history of a saved session; with no prompt, resume an interrupted turn from its last persisted message |
 | `--json` | emit one JSON line per agent event instead of formatted text |
 | `--agent <name>` | run as a built-in or custom agent |
@@ -1108,6 +1109,23 @@ then follows the log until the job exits, finishing with its final status.
 In the TUI, key `7` (or the command palette's **Panel: Jobs**) opens the Jobs
 side-panel tab and a `● N jobs` chip appears in the status bar while jobs are
 running.
+
+## `tipple team`
+
+Inspect configured agent teams, then run an agent as their orchestrator.
+
+```sh
+tipple team list
+tipple team list --json
+tipple team show review
+tipple run --team review "audit the parser changes in this branch"
+```
+
+`tipple team list` prints one row per configured `[teams.<name>]` with its
+member count, description, and member names. `tipple team show <name>` adds
+each member's agent type, model override, and turn budget. See
+[teams.md](teams.md) for the configuration and the `team_task` /
+`team_parallel` tools the orchestrator uses.
 
 ## `tipple safeguard`
 

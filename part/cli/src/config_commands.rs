@@ -91,6 +91,43 @@ pub fn validate_config(
         ));
     }
 
+    for (team_name, team) in &config.teams {
+        if team_name.trim().is_empty() {
+            issues.push(ConfigIssue::error("teams", "team name must not be empty"));
+            continue;
+        }
+        if team.members.is_empty() {
+            issues.push(ConfigIssue::error(
+                format!("teams.{team_name}"),
+                "team has no members (add [[teams.<name>.members]])",
+            ));
+            continue;
+        }
+        let mut seen: Vec<String> = Vec::new();
+        for (index, member) in team.members.iter().enumerate() {
+            let key = format!("teams.{team_name}.members[{index}]");
+            if member.name.trim().is_empty() {
+                issues.push(ConfigIssue::error(
+                    key,
+                    "team member name must not be empty",
+                ));
+                continue;
+            }
+            let lowered = member.name.trim().to_ascii_lowercase();
+            if seen.contains(&lowered) {
+                issues.push(ConfigIssue::error(
+                    key.clone(),
+                    format!("duplicate team member name '{}'", member.name),
+                ));
+            } else {
+                seen.push(lowered);
+            }
+            if member.max_turns == Some(0) {
+                issues.push(ConfigIssue::error(key, "max_turns must be at least 1"));
+            }
+        }
+    }
+
     if !matches!(
         config
             .safeguard
