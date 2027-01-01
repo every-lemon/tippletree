@@ -47,6 +47,7 @@ writes `config.toml` for you.
 | `tipple init [path] [--global] [--force]` | Scaffold `.tippletree/` (agents, commands, skills, memory) and `TIPPLE.md`, or global config files |
 | `tipple [--theme <name>] [--cwd <path>]` | Launch the interactive TUI (alternate screen, mouse, themes); `--theme` or `TIPPLE_TREE_THEME` picks `dark`, `light`, `high-contrast`, `forest`, `sunset`, or a custom theme, and `--cwd` starts in a workspace |
 | `tipple run [prompt]` | One-shot agent run; flags `--model`, `--provider`, `--cwd`, `--max-turns`, `--subagent <agent>`, `--image <path>` (repeatable), `--resume <session>`, `--agent <name>`, `--demo`, `--json` |
+| `tipple run --resume <id>` (no prompt) | Crash recovery: resume an interrupted turn from its last persisted message, repairing orphaned tool calls |
 | `tipple run --long` / `tipple sessions long <id>` | Bounded autonomous long sessions with start/min/max timing, budgets, tick cadence, stop reasons, persistent log/report, and resumable state |
 | `tipple chat` (`tipple -i`) | Line-based interactive chat: streaming output, multiline input, slash commands (`/model`, `/agent`, `/compact`, `/sessions`, `/resume`, `/new`, `/help`, `/quit`), persisted sessions, `--resume <id>` |
 | `tipple serve [--model <name>] [--provider <p>] [--agent <name>]` | Headless JSON-RPC 2.0 app-server on stdin/stdout for editor integrations; honours `--cwd` and `--demo`, streams turn notifications, relays permission requests, and exits cleanly when stdin closes |

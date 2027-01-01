@@ -329,9 +329,74 @@ pub async fn stream_agent_with_history_cancel(
     tools: Arc<ToolRegistry>,
     config: LoopConfig,
     cwd: PathBuf,
-    mut history: Vec<Message>,
+    history: Vec<Message>,
     prompt: String,
     images: Vec<tipple_provider::ImageContent>,
+    json: bool,
+    verbose: bool,
+    session: Option<Arc<tipple_session::Session>>,
+    mcp_config: Option<Config>,
+    cancel: Cancellation,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    stream_history_cancel(
+        provider,
+        tools,
+        config,
+        cwd,
+        history,
+        Some((prompt, images)),
+        json,
+        verbose,
+        session,
+        mcp_config,
+        cancel,
+        out,
+        err,
+    )
+    .await
+}
+
+pub async fn stream_agent_resume_cancel(
+    provider: Arc<dyn Provider>,
+    tools: Arc<ToolRegistry>,
+    config: LoopConfig,
+    cwd: PathBuf,
+    history: Vec<Message>,
+    json: bool,
+    verbose: bool,
+    session: Option<Arc<tipple_session::Session>>,
+    mcp_config: Option<Config>,
+    cancel: Cancellation,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> i32 {
+    stream_history_cancel(
+        provider,
+        tools,
+        config,
+        cwd,
+        history,
+        None,
+        json,
+        verbose,
+        session,
+        mcp_config,
+        cancel,
+        out,
+        err,
+    )
+    .await
+}
+
+async fn stream_history_cancel(
+    provider: Arc<dyn Provider>,
+    tools: Arc<ToolRegistry>,
+    config: LoopConfig,
+    cwd: PathBuf,
+    mut history: Vec<Message>,
+    prompt: Option<(String, Vec<tipple_provider::ImageContent>)>,
     json: bool,
     verbose: bool,
     session: Option<Arc<tipple_session::Session>>,
@@ -348,7 +413,9 @@ pub async fn stream_agent_with_history_cancel(
     if let Some(mcp_config) = mcp_config {
         agent = agent.with_mcp_config(mcp_config);
     }
-    history.push(Message::user_with_images(prompt, images));
+    if let Some((prompt, images)) = prompt {
+        history.push(Message::user_with_images(prompt, images));
+    }
     let (mut rx, handle) = agent.run_in_background(history, cancel);
     let mut exit_code = 0;
     let mut need_newline = false;
