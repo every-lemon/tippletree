@@ -1066,6 +1066,8 @@ Evaluate the configured policy rules for one action and target
 | --- | --- | --- |
 | `<ACTION>` | Action to evaluate: read, write, or exec |  |
 | `<TARGET>` | Path for read/write, or the command string for exec |  |
+| `--tool <TOOL>` | Dry-run a tool call by name (for example git_reset) instead of an action and target |  |
+| `--args <JSON>` | Tool arguments as a JSON object for --tool (defaults to {}) |  |
 | `--cwd <CWD>` | Workspace directory for path normalization (defaults to cwd) |  |
 | `--json` | Emit JSON instead of text |  |
 
