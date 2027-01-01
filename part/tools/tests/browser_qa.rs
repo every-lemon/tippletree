@@ -130,6 +130,11 @@ async fn browser_qa_loop_types_clicks_asserts_and_captures_screenshots() {
             .content
             .contains("could not start a headless browser")
     {
+        assert!(
+            std::env::var_os("TIPPLETREE_BROWSER").is_none(),
+            "browser launch failed: {}",
+            navigated.content
+        );
         return;
     }
     assert!(!navigated.is_error, "{}", navigated.content);
