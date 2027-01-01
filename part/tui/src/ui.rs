@@ -522,11 +522,7 @@ fn message_lines(
     for (part_index, part) in message.parts.iter().enumerate() {
         match part {
             Part::Text(text) => {
-                let render_width = if used_prefix {
-                    width
-                } else {
-                    width.saturating_sub(prefix_width)
-                };
+                let render_width = width.saturating_sub(prefix_width);
                 let rendered = markdown_lines_opt(text, render_width.max(8), &theme, state.wrap);
                 for rendered_line in rendered {
                     if !used_prefix && streaming_prefix {
@@ -547,12 +543,11 @@ fn message_lines(
             }
             Part::Reasoning(text) => {
                 let expanded = state.reasoning_expanded;
-                let marker = if expanded { "▾ " } else { "▸ " };
                 let chars = text.chars().count();
                 let label = if expanded {
-                    format!("{marker}thinking")
+                    "thinking:".to_string()
                 } else {
-                    format!("{marker}thinking · {chars} chars · r to expand")
+                    format!("thinking · {chars} chars · r to expand")
                 };
                 let style = Style::default()
                     .fg(theme.muted)
@@ -2689,14 +2684,7 @@ fn draw_approval_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
     ]));
     lines.push(Line::from(vec![
         Span::styled(
-            "  Enter ",
-            Style::default()
-                .fg(theme.accent)
-                .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled("deny   ", Style::default().fg(theme.foreground)),
-        Span::styled(
-            "Esc ",
+            "  Enter / Esc ",
             Style::default()
                 .fg(theme.accent)
                 .add_modifier(Modifier::BOLD),
@@ -4385,7 +4373,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
             }
         }
         lines.push(Line::from(Span::styled(
-            "  ↑↓ token · ←→ lighten/darken · Enter hex · n name · s save · r reset · Esc cancel",
+            "  ↑↓ token · ←→ shade · Enter hex · n name · s save · r reset · Esc",
             Style::default().fg(theme.muted),
         )));
         frame.render_widget(Paragraph::new(lines).block(block), overlay_area);
@@ -4867,6 +4855,55 @@ mod tests {
         state.reasoning_expanded = true;
         let text = render(&mut state, 100, 30);
         assert!(text.contains("secret chain of thought"));
+    }
+
+    #[test]
+    fn reasoning_label_has_no_duplicate_marker() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(AppEvent::ReasoningDelta(
+            "chain of thought".to_string(),
+        )));
+        let text = render(&mut state, 100, 30);
+        assert!(!text.contains("▸ ▸"));
+        assert!(text.contains("tipple ▸ thinking · 16 chars · r to expand"));
+    }
+
+    #[test]
+    fn text_after_reasoning_wraps_inside_the_pane() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(AppEvent::ReasoningDelta(
+            "chain of thought".to_string(),
+        )));
+        let long = "word ".repeat(40) + "TAILMARKER";
+        state.apply(Event::App(AppEvent::Delta(long)));
+        let text = render(&mut state, 70, 30);
+        assert!(text.contains("TAILMARKER"));
+    }
+
+    #[test]
+    fn approval_prompt_states_deny_once() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::PermissionRequested {
+            request_id: 1,
+            tool: "shell".to_string(),
+            input: r#"{"command":"cargo test"}"#.to_string(),
+        }));
+        let text = render(&mut state, 140, 36);
+        assert!(text.contains("Enter / Esc deny"));
+        assert!(!text.contains("Esc deny   Esc"));
+    }
+
+    #[test]
+    fn theme_editor_help_line_fits_eighty_columns() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.open_theme_editor();
+        let text = render(&mut state, 80, 30);
+        assert!(text.contains("s save · r reset · Esc"));
     }
 
     #[test]
