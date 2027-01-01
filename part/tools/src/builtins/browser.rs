@@ -560,6 +560,59 @@ impl BrowserSession {
     }
 }
 
+fn prevalidate(action: &str, input: &Value) -> Result<(), String> {
+    match action {
+        "navigate" => {
+            let url = input
+                .get("url")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "missing url".to_string())?;
+            validate_browser_url(url)
+        }
+        "click" | "wait_for" => {
+            input
+                .get("selector")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "missing selector".to_string())?;
+            Ok(())
+        }
+        "type" => {
+            input
+                .get("selector")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "missing selector".to_string())?;
+            input
+                .get("text")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "missing text".to_string())?;
+            Ok(())
+        }
+        "evaluate" => {
+            input
+                .get("script")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "missing script".to_string())?;
+            Ok(())
+        }
+        "viewport" => {
+            let width = input
+                .get("width")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| "missing width".to_string())?;
+            let height = input
+                .get("height")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| "missing height".to_string())?;
+            if width == 0 || height == 0 || width > 10_000 || height > 10_000 {
+                return Err("viewport dimensions must be between 1 and 10000".to_string());
+            }
+            Ok(())
+        }
+        "status" | "screenshot" | "text" => Ok(()),
+        other => Err(format!("unknown action: {other}")),
+    }
+}
+
 fn browser_error(message: String, title: &str) -> ToolOutput {
     ToolOutput::error(ToolKind::Other, title.to_string(), message)
 }
@@ -630,6 +683,9 @@ impl Tool for BrowserTool {
                 usage: None,
                 cost_usd: None,
             });
+        }
+        if let Err(message) = prevalidate(action, &input) {
+            return Ok(browser_error(message, &format!("browser {action}")));
         }
         let connect = input.get("connect").and_then(Value::as_str);
         let mut guard = self.session.lock().await;
@@ -1023,19 +1079,31 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn click_requires_selector_and_reports_missing_browser() {
+    async fn validates_actions_before_connecting_and_reports_missing_browser() {
         let root = temp_dir("click");
         let tool = BrowserTool::new();
         let ctx = ToolContext::new(&root);
-        let missing = tool
+        let missing_selector = tool
+            .execute(json!({"action": "click"}), &ctx)
+            .await
+            .unwrap();
+        assert!(missing_selector.is_error);
+        assert!(missing_selector.content.contains("missing selector"));
+        let unknown = tool
+            .execute(json!({"action": "scroll"}), &ctx)
+            .await
+            .unwrap();
+        assert!(unknown.is_error);
+        assert!(unknown.content.contains("unknown action: scroll"));
+        let unreachable = tool
             .execute(
-                json!({"action": "click", "connect": "ws://127.0.0.1:1/devtools/page/1"}),
+                json!({"action": "status", "connect": "ws://127.0.0.1:1/devtools/page/1"}),
                 &ctx,
             )
             .await
             .unwrap();
-        assert!(missing.is_error);
-        assert!(missing.content.contains("browser connection failed"));
+        assert!(unreachable.is_error);
+        assert!(unreachable.content.contains("browser connection failed"));
         let closed = tool
             .execute(json!({"action": "close"}), &ctx)
             .await
