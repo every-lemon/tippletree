@@ -1875,7 +1875,16 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line> {
                     } else {
                         Style::default().fg(theme.foreground)
                     };
-                    lines.push(Line::from(Span::styled(format!("{marker}{path}"), style)));
+                    for (chunk_index, chunk) in wrap_text(path, width.saturating_sub(3).max(4))
+                        .into_iter()
+                        .enumerate()
+                    {
+                        if chunk_index == 0 {
+                            lines.push(Line::from(Span::styled(format!("{marker}{chunk}"), style)));
+                        } else {
+                            lines.push(Line::from(Span::styled(format!("   {chunk}"), style)));
+                        }
+                    }
                 }
                 lines.push(Line::from(""));
             }
@@ -1900,7 +1909,10 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line> {
                     'D' => Style::default().fg(theme.error),
                     _ => Style::default().fg(theme.muted),
                 };
-                for (index, chunk) in wrap_text(&entry.path, width.max(4)).into_iter().enumerate() {
+                for (index, chunk) in wrap_text(&entry.path, width.saturating_sub(3).max(4))
+                    .into_iter()
+                    .enumerate()
+                {
                     if index == 0 {
                         lines.push(Line::from(vec![
                             Span::styled(format!(" {mark} "), mark_style),
@@ -4968,6 +4980,54 @@ mod tests {
         assert!(text.contains("100"));
         assert!(text.contains("total tokens"));
         assert!(text.contains("120"));
+    }
+
+    #[test]
+    fn sidebar_file_wraps_keep_continuation_indent() {
+        let mut state = TuiState::new();
+        state.tab = SideTab::Files;
+        state.files.push(FileEntry {
+            path: "100-sessions-spawn-demo.gif".to_string(),
+            status: Some('M'),
+        });
+        state
+            .touched_files
+            .push("very-long-touched-file-name-example.rs".to_string());
+        let width = 16;
+        let lines = sidebar_content(&state, width);
+        let rendered: Vec<String> = lines
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect::<String>()
+            })
+            .collect();
+        let joined = rendered.join("\n");
+        assert!(joined.contains("100-sessi"), "wrapped path: {joined}");
+        let continuation = rendered
+            .iter()
+            .find(|line| line.starts_with("   ") && line.contains("demo.gif"))
+            .unwrap_or_else(|| panic!("missing indented continuation: {joined}"));
+        assert!(
+            !continuation.starts_with("   ons"),
+            "continuation should align under the path: {joined}"
+        );
+        for line in rendered
+            .iter()
+            .filter(|line| line.starts_with(" M ") || line.starts_with("   "))
+        {
+            assert!(
+                line.chars().count() <= width,
+                "line overflows sidebar {} > {width}: {line}",
+                line.chars().count()
+            );
+        }
+        let touched_continuation = rendered
+            .iter()
+            .find(|line| line.starts_with("   ") && line.contains("example.rs"));
+        assert!(touched_continuation.is_some(), "touched wrap: {joined}");
     }
 
     #[test]
