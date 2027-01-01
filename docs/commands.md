@@ -2671,12 +2671,15 @@ coverage. The integration test `docs_reference` runs the same staleness check
 in CI, so a CLI change that alters the reference must regenerate it in the same
 pull request.
 
-`tipple docs site` builds a static HTML site from the markdown docs: one page
-per `docs/**/*.md` file plus `README.md` as `index.html`, with a sidebar
-navigation, a shared `style.css`, and a `search-index.json` listing each page's
-title and headings. Relative `.md` links are rewritten to the matching `.html`
-pages. `--dir` picks the docs directory (default `docs`) and `--out` the output
-directory (default `site`).
+`tipple docs site` builds a versioned static HTML site from the markdown docs:
+one page per `docs/**/*.md` file plus `README.md` as `index.html`, with a
+sidebar navigation, a shared `style.css`, a `search.html` page over a
+`search-index.json` listing each page's title, headings, and text, and a
+`versions.json` manifest of the built versions. Pages are written under
+`<out>/<version>/` (the crate version, currently `0.0.1`), and
+`<out>/index.html` redirects to the current version. Relative `.md` links are
+rewritten to the matching `.html` pages. `--dir` picks the docs directory
+(default `docs`) and `--out` the output directory (default `site`).
 
 ```sh
 tipple docs generate
