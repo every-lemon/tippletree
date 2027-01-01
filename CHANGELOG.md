@@ -13,6 +13,13 @@ First release of TippleTree, a terminal coding agent.
 - `tipple` interactive TUI, `tipple models`, `tipple auth set|status`,
   `tipple config`, `tipple doctor`, `tipple update [--check-only]`, and
   `tipple completions`.
+- Auto-PR: `[auto_pr]` config (`enabled`, `branch_prefix`, `draft`, `base`,
+  `labels`, `run_on_finish`), `tipple pr create` with generated summary and
+  verification body, `TIPPLE.md` commit-subject/PR-footer conventions, default
+  branch protection with fresh branch creation, no force-pushes, `gh`
+  unavailable/unauthenticated fallback instructions, existing-PR detection,
+  `tipple run --pr`, TUI `/pr` and `/git pr`, chat `/pr`, and app-server
+  `pr/create` with `pr/created` notifications.
 - Session management: `tipple sessions` with `--search` and `--cwd` /
   `--model` / `--since` filters, ranked full-text `tipple sessions search
   <query>` (BM25 over a local inverted index with snippets, turn numbers,

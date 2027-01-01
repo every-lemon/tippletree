@@ -36,7 +36,11 @@ Result:
     "tools": true,
     "permissions": true,
     "sessions": true,
-    "modelList": true
+    "modelList": true,
+    "review": true,
+    "diff": true,
+    "jobs": true,
+    "pullRequests": true
   }
 }
 ```
@@ -196,6 +200,49 @@ Result:
     { "path": "src/lib.rs", "status": "M ", "staged": true, "unstaged": false, "untracked": false, "diff": "@@ ..." }
   ],
   "patch": "@@ ..."
+}
+```
+
+### `pr/create`
+
+Runs the auto-PR flow for a session workspace (or an explicit `cwd`): commits
+pending changes on a fresh branch when the current branch is the default
+branch, pushes, and opens a pull request with a generated description. Never
+force-pushes or commits to the default branch. Missing, unauthenticated, or
+already-existing PRs are reported in the result and in a `pr/created`
+notification instead of failing.
+
+Params:
+
+```json
+{
+  "sessionId": "abc123",
+  "title": "Add cache tests",
+  "body": "optional markdown body",
+  "base": "main",
+  "branch": "feature/cache",
+  "draft": false,
+  "labels": ["enhancement"],
+  "issue": "42",
+  "message": "Added for cache tests",
+  "verification": ["cargo test --workspace"]
+}
+```
+
+Result:
+
+```json
+{
+  "branch": "tipple/add-cache-tests",
+  "base": "main",
+  "title": "Add cache tests",
+  "body": "## Summary\n...",
+  "committed": true,
+  "pushed": true,
+  "url": "https://github.com/acme/demo/pull/7",
+  "existing": false,
+  "dirty_included": true,
+  "instructions": null
 }
 ```
 

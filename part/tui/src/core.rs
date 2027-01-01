@@ -55,6 +55,7 @@ pub enum CoreCommand {
     NewSession,
     ResumeSession(String),
     ResumeSessionAt { id: String, message_index: usize },
+    CreatePr { title: Option<String> },
     RefreshSessions,
     DeleteSession(String),
     SaveProvider {
@@ -1357,6 +1358,33 @@ impl Worker {
         });
     }
 
+    fn create_pr(&mut self, title: Option<String>) {
+        let auto = self.config.auto_pr.clone();
+        let options = tipple_tools::AutoPrOptions {
+            branch_prefix: auto.branch_prefix,
+            base: auto.base,
+            draft: auto.draft,
+            labels: auto.labels,
+            title,
+            ..tipple_tools::AutoPrOptions::default()
+        };
+        match tipple_tools::create_auto_pr(&self.cwd, &options) {
+            Ok(report) => {
+                let url = report.url.clone();
+                let summary = tipple_tools::format_report(&report)
+                    .trim_end()
+                    .to_string();
+                self.emit(AppEvent::PrCreated {
+                    url,
+                    branch: report.branch,
+                    summary,
+                });
+            }
+            Err(err) => self.emit(AppEvent::Info(format!("pr error: {err}"))),
+        }
+        self.refresh_workspace();
+    }
+
     fn run_git_command(&mut self, command: &str) {
         match crate::git_panel::run_git_command(&self.cwd, command) {
             Ok(text) => self.emit(AppEvent::Info(text.trim_end().to_string())),
@@ -1778,6 +1806,7 @@ async fn run_worker(
                         | Some(CoreCommand::NewSession)
                         | Some(CoreCommand::ResumeSession(_))
                         | Some(CoreCommand::ResumeSessionAt { .. })
+                        | Some(CoreCommand::CreatePr { .. })
                         | Some(CoreCommand::RefreshSessions)
                         | Some(CoreCommand::DeleteSession(_))
                         | Some(CoreCommand::SaveProvider { .. })
@@ -1841,6 +1870,7 @@ async fn run_worker(
                 Some(CoreCommand::ResumeSessionAt { id, message_index }) => {
                     worker.resume_session_at(&id, Some(message_index))
                 }
+                Some(CoreCommand::CreatePr { title }) => worker.create_pr(title),
                 Some(CoreCommand::RefreshSessions) => worker.refresh_sessions(),
                 Some(CoreCommand::DeleteSession(id)) => worker.delete_session(&id),
                 Some(CoreCommand::SaveProvider {

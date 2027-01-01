@@ -300,6 +300,7 @@ Custom agents and commands are listed with `tipple agent list` and
 | `--json` | emit one JSON line per agent event instead of formatted text |
 | `--agent <name>` | run as a built-in or custom agent |
 | `--demo` | offline scripted provider |
+| `--pr` | after a successful run, commit, push, and open a pull request for the workspace changes |
 
 ```sh
 tipple run "explain this repo"
@@ -391,6 +392,47 @@ tipple mcp remove docs
 
 See [mcp.md](mcp.md) for configuration fields and runtime behaviour.
 
+## `tipple pr [create]`
+
+Commit pending workspace changes on a feature branch, push it, and open a
+GitHub pull request with a generated title and body. The default branch is
+resolved from `origin/HEAD` (then `main`/`master`); commits and pushes are
+refused on that branch and a new `<branch_prefix><slug>` branch is created
+instead. Force-pushes are never issued. The PR body carries Summary bullets
+from the changed files, a Verification section (from `--verify`, or `Not run`),
+`Closes #N` when `--issue` is given, and a note when uncommitted changes were
+included. `TIPPLE.md` can override the commit subject and PR footer with
+`- commit subject: Added for <3-5 word thing>` and `- pr footer: <text>` lines.
+
+When `gh` is missing or unauthenticated the branch is still pushed and the
+command prints the exact `git push` and `gh pr create` commands to run; when a
+PR already exists for the branch its URL is reported instead of failing.
+
+| Flag | Meaning |
+| --- | --- |
+| `--title <text>` | pull request title (default: generated from the changed files) |
+| `--body <markdown>` | pull request body (default: generated summary + verification) |
+| `--branch <name>` | branch to create or use |
+| `--base <branch>` | base branch (default: `origin/HEAD`, then `main`/`master`) |
+| `--draft` | open the PR as a draft |
+| `--label <name>` | label to add (repeatable) |
+| `--issue <number>` | issue to close from the PR body |
+| `--message <text>` | commit message override |
+| `--verify <step>` | verification line for the body (repeatable) |
+| `--json` | emit the result (branch, base, title, body, url, instructions) as JSON |
+
+```sh
+tipple pr create --title "Add cache tests" --verify "cargo test --workspace" --issue 42
+tipple pr --draft --label enhancement
+```
+
+The same flow is available as `tipple run --pr` (run the task then open the
+PR on success), TUI `/pr [title]` (or `/git pr`), chat `/pr [title]`, and the
+app-server `pr/create` request, which emits a `pr/created` notification with
+the URL, branch, title, `existing` flag and fallback instructions. With
+`[auto_pr] enabled = true` and `run_on_finish = true`, `tipple run` opens the
+PR automatically after a successful run.
+
 ## `tipple git <args>`
 
 Pass-through to the system `git` command in the workspace (or `--cwd`). The
@@ -419,6 +461,7 @@ tipple git log --oneline -5
 | `/git branch [checkout <name>\|create <name>\|delete <name>]` | list, switch, create, or delete branches |
 | `/git stash [list\|push [message]\|pop\|apply <n>\|drop <n>]` | manage stashes (untracked files included) |
 | `/git fetch`, `/git pull`, `/git push`, `/git pr` | sync remotes and create a pull request with optional `gh` |
+| `/pr [title]` | commit, push, and open a pull request through the auto-PR flow |
 | `/git log [n]`, `/git blame <path>` | inspect history or line authorship |
 | `/git conflicts`, `/git resolve <ours\|theirs> <path>` | inspect merge/rebase/cherry-pick conflicts and resolve a side |
 

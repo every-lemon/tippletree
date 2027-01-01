@@ -38,7 +38,7 @@ pub const BUILTIN_AGENTS: [(&str, &str); 3] = [
 
 pub const LONG_TURN_MS: u64 = 1500;
 
-pub const COMMANDS: [(&str, &str); 29] = [
+pub const COMMANDS: [(&str, &str); 30] = [
     ("/agent", "Switch agent mode (general, plan, explore)"),
     ("/usage", "Show usage totals from the ledger"),
     ("/cwd", "Switch workspace directory"),
@@ -52,6 +52,7 @@ pub const COMMANDS: [(&str, &str); 29] = [
     ("/export", "Write the transcript as markdown or HTML (`/export html`)"),
     ("/diff", "Open the diff panel for workspace changes"),
     ("/git", "Git actions: status, stage, branch, commit, stash"),
+    ("/pr", "Commit, push, and open a pull request"),
     ("/compact", "Compact the conversation now"),
     ("/model", "Switch the active model"),
     ("/sessions", "New fetch, resume, or delete sessions"),
@@ -896,6 +897,11 @@ pub enum AppEvent {
     SkillsLoaded(Vec<(String, String)>),
     SessionSearchResults(Vec<SessionSearchEntry>),
     JumpToTurn(usize),
+    PrCreated {
+        url: Option<String>,
+        branch: String,
+        summary: String,
+    },
     UpdateAvailable(String),
     BudgetWarning {
         scope: String,
@@ -949,6 +955,7 @@ pub enum Effect {
     NewSession,
     ResumeSession(String),
     ResumeSessionAt { id: String, message_index: usize },
+    CreatePr { title: Option<String> },
     RefreshSessions,
     DeleteSession(String),
     SaveProvider { provider: String, api_key: String, model: String },
@@ -1086,6 +1093,7 @@ pub struct TuiState {
     pub session_search: String,
     pub session_search_results: Vec<SessionSearchEntry>,
     pub jump_target: Option<usize>,
+    pub last_pr: Option<String>,
     pub session_import: Option<String>,
     pub update_notice: Option<String>,
     pub budget_warning: bool,
@@ -1231,6 +1239,7 @@ impl TuiState {
             session_search: String::new(),
             session_search_results: Vec::new(),
             jump_target: None,
+            last_pr: None,
             session_import: None,
             update_notice: None,
             budget_warning: false,
@@ -1474,6 +1483,7 @@ impl TuiState {
             PaletteItem::new("cmd:/search", "Search workspace", "Search file contents across the workspace", "/search", &["search", "grep", "find", "content"]),
             PaletteItem::new("cmd:/diff", "Open diff panel", "Workspace changes in the side panel", "/diff", &["diff", "changes", "panel"]),
             PaletteItem::new("cmd:/git", "Git actions", "Stage, unstage, branch, commit, stash, fetch and pull", "/git", &["git", "stage", "branch", "commit", "stash", "pr"]),
+            PaletteItem::new("cmd:/pr", "Open pull request", "Commit, push, and open a pull request", "/pr", &["pr", "pull", "request", "push", "commit"]),
             PaletteItem::new("cmd:/find", "Find in transcript", "Search the transcript", "Ctrl+F", &["find", "search", "transcript"]),
             PaletteItem::new("cmd:/copy", "Copy last reply", "Copy the last assistant reply", "Ctrl+Shift+Y", &["copy", "clipboard", "reply"]),
             PaletteItem::new("cmd:/tool", "Expand tool output", "Expand the last tool output", "/tool", &["tool", "expand", "output"]),
@@ -2679,6 +2689,16 @@ impl TuiState {
                 self.jump_target = Some(index);
                 self.scroll_from_bottom = 0;
                 self.focus = Focus::Transcript;
+            }
+            AppEvent::PrCreated {
+                url,
+                branch,
+                summary,
+            } => {
+                self.last_pr = url;
+                self.messages.push(Message::new(Role::System, summary));
+                self.scroll_from_bottom = 0;
+                let _ = branch;
             }
             AppEvent::UpdateAvailable(notice) => {
                 self.update_notice = Some(notice);
@@ -4794,6 +4814,16 @@ impl TuiState {
                 self.sidebar_open = true;
                 return vec![Effect::GitCommand(argument.to_string())];
             }
+            "/pr" => {
+                let title = argument.trim();
+                return vec![Effect::CreatePr {
+                    title: if title.is_empty() {
+                        None
+                    } else {
+                        Some(title.to_string())
+                    },
+                }];
+            }
             "/undo" => {
                 return vec![Effect::UndoLast];
             }
@@ -5694,7 +5724,11 @@ mod tests {
         let mut state = TuiState::new();
         typed(&mut state, "/");
         assert!(state.palette_active());
-        assert_eq!(state.palette_matches().len(), 29);
+        assert_eq!(state.palette_matches().len(), 30);
+        assert!(state
+            .palette_matches()
+            .iter()
+            .any(|(name, _)| name == "/pr"));
         typed(&mut state, "he");
         assert_eq!(state.palette_matches().len(), 1);
         assert_eq!(state.palette_matches()[0].0, "/help");
@@ -6606,6 +6640,40 @@ mod tests {
         assert_eq!(state.git_dirty, 3);
         assert_eq!(state.cwd_label(), "part/tui");
         assert_eq!(super::short_path("/home/dev"), "/home/dev");
+    }
+
+    #[test]
+    fn pr_command_emits_create_pr_effect() {
+        let mut state = TuiState::new();
+        typed(&mut state, "/pr add cache tests");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(
+            effects,
+            vec![Effect::CreatePr {
+                title: Some("add cache tests".to_string())
+            }]
+        );
+        typed(&mut state, "/pr");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(effects, vec![Effect::CreatePr { title: None }]);
+    }
+
+    #[test]
+    fn pr_created_event_stores_link_and_reports() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::PrCreated {
+            url: Some("https://github.com/acme/demo/pull/3".to_string()),
+            branch: "tipple/add".to_string(),
+            summary: "pull request created: https://github.com/acme/demo/pull/3".to_string(),
+        }));
+        assert_eq!(
+            state.last_pr.as_deref(),
+            Some("https://github.com/acme/demo/pull/3")
+        );
+        assert!(state
+            .messages
+            .iter()
+            .any(|message| message.text().contains("pull/3")));
     }
 
     #[test]
