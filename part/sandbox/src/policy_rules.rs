@@ -608,10 +608,47 @@ fn target_candidates(action: PolicyAction, target: &str, root: &Path) -> Candida
     if !values.contains(&trimmed.to_string()) {
         values.push(trimmed.to_string());
     }
+    if let Some(canonical) = resolve_symlinks(&joined) {
+        let canonical_root =
+            std::fs::canonicalize(root).unwrap_or_else(|_| normalize_lexical(root));
+        let canonical_relative = canonical
+            .strip_prefix(&canonical_root)
+            .map(|path| path.to_string_lossy().replace('\\', "/"))
+            .unwrap_or_else(|_| canonical.to_string_lossy().replace('\\', "/"));
+        if !canonical_relative.is_empty() && !values.contains(&canonical_relative) {
+            values.push(canonical_relative);
+        }
+        let canonical_absolute = canonical.to_string_lossy().replace('\\', "/");
+        if !values.contains(&canonical_absolute) {
+            values.push(canonical_absolute);
+        }
+    }
     Candidates {
         primary: relative,
         values,
     }
+}
+
+fn resolve_symlinks(path: &Path) -> Option<PathBuf> {
+    if let Ok(canonical) = std::fs::canonicalize(path) {
+        return Some(canonical);
+    }
+    let mut suffix: Vec<std::ffi::OsString> = Vec::new();
+    let mut current = path;
+    while let Some(parent) = current.parent() {
+        if let Some(name) = current.file_name() {
+            suffix.push(name.to_os_string());
+        }
+        if let Ok(canonical) = std::fs::canonicalize(parent) {
+            let mut base = canonical;
+            for part in suffix.iter().rev() {
+                base.push(part);
+            }
+            return Some(normalize_lexical(&base));
+        }
+        current = parent;
+    }
+    None
 }
 
 const SHELL_OPERATORS: [&str; 9] = ["&&", "||", ";", "|", "`", "$(", ">", "<", "\n"];
@@ -1010,6 +1047,37 @@ mod tests {
             )
             .unwrap();
         assert!(no_path.target.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_targets_are_matched_by_their_real_path() {
+        use std::os::unix::fs::symlink;
+        let base = std::env::temp_dir().join(format!(
+            "tipple-policy-symlink-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(base.join("secrets")).unwrap();
+        std::fs::create_dir_all(base.join("docs")).unwrap();
+        std::fs::write(base.join("secrets/token.txt"), "secret").unwrap();
+        std::fs::write(base.join("docs/readme.md"), "hello").unwrap();
+        symlink("../secrets/token.txt", base.join("docs/note.md")).unwrap();
+        symlink("readme.md", base.join("docs/alias.md")).unwrap();
+        let rules = PolicyRuleSet::from_config(&[config("write", "secrets/**", "deny")]).unwrap();
+        let denied = rules.evaluate(PolicyAction::Write, "docs/note.md", &base);
+        assert!(denied.denied(), "{}", denied.explanation);
+        assert_eq!(denied.target, "docs/note.md");
+        let allowed = rules.evaluate(PolicyAction::Write, "docs/alias.md", &base);
+        assert_eq!(allowed.decision, None);
+        let absolute = format!("{}/docs/note.md", base.display());
+        assert!(rules
+            .evaluate(PolicyAction::Write, &absolute, &base)
+            .denied());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

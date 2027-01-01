@@ -42,6 +42,8 @@ jobs:
         run: python3 scripts/check-core-panics.py
       - name: Release notes extractor test
         run: bash scripts/test-release-notes.sh
+      - name: Installer script fixture test
+        run: bash scripts/test-install.sh
 
   cross:
     name: check ${{ matrix.target }}

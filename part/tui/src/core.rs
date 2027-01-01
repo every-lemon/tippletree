@@ -812,6 +812,11 @@ fn catalog_models() -> Vec<ModelOption> {
         .collect()
 }
 
+fn repaired_history(mut messages: Vec<Message>) -> Vec<Message> {
+    tipple_session::repair_interrupted(&mut messages);
+    messages
+}
+
 fn to_restored(message: &Message) -> Option<RestoredMessage> {
     let text = message.text();
     if text.trim().is_empty() {
@@ -1915,7 +1920,7 @@ impl Worker {
     fn resume_session_at(&mut self, id: &str, message_index: Option<usize>) {
         match self.store.resume(id) {
             Ok(state) => {
-                self.history = state.messages.clone();
+                self.history = repaired_history(state.messages.clone());
                 let messages: Vec<RestoredMessage> =
                     state.messages.iter().filter_map(to_restored).collect();
                 let tokens = state.usage.input_tokens as u64 + state.usage.output_tokens as u64;
@@ -2768,6 +2773,40 @@ mod tests {
             )],
         );
         assert!(to_restored(&tool_only).is_none());
+    }
+
+    #[test]
+    fn resumed_history_repairs_dangling_tool_calls() {
+        let dangling = vec![
+            Message::user("list files"),
+            Message::new(
+                ProviderRole::Assistant,
+                vec![tipple_provider::Content::tool_use(
+                    "call_1",
+                    "shell",
+                    serde_json::json!({"command": "ls"}),
+                )],
+            ),
+        ];
+        let repaired = repaired_history(dangling.clone());
+        assert_eq!(repaired.len(), 3);
+        let last = repaired.last().unwrap();
+        assert_eq!(last.role, ProviderRole::Tool);
+        match &last.content[0] {
+            tipple_provider::Content::ToolResult {
+                tool_use_id,
+                is_error,
+                content,
+                ..
+            } => {
+                assert_eq!(tool_use_id, "call_1");
+                assert!(*is_error);
+                assert!(content.contains("interrupted"));
+            }
+            other => panic!("unexpected block: {other:?}"),
+        }
+        let answered = repaired_history(repaired);
+        assert_eq!(answered.len(), 3);
     }
 
     #[test]

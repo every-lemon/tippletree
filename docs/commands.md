@@ -1827,9 +1827,9 @@ as the record `projects/<project>/memory.md` where `<project>` is the
 repository directory name in kebab-case, so the same project shares its memory
 across machines without mixing it with another project's.
 
-Hub listing commands: `tipple sync records [--json]` prints every record stored
+Hub listing commands: `tipple sync --json records` prints every record stored
 in the workspace with its version, update time, and hash, and
-`tipple sync conflicts [--json]` prints the hub's conflict history — every
+`tipple sync --json conflicts` prints the hub's conflict history — every
 `PUT` that lost to a newer version, with the base and hub versions it saw
 (the hub keeps the last 200). Both read `GET /v1/records` and
 `GET /v1/conflicts`.
@@ -2395,7 +2395,12 @@ extracted from whichever archive was selected. The updater verifies the staged
 binary checksum again, atomically replaces the installed binary with a backup,
 and runs the new binary with `--verify-update`, which checks its version and
 health, reports success, and removes the staged files and backup. If the new
-binary fails verification the previous binary is restored.
+binary fails verification the previous binary is restored. Because
+`--apply-update` runs the installed binary itself, a replace the operating
+system refuses (Windows locks the running `.exe`) is retried by moving the
+running binary to `tipple.old` beside the target first, clearing any leftover
+`tipple.old` from an earlier update before the swap and after a healthy
+verification, and restoring the previous binary if the install fails.
 
 `--check` (and the legacy `--check-only` alias) reports the current and latest
 versions plus the release asset without downloading anything. Already-latest,

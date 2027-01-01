@@ -229,6 +229,26 @@ fn parse_command(command: &str) -> Result<Vec<String>, String> {
                 return Err("command substitution requires approval".to_string())
             }
             '(' | ')' => return Err("subshell syntax requires approval".to_string()),
+            '>' | '<' => {
+                let next = chars.peek().copied();
+                if next == Some('&') {
+                    let mut duplicate = String::new();
+                    duplicate.push('&');
+                    chars.next();
+                    while let Some(peek) = chars.peek().copied() {
+                        if peek.is_ascii_digit() || peek == '-' {
+                            duplicate.push(peek);
+                            chars.next();
+                        } else {
+                            break;
+                        }
+                    }
+                    current.push(character);
+                    current.push_str(&duplicate);
+                    continue;
+                }
+                return Err("file redirection requires approval".to_string());
+            }
             ';' | '\n' => {
                 let segment = current.trim().to_string();
                 if !segment.is_empty() {
@@ -247,6 +267,9 @@ fn parse_command(command: &str) -> Result<Vec<String>, String> {
                 current.clear();
             }
             '&' => {
+                if chars.peek() == Some(&'>') {
+                    return Err("file redirection requires approval".to_string());
+                }
                 if chars.peek() == Some(&'&') {
                     chars.next();
                     let segment = current.trim().to_string();
@@ -254,8 +277,6 @@ fn parse_command(command: &str) -> Result<Vec<String>, String> {
                         segments.push(segment);
                     }
                     current.clear();
-                } else if current.ends_with('>') || current.ends_with('<') {
-                    current.push(character);
                 } else {
                     let segment = current.trim().to_string();
                     if !segment.is_empty() {
@@ -514,6 +535,30 @@ mod tests {
             Some(PolicyDecision::Allow)
         );
         assert_eq!(
+            decision(&list, "cargo test > out.txt"),
+            Some(PolicyDecision::Ask)
+        );
+        assert_eq!(
+            decision(&list, "cargo test >> /etc/cron.d/job"),
+            Some(PolicyDecision::Ask)
+        );
+        assert_eq!(
+            decision(&list, "cargo test < /etc/shadow"),
+            Some(PolicyDecision::Ask)
+        );
+        assert_eq!(
+            decision(&list, "cargo test --filter \"a > b\""),
+            Some(PolicyDecision::Allow)
+        );
+        let redirected = list.evaluate("cargo test > ~/.bashrc");
+        assert!(
+            redirected
+                .explanation
+                .contains("redirection requires approval"),
+            "{}",
+            redirected.explanation
+        );
+        assert_eq!(
             decision(&list, "echo \"a; b | c\""),
             Some(PolicyDecision::Allow)
         );
@@ -522,6 +567,42 @@ mod tests {
             Some(PolicyDecision::Ask)
         );
         assert_eq!(decision(&list, "   "), Some(PolicyDecision::Ask));
+    }
+
+    #[test]
+    fn file_redirection_always_asks() {
+        let list = allowlist(&["cargo test", "echo"]);
+        assert_eq!(
+            decision(&list, "cargo test > out.txt"),
+            Some(PolicyDecision::Ask)
+        );
+        assert_eq!(
+            decision(&list, "cargo test >> ~/.bashrc"),
+            Some(PolicyDecision::Ask)
+        );
+        assert_eq!(
+            decision(&list, "cargo test < /etc/shadow"),
+            Some(PolicyDecision::Ask)
+        );
+        assert_eq!(
+            decision(&list, "cargo test 2>/tmp/err"),
+            Some(PolicyDecision::Ask)
+        );
+        assert_eq!(
+            decision(&list, "cargo test &> out.txt"),
+            Some(PolicyDecision::Ask)
+        );
+        assert_eq!(
+            decision(&list, "cargo test <<EOF"),
+            Some(PolicyDecision::Ask)
+        );
+        assert_eq!(decision(&list, "echo hi 2>&1"), Some(PolicyDecision::Allow));
+        assert_eq!(
+            decision(&list, "echo \"a > b\""),
+            Some(PolicyDecision::Allow)
+        );
+        let explanation = list.evaluate("cargo test > out.txt").explanation;
+        assert!(explanation.contains("redirection"));
     }
 
     #[test]
