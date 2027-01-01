@@ -106,6 +106,8 @@ fn swarm_merge_lands_a_queued_branch_and_marks_it_merged() {
     let root = temp_root("merge");
     let work = root.join("work");
     git(&work, &["init", "-q", "-b", "main"]);
+    git(&work, &["config", "user.email", "test@example.com"]);
+    git(&work, &["config", "user.name", "Test"]);
     fs::write(work.join("base.txt"), "base\n").unwrap();
     git(&work, &["add", "."]);
     git(&work, &["commit", "-q", "-m", "base"]);
@@ -148,6 +150,8 @@ fn swarm_merge_records_conflicts_as_failed() {
     let root = temp_root("conflict");
     let work = root.join("work");
     git(&work, &["init", "-q", "-b", "main"]);
+    git(&work, &["config", "user.email", "test@example.com"]);
+    git(&work, &["config", "user.name", "Test"]);
     fs::write(work.join("shared.txt"), "main\n").unwrap();
     git(&work, &["add", "."]);
     git(&work, &["commit", "-q", "-m", "base"]);
