@@ -136,9 +136,30 @@ pub fn curated_models_for(provider: &str) -> Vec<ModelInfo> {
 }
 
 pub fn enrich_model(provider: &str, id: &str) -> Option<ModelInfo> {
-    curated_models_for(provider)
+    let models = curated_models_for(provider);
+    if let Some(exact) = models.iter().find(|candidate| candidate.id == id) {
+        return Some(exact.clone());
+    }
+    let provider_lower = provider.to_ascii_lowercase();
+    let lower = id.trim().to_ascii_lowercase();
+    let unprefixed = lower
+        .strip_prefix(&format!("{provider_lower}/"))
+        .or_else(|| lower.strip_prefix(&format!("{provider_lower}:")))
+        .unwrap_or(&lower);
+    models
         .into_iter()
-        .find(|candidate| candidate.id == id)
+        .filter(|candidate| {
+            let candidate_id = candidate.id.to_ascii_lowercase();
+            let matches_prefix = |prefix: &str, value: &str| {
+                value == prefix
+                    || value
+                        .strip_prefix(prefix)
+                        .map(|rest| rest.starts_with('-') || rest.starts_with(':') || rest.starts_with('@') || rest.starts_with('.'))
+                        .unwrap_or(false)
+            };
+            matches_prefix(&candidate_id, unprefixed) || matches_prefix(unprefixed, &candidate_id)
+        })
+        .max_by_key(|candidate| candidate.id.len())
 }
 
 pub fn model_with_fallback(provider: &str, id: &str) -> ModelInfo {

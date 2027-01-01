@@ -217,6 +217,8 @@ mod tests {
     #[test]
     fn context_window_comes_from_catalog() {
         assert_eq!(context_window_for("anthropic", "claude-sonnet-4-5"), 200_000);
+        assert_eq!(context_window_for("anthropic", "claude-sonnet-4-5-20250929"), 200_000);
+        assert_eq!(context_window_for("anthropic", "anthropic/claude-haiku-4-5"), 200_000);
         assert_eq!(context_window_for("unknown", "unknown-model"), DEFAULT_CONTEXT_WINDOW);
     }
 }

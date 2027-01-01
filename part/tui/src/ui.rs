@@ -1328,9 +1328,19 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
         (" ○ idle".to_string(), theme.foreground)
     };
     let cost = state.cost_micros as f64 / 1_000_000.0;
+    let context = if state.context_window > 0 {
+        format!(
+            " {}/{} ctx ",
+            compact_token_count(state.context_tokens),
+            compact_token_count(state.context_window)
+        )
+    } else {
+        String::new()
+    };
     let right = format!(
-        " {} tok  ${:.4}  [Tab] focus  [Ctrl+C] quit ",
+        " {} tok{}  ${:.4}  [Tab] focus  [Ctrl+C] quit ",
         state.tokens(),
+        context,
         cost
     );
     let cost_style = status_cost_style(state);
@@ -1433,6 +1443,18 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
             format!(" {} tok  ", state.tokens()),
             Style::default().fg(theme.muted),
         ),
+        if state.context_window > 0 {
+            Span::styled(
+                format!(
+                    "{}/{} ctx  ",
+                    compact_token_count(state.context_tokens),
+                    compact_token_count(state.context_window)
+                ),
+                Style::default().fg(theme.muted),
+            )
+        } else {
+            Span::raw("")
+        },
         Span::styled(format!("${cost:.4}"), cost_style),
         Span::styled(
             "  [Tab] focus  [Ctrl+C] quit ",
@@ -1454,6 +1476,16 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
     );
     frame.render_widget(Paragraph::new(left), left_area);
     frame.render_widget(Paragraph::new(right_line), right_area);
+}
+
+fn compact_token_count(tokens: u64) -> String {
+    if tokens >= 1_000_000 {
+        format!("{:.1}M", tokens as f64 / 1_000_000.0)
+    } else if tokens >= 1_000 {
+        format!("{:.1}k", tokens as f64 / 1_000.0)
+    } else {
+        tokens.to_string()
+    }
 }
 
 fn status_cost_style(state: &TuiState) -> Style {
@@ -3835,6 +3867,17 @@ mod tests {
         assert!(text.contains("model fallback"));
         assert!(text.contains("rate limited"));
         assert!(text.contains("hook denied write"));
+    }
+
+    #[test]
+    fn status_bar_shows_context_usage() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::ContextUsage {
+            used_tokens: 42_500,
+            window_tokens: 200_000,
+        }));
+        let text = render(&mut state, 120, 30);
+        assert!(text.contains("42.5k/200.0k ctx"));
     }
 
     #[test]
