@@ -2348,6 +2348,34 @@ fn sidebar_content(state: &TuiState, width: usize) -> Vec<Line> {
     lines
 }
 
+fn tab_window(labels: &[&str], active: usize, width: usize) -> (usize, usize) {
+    if labels.is_empty() {
+        return (0, 0);
+    }
+    let active = active.min(labels.len() - 1);
+    let mut start = 0usize;
+    loop {
+        let mut used = if start > 0 { 1 } else { 0 };
+        let mut end = start;
+        while end < labels.len() {
+            let cell = labels[end].chars().count() + 1;
+            let reserve = if end + 1 < labels.len() { 1 } else { 0 };
+            if used + cell + reserve > width {
+                break;
+            }
+            used += cell;
+            end += 1;
+        }
+        if end == 0 {
+            return (start, start + 1);
+        }
+        if active < end || end == labels.len() {
+            return (start, end);
+        }
+        start = active;
+    }
+}
+
 fn tabs_row_width(labels: &[&str]) -> usize {
     labels.iter().map(|label| label.chars().count() + 1).sum()
 }
@@ -2402,16 +2430,33 @@ fn draw_sidebar(frame: &mut Frame, state: &TuiState, area: Rect) {
             other => other.label(),
         })
         .collect();
-    let labels = if tabs_row_width(&full_labels) <= inner.width as usize {
-        &full_labels
-    } else if tabs_row_width(&short_labels) <= inner.width as usize {
-        &short_labels
+    let width = inner.width as usize;
+    let (labels, window) = if tabs_row_width(&full_labels) <= width {
+        (&full_labels, None)
+    } else if tabs_row_width(&short_labels) <= width {
+        (&short_labels, None)
     } else {
-        &full_labels
+        (
+            &short_labels,
+            Some(tab_window(&short_labels, active.index(), width)),
+        )
     };
+    let entries: Vec<(usize, &str)> = match window {
+        Some((start, end)) => (start..end).map(|index| (index, labels[index])).collect(),
+        None => labels
+            .iter()
+            .enumerate()
+            .map(|(index, label)| (index, *label))
+            .collect(),
+    };
+    let clipped_left = matches!(window, Some((start, _)) if start > 0);
+    let clipped_right = matches!(window, Some((_, end)) if end < tabs.len());
     let mut tab_spans: Vec<Span> = Vec::new();
-    for (tab, label) in tabs.iter().zip(labels.iter()) {
-        let style = if *tab == active {
+    if clipped_left {
+        tab_spans.push(Span::styled("…", Style::default().fg(theme.muted)));
+    }
+    for (index, label) in entries {
+        let style = if tabs[index] == active {
             Style::default()
                 .fg(theme.selected_fg)
                 .bg(theme.accent)
@@ -2419,25 +2464,14 @@ fn draw_sidebar(frame: &mut Frame, state: &TuiState, area: Rect) {
         } else {
             Style::default().fg(theme.foreground)
         };
-        tab_spans.push(Span::styled((*label).to_string(), style));
+        tab_spans.push(Span::styled(label.to_string(), style));
         tab_spans.push(Span::styled("│", Style::default().fg(theme.muted)));
     }
-    let tab_line = if tabs_row_width(labels) > inner.width as usize {
-        Line::from(Span::styled(
-            truncate_display(
-                &format!(
-                    " ▸ {} {}/{} ",
-                    active.label(),
-                    active.index() + 1,
-                    tabs.len()
-                ),
-                inner.width as usize,
-            ),
-            Style::default()
-                .fg(theme.selected_fg)
-                .bg(theme.accent)
-                .add_modifier(Modifier::BOLD),
-        ))
+    if clipped_right {
+        tab_spans.push(Span::styled("…", Style::default().fg(theme.muted)));
+    }
+    let tab_line = if tabs_row_width(labels) == 0 {
+        Line::from("")
     } else {
         Line::from(tab_spans)
     };
