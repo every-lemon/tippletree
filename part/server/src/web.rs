@@ -307,10 +307,13 @@ async fn read_request(
             "too many headers",
         ));
     }
-    let length = headers
-        .get("content-length")
-        .and_then(|value| value.parse::<usize>().ok())
-        .unwrap_or(0);
+    let length = match headers.get("content-length") {
+        Some(value) => value
+            .trim()
+            .parse::<usize>()
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "invalid content-length"))?,
+        None => 0,
+    };
     if length > MAX_BODY {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "body too large"));
     }
@@ -963,6 +966,28 @@ mod tests {
         )
         .await;
         assert_eq!(status, 404);
+        handle.task.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn invalid_content_length_is_rejected() {
+        let (handle, dir) = start_test_server().await;
+        let mut stream = TcpStream::connect(handle.addr).await.unwrap();
+        let request = b"POST /api/rpc HTTP/1.1\r\nHost: test\r\nContent-Length: 12abc\r\n\r\n{}";
+        stream.write_all(request).await.unwrap();
+        let mut response = Vec::new();
+        let read = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            stream.read_to_end(&mut response),
+        )
+        .await;
+        assert!(read.is_ok(), "server kept the connection open");
+        assert!(
+            response.is_empty() || String::from_utf8_lossy(&response).contains("400"),
+            "invalid content-length should be rejected, got: {}",
+            String::from_utf8_lossy(&response)
+        );
         handle.task.abort();
         let _ = std::fs::remove_dir_all(&dir);
     }
