@@ -542,7 +542,7 @@ mod tests {
             .lock()
             .unwrap_or_else(|err| err.into_inner());
         std::env::set_var("TIPPLETREE_GH_BIN", fake.to_str().unwrap());
-        let status = branch_protection(&dir, None, None).unwrap();
+        let status = branch_protection(&dir, Some("main"), None).unwrap();
         std::env::remove_var("TIPPLETREE_GH_BIN");
         assert_eq!(status.repo, "acme/demo");
         assert_eq!(status.branch, "main");

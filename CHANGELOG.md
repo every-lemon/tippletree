@@ -5,6 +5,7 @@
 First release of TippleTree, a terminal coding agent.
 
 ### CLI
+- Consensus edits: `[second_opinion] consensus = true` gates `write`, `edit`, and `apply_patch` (configurable via `consensus_tools`) on approval from a different reviewer model route before the tool runs, returning the rejection reason to the agent; `block_on_unavailable` controls fail-closed behavior when no reviewer route is reachable.
 
 - Commit signing and branch protection awareness: `tipple signing status` and
   `tipple signing setup [--format ssh|gpg] [--key <path-or-id>] [--email <addr>]`
@@ -16,6 +17,11 @@ First release of TippleTree, a terminal coding agent.
   base branch's required checks or reviews; chat has `/signing` and `/protect`;
   the app-server exposes `signing/status` and `protection/check` (with a
   `protection/checked` notification).
+- Environment recipes: `.tippletree/env.md` markdown recipes (level-2 headings
+  with fenced shell steps and descriptions) load from the workspace or nearest
+  ancestor, are listed compactly in the agent system prompt, and are exposed
+  through `tipple env list|show <name>|run <name> [--dry-run]`; `tipple init`
+  creates a template env file; documented in docs/env.md.
 - `tipple commit` with a built-in secret scan: blocks commits when the staged
   diff contains AWS keys, GitHub/Slack/Stripe/OpenAI/Anthropic/Google/npm
   tokens, JWTs, private key blocks, or high-entropy `password`/`token`/`secret`
@@ -123,6 +129,22 @@ First release of TippleTree, a terminal coding agent.
   `authorized_security_testing`, `exempt_hosts`), audit log under the state
   dir, `tipple safeguard status|check|log`, TUI banner plus confirmation
   dialog, and app-server `safeguard/blocked` events.
+- Safeguard network egress: every shell command, background job, and URL
+  fetch is checked for outbound transfers (curl/wget uploads, scp, rsync,
+  nc, ssh, git push, package publishes, aws s3/gsutil/rclone, stdin
+  pipelines) against `[safeguard.egress]` (`mode`, `allow_hosts`,
+  `deny_hosts`, `secret_patterns`, `max_auto_approve_bytes`); secret-bearing
+  payloads, repo files, publishes, large payloads, and non-allowlisted hosts
+  require one-time confirmation that names the destination, byte count, and
+  files; deny-listed hosts are blocked; decisions are written to the audit
+  log; `tipple safeguard egress check <command>` / `--url` and richer TUI and
+  app-server confirmation payloads.
+- Package manager tools: `package_projects` detects manifests, package
+  managers, lockfiles, and declared dependencies across cargo, npm, pnpm,
+  yarn, uv, and pip; `package_add` and `package_remove` run the project's
+  own manager behind an ask-permission confirmation, support dry-run
+  planning, snapshot the manifest and lockfile and roll back on failure,
+  report changed and created files, and keep `requirements.txt` in step.
 - Background jobs: shell commands that outlive a turn and a restart, with a
   file-per-job registry under `<state dir>/jobs/` (id, command, cwd, pid,
   start/end time, status, exit code, output log), `tipple jobs
@@ -152,6 +174,10 @@ First release of TippleTree, a terminal coding agent.
   tabs, refreshed after workspace mutations, plus a background-jobs status chip.
 - Settings overlay (`Ctrl+,`): theme, mouse capture, reduced motion,
   word wrap, notifications, permission mode legend, hooks and skills counts.
+- Theme editor overlay (`/theme editor` or the palette's "Edit theme"): live
+  preview over the 16 colour tokens, arrow-key lighten/darken, exact `#rrggbb`
+  entry, rename, reset, and save to `themes/<name>.toml` with catalog reload
+  and persistence.
 - Transcript find (`Ctrl+F`), visual copy mode (`y` via OSC 52), copy last
   reply (`Ctrl+Shift+Y`), and markdown export.
 - Terminal integration: window title follows the session, and a long turn
@@ -159,8 +185,11 @@ First release of TippleTree, a terminal coding agent.
 - Update notice: a daily GitHub release check cached in the state dir and
   a status bar hint when a newer version is available (disable with
   `[general] check_for_updates = false`).
-- Budget notices: an 80% warning notice with a tinted status-bar cost, and
-  a stop notice naming the cap and how to raise it when a budget is hit.
+- Budget guardrails: configurable `[budget] warn_at` alert thresholds
+  (default `[0.8]`, edited with `tipple config set budget.warn_at
+  0.5,0.8,0.95`) each fire a warning notice once per session with a tinted
+  status-bar cost, plus a stop notice naming the cap and how to raise it
+  when a session or daily budget is hit.
 - `/usage` command and Usage side-panel tab wired to the usage ledger, with
   today, last seven days, by-model, and by-provider totals and bar charts.
 - Command palette (`Ctrl+P` or leader `Ctrl+X` then `p`): fuzzy search across
@@ -186,6 +215,12 @@ First release of TippleTree, a terminal coding agent.
 
 ### Core features
 
+- Blame the commit (auto-bisect): `tipple bisect --test "<cmd>"` and the
+  `bisect` agent tool bisect first-parent history in throwaway git worktrees
+  without touching the user's branch, auto-find a good revision when omitted,
+  bound attempts with `--max-steps` and per-commit `--timeout-ms`, and return
+  the culprit commit, patch excerpt, command steps, and `git revert` hint;
+  documented in docs/bisect.md.
 - Debugger-driven agent: DAP client over JSON/stdio with adapter detection
   for LLDB (`lldb-dap`/`lldb-vscode` for Rust/C/C++), debugpy for Python, and
   Node adapters; `debug_launch`, `debug_breakpoint`, `debug_step`,

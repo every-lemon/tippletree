@@ -44,7 +44,8 @@ writes `config.toml` for you.
 
 | Command | What it does |
 | --- | --- |
-| `tipple init [path] [--global] [--force]` | Scaffold `.tippletree/` (agents, commands, skills, memory) and `TIPPLE.md`, or global config files |
+| `tipple init [path] [--global] [--force]` | Scaffold `.tippletree/` (agents, commands, skills, memory, env) and `TIPPLE.md`, or global config files |
+| `tipple env list\|show <name>\|run <name> [--dry-run]` | List, show, or run environment recipes from `.tippletree/env.md`; recipes are also listed in the agent system prompt |
 | `tipple [--theme <name>] [--cwd <path>]` | Launch the interactive TUI (alternate screen, mouse, themes); `--theme` or `TIPPLE_TREE_THEME` picks `dark`, `light`, `high-contrast`, `forest`, `sunset`, or a custom theme, and `--cwd` starts in a workspace |
 | `tipple run [prompt]` | One-shot agent run; flags `--model`, `--provider`, `--cwd`, `--max-turns`, `--subagent <agent>`, `--image <path>` (repeatable), `--resume <session>`, `--agent <name>`, `--demo`, `--json`, `--override-second-opinion <reason>` |
 | `tipple run --resume <id>` (no prompt) | Crash recovery: resume an interrupted turn from its last persisted message, repairing orphaned tool calls |
@@ -75,12 +76,13 @@ writes `config.toml` for you.
 | `tipple hooks list` | Show configured lifecycle hooks (event, matcher, timeout, command) |
 | `tipple hooks test <event> [--tool <name>]` | Run matching hooks against a sample payload and print results |
 | `tipple undo [--list|--all] [--session <id>]` | List or revert file checkpoints from write/edit tools |
+| `tipple bisect --test <cmd>` | Auto-bisect git history in throwaway worktrees to find the breaking commit, with culprit diff and revert hint |
 | `tipple snapshot list\|create\|restore\|delete` | Snapshot the workspace tree and roll back risky shell commands; the loop snapshots automatically before destructive shell commands |
 | `tipple skills [list\|show <name>\|add <git-url>\|remove <name>\|update [name]]` | List, show, install, update, or remove skills; installs pin the fetched commit in the config skills directory |
 | `tipple plugins list\|add\|remove\|enable\|disable` | Manage `.tipple-plugin.toml` plugins that contribute skills dirs and hook entry points |
 | `tipple eval suites` / `tipple eval run <suite>` | Run prompt/eval regression suites (built-in `core`, `prompts`, or project `.tippletree/evals/*.toml`) in isolated workspaces with file, output, and command checks |
 | `tipple jobs list\|show <id>\|attach <id>\|kill <id>` | Manage background shell jobs that outlive a turn (registry in the state dir, output tailing, follow, kill) |
-| `tipple safeguard status\|check\|log` | Inspect the built-in Safeguard policy, classify a command or prompt, and read the audit log |
+| `tipple safeguard status\|check\|log\|egress check` | Inspect the built-in Safeguard policy, classify a command or prompt, check outbound network egress, and read the audit log |
 | `tipple agent list\|show <name>` | List built-in and user-defined agents (config/project `agents/*.md`) or show one agent's metadata and prompt |
 | `tipple update [--check]` | Check GitHub Releases, download with SHA256SUMS verification, stage, atomically apply, and verify health (restores backup on failure) |
 | `tipple completions <shell>` | Generate bash/zsh/fish completions |
@@ -118,6 +120,10 @@ writes `config.toml` for you.
 - Default TippleTree brand theme (Canopy Green, Deep Canopy, Ink, Snow) with
   splash bulb light-up, streaming pulse, tool spinner, completion flourish,
   and reduced-motion controls.
+- Blame the commit (auto-bisect): `tipple bisect --test "<cmd>"` and the
+  `bisect` tool narrow a failing check to the introducing commit using
+  throwaway git worktrees, bounded attempts, culprit diff, and revert hint;
+  see [docs/bisect.md](docs/bisect.md).
 - Debugger-driven agent (DAP): `debug_launch`, `debug_breakpoint`,
   `debug_step`, `debug_inspect`, and `debug_stop` tools over a JSON debug
   adapter client for LLDB (Rust/C/C++), debugpy (Python), and Node adapters,
@@ -135,6 +141,11 @@ writes `config.toml` for you.
   `coverage` (cargo llvm-cov, go cover, jest, pytest-cov) tools with structured
   results and auto-detection, optional `[tools.lint] auto_after_edit` appending
   lint issues to edit results; see [docs/quality.md](docs/quality.md).
+- Package manager tools: `package_projects` (manifest, manager, lockfile
+  and dependency detection), `package_add`, and `package_remove` for cargo,
+  npm, pnpm, yarn, uv, and pip with dry-run planning, ask-permission
+  confirmation, manifest and lockfile snapshots with rollback on failure,
+  and `requirements.txt` upkeep; see [docs/packages.md](docs/packages.md).
 - Snapshot sandbox: `tipple snapshot` and the `snapshot` tool fork the workspace
   tree before risky shell commands (`rm`, `git reset`, `git clean`, installs,
   ...) and roll back restored and removed files on demand; limits and
@@ -156,14 +167,19 @@ writes `config.toml` for you.
   creation, log/blame, and conflict resolution. The status bar shows the short
   workspace path, git branch with dirty count, agent mode, permission mode, and an
   undo hint when checkpoints exist.
+- Consensus edits: `[second_opinion] consensus = true` asks a different model
+  route to approve each `write`/`edit`/`apply_patch` tool call before it runs,
+  rejecting unsafe changes with the reviewer's reason (set `consensus_tools`
+  to change the gated tools or `block_on_unavailable` to fail closed).
 - Update notice: the TUI checks GitHub releases at most once a day (cached
   in the state dir, never blocking startup) and shows an `update available`
   hint in the status bar; turn it off with `[general] check_for_updates = false`.
 - Usage and budgets: `/usage` opens the Usage side panel (today, last seven
   days, by model, by provider, with bar charts) from the real usage ledger;
-  `[budget] session_usd` / `daily_usd` caps show a warning notice at 80% and
-  stop the turn at the cap. `tipple usage` prints the same breakdown and
-  `tipple doctor` lists configured caps.
+  `[budget] session_usd` / `daily_usd` caps raise warning notices at each
+  `budget.warn_at` threshold (default 80%) and stop the turn at the cap.
+  `tipple usage` prints the same breakdown and `tipple doctor` lists
+  configured caps.
 - `/undo` reverts the latest file checkpoint; `/checkpoints` lists them
   (time, tool, path) and lets you pick one to revert to.
 - Skills: `/skill <name>` runs a loaded skill (fuzzy picker when the name is
@@ -216,8 +232,10 @@ writes `config.toml` for you.
 - Five built-in themes plus custom TOML themes loaded from
   `~/.config/tippletree/themes/` and `.tippletree/themes/` (project overrides
   user; a starter template is written on first use; `tipple themes list` shows
-  what is available), and a settings overlay (`Ctrl+,`) with live theme
-  preview, mouse capture, and reduced-motion toggles.
+  what is available), a `/theme editor` overlay that tunes the 16 colour
+  tokens with live preview and saves a shareable `<name>.toml`, and a settings
+  overlay (`Ctrl+,`) with live theme preview, mouse capture, and
+  reduced-motion toggles.
 - Session picker (`/sessions`): resume, create, rename, delete, search (ranked
   results show the matching turn and jump straight to it)
   (type to filter through the core search with matching snippets), export
@@ -242,7 +260,9 @@ markdown answer.
 - [docs/configuration.md](docs/configuration.md) — full config.toml, tui.toml, and state layout reference
 - [docs/brand.md](docs/brand.md) — naming rules, logo files, palette, and the terminal mark
 - [docs/jobs.md](docs/jobs.md) — background jobs: tool, CLI, TUI panel, and app-server events
+- [docs/packages.md](docs/packages.md) — package manager tools for cargo, npm/pnpm/yarn, and pip/uv
 - [docs/safeguard.md](docs/safeguard.md) — the built-in Safeguard safety layer for offensive security requests
+- [docs/env.md](docs/env.md) — environment recipes in `.tippletree/env.md` and `tipple env`
 - [CHANGELOG.md](CHANGELOG.md) — what shipped in 0.0.1
 - [docs/install.md](docs/install.md), [docs/architecture.md](docs/architecture.md),
   [docs/security.md](docs/security.md), [docs/tui-design.md](docs/tui-design.md)
