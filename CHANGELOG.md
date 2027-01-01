@@ -4,6 +4,12 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- Memory store writes are serialized and atomic: `MemoryStore::add`,
+  `add_many`, and `remove` take a per-file lock (stale locks older than 30s
+  are reclaimed) and replace the file through a temp-file rename, so
+  concurrent `memory` tool writes no longer drop each other's entries and a
+  reader never sees a half-written `memory.md`.
+
 - Faster prompt-injection scanning: `normalize` and `has_hidden_characters`
   take an ASCII fast path, so `tipple perf run` measures `injection_scan` at
   248 us/iter instead of 284 us/iter (-12.7%) with identical findings.
