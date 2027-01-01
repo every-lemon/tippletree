@@ -420,6 +420,23 @@ tipple mcp remove docs
 
 See [mcp.md](mcp.md) for configuration fields and runtime behaviour.
 
+## `tipple local`
+
+| Command | Meaning |
+| --- | --- |
+| `tipple local status [--json]` | probe the local Ollama or llama.cpp server, list its models, and show the configured GPU offload settings (exits non-zero when unreachable) |
+| `tipple local launch [--dry-run]` | start `llama-server` with the `[local]` GPU offload flags, or `ollama serve` with `OLLAMA_HOST` |
+| `tipple local use` | set `general.default_provider` and `general.default_model` to the local runtime and model |
+
+```sh
+tipple local status
+tipple local launch --dry-run
+tipple local use
+```
+
+See [local-models.md](local-models.md) for the `[local]` table and provider
+routing.
+
 ## `tipple pr [create]`
 
 Commit pending workspace changes on a feature branch, push it, and open a
