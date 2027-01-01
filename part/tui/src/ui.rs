@@ -17,7 +17,13 @@ pub const PROMPT_SYMBOL: &str = "▸ ";
 pub const CURSOR_BLOCK: &str = "▊";
 
 pub fn composer_height(state: &TuiState) -> u16 {
-    let lines = state.input.split('\n').count().max(1) as u16;
+    composer_height_for(state, 80)
+}
+
+pub fn composer_height_for(state: &TuiState, area_width: u16) -> u16 {
+    let inner_width = area_width.saturating_sub(2).max(1) as usize;
+    let (rows, _, _) = composer_layout(&state.input, state.cursor, inner_width);
+    let lines = rows.len().max(1) as u16;
     let chip =
         if crate::mentions::image_attachment_paths(&state.input, std::path::Path::new(&state.cwd))
             .is_empty()
@@ -87,7 +93,7 @@ pub fn draw(frame: &mut Frame, state: &mut TuiState) {
     }
     let rects = layout(
         area,
-        composer_height(state),
+        composer_height_for(state, area.width),
         state.sidebar_open,
         state.sidebar_width,
     );
@@ -4964,6 +4970,22 @@ mod tests {
         state.apply(Event::App(AppEvent::Delta("line\n".repeat(80))));
         let text = render(&mut state, 100, 20);
         assert!(text.contains('█') || text.contains('░'));
+    }
+
+    #[test]
+    fn long_composer_prompt_wraps_without_dropping_start() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.input = format!("start-token {} end-token", "word ".repeat(30));
+        let text = render(&mut state, 60, 24);
+        assert!(
+            text.contains("start-token"),
+            "first wrapped row missing: {text}"
+        );
+        assert!(
+            text.contains("end-token"),
+            "last wrapped row missing: {text}"
+        );
     }
 
     #[test]

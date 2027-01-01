@@ -489,6 +489,7 @@ First release of TippleTree, a terminal coding agent.
 
 ### TUI
 
+- Composer height now tracks wrapped rows for long prompts, so multi-line wrapping grows the prompt box and keeps the start of the prompt visible instead of scrolling to only the tail; added a render regression test.
 - Notifications and sound: the TUI sends an OSC 777 desktop notification and
   rings the terminal bell when a long turn finishes or a tool approval is
   requested while the terminal is unfocused; `tui.toml` gains `notify_sound`
