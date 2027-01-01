@@ -1210,7 +1210,7 @@ for line in sys.stdin:
         fs::write(
             &script,
             format!(
-                "import os, sys\nwith open({:?}, 'w') as handle:\n    for key, value in os.environ.items():\n        handle.write(f'{{key}}={{value}}\\n')\nsys.stdin.read()\n",
+                "import json, os, sys\nwith open({:?}, 'w') as handle:\n    for key, value in os.environ.items():\n        handle.write(f'{{key}}={{value}}\\n')\nfor line in sys.stdin:\n    line = line.strip()\n    if not line:\n        continue\n    msg = json.loads(line)\n    if 'id' in msg:\n        sys.stdout.write(json.dumps({{'jsonrpc': '2.0', 'id': msg['id'], 'result': {{'protocolVersion': '2025-03-26', 'capabilities': {{}}, 'tools': []}}}}) + '\\n')\n        sys.stdout.flush()\n",
                 dump.display().to_string()
             ),
         )
