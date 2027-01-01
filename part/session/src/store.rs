@@ -2528,4 +2528,91 @@ mod fork_tests {
         assert_eq!(state.model, "old-model");
         assert_eq!(state.messages.len(), 1);
     }
+
+    struct JsonlRng(u64);
+
+    impl JsonlRng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+
+        fn below(&mut self, limit: usize) -> usize {
+            (self.next() % limit as u64) as usize
+        }
+
+        fn text(&mut self, alphabet: &[char], longest: usize) -> String {
+            let length = self.below(longest);
+            (0..length)
+                .map(|_| alphabet[self.below(alphabet.len())])
+                .collect()
+        }
+    }
+
+    #[test]
+    fn property_parse_state_survives_arbitrary_jsonl_text() {
+        let alphabet: Vec<char> = "ab{}[]\":,01é\u{1b}\t \"'\\".chars().collect();
+        let mut rng = JsonlRng(0x0f0f_1234_5678_9abc);
+        for _ in 0..300 {
+            let line_count = rng.below(8) + 1;
+            let mut text = String::new();
+            for _ in 0..line_count {
+                text.push_str(&rng.text(&alphabet, 40));
+                text.push('\n');
+            }
+            match parse_state("probe", &text) {
+                Ok(state) => assert_eq!(state.id, "probe"),
+                Err(_) => {}
+            }
+        }
+    }
+
+    #[test]
+    fn property_every_prefix_of_a_real_jsonl_session_parses_without_panicking() {
+        let alphabet: Vec<char> = "ab \"\\{}[]:,é\u{1b}\n".chars().collect();
+        let mut rng = JsonlRng(0xfeed_face_dead_beef);
+        for _ in 0..20 {
+            let dir = TestDir::new("jsonl-prefix");
+            let store = SessionStore::new(&dir.path);
+            let session = store.create("proj", "model").unwrap();
+            let message_count = rng.below(4) + 1;
+            let mut written = Vec::new();
+            for _ in 0..message_count {
+                let text = rng.text(&alphabet, 24);
+                session
+                    .append_message(&Message::user(text.clone()))
+                    .unwrap();
+                written.push(text);
+            }
+            let contents = fs::read_to_string(session.path()).unwrap();
+            assert_eq!(
+                parse_state(session.id(), &contents).unwrap().messages.len(),
+                message_count
+            );
+            for (offset, _) in contents.char_indices() {
+                let _ = parse_state(session.id(), &contents[..offset]);
+            }
+            let mut consumed = String::new();
+            let mut complete_lines = 0usize;
+            for line in contents.split_inclusive('\n') {
+                consumed.push_str(line);
+                if !consumed.ends_with('\n') {
+                    continue;
+                }
+                complete_lines += 1;
+                let state = parse_state(session.id(), &consumed).unwrap();
+                let messages: Vec<String> = state
+                    .messages
+                    .iter()
+                    .map(|message| message.text())
+                    .collect();
+                let expected: Vec<String> = written.iter().take(messages.len()).cloned().collect();
+                assert!(messages.len() <= message_count);
+                assert_eq!(messages, expected);
+                assert!(complete_lines <= message_count + 8);
+            }
+        }
+    }
 }
