@@ -502,7 +502,7 @@ command reference, and the generated reference pages in sync.
 - [docs/reference/cli.md](docs/reference/cli.md) — generated CLI reference (`tipple docs generate`)
 - [docs/reference/tools.md](docs/reference/tools.md) — generated built-in tool reference
 - [docs/reference/slash-commands.md](docs/reference/slash-commands.md) — generated TUI slash-command reference
-- `tipple docs site` — build a browsable static HTML site from these docs (`--out site`)
+- `tipple docs site` — build a versioned, searchable static HTML site from these docs (`--out site`)
 - [docs/configuration.md](docs/configuration.md) — full config.toml, tui.toml, and state layout reference
 - [CHANGELOG.md](CHANGELOG.md) — what shipped in 0.0.1
 
