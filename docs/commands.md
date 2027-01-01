@@ -11,9 +11,11 @@ flags work before or after the subcommand.
 | `--cwd <path>` | start the TUI in this workspace directory (top-level; `tipple run` also accepts `--cwd`) |
 | `--agent <name>` | run as `general`, `plan`, `explore`, or a custom agent name (from `.tippletree/agents` or the config dir) |
 | `--demo` | use the offline scripted provider (same as `TIPPLETREE_DEMO=1`) |
+| `--safe` | safe mode for untrusted repositories: no network, no package installs, writes confined to the workspace (see [safe-mode.md](safe-mode.md)) |
 | `--theme <name>` | TUI colour theme: `dark`, `light`, `high-contrast`, `forest`, `sunset`, or any theme listed by `tipple themes list` |
 | `--log-level <level>` | enable file logging (`error`, `warn`, `info`, `debug`, or `off`) to `<state dir>/logs/tippletree.log`; off by default |
 | `--profile <name>` | apply a named config profile for this run (`none` disables profiles) |
+| `--offline` | refuse network calls and allow only local model providers (`TIPPLETREE_OFFLINE=1` or `[general] offline = true` also enable it) |
 | `-h`, `--help` | print help |
 
 `tipple` with no subcommand launches the interactive TUI when stdin/stdout
@@ -311,6 +313,7 @@ Custom agents and commands are listed with `tipple agent list` and
 | `--cwd <dir>` | working directory for tools and relative paths |
 | `--max-turns <n>` | maximum agent turns |
 | `--subagent <agent>` | run the prompt directly as a subagent agent type (built-in or custom) |
+| `--team <team>` | run as the orchestrator of a configured agent team (see [teams.md](teams.md)) |
 | `--resume <session-id>` | prepend the history of a saved session; with no prompt, resume an interrupted turn from its last persisted message |
 | `--json` | emit one JSON line per agent event instead of formatted text |
 | `--agent <name>` | run as a built-in or custom agent |
@@ -513,8 +516,8 @@ Work with issues on GitHub Issues (via an authenticated `gh`, or the REST API
 when a token is available) or Linear (GraphQL with `LINEAR_API_KEY` /
 `[issues] linear_api_key`). Issue operations are also first-class agent tools
 (`issue_list`, `issue_show`, `issue_create`, `issue_comment`, `issue_close`,
-`issue_label`, `issue_assign`) so mutating calls follow the normal permission
-rules.
+`issue_label`, `issue_assign`, `issue_triage`) so mutating calls follow the
+normal permission rules.
 
 | Command | Meaning |
 | --- | --- |
@@ -525,6 +528,7 @@ rules.
 | `tipple issue close <id>` | close an issue |
 | `tipple issue label <id> <label>...` | add labels (GitHub) |
 | `tipple issue assign <id> <login>` | assign an issue (GitHub) |
+| `tipple issue triage [id...] [--apply] [--no-comment] [--limit N]` | label, dedupe, assign, and propose a plan (dry run unless `--apply`); see [docs/triage.md](triage.md) |
 
 Global flags: `--provider github|linear`, `--repo owner/name`, `--json`.
 
@@ -533,6 +537,7 @@ tipple issue list --state open
 tipple issue show 42
 tipple issue create "Parser crash on empty input" --label bug
 tipple issue comment 42 "Fixed in #57"
+tipple issue triage --apply
 tipple issue --provider linear show ENG-12
 ```
 
@@ -746,6 +751,32 @@ files; `tipple doctor` reports the current index size and points here.
 | `--format <json\|md>` | output format, default `md` |
 | `-o`, `--output <file>` | write to a file instead of stdout |
 
+### `tipple sessions diff <left> <right>`
+
+Compare the transcripts of two saved sessions, such as two runs of the same
+task. Each transcript is flattened into steps (text, tool calls, tool results,
+and image references; reasoning blocks only with `--include-thinking`) and
+aligned with a longest-common-subsequence diff. A changed step pairs with a
+step of the same role and kind into a `changed` entry; unpaired steps show as
+`removed` or `added`. The output starts with per-side headers (id, title,
+model, message/step/turn counts, tokens, cost) and a count of identical,
+changed, removed, and added steps, followed by `-`/`+` diff lines.
+
+| Flag | Meaning |
+| --- | --- |
+| `--json` | emit the full diff as JSON (`left`, `right`, `entries`, counts) |
+| `--only-changes` | hide identical steps in text output |
+| `--include-thinking` | also compare reasoning/thinking blocks |
+| `--ignore-whitespace` | collapse whitespace before comparing text |
+| `--max-chars <n>` | truncate each displayed side to N characters (default 500, `0` for no limit) |
+| `-o`, `--output <file>` | write the diff to a file instead of stdout |
+
+```sh
+tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1
+tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1 --only-changes --ignore-whitespace
+tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1 --json -o diff.json
+```
+
 ### `tipple sessions import <file>`
 
 Import a session previously exported as JSON; prints the new session id.
@@ -761,6 +792,7 @@ tipple sessions search "render cache" --since 7
 tipple sessions reindex
 tipple sessions export 1a2cd91e9c3f34405 --format md -o session.md
 tipple sessions export 1a2cd91e9c3f34405 --format json -o dump.json
+tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1 --only-changes
 tipple sessions import dump.json
 tipple sessions prune --older-than 30
 ```
@@ -785,6 +817,26 @@ Show spend and token totals from the usage ledger by day, model, and provider.
 | --- | --- |
 | `--days <n>` | number of days in the daily breakdown (default 7) |
 | `--json` | emit totals as JSON: `total`, `today`, `last_days`, `by_model`, `by_provider` |
+
+## `tipple audit`
+
+Audit project dependencies for known vulnerabilities. The auditor is detected
+from the workspace: `cargo audit --json` for Cargo projects, `npm audit
+--json` for npm projects, `pip-audit --format json` for Python projects, or a
+custom command. Findings list severity, package, version, fixed version, and
+advisory link; the command exits 1 when vulnerabilities are found.
+
+| Flag | Meaning |
+| --- | --- |
+| `--fix` | run the ecosystem fixer (`npm audit fix`, `cargo audit fix`) and report its output |
+| `--command <cmd>` | override the audit command for this run |
+| `--json` | emit the result as JSON |
+
+```sh
+tipple audit
+tipple audit --json
+tipple audit --fix
+```
 
 ## `tipple skills`
 
@@ -978,6 +1030,7 @@ defaults (theme, default provider/model, tool permissions, providers).
 ```sh
 tipple config validate
 tipple config show
+tipple config set safe_mode.enabled true
 tipple config set general.theme forest
 tipple config set budget.daily_usd 10
 tipple config migrate
@@ -1040,6 +1093,26 @@ Generate shell completions for `bash`, `zsh`, `fish`, `elvish`, or
 tipple completions zsh > ~/.zfunc/_tipple
 ```
 
+## `tipple man [command...] [--dir <path>] [--list]`
+
+Print a roff man page for `tipple` or any subcommand, including nested
+commands such as `sessions export`. With no command it prints the top-level
+`tipple(1)` page; `--list` prints every page name; `--dir <path>` writes every
+page into that directory as `NAME.1` files, ready for a `man` search path.
+
+```sh
+tipple man | man -l -
+tipple man run | man -l -
+tipple man sessions export
+tipple man --list
+tipple man --dir ~/.local/share/man/man1
+```
+
+Pages are generated from the live command tree, so every subcommand and flag
+is covered without a separate doc to maintain. The install script runs
+`tipple man --dir` into `~/.local/share/man/man1` so `man tipple` and
+`man tipple-run` work after installation.
+
 ## `tipple jobs`
 
 List, inspect, follow, and stop background shell jobs that outlive a turn.
@@ -1061,6 +1134,23 @@ then follows the log until the job exits, finishing with its final status.
 In the TUI, key `7` (or the command palette's **Panel: Jobs**) opens the Jobs
 side-panel tab and a `● N jobs` chip appears in the status bar while jobs are
 running.
+
+## `tipple team`
+
+Inspect configured agent teams, then run an agent as their orchestrator.
+
+```sh
+tipple team list
+tipple team list --json
+tipple team show review
+tipple run --team review "audit the parser changes in this branch"
+```
+
+`tipple team list` prints one row per configured `[teams.<name>]` with its
+member count, description, and member names. `tipple team show <name>` adds
+each member's agent type, model override, and turn budget. See
+[teams.md](teams.md) for the configuration and the `team_task` /
+`team_parallel` tools the orchestrator uses.
 
 ## `tipple safeguard`
 
@@ -1100,6 +1190,7 @@ tipple safeguard egress check --json curl -F file=@notes.txt https://api.github.
 ## Related docs
 
 - [Safeguard](safeguard.md)
+- [Safe mode](safe-mode.md)
 - [Background jobs](jobs.md)
 - [Configuration reference](configuration.md)
 - [Plugins and skill installs](plugins.md)

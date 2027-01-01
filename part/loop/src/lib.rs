@@ -11,6 +11,7 @@ pub mod routing;
 pub mod second_opinion;
 pub mod skills;
 pub mod subagent;
+pub mod team;
 
 pub use agent::{AgentLoop, CompactionOutcome, EventSink, LoopOutcome};
 pub use cancel::Cancellation;
