@@ -119,7 +119,7 @@ writes `config.toml` for you.
   and sticky-tail scrolling (`j/k`, `PgUp/PgDn`, `g/G`).
 - Composer with full editing keys, history, `Shift+Enter` newlines, and a
   `/` command palette (`/agent`, `/compact`, `/model`, `/sessions`, `/new`,
-  `/settings`, `/theme`, `/images`, `/find`, `/mouse`, `/animations`, `/clear`, `/help`,
+  `/settings`, `/theme`, `/images`, `/language`, `/screen-reader`, `/find`, `/mouse`, `/animations`, `/clear`, `/help`,
   `/undo`, `/checkpoints`, `/copy`, `/tool`, `/export`, `/skill`, `/quit`) plus command templates from `.tippletree/commands` and
   `~/.config/tippletree/commands`, and an `@` file mention picker.
 - Notifications: when a turn ends or a tool needs approval while the terminal
@@ -346,6 +346,11 @@ writes `config.toml` for you.
   drawn with the terminal's kitty graphics or sixel protocol, with the
   protocol detected from `TERM`/`TERM_PROGRAM` and overridable through
   `TIPPLE_TREE_IMAGE_PROTOCOL`.
+- Interface language (`en`, `es`, `de`, `fr`, via `TIPPLE_TREE_LANG` or
+  `/language`) and accessibility controls: screen reader mode
+  (`/screen-reader`, `TIPPLE_TREE_SCREEN_READER=1`) with high contrast,
+  reduced motion, state-carrying terminal titles and reply announcements,
+  plus `NO_COLOR` monochrome rendering.
 - Five built-in themes plus custom TOML themes loaded from
   `~/.config/tippletree/themes/` and `.tippletree/themes/` (project overrides
   user; a starter template is written on first use; `tipple themes list` shows

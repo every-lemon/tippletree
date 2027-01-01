@@ -385,6 +385,11 @@ First release of TippleTree, a terminal coding agent.
   transmit), protocol detection with `TIPPLE_TREE_IMAGE_PROTOCOL` override,
   and an overlay that draws the last attached PNG with its dimensions and
   protocol.
+- Interface i18n and accessibility: built-in English, Spanish, German, and
+  French catalogs (`/language`, `TIPPLE_TREE_LANG`, `LC_ALL`/`LANG`) for the
+  status bar, composer placeholder, and overlay titles; `/screen-reader`
+  mode (high contrast, reduced motion, state-carrying title, reply
+  announcement); and `NO_COLOR` monochrome rendering.
 - Transcript find (`Ctrl+F`), visual copy mode (`y` via OSC 52), copy last
   reply (`Ctrl+Shift+Y`), and markdown export.
 - Terminal integration: window title follows the session, and a long turn
