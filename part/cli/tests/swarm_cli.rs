@@ -133,7 +133,7 @@ fn swarm_merge_lands_a_queued_branch_and_marks_it_merged() {
 
     let merged = run_tipple(&root, &["swarm", "merge", "--once"]);
     assert!(merged.status.success(), "merge: {}", text(&merged));
-    assert!(String::from_utf8_lossy(&merged.stdout).contains("Q-1 merged"));
+    assert!(String::from_utf8_lossy(&merged.stdout).contains("Q-1 [merged]"));
     assert!(
         work.join("branch.txt").is_file(),
         "branch work merged into main"
