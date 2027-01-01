@@ -10,6 +10,7 @@ pub mod custom;
 pub mod dap;
 pub mod git_ops;
 pub mod issues;
+pub mod last_error;
 pub mod lsp_support;
 pub mod mcp;
 pub mod output;
