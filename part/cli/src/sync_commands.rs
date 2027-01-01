@@ -576,6 +576,8 @@ fn redact_value(value: toml::Value) -> toml::Value {
             for (key, child) in table {
                 if SECRET_KEYS.contains(&key.as_str()) {
                     out.insert(key, toml::Value::String(REDACTED.to_string()));
+                } else if SECRET_TABLES.contains(&key.as_str()) {
+                    out.insert(key, redact_all_values(child));
                 } else {
                     out.insert(key, redact_value(child));
                 }
@@ -586,6 +588,21 @@ fn redact_value(value: toml::Value) -> toml::Value {
             toml::Value::Array(items.into_iter().map(redact_value).collect())
         }
         other => other,
+    }
+}
+
+fn redact_all_values(value: toml::Value) -> toml::Value {
+    match value {
+        toml::Value::Table(table) => toml::Value::Table(
+            table
+                .into_iter()
+                .map(|(key, child)| (key, redact_all_values(child)))
+                .collect(),
+        ),
+        toml::Value::Array(items) => {
+            toml::Value::Array(items.into_iter().map(redact_all_values).collect())
+        }
+        _ => toml::Value::String(REDACTED.to_string()),
     }
 }
 
