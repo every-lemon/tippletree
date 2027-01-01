@@ -163,8 +163,26 @@ fn copy_tree(src: &Path, dest: &Path) -> Result<(), String> {
     Ok(())
 }
 
+fn staging_sibling(dest: &Path, label: &str) -> PathBuf {
+    let parent = match dest.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
+        _ => PathBuf::from("."),
+    };
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    parent.join(format!(".tipple-{label}-{}-{nanos}", std::process::id()))
+}
+
 fn replace_dir(staged_src: &Path, dest: &Path, label: &str) -> Result<(), String> {
-    let staging = unique_temp_dir(&format!("{label}-dst"));
+    let parent = match dest.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
+        _ => PathBuf::from("."),
+    };
+    fs::create_dir_all(&parent)
+        .map_err(|err| format!("cannot create {}: {err}", parent.display()))?;
+    let staging = staging_sibling(dest, label);
     copy_tree(staged_src, &staging)?;
     if dest.exists() {
         if dest.is_dir() {
@@ -174,10 +192,6 @@ fn replace_dir(staged_src: &Path, dest: &Path, label: &str) -> Result<(), String
             fs::remove_file(dest)
                 .map_err(|err| format!("cannot replace {}: {err}", dest.display()))?;
         }
-    }
-    if let Some(parent) = dest.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|err| format!("cannot create {}: {err}", parent.display()))?;
     }
     if let Err(err) = fs::rename(&staging, dest) {
         let _ = fs::remove_dir_all(&staging);
@@ -585,6 +599,31 @@ mod tests {
             .map(|skill| skill.definition.name.as_str())
             .collect();
         assert_eq!(names, vec!["alpha", "beta"]);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn replace_dir_stages_beside_the_destination() {
+        let root = temp_root("replace-dir");
+        let source = root.join("source");
+        write_skill(&source.join("skills/demo"), "demo");
+        fs::write(source.join("notes.txt"), "kept").unwrap();
+        let dest_parent = root.join("nested/config/plugins");
+        let dest = dest_parent.join("demo");
+        fs::create_dir_all(&dest).unwrap();
+        fs::write(dest.join("stale.txt"), "old").unwrap();
+        replace_dir(&source, &dest, "plugin").unwrap();
+        assert_eq!(fs::read_to_string(dest.join("notes.txt")).unwrap(), "kept");
+        assert!(dest.join("skills/demo/SKILL.md").is_file());
+        assert!(!dest.join("stale.txt").exists());
+        let leftovers: Vec<String> = fs::read_dir(&dest_parent)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().to_string())
+            .filter(|name| name.starts_with(".tipple-"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+        let staging = staging_sibling(&dest, "plugin");
+        assert_eq!(staging.parent(), Some(dest_parent.as_path()));
         let _ = fs::remove_dir_all(&root);
     }
 
