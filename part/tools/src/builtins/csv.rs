@@ -95,7 +95,7 @@ pub fn load_dataset(content: &str, delimiter: char, has_header: bool) -> Result<
             rows: Vec::new(),
         });
     }
-    let headers = if has_header {
+    let headers: Vec<String> = if has_header {
         let header = records.remove(0);
         header
             .into_iter()
@@ -143,8 +143,7 @@ pub fn render_table(headers: &[String], rows: &[Vec<String>]) -> String {
         .iter()
         .map(|row| {
             row.iter()
-                .enumerate()
-                .map(|(index, cell)| {
+                .map(|cell| {
                     let single = cell.replace(['\r', '\n'], " ");
                     let trimmed: String = single.chars().take(MAX_COLUMN_WIDTH).collect();
                     if single.chars().count() > MAX_COLUMN_WIDTH {
