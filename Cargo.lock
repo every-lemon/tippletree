@@ -1405,6 +1405,7 @@ dependencies = [
  "futures-util",
  "glob",
  "libc",
+ "regex",
  "serde",
  "serde_json",
  "tipple-config",
