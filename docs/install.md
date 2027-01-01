@@ -21,7 +21,9 @@ sh scripts/install.sh --version v0.0.1
 ```
 
 The script is idempotent: running it again replaces the installed binary
-and refreshes the `tt` symlink.
+and refreshes the `tt` symlink. It also generates man pages with
+`tipple man --dir` into `~/.local/share/man/man1` (override with
+`MANDIR=/some/path`), so `man tipple` and `man tipple-run` work after install.
 
 ## Manual install
 
