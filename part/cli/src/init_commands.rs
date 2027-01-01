@@ -3,6 +3,12 @@ use std::path::{Path, PathBuf};
 
 use crate::InitArgs;
 
+fn normalize_path(path: PathBuf) -> PathBuf {
+    path.components()
+        .filter(|component| !matches!(component, std::path::Component::CurDir))
+        .collect()
+}
+
 fn ensure_dir(path: &Path, created: &mut Vec<String>) -> Result<(), String> {
     if path.is_dir() {
         return Ok(());
@@ -75,9 +81,11 @@ fn run_init(args: &InitArgs) -> Result<String, String> {
         let root = if args.path.is_absolute() {
             args.path.clone()
         } else {
-            std::env::current_dir()
-                .unwrap_or_else(|_| PathBuf::from("."))
-                .join(&args.path)
+            normalize_path(
+                std::env::current_dir()
+                    .unwrap_or_else(|_| PathBuf::from("."))
+                    .join(&args.path),
+            )
         };
         fs::create_dir_all(&root)
             .map_err(|err| format!("cannot create {}: {err}", root.display()))?;
