@@ -133,6 +133,24 @@ impl CheckpointStore {
         Ok(reverted)
     }
 
+    pub fn revert_after(
+        &self,
+        session: &str,
+        timestamp: u64,
+    ) -> Result<Vec<CheckpointRecord>, CheckpointError> {
+        let records = self.list(session)?;
+        let (kept, reverted): (Vec<CheckpointRecord>, Vec<CheckpointRecord>) = records
+            .into_iter()
+            .partition(|record| record.timestamp < timestamp);
+        for record in reverted.iter().rev() {
+            restore_record(record)?;
+        }
+        if !reverted.is_empty() {
+            self.save(session, &kept)?;
+        }
+        Ok(reverted)
+    }
+
     fn save(&self, session: &str, records: &[CheckpointRecord]) -> Result<(), CheckpointError> {
         fs::create_dir_all(&self.root).map_err(|err| CheckpointError::Io(err.to_string()))?;
         let path = self.session_path(session);

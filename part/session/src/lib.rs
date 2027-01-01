@@ -13,6 +13,7 @@ pub use recovery::{
     detect_interrupted, repair_interrupted, InterruptedTurn, INTERRUPTED_TOOL_MESSAGE,
 };
 pub use store::{
-    Session, SessionEvent, SessionExport, SessionInspection, SessionMeta, SessionSearchFilter,
-    SessionSearchResult, SessionState, SessionStore, SessionSummary, SessionTodo,
+    RewindOutcome, Session, SessionEvent, SessionExport, SessionInspection, SessionMeta,
+    SessionSearchFilter, SessionSearchResult, SessionState, SessionStore, SessionSummary,
+    SessionTodo, SessionTurn,
 };
