@@ -1026,7 +1026,8 @@ mod tests {
                 .to_string()
         );
         let written = std::fs::read_to_string(path).unwrap();
-        assert!(written.contains("TippleTree dashboard"));
+        assert!(written.contains("<!doctype html>"));
+        assert!(written.contains("Recent sessions"));
         assert!(payload["bytes"].as_u64().unwrap_or(0) > 0);
         let _ = std::fs::remove_dir_all(&editor_dir);
 
