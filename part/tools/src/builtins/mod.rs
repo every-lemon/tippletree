@@ -8,6 +8,7 @@ pub mod edit;
 pub mod git;
 pub mod glob;
 pub mod grep;
+pub mod health;
 pub mod issues;
 pub mod jobs;
 pub mod lsp;
@@ -83,6 +84,7 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(quality::LintTool),
         Arc::new(quality::CoverageTool),
         Arc::new(quality::DependencyAuditTool),
+        Arc::new(health::RepoHealthTool),
         Arc::new(packages::PackageProjectsTool),
         Arc::new(packages::PackageAddTool),
         Arc::new(packages::PackageRemoveTool),

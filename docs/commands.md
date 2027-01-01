@@ -807,6 +807,28 @@ tipple sessions import dump.json
 tipple sessions prune --older-than 30
 ```
 
+## `tipple health`
+
+Summarise repository health: test files and cases, coverage, dependency count
+and lockfile age, open issues, and git churn hotspots. Pass one or more
+directories to compare repositories side by side.
+
+| Flag | Meaning |
+| --- | --- |
+| `--days <n>` | window for hotspot and dependency age analysis (default 90) |
+| `--limit <n>` | maximum hotspots per repository (default 10) |
+| `--no-issues` | skip the `gh issue list` query |
+| `--json` | emit the report object (or array for several paths) |
+| `--html` | render a self-contained HTML dashboard |
+
+```sh
+tipple health
+tipple health --json
+tipple health repo-a repo-b --html > health.html
+```
+
+See [health.md](health.md).
+
 ## `tipple memory`
 
 Manage persistent memory entries that are injected into every prompt. Global

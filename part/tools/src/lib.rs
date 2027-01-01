@@ -9,6 +9,7 @@ pub mod commit;
 pub mod custom;
 pub mod dap;
 pub mod git_ops;
+pub mod health;
 pub mod issues;
 pub mod lsp_support;
 pub mod mcp;

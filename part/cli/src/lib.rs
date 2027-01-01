@@ -945,6 +945,30 @@ pub struct AuditArgs {
     pub command: Option<String>,
 }
 
+#[derive(Args, Debug)]
+pub struct HealthArgs {
+    #[arg(help = "Repository paths to inspect (defaults to the current directory)")]
+    pub paths: Vec<PathBuf>,
+    #[arg(
+        long,
+        default_value_t = 90,
+        help = "Days for hotspot and dependency age analysis"
+    )]
+    pub days: u64,
+    #[arg(
+        long,
+        default_value_t = 10,
+        help = "Maximum hotspots to list per repository"
+    )]
+    pub limit: usize,
+    #[arg(long, help = "Skip the open issue query")]
+    pub no_issues: bool,
+    #[arg(long, help = "Emit the health report as JSON")]
+    pub json: bool,
+    #[arg(long, help = "Render a self-contained HTML dashboard")]
+    pub html: bool,
+}
+
 #[derive(Subcommand, Debug)]
 pub enum MemoryAction {
     #[command(about = "Add a memory entry")]
@@ -1005,6 +1029,10 @@ pub enum Command {
         about = "Audit dependencies for known vulnerabilities (cargo audit, npm audit, pip-audit)"
     )]
     Audit(AuditArgs),
+    #[command(
+        about = "Show repository health: tests, coverage, dependencies, issues, and hotspots"
+    )]
+    Health(HealthArgs),
     #[command(about = "List, add, or remove persistent memory entries")]
     Memory(MemoryArgs),
     #[command(about = "Check for and apply updates")]
@@ -4365,6 +4393,50 @@ async fn audit_command(args: AuditArgs, cwd: Option<PathBuf>) -> Output {
     }
 }
 
+async fn health_command(args: HealthArgs) -> Output {
+    let paths = if args.paths.is_empty() {
+        vec![std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))]
+    } else {
+        args.paths.clone()
+    };
+    let options = tipple_tools::health::HealthOptions {
+        days: args.days,
+        limit: args.limit,
+        skip_issues: args.no_issues,
+        ..tipple_tools::health::HealthOptions::default()
+    };
+    let mut reports = Vec::new();
+    for path in &paths {
+        if !path.is_dir() {
+            return Output::error(format!(
+                "tipple health: {} is not a directory",
+                path.display()
+            ));
+        }
+        let absolute = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+        reports.push(tipple_tools::health::collect(&absolute, &options).await);
+    }
+    if args.html {
+        return Output::ok(format!("{}\n", tipple_tools::health::render_html(&reports)));
+    }
+    if args.json {
+        let value = if reports.len() == 1 {
+            reports[0].clone()
+        } else {
+            serde_json::Value::Array(reports)
+        };
+        return match serde_json::to_string_pretty(&value) {
+            Ok(json) => Output::ok(format!("{json}\n")),
+            Err(err) => Output::error(format!("tipple health: {err}")),
+        };
+    }
+    let text: Vec<String> = reports
+        .iter()
+        .map(tipple_tools::health::format_health)
+        .collect();
+    Output::ok(format!("{}\n", text.join("\n\n")))
+}
+
 fn config_command(args: ConfigArgs) -> Output {
     let paths = tipple_config::paths();
     let exists = paths.config_file.is_file();
@@ -4645,6 +4717,7 @@ pub fn execute(cli: Cli) -> Output {
 
         Some(Command::Usage(args)) => usage_command(args),
         Some(Command::Audit(args)) => with_runtime(audit_command(args, cli.cwd.clone())),
+        Some(Command::Health(args)) => with_runtime(health_command(args)),
         Some(Command::Memory(args)) => memory_command(args),
         Some(Command::Hooks(args)) => with_runtime(hooks_command(args)),
         Some(Command::Undo(args)) => undo_command(args),
@@ -5916,6 +5989,34 @@ mod tests {
                 assert!(!args.json);
             }
             _ => panic!("expected usage args"),
+        }
+    }
+
+    #[test]
+    fn health_args_parse_paths_and_flags() {
+        let parsed = Cli::try_parse_from([
+            "tipple", "health", "repo-a", "repo-b", "--days", "30", "--limit", "5", "--html",
+        ])
+        .expect("health");
+        match parsed.command {
+            Some(Command::Health(args)) => {
+                assert_eq!(args.paths.len(), 2);
+                assert_eq!(args.days, 30);
+                assert_eq!(args.limit, 5);
+                assert!(args.html);
+                assert!(!args.json);
+                assert!(!args.no_issues);
+            }
+            _ => panic!("expected health args"),
+        }
+        let defaults = Cli::try_parse_from(["tipple", "health"]).expect("health default");
+        match defaults.command {
+            Some(Command::Health(args)) => {
+                assert!(args.paths.is_empty());
+                assert_eq!(args.days, 90);
+                assert_eq!(args.limit, 10);
+            }
+            _ => panic!("expected health args"),
         }
     }
 

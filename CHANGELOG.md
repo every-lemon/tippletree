@@ -5,6 +5,14 @@
 First release of TippleTree, a terminal coding agent.
 
 ### CLI
+
+- Repository health dashboard: `tipple health [path...]` and the `repo_health`
+  tool summarise test files and cases per language, coverage from existing
+  reports (`coverage/coverage-summary.json`, `coverage.json`, `coverage.out`,
+  `lcov.info`), dependency counts and lockfile age, open issues from `gh issue
+  list`, and git churn hotspots over a rolling window (`--days`, `--limit`,
+  `--no-issues`, `--json`, and `--html` for a self-contained multi-repo
+  dashboard); documented in docs/health.md.
 - Consensus edits: `[second_opinion] consensus = true` gates `write`, `edit`, and `apply_patch` (configurable via `consensus_tools`) on approval from a different reviewer model route before the tool runs, returning the rejection reason to the agent; `block_on_unavailable` controls fail-closed behavior when no reviewer route is reachable.
 - Offline mode: `--offline`, `TIPPLETREE_OFFLINE=1`, or `[general] offline = true` refuses network tools (`web_search`, `web_fetch`, issue tracker), disables update checks, and allows only local model providers (`ollama` or a localhost `base_url`); `tipple config set general.offline true` edits the setting.
 
