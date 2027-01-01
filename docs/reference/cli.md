@@ -1753,6 +1753,17 @@ Map a stack trace or CI log back to source files and likely culprits
 | `--top <TOP>` | Maximum culprits to rank | `3` |
 | `--json` | Emit the report as JSON |  |
 
+## `tipple crash-report`
+
+Show, locate, or list the local crash reports written on panic
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--path` | Print the path of the last crash report instead of its contents |  |
+| `--list` | List recent crash reports newest first instead of printing one |  |
+| `--limit <LIMIT>` | How many reports --list shows | `5` |
+| `--json` | Emit the report or the listing as JSON |  |
+
 ## `tipple safeguard`
 
 Inspect the safeguard policy, check text, and read its audit log
