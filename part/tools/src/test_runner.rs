@@ -27,14 +27,6 @@ pub struct TestCommand {
 }
 
 impl TestCommand {
-    fn new(program: &str, args: &[&str], label: &str) -> Self {
-        Self {
-            program: program.to_string(),
-            args: args.iter().map(|arg| arg.to_string()).collect(),
-            label: label.to_string(),
-        }
-    }
-
     pub fn display(&self) -> String {
         std::iter::once(self.program.clone())
             .chain(self.args.iter().cloned())
@@ -293,6 +285,7 @@ pub fn parse_cargo_tests(output: &str) -> ParsedTests {
     let mut ignored = 0usize;
     let mut saw_summary = false;
     let mut failures: Vec<TestFailure> = Vec::new();
+    let mut failed_names: Vec<String> = Vec::new();
     let mut current: Option<(String, Vec<String>)> = None;
     let finish = |current: &mut Option<(String, Vec<String>)>, failures: &mut Vec<TestFailure>| {
         if let Some((name, lines)) = current.take() {
@@ -331,13 +324,8 @@ pub fn parse_cargo_tests(output: &str) -> ParsedTests {
         }
         if current.is_none() {
             if let Some((name, status)) = libtest_status(trimmed) {
-                if status.starts_with("FAILED") && failures.iter().all(|item| item.name != name) {
-                    failures.push(TestFailure {
-                        name: name.to_string(),
-                        file: None,
-                        line: None,
-                        message: String::new(),
-                    });
+                if status.starts_with("FAILED") {
+                    failed_names.push(name.to_string());
                 }
             }
         }
@@ -350,6 +338,16 @@ pub fn parse_cargo_tests(output: &str) -> ParsedTests {
     finish(&mut current, &mut failures);
     if !saw_summary {
         return ParsedTests::default();
+    }
+    for name in failed_names {
+        if failures.iter().all(|item| item.name != name) {
+            failures.push(TestFailure {
+                name,
+                file: None,
+                line: None,
+                message: "test failed".to_string(),
+            });
+        }
     }
     for failure in failures.iter_mut() {
         if failure.message.is_empty() {
@@ -518,7 +516,7 @@ pub fn parse_pytest(output: &str) -> ParsedTests {
     }
     ParsedTests {
         passed: Some(passed.unwrap_or(0)),
-        failed: failed.max(failures.len().min(failed)),
+        failed,
         ignored: Some(ignored),
         failures,
     }
