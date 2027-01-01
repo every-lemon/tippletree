@@ -108,6 +108,7 @@ First release of TippleTree, a terminal coding agent.
   the related docs pages, and `tipple init` prints where to find them.
 
 ### CLI
+- `grep` with an explicit file `path` now reports the file relative to the working directory and applies the `glob` filter to it, so `path: "src/main.rs", glob: "*.rs"` matches as expected instead of comparing the filter against an absolute path.
 - Anthropic export keeps thinking signatures: `tipple sessions export --format anthropic` now writes the `signature` of each thinking block, so re-importing the export restores the block the Anthropic API expects instead of a signature-less copy.
 - `grep` and `glob` honor the workspace `.gitignore`: ignored files and directories are skipped, with `!` negation rules re-including earlier matches, so search tools no longer return build output and generated directories outside the fixed skip list.
 - SSH remote runs keep the remote error message and exit code when the connection fails before reading the command from stdin: a broken stdin pipe no longer turns `Permission denied (publickey).` or an unreachable-host error into `Broken pipe`.
