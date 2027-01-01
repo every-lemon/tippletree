@@ -148,8 +148,7 @@ async fn docs_lookup_probes_std_and_crate_pages_on_a_local_server() {
                 }),
                 &ctx,
             )
-            .await
-            .unwrap(),
+            .await,
     );
     assert!(!std_output.is_error, "{}", std_output.content);
     assert!(std_output
@@ -174,8 +173,7 @@ async fn docs_lookup_probes_std_and_crate_pages_on_a_local_server() {
                 json!({"query": "HashMap", "base_url": base}),
                 &ctx,
             )
-            .await
-            .unwrap(),
+            .await,
     );
     assert!(!auto_std.is_error, "{}", auto_std.content);
     assert!(auto_std.content.contains(&format!(
@@ -194,8 +192,7 @@ async fn docs_lookup_probes_std_and_crate_pages_on_a_local_server() {
                 }),
                 &ctx,
             )
-            .await
-            .unwrap(),
+            .await,
     );
     assert!(!crate_output.is_error, "{}", crate_output.content);
     assert!(crate_output.content.contains(&format!(
@@ -214,21 +211,22 @@ async fn docs_lookup_probes_std_and_crate_pages_on_a_local_server() {
                 }),
                 &ctx,
             )
-            .await
-            .unwrap(),
+            .await,
     );
     assert!(missing.is_error);
     assert!(missing.content.contains("no documentation page found"));
     assert!(missing.content.contains("404"));
 
-    let bad_base = registry
-        .execute(
-            "docs_lookup",
-            json!({"query": "std::option::Option", "source": "std", "base_url": "ftp://x"}),
-            &ctx,
-        )
-        .await;
-    assert!(bad_base.is_err());
+    let bad_base = completed(
+        registry
+            .execute(
+                "docs_lookup",
+                json!({"query": "std::option::Option", "source": "std", "base_url": "ftp://x"}),
+                &ctx,
+            )
+            .await,
+    );
+    assert!(bad_base.is_error);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -252,8 +250,7 @@ async fn docs_lookup_searches_project_docs_and_error_paths() {
                 json!({"query": "summarize columns", "source": "project"}),
                 &ctx,
             )
-            .await
-            .unwrap(),
+            .await,
     );
     assert!(!project.is_error);
     assert!(project.content.contains("project docs: 1 match(es)"));
@@ -263,8 +260,7 @@ async fn docs_lookup_searches_project_docs_and_error_paths() {
     let auto = completed(
         registry
             .execute("docs_lookup", json!({"query": "install guide"}), &ctx)
-            .await
-            .unwrap(),
+            .await,
     );
     assert!(!auto.is_error);
     assert!(auto
@@ -278,30 +274,35 @@ async fn docs_lookup_searches_project_docs_and_error_paths() {
                 json!({"query": "data tools", "source": "project", "limit": 1}),
                 &ctx,
             )
-            .await
-            .unwrap(),
+            .await,
     );
     assert!(!limited.is_error);
     assert!(limited.content.contains("project docs: 1 match(es)"));
 
-    let missing_query = registry
-        .execute("docs_lookup", json!({"query": "  "}), &ctx)
-        .await;
-    assert!(missing_query.is_err());
+    let missing_query = completed(
+        registry
+            .execute("docs_lookup", json!({"query": "  "}), &ctx)
+            .await,
+    );
+    assert!(missing_query.is_error);
 
-    let unknown_source = registry
-        .execute("docs_lookup", json!({"query": "x", "source": "wiki"}), &ctx)
-        .await;
-    assert!(unknown_source.is_err());
+    let unknown_source = completed(
+        registry
+            .execute("docs_lookup", json!({"query": "x", "source": "wiki"}), &ctx)
+            .await,
+    );
+    assert!(unknown_source.is_error);
 
-    let bad_crate = registry
-        .execute(
-            "docs_lookup",
-            json!({"query": "bad", "source": "crate", "crate": "bad/name"}),
-            &ctx,
-        )
-        .await;
-    assert!(bad_crate.is_err());
+    let bad_crate = completed(
+        registry
+            .execute(
+                "docs_lookup",
+                json!({"query": "bad", "source": "crate", "crate": "bad/name"}),
+                &ctx,
+            )
+            .await,
+    );
+    assert!(bad_crate.is_error);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -322,17 +323,15 @@ async fn docs_lookup_returns_project_json_style_citations() {
                 json!({"query": "short subjects", "source": "project"}),
                 &ctx,
             )
-            .await
-            .unwrap(),
+            .await,
     );
     assert!(!output.is_error);
     let lines: Vec<&str> = output.content.lines().collect();
     assert!(lines
         .iter()
         .any(|line| line.starts_with("TIPPLE.md:3 (## Commit style)")));
-    let definition = DocsLookupTool.definition();
-    assert_eq!(definition.name, "docs_lookup");
-    let schema: Value = definition.input_schema;
+    assert_eq!(DocsLookupTool.name(), "docs_lookup");
+    let schema: Value = DocsLookupTool.input_schema();
     let sources = schema["properties"]["source"]["enum"].as_array().unwrap();
     assert!(sources.contains(&json!("project")));
     assert!(sources.contains(&json!("std")));
