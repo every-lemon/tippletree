@@ -26,6 +26,7 @@ pub const KNOWN_PROVIDERS: &[&str] = &[
     "gemini",
     "azure",
     "ollama",
+    "llamacpp",
     "bedrock",
     "copilot",
     "vertex",
@@ -75,6 +76,14 @@ fn build_openai_provider(
         provider = provider.with_deployment(entry.deployment.clone());
     }
     Ok(provider)
+}
+
+fn local_runtime_base_url(config: &Config, name: &str) -> Option<String> {
+    let runtime = crate::local::resolve_runtime(config);
+    if runtime.provider_name() == name {
+        return Some(crate::local::local_provider_base_url(config, runtime));
+    }
+    None
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -130,7 +139,8 @@ impl ProviderRegistry {
                     } else {
                         None
                     }
-                });
+                })
+                .or_else(|| local_runtime_base_url(config, &name));
             let prompt_cache = entry.map(|provider| provider.prompt_cache).unwrap_or(true);
             if offline && !provider_is_local(&name, base_url.as_deref()) {
                 continue;
@@ -191,7 +201,7 @@ impl ProviderRegistry {
                 }
                 continue;
             }
-            let requires_key = name != "ollama";
+            let requires_key = !matches!(name.as_str(), "ollama" | "llamacpp");
             let has_custom_endpoint = base_url.is_some();
             if requires_key && api_key.is_none() && !has_custom_endpoint {
                 continue;
@@ -348,6 +358,7 @@ mod tests {
             config_version: tipple_config::CONFIG_VERSION,
             general: GeneralConfig::default(),
             providers: BTreeMap::new(),
+            local: Default::default(),
             tools: ToolsConfig::default(),
             mcp: Default::default(),
             compaction: Default::default(),
@@ -368,6 +379,7 @@ mod tests {
             sessions: Default::default(),
             budget: Default::default(),
             roles: Default::default(),
+            remote: Default::default(),
             semantic_search: Default::default(),
             keys: Default::default(),
         };
@@ -544,6 +556,23 @@ mod tests {
         )]);
         let registry = ProviderRegistry::from_config_with_env(&config, &no_env);
         assert!(registry.get("local-llm").is_some());
+    }
+
+    #[test]
+    fn llamacpp_registers_without_key_and_uses_local_base_url() {
+        let registry = ProviderRegistry::from_config_with_env(&Config::default(), &no_env);
+        assert!(registry.get("llamacpp").is_some());
+        assert!(registry.availability("llamacpp").is_none());
+        let config = Config {
+            local: tipple_config::LocalConfig {
+                runtime: "llamacpp".to_string(),
+                base_url: Some("http://gpu-box:9000".to_string()),
+                ..Default::default()
+            },
+            ..Config::default()
+        };
+        let registry = ProviderRegistry::from_config_with_env(&config, &no_env);
+        assert!(registry.get("llamacpp").is_some());
     }
 
     #[test]

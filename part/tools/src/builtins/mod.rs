@@ -1,6 +1,7 @@
 pub mod apply_patch;
 pub mod ast;
 pub mod bisect;
+pub mod build_fix;
 pub mod commit;
 pub mod debug;
 pub mod diagnostics;
@@ -21,6 +22,7 @@ pub mod semantic_search;
 pub mod shell;
 pub mod snapshot;
 pub mod swarm;
+pub mod testing;
 pub mod todo;
 pub mod tool_output;
 pub mod web_fetch;
@@ -83,6 +85,8 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(quality::LintTool),
         Arc::new(quality::CoverageTool),
         Arc::new(quality::DependencyAuditTool),
+        Arc::new(testing::TestRunTool),
+        Arc::new(build_fix::FixBuildTool),
         Arc::new(packages::PackageProjectsTool),
         Arc::new(packages::PackageAddTool),
         Arc::new(packages::PackageRemoveTool),

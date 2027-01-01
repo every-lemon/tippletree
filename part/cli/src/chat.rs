@@ -28,6 +28,7 @@ Commands:
   /ci watch <n> [--once] [--no-fix] watch CI checks for a pull request and attempt fixes
   /issue <n> | /issue list [query] | /issue create <title> load, list, or create tracker issues
   /commit [message] scan staged changes for secrets, then commit
+  /commit-style   learn the repo's commit message style and suggest a subject
   /signing [status|setup ssh|setup gpg <key>] commit signing configuration
   /protect [branch]  check GitHub branch protection for a branch
   /audit [--fix] [command] audit dependencies for known vulnerabilities (cargo audit, npm audit, pip-audit)
@@ -60,6 +61,7 @@ pub enum ChatCommand {
     Ci(Option<String>),
     Issue(Option<String>),
     Commit(Option<String>),
+    CommitStyle(Option<String>),
     Signing(Option<String>),
     Protect(Option<String>),
     Audit(Option<String>),
@@ -100,6 +102,7 @@ pub fn parse_chat_input(input: &str) -> ChatCommand {
         "ci" => ChatCommand::Ci(arg),
         "issue" | "issues" => ChatCommand::Issue(arg),
         "commit" => ChatCommand::Commit(arg),
+        "commit-style" | "style" => ChatCommand::CommitStyle(arg),
         "signing" => ChatCommand::Signing(arg),
         "protect" | "protection" => ChatCommand::Protect(arg),
         "audit" => ChatCommand::Audit(arg),
@@ -946,6 +949,39 @@ impl ChatRuntime {
                                 let _ = writeln!(err, "issue error: {error}");
                             }
                         }
+                    }
+                }
+                true
+            }
+            ChatCommand::CommitStyle(raw) => {
+                let raw = raw.unwrap_or_default();
+                match tipple_tools::learn_from_repo(&self.cwd, 0) {
+                    Ok(style) => {
+                        if raw.trim().eq_ignore_ascii_case("write") {
+                            match style.suggested_template.clone() {
+                                Some(template) => {
+                                    match tipple_tools::write_convention(&self.cwd, &template) {
+                                        Ok(message) => {
+                                            let _ = writeln!(out, "{message}");
+                                        }
+                                        Err(error) => {
+                                            let _ = writeln!(err, "commit-style error: {error}");
+                                        }
+                                    }
+                                }
+                                None => {
+                                    let _ = writeln!(
+                                        err,
+                                        "commit-style: no dominant subject pattern to write"
+                                    );
+                                }
+                            }
+                        } else {
+                            let _ = write!(out, "{}", tipple_tools::format_style(&style));
+                        }
+                    }
+                    Err(error) => {
+                        let _ = writeln!(err, "commit-style error: {error}");
                     }
                 }
                 true

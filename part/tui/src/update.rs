@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use tipple_updater::{GitHubClient, ReleaseClient, Version};
+use tipple_updater::{GitHubClient, ReleaseClient, UpdateChannel, Version};
 
 pub const CHECK_INTERVAL_MS: u64 = 86_400_000;
 pub const CACHE_FILE: &str = "update-check.json";
@@ -68,15 +68,21 @@ pub fn notice_for(cache: &UpdateCache, current: &str) -> Option<String> {
     ))
 }
 
-pub fn check_for_update(current: &str) -> Result<UpdateCache, String> {
+pub fn check_for_update(current: &str, channel: UpdateChannel) -> Result<UpdateCache, String> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .map_err(|err| err.to_string())?;
     let client = GitHubClient::new();
     let release = runtime
-        .block_on(client.latest_release())
+        .block_on(client.latest_release_for(channel))
         .map_err(|err| err.to_string())?;
+    let Some(release) = release else {
+        return Ok(UpdateCache {
+            checked_at: now_millis(),
+            latest: None,
+        });
+    };
     let tag = release.tag_name.trim().to_string();
     let latest = Version::parse(&tag)
         .map(|version| version.to_string())

@@ -206,6 +206,22 @@ pub struct SessionState {
     pub cost_usd: Option<f64>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionTurn {
+    pub index: usize,
+    pub ts: u64,
+    pub preview: String,
+    pub messages: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RewindOutcome {
+    pub kept_turns: usize,
+    pub removed_turns: usize,
+    pub removed_messages: usize,
+    pub cutoff_ts: Option<u64>,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct SessionInspection {
     pub id: String,
@@ -841,6 +857,20 @@ fn render_markdown(state: &SessionState) -> String {
     output
 }
 
+fn turn_preview(text: &str) -> String {
+    let line = text
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("");
+    let single: String = line.chars().take(60).collect();
+    if text.lines().count() > 1 || line.chars().count() > 60 {
+        format!("{single}…")
+    } else {
+        single
+    }
+}
+
 fn sanitize_message(message: &Message) -> Message {
     let content = message
         .content
@@ -1126,6 +1156,109 @@ impl Session {
         fs::write(&path, rewritten).map_err(|err| SessionError::Io(err.to_string()))?;
         self.store.refresh_index_session(&self.meta.id);
         Ok(removed)
+    }
+
+    pub fn turns(&self) -> Result<Vec<SessionTurn>, SessionError> {
+        let contents =
+            fs::read_to_string(self.path()).map_err(|err| SessionError::Io(err.to_string()))?;
+        let mut turns: Vec<SessionTurn> = Vec::new();
+        for line in contents.lines() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let value: Value =
+                serde_json::from_str(line).map_err(|err| SessionError::Io(err.to_string()))?;
+            if value.get("type").and_then(Value::as_str) != Some("message") {
+                continue;
+            }
+            let Some(raw) = value.get("message") else {
+                continue;
+            };
+            let Ok(message) = serde_json::from_value::<Message>(raw.clone()) else {
+                continue;
+            };
+            let ts = value.get("ts").and_then(Value::as_u64).unwrap_or(0);
+            if message.role == Role::User {
+                turns.push(SessionTurn {
+                    index: turns.len() + 1,
+                    ts,
+                    preview: turn_preview(&message.text()),
+                    messages: 1,
+                });
+            } else if let Some(turn) = turns.last_mut() {
+                turn.messages += 1;
+            }
+        }
+        Ok(turns)
+    }
+
+    pub fn rewind_to_turn(&self, keep_turns: usize) -> Result<RewindOutcome, SessionError> {
+        let path = self.path();
+        let contents =
+            fs::read_to_string(&path).map_err(|err| SessionError::Io(err.to_string()))?;
+        let mut kept: Vec<String> = Vec::new();
+        let mut message_index = 0usize;
+        let mut user_count = 0usize;
+        let mut cut: Option<usize> = None;
+        let mut cutoff_ts: Option<u64> = None;
+        let mut removed_messages = 0usize;
+        let mut removed_turns = 0usize;
+        for line in contents.lines() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let value: Value =
+                serde_json::from_str(line).map_err(|err| SessionError::Io(err.to_string()))?;
+            let is_message = value.get("type").and_then(Value::as_str) == Some("message");
+            if !is_message {
+                kept.push(line.to_string());
+                continue;
+            }
+            let is_user = value.pointer("/message/role").and_then(Value::as_str) == Some("user");
+            if cut.is_none() && (keep_turns == 0 || (is_user && user_count == keep_turns)) {
+                cut = Some(message_index);
+                cutoff_ts = value.get("ts").and_then(Value::as_u64);
+            }
+            message_index += 1;
+            if cut.is_some() {
+                removed_messages += 1;
+                if is_user {
+                    removed_turns += 1;
+                }
+                continue;
+            }
+            if is_user {
+                user_count += 1;
+            }
+            kept.push(line.to_string());
+        }
+        if removed_messages == 0 {
+            return Ok(RewindOutcome {
+                kept_turns: user_count,
+                removed_turns: 0,
+                removed_messages: 0,
+                cutoff_ts: None,
+            });
+        }
+        let mut rewritten = kept.join("\n");
+        rewritten.push('\n');
+        fs::write(&path, rewritten).map_err(|err| SessionError::Io(err.to_string()))?;
+        self.append_event(&SessionEvent::custom(
+            "session_rewind",
+            serde_json::json!({
+                "kept_turns": user_count,
+                "removed_turns": removed_turns,
+                "removed_messages": removed_messages,
+                "cutoff_ts": cutoff_ts,
+            }),
+        ))?;
+        self.store.refresh_index_session(&self.meta.id);
+        Ok(RewindOutcome {
+            kept_turns: user_count,
+            removed_turns,
+            removed_messages,
+            cutoff_ts,
+        })
     }
 
     pub fn set_todos(&self, items: &[SessionTodo]) -> Result<(), SessionError> {
@@ -1649,6 +1782,71 @@ mod tests {
         assert_eq!(state.messages[0].text(), "one");
         assert_eq!(state.messages[1].text(), "reply one");
         assert_eq!(session.truncate_user_messages(0).unwrap(), 2);
+        assert!(store.load(&id).unwrap().messages.is_empty());
+    }
+
+    #[test]
+    fn turns_list_and_rewind_keeps_earlier_turns() {
+        let dir = TestDir::new("rewind");
+        let store = SessionStore::new(&dir.path);
+        let session = store.create("/repo", "model").unwrap();
+        let id = session.id().to_string();
+        let base = 1_700_000_000_000u64;
+        session
+            .append_event(&SessionEvent::message(Message::user("first task")).with_ts(base + 1_000))
+            .unwrap();
+        session
+            .append_event(
+                &SessionEvent::message(Message::new(
+                    Role::Assistant,
+                    vec![Content::text("first reply")],
+                ))
+                .with_ts(base + 2_000),
+            )
+            .unwrap();
+        session
+            .append_event(
+                &SessionEvent::message(Message::user("second task\nwith details"))
+                    .with_ts(base + 3_000),
+            )
+            .unwrap();
+        session
+            .append_event(
+                &SessionEvent::message(Message::new(
+                    Role::Assistant,
+                    vec![Content::text("second reply")],
+                ))
+                .with_ts(base + 4_000),
+            )
+            .unwrap();
+        session
+            .append_event(&SessionEvent::message(Message::user("third task")).with_ts(base + 5_000))
+            .unwrap();
+        let turns = session.turns().unwrap();
+        assert_eq!(turns.len(), 3);
+        assert_eq!(turns[0].index, 1);
+        assert_eq!(turns[0].preview, "first task");
+        assert_eq!(turns[0].messages, 2);
+        assert_eq!(turns[0].ts, base + 1_000);
+        assert_eq!(turns[1].preview, "second task…");
+        assert_eq!(turns[2].messages, 1);
+        let outcome = session.rewind_to_turn(1).unwrap();
+        assert_eq!(outcome.kept_turns, 1);
+        assert_eq!(outcome.removed_turns, 2);
+        assert_eq!(outcome.removed_messages, 3);
+        assert_eq!(outcome.cutoff_ts, Some(base + 3_000));
+        let state = store.load(&id).unwrap();
+        assert_eq!(state.messages.len(), 2);
+        assert_eq!(state.messages[0].text(), "first task");
+        assert_eq!(state.messages[1].text(), "first reply");
+        let contents = fs::read_to_string(session.path()).unwrap();
+        assert!(contents.contains("session_rewind"));
+        let outcome = session.rewind_to_turn(5).unwrap();
+        assert_eq!(outcome.removed_messages, 0);
+        assert!(outcome.cutoff_ts.is_none());
+        let outcome = session.rewind_to_turn(0).unwrap();
+        assert_eq!(outcome.kept_turns, 0);
+        assert_eq!(outcome.removed_messages, 2);
         assert!(store.load(&id).unwrap().messages.is_empty());
     }
 }

@@ -4,6 +4,7 @@ pub mod index;
 pub mod ledger;
 pub mod recovery;
 pub mod store;
+pub mod worklog;
 
 pub use diff::{diff_transcripts, DiffEntry, DiffOp, DiffOptions, TranscriptDiff, TranscriptSide};
 pub use error::SessionError;
@@ -13,7 +14,11 @@ pub use recovery::{
     detect_interrupted, repair_interrupted, InterruptedTurn, INTERRUPTED_TOOL_MESSAGE,
 };
 pub use store::{
-    changed_files, last_assistant_text, Session, SessionEvent, SessionExport, SessionFork,
-    SessionInspection, SessionMeta, SessionSearchFilter, SessionSearchResult, SessionState,
-    SessionStore, SessionSummary, SessionTodo,
+    changed_files, last_assistant_text, RewindOutcome, Session, SessionEvent, SessionExport,
+    SessionFork, SessionInspection, SessionMeta, SessionSearchFilter, SessionSearchResult,
+    SessionState, SessionStore, SessionSummary, SessionTodo, SessionTurn,
+};
+pub use worklog::{
+    format_duration, format_entries, format_entry_line, format_summary, format_timestamp,
+    ActiveTimer, WorklogEntry, WorklogFilter, WorklogStore, WorklogSummary, WorklogTotal,
 };
