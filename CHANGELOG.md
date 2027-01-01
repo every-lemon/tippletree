@@ -4,6 +4,9 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- Faster prompt-injection scanning: `normalize` and `has_hidden_characters`
+  take an ASCII fast path, so `tipple perf run` measures `injection_scan` at
+  248 us/iter instead of 284 us/iter (-12.7%) with identical findings.
 - Updater version comparison follows semver prerelease precedence: numeric
   identifiers compare numerically (`rc.10` > `rc.2`), numeric identifiers rank
   below alphanumeric ones, and shorter lists rank lower when prefixes match;
@@ -12,7 +15,6 @@ First release of TippleTree, a terminal coding agent.
 - Worklog reads now skip a malformed or torn line in `entries.jsonl` instead
   of failing the whole read, matching the usage ledger and session store; the
   active timer still reports a corrupt state.
-
 - `[[lsp.server]]` config entries are now honoured: the documented alias maps
   to `lsp.servers` instead of being silently ignored, and examples/config.toml
   covers every current config section (review_bots, routing, lsp, marketplace,
