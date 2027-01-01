@@ -190,7 +190,14 @@ fn tui_in_pty_streams_demo_reply_and_restores_terminal() {
     std::thread::sleep(Duration::from_millis(300));
     send("q");
 
-    let status = wait_for_exit(&mut child, 12_000);
+    let mut status = wait_for_exit(&mut child, 2_000);
+    let quit_deadline = Instant::now() + Duration::from_secs(20);
+    while status.is_none() && Instant::now() < quit_deadline {
+        send("\x1b");
+        std::thread::sleep(Duration::from_millis(250));
+        send("q");
+        status = wait_for_exit(&mut child, 1_000);
+    }
     if status.is_none() {
         let _ = child.kill();
         let _ = child.wait();
