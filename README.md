@@ -121,6 +121,7 @@ writes `config.toml` for you.
 | `tipple watch [--max-attempts N] [--timeout-secs S] [--fix <cmd>] [--no-agent] <command>` | Re-run a failing command, hand the failure tail to the agent or `--fix`, and repeat until it passes |
 | `tipple agent list\|show <name>` | List built-in premade agents (`general`, `build`, `plan`, `explore`, `debug`, `review`, `test`, `docs`, `refactor`, `git`, `security`, `explain`, `perf`, `migrate`) and user-defined agents (config/project `agents/*.md`), or show one agent's metadata, tools, permissions, and prompt |
 | `tipple impact [files...] [--json]` | Map changed files to the tests likely to be affected via test naming conventions and the dependency graph (also the `test_impact` tool) |
+| `tipple hotspots [path] [--days N] [--limit N] [--json]` | Rank source files by churn times cyclomatic complexity from git history (also the `hotspots` tool) |
 | `tipple update [--check]` | Check GitHub Releases, download with SHA256SUMS verification, stage, atomically apply, and verify health (restores backup on failure) |
 | `tipple completions <shell>` | Generate bash/zsh/fish completions |
 | `tipple man [command...] [--dir <path>] [--list]` | Print or install roff man pages for `tipple` and every subcommand |
@@ -203,6 +204,7 @@ writes `config.toml` for you.
   [docs/shell.md](docs/shell.md).
 - Repo map: `repo_map` tool, `tipple map`, and the TUI Map panel tab list each supported source file's symbols and resolved dependencies, ranked by dependency centrality (PageRank over the file graph); see [docs/repo-map.md](docs/repo-map.md).
 - Test-impact mapping: `test_impact` tool and `tipple impact [files...] [--json]` map changed files to the tests likely affected by naming convention (Rust, TypeScript/JavaScript, Python, Go) and by the dependency graph; see [docs/test-impact.md](docs/test-impact.md).
+- Hotspot analysis: `hotspots` tool and `tipple hotspots [path] [--days N] [--limit N] [--json]` rank source files by git churn times tree-sitter cyclomatic complexity; see [docs/hotspots.md](docs/hotspots.md).
 - Structural search and AST edits: `ast_search` (tree-sitter queries across
   Rust, TypeScript/JavaScript, Python, and Go) and `ast_edit` (capture-based
   replacements and identifier renames with preview), see
@@ -458,6 +460,7 @@ markdown answer.
 - [CHANGELOG.md](CHANGELOG.md) — what shipped in 0.0.1
 - [docs/install.md](docs/install.md), [docs/architecture.md](docs/architecture.md),
 - [docs/repo-map.md](docs/repo-map.md) — repository map: symbols, dependency graph, ranking, tool, CLI, and TUI panel
+- [docs/hotspots.md](docs/hotspots.md) — hotspot analysis: churn and complexity scoring, tool, and CLI
   [docs/security.md](docs/security.md), [docs/tui-design.md](docs/tui-design.md)
 
 ## Safeguard
