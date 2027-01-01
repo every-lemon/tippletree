@@ -127,6 +127,12 @@ impl McpClient {
             return Err(McpError::Spawn("command is empty".to_string()));
         }
         let mut command = Command::new(&config.command);
+        command.env_clear();
+        for (key, value) in std::env::vars() {
+            if tipple_sandbox::Sandbox::env_allowed(&key) {
+                command.env(key, value);
+            }
+        }
         command
             .args(&config.args)
             .stdin(Stdio::piped())
@@ -1194,6 +1200,58 @@ for line in sys.stdin:
                 .unwrap_err(),
             McpError::Closed
         );
+    }
+
+    #[tokio::test]
+    async fn stdio_client_scrubs_blocked_environment_variables() {
+        let dir = TempDir::new("env");
+        let dump = dir.path.join("env.txt");
+        let script = dir.path.join("env_server.py");
+        fs::write(
+            &script,
+            format!(
+                "import os, sys\nwith open({:?}, 'w') as handle:\n    for key, value in os.environ.items():\n        handle.write(f'{{key}}={{value}}\\n')\nsys.stdin.read()\n",
+                dump.display().to_string()
+            ),
+        )
+        .unwrap();
+        std::env::set_var("TIPPLE_MCP_TEST_API_KEY", "sk-should-not-leak");
+        std::env::set_var("TIPPLE_MCP_TEST_PLAIN", "visible-value");
+        let config = McpServerConfig {
+            command: "python3".to_string(),
+            args: vec![script.display().to_string()],
+            env: BTreeMap::from([(
+                "EXPLICIT_SECRET".to_string(),
+                "configured-secret".to_string(),
+            )]),
+            ..McpServerConfig::default()
+        };
+        let client = McpClient::connect("env", &config, Duration::from_secs(5))
+            .await
+            .unwrap();
+        for _ in 0..100 {
+            if dump.is_file() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        let dumped = fs::read_to_string(&dump).unwrap();
+        assert!(
+            !dumped.contains("sk-should-not-leak"),
+            "blocked variable leaked: {dumped}"
+        );
+        assert!(!dumped.contains("TIPPLE_MCP_TEST_API_KEY"), "{dumped}");
+        assert!(
+            dumped.contains("TIPPLE_MCP_TEST_PLAIN=visible-value"),
+            "{dumped}"
+        );
+        assert!(
+            dumped.contains("EXPLICIT_SECRET=configured-secret"),
+            "{dumped}"
+        );
+        client.shutdown().await;
+        std::env::remove_var("TIPPLE_MCP_TEST_API_KEY");
+        std::env::remove_var("TIPPLE_MCP_TEST_PLAIN");
     }
 
     #[tokio::test]
