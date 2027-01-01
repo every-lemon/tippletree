@@ -91,11 +91,18 @@ decision = "deny"
 | `name` | optional rule label used in messages and the dry run |
 | `reason` | optional explanation printed with the decision |
 
-Rules are evaluated for every read, write, and exec tool call. A matching
-`deny` rule always wins over a matching `allow` rule; when no rule matches, the
-normal permission defaults apply. Paths are normalized against the workspace
-root (so `./src/../src/lib.rs` and `/abs/path/to/workspace/src/lib.rs` both
-match `src/**`). Invalid rules are reported by `tipple config validate`.
+Rules are evaluated for every read, write, and exec tool call. Git tools are
+mapped to their equivalent command and paths: `git_sync` (`push`/`pull`/`fetch`),
+`git_commit`, `git_merge`, `git_rebase`, `git_stash`, `git_tag`, `git_branch`,
+`git_remote`, `git_worktree`, `git_reset`, and `git_stage` are checked against
+`exec` rules with targets like `git push` or `git commit`, and the `paths` of
+`git_stage` / `git_reset` are checked against `write` rules; read-only git
+tools (`git_status`, `git_diff`, `git_log`, `git_blame`) map to `read` rules
+against the workspace root. A matching `deny` rule always wins over a matching
+`allow` rule; when no rule matches, the normal permission defaults apply.
+Paths are normalized against the workspace root (so `./src/../src/lib.rs` and
+`/abs/path/to/workspace/src/lib.rs` both match `src/**`). Invalid rules are
+reported by `tipple config validate`.
 
 Dry-run an action against the configured rules:
 

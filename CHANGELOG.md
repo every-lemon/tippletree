@@ -4,6 +4,12 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- Policy rules for git tools: git tools now map to policy actions, with
+  `git_sync`/`git_commit`/`git_merge`/`git_rebase`/`git_stash`/`git_tag`/
+  `git_branch`/`git_remote`/`git_worktree`/`git_reset`/`git_stage` checked as
+  their equivalent commands, `git_stage` and `git_reset` paths checked against
+  write rules, and read-only git tools mapped to read rules.
+
 - Release pre-flight checks: `tipple release` planning now rejects an empty
   commit range, an existing target tag, and a requested version that is not
   greater than the current one, before `--apply` writes the manifest,

@@ -229,6 +229,21 @@ impl PolicyRuleSet {
         if self.rules.is_empty() {
             return None;
         }
+        if let Some(evaluations) = self.evaluate_git_tool(tool, args, root) {
+            if let Some(denied) = evaluations.iter().find(|evaluation| evaluation.denied()) {
+                return Some(denied.clone());
+            }
+            if let Some(ask) = evaluations
+                .iter()
+                .find(|evaluation| evaluation.decision == Some(PolicyDecision::Ask))
+            {
+                return Some(ask.clone());
+            }
+            if evaluations.iter().all(|evaluation| evaluation.allowed()) {
+                return evaluations.into_iter().next();
+            }
+            return None;
+        }
         let action = tool_action(tool, args)?;
         if tool == "apply_patch" || tool == "patch" {
             let patch = args.get("patch").and_then(Value::as_str)?;
@@ -251,6 +266,125 @@ impl PolicyRuleSet {
         let target = tool_target(tool, args)?;
         Some(self.evaluate(action, &target, root))
     }
+
+    fn evaluate_git_tool(
+        &self,
+        tool: &str,
+        args: &Value,
+        root: &Path,
+    ) -> Option<Vec<PolicyEvaluation>> {
+        if !tool.starts_with("git_") {
+            return None;
+        }
+        if matches!(tool, "git_status" | "git_diff" | "git_log" | "git_blame") {
+            return Some(vec![self.evaluate(PolicyAction::Read, ".", root)]);
+        }
+        let mut evaluations = Vec::new();
+        for command in git_exec_targets(tool, args) {
+            evaluations.push(self.evaluate(PolicyAction::Exec, &command, root));
+        }
+        for path in git_write_paths(tool, args) {
+            evaluations.push(self.evaluate(PolicyAction::Write, &path, root));
+        }
+        if evaluations.is_empty() {
+            return None;
+        }
+        Some(evaluations)
+    }
+}
+
+fn string_arg<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
+    args.get(key).and_then(Value::as_str)
+}
+
+fn git_exec_targets(tool: &str, args: &Value) -> Vec<String> {
+    let action = string_arg(args, "action").unwrap_or("");
+    let command = match tool {
+        "git_sync" => match action {
+            "fetch" => "git fetch",
+            "pull" => "git pull",
+            "push" => "git push",
+            _ => return Vec::new(),
+        },
+        "git_merge" => match action {
+            "abort" => "git merge --abort",
+            "status" => "git merge --status",
+            _ => "git merge",
+        },
+        "git_rebase" => match action {
+            "continue" => "git rebase --continue",
+            "abort" => "git rebase --abort",
+            "status" => "git rebase --status",
+            _ => "git rebase",
+        },
+        "git_stage" => match action {
+            "unstage" => "git restore --staged",
+            _ => "git add",
+        },
+        "git_commit" => {
+            if args.get("amend").and_then(Value::as_bool).unwrap_or(false) {
+                "git commit --amend"
+            } else {
+                "git commit"
+            }
+        }
+        "git_reset" => match action {
+            "restore-staged" => "git restore --staged",
+            "restore-worktree" => "git restore",
+            _ => "git reset",
+        },
+        "git_stash" => match action {
+            "list" => "git stash list",
+            "pop" => "git stash pop",
+            "apply" => "git stash apply",
+            "drop" => "git stash drop",
+            "clear" => "git stash clear",
+            _ => "git stash push",
+        },
+        "git_tag" => match action {
+            "list" => "git tag",
+            "delete" => "git tag -d",
+            _ => "git tag",
+        },
+        "git_branch" => match action {
+            "switch" => "git checkout",
+            "delete" => "git branch -d",
+            "rename" => "git branch -m",
+            _ => "git branch",
+        },
+        "git_remote" => match action {
+            "add" => "git remote add",
+            "remove" => "git remote remove",
+            "rename" => "git remote rename",
+            _ => "git remote",
+        },
+        "git_worktree" => match action {
+            "add" => "git worktree add",
+            "remove" => "git worktree remove",
+            _ => "git worktree list",
+        },
+        "git_pr" => "gh pr create",
+        "git_cherry_pick" => "git cherry-pick",
+        "git_stack" => "git stack",
+        _ => return Vec::new(),
+    };
+    vec![command.to_string()]
+}
+
+fn git_write_paths(tool: &str, args: &Value) -> Vec<String> {
+    if !matches!(tool, "git_stage" | "git_reset") {
+        return Vec::new();
+    }
+    args.get("paths")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 struct Candidates {
@@ -413,6 +547,43 @@ mod tests {
 
     fn root() -> PathBuf {
         PathBuf::from("/workspace/project")
+    }
+
+    #[test]
+    fn git_tools_are_checked_against_exec_and_write_rules() {
+        let rules = PolicyRuleSet::from_config(&[
+            config("exec", "git push*", "deny"),
+            config("write", "secrets/**", "deny"),
+        ])
+        .unwrap();
+        let push = rules
+            .evaluate_tool("git_sync", &json!({"action": "push"}), &root())
+            .unwrap();
+        assert!(push.denied(), "{}", push.explanation);
+        assert_eq!(push.action, PolicyAction::Exec);
+        let fetch = rules.evaluate_tool("git_sync", &json!({"action": "fetch"}), &root());
+        assert!(fetch.map(|evaluation| !evaluation.denied()).unwrap_or(true));
+
+        let staged = rules
+            .evaluate_tool(
+                "git_stage",
+                &json!({"action": "stage", "paths": ["secrets/token.txt", "src/lib.rs"]}),
+                &root(),
+            )
+            .unwrap();
+        assert!(staged.denied(), "{}", staged.explanation);
+        assert_eq!(staged.action, PolicyAction::Write);
+
+        let commit = rules
+            .evaluate_tool("git_commit", &json!({"message": "x"}), &root())
+            .unwrap();
+        assert!(!commit.denied());
+        assert_eq!(commit.action, PolicyAction::Exec);
+
+        let status = rules
+            .evaluate_tool("git_status", &json!({}), &root())
+            .unwrap();
+        assert_eq!(status.action, PolicyAction::Read);
     }
 
     #[test]
