@@ -3850,14 +3850,6 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
     }
 
     if state.help_open {
-        let help_area = animated_rect(area, 62, 20, progress);
-        frame.render_widget(Clear, help_area);
-        let block = Block::bordered()
-            .border_style(Style::default().fg(fade_color(theme.accent, progress)))
-            .title(Span::styled(
-                " Help ",
-                overlay_title_style(progress, theme.accent),
-            ));
         let entries = [
             ("Enter", "send prompt (or pick command)"),
             ("Shift+Enter", "insert newline"),
@@ -3892,29 +3884,69 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
             ("Esc", "clear, interrupt, then quit"),
             ("Ctrl+C", "cancel turn, press twice to quit"),
         ];
-        let mut lines: Vec<Line> = Vec::new();
+        let width = area.width.saturating_sub(4).clamp(24, 76);
+        let key_width = entries
+            .iter()
+            .map(|(key, _)| key.chars().count())
+            .max()
+            .unwrap_or(8)
+            .min(16);
+        let inner_width = width.saturating_sub(2) as usize;
+        let description_width = inner_width.saturating_sub(key_width + 3).max(8);
+        let mut body: Vec<Line> = Vec::new();
         for (key, description) in entries {
-            lines.push(Line::from(vec![
-                Span::styled(format!("  {key:<16}"), Style::default().fg(theme.accent)),
-                Span::styled(
-                    description.to_string(),
-                    Style::default().fg(theme.foreground),
-                ),
-            ]));
+            let wrapped = wrap_text(description, description_width);
+            for (index, chunk) in wrapped.into_iter().enumerate() {
+                if index == 0 {
+                    body.push(Line::from(vec![
+                        Span::styled(
+                            format!("  {key:<key_width$} "),
+                            Style::default().fg(theme.accent),
+                        ),
+                        Span::styled(chunk, Style::default().fg(theme.foreground)),
+                    ]));
+                } else {
+                    body.push(Line::from(Span::styled(
+                        format!("  {:<key_width$} {}", "", chunk),
+                        Style::default().fg(theme.foreground),
+                    )));
+                }
+            }
         }
-        lines.push(Line::from(""));
-        lines.push(Line::from(Span::styled(
-            format!(
-                "  Commands: {}",
-                COMMANDS
-                    .iter()
-                    .map(|(name, _)| *name)
-                    .collect::<Vec<_>>()
-                    .join("  ")
-            ),
-            Style::default().fg(theme.muted),
-        )));
-        frame.render_widget(Paragraph::new(lines).block(block), help_area);
+        body.push(Line::from(""));
+        let commands = format!(
+            "  Commands: {}",
+            COMMANDS
+                .iter()
+                .map(|(name, _)| *name)
+                .collect::<Vec<_>>()
+                .join("  ")
+        );
+        for chunk in wrap_text(commands.trim_start(), inner_width.saturating_sub(2)) {
+            body.push(Line::from(Span::styled(
+                format!("  {chunk}"),
+                Style::default().fg(theme.muted),
+            )));
+        }
+        let max_rows = area.height.saturating_sub(2) as usize;
+        if body.len() > max_rows && max_rows > 1 {
+            let hidden = body.len() + 1 - max_rows;
+            body.truncate(max_rows - 1);
+            body.push(Line::from(Span::styled(
+                format!("  … {hidden} more lines — resize terminal for the rest"),
+                Style::default().fg(theme.muted),
+            )));
+        }
+        let height = (body.len() as u16 + 2).clamp(4, area.height);
+        let help_area = animated_rect(area, width, height, progress);
+        frame.render_widget(Clear, help_area);
+        let block = Block::bordered()
+            .border_style(Style::default().fg(fade_color(theme.accent, progress)))
+            .title(Span::styled(
+                " Help ",
+                overlay_title_style(progress, theme.accent),
+            ));
+        frame.render_widget(Paragraph::new(body).block(block), help_area);
     }
 
     if let Some(overlay) = &state.permissions_overlay {
@@ -5022,9 +5054,28 @@ mod tests {
 
         state.visual = None;
         state.help_open = true;
-        let help = render(&mut state, 40, 20);
-        assert!(help.contains("Ctrl+Shift+E"), "help explain row: {help}");
-        assert!(help.contains("b / B"), "help bookmark row: {help}");
+        let narrow_help = render(&mut state, 40, 20);
+        assert!(
+            narrow_help.contains("send prompt"),
+            "help first row: {narrow_help}"
+        );
+        assert!(
+            narrow_help.contains("pick command)"),
+            "wrapped description clipped: {narrow_help}"
+        );
+        assert!(
+            narrow_help.contains("more lines"),
+            "missing overflow hint: {narrow_help}"
+        );
+        let wide_help = render(&mut state, 90, 40);
+        assert!(
+            wide_help.contains("Ctrl+Shift+E"),
+            "help explain row: {wide_help}"
+        );
+        assert!(
+            wide_help.contains("b / B"),
+            "help bookmark row: {wide_help}"
+        );
     }
 
     #[test]
