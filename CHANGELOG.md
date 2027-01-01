@@ -8,6 +8,11 @@ First release of TippleTree, a terminal coding agent.
   commit range, an existing target tag, and a requested version that is not
   greater than the current one, before `--apply` writes the manifest,
   changelog, or a release commit.
+- HTTP client tool: `http_request` builds an API call (method, URL, query,
+  headers, JSON/form/text body, timeout, redirect control) with auth resolved
+  from `env:NAME` or `[secrets] refs` references (bearer, basic, custom header),
+  returning status, headers, and a size-capped body with resolved secrets and
+  sensitive headers redacted to `***`; documented in docs/http-client.md.
 
 - Shell allowlist mode for policy rules: `[policy] shell_allowlist_mode = true` with `shell_allowlist` command prefixes or glob patterns lets listed shell commands run without asking while everything else asks, with explicit denies still winning, conservative handling of env assignments, pipelines, subshells, and sudo, and dry-run explanations naming the matched entry.
 - SQL tool `indexes` action: lists each index with its table, name,
@@ -31,6 +36,7 @@ First release of TippleTree, a terminal coding agent.
   the related docs pages, and `tipple init` prints where to find them.
 
 ### CLI
+- Browser DevTools connect timeouts: the websocket client bounds the TCP connect and the HTTP upgrade handshake at five seconds each, so an endpoint that accepts the socket and never replies fails with `browser connection failed: timed out` or `browser handshake timed out` instead of hanging the browser tool.
 - Golden eval suite: `tipple eval run golden --demo` adds deterministic offline tasks for compaction preview, session replay export, the review-first `patch` tool, persistent `kernel` sessions, the failure ladder, review-bot fan-out through a local mock provider, and `tipple impact` test selection.
 - Windows release asset staging: `tipple update` recognizes the `tipple-windows-x86_64.zip` asset, extracts `tipple.exe` from the zip instead of staging the archive bytes as the binary, and still reads the `tipple` entry from `.tar.gz`/`.tgz` archives.
 - Policy rules cover the `ast_edit` tool (write rules for edits, read rules for previews unless `write` is false), and `notebook` reads map to read rules while execute and write-back map to write rules.
