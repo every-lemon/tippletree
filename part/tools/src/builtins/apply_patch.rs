@@ -100,36 +100,36 @@ fn parse_patch(text: &str) -> Result<Vec<PatchFile>, String> {
                     parse_hunk_header(raw_lines[index])?;
                 index += 1;
                 let mut lines = Vec::new();
+                let mut old_seen = 0usize;
+                let mut new_seen = 0usize;
                 while index < raw_lines.len() {
                     let hunk_line = raw_lines[index];
-                    if hunk_line.starts_with("@@ ")
-                        || hunk_line.starts_with("--- ")
+                    if (old_seen >= old_count && new_seen >= new_count)
+                        || hunk_line.starts_with("@@ ")
                         || hunk_line.starts_with("diff --git ")
                     {
                         break;
                     }
                     if let Some(rest) = hunk_line.strip_prefix('+') {
                         lines.push(HunkLine::Add(rest.to_string()));
+                        new_seen += 1;
                     } else if let Some(rest) = hunk_line.strip_prefix('-') {
                         lines.push(HunkLine::Remove(rest.to_string()));
+                        old_seen += 1;
                     } else if let Some(rest) = hunk_line.strip_prefix(' ') {
                         lines.push(HunkLine::Context(rest.to_string()));
+                        old_seen += 1;
+                        new_seen += 1;
                     } else if hunk_line.is_empty() {
                         lines.push(HunkLine::Context(String::new()));
+                        old_seen += 1;
+                        new_seen += 1;
                     } else {
                         return Err(format!("invalid hunk line: {hunk_line}"));
                     }
                     index += 1;
                 }
-                let old_actual = lines
-                    .iter()
-                    .filter(|line| matches!(line, HunkLine::Context(_) | HunkLine::Remove(_)))
-                    .count();
-                let new_actual = lines
-                    .iter()
-                    .filter(|line| matches!(line, HunkLine::Context(_) | HunkLine::Add(_)))
-                    .count();
-                if old_actual != old_count || new_actual != new_count {
+                if old_seen != old_count || new_seen != new_count {
                     return Err(format!(
                         "hunk line counts do not match header (-{old_count} +{new_count})"
                     ));
@@ -375,6 +375,22 @@ mod tests {
         let output = tool.execute(json!({"patch": delete}), &ctx).await.unwrap();
         assert!(output.content.contains("deleted new.txt"));
         assert!(!dir.join("new.txt").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn removes_lines_that_start_with_double_dash() {
+        let dir = temp_dir("dashes");
+        let file = dir.join("notes.md");
+        fs::write(&file, "intro\n-- a comment\n---\noutro\n").unwrap();
+        let tool = ApplyPatchTool;
+        let ctx = ToolContext::new(&dir);
+        let patch =
+            "--- a/notes.md\n+++ b/notes.md\n@@ -1,4 +1,2 @@\n intro\n--- a comment\n----\n outro\n";
+        let output = tool.execute(json!({"patch": patch}), &ctx).await.unwrap();
+        assert!(!output.is_error);
+        assert!(output.content.contains("updated notes.md"));
+        assert_eq!(fs::read_to_string(&file).unwrap(), "intro\noutro\n");
         let _ = fs::remove_dir_all(&dir);
     }
 
