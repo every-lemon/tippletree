@@ -4,6 +4,10 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- Worklog reads now skip a malformed or torn line in `entries.jsonl` instead
+  of failing the whole read, matching the usage ledger and session store; the
+  active timer still reports a corrupt state.
+
 - `[[lsp.server]]` config entries are now honoured: the documented alias maps
   to `lsp.servers` instead of being silently ignored, and examples/config.toml
   covers every current config section (review_bots, routing, lsp, marketplace,
