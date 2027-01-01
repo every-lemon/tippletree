@@ -96,7 +96,14 @@ shell = "ask"
 [tools.rules.write]
 "src/**" = "allow"
 "**" = "ask"
+
+[tools.rules.shell]
+"cargo *" = "allow"
 ```
+
+The approval overlay's `a` ("always allow this pattern") appends a matching
+allow rule here and saves the config; `/permissions` in the TUI can cycle rule
+decisions or remove session-only grants.
 
 #### Custom tools: `[tools.custom.<name>]`
 

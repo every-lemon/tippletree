@@ -1690,8 +1690,50 @@ fn draw_approval_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
         return;
     };
     let progress = state.overlay_progress();
-    let width = area.width.saturating_sub(6).min(66);
-    let height = 9.min(area.height);
+    let risk = crate::permissions::risk_for(&prompt.tool);
+    let risk_color = match risk {
+        crate::permissions::RISK_EXEC => theme.error,
+        crate::permissions::RISK_WRITE => theme.warning,
+        crate::permissions::RISK_NETWORK => theme.accent,
+        _ => theme.success,
+    };
+    let pattern = crate::permissions::suggest_pattern(&prompt.tool, &prompt.input);
+    let details = crate::permissions::argument_details(&prompt.tool, &prompt.input);
+    let width = area.width.saturating_sub(6).min(74);
+    let wrap_width = width.saturating_sub(4).max(8) as usize;
+    let mut detail_lines: Vec<Line<'static>> = Vec::new();
+    for (label, value) in details.iter().take(4) {
+        let label_width = label.chars().count() + 2;
+        let wrapped = wrap_text(value, wrap_width.saturating_sub(label_width).max(8));
+        for (index, chunk) in wrapped.into_iter().take(3).enumerate() {
+            if index == 0 {
+                detail_lines.push(Line::from(vec![
+                    Span::styled(
+                        format!("  {label}: "),
+                        Style::default().fg(theme.muted),
+                    ),
+                    Span::styled(chunk, Style::default().fg(theme.foreground)),
+                ]));
+            } else {
+                detail_lines.push(Line::from(Span::styled(
+                    format!("  {}{chunk}", " ".repeat(label_width)),
+                    Style::default().fg(theme.foreground),
+                )));
+            }
+        }
+    }
+    if detail_lines.is_empty() {
+        detail_lines.push(Line::from(Span::styled(
+            format!(
+                "  {}",
+                crate::permissions::compact_input(&prompt.input, 120)
+            ),
+            Style::default().fg(theme.foreground),
+        )));
+    }
+    let height = (detail_lines.len() as u16 + 10)
+        .clamp(12, 18)
+        .min(area.height);
     let overlay = animated_rect(area, width, height, progress);
     frame.render_widget(Clear, overlay);
     let block = Block::bordered()
@@ -1700,29 +1742,81 @@ fn draw_approval_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
             " Permission required ",
             overlay_title_style(progress, theme.warning),
         ));
-    let wrapped_input = wrap_text(&prompt.input, width.saturating_sub(4).max(8) as usize);
     let mut lines: Vec<Line<'static>> = Vec::new();
     lines.push(Line::from(vec![
         Span::styled("tool: ", Style::default().fg(theme.muted)),
         Span::styled(
             prompt.tool.clone(),
-            Style::default().fg(theme.warning).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(theme.warning)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled("  ", Style::default()),
+        Span::styled(
+            format!(" {risk} "),
+            Style::default()
+                .fg(theme.background)
+                .bg(risk_color)
+                .add_modifier(Modifier::BOLD),
         ),
     ]));
-    for preview in wrapped_input.into_iter().take(2) {
-        lines.push(Line::from(Span::styled(
-            format!("  {preview}"),
-            Style::default().fg(theme.foreground),
-        )));
-    }
+    lines.extend(detail_lines);
     lines.push(Line::from(""));
     lines.push(Line::from(vec![
-        Span::styled("  y ", Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            "always allow grants: ",
+            Style::default().fg(theme.muted),
+        ),
+        Span::styled(
+            format!("{}: {pattern}", prompt.tool),
+            Style::default()
+                .fg(theme.accent)
+                .add_modifier(Modifier::BOLD),
+        ),
+    ]));
+    lines.push(Line::from(""));
+    lines.push(Line::from(vec![
+        Span::styled(
+            "  y ",
+            Style::default()
+                .fg(theme.accent)
+                .add_modifier(Modifier::BOLD),
+        ),
         Span::styled("allow once   ", Style::default().fg(theme.foreground)),
-        Span::styled("a ", Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)),
-        Span::styled("always allow   ", Style::default().fg(theme.foreground)),
-        Span::styled("n ", Style::default().fg(theme.accent).add_modifier(Modifier::BOLD)),
+        Span::styled(
+            "a ",
+            Style::default()
+                .fg(theme.accent)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled("always allow this pattern   ", Style::default().fg(theme.foreground)),
+        Span::styled(
+            "d ",
+            Style::default()
+                .fg(theme.accent)
+                .add_modifier(Modifier::BOLD),
+        ),
         Span::styled("deny", Style::default().fg(theme.foreground)),
+    ]));
+    lines.push(Line::from(vec![
+        Span::styled(
+            "  Enter ",
+            Style::default()
+                .fg(theme.accent)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled("deny   ", Style::default().fg(theme.foreground)),
+        Span::styled(
+            "Esc ",
+            Style::default()
+                .fg(theme.accent)
+                .add_modifier(Modifier::BOLD),
+        ),
+        Span::styled("deny", Style::default().fg(theme.foreground)),
+        Span::styled(
+            "   · never defaults to allow",
+            Style::default().fg(theme.muted),
+        ),
     ]));
     frame.render_widget(Paragraph::new(lines).block(block), overlay);
 }
@@ -2473,6 +2567,95 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
             Style::default().fg(theme.muted),
         )));
         frame.render_widget(Paragraph::new(lines).block(block), help_area);
+    }
+
+    if let Some(overlay) = &state.permissions_overlay {
+        let rows = if state.permissions.is_empty() {
+            1
+        } else {
+            state.permissions.len().clamp(1, 12) as u16
+        };
+        let height = (rows + 6).min(area.height);
+        let width = area.width.saturating_sub(8).min(84);
+        let overlay_area = animated_rect(area, width, height, progress);
+        frame.render_widget(Clear, overlay_area);
+        let block = Block::bordered()
+            .border_style(Style::default().fg(fade_color(theme.accent, progress)))
+            .title(Span::styled(
+                " Permissions ",
+                overlay_title_style(progress, theme.accent),
+            ));
+        let mut lines: Vec<Line<'static>> = Vec::new();
+        lines.push(Line::from(Span::styled(
+            "  config rules persist · session grants reset on a new session",
+            Style::default().fg(theme.muted),
+        )));
+        lines.push(Line::from(Span::styled(
+            "  source    decision  tool        pattern",
+            Style::default().fg(theme.muted),
+        )));
+        if state.permissions.is_empty() {
+            lines.push(Line::from(Span::styled(
+                "  no rules yet — approve a tool with `a` to persist an allow rule",
+                Style::default().fg(theme.muted),
+            )));
+        }
+        let selected = overlay
+            .selected
+            .min(state.permissions.len().saturating_sub(1));
+        let max_rows = height.saturating_sub(6).max(1) as usize;
+        let offset = if selected >= max_rows {
+            selected + 1 - max_rows
+        } else {
+            0
+        };
+        for (index, entry) in state
+            .permissions
+            .iter()
+            .enumerate()
+            .skip(offset)
+            .take(max_rows)
+        {
+            let is_selected = index == selected;
+            let base_style = if is_selected {
+                Style::default()
+                    .fg(theme.selected_fg)
+                    .bg(theme.accent)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(theme.foreground)
+            };
+            let decision_color = match entry.decision.as_str() {
+                "allow" => theme.success,
+                "ask" => theme.warning,
+                _ => theme.error,
+            };
+            let decision_style = if is_selected {
+                base_style
+            } else {
+                Style::default().fg(decision_color)
+            };
+            let marker = if is_selected { "▸ " } else { "  " };
+            lines.push(Line::from(vec![
+                Span::styled(format!("  {marker}"), base_style),
+                Span::styled(format!("{:<9} ", entry.source), base_style),
+                Span::styled(format!("{:<8} ", entry.decision), decision_style),
+                Span::styled(format!("{:<11} ", entry.tool), base_style),
+                Span::styled(entry.pattern.clone(), base_style),
+            ]));
+        }
+        if let Some(message) = &overlay.message {
+            lines.push(Line::from(Span::styled(
+                format!("  {message}"),
+                Style::default().fg(theme.warning),
+            )));
+        }
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            "  Enter toggle decision · d remove session grant · r refresh · Esc close",
+            Style::default().fg(theme.muted),
+        )));
+        frame.render_widget(Paragraph::new(lines).block(block), overlay_area);
     }
 
     if let Some(overlay) = &state.memory_overlay {
@@ -3768,6 +3951,67 @@ mod tests {
         });
         let text = render(&mut state, 120, 34);
         assert!(text.contains("2 entries"));
+    }
+
+    #[test]
+    fn approval_overlay_shows_args_risk_badge_and_pattern() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(crate::state::AppEvent::PermissionRequested {
+            request_id: 1,
+            tool: "shell".to_string(),
+            input: r#"{"command":"cargo test --workspace"}"#.to_string(),
+        }));
+        let text = render(&mut state, 140, 36);
+        assert!(text.contains("Permission required"));
+        assert!(text.contains("shell"));
+        assert!(text.contains("exec"));
+        assert!(text.contains("command: cargo test --workspace"));
+        assert!(text.contains("always allow grants: shell: cargo *"));
+        assert!(text.contains("allow once"));
+        assert!(text.contains("always allow this pattern"));
+        assert!(text.contains("deny"));
+        assert!(text.contains("never defaults to allow"));
+        state.apply(Event::App(crate::state::AppEvent::PermissionRequested {
+            request_id: 2,
+            tool: "read".to_string(),
+            input: r#"{"path":"src/lib.rs"}"#.to_string(),
+        }));
+        let text = render(&mut state, 140, 36);
+        assert!(text.contains("read"));
+        assert!(text.contains("path: src/lib.rs"));
+        assert!(text.contains("read: src/lib.rs"));
+    }
+
+    #[test]
+    fn permissions_overlay_renders_rules_and_grants() {
+        let mut state = TuiState::new();
+        state.permissions_overlay = Some(crate::state::PermissionsOverlay {
+            selected: 0,
+            message: None,
+        });
+        state.permissions = vec![
+            crate::state::PermissionEntry {
+                tool: "shell".to_string(),
+                pattern: "cargo *".to_string(),
+                decision: "allow".to_string(),
+                source: "config".to_string(),
+            },
+            crate::state::PermissionEntry {
+                tool: "write".to_string(),
+                pattern: "src/lib.rs".to_string(),
+                decision: "deny".to_string(),
+                source: "session".to_string(),
+            },
+        ];
+        let text = render(&mut state, 140, 36);
+        assert!(text.contains("Permissions"));
+        assert!(text.contains("config rules persist"));
+        assert!(text.contains("shell"));
+        assert!(text.contains("cargo *"));
+        assert!(text.contains("write"));
+        assert!(text.contains("src/lib.rs"));
+        assert!(text.contains("session"));
+        assert!(text.contains("Enter toggle decision"));
     }
 
 }

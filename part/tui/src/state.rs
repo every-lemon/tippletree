@@ -31,11 +31,12 @@ pub const BUILTIN_AGENTS: [(&str, &str); 3] = [
 
 pub const LONG_TURN_MS: u64 = 1500;
 
-pub const COMMANDS: [(&str, &str); 23] = [
+pub const COMMANDS: [(&str, &str); 24] = [
     ("/agent", "Switch agent mode (general, plan, explore)"),
     ("/usage", "Show usage totals from the ledger"),
     ("/cwd", "Switch workspace directory"),
     ("/memory", "Show, add, or remove saved memory entries"),
+    ("/permissions", "Review and edit tool permission rules"),
     ("/skill", "Run a skill by name (prompts when omitted)"),
     ("/checkpoints", "Browse and revert file checkpoints"),
     ("/copy", "Copy the last assistant reply"),
@@ -180,6 +181,20 @@ pub struct MemoryOverlay {
     pub selected: usize,
     pub adding: Option<String>,
     pub add_scope: tipple_config::MemoryScope,
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PermissionEntry {
+    pub tool: String,
+    pub pattern: String,
+    pub decision: String,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PermissionsOverlay {
+    pub selected: usize,
     pub message: Option<String>,
 }
 
@@ -473,6 +488,7 @@ pub enum AppEvent {
         cap_micros: u64,
     },
     UsageLedger(crate::usage::UsageView),
+    PermissionsLoaded(Vec<PermissionEntry>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -513,6 +529,9 @@ pub enum Effect {
     SaveTheme { theme: String },
     RefreshUsage,
     ChangeWorkspace(String),
+    RefreshPermissions,
+    TogglePermission(PermissionEntry),
+    RemoveSessionGrant(PermissionEntry),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -623,6 +642,8 @@ pub struct TuiState {
     pub last_diagnostics: Option<crate::diagnostics::DiagnosticsSummary>,
     pub memory_overlay: Option<MemoryOverlay>,
     pub memory_entries: Vec<tipple_config::MemoryEntry>,
+    pub permissions_overlay: Option<PermissionsOverlay>,
+    pub permissions: Vec<PermissionEntry>,
 }
 
 impl Default for TuiState {
@@ -727,6 +748,8 @@ impl TuiState {
             last_diagnostics: None,
             memory_overlay: None,
             memory_entries: Vec::new(),
+            permissions_overlay: None,
+            permissions: Vec::new(),
         }
     }
 
@@ -904,6 +927,7 @@ impl TuiState {
             PaletteItem::new("cmd:/cwd", "Switch workspace", "Open the workspace picker", "/cwd", &["workspace", "cwd", "directory", "project"]),
             PaletteItem::new("model.pick", "Switch model", "Pick a provider and model", "/model", &["model", "provider", "switch"]),
             PaletteItem::new("cmd:/memory", "Memory", "Show, add, or remove saved memory entries", "/memory", &["memory", "remember", "notes", "preferences"]),
+            PaletteItem::new("cmd:/permissions", "Permissions", "Review and edit tool permission rules", "/permissions", &["permissions", "approval", "rules", "grants", "allow"]),
             PaletteItem::new("cmd:/usage", "Show usage", "Usage panel wired to the ledger", "/usage", &["usage", "cost", "spend", "tokens"]),
             PaletteItem::new("cmd:/compact", "Compact conversation", "Compact the conversation now", "/compact", &["compact", "summarize", "context"]),
             PaletteItem::new("cmd:/undo", "Undo last checkpoint", "Revert the most recent file checkpoint", "/undo", &["undo", "revert", "checkpoint"]),
@@ -1575,6 +1599,7 @@ impl TuiState {
             || self.command_palette.is_some()
             || self.workspace_picker.is_some()
             || self.memory_overlay.is_some()
+            || self.permissions_overlay.is_some()
             || self.model_picker.is_some()
             || self.help_open
             || self.session_picker.is_some()
@@ -2049,6 +2074,16 @@ impl TuiState {
             AppEvent::UsageLedger(view) => {
                 self.usage = Some(view);
             }
+            AppEvent::PermissionsLoaded(entries) => {
+                self.permissions = entries;
+                if let Some(overlay) = self.permissions_overlay.as_mut() {
+                    if self.permissions.is_empty() {
+                        overlay.selected = 0;
+                    } else {
+                        overlay.selected = overlay.selected.min(self.permissions.len() - 1);
+                    }
+                }
+            }
             AppEvent::CheckpointsReverted { count, paths } => {
                 self.checkpoints = self.checkpoints.saturating_sub(count);
                 let detail = if paths.is_empty() {
@@ -2127,6 +2162,9 @@ impl TuiState {
         }
         if self.memory_overlay.is_some() {
             return self.handle_memory_key(key);
+        }
+        if self.permissions_overlay.is_some() {
+            return self.handle_permissions_key(key);
         }
         if self.onboarding.is_some() {
             return self.handle_onboarding_key(key);
@@ -2388,6 +2426,51 @@ impl TuiState {
             _ => {}
         }
         self.onboarding = Some(onboarding);
+        Vec::new()
+    }
+
+    fn handle_permissions_key(&mut self, key: KeyEvent) -> Vec<Effect> {
+        let Some(mut overlay) = self.permissions_overlay.clone() else {
+            return Vec::new();
+        };
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => {
+                self.permissions_overlay = None;
+                return Vec::new();
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                overlay.selected = overlay.selected.saturating_sub(1);
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                if overlay.selected + 1 < self.permissions.len() {
+                    overlay.selected += 1;
+                }
+            }
+            KeyCode::Enter | KeyCode::Char(' ') | KeyCode::Char('t') => {
+                if let Some(entry) = self.permissions.get(overlay.selected).cloned() {
+                    self.permissions_overlay = Some(overlay);
+                    return vec![Effect::TogglePermission(entry)];
+                }
+                overlay.message = Some("no permission rule selected".to_string());
+            }
+            KeyCode::Char('d') | KeyCode::Delete => {
+                if let Some(entry) = self.permissions.get(overlay.selected).cloned() {
+                    if entry.source == "session" {
+                        self.permissions_overlay = Some(overlay);
+                        return vec![Effect::RemoveSessionGrant(entry)];
+                    }
+                    overlay.message = Some("only session grants can be removed".to_string());
+                } else {
+                    overlay.message = Some("no permission rule selected".to_string());
+                }
+            }
+            KeyCode::Char('r') => {
+                self.permissions_overlay = Some(overlay);
+                return vec![Effect::RefreshPermissions];
+            }
+            _ => {}
+        }
+        self.permissions_overlay = Some(overlay);
         Vec::new()
     }
 
@@ -2657,9 +2740,10 @@ impl TuiState {
             return Vec::new();
         };
         let decision = match key.code {
-            KeyCode::Char('y') | KeyCode::Char('Y') | KeyCode::Enter => ApprovalDecision::AllowOnce,
+            KeyCode::Char('y') | KeyCode::Char('Y') => ApprovalDecision::AllowOnce,
             KeyCode::Char('a') | KeyCode::Char('A') => ApprovalDecision::AlwaysAllow,
-            KeyCode::Char('n') | KeyCode::Char('N') | KeyCode::Esc => ApprovalDecision::Deny,
+            KeyCode::Char('d') | KeyCode::Char('D') | KeyCode::Char('n') | KeyCode::Char('N')
+            | KeyCode::Enter | KeyCode::Esc => ApprovalDecision::Deny,
             _ => return Vec::new(),
         };
         self.approval = None;
@@ -3116,6 +3200,13 @@ impl TuiState {
                     message: None,
                 });
                 return Vec::new();
+            }
+            "/permissions" => {
+                self.permissions_overlay = Some(PermissionsOverlay {
+                    selected: 0,
+                    message: None,
+                });
+                return vec![Effect::RefreshPermissions];
             }
             "/compact" => {
                 return vec![Effect::Compact];
@@ -3886,7 +3977,7 @@ mod tests {
         let mut state = TuiState::new();
         typed(&mut state, "/");
         assert!(state.palette_active());
-        assert_eq!(state.palette_matches().len(), 23);
+        assert_eq!(state.palette_matches().len(), 24);
         typed(&mut state, "he");
         assert_eq!(state.palette_matches().len(), 1);
         assert_eq!(state.palette_matches()[0].0, "/help");
@@ -5568,6 +5659,107 @@ mod tests {
         state.apply(key(KeyCode::Enter));
         assert!(!state.settings_open);
         assert!(state.memory_overlay.is_some());
+    }
+
+    #[test]
+    fn approval_keys_never_default_to_allow() {
+        let mut state = TuiState::new();
+        let request = |state: &mut TuiState, id: u64| {
+            state.apply(Event::App(AppEvent::PermissionRequested {
+                request_id: id,
+                tool: "shell".to_string(),
+                input: r#"{"command":"cargo test"}"#.to_string(),
+            }));
+        };
+        request(&mut state, 1);
+        assert!(state.approval.is_some());
+        assert!(state.apply(key(KeyCode::Char('x'))).is_empty());
+        assert!(state.approval.is_some());
+        assert_eq!(
+            state.apply(key(KeyCode::Char('d'))),
+            vec![Effect::Approve {
+                request_id: 1,
+                decision: ApprovalDecision::Deny
+            }]
+        );
+        request(&mut state, 2);
+        assert_eq!(
+            state.apply(key(KeyCode::Enter)),
+            vec![Effect::Approve {
+                request_id: 2,
+                decision: ApprovalDecision::Deny
+            }]
+        );
+        request(&mut state, 3);
+        assert_eq!(
+            state.apply(key(KeyCode::Esc)),
+            vec![Effect::Approve {
+                request_id: 3,
+                decision: ApprovalDecision::Deny
+            }]
+        );
+        request(&mut state, 4);
+        assert_eq!(
+            state.apply(key(KeyCode::Char('a'))),
+            vec![Effect::Approve {
+                request_id: 4,
+                decision: ApprovalDecision::AlwaysAllow
+            }]
+        );
+        request(&mut state, 5);
+        assert_eq!(
+            state.apply(key(KeyCode::Char('y'))),
+            vec![Effect::Approve {
+                request_id: 5,
+                decision: ApprovalDecision::AllowOnce
+            }]
+        );
+    }
+
+    #[test]
+    fn permissions_overlay_lists_toggles_and_removes_grants() {
+        let mut state = TuiState::new();
+        let config_entry = PermissionEntry {
+            tool: "shell".to_string(),
+            pattern: "cargo *".to_string(),
+            decision: "allow".to_string(),
+            source: "config".to_string(),
+        };
+        let session_entry = PermissionEntry {
+            tool: "write".to_string(),
+            pattern: "src/lib.rs".to_string(),
+            decision: "allow".to_string(),
+            source: "session".to_string(),
+        };
+        state.apply(Event::App(AppEvent::PermissionsLoaded(vec![
+            config_entry.clone(),
+            session_entry.clone(),
+        ])));
+        typed(&mut state, "/permissions");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(effects, vec![Effect::RefreshPermissions]);
+        assert!(state.permissions_overlay.is_some());
+        assert_eq!(state.permissions.len(), 2);
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(effects, vec![Effect::TogglePermission(config_entry.clone())]);
+        let effects = state.apply(key(KeyCode::Char('d')));
+        assert!(effects.is_empty());
+        assert_eq!(
+            state
+                .permissions_overlay
+                .as_ref()
+                .and_then(|overlay| overlay.message.as_deref()),
+            Some("only session grants can be removed")
+        );
+        state.apply(key(KeyCode::Down));
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(effects, vec![Effect::TogglePermission(session_entry.clone())]);
+        let effects = state.apply(key(KeyCode::Char('d')));
+        assert_eq!(effects, vec![Effect::RemoveSessionGrant(session_entry)]);
+        let effects = state.apply(key(KeyCode::Char('r')));
+        assert_eq!(effects, vec![Effect::RefreshPermissions]);
+        state.apply(key(KeyCode::Esc));
+        assert!(state.permissions_overlay.is_none());
     }
 
 }

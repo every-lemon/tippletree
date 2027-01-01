@@ -26,7 +26,7 @@ tipple --demo
 ```
 
 The TUI has a `/` palette (`/agent`, `/skill`, `/compact`, `/undo`,
-`/checkpoints`, `/diff`, `/copy`, `/tool`, `/export`, `/usage`, `/cwd`, `/memory`, `/model`, `/sessions`,
+`/checkpoints`, `/diff`, `/copy`, `/tool`, `/export`, `/usage`, `/cwd`, `/memory`, `/permissions`, `/model`, `/sessions`,
 `/new`, `/settings`, `/theme`, `/find`, `/mouse`, `/animations`, `/clear`,
 `/help`, `/quit`), `@` file mentions, command templates, and an `@`-mention
 context injector. `/cwd [path]` switches the workspace (starting a new session
@@ -37,7 +37,13 @@ also be started in a workspace directly with `tipple --cwd <path>`.
 `/memory` opens a small overlay listing global and project memory entries;
 press `a` to add an entry from a prompt (`Tab` toggles global/project) and `d`
 to remove the selected entry. The settings overlay shows a Memory row with the
-current entry count. Press `Ctrl+P` (or the leader chord `Ctrl+X` then `p`) to
+current entry count. The approval overlay shows the tool, concrete arguments,
+a risk badge (`read`, `write`, `exec`, `network`), and the pattern that `a`
+would persist (`y` allows once, `a` allows and saves that pattern to
+`[tools] rules`, `d` / `Enter` / `Esc` deny; there is no default allow).
+`/permissions` lists active config rules and session grants with tool, pattern,
+decision and source; `Enter` cycles a decision, `d` removes a session grant
+(session grants reset on a new session, config rules persist). Press `Ctrl+P` (or the leader chord `Ctrl+X` then `p`) to
 open the command palette: a fuzzy, recently-used-first list of app actions
 such as new/switch/search sessions, export, model switching, agents, skills,
 themes, side-panel tabs, and keybinding help. Each entry shows a short

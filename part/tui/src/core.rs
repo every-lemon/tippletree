@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -19,8 +19,8 @@ use tipple_tools::{
 };
 
 use crate::state::{
-    AppEvent, ApprovalDecision, CheckpointEntry, ModelOption, RestoredMessage, Role, SessionEntry,
-    SessionSearchEntry,
+    AppEvent, ApprovalDecision, CheckpointEntry, ModelOption, PermissionEntry, RestoredMessage,
+    Role, SessionEntry, SessionSearchEntry,
 };
 
 pub const MAX_TOOL_OUTPUT: usize = 4000;
@@ -56,13 +56,15 @@ pub enum CoreCommand {
         theme: String,
     },
     ChangeWorkspace(String),
+    RefreshPermissions,
+    TogglePermission(PermissionEntry),
+    RemoveSessionGrant(PermissionEntry),
     Quit,
 }
 
 pub struct ApprovalState {
     next_id: AtomicU64,
     events: std::sync::mpsc::Sender<AppEvent>,
-    allowed: Mutex<HashSet<String>>,
     pending: Mutex<HashMap<u64, oneshot::Sender<ApprovalDecision>>>,
 }
 
@@ -71,7 +73,6 @@ impl ApprovalState {
         Self {
             next_id: AtomicU64::new(1),
             events,
-            allowed: Mutex::new(HashSet::new()),
             pending: Mutex::new(HashMap::new()),
         }
     }
@@ -80,11 +81,10 @@ impl ApprovalState {
         let request_id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = oneshot::channel();
         self.pending.lock().unwrap().insert(request_id, tx);
-        let summary = compact_value(input, 160);
         let _ = self.events.send(AppEvent::PermissionRequested {
             request_id,
             tool: tool.to_string(),
-            input: summary,
+            input: input.to_string(),
         });
         rx
     }
@@ -95,12 +95,168 @@ impl ApprovalState {
         }
     }
 
-    fn is_allowed(&self, tool: &str) -> bool {
-        self.allowed.lock().unwrap().contains(tool)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SessionGrant {
+    tool: String,
+    pattern: String,
+    decision: Permission,
+}
+
+#[derive(Debug)]
+struct PermissionRuntime {
+    config: Config,
+    grants: Vec<SessionGrant>,
+    workspace: PathBuf,
+    config_path: PathBuf,
+}
+
+fn decision_label(permission: Permission) -> &'static str {
+    match permission {
+        Permission::Allow => "allow",
+        Permission::Ask => "ask",
+        Permission::Deny => "deny",
+    }
+}
+
+fn cycle_permission(permission: Permission) -> Permission {
+    match permission {
+        Permission::Allow => Permission::Ask,
+        Permission::Ask => Permission::Deny,
+        Permission::Deny => Permission::Allow,
+    }
+}
+
+impl PermissionRuntime {
+    fn new(config: &Config, workspace: PathBuf) -> Self {
+        Self {
+            config: config.clone(),
+            grants: Vec::new(),
+            workspace,
+            config_path: tipple_config::paths().config_file,
+        }
     }
 
-    fn allow_always(&self, tool: &str) {
-        self.allowed.lock().unwrap().insert(tool.to_string());
+    fn with_config_path(config: &Config, workspace: PathBuf, config_path: PathBuf) -> Self {
+        Self {
+            config: config.clone(),
+            grants: Vec::new(),
+            workspace,
+            config_path,
+        }
+    }
+
+    fn persist(&self) {
+        let _ = tipple_config::save_to(&self.config, &self.config_path);
+    }
+
+    fn set_workspace(&mut self, workspace: PathBuf) {
+        self.workspace = workspace;
+    }
+
+    fn resolve(&self, tool: &str, input: &Value, fallback: Permission) -> Permission {
+        let mut config = self.config.clone();
+        for grant in &self.grants {
+            config
+                .tools
+                .rules
+                .entry(grant.tool.clone())
+                .or_default()
+                .insert(grant.pattern.clone(), grant.decision);
+        }
+        let sandbox = tipple_sandbox::Sandbox::from_config(&config, &self.workspace);
+        match sandbox.resolve_with_default(tool, input, fallback) {
+            tipple_sandbox::Decision::Allow => Permission::Allow,
+            tipple_sandbox::Decision::Ask => Permission::Ask,
+            tipple_sandbox::Decision::Deny => Permission::Deny,
+        }
+    }
+
+    fn entries(&self) -> Vec<PermissionEntry> {
+        let mut entries = Vec::new();
+        for (tool, permission) in &self.config.tools.permissions {
+            entries.push(PermissionEntry {
+                tool: tool.clone(),
+                pattern: "*".to_string(),
+                decision: decision_label(*permission).to_string(),
+                source: "config".to_string(),
+            });
+        }
+        for (tool, rules) in &self.config.tools.rules {
+            for (pattern, permission) in rules {
+                entries.push(PermissionEntry {
+                    tool: tool.clone(),
+                    pattern: pattern.clone(),
+                    decision: decision_label(*permission).to_string(),
+                    source: "config".to_string(),
+                });
+            }
+        }
+        for grant in &self.grants {
+            entries.push(PermissionEntry {
+                tool: grant.tool.clone(),
+                pattern: grant.pattern.clone(),
+                decision: decision_label(grant.decision).to_string(),
+                source: "session".to_string(),
+            });
+        }
+        entries
+    }
+
+    fn allow_pattern(&mut self, tool: &str, pattern: &str) {
+        self.config
+            .tools
+            .rules
+            .entry(tool.to_string())
+            .or_default()
+            .insert(pattern.to_string(), Permission::Allow);
+        self.grants
+            .retain(|grant| !(grant.tool == tool && grant.pattern == pattern));
+        self.grants.push(SessionGrant {
+            tool: tool.to_string(),
+            pattern: pattern.to_string(),
+            decision: Permission::Allow,
+        });
+        self.persist();
+    }
+
+    fn toggle(&mut self, entry: &PermissionEntry) -> bool {
+        if entry.source == "session" {
+            for grant in &mut self.grants {
+                if grant.tool == entry.tool && grant.pattern == entry.pattern {
+                    grant.decision = cycle_permission(grant.decision);
+                    return true;
+                }
+            }
+            return false;
+        }
+        if entry.pattern == "*" {
+            if let Some(permission) = self.config.tools.permissions.get_mut(&entry.tool) {
+                *permission = cycle_permission(*permission);
+                self.persist();
+                return true;
+            }
+        }
+        if let Some(rules) = self.config.tools.rules.get_mut(&entry.tool) {
+            if let Some(permission) = rules.get_mut(&entry.pattern) {
+                *permission = cycle_permission(*permission);
+                self.persist();
+                return true;
+            }
+        }
+        false
+    }
+
+    fn remove_grant(&mut self, entry: &PermissionEntry) -> bool {
+        let before = self.grants.len();
+        self.grants
+            .retain(|grant| !(grant.tool == entry.tool && grant.pattern == entry.pattern));
+        self.grants.len() != before
+    }
+
+    fn clear_session_grants(&mut self) {
+        self.grants.clear();
     }
 }
 
@@ -108,6 +264,7 @@ struct GatedTool {
     inner: Arc<dyn Tool>,
     permission: Permission,
     approvals: Arc<ApprovalState>,
+    permissions: Arc<Mutex<PermissionRuntime>>,
 }
 
 #[async_trait::async_trait]
@@ -125,7 +282,12 @@ impl Tool for GatedTool {
     }
 
     async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
-        match self.permission {
+        let permission = self
+            .permissions
+            .lock()
+            .map(|runtime| runtime.resolve(self.inner.name(), &input, self.permission))
+            .unwrap_or(self.permission);
+        match permission {
             Permission::Allow => self.inner.execute(input, ctx).await,
             Permission::Deny => Ok(ToolOutput::error(
                 ToolKind::Other,
@@ -133,14 +295,17 @@ impl Tool for GatedTool {
                 format!("permission denied for tool {}", self.inner.name()),
             )),
             Permission::Ask => {
-                if self.approvals.is_allowed(self.inner.name()) {
-                    return self.inner.execute(input, ctx).await;
-                }
                 let rx = self.approvals.request(self.inner.name(), &input);
                 match rx.await {
                     Ok(ApprovalDecision::AllowOnce) => self.inner.execute(input, ctx).await,
                     Ok(ApprovalDecision::AlwaysAllow) => {
-                        self.approvals.allow_always(self.inner.name());
+                        let pattern = crate::permissions::suggest_pattern(
+                            self.inner.name(),
+                            &input.to_string(),
+                        );
+                        if let Ok(mut runtime) = self.permissions.lock() {
+                            runtime.allow_pattern(self.inner.name(), &pattern);
+                        }
                         self.inner.execute(input, ctx).await
                     }
                     _ => Ok(ToolOutput::error(
@@ -155,6 +320,16 @@ impl Tool for GatedTool {
 }
 
 pub fn build_tool_registry(config: &Config, approvals: Arc<ApprovalState>) -> Arc<ToolRegistry> {
+    let workspace = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let permissions = Arc::new(Mutex::new(PermissionRuntime::new(config, workspace)));
+    build_tool_registry_with_permissions(config, approvals, permissions)
+}
+
+fn build_tool_registry_with_permissions(
+    config: &Config,
+    approvals: Arc<ApprovalState>,
+    permissions: Arc<Mutex<PermissionRuntime>>,
+) -> Arc<ToolRegistry> {
     let mut registry = ToolRegistry::new();
     for tool in all_builtin_tools() {
         let permission = permission_for_config(config, tool.name());
@@ -162,6 +337,7 @@ pub fn build_tool_registry(config: &Config, approvals: Arc<ApprovalState>) -> Ar
             inner: tool,
             permission,
             approvals: approvals.clone(),
+            permissions: permissions.clone(),
         }));
     }
     registry.set_default_permission(Permission::Allow);
@@ -355,6 +531,7 @@ struct Worker {
     custom_agents: Vec<AgentDefinition>,
     agent_warnings: Vec<String>,
     demo: bool,
+    permissions: Arc<Mutex<PermissionRuntime>>,
 }
 
 impl Worker {
@@ -370,6 +547,7 @@ impl Worker {
         }
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let approvals = Arc::new(ApprovalState::new(events.clone()));
+        let permissions = Arc::new(Mutex::new(PermissionRuntime::new(&config, cwd.clone())));
         let commands = CommandLoader::from_env(&cwd).resolver();
         let agent_report = AgentLoader::from_env(&cwd).load();
         let skills = SkillResolver::from_env(&cwd);
@@ -391,6 +569,7 @@ impl Worker {
             custom_agents: agent_report.agents,
             agent_warnings: agent_report.warnings,
             demo,
+            permissions,
         }
     }
 
@@ -560,7 +739,11 @@ impl Worker {
     }
 
     fn agent_tools(&self, name: &str) -> Arc<ToolRegistry> {
-        let base = build_tool_registry(&self.config, self.approvals.clone());
+        let base = build_tool_registry_with_permissions(
+            &self.config,
+            self.approvals.clone(),
+            self.permissions.clone(),
+        );
         let spec = self.resolve_agent_spec(name);
         let include: Option<Vec<&str>> = match &spec.allowlist {
             Some(list) => Some(list.iter().map(String::as_str).collect()),
@@ -831,6 +1014,9 @@ impl Worker {
             return;
         }
         self.cwd = resolved;
+        if let Ok(mut runtime) = self.permissions.lock() {
+            runtime.set_workspace(self.cwd.clone());
+        }
         self.session = None;
         self.history.clear();
         self.commands = CommandLoader::from_env(&self.cwd).resolver();
@@ -847,6 +1033,29 @@ impl Worker {
             "workspace · {}",
             self.cwd.display()
         )));
+    }
+
+    fn permission_entries(&self) -> Vec<PermissionEntry> {
+        self.permissions
+            .lock()
+            .map(|runtime| runtime.entries())
+            .unwrap_or_default()
+    }
+
+    fn emit_permissions(&self) {
+        self.emit(AppEvent::PermissionsLoaded(self.permission_entries()));
+    }
+
+    fn toggle_permission(&mut self, entry: &PermissionEntry) {
+        if let Ok(mut runtime) = self.permissions.lock() {
+            runtime.toggle(entry);
+        }
+    }
+
+    fn remove_session_grant(&mut self, entry: &PermissionEntry) {
+        if let Ok(mut runtime) = self.permissions.lock() {
+            runtime.remove_grant(entry);
+        }
     }
 
     fn refresh_workspace(&self) {
@@ -884,6 +1093,10 @@ impl Worker {
     fn new_session(&mut self) {
         self.session = None;
         self.history.clear();
+        if let Ok(mut runtime) = self.permissions.lock() {
+            runtime.clear_session_grants();
+        }
+        self.emit_permissions();
         self.emit(AppEvent::TodoUpdated(Vec::new()));
         match self
             .store
@@ -1209,6 +1422,15 @@ async fn run_worker(
                         Some(CoreCommand::RenameSession { id, title }) => {
                             worker.rename_session(id, title);
                         }
+                        Some(CoreCommand::RefreshPermissions) => worker.emit_permissions(),
+                        Some(CoreCommand::TogglePermission(entry)) => {
+                            worker.toggle_permission(&entry);
+                            worker.emit_permissions();
+                        }
+                        Some(CoreCommand::RemoveSessionGrant(entry)) => {
+                            worker.remove_session_grant(&entry);
+                            worker.emit_permissions();
+                        }
                         Some(CoreCommand::SetAgent(name)) => {
                             worker.set_agent(name);
                         }
@@ -1289,6 +1511,15 @@ async fn run_worker(
                 }) => worker.save_provider(provider, api_key, model),
                 Some(CoreCommand::SaveTheme { theme }) => worker.save_theme(theme),
                 Some(CoreCommand::ChangeWorkspace(path)) => worker.change_workspace(path),
+                Some(CoreCommand::RefreshPermissions) => worker.emit_permissions(),
+                Some(CoreCommand::TogglePermission(entry)) => {
+                    worker.toggle_permission(&entry);
+                    worker.emit_permissions();
+                }
+                Some(CoreCommand::RemoveSessionGrant(entry)) => {
+                    worker.remove_session_grant(&entry);
+                    worker.emit_permissions();
+                }
                 Some(CoreCommand::Quit) | None => return,
             }
         }
@@ -1573,6 +1804,79 @@ mod tests {
                 reason: "overloaded".to_string(),
             }]
         );
+    }
+
+
+    #[test]
+    fn permission_runtime_persists_patterns_and_resets_session_grants() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-permissions-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let workspace = dir.join("workspace");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let config_path = dir.join("config.toml");
+        let config = Config::default();
+        let mut runtime =
+            PermissionRuntime::with_config_path(&config, workspace.clone(), config_path.clone());
+        runtime.allow_pattern("shell", "cargo *");
+        let raw = std::fs::read_to_string(&config_path).expect("saved config");
+        assert!(raw.contains("cargo *"));
+        let entries = runtime.entries();
+        assert!(entries.iter().any(|entry| entry.tool == "shell"
+            && entry.pattern == "cargo *"
+            && entry.decision == "allow"
+            && entry.source == "config"));
+        assert!(entries
+            .iter()
+            .any(|entry| entry.source == "session" && entry.pattern == "cargo *"));
+        let allowed = runtime.resolve(
+            "shell",
+            &serde_json::json!({"command": "cargo test"}),
+            Permission::Ask,
+        );
+        assert_eq!(allowed, Permission::Allow);
+        let other = runtime.resolve(
+            "shell",
+            &serde_json::json!({"command": "rm -rf src"}),
+            Permission::Ask,
+        );
+        assert_eq!(other, Permission::Ask);
+
+        runtime.clear_session_grants();
+        let entries = runtime.entries();
+        assert!(!entries.iter().any(|entry| entry.source == "session"));
+        assert!(entries
+            .iter()
+            .any(|entry| entry.source == "config" && entry.pattern == "cargo *"));
+        let still_allowed = runtime.resolve(
+            "shell",
+            &serde_json::json!({"command": "cargo test"}),
+            Permission::Ask,
+        );
+        assert_eq!(still_allowed, Permission::Allow);
+
+        let config_entry = entries
+            .iter()
+            .find(|entry| entry.source == "config" && entry.pattern == "cargo *")
+            .cloned()
+            .unwrap();
+        assert!(runtime.toggle(&config_entry));
+        let decision = runtime
+            .entries()
+            .into_iter()
+            .find(|entry| entry.source == "config" && entry.pattern == "cargo *")
+            .map(|entry| entry.decision)
+            .unwrap();
+        assert_eq!(decision, "ask");
+        let now_asks = runtime.resolve(
+            "shell",
+            &serde_json::json!({"command": "cargo test"}),
+            Permission::Ask,
+        );
+        assert_eq!(now_asks, Permission::Ask);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
