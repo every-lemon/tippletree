@@ -35,6 +35,9 @@ pub struct Workspace {
 }
 
 pub const MAX_CONFLICT_ENTRIES: usize = 200;
+pub const MAX_HUB_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_HUB_REQUEST_BYTES: usize = 16 * 1024 * 1024;
+pub const HUB_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PutOutcome {
@@ -253,6 +256,11 @@ async fn read_request(stream: &mut TcpStream) -> Result<HubRequest, ReadError> {
         .get("content-length")
         .and_then(|value| value.parse::<usize>().ok())
         .unwrap_or(0);
+    if length > MAX_HUB_REQUEST_BYTES {
+        return Err(format!(
+            "request body exceeds {MAX_HUB_REQUEST_BYTES} bytes"
+        ));
+    }
     if length > MAX_REQUEST_BODY_BYTES {
         return Err(ReadError::TooLarge);
     }
@@ -533,6 +541,24 @@ impl HubClient {
         path: &str,
         body: Option<String>,
     ) -> Result<(u16, String), String> {
+        tokio::time::timeout(HUB_TIMEOUT, self.exchange(method, path, body))
+            .await
+            .map_err(|_| {
+                format!(
+                    "hub {}:{} timed out after {}s",
+                    self.host,
+                    self.port,
+                    HUB_TIMEOUT.as_secs()
+                )
+            })?
+    }
+
+    async fn exchange(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<String>,
+    ) -> Result<(u16, String), String> {
         let mut stream = TcpStream::connect((self.host.as_str(), self.port))
             .await
             .map_err(|err| format!("cannot reach hub {}:{}: {err}", self.host, self.port))?;
@@ -550,10 +576,22 @@ impl HubClient {
             .await
             .map_err(|err| err.to_string())?;
         let mut response = Vec::new();
-        stream
-            .read_to_end(&mut response)
-            .await
-            .map_err(|err| err.to_string())?;
+        let mut chunk = [0u8; 8192];
+        loop {
+            let read = stream
+                .read(&mut chunk)
+                .await
+                .map_err(|err| err.to_string())?;
+            if read == 0 {
+                break;
+            }
+            if response.len() + read > MAX_HUB_RESPONSE_BYTES {
+                return Err(format!(
+                    "hub response exceeds {MAX_HUB_RESPONSE_BYTES} bytes"
+                ));
+            }
+            response.extend_from_slice(&chunk[..read]);
+        }
         let text = String::from_utf8_lossy(&response).into_owned();
         let (head, body) = text
             .split_once("\r\n\r\n")
@@ -725,6 +763,21 @@ mod tests {
         }
         let text = String::from_utf8_lossy(&response);
         assert!(text.starts_with("HTTP/1.1 413"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn closed_connection_is_reported_as_an_error() {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            if let Ok((mut stream, _)) = listener.accept().await {
+                let _ = stream.shutdown().await;
+            }
+        });
+        let client = HubClient::new(&format!("http://127.0.0.1:{port}"), "token", "team").unwrap();
+        assert!(client.records().await.is_err());
     }
 
     #[tokio::test]

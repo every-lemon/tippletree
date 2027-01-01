@@ -1,6 +1,7 @@
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use serde_json::Value;
 
@@ -89,9 +90,18 @@ fn split_addr(url: &str) -> Result<String, String> {
     Ok(host_port)
 }
 
+const RPC_RESPONSE_LIMIT_BYTES: usize = 16 * 1024 * 1024;
+const RPC_TIMEOUT: Duration = Duration::from_secs(30);
+
 pub fn http_rpc(url: &str, token: &str, method: &str, params: Value) -> Result<Value, String> {
     let addr = split_addr(url)?;
     let mut stream = TcpStream::connect(&addr).map_err(|err| format!("connect {addr}: {err}"))?;
+    stream
+        .set_read_timeout(Some(RPC_TIMEOUT))
+        .map_err(|err| format!("connect {addr}: {err}"))?;
+    stream
+        .set_write_timeout(Some(RPC_TIMEOUT))
+        .map_err(|err| format!("connect {addr}: {err}"))?;
     let body = serde_json::json!({
         "jsonrpc": "2.0",
         "id": 1,
@@ -107,9 +117,15 @@ pub fn http_rpc(url: &str, token: &str, method: &str, params: Value) -> Result<V
         .write_all(request.as_bytes())
         .map_err(|err| err.to_string())?;
     let mut response = String::new();
-    stream
+    (&mut stream)
+        .take(RPC_RESPONSE_LIMIT_BYTES as u64 + 1)
         .read_to_string(&mut response)
         .map_err(|err| err.to_string())?;
+    if response.len() > RPC_RESPONSE_LIMIT_BYTES {
+        return Err(format!(
+            "rpc response exceeds {RPC_RESPONSE_LIMIT_BYTES} bytes"
+        ));
+    }
     let (head, body) = response
         .split_once("\r\n\r\n")
         .ok_or_else(|| "invalid HTTP response".to_string())?;
