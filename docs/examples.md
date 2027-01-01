@@ -17,7 +17,8 @@ copied as-is.
   [env.md](env.md).
 - [examples/.tipple/review.md](../examples/.tipple/review.md) — a repository
   review checklist. Checkbox, bullet, and numbered lines become numbered
-  review items, one per line.
+  review items, one per line; `tipple checklist` prints the active items. See
+  [review.md](review.md).
 - [examples/snippets/aurora.theme.toml](../examples/snippets/aurora.theme.toml)
   — a custom TUI theme, copied to `.tippletree/themes/aurora.toml` and
   selected with `--theme aurora`.

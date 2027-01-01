@@ -9,6 +9,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 pub mod agents;
 pub mod commands;
 pub mod context;
+pub mod custom_tools;
 pub mod env_recipe;
 pub mod frontmatter;
 pub mod hooks;
@@ -17,9 +18,11 @@ pub mod install;
 pub mod plugins;
 pub mod profiles;
 pub mod reload;
+pub mod review_checklist;
 pub mod secret_manager;
 pub mod secrets;
 pub mod skills;
+pub mod snippets;
 pub mod telemetry;
 
 pub use agents::{AgentDefinition, AgentLoadReport, AgentLoader, AgentMode};
@@ -62,6 +65,7 @@ pub use skills::{
     parse_skill, SkillDefinition, SkillError, SkillInvocation, SkillLoadReport, SkillLoader,
     SkillResolver,
 };
+pub use snippets::{builtin_snippets, expand_snippet, Snippet, SnippetLoadReport, SnippetLoader};
 pub use telemetry::{
     Telemetry, TelemetryEvent, TelemetrySummary, MAX_TELEMETRY_EVENTS, TELEMETRY_DIR,
     TELEMETRY_FILE,
@@ -78,6 +82,10 @@ fn unversioned_config() -> u32 {
 pub mod knowledge;
 pub mod memory;
 
+pub use custom_tools::{
+    load_tool_files, parse_tool_file, render_tool_file, tool_dirs, validate_tool_name,
+    CustomToolFile,
+};
 pub use knowledge::{
     format_hits, IngestReport, KnowledgeEntry, KnowledgeError, KnowledgeHit, KnowledgePaths,
     KnowledgeScope, KnowledgeStore,
@@ -632,18 +640,13 @@ impl TeamConfig {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PolicyPreset {
     Strict,
+    #[default]
     Balanced,
     Yolo,
-}
-
-impl Default for PolicyPreset {
-    fn default() -> Self {
-        Self::Balanced
-    }
 }
 
 impl PolicyPreset {
@@ -732,6 +735,12 @@ impl Default for AuditLogConfig {
 #[serde(default)]
 pub struct SessionsConfig {
     pub auto_prune_days: Option<u64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WorkspaceConfig {
+    pub path: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1400,6 +1409,7 @@ pub struct Config {
     pub long_session: LongSessionConfig,
     pub sessions: SessionsConfig,
     pub sync: SyncConfig,
+    pub workspace: WorkspaceConfig,
     pub auto_pr: AutoPrConfig,
     pub pr_review: PrReviewConfig,
     pub ci_watch: CiWatchConfig,
@@ -1442,6 +1452,7 @@ impl Default for Config {
             long_session: LongSessionConfig::default(),
             sessions: SessionsConfig::default(),
             sync: SyncConfig::default(),
+            workspace: WorkspaceConfig::default(),
             auto_pr: AutoPrConfig::default(),
             pr_review: PrReviewConfig::default(),
             ci_watch: CiWatchConfig::default(),

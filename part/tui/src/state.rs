@@ -749,16 +749,23 @@ impl SessionTab {
                 }
             }
             AppEvent::ToolCallCompleted { ok } => {
+                let mut remaining = true;
                 for message in self.messages.iter_mut().rev() {
                     for part in message.parts.iter_mut().rev() {
                         if let Part::Tool(call) = part {
-                            call.status = if ok {
-                                ToolStatus::Done
-                            } else {
-                                ToolStatus::Failed
-                            };
-                            return;
+                            if matches!(call.status, ToolStatus::Running | ToolStatus::Pending) {
+                                call.status = if ok {
+                                    ToolStatus::Done
+                                } else {
+                                    ToolStatus::Failed
+                                };
+                                remaining = false;
+                                break;
+                            }
                         }
+                    }
+                    if !remaining {
+                        break;
                     }
                 }
             }
@@ -3296,16 +3303,18 @@ impl TuiState {
                 let message = self.current_message();
                 for part in message.parts.iter_mut().rev() {
                     if let Part::Tool(call) = part {
-                        call.status = if ok {
-                            ToolStatus::Done
-                        } else {
-                            ToolStatus::Failed
-                        };
-                        if call.name == "diagnostics" {
-                            self.last_diagnostics =
-                                Some(crate::diagnostics::summarize(&call.output));
+                        if matches!(call.status, ToolStatus::Running | ToolStatus::Pending) {
+                            call.status = if ok {
+                                ToolStatus::Done
+                            } else {
+                                ToolStatus::Failed
+                            };
+                            if call.name == "diagnostics" {
+                                self.last_diagnostics =
+                                    Some(crate::diagnostics::summarize(&call.output));
+                            }
+                            break;
                         }
-                        break;
                     }
                 }
             }
@@ -6377,6 +6386,36 @@ impl TuiState {
             "/new" => {
                 return vec![Effect::NewSession];
             }
+            "/snippet" => {
+                let raw = argument.trim();
+                let mut parts = raw.splitn(2, char::is_whitespace);
+                let name = parts.next().unwrap_or("").trim();
+                let args = parts.next().unwrap_or("").trim();
+                let report = tipple_config::SnippetLoader::from_env(&self.cwd).load();
+                if name.is_empty() {
+                    let names: Vec<String> = report
+                        .snippets
+                        .iter()
+                        .map(|snippet| format!("{}: {}", snippet.name, snippet.description))
+                        .collect();
+                    self.info = Some(names.join(" | "));
+                    return Vec::new();
+                }
+                match report.get(name) {
+                    Some(snippet) => {
+                        self.input = tipple_config::expand_snippet(snippet, args);
+                        self.cursor = self.input.len();
+                        self.refresh_mention();
+                    }
+                    None => {
+                        self.info = Some(format!(
+                            "no snippet named `{name}` (available: {})",
+                            report.names().join(", ")
+                        ));
+                    }
+                }
+                return Vec::new();
+            }
             "/fork" => {
                 let label = argument.trim();
                 return vec![Effect::ForkSession(if label.is_empty() {
@@ -7537,6 +7576,25 @@ mod tests {
         }));
         state.apply(Event::App(AppEvent::ToolCallCompleted { ok: false }));
         assert_eq!(state.messages[0].tools()[1].status, ToolStatus::Failed);
+    }
+
+    #[test]
+    fn tool_call_completed_advances_each_running_call_once() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(AppEvent::ToolCallStarted {
+            name: "read_file".to_string(),
+            summary: "a.rs".to_string(),
+        }));
+        state.apply(Event::App(AppEvent::ToolCallStarted {
+            name: "read_file".to_string(),
+            summary: "b.rs".to_string(),
+        }));
+        state.apply(Event::App(AppEvent::ToolCallCompleted { ok: true }));
+        state.apply(Event::App(AppEvent::ToolCallCompleted { ok: false }));
+        let tools = state.messages[0].tools();
+        assert_eq!(tools[0].status, ToolStatus::Failed);
+        assert_eq!(tools[1].status, ToolStatus::Done);
     }
 
     #[test]

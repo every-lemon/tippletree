@@ -45,7 +45,8 @@ graph through three actions:
 | `next` | — | lists the tasks whose dependencies are all completed |
 | `show` | — | the current plan with ready and blocked markers |
 
-Task ids default to their 1-based position when omitted.
+Task ids default to their 1-based position when omitted, and `depends_on` is
+accepted as an alias for `after`.
 
 ```json
 {"action": "create", "tasks": [
@@ -71,6 +72,8 @@ completed it reports `no ready tasks: every task is completed`.
 
 Todo items, including their dependencies, are persisted with the session's
 `todos` event and restored into the shared list on resume, so a plan survives
-restarts and shows up in the TUI side panel's Todo tab. The handoff note the
-loop writes on a turn limit or model switch lists the open todos, which keeps
-the remaining dependency-ordered work visible to the next turn.
+restarts; the TUI side panel's Todo tab lists the same tasks (text and
+completion only, dependencies stay in the shared list and the session event).
+The handoff note the loop writes on a turn limit or model switch lists the
+open todos, which keeps the remaining dependency-ordered work visible to the
+next turn.

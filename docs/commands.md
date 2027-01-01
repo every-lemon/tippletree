@@ -86,7 +86,7 @@ tipple --demo
 
 The TUI has a `/` palette (`/agent`, `/skill`, `/compact`, `/undo`,
 `/checkpoints`, `/diff`, `/copy`, `/tool`, `/export`, `/usage`, `/cwd`, `/memory`, `/permissions`, `/model`, `/sessions`,
-`/new`, `/fork [label]`, `/settings`, `/theme [name|editor]`, `/images`, `/language [code]`, `/screen-reader`, `/edit`, `/rewind [n]`, `/open <path>[:line]`, `/search <query>`, `/find`, `/explain [text]`, `/mouse`, `/animations`, `/clear`,
+`/new`, `/fork [label]`, `/snippet [name] [args]`, `/settings`, `/theme [name|editor]`, `/images`, `/language [code]`, `/screen-reader`, `/edit`, `/rewind [n]`, `/open <path>[:line]`, `/search <query>`, `/find`, `/explain [text]`, `/mouse`, `/animations`, `/clear`,
 `/help`, `/quit`), `@` file mentions (including image attachments such as
 `@shot.png`), `Ctrl+V` clipboard image attachments (Linux `wl-paste`/`xclip`), command
 templates, and an `@`-mention context injector. `Ctrl+Shift+E` (or
@@ -187,8 +187,9 @@ for missing/rejected keys, `a` opens auth help; `Esc` dismisses the card.
 Starts the headless JSON-RPC 2.0 app-server on stdin/stdout, with no TUI and
 no log output on stdout (diagnostics go to stderr). It uses the same config,
 providers, tool registry, sessions, and permission checks as `tipple run`;
-`--cwd`, `--agent`, `--model`, and `--provider` set the defaults for new
-sessions, and `--demo` selects the offline demo provider. Config edits are
+`--agent`, `--model`, and `--provider` set the defaults for new sessions,
+`--demo` selects the offline demo provider, and the global `--cwd` option
+(`tipple --cwd <dir> serve`) sets the workspace root. Config edits are
 picked up before each request and announced with a `config/reloaded`
 notification (invalid edits emit `config/error` and keep the old config). The
 command exits cleanly when stdin closes.
@@ -201,7 +202,7 @@ See [web-ui.md](web-ui.md) for the screens, HTTP routes, and exposure rules
 when binding `--host 0.0.0.0`.
 
 ```sh
-tipple serve --cwd /repo --model gpt-5 --agent general
+tipple --cwd /repo serve --model gpt-5 --agent general
 tipple --demo serve
 tipple serve --web --port 8790
 tipple --demo serve --web --port 0
@@ -443,6 +444,7 @@ Slash commands:
 | `/sessions` | list saved sessions |
 | `/resume <id>` | continue a saved session |
 | `/new` | start a new session |
+| `/snippet <name> [args]` | expand a prompt snippet into a new turn (`/snippets` lists them) |
 | `/fork [label]` | copy the current session into an independent branch and switch to it |
 | `/forks` | list forks of the current session with last answers and token usage |
 | `/compare <a> <b>` | show two sessions' last answers, changed files, and usage side by side |
@@ -460,6 +462,20 @@ Chat sessions persist in the state dir just like `tipple run` and the TUI.
 tipple chat
 tipple -i
 tipple chat --resume abc123
+```
+
+### `tipple snippets`
+
+Prompt snippets are reusable prompts with `$ARGUMENTS` substitution. Five ship
+built in (`explain`, `review`, `tests`, `refactor`, `commit`); user snippets
+live in `$XDG_CONFIG_HOME/tippletree/snippets/*.md` and
+`.tippletree/snippets/*.md` (project overrides global and built-ins). Use
+`tipple snippets list` and `tipple snippets show <name>` to inspect them; chat
+and TUI expand them with `/snippet <name> [args]`.
+
+```sh
+tipple snippets list
+tipple snippets show tests
 ```
 
 ## `tipple agent`
@@ -999,6 +1015,18 @@ configured. Suggested entries print as ready-to-paste TOML:
 "cargo *" = "allow"
 ```
 
+## `tipple checklist`
+
+Show the repository review checklist from `.tipple/review.md` (appended to the
+agent system prompt and enforced as findings by the second-opinion review
+gate). Items print as `- [R1] text`; `--json` emits `{"path","items":[{"id","text"}]}`.
+
+```sh
+tipple checklist
+tipple checklist --json
+tipple checklist ./path/to/repo
+```
+
 ## `tipple models [provider]`
 
 List the static model catalog, marking the configured default. Pass a
@@ -1041,9 +1069,9 @@ tool automatically when `remote.target` is not `local`.
 
 | Command | What it does |
 | --- | --- |
-| `tipple remote status` | print the configured target, workspace, docker/ssh/rsync availability, and detected devcontainer |
-| `tipple remote run [--target <t>] [--cwd <dir>] [--timeout-ms <n>] <command...>` | run one command on the target (`local`, `docker`, `devcontainer`, or `ssh`); exits with the command's exit code |
-| `tipple remote sync` | rsync the workspace to `remote.ssh.remote_root` over SSH |
+| `tipple remote status [--cwd <dir>] [--json]` | print the configured target, workspace, docker/ssh/rsync availability, and detected devcontainer |
+| `tipple remote run [--target <t>] [--cwd <dir>] [--timeout-ms <n>] [--json] <command...>` | run one command on the target (`local`, `docker`, `devcontainer`, or `ssh`); exits with the command's exit code |
+| `tipple remote sync [--cwd <dir>] [--json]` | rsync the workspace to `remote.ssh.remote_root` over SSH |
 
 ```sh
 tipple remote status
@@ -1059,7 +1087,9 @@ Docker and devcontainer targets mount the host workspace at
 container instead. SSH targets run `cd <remote_root>/<relative cwd> && bash -s`
 with the command on stdin; set `remote.ssh.sync = true` to rsync first.
 Commands are one-shot, so the persistent shell session is not used for remote
-targets.
+targets. Each subcommand accepts `--json`: status emits the fields above, run
+emits `target`, `output`, `exit_code`, and `timed_out`, and sync emits
+`synced` with the sync report.
 
 ## `tipple search --semantic <query>`
 
@@ -1222,8 +1252,6 @@ tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1
 tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1 --only-changes --ignore-whitespace
 tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1 --json -o diff.json
 ```
-```
-
 
 ### `tipple sessions import <file> [--format auto\|json\|openai\|anthropic]`
 
@@ -1394,6 +1422,67 @@ chunked by Markdown headings and tagged `doc`. Project knowledge lives in
 
 All subcommands accept `--json`. The agent also has a `knowledge` tool with
 `add`, `search`, `list`, `remove`, and `ingest` actions.
+## `tipple tools`
+
+Define custom tools in TOML without touching Rust or `config.toml`. A tool file
+lives in `$XDG_CONFIG_HOME/tippletree/tools/<name>.toml` (global) or
+`.tippletree/tools/<name>.toml` in the workspace (project, wins on name
+clashes); the file stem is the tool name unless `name` is set.
+
+| Command | Meaning |
+| --- | --- |
+| `tipple tools` / `tipple tools list [--json]` | list custom tools from tool files and `[tools.custom]`, with their source and description |
+| `tipple tools validate [file]` | validate one tool file, or every discovered tool file |
+| `tipple tools new <name> [--dir <path>]` | write a template tool file into `.tippletree/tools` |
+
+```toml
+# .tippletree/tools/hello.toml
+description = "Print a greeting"
+command = ["echo", "hello {name}"]
+parameters = { type = "object", properties = { name = { type = "string" } }, required = ["name"] }
+timeout = 5000
+permission = "ask"
+```
+
+Tool files take the same keys as `[tools.custom.<name>]`: `description`,
+`command` (shell line or argv array), `parameters` (JSON schema), `timeout`,
+`permission`, and `env_allowlist`. A `command` entry of `[tools.custom]` with
+the same name wins over a tool file.
+
+## `tipple workspace`
+
+A team workspace is a shared folder that a team keeps sessions, memory, and
+tool permissions in. Each member points TippleTree at the same folder (a
+shared drive, a synced directory, or a checkout of a git repository) and can
+share work into it or apply what others shared.
+
+| Command | Meaning |
+| --- | --- |
+| `tipple workspace init <name> [--dir <path>]` | create the workspace layout and store `[workspace] path` in `config.toml` |
+| `tipple workspace status` | show the workspace, its shared sessions, memory entries, and permissions |
+| `tipple workspace share <session-id>` | copy a local session transcript into the workspace |
+| `tipple workspace sessions [--import]` | list shared sessions, or import them into the local session store |
+| `tipple workspace memory [--add "<text>"]` | list shared memory entries, or add one |
+| `tipple workspace permissions [<tool> <allow\|ask\|deny>]` | show the shared tool permissions, or set one |
+| `tipple workspace apply` | import new shared sessions, merge shared memory into global memory, and apply shared permissions |
+
+The folder holds `workspace.toml` (name and description), `memory.md` (one
+`- entry` per line), `permissions.toml` (`default` and a `[permissions]` table
+of tool to `allow`, `ask`, or `deny`), and `sessions/` with JSONL transcripts.
+
+```sh
+tipple workspace init acme
+tipple workspace share 1a2cd91e9c3f34405
+tipple workspace memory --add "run cargo fmt before pushing"
+tipple workspace permissions write allow
+tipple workspace apply
+```
+
+`apply` copies shared sessions that are not present locally and rebuilds the
+session search index, adds shared memory entries to
+`$XDG_CONFIG_HOME/tippletree/memory.md` without duplicating existing ones, and
+merges the shared permission table into `[tools]` in `config.toml`.
+
 ## `tipple sync`
 
 Keep settings and session history in step across machines through a git
@@ -1500,8 +1589,8 @@ recorded in `installed.json`.
 | --- | --- |
 | `tipple plugins list` | List installed plugins with state, version, source commit, skills directory, and hook count |
 | `tipple plugins add <git-url> [--ref <ref>] [--force]` | Clone and validate a plugin manifest, then install it enabled |
-| `tipple plugins enable <name>` | Enable a plugin's skills and hooks |
-| `tipple plugins disable <name>` | Keep the files but stop contributing skills and hooks |
+| `tipple plugins enable <name>` | Enable a plugin's skills, hooks, and WASM tools |
+| `tipple plugins disable <name>` | Keep the files but stop contributing skills, hooks, and WASM tools |
 | `tipple plugins remove <name>` | Delete the plugin folder and its record |
 
 Enabled plugin skills load between global skills and project skills, and
@@ -1617,12 +1706,19 @@ is appended to the session.
 | `--no-files` | rewind the conversation only and leave workspace files untouched |
 | `--session <id>` | target a specific session (defaults to the most recent) |
 
+Without `--turn` the command only lists the turns, the same as `--list`;
+`--list` takes precedence when both flags are given.
+
 ```sh
 tipple rewind --list
 tipple rewind --turn 2
 tipple rewind --turn 0 --session 1a2cd91e9c3f34405
-tipple rewind --turn 1 --list
+tipple rewind --turn 2 --no-files
 ```
+
+`tipple run --resume <id> --rewind <n>` is the run-time equivalent: it drops
+the last `n` user turns from the transcript before the new prompt, without
+touching workspace files.
 
 ## `tipple snapshot`
 
@@ -1659,9 +1755,12 @@ both surfaces see the same previews.
 
 The port is taken from `--port` or detected from common dev-server output
 (`http://localhost:5173`, `http://127.0.0.1:3000`, `0.0.0.0:8080`, `[::]:9000`).
-Start waits up to `--timeout` seconds (default `[tools.preview]
-ready_timeout_secs` = 20) for the port to open, fails early with the server's
-output if the process exits, and kills the job if it never listens.
+Start waits up to `--timeout` seconds (default 20) for the port to open,
+fails early with the server's output if the process exits, and kills the job
+if it never listens; the `preview` agent tool uses `[tools.preview]
+ready_timeout_secs` for the same wait. Previews are stored under
+`<state dir>/previews` (override with `TIPPLE_PREVIEWS_DIR`), and their
+background jobs live in the jobs directory.
 
 ```sh
 tipple preview start "npm run dev" --name web
@@ -2045,6 +2144,21 @@ shell command by default (`--prompt` treats the text as a user prompt) and
 exits `0` when allowed or `2` when blocked or confirmation is required;
 `--json` prints the decision payload. `log` shows the newest audit entries
 from `<state dir>/safeguard/audit.jsonl`.
+
+## `tipple hotspots`
+
+Rank source files by churn times cyclomatic complexity to find the riskiest
+files; see [hotspots.md](hotspots.md) for the scoring rules.
+
+```sh
+tipple hotspots
+tipple hotspots --days 30 --limit 10
+tipple hotspots part/tools --json
+```
+
+The optional positional argument limits the analysis to a subdirectory;
+`--days` (default 90) sets the git history window, `--limit` (default 20)
+caps the list, and `--json` emits `{ days, files, hotspots }`.
 
 ## Related docs
 

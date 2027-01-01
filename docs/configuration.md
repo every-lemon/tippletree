@@ -659,7 +659,13 @@ The approval overlay's `a` ("always allow this pattern") appends a matching
 allow rule here and saves the config; `/permissions` in the TUI can cycle rule
 decisions or remove session-only grants.
 
-#### Custom tools: `[tools.custom.<name>]`
+#### Custom tools: `[tools.custom.<name>]` and `.tippletree/tools/*.toml`
+
+Custom tools can also live in tool files: `$XDG_CONFIG_HOME/tippletree/tools/<name>.toml`
+(global) and `.tippletree/tools/<name>.toml` (project, wins on name clashes),
+with the file stem as the tool name unless `name` is set. They take the same
+keys as `[tools.custom.<name>]`; list or check them with `tipple tools`, and
+`tipple tools new <name>` writes a template.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
@@ -1219,6 +1225,22 @@ turn stops with a notice naming the cap. Raise `[budget] session_usd` or
 0.5,0.8,0.95` edits the thresholds (`none` restores the default `[0.8]`).
 The TUI `/usage` panel and `tipple usage` read the ledger to report totals
 for today, the last days, and by model and provider.
+
+### `[workspace]`
+
+Points this machine at a shared team workspace folder (`tipple workspace`).
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `path` | string | unset | folder holding `workspace.toml`, `memory.md`, `permissions.toml`, and `sessions/` |
+
+```toml
+[workspace]
+path = "/shared/team-workspace"
+```
+
+`tipple workspace init <name>` writes this key for you; the default location
+is `$XDG_STATE_HOME/tippletree/workspaces/<name>`.
 
 ### `[sync]`
 

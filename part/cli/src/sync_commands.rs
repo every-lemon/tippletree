@@ -238,6 +238,7 @@ fn hash_bytes(bytes: &[u8]) -> String {
     format!("{hash:016x}")
 }
 
+#[cfg(test)]
 fn context(paths: &Paths, remote: &str, branch: &str) -> SyncContext {
     SyncContext {
         paths: paths.clone(),

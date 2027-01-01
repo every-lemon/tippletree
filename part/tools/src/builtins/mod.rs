@@ -2,6 +2,7 @@ pub mod apply_patch;
 pub mod ast;
 pub mod bisect;
 pub mod bootstrap;
+pub mod browser;
 pub mod build_fix;
 pub mod capability;
 pub mod commit;
@@ -15,6 +16,7 @@ pub mod git;
 pub mod glob;
 pub mod grep;
 pub mod health;
+pub mod hotspots;
 pub mod issues;
 pub mod jobs;
 pub mod knowledge;
@@ -98,6 +100,7 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(snapshot::SnapshotTool::default()),
         Arc::new(tool_output::ToolOutputTool::default()),
         Arc::new(test_impact::TestImpactTool),
+        Arc::new(hotspots::HotspotsTool),
         Arc::new(quality::LintTool),
         Arc::new(quality::CoverageTool),
         Arc::new(quality::DependencyAuditTool),
@@ -112,6 +115,7 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(ast::AstSearchTool),
         Arc::new(repo_map::RepoMapTool),
         Arc::new(ast::AstEditTool),
+        Arc::new(browser::BrowserTool::new()),
         Arc::new(docs_lookup::DocsLookupTool),
         Arc::new(csv::CsvTool),
         Arc::new(sql::SqlTool),
