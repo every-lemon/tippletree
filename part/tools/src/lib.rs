@@ -21,6 +21,7 @@ pub mod rust_support;
 pub mod semantic;
 pub mod shell_session;
 pub mod snapshot;
+pub mod test_runner;
 pub mod triage;
 pub mod types;
 pub mod util;

@@ -20,6 +20,7 @@ pub mod rust;
 pub mod semantic_search;
 pub mod shell;
 pub mod snapshot;
+pub mod testing;
 pub mod todo;
 pub mod web_fetch;
 pub mod web_search;
@@ -78,6 +79,7 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(quality::LintTool),
         Arc::new(quality::CoverageTool),
         Arc::new(quality::DependencyAuditTool),
+        Arc::new(testing::TestRunTool),
         Arc::new(packages::PackageProjectsTool),
         Arc::new(packages::PackageAddTool),
         Arc::new(packages::PackageRemoveTool),

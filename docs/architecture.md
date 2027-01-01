@@ -108,6 +108,7 @@ Built-in tools registered in `ToolRegistry`:
 - Rust: `rust_project`, `rust_check`, `cargo_task`, `rust_fix`, and `rust_lsp` (rust-analyzer diagnostics, hover, definition, and document symbols)
 - Language servers: `lsp` (generic LSP client for TypeScript, Python, Go, and Rust servers with diagnostics, hover, definition, and document symbols; edited non-Rust files get LSP diagnostics appended to the tool result)
 - Packages: `package_projects`, `package_add`, and `package_remove` for cargo, npm, pnpm, yarn, uv, and pip with lockfile snapshots and rollback
+- Testing: `test_run` (cargo, go, vitest, jest, npm, pytest detection with structured failure parsing)
 - Planning: `todo`
 - Delegation: `task` (subagents, registered by the loop)
 - MCP tools loaded dynamically from configured servers
