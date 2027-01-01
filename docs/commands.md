@@ -1994,6 +1994,42 @@ symbols listed per file, and `--json` emits `{ root, files, edges }` for
 scripts. In the TUI, key `8` (or the command palette's **Panel: Map**) opens
 the Map side-panel tab.
 
+## `tipple impact`
+
+Map changed files to the tests likely to be affected, using test naming
+conventions and the file dependency graph; see
+[test-impact.md](test-impact.md) for the mapping rules.
+
+```sh
+tipple impact src/util.rs
+tipple impact src/util.rs part/tools/src/ast.rs --json
+tipple impact
+```
+
+Without file arguments it maps the current git working-tree changes; `--json`
+emits `{ changed, tests, mapped_files }`. The same report is available to the
+agent as the `test_impact` tool.
+
+## `tipple safeguard`
+
+Inspect and exercise the built-in Safeguard policy for offensive security
+requests.
+
+```sh
+tipple safeguard status
+tipple safeguard check nmap -sV 203.0.113.10
+tipple safeguard check --prompt "crack this password hash"
+tipple safeguard check --prompt --json "write a keylogger"
+tipple safeguard log --tail 50
+```
+
+`status` prints the mode, authorized-security-testing flag, exempt hosts,
+audit log path, and block/confirm/override counts. `check` classifies a
+shell command by default (`--prompt` treats the text as a user prompt) and
+exits `0` when allowed or `2` when blocked or confirmation is required;
+`--json` prints the decision payload. `log` shows the newest audit entries
+from `<state dir>/safeguard/audit.jsonl`.
+
 ## Related docs
 
 - [Safeguard](safeguard.md)

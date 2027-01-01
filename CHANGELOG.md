@@ -526,6 +526,19 @@ First release of TippleTree, a terminal coding agent.
   allow) reads numbered line ranges, greps with a regex, or lists stored
   outputs, and `head_lines`/`tail_lines`/`compress` tune the split;
   documented in docs/tool-output.md.
+- Test-impact mapping: the `test_impact` tool and `tipple impact [files...] [--json]`
+  CLI map changed files (or the git working tree) to the tests likely affected,
+  combining per-language test naming conventions, test-file heuristics, and the
+  repository map's dependency graph (direct and transitive dependents);
+  documented in docs/test-impact.md.
+
+- Repository map: the `repo_map` tool, `tipple map [path] [--limit N] [--symbols N] [--json]`
+  CLI, and TUI Map tab extract symbols (functions, types, classes, and more)
+  for Rust, TypeScript/JavaScript, Python, and Go files with tree-sitter,
+  resolve workspace file dependencies (Rust `use`/`mod`, relative TS imports,
+  Python imports, Go package imports), and rank files by PageRank centrality
+  over the dependency graph; documented in docs/repo-map.md.
+
 - Debugger-driven agent: DAP client over JSON/stdio with adapter detection
   for LLDB (`lldb-dap`/`lldb-vscode` for Rust/C/C++), debugpy for Python, and
   Node adapters; `debug_launch`, `debug_breakpoint`, `debug_step`,
