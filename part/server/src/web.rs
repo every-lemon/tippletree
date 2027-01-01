@@ -11,6 +11,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::task::JoinHandle;
 
+use crate::approvals::{ApprovalRelay, APPROVAL_PAGE};
 use crate::{serve_with, ServeOptions};
 
 const WEB_UI: &str = include_str!("web_ui.html");
@@ -85,7 +86,12 @@ pub async fn serve_web_with(
         "provider": options.config.general.default_provider,
         "model": options.config.general.default_model,
     });
-    let bridge = Arc::new(Bridge::start(token, status, options)?);
+    let bridge = Arc::new(Bridge::start(
+        token,
+        status,
+        options,
+        format!("http://{}", listener.local_addr()?),
+    )?);
     loop {
         let (stream, _) = listener.accept().await?;
         let bridge = bridge.clone();
@@ -101,11 +107,23 @@ struct Bridge {
     in_tx: mpsc::UnboundedSender<String>,
     events: broadcast::Sender<Value>,
     pending: Arc<Mutex<HashMap<String, oneshot::Sender<Value>>>>,
+    relay: Arc<ApprovalRelay>,
     next_id: AtomicU64,
 }
 
 impl Bridge {
-    fn start(token: String, status: Value, options: ServeOptions) -> io::Result<Self> {
+    fn start(
+        token: String,
+        status: Value,
+        options: ServeOptions,
+        addr_url: String,
+    ) -> io::Result<Self> {
+        let approval_config = options.config.approval_push.clone();
+        let public_url = if approval_config.public_url.trim().is_empty() {
+            addr_url
+        } else {
+            approval_config.public_url.trim().to_string()
+        };
         let (in_tx, mut in_rx) = mpsc::unbounded_channel::<String>();
         let (server_io, bridge_io) = tokio::io::duplex(1024 * 1024);
         let (server_read, server_write) = tokio::io::split(server_io);
@@ -130,6 +148,14 @@ impl Bridge {
         let events_for_reader = events.clone();
         let pending = Arc::new(Mutex::new(HashMap::<String, oneshot::Sender<Value>>::new()));
         let pending_for_reader = pending.clone();
+        let relay = Arc::new(ApprovalRelay::new(
+            approval_config,
+            public_url,
+            token.clone(),
+            in_tx.clone(),
+            events.clone(),
+        ));
+        let relay_for_reader = relay.clone();
         tokio::spawn(async move {
             let mut reader = BufReader::new(bridge_read);
             let mut line = String::new();
@@ -155,6 +181,9 @@ impl Bridge {
                         }
                     }
                 }
+                if value.get("method").and_then(Value::as_str) == Some("permission/request") {
+                    relay_for_reader.forward(&value);
+                }
                 let _ = events_for_reader.send(value);
             }
         });
@@ -164,6 +193,7 @@ impl Bridge {
             in_tx,
             events,
             pending,
+            relay,
             next_id: AtomicU64::new(1),
         })
     }
@@ -171,7 +201,9 @@ impl Bridge {
     fn send_line(&self, value: &Value) -> io::Result<()> {
         self.in_tx
             .send(value.to_string())
-            .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "app-server closed"))
+            .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "app-server closed"))?;
+        self.relay.resolve_from_response(value);
+        Ok(())
     }
 
     async fn request(&self, method: &str, params: Value) -> io::Result<Value> {
@@ -427,6 +459,16 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
         )
         .await;
     }
+    if (path == "/approve" || path == "/approve/") && req.method == "GET" {
+        return write_response(
+            &mut writer,
+            200,
+            "text/html; charset=utf-8",
+            &[("Cache-Control", "no-store")],
+            APPROVAL_PAGE.as_bytes(),
+        )
+        .await;
+    }
     if path == "/favicon.ico" && req.method == "GET" {
         return write_response(
             &mut writer,
@@ -513,6 +555,74 @@ async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result
             return write_json(&mut writer, 502, json!({"error": err.to_string()})).await;
         }
         return write_json(&mut writer, 200, json!({"ok": true})).await;
+    }
+    if path == "/api/approval" && req.method == "GET" {
+        if !authorized(&req, &bridge.token) {
+            return write_json(&mut writer, 401, json!({"error": "unauthorized"})).await;
+        }
+        let Some(approval_id) = req
+            .query
+            .get("id")
+            .cloned()
+            .filter(|value| !value.is_empty())
+        else {
+            return write_json(&mut writer, 400, json!({"error": "missing approval id"})).await;
+        };
+        return match bridge.relay.get(&approval_id) {
+            Some(approval) => write_json(&mut writer, 200, json!({"approval": approval})).await,
+            None => write_json(&mut writer, 404, json!({"error": "approval not found"})).await,
+        };
+    }
+    if path == "/api/approvals" && req.method == "GET" {
+        if !authorized(&req, &bridge.token) {
+            return write_json(&mut writer, 401, json!({"error": "unauthorized"})).await;
+        }
+        return write_json(
+            &mut writer,
+            200,
+            json!({"approvals": bridge.relay.list_pending()}),
+        )
+        .await;
+    }
+    if path == "/api/approval" && req.method == "POST" {
+        if !authorized(&req, &bridge.token) {
+            return write_json(&mut writer, 401, json!({"error": "unauthorized"})).await;
+        }
+        let Some(body) = req.body_json() else {
+            return write_json(&mut writer, 400, json!({"error": "invalid json"})).await;
+        };
+        let approval_id = body
+            .get("id")
+            .or_else(|| body.get("approvalId"))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        if approval_id.is_empty() {
+            return write_json(&mut writer, 400, json!({"error": "missing approval id"})).await;
+        }
+        let decision = body
+            .get("decision")
+            .or_else(|| body.get("result"))
+            .and_then(Value::as_str)
+            .unwrap_or("deny")
+            .to_string();
+        let source = body
+            .get("source")
+            .and_then(Value::as_str)
+            .unwrap_or("phone");
+        return match bridge.relay.decide(&approval_id, &decision, source) {
+            Ok(approval) => {
+                write_json(&mut writer, 200, json!({"ok": true, "approval": approval})).await
+            }
+            Err(message) => {
+                let status = if message.contains("not found") {
+                    404
+                } else {
+                    409
+                };
+                write_json(&mut writer, status, json!({"error": message})).await
+            }
+        };
     }
     if path == "/api/second_opinion" && req.method == "POST" {
         if !authorized(&req, &bridge.token) {
@@ -627,6 +737,7 @@ async fn write_response(
         401 => "Unauthorized",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        409 => "Conflict",
         502 => "Bad Gateway",
         _ => "OK",
     };
@@ -812,6 +923,46 @@ mod tests {
             }
         }
         (status, body.to_string(), headers)
+    }
+
+    #[tokio::test]
+    async fn approval_routes_require_auth_and_serve_page() {
+        let (handle, dir) = start_test_server().await;
+        let (status, body, _) = http_request(handle.addr, "GET", "/approve", None, None).await;
+        assert_eq!(status, 200);
+        assert!(body.contains("Approve once"));
+        let (status, _, _) = http_request(handle.addr, "GET", "/api/approvals", None, None).await;
+        assert_eq!(status, 401);
+        let (status, body, _) = http_request(
+            handle.addr,
+            "GET",
+            "/api/approvals",
+            Some("test-token"),
+            None,
+        )
+        .await;
+        assert_eq!(status, 200);
+        assert!(body.contains("\"approvals\":[]"));
+        let (status, _, _) = http_request(
+            handle.addr,
+            "GET",
+            "/api/approval?id=apr-1",
+            Some("test-token"),
+            None,
+        )
+        .await;
+        assert_eq!(status, 404);
+        let (status, _, _) = http_request(
+            handle.addr,
+            "POST",
+            "/api/approval",
+            Some("test-token"),
+            Some("{\"id\":\"apr-1\",\"decision\":\"deny\"}"),
+        )
+        .await;
+        assert_eq!(status, 404);
+        handle.task.abort();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

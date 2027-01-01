@@ -10,6 +10,8 @@ pub struct TuiPrefs {
     pub reduced_motion: bool,
     pub wrap_enabled: bool,
     pub notify_enabled: bool,
+    pub notify_sound: bool,
+    pub notify_command: String,
 }
 
 impl Default for TuiPrefs {
@@ -20,6 +22,8 @@ impl Default for TuiPrefs {
             reduced_motion: false,
             wrap_enabled: true,
             notify_enabled: true,
+            notify_sound: true,
+            notify_command: String::new(),
         }
     }
 }
@@ -50,6 +54,8 @@ pub fn parse_prefs(contents: &str) -> TuiPrefs {
             "animations" => prefs.reduced_motion = !parse_bool(value, true),
             "wrap" => prefs.wrap_enabled = parse_bool(value, true),
             "notify" => prefs.notify_enabled = parse_bool(value, true),
+            "notify_sound" => prefs.notify_sound = parse_bool(value, true),
+            "notify_command" => prefs.notify_command = value.to_string(),
             _ => {}
         }
     }
@@ -66,12 +72,14 @@ fn parse_bool(value: &str, default: bool) -> bool {
 
 pub fn render_prefs(prefs: &TuiPrefs) -> String {
     format!(
-        "sidebar_width = {}\nmouse = {}\nanimations = {}\nwrap = {}\nnotify = {}\n",
+        "sidebar_width = {}\nmouse = {}\nanimations = {}\nwrap = {}\nnotify = {}\nnotify_sound = {}\nnotify_command = \"{}\"\n",
         prefs.sidebar_width,
         prefs.mouse_enabled,
         !prefs.reduced_motion,
         prefs.wrap_enabled,
-        prefs.notify_enabled
+        prefs.notify_enabled,
+        prefs.notify_sound,
+        prefs.notify_command.replace('"', "")
     )
 }
 
@@ -85,6 +93,12 @@ pub fn load_prefs() -> TuiPrefs {
     }
     if let Ok(value) = std::env::var("TIPPLETREE_ANIMATIONS") {
         prefs.reduced_motion = !parse_bool(value.trim(), !prefs.reduced_motion);
+    }
+    if let Ok(value) = std::env::var("TIPPLETREE_NOTIFY_SOUND") {
+        prefs.notify_sound = parse_bool(value.trim(), prefs.notify_sound);
+    }
+    if let Ok(value) = std::env::var("TIPPLETREE_NOTIFY_COMMAND") {
+        prefs.notify_command = value;
     }
     prefs
 }
@@ -109,6 +123,8 @@ mod tests {
         assert!(!prefs.reduced_motion);
         assert!(prefs.wrap_enabled);
         assert!(prefs.notify_enabled);
+        assert!(prefs.notify_sound);
+        assert!(prefs.notify_command.is_empty());
     }
 
     #[test]
@@ -119,6 +135,8 @@ mod tests {
             reduced_motion: true,
             wrap_enabled: false,
             notify_enabled: false,
+            notify_sound: false,
+            notify_command: "notify-send TippleTree".to_string(),
         };
         let rendered = render_prefs(&prefs);
         let parsed = parse_prefs(&rendered);
