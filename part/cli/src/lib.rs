@@ -8508,13 +8508,18 @@ async fn dashboard_serve_command(args: DashboardServeArgs) -> Output {
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
         .unwrap_or_else(tipple_server::web::generate_token);
+    let config = match load_config() {
+        Ok(config) => config,
+        Err(output) => return output,
+    };
     let state = dashboard_serve::DashboardServerState::new(
         cwd,
         token.clone(),
         args.days,
         args.session_limit,
         args.no_issues,
-    );
+    )
+    .with_config(config);
     let (addr, task) = match dashboard_serve::bind_dashboard(args.port, state).await {
         Ok(value) => value,
         Err(err) => return Output::error(format!("tipple dashboard serve: {err}")),

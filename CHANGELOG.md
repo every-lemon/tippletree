@@ -4,6 +4,13 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- `tipple dashboard serve` now follows the workspace role model: when the
+  configured workspace has a `members.toml`, the caller's role is resolved
+  per request (`/api/whoami` reports user, role and whether they can act),
+  viewers can read every dashboard view, and write (non-GET) requests are
+  refused with 403 `requires editor` for viewers while editors and owners
+  pass; non-members are refused with 403 and workspaces without
+  `members.toml` keep the owner-level local behaviour.
 - The `http_request` tool refuses cross-host redirects when `auth` is set: a
   redirect from the requested host to another host now fails with the target
   host named instead of forwarding the bearer token, basic credential, or auth
