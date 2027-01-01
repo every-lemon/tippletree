@@ -615,7 +615,7 @@ mod tests {
     use tipple_config::McpServerConfig;
     use tipple_provider::known_providers;
 
-    const THEMES: &[&str] = &["dark", "light", "high-contrast", "forest", "sunset"];
+    const THEMES: &[&str] = &["dark", "light", "high-contrast", "forest", "tippletree", "sunset"];
 
     fn providers_ok(_: &str) -> bool {
         true
@@ -705,7 +705,7 @@ mod tests {
         let shown = format_config_show(&config);
         assert!(shown.contains("config_version = 1"));
         assert!(shown.contains("<redacted>"));
-        assert!(shown.contains("theme = \"default\""));
+        assert!(shown.contains("theme = \"tippletree\""));
         for secret in [
             "sk-super-secret",
             "search-secret",

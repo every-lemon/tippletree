@@ -325,3 +325,19 @@ commits on the surface lane.
 | Spinner frames and fade-in sweeps | `source/opencode/packages/tui/src/component/spinner-frames.ts`, `fade-in-text.tsx` |
 | Shimmer and color fallbacks | `source/codex/codex-rs/tui/src/shimmer.rs` |
 | Mouse drag semantics | `source/codex/codex-rs/tui/src/app/side_pane.rs`, `conversation_workspace.rs` |
+
+
+## Motion and brand palette
+
+The default `tippletree` theme uses the brand palette: Canopy Green
+`#1F7A4C` for accent and focus, Deep Canopy `#14523B` for structural chrome,
+Ink `#0D1F1A` background, and Snow `#EAF4EE` foreground. Success, warning,
+error, selection, diff, and status-colour tokens stay in the green family.
+
+Motion is clock-driven and rendered through the `tipple-term` diff renderer:
+the opening splash lights the bulb-tree rows from bottom to top, streaming
+and thinking states pulse the status bulb and shimmer the active label, tool
+calls spin, overlays fade/slide, and a short "done" flourish marks a finished
+turn. `[tui] animations = "off"`, `/animations`, or reduced-motion prefs
+freeze all motion; non-TTY sessions and `TERM=dumb` disable animation
+automatically. Idle frames render statically with no continuous redraw cost.

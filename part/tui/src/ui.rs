@@ -1052,13 +1052,27 @@ fn splash_lines(state: &TuiState, width: u16) -> Vec<Line> {
         .unwrap_or(0);
     if art_width > 0 && (width as usize) >= art_width + 4 {
         let pad = center(art_width);
-        for row in art {
+        let progress = state.splash_progress();
+        let lit_rows = (progress * art.len() as f32).ceil() as usize;
+        for (index, row) in art.iter().enumerate() {
             if row.is_empty() {
                 lines.push(Line::from(""));
             } else {
+                let from_bottom = art.len().saturating_sub(index);
+                let style = if progress >= 1.0 || from_bottom <= lit_rows {
+                    if from_bottom == lit_rows && progress < 1.0 {
+                        Style::default()
+                            .fg(theme.shimmer_peak)
+                            .add_modifier(Modifier::BOLD)
+                    } else {
+                        Style::default().fg(theme.accent)
+                    }
+                } else {
+                    Style::default().fg(theme.muted)
+                };
                 lines.push(Line::from(Span::styled(
                     format!("{pad}{row}"),
-                    Style::default().fg(theme.accent),
+                    style,
                 )));
             }
         }
@@ -1382,7 +1396,18 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
     let bg = Style::default().bg(theme.background).fg(theme.foreground);
     frame.render_widget(Block::default().style(bg), area);
     let (state_span, state_color) = if state.is_streaming() {
-        (format!(" {} streaming", state.spinner_frame()), theme.accent)
+        let pulse = state.pulse_phase();
+        let glyph = if pulse > 0.66 { "◉" } else { "●" };
+        (
+            format!(" {glyph} streaming"),
+            fade_color(theme.accent, 0.55 + 0.45 * pulse),
+        )
+    } else if state.completion_active() {
+        let progress = state.completion_progress();
+        (
+            format!(" ✓ done {}", ["·", "✢", "✦", "✧"][(progress * 3.0) as usize % 4]),
+            fade_color(theme.success, 1.0 - progress * 0.6),
+        )
     } else {
         (" ○ idle".to_string(), theme.foreground)
     };
@@ -3642,7 +3667,7 @@ mod tests {
         let text = render(&mut state, 100, 30);
         assert!(text.contains("streaming reply body"));
         assert!(text.contains("streaming"));
-        assert!(text.contains("⠸"));
+        assert!(text.contains("● streaming") || text.contains("◉ streaming"));
     }
 
     #[test]
@@ -3930,7 +3955,7 @@ mod tests {
         let text = render(&mut state, 100, 30);
         assert!(text.contains("Settings"));
         assert!(text.contains("Theme"));
-        assert!(text.contains("dark"));
+        assert!(text.contains("tippletree"));
         assert!(text.contains("Reduced motion"));
     }
 

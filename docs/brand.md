@@ -128,3 +128,13 @@ The TUI splash in `part/tui/src/ui.rs` embeds the plain section at compile time
 with `include_str!` and paints it in the active theme's accent colour, falling
 back to the text-only splash when the transcript pane is narrower than the
 mark. Edit the art in the text file and rebuild; no code change is needed.
+
+
+## TUI palette
+
+The default TUI theme is `tippletree` (Tipple Canopy): Canopy Green
+`#1F7A4C` as accent, Deep Canopy `#14523B` for structural chrome and dim
+text, Ink `#0D1F1A` background, and Snow `#EAF4EE` foreground. Success,
+warning, error, code, selection, diff, focused borders, and status-bar
+tokens derive from the same green-family palette. Alternate built-in and
+custom themes remain available through `--theme` and `/theme`.
