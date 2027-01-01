@@ -169,6 +169,75 @@ mod tests {
     }
 
     #[test]
+    fn role_parsing_display_ordering_and_serde() {
+        assert_eq!(WorkspaceRole::parse(" OWNER "), Some(WorkspaceRole::Owner));
+        assert_eq!(WorkspaceRole::parse("editor"), Some(WorkspaceRole::Editor));
+        assert_eq!(WorkspaceRole::parse("viewer"), Some(WorkspaceRole::Viewer));
+        assert_eq!(WorkspaceRole::parse("admin"), None);
+        assert_eq!(WorkspaceRole::Owner.as_str(), "owner");
+        assert_eq!(WorkspaceRole::Editor.as_str(), "editor");
+        assert_eq!(WorkspaceRole::Viewer.as_str(), "viewer");
+        assert!(WorkspaceRole::Owner < WorkspaceRole::Editor);
+        assert!(WorkspaceRole::Editor < WorkspaceRole::Viewer);
+        assert_eq!(
+            serde_json::to_string(&WorkspaceRole::Editor).unwrap(),
+            "\"editor\""
+        );
+        assert_eq!(
+            serde_json::from_str::<WorkspaceRole>("\"viewer\"").unwrap(),
+            WorkspaceRole::Viewer
+        );
+    }
+
+    #[test]
+    fn missing_and_empty_members_files_return_none() {
+        let dir = workspace("missing", "");
+        assert_eq!(workspace_role(&dir, "alice").unwrap(), None);
+        std::fs::write(dir.join("members.toml"), "members = []\n").unwrap();
+        assert_eq!(workspace_role(&dir, "alice").unwrap(), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn invalid_members_file_and_unreadable_member_path_report_errors() {
+        let dir = workspace("invalid", "[[members]\nname = \"alice\"\n");
+        let error = workspace_role(&dir, "alice").unwrap_err();
+        assert!(error.contains("invalid members file"), "{error}");
+        let dir2 = workspace("unreadable", "");
+        std::fs::create_dir_all(dir2.join("members.toml")).unwrap();
+        let error = workspace_role(&dir2, "alice").unwrap_err();
+        assert!(error.contains("members.toml"), "{error}");
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&dir2);
+    }
+
+    #[test]
+    fn workspace_user_prefers_env_then_config_then_system_user() {
+        let mut config = Config::default();
+        config.workspace.user = Some("  config-user  ".to_string());
+        let current = std::env::var("TIPPLE_WORKSPACE_USER").ok();
+        std::env::set_var("TIPPLE_WORKSPACE_USER", " env-user ");
+        assert_eq!(workspace_user(&config).as_deref(), Some("env-user"));
+        std::env::set_var("TIPPLE_WORKSPACE_USER", "   ");
+        assert_eq!(workspace_user(&config).as_deref(), Some("config-user"));
+        match current {
+            Some(value) => std::env::set_var("TIPPLE_WORKSPACE_USER", value),
+            None => std::env::remove_var("TIPPLE_WORKSPACE_USER"),
+        }
+        config.workspace.user = None;
+        assert!(workspace_user(&config).is_some() || std::env::var("USER").is_err());
+    }
+
+    #[test]
+    fn ensure_role_allows_unmanaged_workspace_paths() {
+        let config = Config::default();
+        assert!(ensure_workspace_role(&config, WorkspaceRole::Owner, "anything").is_ok());
+        let mut config = Config::default();
+        config.workspace.path = Some("   ".to_string());
+        assert!(ensure_workspace_role(&config, WorkspaceRole::Owner, "anything").is_ok());
+    }
+
+    #[test]
     fn legacy_workspaces_without_members_are_allowed() {
         let dir = workspace("legacy", "");
         let mut config = Config::default();
