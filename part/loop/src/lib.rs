@@ -18,8 +18,8 @@ pub mod team;
 pub use agent::{AgentLoop, CompactionOutcome, EventSink, LoopOutcome};
 pub use cancel::Cancellation;
 pub use compaction::{
-    context_window_for, estimate_messages_tokens, estimate_text_tokens, plan_compaction,
-    should_compact, DEFAULT_CONTEXT_WINDOW,
+    context_window_for, estimate_messages_tokens, estimate_text_tokens, format_preview,
+    plan_compaction, preview_compaction, should_compact, CompactionPreview, DEFAULT_CONTEXT_WINDOW,
 };
 pub use config::{default_system_prompt, LoopConfig, DEFAULT_MAX_TURNS};
 pub use event::{AgentEvent, PermissionRequest};

@@ -329,6 +329,83 @@ pub fn plan_budgeted_compaction(
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompactionPreview {
+    pub plan: CompactionPlan,
+    pub kept_messages: usize,
+    pub summarized_messages: usize,
+}
+
+pub fn preview_compaction(
+    messages: &[Message],
+    context_window: u32,
+    threshold: f64,
+    keep_recent_turns: usize,
+    system: Option<&str>,
+) -> Option<CompactionPreview> {
+    let plan = plan_budgeted_compaction(
+        messages,
+        context_window,
+        threshold,
+        keep_recent_turns,
+        system,
+    )?;
+    Some(CompactionPreview {
+        kept_messages: messages.len().saturating_sub(plan.keep_start),
+        summarized_messages: plan.keep_start,
+        plan,
+    })
+}
+
+fn snippet_message(message: &Message, max_chars: usize) -> String {
+    let role = match message.role {
+        Role::System => "system",
+        Role::User => "user",
+        Role::Assistant => "assistant",
+        Role::Tool => "tool",
+    };
+    let text = message_text(message);
+    let mut line = text
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("")
+        .to_string();
+    if line.chars().count() > max_chars {
+        line = line.chars().take(max_chars).collect::<String>() + "…";
+    }
+    format!("{role}: {line}")
+}
+
+pub fn format_preview(preview: &CompactionPreview, messages: &[Message]) -> String {
+    let plan = &preview.plan;
+    let mut out = String::from("compaction preview (nothing changed yet)\n");
+    out.push_str(&format!(
+        "budget: {} tokens · before: {} tokens\n",
+        plan.budget_tokens, plan.before_tokens
+    ));
+    out.push_str(&format!(
+        "kept: {} message(s), {} tokens\n",
+        preview.kept_messages, plan.kept_tokens
+    ));
+    for (offset, message) in messages[plan.keep_start..].iter().enumerate() {
+        out.push_str(&format!(
+            "  [{}] {}\n",
+            plan.keep_start + offset,
+            snippet_message(message, 80)
+        ));
+    }
+    out.push_str(&format!(
+        "summarized + dropped: {} message(s), {} tokens\n",
+        preview.summarized_messages, plan.summarized_tokens
+    ));
+    let header = render_pinned_header(&plan.pinned, &plan.files);
+    for line in header.lines() {
+        out.push_str(&format!("  {line}\n"));
+    }
+    out
+}
+
 pub fn transcript(messages: &[Message], max_chars: usize) -> String {
     let mut text = String::new();
     for message in messages {
@@ -511,6 +588,24 @@ mod tests {
         assert!(text.contains("use sqlite"));
         assert!(text.contains("src/lib.rs"));
         assert!(estimate_message_tokens(&message) <= available);
+    }
+
+    #[test]
+    fn preview_lists_kept_summarized_and_pinned() {
+        let messages = vec![
+            Message::user("Implement feature X"),
+            Message::assistant("Decision: keep sqlite"),
+            Message::user("question"),
+            Message::assistant("answer"),
+        ];
+        let preview = preview_compaction(&messages, 1000, 0.5, 1, None).unwrap();
+        let text = format_preview(&preview, &messages);
+        assert!(text.contains("compaction preview"));
+        assert!(text.contains("kept:"));
+        assert!(text.contains("summarized + dropped:"));
+        assert!(text.contains("task") || text.contains("Task:"));
+        assert!(text.contains("Implement feature X"));
+        assert!(text.contains("keep sqlite"));
     }
 
     #[test]

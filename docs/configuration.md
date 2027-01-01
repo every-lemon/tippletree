@@ -955,7 +955,9 @@ The context window comes from the active model's catalog entry (versioned and
 provider-qualified model ids resolve to the same entry) and follows model
 fallbacks. The loop reports live context usage after each provider response
 and after compaction; `/compact` in the TUI and chat mode runs the same
-compaction routine on demand.
+compaction routine on demand, and `/compact preview` prints what will be kept,
+what will be summarized or dropped, the token budget, and the pinned facts
+without changing the conversation.
 
 Compaction v2 is budget-aware: the compacted transcript must fit within
 `threshold × context window` tokens, and when recent turns alone exceed that

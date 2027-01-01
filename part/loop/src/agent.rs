@@ -401,6 +401,20 @@ impl AgentLoop {
         future.await
     }
 
+    pub fn compaction_preview(
+        &self,
+        messages: &[Message],
+    ) -> Option<compaction::CompactionPreview> {
+        let window = self.effective_context_window();
+        compaction::preview_compaction(
+            messages,
+            window,
+            self.config.compaction_threshold,
+            self.config.compaction_keep_recent_turns,
+            self.config.system.as_deref(),
+        )
+    }
+
     pub async fn compact_now(
         &self,
         messages: &mut Vec<Message>,
