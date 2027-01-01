@@ -385,6 +385,25 @@ check fails.
 Print the resolved config path, whether it exists, and the effective
 defaults (theme, default provider/model, tool permissions, providers).
 
+| Subcommand | What it does |
+| --- | --- |
+| `tipple config` | print config path, existence, and effective defaults |
+| `tipple config show` | print effective config as TOML with secrets redacted |
+| `tipple config validate` | validate values and print issues with key paths; exits non-zero on errors |
+| `tipple config migrate` | write the current `config_version`, backing up the old file to `config.toml.bak` |
+| `tipple config set <key> <value>` | validate and set a common scalar key (e.g. `general.model`, `general.theme`, `general.default_provider`, `budget.daily_usd`, `tui.theme`, `keys.quit`) |
+
+```sh
+tipple config validate
+tipple config show
+tipple config set general.theme forest
+tipple config set budget.daily_usd 10
+tipple config migrate
+```
+
+See [configuration.md](configuration.md) for the full list of settable keys
+and validation rules.
+
 ## `tipple update [--check-only]`
 
 Check for a newer release, verify its checksum, stage it, and apply it.

@@ -294,6 +294,7 @@ mod tests {
 
     fn config_with(providers: Vec<(&str, ProviderConfig)>) -> Config {
         let mut config = Config {
+            config_version: tipple_config::CONFIG_VERSION,
             general: GeneralConfig::default(),
             providers: BTreeMap::new(),
             tools: ToolsConfig::default(),

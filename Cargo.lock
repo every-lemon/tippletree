@@ -1593,6 +1593,7 @@ dependencies = [
  "clap",
  "clap_complete",
  "futures-util",
+ "glob",
  "libc",
  "serde_json",
  "tipple-config",
@@ -1605,6 +1606,7 @@ dependencies = [
  "tipple-tui",
  "tipple-updater",
  "tokio",
+ "toml",
 ]
 
 [[package]]

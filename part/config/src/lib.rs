@@ -27,6 +27,11 @@ pub use skills::{
 
 pub const APP_NAME: &str = "tippletree";
 pub const PORTABLE_DIR: &str = "tippletree-data";
+pub const CONFIG_VERSION: u32 = 1;
+
+fn unversioned_config() -> u32 {
+    0
+}
 
 pub mod memory;
 
@@ -330,6 +335,8 @@ pub struct BudgetConfig {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
+    #[serde(default = "unversioned_config")]
+    pub config_version: u32,
     pub general: GeneralConfig,
     pub providers: BTreeMap<String, ProviderConfig>,
     pub tools: ToolsConfig,
@@ -346,6 +353,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            config_version: CONFIG_VERSION,
             general: GeneralConfig::default(),
             providers: BTreeMap::new(),
             tools: ToolsConfig::default(),
@@ -376,6 +384,7 @@ pub enum ConfigError {
     Io { path: PathBuf, source: std::io::Error },
     Parse { path: PathBuf, message: String },
     Serialize(String),
+    UnsupportedVersion { path: PathBuf, version: u32 },
 }
 
 impl fmt::Display for ConfigError {
@@ -384,6 +393,11 @@ impl fmt::Display for ConfigError {
             Self::Io { path, source } => write!(f, "config io error at {}: {source}", path.display()),
             Self::Parse { path, message } => write!(f, "config parse error at {}: {message}", path.display()),
             Self::Serialize(message) => write!(f, "config serialize error: {message}"),
+            Self::UnsupportedVersion { path, version } => write!(
+                f,
+                "config at {} uses version {version}, newer than supported version {CONFIG_VERSION}",
+                path.display()
+            ),
         }
     }
 }
@@ -473,9 +487,83 @@ pub fn load_from(path: &Path) -> Result<Config, ConfigError> {
 }
 
 fn parse(contents: &str, path: &Path) -> Result<Config, ConfigError> {
-    toml::from_str(contents).map_err(|err| ConfigError::Parse {
+    let mut config: Config = toml::from_str(contents).map_err(|err| ConfigError::Parse {
         path: path.to_path_buf(),
         message: err.to_string(),
+    })?;
+    if config.config_version == 0 {
+        config.config_version = CONFIG_VERSION;
+    }
+    Ok(config)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MigrationOutcome {
+    pub from: u32,
+    pub to: u32,
+    pub backup: Option<PathBuf>,
+    pub created: bool,
+}
+
+pub fn backup_path(path: &Path) -> PathBuf {
+    let mut name = path
+        .file_name()
+        .map(|name| name.to_os_string())
+        .unwrap_or_else(|| std::ffi::OsString::from("config.toml"));
+    name.push(".bak");
+    path.with_file_name(name)
+}
+
+pub fn migrate_from(path: &Path) -> Result<MigrationOutcome, ConfigError> {
+    let contents = match fs::read_to_string(path) {
+        Ok(contents) => contents,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            save_to(&Config::default(), path)?;
+            return Ok(MigrationOutcome {
+                from: 0,
+                to: CONFIG_VERSION,
+                backup: None,
+                created: true,
+            });
+        }
+        Err(err) => {
+            return Err(ConfigError::Io {
+                path: path.to_path_buf(),
+                source: err,
+            });
+        }
+    };
+    let mut config: Config = toml::from_str(&contents).map_err(|err| ConfigError::Parse {
+        path: path.to_path_buf(),
+        message: err.to_string(),
+    })?;
+    let from = config.config_version;
+    if from > CONFIG_VERSION {
+        return Err(ConfigError::UnsupportedVersion {
+            path: path.to_path_buf(),
+            version: from,
+        });
+    }
+    if from == CONFIG_VERSION {
+        return Ok(MigrationOutcome {
+            from,
+            to: CONFIG_VERSION,
+            backup: None,
+            created: false,
+        });
+    }
+    let backup = backup_path(path);
+    fs::copy(path, &backup).map_err(|source| ConfigError::Io {
+        path: backup.clone(),
+        source,
+    })?;
+    config.config_version = CONFIG_VERSION;
+    save_to(&config, path)?;
+    Ok(MigrationOutcome {
+        from,
+        to: CONFIG_VERSION,
+        backup: Some(backup),
+        created: false,
     })
 }
 
@@ -572,6 +660,61 @@ mod tests {
 
     fn no_env(_: &str) -> Option<String> {
         None
+    }
+
+
+    #[test]
+    fn config_version_defaults_and_unversioned_files_upgrade_in_memory() {
+        assert_eq!(Config::default().config_version, CONFIG_VERSION);
+        let dir = TempDir::new("version");
+        let path = dir.path.join("config.toml");
+        fs::write(&path, "[general]\ntheme = \"dark\"\n").unwrap();
+        let loaded = load_from(&path).unwrap();
+        assert_eq!(loaded.config_version, CONFIG_VERSION);
+        assert_eq!(loaded.general.theme, "dark");
+    }
+
+    #[test]
+    fn migrate_backs_up_and_writes_current_version() {
+        let dir = TempDir::new("migrate");
+        let path = dir.path.join("config.toml");
+        let original = "[general]\ntheme = \"dark\"\n[providers.anthropic]\napi_key = \"sk-secret\"\n";
+        fs::write(&path, original).unwrap();
+        let outcome = migrate_from(&path).unwrap();
+        assert_eq!(outcome.from, 0);
+        assert_eq!(outcome.to, CONFIG_VERSION);
+        assert!(!outcome.created);
+        let backup = dir.path.join("config.toml.bak");
+        assert_eq!(outcome.backup.as_deref(), Some(backup.as_path()));
+        assert_eq!(fs::read_to_string(&backup).unwrap(), original);
+        let migrated = fs::read_to_string(&path).unwrap();
+        assert!(migrated.contains(&format!("config_version = {CONFIG_VERSION}")));
+        let loaded = load_from(&path).unwrap();
+        assert_eq!(loaded.general.theme, "dark");
+        assert_eq!(
+            loaded.providers.get("anthropic").and_then(|p| p.api_key.as_deref()),
+            Some("sk-secret")
+        );
+        let again = migrate_from(&path).unwrap();
+        assert!(!again.created);
+        assert!(again.backup.is_none());
+        assert_eq!(again.from, CONFIG_VERSION);
+        assert_eq!(fs::read_to_string(&backup).unwrap(), original);
+    }
+
+    #[test]
+    fn migrate_creates_missing_file_and_rejects_newer_versions() {
+        let dir = TempDir::new("migrate-missing");
+        let path = dir.path.join("config.toml");
+        let created = migrate_from(&path).unwrap();
+        assert!(created.created);
+        assert!(created.backup.is_none());
+        assert_eq!(load_from(&path).unwrap().config_version, CONFIG_VERSION);
+        fs::write(&path, format!("config_version = {}\n", CONFIG_VERSION + 1)).unwrap();
+        assert!(matches!(
+            migrate_from(&path),
+            Err(ConfigError::UnsupportedVersion { .. })
+        ));
     }
 
     #[test]
