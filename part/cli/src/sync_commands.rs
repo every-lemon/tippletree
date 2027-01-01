@@ -6,6 +6,8 @@ use std::process::Command;
 use serde::{Deserialize, Serialize};
 use tipple_config::Paths;
 
+use crate::sync_hub::{hash_text, PutOutcome};
+
 use crate::{Output, SyncAction, SyncArgs};
 
 const SETTINGS_PREFIX: &str = "settings/";
@@ -127,8 +129,21 @@ pub fn sync_command(args: SyncArgs) -> Output {
     let paths = tipple_config::paths();
     let config = tipple_config::load().unwrap_or_default();
     let action = args.action.unwrap_or(SyncAction::Run);
-    if let SyncAction::Remote { url } = action {
-        return set_remote(&paths, &url);
+    match &action {
+        SyncAction::Remote { url } => return set_remote(&paths, url),
+        SyncAction::Serve {
+            port,
+            token,
+            storage,
+        } => return serve_hub(*port, token.clone(), storage.clone()),
+        SyncAction::Connect {
+            url,
+            token,
+            workspace,
+        } => return connect_hub(&paths, url, token, workspace.clone()),
+        SyncAction::Upload => return hub_upload(&paths, &config),
+        SyncAction::Download => return hub_download(&paths, &config),
+        _ => {}
     }
     let Some(remote) = config
         .sync
@@ -182,8 +197,228 @@ pub fn sync_command(args: SyncArgs) -> Output {
                 Err(err) => Output::error(format!("tipple sync: {err}")),
             }
         }
-        SyncAction::Remote { .. } => Output::error("tipple sync: unreachable".to_string()),
+        SyncAction::Remote { .. }
+        | SyncAction::Serve { .. }
+        | SyncAction::Connect { .. }
+        | SyncAction::Upload
+        | SyncAction::Download => Output::error("tipple sync: unreachable".to_string()),
     }
+}
+
+fn serve_hub(port: u16, token: Option<String>, storage: Option<PathBuf>) -> Output {
+    let token = token
+        .or_else(|| std::env::var("TIPPLETREE_SYNC_TOKEN").ok())
+        .unwrap_or_default();
+    if token.trim().is_empty() {
+        return Output::error(
+            "tipple sync serve: a token is required (--token or TIPPLETREE_SYNC_TOKEN)".to_string(),
+        );
+    }
+    let storage = storage.unwrap_or_else(|| tipple_config::paths().state_dir.join("hub"));
+    eprintln!(
+        "tipple sync hub listening on http://127.0.0.1:{port}, storage {}",
+        storage.display()
+    );
+    crate::with_runtime(async move {
+        match crate::sync_hub::serve(port, token, storage).await {
+            Ok(()) => Output::ok(String::new()),
+            Err(err) => Output::error(format!("tipple sync serve: {err}")),
+        }
+    })
+}
+
+fn connect_hub(paths: &Paths, url: &str, token: &str, workspace: Option<String>) -> Output {
+    let trimmed_url = url.trim();
+    if trimmed_url.is_empty() {
+        return Output::error("tipple sync connect: hub url is empty".to_string());
+    }
+    if token.trim().is_empty() {
+        return Output::error("tipple sync connect: hub token is empty".to_string());
+    }
+    let mut config = tipple_config::load_from(&paths.config_file).unwrap_or_default();
+    config.sync_server.url = Some(trimmed_url.to_string());
+    config.sync_server.token = Some(token.trim().to_string());
+    if let Some(workspace) = workspace.filter(|value| !value.trim().is_empty()) {
+        config.sync_server.workspace = workspace.trim().to_string();
+    }
+    match tipple_config::save_to(&config, &paths.config_file) {
+        Ok(()) => Output::ok(format!(
+            "sync hub set to {trimmed_url} (workspace {})\n",
+            config.sync_server.workspace
+        )),
+        Err(err) => Output::error(format!("tipple sync connect: {err}")),
+    }
+}
+
+fn hub_client(paths: &Paths) -> Result<crate::sync_hub::HubClient, String> {
+    let config = tipple_config::load_from(&paths.config_file).unwrap_or_default();
+    let url = config
+        .sync_server
+        .url
+        .clone()
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| {
+            "no sync hub configured; run `tipple sync connect <url> <token>` first".to_string()
+        })?;
+    let token = config
+        .sync_server
+        .token
+        .clone()
+        .or_else(|| std::env::var("TIPPLETREE_SYNC_TOKEN").ok())
+        .unwrap_or_default();
+    if token.trim().is_empty() {
+        return Err("no sync hub token configured".to_string());
+    }
+    crate::sync_hub::HubClient::new(&url, token.trim(), &config.sync_server.workspace)
+}
+
+fn hub_context(paths: &Paths, config: &tipple_config::Config) -> SyncContext {
+    SyncContext {
+        paths: paths.clone(),
+        remote: String::new(),
+        branch: String::new(),
+        include_settings: config.sync.settings,
+        include_sessions: config.sync.sessions,
+    }
+}
+
+fn hub_upload(paths: &Paths, config: &tipple_config::Config) -> Output {
+    let client = match hub_client(paths) {
+        Ok(client) => client,
+        Err(err) => return Output::error(format!("tipple sync upload: {err}")),
+    };
+    let local = match collect_local(&hub_context(paths, config)) {
+        Ok(local) => local,
+        Err(err) => return Output::error(format!("tipple sync upload: {err}")),
+    };
+    let state_file = state_path(paths);
+    crate::with_runtime(async move {
+        let remote = match client.records().await {
+            Ok(records) => records,
+            Err(err) => return Output::error(format!("tipple sync upload: {err}")),
+        };
+        let mut state = load_state(&state_file);
+        let mut uploaded = Vec::new();
+        let mut unchanged = 0;
+        let mut conflicts = Vec::new();
+        for (rel, bytes) in &local {
+            let content = String::from_utf8_lossy(bytes).into_owned();
+            let existing = remote.iter().find(|record| &record.path == rel);
+            if existing
+                .map(|record| record.content == content)
+                .unwrap_or(false)
+            {
+                state.files.insert(rel.clone(), hash_bytes(bytes));
+                unchanged += 1;
+                continue;
+            }
+            let base = existing.map(|record| record.version);
+            match client.put(rel, &content, base).await {
+                Ok(PutOutcome::Stored(_)) => {
+                    state.files.insert(rel.clone(), hash_bytes(bytes));
+                    uploaded.push(rel.clone());
+                }
+                Ok(PutOutcome::Conflict(record)) => {
+                    conflicts.push(format!("{rel} (hub version {} kept)", record.version));
+                }
+                Err(err) => return Output::error(format!("tipple sync upload: {err}")),
+            }
+        }
+        if let Err(err) = save_state(&state_file, &state) {
+            return Output::error(format!("tipple sync upload: {err}"));
+        }
+        let mut text = format!(
+            "uploaded: {}\nunchanged: {}\nconflicts: {}\n",
+            uploaded.len(),
+            unchanged,
+            conflicts.len()
+        );
+        for item in &uploaded {
+            text.push_str(&format!("  uploaded {item}\n"));
+        }
+        for item in &conflicts {
+            text.push_str(&format!("  conflict {item}\n"));
+        }
+        Output::ok(text)
+    })
+}
+
+fn hub_download(paths: &Paths, config: &tipple_config::Config) -> Output {
+    let client = match hub_client(paths) {
+        Ok(client) => client,
+        Err(err) => return Output::error(format!("tipple sync download: {err}")),
+    };
+    let ctx = hub_context(paths, config);
+    let local = match collect_local(&ctx) {
+        Ok(local) => local,
+        Err(err) => return Output::error(format!("tipple sync download: {err}")),
+    };
+    let state_file = state_path(paths);
+    crate::with_runtime(async move {
+        let records = match client.records().await {
+            Ok(records) => records,
+            Err(err) => return Output::error(format!("tipple sync download: {err}")),
+        };
+        let mut state = load_state(&state_file);
+        let mut pulled = Vec::new();
+        let mut unchanged = 0;
+        let mut conflicts = Vec::new();
+        for record in &records {
+            let local_text = local
+                .get(&record.path)
+                .map(|bytes| String::from_utf8_lossy(bytes).into_owned());
+            if local_text.as_deref() == Some(record.content.as_str()) {
+                state
+                    .files
+                    .insert(record.path.clone(), hash_text(&record.content));
+                unchanged += 1;
+                continue;
+            }
+            let local_hash = local_text.as_deref().map(hash_text);
+            let last = state.files.get(&record.path).cloned();
+            if local_text.is_none() || last.is_some() && last == local_hash {
+                if let Err(err) = write_local_file(&ctx, &record.path, record.content.as_bytes()) {
+                    return Output::error(format!("tipple sync download: {err}"));
+                }
+                state
+                    .files
+                    .insert(record.path.clone(), hash_text(&record.content));
+                pulled.push(record.path.clone());
+            } else {
+                if let Some(target) = local_target(&ctx.paths, &record.path) {
+                    let conflict_path = conflict_target(&target);
+                    if let Err(err) = fs::write(&conflict_path, record.content.as_bytes()) {
+                        return Output::error(format!(
+                            "tipple sync download: {}: {err}",
+                            conflict_path.display()
+                        ));
+                    }
+                }
+                conflicts.push(record.path.clone());
+            }
+        }
+        if let Err(err) = save_state(&state_file, &state) {
+            return Output::error(format!("tipple sync download: {err}"));
+        }
+        if pulled.iter().any(|path| path.starts_with(SESSIONS_PREFIX)) {
+            let _ = tipple_session::SessionStore::from_paths(&ctx.paths).reindex();
+        }
+        let mut text = format!(
+            "pulled: {}\nunchanged: {}\nconflicts: {}\n",
+            pulled.len(),
+            unchanged,
+            conflicts.len()
+        );
+        for item in &pulled {
+            text.push_str(&format!("  pulled {item}\n"));
+        }
+        for item in &conflicts {
+            text.push_str(&format!(
+                "  conflict {item} (local kept, remote copy saved)\n"
+            ));
+        }
+        Output::ok(text)
+    })
 }
 
 fn emit_json<T: Serialize>(report: &T) -> Output {
