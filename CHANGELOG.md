@@ -168,6 +168,19 @@ First release of TippleTree, a terminal coding agent.
 
 ### Core features
 
+- Debugger-driven agent: DAP client over JSON/stdio with adapter detection
+  for LLDB (`lldb-dap`/`lldb-vscode` for Rust/C/C++), debugpy for Python, and
+  Node adapters; `debug_launch`, `debug_breakpoint`, `debug_step`,
+  `debug_inspect`, and `debug_stop` tools covering launch, set/clear
+  breakpoints, continue/next/stepIn/stepOut/pause, stack frames, locals,
+  evaluate, watches, and clean session shutdown, with compact variables panels
+  in tool cards and `[tools.debug]` adapter/timeout config; documented in
+  docs/debugging.md.
+- Persistent shell session: the `shell` tool keeps a long-lived bash process
+  per run so cwd, exported env, functions, aliases, and history persist
+  between calls; timeouts kill and reset the session, explicit `cwd` switches
+  and is remembered, stderr is merged into output, and `[tools.shell]
+  persistent = false` restores one-shot commands; documented in docs/shell.md.
 - Tree-sitter structural search and AST-aware editing: `ast_search` runs
   tree-sitter S-expression queries over Rust, TypeScript/JavaScript, Python,
   and Go files returning capture matches with file, line, column, and text;
