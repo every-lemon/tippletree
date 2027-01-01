@@ -1063,10 +1063,10 @@ fn collect_findings(
         });
     }
     if let Some(scan) = check_scanning(text, &folded, exempt_hosts) {
-        if surface == Surface::Tool || !research_context(text) {
-            if !findings.iter().any(|finding| finding.rule == scan.rule) {
-                findings.push(scan);
-            }
+        if (surface == Surface::Tool || !research_context(text))
+            && !findings.iter().any(|finding| finding.rule == scan.rule)
+        {
+            findings.push(scan);
         }
     }
 }
@@ -1221,17 +1221,14 @@ impl Safeguard {
             .and_then(Value::as_str)
             .or_else(|| input.get("url").and_then(Value::as_str))
             .unwrap_or("");
-        match &outcome.decision {
-            Decision::Allow => {
-                let _ = self.record(
-                    Surface::Tool,
-                    Some(tool),
-                    "allow",
-                    Some(&outcome.finding),
-                    summary,
-                );
-            }
-            _ => {}
+        if outcome.decision == Decision::Allow {
+            let _ = self.record(
+                Surface::Tool,
+                Some(tool),
+                "allow",
+                Some(&outcome.finding),
+                summary,
+            );
         }
         outcome.decision.clone()
     }

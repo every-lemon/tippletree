@@ -567,7 +567,7 @@ async fn stream_history_cancel(
                         let _ = writeln!(
                             err,
                             "safeguard {decision} ({rule}): {}",
-                            first_line(&message, 240)
+                            first_line(message, 240)
                         );
                     }
                 }

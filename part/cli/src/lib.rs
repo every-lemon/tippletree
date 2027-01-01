@@ -4667,7 +4667,7 @@ async fn bisect_command(args: BisectArgs) -> Output {
                 ));
                 if let Some(diff) = result["diff"].as_str() {
                     if !diff.trim().is_empty() {
-                        out.push_str("\n");
+                        out.push('\n');
                         out.push_str(diff);
                     }
                 }

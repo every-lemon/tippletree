@@ -207,7 +207,7 @@ fn render_block(role: Role, block: &Content) -> Option<String> {
             content, is_error, ..
         } => {
             let body = sanitize(content);
-            let trimmed = truncate_chars(&body.trim_end(), MAX_TOOL_CHARS);
+            let trimmed = truncate_chars(body.trim_end(), MAX_TOOL_CHARS);
             let truncated_lines: Vec<&str> = trimmed.lines().take(MAX_TOOL_LINES).collect();
             let mut rendered = truncated_lines.join("\r\n");
             if trimmed.lines().count() > MAX_TOOL_LINES {
