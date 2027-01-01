@@ -113,7 +113,7 @@ pub enum SessionsAction {
     Export {
         #[arg(help = "Session id")]
         id: String,
-        #[arg(long, default_value = "md", help = "Output format: json or md")]
+        #[arg(long, default_value = "md", help = "Output format: json, md, or html")]
         format: String,
         #[arg(short, long, help = "Write to a file instead of stdout")]
         output: Option<PathBuf>,
@@ -867,9 +867,16 @@ fn sessions_command(args: SessionsArgs) -> Output {
                 let rendered = match lower.as_str() {
                     "json" => store.export_json(&id),
                     "md" | "markdown" => store.export_markdown(&id),
+                    "html" => store.load(&id).map(|state| {
+                        let theme_name = load_config()
+                            .map(|config| config.general.theme)
+                            .unwrap_or_default();
+                        let theme = tipple_tui::theme::theme_by_name(&theme_name);
+                        tipple_tui::export_html::render_session_html(&state, &theme)
+                    }),
                     other => {
                         return Output::error(format!(
-                            "tipple sessions: unknown format: {other} (use json or md)"
+                            "tipple sessions: unknown format: {other} (use json, md, or html)"
                         ))
                     }
                 };

@@ -109,6 +109,9 @@ writes `config.toml` for you.
   `[tools] rules`, `d`/`Enter`/`Esc` deny — never defaults to allow).
   `/permissions` lists config rules and session grants, toggles decisions, and
   removes session grants; `Esc` cancels a running turn, `Ctrl+C` twice exits.
+- Shareable HTML transcript export (`tipple sessions export <id> --format
+  html`, TUI `/export html`): one self-contained themed file with collapsible
+  reasoning, tool cards, highlighted code, and token/cost footer.
 - Customizable keybindings via `[keys]` in config.toml, with `tipple keys`
   listing actions/chords and `tipple keys set <action> <chord>` to remap;
   invalid entries and conflicts warn and keep the first binding.
