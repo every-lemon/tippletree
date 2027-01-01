@@ -1350,6 +1350,8 @@ pub struct TuiState {
     pub todos: Vec<TodoItem>,
     pub jobs: Vec<JobView>,
     pub jobs_output: Option<JobOutput>,
+    pub jobs_running_seen: std::collections::BTreeSet<String>,
+    pub jobs_notified: std::collections::BTreeSet<String>,
     pub map: Option<MapView>,
     pub safeguard_banner: Option<String>,
     pub scroll_from_bottom: usize,
@@ -1518,6 +1520,8 @@ impl TuiState {
             diff: Vec::new(),
             todos: Vec::new(),
             jobs: Vec::new(),
+            jobs_running_seen: std::collections::BTreeSet::new(),
+            jobs_notified: std::collections::BTreeSet::new(),
             jobs_output: None,
             map: None,
             safeguard_banner: None,
@@ -3758,6 +3762,27 @@ impl TuiState {
                 }
             }
             AppEvent::JobsUpdated { jobs, output } => {
+                for job in &self.jobs {
+                    if job.running {
+                        self.jobs_running_seen.insert(job.id.clone());
+                    }
+                }
+                let finished: Vec<(String, String, String)> = jobs
+                    .iter()
+                    .filter(|job| {
+                        !job.running
+                            && self.jobs_running_seen.contains(&job.id)
+                            && !self.jobs_notified.contains(&job.id)
+                    })
+                    .map(|job| (job.id.clone(), job.status.clone(), job.command.clone()))
+                    .collect();
+                for (id, status, command) in finished {
+                    self.jobs_notified.insert(id.clone());
+                    if self.notify && !self.focused {
+                        self.pending_completion =
+                            Some(format!("TippleTree job {id} {status} · {command}"));
+                    }
+                }
                 self.jobs = jobs;
                 self.jobs_output = output;
             }
@@ -9346,6 +9371,66 @@ mod tests {
         state.apply(key(KeyCode::Enter));
         state.apply(Event::Tick(4000));
         state.apply(Event::App(AppEvent::MessageCompleted));
+        assert!(state.take_completion_notice().is_none());
+    }
+
+    #[test]
+    fn finished_job_notifies_once_when_unfocused() {
+        let mut state = TuiState::new();
+        state.focused = false;
+        let running = JobView {
+            id: "job-1".to_string(),
+            command: "cargo test".to_string(),
+            status: "running".to_string(),
+            pid: 42,
+            elapsed_ms: 1000,
+            running: true,
+        };
+        state.apply(Event::App(AppEvent::JobsUpdated {
+            jobs: vec![running.clone()],
+            output: None,
+        }));
+        assert!(state.take_completion_notice().is_none());
+        let mut done = running.clone();
+        done.running = false;
+        done.status = "exited(0)".to_string();
+        state.apply(Event::App(AppEvent::JobsUpdated {
+            jobs: vec![done.clone()],
+            output: None,
+        }));
+        let notice = state.take_completion_notice().expect("expected job notice");
+        assert!(notice.contains("job-1"));
+        assert!(notice.contains("exited(0)"));
+        state.apply(Event::App(AppEvent::JobsUpdated {
+            jobs: vec![done],
+            output: None,
+        }));
+        assert!(state.take_completion_notice().is_none());
+    }
+
+    #[test]
+    fn finished_job_is_quiet_when_focused() {
+        let mut state = TuiState::new();
+        state.focused = true;
+        let running = JobView {
+            id: "job-2".to_string(),
+            command: "cargo build".to_string(),
+            status: "running".to_string(),
+            pid: 43,
+            elapsed_ms: 1000,
+            running: true,
+        };
+        state.apply(Event::App(AppEvent::JobsUpdated {
+            jobs: vec![running.clone()],
+            output: None,
+        }));
+        let mut done = running;
+        done.running = false;
+        done.status = "exited(1)".to_string();
+        state.apply(Event::App(AppEvent::JobsUpdated {
+            jobs: vec![done],
+            output: None,
+        }));
         assert!(state.take_completion_notice().is_none());
     }
 

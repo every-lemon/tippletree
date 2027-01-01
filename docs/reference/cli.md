@@ -1561,6 +1561,16 @@ Stop a running background job
 | --- | --- | --- |
 | `<ID>` | Job id |  |
 
+### `tipple jobs watch`
+
+Wait for running jobs to finish and report each completion
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--interval-ms <INTERVAL_MS>` | Poll interval in milliseconds | `1000` |
+| `--notify` | Emit a terminal notification for each finished job |  |
+| `--once` | Report current state and return without waiting |  |
+
 ## `tipple map`
 
 Map the repository: ranked files with their symbols and dependencies
