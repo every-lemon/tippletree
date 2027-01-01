@@ -57,12 +57,14 @@ writes `config.toml` for you.
 | `tipple run --resume <id>` (no prompt) | Crash recovery: resume an interrupted turn from its last persisted message, repairing orphaned tool calls |
 | `tipple review --diff [--override-reason <reason>]` | Run the second-opinion review gate manually on the working-tree diff |
 | `tipple fix-last [--dry-run] [--run] [--json]` | Explain the last failed shell command (from the shell tool `last-error.json` record or the `tipple shell-hook` terminal hook) and propose a corrected command |
+| `tipple record-last --exit-code <n> [--output <text>] [--cwd <path>] -- <command>` | Record a failed command (and its output) so `tipple fix-last` can explain it; `tipple shell-hook <bash\|zsh\|fish>` prints the shell hook that calls it after a non-zero exit |
 | `tipple explain [path] [--json] [--ask <question>]` | Repository onboarding overview: languages, top directories, manifests with build/test commands, entry points, tests, docs, CI, and project guidance; `--ask` answers a question with the read-only `explore` agent grounded in the overview |
 | `tipple run --long` / `tipple sessions long <id>` | Bounded autonomous long sessions with start/min/max timing, budgets, tick cadence, stop reasons, persistent log/report, and resumable state |
 | `tipple chat` (`tipple -i`) | Line-based interactive chat: streaming output, multiline input, slash commands (`/model`, `/agent`, `/compact`, `/sessions`, `/resume`, `/new`, `/help`, `/quit`), persisted sessions, `--resume <id>` |
 | `tipple serve [--model <name>] [--provider <p>] [--agent <name>]` | Headless JSON-RPC 2.0 app-server on stdin/stdout for editor integrations; honours `--cwd` and `--demo`, streams turn notifications, relays permission requests, and exits cleanly when stdin closes |
 | `tipple serve --web [--host <addr>] [--port <port>] [--token <token>]` | Serve the embedded, token-authenticated browser UI from the same app-server over HTTP/SSE (`/ui`); defaults to `127.0.0.1:8787` |
 | Approval forwarding to a phone | `[approval_push]` pushes each `permission/request` to an ntfy topic or JSON webhook with a mobile `/approve` link; Approve once / Always allow / Deny on the phone answers the same approval gate, with `--timeout_secs` auto-deny and `approval/pending`, `approval/pushed`, `approval/resolved` events |
+| `tipple git <args>` | Run git commands in the workspace with the `git` args passed through |
 | `tipple models [provider \| roles]` | List the provider catalog and configured default, or show the model role table and fallbacks |
 | `tipple bench run\|report\|pick` | Score several `provider/model` routes on an eval suite from your repo, rank them by pass rate, cost, and speed, and write the winner into `[roles]` for a role |
 | `tipple local status\|launch\|use` | Local model support for Ollama and llama.cpp servers: probe the endpoint, list models, start `llama-server` with `[local]` GPU offload flags (`gpu_layers`, `ctx_size`, `threads`, `flash_attn`), and point the default provider at the local model |
@@ -80,6 +82,7 @@ writes `config.toml` for you.
 | `tipple commit` | Secret scan plus commit: scans staged changes for keys, tokens, private keys, and high-entropy credentials and blocks on matches (`-m <message>`, `--all`, `--scan-only`, `--allow-secrets`, `--sign`, `--json`); also chat/TUI `/commit`, agent tools `secret_scan` and `git_commit`, and app-server `commit/scan`, `commit/create` |
 | `tipple signing [status]` / `tipple signing setup [--format ssh\|gpg]` | Show or configure commit signing: reports format, key, `commit.gpgsign`, tool availability and allowed signers; `setup` creates an SSH signing key with an allowed-signers file (`--format ssh`) or wires a GPG key id (`--format gpg --key <id>`); also chat `/signing` and app-server `signing/status` |
 | `tipple protect [branch]` | Check GitHub branch protection for a branch: required status checks, required reviews, admin enforcement, force-push and deletion rules (`--repo`, `--json`); `tipple pr create` reports the base branch protection as a note; also chat `/protect` and app-server `protection/check` |
+| `tipple changelog [--from <ref>] [--to <ref>] [--version <v>]` | Generate a changelog section from git commits: range defaults to the latest tag..HEAD, groups entries with PR links (`--repo-url`), and prints, prepends (`--write` or `--output <file>`), or emits JSON (`--json`) |
 | `tipple sessions export\|import\|prune` | Export a session (`--format json\|md\|html\|cast\|openai\|anthropic`, `-o file`; `cast` is an asciinema v2 replay), import a JSON export or OpenAI/Anthropic message files (`--format auto\|openai\|anthropic`), or prune sessions older than `--older-than <days>` |
 | `tipple sessions diff <left> <right>` | Compare two sessions step by step (text, tool calls, tool results) with `changed`/`removed`/`added` entries, per-side token/cost headers, `--only-changes`, `--ignore-whitespace`, `--include-thinking`, `--max-chars`, `--json`, `-o file`; also app-server `session/diff` |
 | `tipple sessions list --live` / `tipple attach <id>` | List sessions hosted by running servers and attach to one from another terminal over the web bridge (live transcript/events, prompts into the same session, `/detach` leaves it running) |
@@ -377,29 +380,80 @@ markdown answer.
 
 ## Documentation
 
+Every guide lives under [docs/](docs/); `tipple docs check` keeps this index, the
+command reference, and the generated reference pages in sync.
+
+### Reference
+
 - [docs/commands.md](docs/commands.md) — every CLI command and flag with examples
-- [docs/reference/cli.md](docs/reference/cli.md) — generated CLI, tool, and slash-command reference (`tipple docs generate`, checked with `tipple docs check`)
+- [docs/reference/cli.md](docs/reference/cli.md) — generated CLI reference (`tipple docs generate`)
+- [docs/reference/tools.md](docs/reference/tools.md) — generated built-in tool reference
+- [docs/reference/slash-commands.md](docs/reference/slash-commands.md) — generated TUI slash-command reference
 - `tipple docs site` — build a browsable static HTML site from these docs (`--out site`)
-- [docs/plugins.md](docs/plugins.md) — skill installs and the plugin manifest format
-- [docs/evals.md](docs/evals.md) — eval suites, checks, and regression workflow
 - [docs/configuration.md](docs/configuration.md) — full config.toml, tui.toml, and state layout reference
+- [CHANGELOG.md](CHANGELOG.md) — what shipped in 0.0.1
+
+### Installing, architecture, and security
+
+- [docs/install.md](docs/install.md) — installing, updating, and portable mode
+- [docs/architecture.md](docs/architecture.md) — workspace crates and dependency direction
+- [docs/security.md](docs/security.md) — how the harness constrains the model and tools
+- [docs/hardening.md](docs/hardening.md) — the core panic-hardening check
+- [docs/port-map.md](docs/port-map.md) — vendored upstream sources and how modules map to them
 - [docs/brand.md](docs/brand.md) — naming rules, logo files, palette, and the terminal mark
+- [docs/tui-design.md](docs/tui-design.md) — the interactive TUI design brief
+- [docs/web-ui.md](docs/web-ui.md) — the embedded browser UI served by `tipple serve --web`
+- [docs/server-protocol.md](docs/server-protocol.md) — app-server JSON-RPC methods and notifications
+
+### Agents and the workspace
+
+- [docs/agents.md](docs/agents.md) — user-defined agents and custom slash commands
+- [docs/subagents.md](docs/subagents.md) — the `task` tool and parallel subagents
+- [docs/teams.md](docs/teams.md) — agent teams with persistent teammates
+- [docs/swarm.md](docs/swarm.md) — swarm mode: shared task board and merge queue
+- [docs/shell.md](docs/shell.md) — the `shell` tool and persistent bash sessions
 - [docs/jobs.md](docs/jobs.md) — background jobs: tool, CLI, TUI panel, and app-server events
-- [docs/packages.md](docs/packages.md) — package manager tools for cargo, npm/pnpm/yarn, and pip/uv
+- [docs/snapshots.md](docs/snapshots.md) — workspace snapshots for risky commands
+- [docs/long-session.md](docs/long-session.md) — bounded autonomous long sessions
+- [docs/watch.md](docs/watch.md) — `tipple watch` runs a failing command and keeps fixing until it passes
+- [docs/bisect.md](docs/bisect.md) — auto-bisect to blame the commit that broke a test
+- [docs/review.md](docs/review.md) — review mode: approve, reject, or edit each diff hunk
+- [docs/hooks.md](docs/hooks.md) — lifecycle hooks under `[[hooks.entries]]`
+
+### Tools and models
+
+- [docs/ast.md](docs/ast.md) — structural search and AST edits
+- [docs/lsp.md](docs/lsp.md) — language servers for TypeScript, Python, Go, and Rust
+- [docs/debugging.md](docs/debugging.md) — debug adapter (DAP) client
+- [docs/quality.md](docs/quality.md) — lint and coverage tools
 - [docs/testing.md](docs/testing.md) — test runner detection and the structured `test_run` tool
 - [docs/fix-build.md](docs/fix-build.md) — the `fix_build` loop over build checks and auto-fixers
+- [docs/packages.md](docs/packages.md) — package manager tools for cargo, npm/pnpm/yarn, and pip/uv
 - [docs/runtimes.md](docs/runtimes.md) — runtime detection and toolchain PATH wiring for commands
 - [docs/bootstrap.md](docs/bootstrap.md) — the `toolchain_bootstrap` tool for installing missing toolchains
-- [docs/safeguard.md](docs/safeguard.md) — the built-in Safeguard safety layer for offensive security requests
-- [docs/docs-lookup.md](docs/docs-lookup.md) — the `docs_lookup` tool for std, crate, and project documentation with citations
 - [docs/data.md](docs/data.md) — the `sql` and `csv` tools for database queries and CSV analysis
 - [docs/notebook.md](docs/notebook.md) — the `notebook` tool for reading and executing Jupyter cells
-- [docs/safe-mode.md](docs/safe-mode.md) — safe mode for untrusted repositories: no network, no installs, confined writes
+- [docs/docs-lookup.md](docs/docs-lookup.md) — the `docs_lookup` tool for std, crate, and project documentation with citations
+- [docs/failure-triage.md](docs/failure-triage.md) — failure classification and the `triage_failure` tool
+- [docs/tool-output.md](docs/tool-output.md) — tool output compression for large results
+- [docs/local-models.md](docs/local-models.md) — local model servers with Ollama and llama.cpp
+- [docs/bench.md](docs/bench.md) — benchmarking model routes with `tipple bench`
+- [docs/evals.md](docs/evals.md) — eval suites, checks, and regression workflow
+- [docs/mcp.md](docs/mcp.md) — MCP servers over stdio or streamable HTTP
+- [docs/plugins.md](docs/plugins.md) — skill installs and the plugin manifest format
+
+### Project setup, policy, and operations
+
+- [docs/migrate.md](docs/migrate.md) — `tipple migrate` from CLAUDE.md, Cursor, Copilot, and Codex files
+- [docs/conventions.md](docs/conventions.md) — `tipple conventions` repository conventions discovery
 - [docs/env.md](docs/env.md) — environment recipes in `.tippletree/env.md` and `tipple env`
+- [docs/safeguard.md](docs/safeguard.md) — the built-in Safeguard safety layer for offensive security requests
+- [docs/safe-mode.md](docs/safe-mode.md) — safe mode for untrusted repositories: no network, no installs, confined writes
+- [docs/policy.md](docs/policy.md) — policy presets and the tool-call audit log
+- [docs/triage.md](docs/triage.md) — `tipple issue triage` labels, duplicates, and assignment
+- [docs/health.md](docs/health.md) — `tipple health` repository health dashboard
+- [docs/worklog.md](docs/worklog.md) — `tipple worklog` time tracking
 - [docs/telemetry.md](docs/telemetry.md) — local-only telemetry events and `tipple bug bundle`
-- [CHANGELOG.md](CHANGELOG.md) — what shipped in 0.0.1
-- [docs/install.md](docs/install.md), [docs/architecture.md](docs/architecture.md),
-  [docs/security.md](docs/security.md), [docs/tui-design.md](docs/tui-design.md)
 
 ## Safeguard
 
