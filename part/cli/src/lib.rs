@@ -2055,6 +2055,8 @@ pub enum Command {
     Bench(BenchArgs),
     #[command(about = "Search code semantically with a local index")]
     Search(SearchArgs),
+    #[command(about = "Search the tree-sitter symbol and content index")]
+    CodeSearch(CodeSearchArgs),
     #[command(about = "List built-in and custom themes")]
     Themes(ThemesArgs),
     #[command(about = "Run git commands in the workspace")]
@@ -2214,6 +2216,20 @@ pub struct SearchArgs {
     )]
     pub semantic: bool,
     #[arg(long, help = "Rebuild the semantic index from scratch")]
+    pub rebuild: bool,
+    #[arg(long, help = "Directory to search (defaults to the working directory)")]
+    pub cwd: Option<PathBuf>,
+    #[arg(long, help = "Maximum number of results")]
+    pub limit: Option<usize>,
+    #[arg(long, help = "Emit results as JSON")]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct CodeSearchArgs {
+    #[arg(help = "Query text")]
+    pub query: Vec<String>,
+    #[arg(long, help = "Rebuild the index from scratch")]
     pub rebuild: bool,
     #[arg(long, help = "Directory to search (defaults to the working directory)")]
     pub cwd: Option<PathBuf>,
@@ -8411,6 +8427,51 @@ fn search_command(args: SearchArgs) -> Output {
     }
 }
 
+fn code_search_command(args: CodeSearchArgs) -> Output {
+    let query = args.query.join(" ");
+    if query.trim().is_empty() {
+        return Output::error("tipple: code-search query must not be empty".to_string());
+    }
+    let root = args.cwd.clone().unwrap_or_else(|| PathBuf::from("."));
+    let state_dir = tipple_config::paths().state_dir;
+    let limit = args.limit.unwrap_or(20).min(100);
+    let (hits, stats) = match tipple_tools::code_index::search_workspace(
+        &root,
+        &state_dir,
+        query.trim(),
+        limit,
+        args.rebuild,
+    ) {
+        Ok(outcome) => outcome,
+        Err(err) => return Output::error(format!("tipple code-search: {err}")),
+    };
+    if args.json {
+        let value = serde_json::json!({
+            "query": query.trim(),
+            "hits": hits,
+            "stats": {
+                "files_indexed": stats.files_indexed,
+                "files_skipped": stats.files_skipped,
+                "files_removed": stats.files_removed,
+                "symbols": stats.symbols
+            }
+        });
+        return Output::ok(serde_json::to_string_pretty(&value).unwrap_or_default());
+    }
+    let mut lines = Vec::new();
+    for hit in &hits {
+        lines.push(format!(
+            "{}:{}  [{}] {}  ({})",
+            hit.path, hit.line, hit.kind, hit.name, hit.score
+        ));
+    }
+    lines.push(format!(
+        "index: {} indexed, {} skipped, {} removed, {} symbols",
+        stats.files_indexed, stats.files_skipped, stats.files_removed, stats.symbols
+    ));
+    Output::ok(lines.join("\n"))
+}
+
 fn editor_program_exists(program: &str) -> bool {
     if program.contains(std::path::MAIN_SEPARATOR) || program.contains('/') {
         return Path::new(program).is_file();
@@ -8477,6 +8538,7 @@ fn command_label(command: Option<&Command>) -> &'static str {
         Some(Command::Worklog(_)) => "worklog",
         Some(Command::Local(_)) => "local",
         Some(Command::Search(_)) => "search",
+        Some(Command::CodeSearch(_)) => "code-search",
         Some(Command::Swarm(_)) => "swarm",
         Some(Command::Team(_)) => "team",
         Some(Command::FixLast(_)) => "fix-last",
@@ -8561,6 +8623,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Skills(args)) => skills_command(args),
         Some(Command::Plugins(args)) => with_runtime(extension_commands::plugins_command(args)),
         Some(Command::Search(args)) => search_command(args),
+        Some(Command::CodeSearch(args)) => code_search_command(args),
         Some(Command::Eval(args)) => with_runtime(eval_commands::eval_command(args, demo)),
         Some(Command::Remote(args)) => with_runtime(remote_command(args)),
         Some(Command::Bench(args)) => with_runtime(bench_commands::bench_command(args, demo)),

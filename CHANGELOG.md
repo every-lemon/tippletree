@@ -547,6 +547,11 @@ First release of TippleTree, a terminal coding agent.
 
 ### Core features
 
+- Semantic code search: the `code_search` tool and `tipple code-search` CLI
+  build a cached tree-sitter symbol index (Rust, TypeScript/JavaScript, Python,
+  Go) with per-file size/mtime tracking for incremental rebuilds, ranked
+  matching across symbols, paths, and content lines, JSON output, and no
+  network or embedding dependency; documented in docs/code-search.md.
 - LSP client hardening and server map: `[[lsp.server]]` entries map file
   extensions to language server commands, args, and env with a configurable
   request timeout; the initialize handshake advertises references, rename, and
