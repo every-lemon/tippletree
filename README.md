@@ -109,6 +109,10 @@ writes `config.toml` for you.
   `[tools] rules`, `d`/`Enter`/`Esc` deny — never defaults to allow).
   `/permissions` lists config rules and session grants, toggles decisions, and
   removes session grants; `Esc` cancels a running turn, `Ctrl+C` twice exits.
+- Workspace search overlay (`Ctrl+Shift+F` or `/search <query>`): background
+  content search with debounce, include-glob and case-sensitivity filters,
+  matches grouped by file with line numbers and snippets, capped results with
+  a more indicator, and `Enter` opens the selected match at its line.
 - Open file references from the transcript (`Enter`/`o`) and `/open
   <path>[:line]` in your configured editor (`[general] editor` or `$EDITOR`,
   falling back to `nvim`/`vim`/`nano`), with the TUI suspended and redrawn on

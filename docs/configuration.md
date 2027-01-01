@@ -75,6 +75,16 @@ the terminal before launching the editor suspended and re-enters the TUI and
 redraws when it exits. A `:line` suffix is passed as `+line` before the path
 (e.g. `nvim +42 src/lib.rs`).
 
+### Workspace search
+
+`Ctrl+Shift+F` or `/search <query>` opens the workspace content search
+overlay. It walks workspace files in a background task using the built-in
+grep logic (no `rg` dependency), debounces query/filter edits, groups matches
+by file with line numbers and snippets, and caps results at 200 with a
+`… more matches not shown` indicator. Filters are an include glob (for
+example `src/**/*.rs` or `*.md`) and a case-sensitive toggle; `Enter` on a
+match opens that file at the matching line in the configured editor.
+
 ### Logging and crash reports
 
 File logging is off unless `--log-level <error|warn|info|debug>` is passed or

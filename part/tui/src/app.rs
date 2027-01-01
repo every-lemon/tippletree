@@ -362,6 +362,7 @@ fn event_loop(
         }
     }
     let mut mouse_captured = true;
+    let (search_tx, search_rx) = std::sync::mpsc::channel::<AppEvent>();
     let mut backend = Backend::launch();
     let _ = backend.drain(&mut state);
     if let Ok(cwd) = std::env::current_dir() {
@@ -435,6 +436,25 @@ fn event_loop(
         last = now;
         if dt > 0 {
             backend.tick(&mut state, dt);
+        }
+        if let Some(request) = state.take_search_request() {
+            let tx = search_tx.clone();
+            std::thread::spawn(move || {
+                let output = crate::search::search_workspace(
+                    std::path::Path::new(&request.cwd),
+                    &request.query,
+                    &request.include_glob,
+                    request.case_sensitive,
+                    request.limit,
+                );
+                let _ = tx.send(AppEvent::SearchResults {
+                    seq: request.seq,
+                    output,
+                });
+            });
+        }
+        while let Ok(event) = search_rx.try_recv() {
+            state.apply(Event::App(event));
         }
         if mouse_captured != state.mouse_enabled {
             let mut out = stdout();
