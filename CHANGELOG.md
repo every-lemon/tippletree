@@ -6,12 +6,18 @@ First release of TippleTree, a terminal coding agent.
 
 ### CLI
 - Consensus edits: `[second_opinion] consensus = true` gates `write`, `edit`, and `apply_patch` (configurable via `consensus_tools`) on approval from a different reviewer model route before the tool runs, returning the rejection reason to the agent; `block_on_unavailable` controls fail-closed behavior when no reviewer route is reachable.
+- Offline mode: `--offline`, `TIPPLETREE_OFFLINE=1`, or `[general] offline = true` refuses network tools (`web_search`, `web_fetch`, issue tracker), disables update checks, and allows only local model providers (`ollama` or a localhost `base_url`); `tipple config set general.offline true` edits the setting.
 
 - Environment recipes: `.tippletree/env.md` markdown recipes (level-2 headings
   with fenced shell steps and descriptions) load from the workspace or nearest
   ancestor, are listed compactly in the agent system prompt, and are exposed
   through `tipple env list|show <name>|run <name> [--dry-run]`; `tipple init`
   creates a template env file; documented in docs/env.md.
+- Man pages for every subcommand: `tipple man [command...]` prints a roff page
+  for `tipple(1)` or any nested subcommand (`tipple man sessions export`),
+  `--list` lists every page name, and `--dir <path>` writes all pages as
+  `NAME.1` files; the generated pages cover the live command tree and the
+  install script writes them into `~/.local/share/man/man1`.
 - Keybinding presets: `vim`, `emacs`, and `chrome` profiles for the TUI via
   `[keys] preset = "<name>"` (per-action overrides still win) or
   `tipple keys preset list|<name>|default`; function keys `f1`–`f12` are
@@ -27,6 +33,7 @@ First release of TippleTree, a terminal coding agent.
   `commit/scanned` and `commit/finished` notifications; `[commit]` config
   (`scan_secrets`, `allow_secrets`, `stage_all`, `sign`).
 - OS keychain for API keys and config profiles: `tipple auth set` stores keys in libsecret (`secret-tool`) or the macOS Keychain with a `0600` `secrets.toml` fallback, `auth status|remove|migrate` report and manage sources, and plaintext keys move out of `config.toml`; named profiles (`profiles/<name>.toml` overlays) switch per project via `.tippletree/profile`, `--profile`, or `general.profile` with `tipple config profile list|show|create|use|off|set|delete`; TUI, chat, and `tipple serve` hot-reload config edits with validation, keeping the last good config and reporting invalid edits (`config/reloaded` / `config/error`).
+- Semantic code search: `semantic_search` tool, `tipple search --semantic <query>` (`--rebuild`, `--json`), and a semantic mode toggle in the TUI search overlay; symbol-aware code chunking, a lazy incremental index under the state directory keyed by canonical repo (gitignored, binary, symlink, and oversized files skipped), optional local embeddings via Ollama/llama.cpp with a deterministic offline token/symbol ranking fallback, and `[semantic_search]` config.
 - Role-based model routing (`[roles]`): planner, coder, summariser, and subagent defaults plus per-tool overrides, provider/model/reasoning route selection, ordered fallback chains with short backoff for rate limits/5xx/timeouts/context overflow, non-fallback auth reporting, cost-aware summariser defaults, `tipple models roles`, and role details in `tipple config show`.
 - `tipple run` one-shot agent runs with `--model`, `--provider`, `--cwd`,
   `--max-turns`, `--resume`, `--agent`, `--demo`, and `--json` event output,
@@ -77,6 +84,14 @@ First release of TippleTree, a terminal coding agent.
   `tipple sessions reindex`, `tipple doctor` index reporting, TUI picker
   results that jump to the matching turn, `sessions export` (JSON or
   markdown), `sessions import`, and `sessions prune --older-than <days>`.
+- Transcript diffing: `tipple sessions diff <left> <right>` compares two runs
+  of the same task step by step (text, tool calls, tool results, optional
+  thinking blocks) with aligned `same`/`changed`/`removed`/`added` entries,
+  per-side message/step/turn/token/cost headers, `--only-changes`,
+  `--include-thinking`, `--ignore-whitespace`, `--max-chars`, `--json`, and
+  `-o file`; app-server `session/diff` exposes the same diff (`left`, `right`,
+  `summary`, `entries`, plus `onlyChanges`, `includeThinking`,
+  `ignoreWhitespace`) with a `sessionDiff` capability.
 - `tipple skills [show <name>]` and `tipple hooks list`.
 - Skills and plugins install: `tipple skills add <git-url> [--ref] [--force]` clones skills into the config skills directory with the commit pinned in `installed.json`, validates `SKILL.md` frontmatter, and pairs with `tipple skills list|remove|update`; `tipple plugins add|list|remove|enable|disable` manages `.tipple-plugin.toml` plugins (name, version, skills dir, optional hook entry points) whose enabled skills load through the skill loader and whose hooks merge into the hook engine. Safe relative-path validation, symlink skipping, and offline-friendly git errors; documented in docs/plugins.md.
 - Eval harness (`tipple eval suites`, `tipple eval run <suite>`): TOML suites with seeded workspaces, per-case prompts, `file_exists`/`file_contains`/`file_not_contains`/`file_equals`/`output_contains`/`output_not_contains`/`command` checks, isolated temp workspaces, per-case duration/turns/tokens/cost output, `--filter`, `--json`, and embedded built-in `core` and `prompts` suites; project suites load from `.tippletree/evals/*.toml`; documented in docs/evals.md.

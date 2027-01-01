@@ -577,7 +577,8 @@ impl AgentLoop {
                 input_schema: definition.input_schema,
             })
             .collect();
-        let context = ToolContext::new(self.cwd.clone());
+        let offline = tipple_config::offline_mode(&tipple_config::load().unwrap_or_default());
+        let context = ToolContext::new(self.cwd.clone()).with_offline(offline);
         let context_bundle = tipple_config::ContextLoader::from_env(&self.cwd).load();
         for warning in &context_bundle.warnings {
             let _ = sink.send(AgentEvent::Error {

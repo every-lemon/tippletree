@@ -96,6 +96,18 @@ pub struct GeneralConfig {
     pub editor: Option<String>,
     pub max_concurrent: usize,
     pub profile: Option<String>,
+    pub offline: bool,
+}
+
+pub fn offline_mode(config: &Config) -> bool {
+    if let Ok(value) = std::env::var("TIPPLETREE_OFFLINE") {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "1" | "true" | "yes" | "on" => return true,
+            "0" | "false" | "no" | "off" => return false,
+            _ => {}
+        }
+    }
+    config.general.offline
 }
 
 impl Default for GeneralConfig {
@@ -111,6 +123,7 @@ impl Default for GeneralConfig {
             editor: None,
             max_concurrent: 2,
             profile: None,
+            offline: false,
         }
     }
 }
@@ -859,6 +872,34 @@ impl Default for ModelRolesConfig {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct SemanticSearchConfig {
+    pub enabled: bool,
+    pub backend: String,
+    pub base_url: Option<String>,
+    pub model: Option<String>,
+    pub max_file_bytes: usize,
+    pub chunk_lines: usize,
+    pub max_results: usize,
+    pub timeout_ms: u64,
+}
+
+impl Default for SemanticSearchConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            backend: "auto".to_string(),
+            base_url: None,
+            model: None,
+            max_file_bytes: 262_144,
+            chunk_lines: 40,
+            max_results: 10,
+            timeout_ms: 15_000,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Config {
     #[serde(default = "unversioned_config")]
     pub config_version: u32,
@@ -881,6 +922,7 @@ pub struct Config {
     pub issues: IssuesConfig,
     pub budget: BudgetConfig,
     pub roles: ModelRolesConfig,
+    pub semantic_search: SemanticSearchConfig,
     #[serde(default)]
     pub keys: BTreeMap<String, String>,
 }
@@ -908,6 +950,7 @@ impl Default for Config {
             issues: IssuesConfig::default(),
             budget: BudgetConfig::default(),
             roles: ModelRolesConfig::default(),
+            semantic_search: SemanticSearchConfig::default(),
             keys: BTreeMap::new(),
         }
     }
@@ -1801,6 +1844,28 @@ model = "task-model"
             config.roles.tools["task"].model.as_deref(),
             Some("task-model")
         );
+    }
+
+    #[test]
+    fn semantic_search_config_parses() {
+        let defaults = Config::default().semantic_search;
+        assert!(defaults.enabled);
+        assert_eq!(defaults.backend, "auto");
+        assert_eq!(defaults.chunk_lines, 40);
+        assert_eq!(defaults.max_results, 10);
+        let config = crate::parse(
+            "[semantic_search]\nenabled = true\nbackend = \"ollama\"\nbase_url = \"http://127.0.0.1:11434\"\nmodel = \"nomic-embed-text\"\nchunk_lines = 24\nmax_results = 6\nmax_file_bytes = 4096\ntimeout_ms = 2500\n",
+            Path::new("config.toml"),
+        )
+        .unwrap();
+        let semantic = config.semantic_search;
+        assert_eq!(semantic.backend, "ollama");
+        assert_eq!(semantic.base_url.as_deref(), Some("http://127.0.0.1:11434"));
+        assert_eq!(semantic.model.as_deref(), Some("nomic-embed-text"));
+        assert_eq!(semantic.chunk_lines, 24);
+        assert_eq!(semantic.max_results, 6);
+        assert_eq!(semantic.max_file_bytes, 4096);
+        assert_eq!(semantic.timeout_ms, 2500);
     }
 
     #[test]
