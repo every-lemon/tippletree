@@ -227,7 +227,151 @@ pub async fn mcp_command(args: McpArgs) -> Output {
             Ok(config) => test_mcp_server(&name, &config).await,
             Err(output) => output,
         },
+        McpAction::Catalog { query, json } => catalog_command(query.as_deref(), json),
+        McpAction::Install { name, alias, env } => match load_config() {
+            Ok(mut config) => {
+                let values = match parse_pairs(&env, "env") {
+                    Ok(values) => values,
+                    Err(error) => return Output::error(format!("tipple mcp: {error}")),
+                };
+                let message =
+                    match install_mcp_registry_entry(&mut config, &name, alias.as_deref(), &values)
+                    {
+                        Ok(message) => message,
+                        Err(error) => return Output::error(format!("tipple mcp: {error}")),
+                    };
+                match tipple_config::save(&config) {
+                    Ok(()) => Output::ok(format!("{message}\n")),
+                    Err(error) => Output::error(format!("tipple mcp: {error}")),
+                }
+            }
+            Err(output) => output,
+        },
     }
+}
+
+fn catalog_command(query: Option<&str>, json: bool) -> Output {
+    let entries = tipple_tools::search_mcp_registry(query.unwrap_or(""));
+    if json {
+        let payload: Vec<serde_json::Value> = entries
+            .iter()
+            .map(|entry| {
+                serde_json::json!({
+                    "name": entry.name,
+                    "title": entry.title,
+                    "description": entry.description,
+                    "transport": entry.transport,
+                    "command": entry.command,
+                    "args": entry.args,
+                    "url": entry.url,
+                    "env": entry.env_names(),
+                    "tags": entry.tags,
+                })
+            })
+            .collect();
+        return Output::ok(format!("{}\n", serde_json::Value::Array(payload)));
+    }
+    Output::ok(tipple_tools::format_mcp_registry(&entries))
+}
+
+fn substitute_placeholders(value: &str, values: &BTreeMap<String, String>) -> String {
+    let mut out = String::new();
+    let mut rest = value;
+    while let Some(start) = rest.find("${") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        match after.find('}') {
+            Some(end) => {
+                let name = &after[..end];
+                match values.get(name) {
+                    Some(found) => out.push_str(found),
+                    None => out.push_str(&rest[start..start + 2 + end + 1]),
+                }
+                rest = &after[end + 1..];
+            }
+            None => {
+                out.push_str(&rest[start..]);
+                rest = "";
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+pub fn install_mcp_registry_entry(
+    config: &mut Config,
+    entry_name: &str,
+    alias: Option<&str>,
+    values: &BTreeMap<String, String>,
+) -> Result<String, String> {
+    let entry = tipple_tools::find_mcp_registry_entry(entry_name).ok_or_else(|| {
+        format!("`{entry_name}` is not in the catalog; run `tipple mcp catalog` to browse")
+    })?;
+    let name = alias.unwrap_or(entry.name).trim().to_string();
+    validate_name(&name)?;
+    if config.mcp.servers.contains_key(&name) {
+        return Err(format!(
+            "MCP server `{name}` already exists (remove it first with `tipple mcp remove {name}`)"
+        ));
+    }
+    let missing: Vec<&str> = entry
+        .env_names()
+        .into_iter()
+        .filter(|required| !values.contains_key(*required))
+        .collect();
+    if !missing.is_empty() {
+        let hints: Vec<String> = missing
+            .iter()
+            .map(|key| format!("--env {key}=<value>"))
+            .collect();
+        return Err(format!("missing values: pass {}", hints.join(" ")));
+    }
+    let args: Vec<String> = entry
+        .args
+        .iter()
+        .map(|arg| substitute_placeholders(arg, values))
+        .collect();
+    let headers: BTreeMap<String, String> = entry
+        .headers
+        .iter()
+        .map(|(key, value)| (key.to_string(), substitute_placeholders(value, values)))
+        .collect();
+    let env: BTreeMap<String, String> = if entry.is_http() {
+        BTreeMap::new()
+    } else {
+        entry
+            .env_names()
+            .into_iter()
+            .filter_map(|key| {
+                values
+                    .get(key)
+                    .map(|value| (key.to_string(), value.clone()))
+            })
+            .collect()
+    };
+    config.mcp.servers.insert(
+        name.clone(),
+        McpServerConfig {
+            command: if entry.is_http() {
+                String::new()
+            } else {
+                entry.command.to_string()
+            },
+            args,
+            env,
+            enabled: true,
+            transport: entry.transport.to_string(),
+            url: substitute_placeholders(entry.url, values),
+            headers,
+            bearer_token: None,
+            timeout_ms: None,
+        },
+    );
+    Ok(format!(
+        "added MCP server {name} ({}) from the catalog",
+        entry.transport
+    ))
 }
 
 #[cfg(test)]
@@ -271,6 +415,50 @@ mod tests {
         assert!(remove_mcp_server(&mut config, "docs")
             .unwrap_err()
             .contains("no MCP server"));
+    }
+
+    #[test]
+    fn install_from_registry_writes_server_config() {
+        let mut config = Config::default();
+        let message =
+            install_mcp_registry_entry(&mut config, "filesystem", None, &BTreeMap::new()).unwrap();
+        assert!(message.contains("added MCP server filesystem"));
+        let server = config.mcp.servers.get("filesystem").unwrap();
+        assert_eq!(server.command, "npx");
+        assert_eq!(server.args[0], "-y");
+        assert_eq!(server.transport, "stdio");
+        let message = install_mcp_registry_entry(
+            &mut config,
+            "github",
+            Some("gh"),
+            &BTreeMap::from([("GITHUB_TOKEN".to_string(), "ghp_test".to_string())]),
+        )
+        .unwrap();
+        assert!(message.contains("added MCP server gh"));
+        let server = config.mcp.servers.get("gh").unwrap();
+        assert!(server.is_http());
+        assert_eq!(server.url, "https://api.githubcopilot.com/mcp/");
+        assert_eq!(
+            server.headers.get("Authorization").map(String::as_str),
+            Some("Bearer ghp_test")
+        );
+    }
+
+    #[test]
+    fn install_from_registry_reports_missing_values_and_unknown_entries() {
+        let mut config = Config::default();
+        let error =
+            install_mcp_registry_entry(&mut config, "slack", None, &BTreeMap::new()).unwrap_err();
+        assert!(error.contains("--env SLACK_BOT_TOKEN=<value>"));
+        assert!(error.contains("--env SLACK_TEAM_ID=<value>"));
+        assert!(config.mcp.servers.is_empty());
+        let error =
+            install_mcp_registry_entry(&mut config, "nope", None, &BTreeMap::new()).unwrap_err();
+        assert!(error.contains("tipple mcp catalog"));
+        install_mcp_registry_entry(&mut config, "filesystem", None, &BTreeMap::new()).unwrap();
+        let error = install_mcp_registry_entry(&mut config, "filesystem", None, &BTreeMap::new())
+            .unwrap_err();
+        assert!(error.contains("already exists"));
     }
 
     #[test]

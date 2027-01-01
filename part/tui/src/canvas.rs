@@ -1,18 +1,12 @@
 use tipple_term::{Block as TermBlock, Cell, Scrollbar};
-pub use tipple_term::{Buffer, Color, Constraint, Layout, Line, Modifier, Rect, Span, Style};
+pub use tipple_term::{
+    Buffer, Color, Constraint, ImageProtocol, Layout, Line, Modifier, Rect, Span, Style,
+};
 
+#[derive(Default)]
 pub struct Block {
     inner: TermBlock,
     title: Option<String>,
-}
-
-impl Default for Block {
-    fn default() -> Self {
-        Self {
-            inner: TermBlock::default(),
-            title: None,
-        }
-    }
 }
 
 impl Block {

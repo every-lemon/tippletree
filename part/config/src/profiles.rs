@@ -221,6 +221,8 @@ pub fn load_detailed_from(
     if safe_mode_requested(cwd, lookup) {
         config.safe_mode.enabled = true;
     }
+    let policy = config.policy.clone();
+    policy.apply(&mut config);
     Ok(LoadedConfig {
         config,
         config_path: paths.config_file.clone(),

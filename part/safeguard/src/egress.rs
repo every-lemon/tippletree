@@ -985,7 +985,7 @@ fn detect_curl(args: &[String], pipeline_files: &[String]) -> Option<Transfer> {
                     files.push(path.to_string());
                 }
             } else {
-                inline.push(format!("{item}"));
+                inline.push(item.to_string());
             }
         } else {
             inline.push(item.to_string());
@@ -1018,7 +1018,7 @@ fn detect_curl(args: &[String], pipeline_files: &[String]) -> Option<Transfer> {
     })
 }
 
-fn detect_wget(args: &[String], pipeline_files: &[String]) -> Option<Transfer> {
+fn detect_wget(args: &[String], _pipeline_files: &[String]) -> Option<Transfer> {
     let mut files: Vec<String> = Vec::new();
     let mut inline: Vec<String> = Vec::new();
     let mut url: Option<String> = None;

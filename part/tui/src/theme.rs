@@ -539,6 +539,14 @@ pub fn adjust_token(theme: &mut Theme, index: usize, delta: i32) {
     set_token_color(theme, index, Color::Rgb(shift(r), shift(g), shift(b)));
 }
 
+pub fn monochrome(theme: Theme) -> Theme {
+    let mut mono = theme;
+    for index in 0..TOKEN_NAMES.len() {
+        set_token_color(&mut mono, index, Color::Default);
+    }
+    mono
+}
+
 pub fn theme_to_toml(theme: &Theme) -> String {
     let mut out = String::new();
     for (index, name) in TOKEN_NAMES.iter().enumerate() {
@@ -763,6 +771,16 @@ mod tests {
         let catalog = ThemeCatalog::load_with_dirs(&user, &project);
         assert_eq!(catalog.len(), 6);
         assert!(catalog.warnings().is_empty());
+    }
+
+    #[test]
+    fn monochrome_clears_every_colour_token() {
+        let mono = monochrome(THEMES[4]);
+        assert_eq!(mono.name, "tippletree");
+        for index in 0..TOKEN_NAMES.len() {
+            assert_eq!(token_color(&mono, index), Color::Default);
+        }
+        assert_eq!(token_color(&THEMES[4], 0), THEMES[4].accent);
     }
 
     #[test]

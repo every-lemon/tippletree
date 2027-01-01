@@ -1,12 +1,18 @@
 pub mod agent_commands;
+pub mod approval_commands;
 pub mod snippet_commands;
 pub mod attach_commands;
+pub mod audit_commands;
+pub mod bench_commands;
 pub mod chat;
 pub mod config_commands;
+pub mod dashboard;
 pub mod docs_commands;
+pub mod docs_site;
 pub mod doctor;
 pub mod env_commands;
 pub mod eval_commands;
+pub mod explain_commands;
 pub mod extension_commands;
 pub mod fix_last_commands;
 pub mod init_commands;
@@ -18,7 +24,11 @@ pub mod notify;
 pub mod run;
 pub mod safeguard_commands;
 pub mod swarm_commands;
+pub mod sync_commands;
 pub mod team_commands;
+pub mod telemetry_commands;
+pub mod testgen_commands;
+pub mod watch_commands;
 
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -46,7 +56,7 @@ pub struct Cli {
     #[arg(
         long,
         global = true,
-        help = "Agent to run as: general, plan, explore, or a custom agent name"
+        help = "Agent to run as: general, plan, explore, testgen, or a custom agent name"
     )]
     pub agent: Option<String>,
     #[arg(
@@ -208,6 +218,54 @@ pub struct FixLastArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct ExplainArgs {
+    #[arg(help = "Repository directory (defaults to the current directory)")]
+    pub path: Option<String>,
+    #[arg(
+        long,
+        help = "Ask the agent a question grounded in the repository overview"
+    )]
+    pub ask: Option<String>,
+    #[arg(long, help = "Print the overview as JSON")]
+    pub json: bool,
+    #[arg(short, long, help = "Model to use with --ask")]
+    pub model: Option<String>,
+    #[arg(long, help = "Provider to use with --ask")]
+    pub provider: Option<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct TestgenArgs {
+    #[arg(help = "Only consider files whose path contains one of these substrings")]
+    pub paths: Vec<String>,
+    #[arg(
+        long,
+        value_name = "N",
+        help = "How many lowest-coverage files to target (default 5)"
+    )]
+    pub top: Option<usize>,
+    #[arg(
+        long,
+        value_name = "PCT",
+        help = "Fail when line coverage stays below this percentage"
+    )]
+    pub target: Option<f64>,
+    #[arg(
+        long,
+        help = "Print the coverage gap plan and prompt without calling a model"
+    )]
+    pub dry_run: bool,
+    #[arg(long, help = "Skip the post-run coverage check")]
+    pub no_verify: bool,
+    #[arg(short, long, help = "Model to use")]
+    pub model: Option<String>,
+    #[arg(long, help = "Provider to use")]
+    pub provider: Option<String>,
+    #[arg(long, help = "Maximum agent turns")]
+    pub max_turns: Option<usize>,
+}
+
+#[derive(Args, Debug)]
 pub struct RecordLastArgs {
     #[arg(long, help = "Exit status of the failed command")]
     pub exit_code: i32,
@@ -217,6 +275,22 @@ pub struct RecordLastArgs {
     pub cwd: Option<String>,
     #[arg(last = true, help = "Failed command and its arguments, after --")]
     pub command: Vec<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct ApprovalsArgs {
+    #[arg(
+        long,
+        default_value_t = 3,
+        help = "Minimum approvals of the same tool and pattern before suggesting a rule"
+    )]
+    pub threshold: usize,
+    #[arg(long, help = "Write the suggested rules into the config")]
+    pub apply: bool,
+    #[arg(long, help = "Print the telemetry summary and suggestions as JSON")]
+    pub json: bool,
+    #[arg(long, help = "Delete the recorded approvals log")]
+    pub clear: bool,
 }
 
 #[derive(Args, Debug)]
@@ -249,6 +323,24 @@ pub enum PrAction {
     Create(PrCreateArgs),
     #[command(about = "Read review comments, apply suggested fixes, reply, and re-request review")]
     Review(PrReviewArgs),
+    #[command(about = "Generate a pull request narrative from the diff and linked issue")]
+    Narrative(PrNarrativeArgs),
+}
+
+#[derive(Args, Debug, Default)]
+pub struct PrNarrativeArgs {
+    #[arg(long, help = "Base branch or ref to compare against")]
+    pub base: Option<String>,
+    #[arg(long, help = "Issue reference to link (for example 12 or TIP-13)")]
+    pub issue: Option<String>,
+    #[arg(long, help = "Pull request title override")]
+    pub title: Option<String>,
+    #[arg(long = "verify", help = "Verification step (repeatable)")]
+    pub verification: Vec<String>,
+    #[arg(short, long, help = "Write the narrative to a file")]
+    pub out: Option<PathBuf>,
+    #[arg(long, help = "Emit the narrative as JSON")]
+    pub json: bool,
 }
 
 #[derive(Args, Debug, Default)]
@@ -348,6 +440,34 @@ pub enum IssueAction {
 }
 
 #[derive(Args, Debug)]
+pub struct ShipArgs {
+    #[arg(help = "Issue number or identifier (omit with --pick)")]
+    pub issue: Option<String>,
+    #[arg(long, help = "Pick the next open issue instead of naming one")]
+    pub pick: bool,
+    #[arg(long, help = "Restrict --pick to issues with this label")]
+    pub label: Option<String>,
+    #[arg(short, long, help = "Plan the work only and stop")]
+    pub plan_only: bool,
+    #[arg(long, help = "Skip the planning stage")]
+    pub no_plan: bool,
+    #[arg(long, help = "Test command to run before opening the pull request")]
+    pub test_command: Option<String>,
+    #[arg(long, help = "Open the pull request as a draft")]
+    pub draft: bool,
+    #[arg(long, help = "Implement and test without opening a pull request")]
+    pub no_pr: bool,
+    #[arg(long, help = "Provider to run the agent with")]
+    pub provider: Option<String>,
+    #[arg(long, help = "Model to run the agent with")]
+    pub model: Option<String>,
+    #[arg(long, help = "Turns allowed per agent stage")]
+    pub max_turns: Option<usize>,
+    #[arg(long, help = "Emit the ship report as JSON")]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
 pub struct CommitArgs {
     #[arg(short, long, help = "Commit message (generated when omitted)")]
     pub message: Option<String>,
@@ -396,6 +516,65 @@ pub struct ProtectArgs {
     #[arg(long, help = "Repository in owner/repo form")]
     pub repo: Option<String>,
     #[arg(long, help = "Emit the status as JSON")]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct ChangelogArgs {
+    #[arg(long, help = "Start of the commit range (defaults to the latest tag)")]
+    pub from: Option<String>,
+    #[arg(long, help = "End of the commit range (defaults to HEAD)")]
+    pub to: Option<String>,
+    #[arg(long, help = "Version heading (defaults to Unreleased)")]
+    pub version: Option<String>,
+    #[arg(long, help = "Release date shown in the heading")]
+    pub date: Option<String>,
+    #[arg(long, help = "Include merge commits")]
+    pub include_merges: bool,
+    #[arg(long, help = "Base repository URL for pull request links")]
+    pub repo_url: Option<String>,
+    #[arg(long, help = "Prepend the section to the configured changelog file")]
+    pub write: bool,
+    #[arg(long, help = "Prepend the section to this file instead of printing it")]
+    pub output: Option<PathBuf>,
+    #[arg(long, help = "Emit the section as JSON")]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct ReleaseArgs {
+    #[arg(long, help = "Version bump: patch, minor, or major (default patch)")]
+    pub bump: Option<String>,
+    #[arg(long, help = "Use an explicit version instead of bumping")]
+    pub version: Option<String>,
+    #[arg(long, help = "Release date shown in the heading (defaults to today)")]
+    pub date: Option<String>,
+    #[arg(
+        long,
+        help = "Start of the changelog range (defaults to the latest tag)"
+    )]
+    pub from: Option<String>,
+    #[arg(long, help = "Base repository URL for pull request and compare links")]
+    pub repo_url: Option<String>,
+    #[arg(long, help = "Write the release notes to this file")]
+    pub notes_file: Option<PathBuf>,
+    #[arg(
+        long,
+        help = "Write the version, changelog, and tag instead of printing the plan"
+    )]
+    pub apply: bool,
+    #[arg(long, help = "Skip the git commit when applying")]
+    pub no_commit: bool,
+    #[arg(long, help = "Skip creating the git tag when applying")]
+    pub no_tag: bool,
+    #[arg(long, help = "Leave the changelog file untouched when applying")]
+    pub no_changelog: bool,
+    #[arg(
+        long,
+        help = "Apply even when the working tree has uncommitted changes"
+    )]
+    pub allow_dirty: bool,
+    #[arg(long, help = "Emit the plan or outcome as JSON")]
     pub json: bool,
 }
 
@@ -511,20 +690,36 @@ pub enum SessionsAction {
     List {
         #[arg(long, help = "Only show sessions currently hosted by a running server")]
         live: bool,
+        #[arg(long = "tag", help = "Only show sessions with this tag (repeatable)")]
+        tags: Vec<String>,
+        #[arg(long, help = "Only show sessions in this folder")]
+        folder: Option<String>,
+        #[arg(long, help = "Only show pinned sessions")]
+        pinned: bool,
     },
     #[command(about = "Export a session as JSON or markdown")]
     Export {
         #[arg(help = "Session id")]
         id: String,
-        #[arg(long, default_value = "md", help = "Output format: json, md, or html")]
+        #[arg(
+            long,
+            default_value = "md",
+            help = "Output format: json, md, html, cast, openai, or anthropic"
+        )]
         format: String,
         #[arg(short, long, help = "Write to a file instead of stdout")]
         output: Option<PathBuf>,
     },
-    #[command(about = "Import a session exported as JSON")]
+    #[command(about = "Import a session from JSON, OpenAI, or Anthropic messages")]
     Import {
-        #[arg(help = "Path to an exported JSON file")]
+        #[arg(help = "Path to an exported JSON or message file")]
         file: PathBuf,
+        #[arg(
+            long,
+            default_value = "auto",
+            help = "Input format: auto, json, openai, or anthropic"
+        )]
+        format: String,
     },
     #[command(about = "Resume an interrupted long session")]
     Long {
@@ -548,6 +743,40 @@ pub enum SessionsAction {
         )]
         limit: usize,
         #[arg(long, help = "Emit ranked results as JSON")]
+        json: bool,
+    },
+    #[command(about = "Fork a session into an independent branch")]
+    Fork {
+        #[arg(help = "Session id to fork")]
+        id: String,
+        #[arg(
+            long,
+            value_name = "N",
+            help = "Fork after this user turn (defaults to the current end)"
+        )]
+        at_turn: Option<usize>,
+        #[arg(
+            long = "name",
+            alias = "label",
+            value_name = "LABEL",
+            help = "Label for the fork"
+        )]
+        name: Option<String>,
+    },
+    #[command(about = "List forks of a session")]
+    Forks {
+        #[arg(help = "Parent session id")]
+        id: String,
+        #[arg(long, help = "Emit forks as JSON")]
+        json: bool,
+    },
+    #[command(about = "Compare two forks side by side")]
+    Compare {
+        #[arg(help = "First session id")]
+        a: String,
+        #[arg(help = "Second session id")]
+        b: String,
+        #[arg(long, help = "Emit the comparison as JSON")]
         json: bool,
     },
     #[command(about = "Rebuild the session search index")]
@@ -580,6 +809,58 @@ pub enum SessionsAction {
         #[arg(short, long, help = "Write the diff to a file instead of stdout")]
         output: Option<PathBuf>,
     },
+    #[command(about = "Add tags to a session")]
+    Tag {
+        #[arg(help = "Session id")]
+        id: String,
+        #[arg(help = "Tags to add")]
+        tags: Vec<String>,
+    },
+    #[command(about = "Remove tags from a session")]
+    Untag {
+        #[arg(help = "Session id")]
+        id: String,
+        #[arg(help = "Tags to remove")]
+        tags: Vec<String>,
+    },
+    #[command(about = "Pin a session to the top of the list")]
+    Pin {
+        #[arg(help = "Session id")]
+        id: String,
+    },
+    #[command(about = "Unpin a session")]
+    Unpin {
+        #[arg(help = "Session id")]
+        id: String,
+    },
+    #[command(about = "Set or clear a session folder")]
+    Folder {
+        #[arg(help = "Session id")]
+        id: String,
+        #[arg(help = "Folder name (omit to clear)")]
+        name: Option<String>,
+    },
+    #[command(about = "List transcript bookmarks for a session")]
+    Bookmarks {
+        #[arg(help = "Session id")]
+        id: String,
+    },
+    #[command(about = "Bookmark a message in a session transcript")]
+    Bookmark {
+        #[arg(help = "Session id")]
+        id: String,
+        #[arg(help = "Message index")]
+        message_index: usize,
+        #[arg(help = "Optional label")]
+        label: Option<String>,
+    },
+    #[command(about = "Remove a transcript bookmark")]
+    Unbookmark {
+        #[arg(help = "Session id")]
+        id: String,
+        #[arg(help = "Message index")]
+        message_index: usize,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -597,6 +878,12 @@ pub struct SessionsArgs {
     pub since: Option<u64>,
     #[arg(long, help = "Only show sessions currently hosted by a running server")]
     pub live: bool,
+    #[arg(long = "tag", help = "Only show sessions with this tag (repeatable)")]
+    pub tags: Vec<String>,
+    #[arg(long, help = "Only show sessions in this folder")]
+    pub folder: Option<String>,
+    #[arg(long, help = "Only show pinned sessions")]
+    pub pinned: bool,
 }
 
 #[derive(Subcommand, Debug)]
@@ -637,6 +924,58 @@ pub enum SkillsAction {
 pub struct SkillsArgs {
     #[command(subcommand)]
     pub action: Option<SkillsAction>,
+}
+
+#[derive(Args, Debug)]
+pub struct BenchArgs {
+    #[command(subcommand)]
+    pub action: Option<BenchAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum BenchAction {
+    #[command(about = "Score candidate model routes on an eval suite")]
+    Run {
+        #[arg(default_value = "core", help = "Eval suite name or path")]
+        suite: String,
+        #[arg(
+            long,
+            value_name = "ROUTES",
+            help = "Comma-separated provider/model routes to score"
+        )]
+        models: String,
+        #[arg(long, help = "Role the winning route is meant for")]
+        role: Option<String>,
+        #[arg(long, help = "Run only cases whose name contains this text")]
+        filter: Option<String>,
+        #[arg(long, help = "Print the run as JSON")]
+        json: bool,
+        #[arg(long, help = "Do not save the run under the state directory")]
+        no_save: bool,
+        #[arg(long, help = "Write the winning route into [roles] for --role")]
+        apply: bool,
+    },
+    #[command(about = "Show a saved benchmark run")]
+    Report {
+        #[arg(help = "Run id (defaults to the newest)")]
+        id: Option<String>,
+        #[arg(long, help = "Print the run as JSON")]
+        json: bool,
+    },
+    #[command(about = "Pick the best route per role from a benchmark run")]
+    Pick {
+        #[arg(
+            long,
+            help = "Role to route (defaults to the role recorded on the run)"
+        )]
+        role: Option<String>,
+        #[arg(long, help = "Run id (defaults to the newest)")]
+        run: Option<String>,
+        #[arg(long, help = "Write the winning route into [roles]")]
+        apply: bool,
+        #[arg(long, help = "Print the pick as JSON")]
+        json: bool,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -834,6 +1173,26 @@ pub enum McpAction {
         #[arg(help = "Server name")]
         name: String,
     },
+    #[command(about = "Browse well-known MCP servers")]
+    Catalog {
+        #[arg(help = "Search text matched against names, descriptions, and tags")]
+        query: Option<String>,
+        #[arg(long, help = "Print the catalog as JSON")]
+        json: bool,
+    },
+    #[command(about = "Add a well-known MCP server from the catalog")]
+    Install {
+        #[arg(help = "Catalog entry name (see `tipple mcp catalog`)")]
+        name: String,
+        #[arg(long, help = "Store the server under a different name")]
+        alias: Option<String>,
+        #[arg(
+            long = "env",
+            value_name = "KEY=VALUE",
+            help = "Value for a variable the server needs (repeatable)"
+        )]
+        env: Vec<String>,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -963,6 +1322,24 @@ pub struct BisectArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct RewindArgs {
+    #[arg(long, help = "Session id (defaults to the most recent session)")]
+    pub session: Option<String>,
+    #[arg(long, help = "List turns without rewinding anything")]
+    pub list: bool,
+    #[arg(
+        long,
+        help = "Turn to rewind to: keeps this turn and drops later ones (0 drops every turn)"
+    )]
+    pub turn: Option<usize>,
+    #[arg(
+        long,
+        help = "Leave workspace files untouched and only rewind the conversation"
+    )]
+    pub no_files: bool,
+}
+
+#[derive(Args, Debug)]
 pub struct SnapshotArgs {
     #[command(subcommand)]
     pub action: Option<SnapshotAction>,
@@ -990,6 +1367,50 @@ pub enum SnapshotAction {
     Delete {
         #[arg(help = "Snapshot id")]
         id: String,
+    },
+}
+
+#[derive(Args, Debug)]
+pub struct PreviewArgs {
+    #[command(subcommand)]
+    pub action: Option<PreviewAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum PreviewAction {
+    #[command(about = "List live previews")]
+    List,
+    #[command(about = "Start a dev server preview and print its URL")]
+    Start {
+        #[arg(help = "Dev server command to run")]
+        command: String,
+        #[arg(
+            long,
+            help = "Port the server listens on (detected from output when omitted)"
+        )]
+        port: Option<u16>,
+        #[arg(long, help = "Optional preview name")]
+        name: Option<String>,
+        #[arg(long, help = "Working directory (defaults to cwd)")]
+        cwd: Option<PathBuf>,
+        #[arg(
+            long,
+            default_value_t = 20,
+            help = "Seconds to wait for the server to listen"
+        )]
+        timeout: u64,
+    },
+    #[command(about = "Stop a preview")]
+    Stop {
+        #[arg(help = "Preview id")]
+        id: String,
+    },
+    #[command(about = "Show recent output from a preview server")]
+    Output {
+        #[arg(help = "Preview id")]
+        id: String,
+        #[arg(long, default_value_t = 40, help = "Lines of output")]
+        lines: usize,
     },
 }
 
@@ -1028,6 +1449,18 @@ pub struct UsageArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct StatsArgs {
+    #[arg(
+        long,
+        default_value_t = 30,
+        help = "Days to include in the spend and token analytics"
+    )]
+    pub days: u64,
+    #[arg(long, help = "Emit the analytics as JSON")]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
 pub struct AuditArgs {
     #[arg(long, help = "Emit the audit result as JSON")]
     pub json: bool,
@@ -1038,6 +1471,30 @@ pub struct AuditArgs {
     pub fix: bool,
     #[arg(long, help = "Override the dependency audit command")]
     pub command: Option<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct HealthArgs {
+    #[arg(help = "Repository paths to inspect (defaults to the current directory)")]
+    pub paths: Vec<PathBuf>,
+    #[arg(
+        long,
+        default_value_t = 90,
+        help = "Days for hotspot and dependency age analysis"
+    )]
+    pub days: u64,
+    #[arg(
+        long,
+        default_value_t = 10,
+        help = "Maximum hotspots to list per repository"
+    )]
+    pub limit: usize,
+    #[arg(long, help = "Skip the open issue query")]
+    pub no_issues: bool,
+    #[arg(long, help = "Emit the health report as JSON")]
+    pub json: bool,
+    #[arg(long, help = "Render a self-contained HTML dashboard")]
+    pub html: bool,
 }
 
 #[derive(Args, Debug)]
@@ -1094,6 +1551,36 @@ pub enum WorklogAction {
     Status,
 }
 
+#[derive(Args, Debug)]
+pub struct DashboardArgs {
+    #[arg(help = "Repository paths to show side by side (defaults to the current directory)")]
+    pub paths: Vec<PathBuf>,
+    #[arg(
+        long,
+        default_value_t = 90,
+        help = "Days for hotspot, activity, and dependency age analysis"
+    )]
+    pub days: u64,
+    #[arg(
+        long,
+        default_value_t = 5,
+        help = "Maximum hotspots to list per workspace"
+    )]
+    pub limit: usize,
+    #[arg(
+        long,
+        default_value_t = 10,
+        help = "Maximum sessions to list overall and per workspace"
+    )]
+    pub session_limit: usize,
+    #[arg(long, help = "Skip the open issue query")]
+    pub no_issues: bool,
+    #[arg(long, help = "Emit the dashboard as JSON")]
+    pub json: bool,
+    #[arg(long, help = "Render a self-contained HTML dashboard")]
+    pub html: bool,
+}
+
 #[derive(Subcommand, Debug)]
 pub enum MemoryAction {
     #[command(about = "Add a memory entry")]
@@ -1114,6 +1601,53 @@ pub enum MemoryAction {
 pub struct MemoryArgs {
     #[command(subcommand)]
     pub action: Option<MemoryAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum KnowledgeAction {
+    #[command(about = "Add a knowledge entry")]
+    Add {
+        #[arg(help = "Knowledge text")]
+        text: Vec<String>,
+        #[arg(long = "tag", help = "Attach a tag to the entry")]
+        tag: Vec<String>,
+        #[arg(long, help = "Reference file or URL the fact came from")]
+        source: Option<String>,
+    },
+    #[command(about = "Search knowledge entries")]
+    Search {
+        #[arg(help = "Search query")]
+        query: Vec<String>,
+        #[arg(long, default_value_t = 8, help = "Maximum number of results")]
+        limit: usize,
+    },
+    #[command(about = "Remove a knowledge entry by id, text, or substring")]
+    Remove {
+        #[arg(help = "Entry id, text, or substring")]
+        target: Vec<String>,
+    },
+    #[command(about = "Ingest repository docs and notes into knowledge")]
+    Ingest {
+        #[arg(
+            long,
+            help = "Root directory to scan; defaults to the current directory"
+        )]
+        path: Option<PathBuf>,
+    },
+}
+
+#[derive(Args, Debug)]
+pub struct KnowledgeArgs {
+    #[command(subcommand)]
+    pub action: Option<KnowledgeAction>,
+    #[arg(
+        long,
+        global = true,
+        help = "Use global knowledge instead of project knowledge"
+    )]
+    pub global: bool,
+    #[arg(long, global = true, help = "Emit output as JSON")]
+    pub json: bool,
 }
 
 #[derive(Args, Debug)]
@@ -1148,10 +1682,39 @@ pub enum LocalAction {
     Use,
 }
 
+#[derive(Args, Debug)]
+pub struct ConventionsArgs {
+    #[arg(long, help = "Write the conventions block into TIPPLE.md")]
+    pub apply: bool,
+    #[arg(long, help = "Emit the discovered conventions as JSON")]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct MigrateArgs {
+    #[arg(
+        long,
+        help = "Import into the global config directory instead of this project"
+    )]
+    pub global: bool,
+    #[arg(long, help = "Write the changes (dry run by default)")]
+    pub apply: bool,
+    #[arg(long, help = "Overwrite existing TIPPLE.md and config values")]
+    pub force: bool,
+    #[arg(long, help = "Emit the report as JSON")]
+    pub json: bool,
+}
+
 #[derive(Subcommand, Debug)]
 pub enum Command {
     #[command(about = "Initialize project or global TippleTree files")]
     Init(InitArgs),
+    #[command(
+        about = "Import CLAUDE.md, Cursor, AGENTS.md, Codex, and Copilot files into TIPPLE.md and config"
+    )]
+    Migrate(MigrateArgs),
+    #[command(about = "Discover repository conventions and write them into TIPPLE.md")]
+    Conventions(ConventionsArgs),
     #[command(about = "Run a prompt in one shot")]
     Run(RunArgs),
     #[command(about = "Start a line-based interactive chat without the full TUI")]
@@ -1168,22 +1731,40 @@ pub enum Command {
     Ci(CiArgs),
     #[command(about = "List, show, create, comment, label, assign, or close issues")]
     Issue(IssueArgs),
+    #[command(about = "Pick an issue, plan it, implement it, test it, and open a pull request")]
+    Ship(ShipArgs),
     #[command(about = "Scan staged changes for secrets, then commit")]
     Commit(CommitArgs),
     #[command(about = "Show or configure commit signing (SSH or GPG)")]
     Signing(SigningArgs),
     #[command(about = "Check GitHub branch protection for the current branch")]
     Protect(ProtectArgs),
+    #[command(about = "Generate a changelog section from git commits")]
+    Changelog(ChangelogArgs),
+    #[command(about = "Draft a release: bump the version, update the changelog, tag")]
+    Release(ReleaseArgs),
     #[command(about = "Show usage totals by day, model, and provider")]
     Usage(UsageArgs),
+    #[command(about = "Show cost analytics: spend, tokens, and models over time")]
+    Stats(StatsArgs),
     #[command(
         about = "Audit dependencies for known vulnerabilities (cargo audit, npm audit, pip-audit)"
     )]
     Audit(AuditArgs),
+    #[command(
+        about = "Show repository health: tests, coverage, dependencies, issues, and hotspots"
+    )]
+    Health(HealthArgs),
+    #[command(
+        about = "Show several workspaces side by side: health, activity, spend, and sessions"
+    )]
+    Dashboard(DashboardArgs),
     #[command(about = "Track time per session and task")]
     Worklog(WorklogArgs),
     #[command(about = "List, add, or remove persistent memory entries")]
     Memory(MemoryArgs),
+    #[command(about = "Add, search, remove, or ingest project knowledge")]
+    Knowledge(KnowledgeArgs),
     #[command(about = "Check for and apply updates")]
     Update(UpdateArgs),
     #[command(about = "Show, validate, migrate, or set configuration")]
@@ -1202,8 +1783,14 @@ pub enum Command {
     Hooks(HooksArgs),
     #[command(about = "List or revert file checkpoints")]
     Undo(UndoArgs),
+    #[command(
+        about = "List session turns or rewind the workspace and conversation to an earlier turn"
+    )]
+    Rewind(RewindArgs),
     #[command(about = "Create, list, restore, or delete workspace snapshots")]
     Snapshot(SnapshotArgs),
+    #[command(about = "Start and manage live preview dev servers")]
+    Preview(PreviewArgs),
     #[command(about = "Bisect git history to find the commit that introduced a failure")]
     Bisect(BisectArgs),
     #[command(about = "List, show, install, remove, or update skills")]
@@ -1212,6 +1799,10 @@ pub enum Command {
     Plugins(PluginsArgs),
     #[command(about = "List and run eval suites for regression testing")]
     Eval(EvalArgs),
+    #[command(about = "Run commands in Docker, devcontainer, or SSH targets")]
+    Remote(RemoteArgs),
+    #[command(about = "Benchmark models on your repo's eval tasks and pick a route per role")]
+    Bench(BenchArgs),
     #[command(about = "Search code semantically with a local index")]
     Search(SearchArgs),
     #[command(about = "List built-in and custom themes")]
@@ -1220,6 +1811,12 @@ pub enum Command {
     Git(GitArgs),
     #[command(about = "List, show, attach to, or kill background jobs")]
     Jobs(JobsArgs),
+    #[command(about = "Map the repository: ranked files with their symbols and dependencies")]
+    Map(MapArgs),
+    #[command(name = "audit-log", about = "Read the tool-call audit log")]
+    AuditLog(AuditLogArgs),
+    #[command(about = "Re-run a failing command and auto-fix until it passes")]
+    Watch(WatchArgs),
     #[command(about = "Shared task board and merge queue for parallel agents")]
     Swarm(SwarmArgs),
     #[command(about = "Inspect the safeguard policy, check text, and read its audit log")]
@@ -1228,10 +1825,16 @@ pub enum Command {
     Team(TeamArgs),
     #[command(about = "List, show, or run environment recipes from .tippletree/env.md")]
     Env(EnvArgs),
+    #[command(about = "Inspect or clear local telemetry events")]
+    Telemetry(TelemetryArgs),
+    #[command(about = "Create a redacted diagnostic bug bundle")]
+    Bug(BugArgs),
     #[command(about = "Attach to a running session from another terminal")]
     Attach(AttachArgs),
     #[command(about = "Run the second-opinion review gate on the working-tree diff")]
     Review(ReviewArgs),
+    #[command(about = "Summarize recorded approvals and suggest policy rules from repeated ones")]
+    Approvals(ApprovalsArgs),
     #[command(about = "Explain the last failed shell command and propose a corrected command")]
     FixLast(FixLastArgs),
     #[command(about = "Record a failed shell command for `tipple fix-last`")]
@@ -1241,6 +1844,12 @@ pub enum Command {
         #[arg(help = "Shell to print the hook for: bash, zsh, or fish")]
         shell: String,
     },
+    #[command(
+        about = "Explain the repository layout, languages, entry points, and build/test commands"
+    )]
+    Explain(ExplainArgs),
+    #[command(about = "Write tests for the least-covered code using coverage gaps")]
+    Testgen(TestgenArgs),
     #[command(about = "Start the JSON-RPC app-server on stdin/stdout")]
     Serve(ServeArgs),
     #[command(about = "List or set TUI keybindings")]
@@ -1249,6 +1858,8 @@ pub enum Command {
     Docs(DocsArgs),
     #[command(about = "Send a desktop terminal notification with an optional bell")]
     Notify(NotifyArgs),
+    #[command(about = "Sync settings and sessions across machines through a git remote")]
+    Sync(SyncArgs),
     #[command(about = "Generate shell completions")]
     Completions {
         #[arg(help = "Target shell")]
@@ -1304,6 +1915,17 @@ pub enum DocsAction {
     },
     #[command(about = "List the generated reference documents")]
     List,
+    #[command(about = "Build a static HTML docs site from the markdown docs")]
+    Site {
+        #[arg(long, default_value = "docs", help = "Documentation directory to read")]
+        dir: PathBuf,
+        #[arg(
+            long,
+            default_value = "site",
+            help = "Directory to write the HTML site into"
+        )]
+        out: PathBuf,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -1326,6 +1948,31 @@ pub struct SearchArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct SyncArgs {
+    #[command(subcommand)]
+    pub action: Option<SyncAction>,
+    #[arg(long, help = "Emit the sync summary as JSON")]
+    pub json: bool,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum SyncAction {
+    #[command(about = "Pull then push settings and sessions (default)")]
+    Run,
+    #[command(about = "Show the sync remote, branch, and pending changes")]
+    Status,
+    #[command(about = "Fetch the sync repository and apply remote changes")]
+    Pull,
+    #[command(about = "Send local settings and sessions to the sync repository")]
+    Push,
+    #[command(about = "Set the git remote used for sync")]
+    Remote {
+        #[arg(help = "Git URL of the settings and session sync repository")]
+        url: String,
+    },
+}
+
+#[derive(Args, Debug)]
 pub struct AttachArgs {
     #[arg(help = "Session id (omit to list live sessions)")]
     pub id: Option<String>,
@@ -1342,6 +1989,41 @@ pub struct AttachArgs {
         help = "Client label shown in the transcript"
     )]
     pub label: String,
+}
+
+#[derive(Args, Debug)]
+pub struct RemoteArgs {
+    #[command(subcommand)]
+    pub action: Option<RemoteAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum RemoteAction {
+    #[command(about = "Show the configured remote target and available programs")]
+    Status {
+        #[arg(long, help = "Workspace directory (defaults to the working directory)")]
+        cwd: Option<PathBuf>,
+    },
+    #[command(about = "Run a shell command on the configured remote target")]
+    Run {
+        #[arg(long, help = "Target override: local, docker, devcontainer, or ssh")]
+        target: Option<String>,
+        #[arg(long, help = "Working directory on the host workspace")]
+        cwd: Option<PathBuf>,
+        #[arg(long, help = "Timeout in milliseconds")]
+        timeout_ms: Option<u64>,
+        #[arg(
+            trailing_var_arg = true,
+            allow_hyphen_values = true,
+            help = "Command to run"
+        )]
+        command: Vec<String>,
+    },
+    #[command(about = "Sync the workspace to the SSH remote root with rsync")]
+    Sync {
+        #[arg(long, help = "Workspace directory (defaults to the working directory)")]
+        cwd: Option<PathBuf>,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -1365,6 +2047,39 @@ pub struct GitArgs {
         help = "Arguments passed to git"
     )]
     pub args: Vec<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct AuditLogArgs {
+    #[arg(long, default_value_t = 20, help = "Maximum entries to show")]
+    pub tail: usize,
+    #[arg(long, help = "Emit raw entries as JSON")]
+    pub json: bool,
+    #[arg(long, help = "Only show entries for one tool")]
+    pub tool: Option<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct WatchArgs {
+    #[arg(
+        trailing_var_arg = true,
+        allow_hyphen_values = true,
+        required = true,
+        help = "Command to run and re-run until it passes"
+    )]
+    pub command: Vec<String>,
+    #[arg(long, default_value_t = 3, help = "Maximum attempts")]
+    pub max_attempts: usize,
+    #[arg(long, default_value_t = 600, help = "Per-attempt timeout in seconds")]
+    pub timeout_secs: u64,
+    #[arg(
+        long,
+        value_name = "CMD",
+        help = "Shell command that fixes the failure instead of the agent"
+    )]
+    pub fix: Option<String>,
+    #[arg(long, help = "Do not run the agent to fix failures")]
+    pub no_agent: bool,
 }
 
 #[derive(Args, Debug)]
@@ -1535,6 +2250,55 @@ pub enum EnvAction {
         name: String,
         #[arg(long, help = "Print the commands without running them")]
         dry_run: bool,
+    },
+}
+
+#[derive(Args, Debug)]
+pub struct MapArgs {
+    #[arg(help = "Subdirectory to map (defaults to the whole workspace)")]
+    pub path: Option<PathBuf>,
+    #[arg(long, default_value_t = 30, help = "Maximum files to show")]
+    pub limit: usize,
+    #[arg(long, default_value_t = 8, help = "Maximum symbols per file")]
+    pub symbols: usize,
+    #[arg(long, help = "Emit the map as JSON")]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct TelemetryArgs {
+    #[command(subcommand)]
+    pub action: Option<TelemetryAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum TelemetryAction {
+    #[command(about = "Show local telemetry status and recent event counts")]
+    Status,
+    #[command(about = "Summarize local telemetry events")]
+    Summary {
+        #[arg(long, help = "Emit the summary as JSON")]
+        json: bool,
+    },
+    #[command(about = "Delete recorded local telemetry events")]
+    Clear,
+}
+
+#[derive(Args, Debug)]
+pub struct BugArgs {
+    #[command(subcommand)]
+    pub action: Option<BugAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum BugAction {
+    #[command(about = "Write a redacted diagnostic bundle archive")]
+    Bundle {
+        #[arg(
+            long,
+            help = "Output archive path (default: <state dir>/bug-bundle.tar.gz)"
+        )]
+        out: Option<PathBuf>,
     },
 }
 
@@ -1747,6 +2511,13 @@ pub fn format_model_roles(
     out
 }
 
+pub fn secret_reference_active(config: &tipple_config::SecretsConfig, reference: &str) -> bool {
+    match tipple_config::parse_reference(reference) {
+        Ok(query) => tipple_config::manager_allowed(config, query.manager()),
+        Err(_) => false,
+    }
+}
+
 pub fn auth_status_rows(
     config: &Config,
     lookup: &dyn Fn(&str) -> Option<String>,
@@ -1772,6 +2543,13 @@ pub fn auth_status_rows(
             format!("env ({env_var})")
         } else if stored {
             format!("{} ({})", store.kind().label(), store.describe())
+        } else if let Some(reference) = config
+            .secrets
+            .refs
+            .get(*provider)
+            .filter(|reference| secret_reference_active(&config.secrets, reference))
+        {
+            tipple_config::describe_reference(reference)
         } else if config_set {
             "config (plaintext; run `tipple auth migrate`)".to_string()
         } else {
@@ -1965,8 +2743,14 @@ async fn chat_command(args: ChatArgs, agent: Option<String>, demo: bool) -> Outp
                         cwd: cwd.display().to_string(),
                         model: model.clone(),
                         parent_id: None,
+                        origin_id: None,
+                        label: None,
                         title: None,
                         agent_mode: None,
+                        tags: Vec::new(),
+                        pinned: false,
+                        folder: None,
+                        bookmarks: Vec::new(),
                         messages: Vec::new(),
                         todos: Vec::new(),
                         usage: Default::default(),
@@ -2185,6 +2969,30 @@ fn jobs_command(args: JobsArgs) -> Output {
     }
 }
 
+fn map_command(args: MapArgs, cwd: Option<PathBuf>) -> Output {
+    let base =
+        cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let target = match args.path {
+        Some(path) => {
+            if path.is_absolute() {
+                path
+            } else {
+                base.join(path)
+            }
+        }
+        None => base,
+    };
+    if !target.exists() {
+        return Output::error(format!("tipple map: path not found: {}", target.display()));
+    }
+    let map = tipple_tools::build_repo_map(&target);
+    if args.json {
+        Output::ok(map.to_json())
+    } else {
+        Output::ok(map.format_text(args.limit, args.symbols))
+    }
+}
+
 fn pr_command(args: PrArgs, cwd: Option<PathBuf>) -> Output {
     let directory =
         cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
@@ -2194,8 +3002,38 @@ fn pr_command(args: PrArgs, cwd: Option<PathBuf>) -> Output {
     };
     match args.action {
         Some(PrAction::Review(review)) => pr_review_command(review, &directory, &config),
+        Some(PrAction::Narrative(narrative)) => pr_narrative_command(narrative, &directory),
         Some(PrAction::Create(create)) => pr_create_command(create, &directory, &config),
         None => pr_create_command(args.create, &directory, &config),
+    }
+}
+
+fn pr_narrative_command(args: PrNarrativeArgs, directory: &Path) -> Output {
+    let options = tipple_tools::NarrativeOptions {
+        base: args.base,
+        title: args.title,
+        issue: args.issue,
+        verification: args.verification,
+        ..tipple_tools::NarrativeOptions::default()
+    };
+    match tipple_tools::build_narrative(directory, &options) {
+        Ok(narrative) => {
+            let text = tipple_tools::format_narrative(&narrative);
+            if let Some(path) = args.out {
+                if let Err(err) = std::fs::write(&path, &text) {
+                    return Output::error(format!("tipple pr narrative: {err}"));
+                }
+            }
+            if args.json {
+                match serde_json::to_string_pretty(&narrative) {
+                    Ok(json) => Output::ok(format!("{json}\n")),
+                    Err(err) => Output::error(format!("tipple pr narrative: {err}")),
+                }
+            } else {
+                Output::ok(text)
+            }
+        }
+        Err(err) => Output::error(format!("tipple pr narrative: {err}")),
     }
 }
 
@@ -2247,6 +3085,64 @@ fn pr_review_command(args: PrReviewArgs, directory: &Path, config: &Config) -> O
         Ok(report) => Output::ok(tipple_tools::format_review_report(&report)),
         Err(err) => Output::error(format!("tipple pr review: {err}")),
     }
+}
+
+fn migrate_command(args: MigrateArgs, cwd: Option<PathBuf>) -> Output {
+    let paths = tipple_config::paths();
+    let base =
+        cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let root = if args.global {
+        std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| base.clone())
+    } else {
+        base
+    };
+    let (tipple_md, config_file) = if args.global {
+        (paths.config_dir.join("TIPPLE.md"), paths.config_file)
+    } else {
+        (root.join("TIPPLE.md"), paths.config_file)
+    };
+    let options = tipple_config::import::ImportOptions {
+        root,
+        tipple_md,
+        config_file,
+        apply: args.apply,
+        force: args.force,
+        global: args.global,
+    };
+    match tipple_config::import::import_from(&options) {
+        Ok(report) if args.json => match serde_json::to_string_pretty(&report) {
+            Ok(json) => Output::ok(format!("{json}\n")),
+            Err(err) => Output::error(format!("tipple migrate: {err}")),
+        },
+        Ok(report) => Output::ok(tipple_config::import::format_import_report(&report)),
+        Err(err) => Output::error(format!("tipple migrate: {err}")),
+    }
+}
+
+fn conventions_command(args: ConventionsArgs, cwd: Option<PathBuf>) -> Output {
+    let directory =
+        cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let discovered = tipple_tools::discover_conventions(&directory);
+    let written = if args.apply {
+        match tipple_tools::write_conventions(&directory, &discovered) {
+            Ok(path) => Some(path),
+            Err(err) => return Output::error(format!("tipple conventions: {err}")),
+        }
+    } else {
+        None
+    };
+    if args.json {
+        return match serde_json::to_string_pretty(&discovered) {
+            Ok(json) => Output::ok(format!("{json}\n")),
+            Err(err) => Output::error(format!("tipple conventions: {err}")),
+        };
+    }
+    Output::ok(tipple_tools::format_conventions_report(
+        &discovered,
+        written.as_deref(),
+    ))
 }
 
 async fn issue_command(args: IssueArgs, cwd: Option<PathBuf>) -> Output {
@@ -2374,6 +3270,169 @@ async fn issue_command(args: IssueArgs, cwd: Option<PathBuf>) -> Output {
     }
 }
 
+async fn ship_command(args: ShipArgs, cwd: Option<PathBuf>) -> Output {
+    let directory =
+        cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let config = match load_config() {
+        Ok(config) => config,
+        Err(output) => return output,
+    };
+    let issue_options = tipple_tools::IssueTrackerOptions::from_config(&config.issues);
+    let mut pipeline = tipple_tools::IssuePrOptions::from_config(&config.issue_pr);
+    if let Some(command) = &args.test_command {
+        pipeline.test_command = Some(command.clone());
+    }
+    if args.draft {
+        pipeline.draft = true;
+    }
+    if args.no_plan {
+        pipeline.plan = false;
+    }
+    let issue_id = if args.pick {
+        match tipple_tools::list_issues(&directory, None, &issue_options).await {
+            Ok(issues) => match tipple_tools::choose_issue(&issues, args.label.as_deref()) {
+                Some(issue) => match &issue.number {
+                    Some(number) => number.to_string(),
+                    None => issue.id.clone(),
+                },
+                None => {
+                    return Output::error("tipple ship: no open issues to pick from".to_string())
+                }
+            },
+            Err(err) => return Output::error(format!("tipple ship: {err}")),
+        }
+    } else {
+        match args.issue.clone() {
+            Some(id) => id,
+            None => {
+                return Output::error("tipple ship: pass an issue number or --pick".to_string())
+            }
+        }
+    };
+    let detail = match tipple_tools::get_issue(&directory, &issue_id, &issue_options).await {
+        Ok(detail) => detail,
+        Err(err) => return Output::error(format!("tipple ship: {err}")),
+    };
+    let registry = tipple_provider::ProviderRegistry::from_config(&config);
+    let available = registry.names();
+    let provider_name = select_provider(&config, &available, args.provider.as_deref());
+    let provider = match registry.resolve(&provider_name) {
+        Ok(provider) => provider,
+        Err(err) => return friendly_error_output(&err.to_string(), Some(&provider_name), false),
+    };
+    let model = args
+        .model
+        .clone()
+        .unwrap_or_else(|| select_model(&config, &provider_name, None));
+    let tools = tool_registry_in(&config, &directory);
+    let max_turns = args.max_turns.unwrap_or(30);
+    let loop_config = run::loop_config(&provider_name, &model, max_turns);
+    let reference = tipple_tools::issue_reference(&detail.issue);
+    let mut plan_text = String::new();
+    if pipeline.plan {
+        let mut plan_out: Vec<u8> = Vec::new();
+        let mut plan_err: Vec<u8> = Vec::new();
+        let plan_prompt = tipple_tools::build_plan_prompt(&detail);
+        let code = run::stream_agent(
+            provider.clone(),
+            tools.clone(),
+            loop_config.clone(),
+            directory.clone(),
+            plan_prompt,
+            false,
+            &mut plan_out,
+            &mut plan_err,
+        )
+        .await;
+        if code != 0 {
+            return Output::error(format!(
+                "tipple ship: planning {reference} failed\n{}",
+                String::from_utf8_lossy(&plan_err).trim_end()
+            ));
+        }
+        plan_text = String::from_utf8_lossy(&plan_out).into_owned();
+    }
+    let plan = tipple_tools::parse_plan(&detail, &plan_text);
+    if args.plan_only {
+        return Output::ok(format!("{}\n", plan_text.trim()));
+    }
+    let mut impl_out: Vec<u8> = Vec::new();
+    let mut impl_err: Vec<u8> = Vec::new();
+    let implementation_prompt = tipple_tools::build_implementation_prompt(&detail, &plan_text);
+    let code = run::stream_agent(
+        provider.clone(),
+        tools.clone(),
+        loop_config.clone(),
+        directory.clone(),
+        implementation_prompt,
+        false,
+        &mut impl_out,
+        &mut impl_err,
+    )
+    .await;
+    if code != 0 {
+        return Output::error(format!(
+            "tipple ship: implementing {reference} failed\n{}",
+            String::from_utf8_lossy(&impl_err).trim_end()
+        ));
+    }
+    let test = match pipeline.test_command.clone() {
+        Some(command) if !command.trim().is_empty() => {
+            let outcome = tipple_tools::run_test_command(&directory, &command);
+            if !outcome.success {
+                return Output::error(format!(
+                    "tipple ship: tests failed for {reference}, no pull request opened\n{}",
+                    tipple_tools::format_test_outcome(&outcome)
+                ));
+            }
+            Some(outcome)
+        }
+        _ => None,
+    };
+    let mut report = String::new();
+    report.push_str(&format!("{reference}: {}\n", detail.issue.title));
+    if !plan.steps.is_empty() {
+        report.push_str(&format!("plan: {}\n", plan.steps.join("; ")));
+    }
+    if let Some(outcome) = &test {
+        report.push_str(&format!(
+            "tests: {} (exit {})\n",
+            if outcome.success { "passed" } else { "failed" },
+            outcome.code.unwrap_or(-1)
+        ));
+    }
+    if args.no_pr {
+        report.push_str("no pull request opened (--no-pr)\n");
+        return Output::ok(report);
+    }
+    let title = tipple_tools::build_pr_title(&detail.issue);
+    let body = tipple_tools::build_pr_body(&detail, &plan, test.as_ref());
+    let pr_options = tipple_tools::AutoPrOptions {
+        branch_prefix: pipeline.branch_prefix.clone(),
+        draft: pipeline.draft,
+        labels: pipeline.labels.clone(),
+        title: Some(title.clone()),
+        body: Some(body),
+        issue: detail.issue.number.map(|number| number.to_string()),
+        commit_message: Some(title),
+        ..tipple_tools::AutoPrOptions::default()
+    };
+    match tipple_tools::create_auto_pr(&directory, &pr_options) {
+        Ok(outcome) => {
+            report.push_str(&tipple_tools::format_report(&outcome));
+            if args.json {
+                match serde_json::to_string_pretty(&outcome) {
+                    Ok(json) => Output::ok(format!("{json}\n")),
+                    Err(err) => Output::error(format!("tipple ship: {err}")),
+                }
+            } else {
+                Output::ok(report)
+            }
+        }
+        Err(err) => Output::error(format!("tipple ship: {err}")),
+    }
+}
+
 fn commit_command(args: CommitArgs, cwd: Option<PathBuf>) -> Output {
     let directory =
         cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
@@ -2472,6 +3531,159 @@ fn protect_command(args: ProtectArgs, cwd: Option<PathBuf>) -> Output {
         Ok(status) => Output::ok(tipple_tools::format_protection(&status)),
         Err(err) => Output::error(format!("tipple protect: {err}")),
     }
+}
+
+fn changelog_command(args: ChangelogArgs, cwd: Option<PathBuf>) -> Output {
+    let directory =
+        cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let config = match load_config() {
+        Ok(config) => config,
+        Err(output) => return output,
+    };
+    let mut options = tipple_tools::ChangelogOptions::from_config(&config.changelog);
+    options.from = args.from.clone().or(options.from);
+    options.to = args.to.clone().or(options.to);
+    options.version = args.version.clone().or(options.version);
+    options.date = args.date.clone().or(options.date);
+    options.repo_url = args.repo_url.clone().or(options.repo_url);
+    options.include_merges = args.include_merges;
+    let write_path = match &args.output {
+        Some(path) => Some(path.clone()),
+        None if args.write => Some(directory.join(&options.file)),
+        None => None,
+    };
+    let written = match write_path {
+        Some(path) => {
+            options.file = path.to_string_lossy().into_owned();
+            match tipple_tools::write_changelog(&directory, &options) {
+                Ok(written) => Some(written),
+                Err(err) => return Output::error(format!("tipple changelog: {err}")),
+            }
+        }
+        None => None,
+    };
+    let section = match &written {
+        Some((section, _)) => section.clone(),
+        None => match tipple_tools::build_changelog(&directory, &options) {
+            Ok(section) => section,
+            Err(err) => return Output::error(format!("tipple changelog: {err}")),
+        },
+    };
+    if args.json {
+        return match serde_json::to_string_pretty(&section) {
+            Ok(json) => Output::ok(format!("{json}\n")),
+            Err(err) => Output::error(format!("tipple changelog: {err}")),
+        };
+    }
+    match written {
+        Some((_, path)) => Output::ok(format!(
+            "{}\nwrote {} ({} commits from {})",
+            section.markdown.trim_end(),
+            path.display(),
+            section.commits.len(),
+            section.range
+        )),
+        None => Output::ok(section.markdown),
+    }
+}
+
+fn release_command(args: ReleaseArgs, cwd: Option<PathBuf>) -> Output {
+    let directory =
+        cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let config = match load_config() {
+        Ok(config) => config,
+        Err(output) => return output,
+    };
+    let mut options = tipple_tools::ReleaseOptions::from_config(&config.release);
+    if let Some(bump) = args.bump.as_deref() {
+        match tipple_tools::VersionBump::parse(bump) {
+            Some(value) => options.bump = Some(value),
+            None => {
+                return Output::error(format!(
+                    "tipple release: unknown bump `{bump}` (use patch, minor, or major)"
+                ))
+            }
+        }
+    }
+    if args.version.is_some() {
+        options.version = args.version.clone();
+    }
+    if args.date.is_some() {
+        options.date = args.date.clone();
+    }
+    if args.from.is_some() {
+        options.from = args.from.clone();
+    }
+    if args.repo_url.is_some() {
+        options.repo_url = args.repo_url.clone();
+    }
+    if let Some(path) = &args.notes_file {
+        options.notes_file = Some(path.to_string_lossy().into_owned());
+    }
+    if args.no_commit {
+        options.commit = false;
+    }
+    if args.no_tag {
+        options.tag = false;
+    }
+    if args.no_changelog {
+        options.write_changelog = false;
+    }
+    options.allow_dirty = args.allow_dirty;
+    if args.apply {
+        return match tipple_tools::apply_release(&directory, &options) {
+            Ok(outcome) if args.json => match serde_json::to_string_pretty(&outcome) {
+                Ok(json) => Output::ok(format!("{json}\n")),
+                Err(err) => Output::error(format!("tipple release: {err}")),
+            },
+            Ok(outcome) => Output::ok(format_release_outcome(&outcome)),
+            Err(err) => Output::error(format!("tipple release: {err}")),
+        };
+    }
+    match tipple_tools::plan_release(&directory, &options) {
+        Ok(plan) if args.json => match serde_json::to_string_pretty(&plan) {
+            Ok(json) => Output::ok(format!("{json}\n")),
+            Err(err) => Output::error(format!("tipple release: {err}")),
+        },
+        Ok(plan) => Output::ok(format_release_plan(&plan)),
+        Err(err) => Output::error(format!("tipple release: {err}")),
+    }
+}
+
+fn format_release_plan(plan: &tipple_tools::ReleasePlan) -> String {
+    format!(
+        "release {} -> {} (tag {}, {} commits from {})\n\n{}\n\nnotes:\n{}\n\nfiles: {}\ndry run: pass --apply to bump the version, update the changelog, commit, and tag\n",
+        plan.current_version,
+        plan.next_version,
+        plan.tag,
+        plan.commits.len(),
+        plan.range,
+        plan.changelog.trim_end(),
+        plan.notes.trim_end(),
+        plan.files.join(", ")
+    )
+}
+
+fn format_release_outcome(outcome: &tipple_tools::ReleaseOutcome) -> String {
+    let plan = &outcome.plan;
+    let mut out = format!(
+        "released {} (tag {}), {} commits from {}\n",
+        plan.next_version,
+        plan.tag,
+        plan.commits.len(),
+        plan.range
+    );
+    if let Some(commit) = &outcome.commit {
+        out.push_str(&format!("commit {}\n", &commit[..commit.len().min(10)]));
+    }
+    if outcome.tag_created {
+        out.push_str(&format!("tag {}\n", plan.tag));
+    }
+    if let Some(path) = &outcome.notes_path {
+        out.push_str(&format!("notes {}\n", path));
+    }
+    out.push_str(&format!("files {}\n", outcome.files_written.join(", ")));
+    out
 }
 
 fn ci_command(args: CiArgs, cwd: Option<PathBuf>) -> Output {
@@ -2837,6 +4049,7 @@ async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output
         loop_config(&provider_name, &model, max_turns)
             .with_model_roles(&config.roles)
             .with_second_opinion_config(&config.second_opinion)
+            .with_audit(&config.audit)
             .with_teams(&config.teams)
             .with_fallback_models(config.general.fallback_models.clone()),
         &tools,
@@ -3321,20 +4534,71 @@ pub fn format_sessions(summaries: &[tipple_session::SessionSummary]) -> String {
             .as_deref()
             .map(str::trim)
             .filter(|title| !title.is_empty());
+        let marker = if summary.pinned { "* " } else { "" };
         let prefix = match title {
-            Some(title) => format!("{title}  {}", summary.id),
-            None => summary.id.clone(),
+            Some(title) => format!("{marker}{title}  {}", summary.id),
+            None => format!("{marker}{}", summary.id),
         };
         out.push_str(&format!(
-            "{}  {}  {} msgs  {}  {}\n",
+            "{}  {}  {} msgs  {}  {}",
             prefix,
             summary.model,
             summary.message_count,
             format_timestamp(summary.updated_at),
             summary.cwd
         ));
+        if let Some(folder) = summary
+            .folder
+            .as_deref()
+            .map(str::trim)
+            .filter(|folder| !folder.is_empty())
+        {
+            out.push_str(&format!("  [{folder}]"));
+        }
+        if !summary.tags.is_empty() {
+            out.push_str(&format!("  #{}", summary.tags.join(" #")));
+        }
+        out.push('\n');
     }
     out
+}
+
+fn filter_sessions(
+    summaries: Vec<tipple_session::SessionSummary>,
+    tags: &[String],
+    folder: Option<&str>,
+    pinned: bool,
+) -> Vec<tipple_session::SessionSummary> {
+    let wanted_tags: Vec<String> = tags
+        .iter()
+        .map(|tag| tag.trim().trim_start_matches('#').to_ascii_lowercase())
+        .filter(|tag| !tag.is_empty())
+        .collect();
+    let wanted_folder = folder.map(str::trim).filter(|value| !value.is_empty());
+    summaries
+        .into_iter()
+        .filter(|summary| {
+            if pinned && !summary.pinned {
+                return false;
+            }
+            if let Some(folder) = wanted_folder {
+                let matches = summary
+                    .folder
+                    .as_deref()
+                    .map(|value| value.eq_ignore_ascii_case(folder))
+                    .unwrap_or(false);
+                if !matches {
+                    return false;
+                }
+            }
+            wanted_tags.iter().all(|tag| {
+                summary
+                    .tags
+                    .iter()
+                    .any(|existing| existing.eq_ignore_ascii_case(tag))
+            })
+        })
+        .collect()
 }
 
 pub fn format_transcript_diff(
@@ -3650,14 +4914,67 @@ async fn sessions_command(args: SessionsArgs) -> Output {
     let store = tipple_session::SessionStore::default_store();
     if let Some(action) = args.action {
         return match action {
-            SessionsAction::List { live } => {
+            SessionsAction::List {
+                live,
+                tags,
+                folder,
+                pinned,
+            } => {
                 if live {
                     Output::ok(format_live_sessions(&tipple_server::live::list()))
                 } else {
                     match store.list() {
-                        Ok(summaries) => Output::ok(format_sessions(&summaries)),
+                        Ok(summaries) => Output::ok(format_sessions(&filter_sessions(
+                            summaries,
+                            &tags,
+                            folder.as_deref(),
+                            pinned,
+                        ))),
                         Err(err) => Output::error(format!("tipple sessions: {err}")),
                     }
+                }
+            }
+            SessionsAction::Tag { id, tags } => match session_tag_command(&store, &id, &tags, true)
+            {
+                Ok(message) => Output::ok(message),
+                Err(err) => Output::error(format!("tipple sessions: {err}")),
+            },
+            SessionsAction::Untag { id, tags } => {
+                match session_tag_command(&store, &id, &tags, false) {
+                    Ok(message) => Output::ok(message),
+                    Err(err) => Output::error(format!("tipple sessions: {err}")),
+                }
+            }
+            SessionsAction::Pin { id } => match session_pin_command(&store, &id, true) {
+                Ok(message) => Output::ok(message),
+                Err(err) => Output::error(format!("tipple sessions: {err}")),
+            },
+            SessionsAction::Unpin { id } => match session_pin_command(&store, &id, false) {
+                Ok(message) => Output::ok(message),
+                Err(err) => Output::error(format!("tipple sessions: {err}")),
+            },
+            SessionsAction::Folder { id, name } => {
+                match session_folder_command(&store, &id, name.as_deref()) {
+                    Ok(message) => Output::ok(message),
+                    Err(err) => Output::error(format!("tipple sessions: {err}")),
+                }
+            }
+            SessionsAction::Bookmarks { id } => match store.load(&id) {
+                Ok(state) => Output::ok(format_session_bookmarks(&state)),
+                Err(err) => Output::error(format!("tipple sessions: {err}")),
+            },
+            SessionsAction::Bookmark {
+                id,
+                message_index,
+                label,
+            } => match session_bookmark_command(&store, &id, message_index, label.as_deref()) {
+                Ok(message) => Output::ok(message),
+                Err(err) => Output::error(format!("tipple sessions: {err}")),
+            },
+            SessionsAction::Unbookmark { id, message_index } => {
+                match session_unbookmark_command(&store, &id, message_index) {
+                    Ok(message) => Output::ok(message),
+                    Err(err) => Output::error(format!("tipple sessions: {err}")),
                 }
             }
             SessionsAction::Long { id } => resume_long_session_command(&id).await,
@@ -3666,6 +4983,8 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                 let rendered = match lower.as_str() {
                     "json" => store.export_json(&id),
                     "md" | "markdown" => store.export_markdown(&id),
+                    "openai" => store.export_openai(&id),
+                    "anthropic" => store.export_anthropic(&id),
                     "html" => store.load(&id).map(|state| {
                         let theme_name = load_config()
                             .map(|config| config.general.theme)
@@ -3673,9 +4992,10 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                         let theme = tipple_tui::theme::theme_by_name(&theme_name);
                         tipple_tui::export_html::render_session_html(&state, &theme)
                     }),
+                    "cast" | "asciinema" => store.export_cast(&id),
                     other => {
                         return Output::error(format!(
-                            "tipple sessions: unknown format: {other} (use json, md, or html)"
+                            "tipple sessions: unknown format: {other} (use json, md, html, cast, openai, or anthropic)"
                         ))
                     }
                 };
@@ -3693,10 +5013,22 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                     None => Output::ok(format!("{contents}\n")),
                 }
             }
-            SessionsAction::Import { file } => match store.import_json_from(&file) {
-                Ok(session) => Output::ok(format!("imported session {}\n", session.id())),
-                Err(err) => Output::error(format!("tipple sessions: {err}")),
-            },
+            SessionsAction::Import { file, format } => {
+                let lower = format.trim().to_ascii_lowercase();
+                let result = match lower.as_str() {
+                    "json" | "native" | "tippletree" => store.import_json_from(&file),
+                    "auto" | "openai" | "anthropic" => store.import_messages_from(&file, &lower),
+                    other => {
+                        return Output::error(format!(
+                            "tipple sessions: unknown format: {other} (use auto, json, openai, or anthropic)"
+                        ))
+                    }
+                };
+                match result {
+                    Ok(session) => Output::ok(format!("imported session {}\n", session.id())),
+                    Err(err) => Output::error(format!("tipple sessions: {err}")),
+                }
+            }
             SessionsAction::Search {
                 query,
                 cwd,
@@ -3715,6 +5047,40 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                     Err(err) => Output::error(format!("tipple sessions: {err}")),
                 };
             }
+            SessionsAction::Fork { id, at_turn, name } => {
+                match store.fork_session(&id, at_turn, name.as_deref()) {
+                    Ok(fork) => Output::ok(format!(
+                        "forked session {id} -> {} ({}, turn {}, {} message{})\n",
+                        fork.session.id(),
+                        fork.label,
+                        fork.at_turn,
+                        fork.kept_messages,
+                        if fork.kept_messages == 1 { "" } else { "s" }
+                    )),
+                    Err(err) => Output::error(format!("tipple sessions fork: {err}")),
+                }
+            }
+            SessionsAction::Forks { id, json } => {
+                let forks = match store.forks_of(&id) {
+                    Ok(forks) => forks,
+                    Err(err) => return Output::error(format!("tipple sessions forks: {err}")),
+                };
+                if json {
+                    let entries: Vec<serde_json::Value> = forks
+                        .iter()
+                        .map(|summary| fork_summary_json(&store, summary))
+                        .collect();
+                    return Output::ok(format!(
+                        "{}\n",
+                        serde_json::to_string_pretty(
+                            &serde_json::json!({ "sessionId": id, "forks": entries })
+                        )
+                        .unwrap_or_default()
+                    ));
+                }
+                Output::ok(format_forks(&store, &id, &forks))
+            }
+            SessionsAction::Compare { a, b, json } => compare_sessions(&store, &a, &b, json),
             SessionsAction::Reindex => match store.reindex() {
                 Ok(stats) => Output::ok(format!(
                     "indexed {} session{} ({} documents, {} terms)\n",
@@ -3786,8 +5152,363 @@ async fn sessions_command(args: SessionsArgs) -> Output {
         return Output::ok(format_live_sessions(&tipple_server::live::list()));
     }
     match store.list() {
-        Ok(summaries) => Output::ok(format_sessions(&summaries)),
+        Ok(summaries) => Output::ok(format_sessions(&filter_sessions(
+            summaries,
+            &args.tags,
+            args.folder.as_deref(),
+            args.pinned,
+        ))),
         Err(err) => Output::error(format!("tipple sessions: {err}")),
+    }
+}
+
+fn session_tag_command(
+    store: &tipple_session::SessionStore,
+    id: &str,
+    tags: &[String],
+    add: bool,
+) -> Result<String, tipple_session::SessionError> {
+    let session = store.open(id)?;
+    let mut current = session.state()?.tags;
+    if add {
+        current.extend(tags.iter().cloned());
+    } else {
+        let remove: Vec<String> = tags
+            .iter()
+            .map(|tag| tag.trim().trim_start_matches('#').to_ascii_lowercase())
+            .filter(|tag| !tag.is_empty())
+            .collect();
+        current.retain(|existing| {
+            !remove
+                .iter()
+                .any(|tag| tag.eq_ignore_ascii_case(existing.as_str()))
+        });
+    }
+    session.set_tags(&current)?;
+    let updated = session.state()?.tags;
+    Ok(if updated.is_empty() {
+        format!("session {id} has no tags\n")
+    } else {
+        format!("session {id} tags: {}\n", updated.join(", "))
+    })
+}
+
+fn session_pin_command(
+    store: &tipple_session::SessionStore,
+    id: &str,
+    pinned: bool,
+) -> Result<String, tipple_session::SessionError> {
+    let session = store.open(id)?;
+    session.set_pinned(pinned)?;
+    Ok(if pinned {
+        format!("pinned session {id}\n")
+    } else {
+        format!("unpinned session {id}\n")
+    })
+}
+
+fn session_folder_command(
+    store: &tipple_session::SessionStore,
+    id: &str,
+    name: Option<&str>,
+) -> Result<String, tipple_session::SessionError> {
+    let session = store.open(id)?;
+    session.set_folder(name)?;
+    Ok(
+        match name.map(str::trim).filter(|value| !value.is_empty()) {
+            Some(name) => format!("session {id} folder: {name}\n"),
+            None => format!("cleared folder for session {id}\n"),
+        },
+    )
+}
+
+fn session_bookmark_command(
+    store: &tipple_session::SessionStore,
+    id: &str,
+    message_index: usize,
+    label: Option<&str>,
+) -> Result<String, tipple_session::SessionError> {
+    let session = store.open(id)?;
+    let label = label.map(str::trim).filter(|value| !value.is_empty());
+    let label = match label {
+        Some(label) => label.to_string(),
+        None => {
+            let state = session.state()?;
+            state
+                .messages
+                .get(message_index)
+                .map(|message| {
+                    message
+                        .text()
+                        .lines()
+                        .next()
+                        .unwrap_or_default()
+                        .trim()
+                        .chars()
+                        .take(48)
+                        .collect::<String>()
+                })
+                .unwrap_or_default()
+        }
+    };
+    session.add_bookmark(message_index, &label)?;
+    Ok(format!(
+        "bookmarked message {message_index} in session {id}\n"
+    ))
+}
+
+fn session_unbookmark_command(
+    store: &tipple_session::SessionStore,
+    id: &str,
+    message_index: usize,
+) -> Result<String, tipple_session::SessionError> {
+    let session = store.open(id)?;
+    session.remove_bookmark(message_index)?;
+    Ok(format!(
+        "removed bookmark for message {message_index} in session {id}\n"
+    ))
+}
+
+fn format_session_bookmarks(state: &tipple_session::SessionState) -> String {
+    if state.bookmarks.is_empty() {
+        return format!("no bookmarks in session {}\n", state.id);
+    }
+    let mut out = String::new();
+    for bookmark in &state.bookmarks {
+        let label = if bookmark.label.trim().is_empty() {
+            "(no label)"
+        } else {
+            bookmark.label.trim()
+        };
+        out.push_str(&format!("{}  {}\n", bookmark.message_index, label));
+    }
+    out
+}
+
+pub fn fork_summary_json(
+    store: &tipple_session::SessionStore,
+    summary: &tipple_session::SessionSummary,
+) -> serde_json::Value {
+    let state = store.load(&summary.id).ok();
+    let last_answer = state.as_ref().and_then(tipple_session::last_assistant_text);
+    let files = state
+        .as_ref()
+        .map(tipple_session::changed_files)
+        .unwrap_or_default();
+    let usage = state
+        .as_ref()
+        .map(|value| value.usage.clone())
+        .unwrap_or_default();
+    let cost = state.as_ref().and_then(|value| value.cost_usd);
+    serde_json::json!({
+        "id": summary.id,
+        "label": summary.label,
+        "title": summary.title,
+        "originId": summary.origin_id,
+        "messageCount": summary.message_count,
+        "updatedAt": summary.updated_at,
+        "lastAnswer": last_answer,
+        "changedFiles": files,
+        "usage": {
+            "inputTokens": usage.input_tokens,
+            "outputTokens": usage.output_tokens
+        },
+        "costUsd": cost
+    })
+}
+
+pub fn format_forks(
+    store: &tipple_session::SessionStore,
+    parent: &str,
+    forks: &[tipple_session::SessionSummary],
+) -> String {
+    if forks.is_empty() {
+        return format!("no forks for session {parent}\n");
+    }
+    let mut out = format!("forks of {parent}\n");
+    for summary in forks {
+        let state = store.load(&summary.id).ok();
+        let label = summary
+            .label
+            .clone()
+            .or_else(|| summary.title.clone())
+            .unwrap_or_else(|| "fork".to_string());
+        let answer = state
+            .as_ref()
+            .and_then(tipple_session::last_assistant_text)
+            .unwrap_or_else(|| "(no answer yet)".to_string());
+        let first_line: String = answer
+            .lines()
+            .next()
+            .unwrap_or("")
+            .chars()
+            .take(100)
+            .collect();
+        let usage = state
+            .as_ref()
+            .map(|value| value.usage.clone())
+            .unwrap_or_default();
+        let cost = state
+            .as_ref()
+            .and_then(|value| value.cost_usd)
+            .map(|value| format!(" · ${value:.4}"))
+            .unwrap_or_default();
+        out.push_str(&format!(
+            "  {} [{}] {} in / {} out tokens{cost}\n    answer: {}\n",
+            summary.id, label, usage.input_tokens, usage.output_tokens, first_line
+        ));
+    }
+    out
+}
+
+fn wrap_chars(text: &str, width: usize) -> Vec<String> {
+    let mut lines = Vec::new();
+    for raw in text.lines() {
+        let mut current = String::new();
+        for word in raw.split_whitespace() {
+            if !current.is_empty() && current.chars().count() + 1 + word.chars().count() > width {
+                lines.push(std::mem::take(&mut current));
+            }
+            if !current.is_empty() {
+                current.push(' ');
+            }
+            current.push_str(word);
+        }
+        lines.push(current);
+    }
+    if lines.is_empty() {
+        lines.push(String::new());
+    }
+    lines
+}
+
+pub fn format_compare(
+    store: &tipple_session::SessionStore,
+    a: &str,
+    b: &str,
+) -> Result<String, String> {
+    let state_a = store.load(a).map_err(|err| err.to_string())?;
+    let state_b = store.load(b).map_err(|err| err.to_string())?;
+    let label = |state: &tipple_session::SessionState| {
+        state
+            .label
+            .clone()
+            .or_else(|| state.title.clone())
+            .unwrap_or_else(|| state.id.clone())
+    };
+    let label_a = label(&state_a);
+    let label_b = label(&state_b);
+    let answer_a = tipple_session::last_assistant_text(&state_a)
+        .unwrap_or_else(|| "(no answer yet)".to_string());
+    let answer_b = tipple_session::last_assistant_text(&state_b)
+        .unwrap_or_else(|| "(no answer yet)".to_string());
+    let lines_a = wrap_chars(&answer_a, 44);
+    let lines_b = wrap_chars(&answer_b, 44);
+    let rows = lines_a.len().max(lines_b.len());
+    let mut out = format!(
+        "{:<44} | {}\n",
+        format!("{a} ({label_a})"),
+        format!("{b} ({label_b})")
+    );
+    out.push_str(&format!("{} | {}\n", "-".repeat(44), "-".repeat(44)));
+    for index in 0..rows {
+        let left = lines_a.get(index).map(String::as_str).unwrap_or("");
+        let right = lines_b.get(index).map(String::as_str).unwrap_or("");
+        out.push_str(&format!("{left:<44} | {right}\n"));
+    }
+    let files_a: std::collections::BTreeSet<String> = tipple_session::changed_files(&state_a)
+        .into_iter()
+        .collect();
+    let files_b: std::collections::BTreeSet<String> = tipple_session::changed_files(&state_b)
+        .into_iter()
+        .collect();
+    let only_a: Vec<&String> = files_a.difference(&files_b).collect();
+    let only_b: Vec<&String> = files_b.difference(&files_a).collect();
+    let shared: Vec<&String> = files_a.intersection(&files_b).collect();
+    out.push_str(&format!(
+        "files changed: only {label_a}: {} | only {label_b}: {} | shared: {}\n",
+        if only_a.is_empty() {
+            "-".to_string()
+        } else {
+            only_a
+                .iter()
+                .map(|s| s.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        },
+        if only_b.is_empty() {
+            "-".to_string()
+        } else {
+            only_b
+                .iter()
+                .map(|s| s.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        },
+        if shared.is_empty() {
+            "-".to_string()
+        } else {
+            shared
+                .iter()
+                .map(|s| s.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        }
+    ));
+    out.push_str(&format!(
+        "tokens: {label_a} {} in / {} out{} | {label_b} {} in / {} out{}\n",
+        state_a.usage.input_tokens,
+        state_a.usage.output_tokens,
+        state_a
+            .cost_usd
+            .map(|value| format!(" (${value:.4})"))
+            .unwrap_or_default(),
+        state_b.usage.input_tokens,
+        state_b.usage.output_tokens,
+        state_b
+            .cost_usd
+            .map(|value| format!(" (${value:.4})"))
+            .unwrap_or_default()
+    ));
+    Ok(out)
+}
+
+fn compare_sessions(store: &tipple_session::SessionStore, a: &str, b: &str, json: bool) -> Output {
+    if json {
+        let state_a = match store.load(a) {
+            Ok(state) => state,
+            Err(err) => return Output::error(format!("tipple sessions compare: {err}")),
+        };
+        let state_b = match store.load(b) {
+            Ok(state) => state,
+            Err(err) => return Output::error(format!("tipple sessions compare: {err}")),
+        };
+        let body = serde_json::json!({
+            "a": {
+                "id": state_a.id,
+                "label": state_a.label,
+                "lastAnswer": tipple_session::last_assistant_text(&state_a),
+                "changedFiles": tipple_session::changed_files(&state_a),
+                "usage": { "inputTokens": state_a.usage.input_tokens, "outputTokens": state_a.usage.output_tokens },
+                "costUsd": state_a.cost_usd
+            },
+            "b": {
+                "id": state_b.id,
+                "label": state_b.label,
+                "lastAnswer": tipple_session::last_assistant_text(&state_b),
+                "changedFiles": tipple_session::changed_files(&state_b),
+                "usage": { "inputTokens": state_b.usage.input_tokens, "outputTokens": state_b.usage.output_tokens },
+                "costUsd": state_b.cost_usd
+            }
+        });
+        return Output::ok(format!(
+            "{}\n",
+            serde_json::to_string_pretty(&body).unwrap_or_default()
+        ));
+    }
+    match format_compare(store, a, b) {
+        Ok(text) => Output::ok(text),
+        Err(err) => Output::error(format!("tipple sessions compare: {err}")),
     }
 }
 
@@ -3965,7 +5686,7 @@ async fn bisect_command(args: BisectArgs) -> Output {
                 ));
                 if let Some(diff) = result["diff"].as_str() {
                     if !diff.trim().is_empty() {
-                        out.push_str("\n");
+                        out.push('\n');
                         out.push_str(diff);
                     }
                 }
@@ -4045,6 +5766,95 @@ fn snapshot_command(args: SnapshotArgs) -> Output {
     }
 }
 
+async fn preview_command(args: PreviewArgs) -> Output {
+    let registry = tipple_tools::preview::PreviewRegistry::from_env();
+    let config = load_config()
+        .map(|config| config.tools.preview)
+        .unwrap_or_default();
+    match args.action.unwrap_or(PreviewAction::List) {
+        PreviewAction::List => match registry.list() {
+            Ok(records) => Output::ok(format!("{}\n", format_preview_list(&records))),
+            Err(err) => Output::error(format!("tipple preview: {err}")),
+        },
+        PreviewAction::Start {
+            command,
+            port,
+            name,
+            cwd,
+            timeout,
+        } => {
+            let cwd = cwd
+                .or_else(|| std::env::current_dir().ok())
+                .unwrap_or_else(|| PathBuf::from("."));
+            let timeout = timeout.clamp(1, 120);
+            match registry
+                .start(
+                    &command,
+                    &cwd,
+                    port,
+                    name.as_deref(),
+                    &config.host,
+                    std::time::Duration::from_secs(timeout),
+                )
+                .await
+            {
+                Ok(record) => Output::ok(format!("{}\n", format_preview_record(&record))),
+                Err(err) => Output::error(format!("tipple preview: {err}")),
+            }
+        }
+        PreviewAction::Stop { id } => match registry.stop(&id) {
+            Ok(record) => Output::ok(format!(
+                "stopped preview {}\n{}\n",
+                record.id,
+                format_preview_record(&record)
+            )),
+            Err(err) => Output::error(format!("tipple preview: {err}")),
+        },
+        PreviewAction::Output { id, lines } => match registry.output(&id, lines) {
+            Ok((record, output)) => Output::ok(format!(
+                "{}\noutput:\n{}\n",
+                format_preview_record(&record),
+                if output.is_empty() {
+                    "(empty)".to_string()
+                } else {
+                    output
+                }
+            )),
+            Err(err) => Output::error(format!("tipple preview: {err}")),
+        },
+    }
+}
+
+pub fn format_preview_record(record: &tipple_tools::preview::PreviewRecord) -> String {
+    format!(
+        "Preview: {}\nid: {}\nname: {}\nstatus: {}\nport: {}\ncommand: {}\ncwd: {}\njob: {}",
+        record.url,
+        record.id,
+        record.name,
+        record.status,
+        record.port,
+        record.command,
+        record.cwd,
+        record.job_id
+    )
+}
+
+pub fn format_preview_list(records: &[tipple_tools::preview::PreviewRecord]) -> String {
+    if records.is_empty() {
+        return "no previews".to_string();
+    }
+    records
+        .iter()
+        .map(|record| {
+            format!(
+                "{}  {}  {}  {}  port={}  {}",
+                record.id, record.status, record.name, record.url, record.port, record.command
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn undo_command(args: UndoArgs) -> Output {
     let store = tipple_session::SessionStore::default_store();
     let session_id = match &args.session {
@@ -4073,6 +5883,86 @@ fn undo_command(args: UndoArgs) -> Output {
         Ok(reverted) => Output::ok(format_undo(&reverted)),
         Err(err) => Output::error(format!("tipple undo: {err}")),
     }
+}
+
+fn format_turns(turns: &[tipple_session::SessionTurn]) -> String {
+    if turns.is_empty() {
+        return "no turns in this session\n".to_string();
+    }
+    let mut out = String::new();
+    for turn in turns {
+        out.push_str(&format!(
+            "{:>3}  {}  {:>3} msgs  {}\n",
+            turn.index,
+            format_timestamp(turn.ts),
+            turn.messages,
+            turn.preview
+        ));
+    }
+    out
+}
+
+fn rewind_command(args: RewindArgs) -> Output {
+    let store = tipple_session::SessionStore::default_store();
+    let session_id = match &args.session {
+        Some(id) => id.clone(),
+        None => match store.list() {
+            Ok(summaries) => match summaries.first() {
+                Some(summary) => summary.id.clone(),
+                None => return Output::ok("no sessions found\n".to_string()),
+            },
+            Err(err) => return Output::error(format!("tipple rewind: {err}")),
+        },
+    };
+    let session = match store.open(&session_id) {
+        Ok(session) => session,
+        Err(err) => return Output::error(format!("tipple rewind: {err}")),
+    };
+    let turns = match session.turns() {
+        Ok(turns) => turns,
+        Err(err) => return Output::error(format!("tipple rewind: {err}")),
+    };
+    let Some(target) = args.turn else {
+        return Output::ok(format_turns(&turns));
+    };
+    if args.list {
+        return Output::ok(format_turns(&turns));
+    }
+    let outcome = match session.rewind_to_turn(target) {
+        Ok(outcome) => outcome,
+        Err(err) => return Output::error(format!("tipple rewind: {err}")),
+    };
+    if outcome.removed_messages == 0 {
+        return Output::ok(format!(
+            "session {session_id} has nothing after turn {target}: {} turn(s) kept\n",
+            outcome.kept_turns
+        ));
+    }
+    let mut reverted = Vec::new();
+    if !args.no_files {
+        if let Some(cutoff) = outcome.cutoff_ts {
+            let checkpoints = tipple_tools::CheckpointStore::default_state();
+            match checkpoints.revert_after(&session_id, cutoff) {
+                Ok(records) => reverted = records,
+                Err(err) => return Output::error(format!("tipple rewind: {err}")),
+            }
+        }
+    }
+    let mut out = format!(
+        "rewound session {session_id} to turn {}: removed {} message(s) from {} turn(s), reverted {} file checkpoint(s)\n",
+        outcome.kept_turns,
+        outcome.removed_messages,
+        outcome.removed_turns,
+        reverted.len()
+    );
+    for record in &reverted {
+        if record.existed {
+            out.push_str(&format!("  restored {} (#{})\n", record.path, record.id));
+        } else {
+            out.push_str(&format!("  removed {} (#{})\n", record.path, record.id));
+        }
+    }
+    Output::ok(out)
 }
 
 pub fn format_skills(skills: &[tipple_config::SkillDefinition], project_dir: &Path) -> String {
@@ -4523,6 +6413,162 @@ fn remove_memory_entry(
     )))
 }
 
+fn knowledge_entry_json(entry: &tipple_config::KnowledgeEntry) -> serde_json::Value {
+    serde_json::json!({
+        "id": entry.id,
+        "scope": entry.scope.as_str(),
+        "text": entry.text,
+        "tags": entry.tags,
+        "source": entry.source,
+        "created_at": entry.created_at,
+        "updated_at": entry.updated_at,
+    })
+}
+
+fn knowledge_command(args: KnowledgeArgs) -> Output {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let store = tipple_config::KnowledgeStore::from_project_root(&cwd);
+    let selected_scope = if args.global {
+        Some(tipple_config::KnowledgeScope::Global)
+    } else {
+        None
+    };
+    match args.action {
+        None => {
+            let entries = match selected_scope {
+                Some(scope) => store.list_scope(scope),
+                None => store.list(),
+            };
+            match entries {
+                Ok(entries) => {
+                    if args.json {
+                        let values: Vec<serde_json::Value> =
+                            entries.iter().map(knowledge_entry_json).collect();
+                        Output::ok(serde_json::to_string_pretty(&values).unwrap_or_default())
+                    } else if entries.is_empty() {
+                        Output::ok("No knowledge entries.".to_string())
+                    } else {
+                        let hits: Vec<tipple_config::KnowledgeHit> = entries
+                            .into_iter()
+                            .map(|entry| tipple_config::KnowledgeHit { entry, score: 0 })
+                            .collect();
+                        Output::ok(tipple_config::format_hits(&hits, 64_000))
+                    }
+                }
+                Err(err) => Output::error(format!("tipple knowledge: {err}")),
+            }
+        }
+        Some(KnowledgeAction::Add { text, tag, source }) => {
+            let content = text.join(" ");
+            let scope = selected_scope.unwrap_or(tipple_config::KnowledgeScope::Project);
+            match store.add(scope, &content, &tag, source.as_deref()) {
+                Ok(entry) => {
+                    if args.json {
+                        Output::ok(
+                            serde_json::to_string_pretty(&knowledge_entry_json(&entry))
+                                .unwrap_or_default(),
+                        )
+                    } else {
+                        Output::ok(format!(
+                            "added to {} knowledge: {} [{}]",
+                            entry.scope.as_str(),
+                            entry.text,
+                            entry.id
+                        ))
+                    }
+                }
+                Err(err) => Output::error(format!("tipple knowledge: {err}")),
+            }
+        }
+        Some(KnowledgeAction::Search { query, limit }) => {
+            let query = query.join(" ");
+            match store.search(&query, selected_scope, limit.clamp(1, 50)) {
+                Ok(hits) => {
+                    if args.json {
+                        let values: Vec<serde_json::Value> = hits
+                            .iter()
+                            .map(|hit| {
+                                let mut value = knowledge_entry_json(&hit.entry);
+                                if let Some(object) = value.as_object_mut() {
+                                    object.insert(
+                                        "score".to_string(),
+                                        serde_json::Value::from(hit.score),
+                                    );
+                                }
+                                value
+                            })
+                            .collect();
+                        Output::ok(serde_json::to_string_pretty(&values).unwrap_or_default())
+                    } else if hits.is_empty() {
+                        Output::ok("No matching knowledge entries.".to_string())
+                    } else {
+                        Output::ok(tipple_config::format_hits(&hits, 64_000))
+                    }
+                }
+                Err(err) => Output::error(format!("tipple knowledge: {err}")),
+            }
+        }
+        Some(KnowledgeAction::Remove { target }) => {
+            let target = target.join(" ");
+            let scope = selected_scope.unwrap_or(tipple_config::KnowledgeScope::Project);
+            match store.remove(Some(scope), &target) {
+                Ok(removed) => {
+                    if removed == 0 {
+                        Output::error(format!(
+                            "tipple knowledge: no knowledge entry matches: {target}"
+                        ))
+                    } else {
+                        Output::ok(format!(
+                            "removed {removed} knowledge entr{}",
+                            if removed == 1 { "y" } else { "ies" }
+                        ))
+                    }
+                }
+                Err(err) => Output::error(format!("tipple knowledge: {err}")),
+            }
+        }
+        Some(KnowledgeAction::Ingest { path }) => {
+            let root = match path {
+                Some(path) if path.is_absolute() => path,
+                Some(path) => cwd.join(path),
+                None => cwd.clone(),
+            };
+            let scope = selected_scope.unwrap_or(tipple_config::KnowledgeScope::Project);
+            match store.ingest_docs(&root, scope) {
+                Ok(report) => {
+                    if args.json {
+                        Output::ok(
+                            serde_json::json!({
+                                "files_scanned": report.files_scanned,
+                                "files_ingested": report.files_ingested,
+                                "chunks_added": report.chunks_added,
+                                "chunks_unchanged": report.chunks_unchanged,
+                                "entries_removed": report.entries_removed,
+                                "truncated": report.truncated,
+                            })
+                            .to_string(),
+                        )
+                    } else {
+                        Output::ok(format!(
+                            "ingested {} chunks from {} files ({} unchanged, {} removed){}",
+                            report.chunks_added,
+                            report.files_ingested,
+                            report.chunks_unchanged,
+                            report.entries_removed,
+                            if report.truncated {
+                                ", store cap reached"
+                            } else {
+                                ""
+                            }
+                        ))
+                    }
+                }
+                Err(err) => Output::error(format!("tipple knowledge: {err}")),
+            }
+        }
+    }
+}
+
 fn usage_totals_json(totals: &tipple_tui::usage::UsageTotalsView) -> serde_json::Value {
     serde_json::json!({
         "cost_usd": totals.cost_micros as f64 / 1_000_000.0,
@@ -4689,6 +6735,22 @@ fn usage_command(args: UsageArgs) -> Output {
     }
 }
 
+fn stats_command(args: StatsArgs) -> Output {
+    let days = args.days.max(1) as usize;
+    let view = match tipple_tui::stats::load_default(days) {
+        Ok(view) => view,
+        Err(err) => return Output::error(format!("tipple: stats: {err}")),
+    };
+    if args.json {
+        match serde_json::to_string_pretty(&tipple_tui::stats::stats_json(&view)) {
+            Ok(json) => Output::ok(format!("{json}\n")),
+            Err(err) => Output::error(format!("tipple: stats: {err}")),
+        }
+    } else {
+        Output::ok(format!("{}\n", tipple_tui::stats::format_stats(&view)))
+    }
+}
+
 async fn audit_command(args: AuditArgs, cwd: Option<PathBuf>) -> Output {
     let directory =
         cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
@@ -4762,6 +6824,88 @@ async fn audit_command(args: AuditArgs, cwd: Option<PathBuf>) -> Output {
         }
         Err(err) => Output::error(format!("tipple audit: {err}")),
     }
+}
+
+async fn health_command(args: HealthArgs) -> Output {
+    let paths = if args.paths.is_empty() {
+        vec![std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))]
+    } else {
+        args.paths.clone()
+    };
+    let options = tipple_tools::health::HealthOptions {
+        days: args.days,
+        limit: args.limit,
+        skip_issues: args.no_issues,
+        ..tipple_tools::health::HealthOptions::default()
+    };
+    let mut reports = Vec::new();
+    for path in &paths {
+        if !path.is_dir() {
+            return Output::error(format!(
+                "tipple health: {} is not a directory",
+                path.display()
+            ));
+        }
+        let absolute = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+        reports.push(tipple_tools::health::collect(&absolute, &options).await);
+    }
+    if args.html {
+        return Output::ok(format!("{}\n", tipple_tools::health::render_html(&reports)));
+    }
+    if args.json {
+        let value = if reports.len() == 1 {
+            reports[0].clone()
+        } else {
+            serde_json::Value::Array(reports)
+        };
+        return match serde_json::to_string_pretty(&value) {
+            Ok(json) => Output::ok(format!("{json}\n")),
+            Err(err) => Output::error(format!("tipple health: {err}")),
+        };
+    }
+    let text: Vec<String> = reports
+        .iter()
+        .map(tipple_tools::health::format_health)
+        .collect();
+    Output::ok(format!("{}\n", text.join("\n\n")))
+}
+
+async fn dashboard_command(args: DashboardArgs) -> Output {
+    let paths = if args.paths.is_empty() {
+        vec![std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))]
+    } else {
+        args.paths.clone()
+    };
+    for path in &paths {
+        if !path.is_dir() {
+            return Output::error(format!(
+                "tipple dashboard: {} is not a directory",
+                path.display()
+            ));
+        }
+    }
+    let options = dashboard::DashboardOptions {
+        days: args.days,
+        limit: args.limit,
+        skip_issues: args.no_issues,
+        session_limit: args.session_limit,
+    };
+    let value = dashboard::collect(&paths, &options).await;
+    if args.html {
+        let reports: Vec<serde_json::Value> = value
+            .get("workspaces")
+            .and_then(serde_json::Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        return Output::ok(format!("{}\n", dashboard::render_html(&value, &reports)));
+    }
+    if args.json {
+        return match serde_json::to_string_pretty(&value) {
+            Ok(json) => Output::ok(format!("{json}\n")),
+            Err(err) => Output::error(format!("tipple dashboard: {err}")),
+        };
+    }
+    Output::ok(format!("{}\n", dashboard::format_dashboard(&value)))
 }
 
 fn config_command(args: ConfigArgs) -> Output {
@@ -4869,6 +7013,103 @@ fn config_command(args: ConfigArgs) -> Output {
                 Err(err) => Output::error(format!("tipple config: {err}")),
             }
         }
+    }
+}
+
+fn remote_workspace(config: &tipple_config::Config, cwd: &Path) -> PathBuf {
+    config
+        .remote
+        .workspace
+        .as_deref()
+        .map(str::trim)
+        .filter(|path| !path.is_empty())
+        .map(|path| {
+            let candidate = PathBuf::from(path);
+            if candidate.is_absolute() {
+                candidate
+            } else {
+                cwd.join(candidate)
+            }
+        })
+        .unwrap_or_else(|| cwd.to_path_buf())
+}
+
+async fn remote_command(args: RemoteArgs) -> Output {
+    let config = match load_config() {
+        Ok(config) => config,
+        Err(output) => return output,
+    };
+    let current = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    match args.action {
+        None | Some(RemoteAction::Status { cwd: None }) => {
+            let status = tipple_tools::remote::status(&config.remote, &current);
+            Output::ok(tipple_tools::remote::format_status(&status))
+        }
+        Some(RemoteAction::Status { cwd: Some(dir) }) => {
+            let root = resolve_cli_cwd(&dir);
+            let status = tipple_tools::remote::status(&config.remote, &root);
+            Output::ok(tipple_tools::remote::format_status(&status))
+        }
+        Some(RemoteAction::Run {
+            target,
+            cwd,
+            timeout_ms,
+            command,
+        }) => {
+            let text = command.join(" ");
+            if text.trim().is_empty() {
+                return Output::error("tipple remote run: command must not be empty".to_string());
+            }
+            let root = cwd
+                .as_deref()
+                .map(resolve_cli_cwd)
+                .unwrap_or_else(|| current.clone());
+            let workspace = remote_workspace(&config, &current);
+            match tipple_tools::remote::run_command(
+                &config.remote,
+                target.as_deref(),
+                &workspace,
+                &root,
+                &text,
+                timeout_ms,
+            )
+            .await
+            {
+                Ok(run) => {
+                    let mut stdout = run.output;
+                    if !stdout.is_empty() && !stdout.ends_with('\n') {
+                        stdout.push('\n');
+                    }
+                    Output {
+                        stdout,
+                        stderr: String::new(),
+                        code: run.exit_code,
+                    }
+                }
+                Err(err) => Output::error(format!("tipple remote run: {err}")),
+            }
+        }
+        Some(RemoteAction::Sync { cwd }) => {
+            let root = cwd
+                .as_deref()
+                .map(resolve_cli_cwd)
+                .unwrap_or_else(|| current.clone());
+            let workspace = remote_workspace(&config, &root);
+            match tipple_tools::remote::sync_workspace(&config.remote, &workspace, None).await {
+                Ok(report) => Output::ok(format!("{report}\n")),
+                Err(err) => Output::error(format!("tipple remote sync: {err}")),
+            }
+        }
+    }
+}
+
+fn resolve_cli_cwd(dir: &Path) -> PathBuf {
+    if dir.is_absolute() {
+        dir.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(dir))
+            .unwrap_or_else(|_| dir.to_path_buf())
     }
 }
 
@@ -4998,6 +7239,63 @@ pub fn setup_logging(flag: Option<&str>) {
     logging::debug("cli", "command dispatched");
 }
 
+fn command_label(command: Option<&Command>) -> &'static str {
+    match command {
+        None => "tui",
+        Some(Command::Init(_)) => "init",
+        Some(Command::Run(_)) => "run",
+        Some(Command::Chat(_)) => "chat",
+        Some(Command::Models(_)) => "models",
+        Some(Command::Auth(_)) => "auth",
+        Some(Command::Sessions(_)) => "sessions",
+        Some(Command::Pr(_)) => "pr",
+        Some(Command::Ci(_)) => "ci",
+        Some(Command::Issue(_)) => "issue",
+        Some(Command::Commit(_)) => "commit",
+        Some(Command::Usage(_)) => "usage",
+        Some(Command::Memory(_)) => "memory",
+        Some(Command::Update(_)) => "update",
+        Some(Command::Config(_)) => "config",
+        Some(Command::Mcp(_)) => "mcp",
+        Some(Command::Agent(_)) => "agent",
+        Some(Command::Doctor) => "doctor",
+        Some(Command::Hooks(_)) => "hooks",
+        Some(Command::Undo(_)) => "undo",
+        Some(Command::Snapshot(_)) => "snapshot",
+        Some(Command::Bisect(_)) => "bisect",
+        Some(Command::Skills(_)) => "skills",
+        Some(Command::Plugins(_)) => "plugins",
+        Some(Command::Eval(_)) => "eval",
+        Some(Command::Themes(_)) => "themes",
+        Some(Command::Git(_)) => "git",
+        Some(Command::Jobs(_)) => "jobs",
+        Some(Command::Safeguard(_)) => "safeguard",
+        Some(Command::Env(_)) => "env",
+        Some(Command::Telemetry(_)) => "telemetry",
+        Some(Command::Bug(_)) => "bug",
+        Some(Command::Attach(_)) => "attach",
+        Some(Command::Review(_)) => "review",
+        Some(Command::Serve(_)) => "serve",
+        Some(Command::Keys(_)) => "keys",
+        Some(Command::Completions { .. }) => "completions",
+        Some(Command::Signing(_)) => "signing",
+        Some(Command::Protect(_)) => "protect",
+        Some(Command::Audit(_)) => "audit",
+        Some(Command::Worklog(_)) => "worklog",
+        Some(Command::Local(_)) => "local",
+        Some(Command::Search(_)) => "search",
+        Some(Command::Swarm(_)) => "swarm",
+        Some(Command::Team(_)) => "team",
+        Some(Command::FixLast(_)) => "fix-last",
+        Some(Command::RecordLast(_)) => "record-last",
+        Some(Command::ShellHook { .. }) => "shell-hook",
+        Some(Command::Docs(_)) => "docs",
+        Some(Command::Notify(_)) => "notify",
+        Some(Command::Man(_)) => "man",
+        _ => "other",
+    }
+}
+
 pub fn execute(cli: Cli) -> Output {
     if cli.version {
         return Output::ok(tipple_core::version_string());
@@ -5025,12 +7323,19 @@ pub fn execute(cli: Cli) -> Output {
     if let Err(output) = enter_workspace(&cli.cwd) {
         return output;
     }
+    tipple_config::Telemetry::from_env().record(
+        "command",
+        command_label(cli.command.as_ref()),
+        None,
+    );
     if cli.interactive && cli.command.is_none() {
         return with_runtime(chat_command(ChatArgs::default(), agent, demo));
     }
     match cli.command {
         None => Output::ok(splash()),
         Some(Command::Init(args)) => init_commands::init_command(args),
+        Some(Command::Migrate(args)) => migrate_command(args, cli.cwd.clone()),
+        Some(Command::Conventions(args)) => conventions_command(args, cli.cwd.clone()),
         Some(Command::Run(args)) => with_runtime(run_command(args, agent, demo)),
         Some(Command::Sessions(args)) => with_runtime(sessions_command(args)),
         Some(Command::Chat(args)) => with_runtime(chat_command(args, agent, demo)),
@@ -5043,40 +7348,60 @@ pub fn execute(cli: Cli) -> Output {
         },
 
         Some(Command::Usage(args)) => usage_command(args),
+        Some(Command::Stats(args)) => stats_command(args),
         Some(Command::Audit(args)) => with_runtime(audit_command(args, cli.cwd.clone())),
+        Some(Command::Health(args)) => with_runtime(health_command(args)),
+        Some(Command::Dashboard(args)) => with_runtime(dashboard_command(args)),
         Some(Command::Worklog(args)) => worklog_command(args),
         Some(Command::Memory(args)) => memory_command(args),
+        Some(Command::Knowledge(args)) => knowledge_command(args),
         Some(Command::Hooks(args)) => with_runtime(hooks_command(args)),
         Some(Command::Undo(args)) => undo_command(args),
+        Some(Command::Rewind(args)) => rewind_command(args),
         Some(Command::Snapshot(args)) => snapshot_command(args),
+        Some(Command::Preview(args)) => with_runtime(preview_command(args)),
         Some(Command::Bisect(args)) => with_runtime(bisect_command(args)),
         Some(Command::Skills(args)) => skills_command(args),
         Some(Command::Plugins(args)) => extension_commands::plugins_command(args),
         Some(Command::Search(args)) => search_command(args),
         Some(Command::Eval(args)) => with_runtime(eval_commands::eval_command(args, demo)),
+        Some(Command::Remote(args)) => with_runtime(remote_command(args)),
+        Some(Command::Bench(args)) => with_runtime(bench_commands::bench_command(args, demo)),
         Some(Command::Themes(args)) => themes_command(args),
         Some(Command::Git(args)) => git_command(args, cli.cwd.clone()),
         Some(Command::Jobs(args)) => jobs_command(args),
+        Some(Command::Map(args)) => map_command(args, cli.cwd.clone()),
         Some(Command::Safeguard(args)) => safeguard_commands::safeguard_command(args),
+        Some(Command::AuditLog(args)) => audit_commands::audit_command(args),
+        Some(Command::Watch(args)) => watch_commands::watch_command(args),
         Some(Command::Swarm(args)) => swarm_commands::swarm_command(args, cli.cwd.as_deref()),
         Some(Command::Team(args)) => team_commands::team_command(args),
         Some(Command::Env(args)) => env_commands::env_command(args),
+        Some(Command::Telemetry(args)) => telemetry_commands::telemetry_command(args),
+        Some(Command::Bug(args)) => telemetry_commands::bug_command(args),
         Some(Command::Attach(args)) => attach_commands::attach_command(args),
         Some(Command::Review(args)) => with_runtime(review_command(args)),
+        Some(Command::Approvals(args)) => approval_commands::approvals_command(args),
         Some(Command::FixLast(args)) => {
             with_runtime(fix_last_commands::fix_last_command(args, demo))
         }
         Some(Command::RecordLast(args)) => fix_last_commands::record_last_command(args),
         Some(Command::ShellHook { shell }) => fix_last_commands::shell_hook_command(&shell),
+        Some(Command::Explain(args)) => with_runtime(explain_commands::explain_command(args, demo)),
+        Some(Command::Testgen(args)) => with_runtime(testgen_commands::testgen_command(args, demo)),
         Some(Command::Pr(args)) => pr_command(args, cli.cwd.clone()),
         Some(Command::Ci(args)) => ci_command(args, cli.cwd.clone()),
         Some(Command::Issue(args)) => with_runtime(issue_command(args, cli.cwd.clone())),
+        Some(Command::Ship(args)) => with_runtime(ship_command(args, cli.cwd.clone())),
         Some(Command::Commit(args)) => commit_command(args, cli.cwd.clone()),
         Some(Command::Signing(args)) => signing_command(args, cli.cwd.clone()),
         Some(Command::Protect(args)) => protect_command(args, cli.cwd.clone()),
+        Some(Command::Changelog(args)) => changelog_command(args, cli.cwd.clone()),
+        Some(Command::Release(args)) => release_command(args, cli.cwd.clone()),
         Some(Command::Serve(args)) => with_runtime(serve_command(args, agent, demo)),
         Some(Command::Keys(args)) => keys_command(args),
         Some(Command::Docs(args)) => docs_commands::docs_command(args),
+        Some(Command::Sync(args)) => sync_commands::sync_command(args),
         Some(Command::Update(args)) => with_runtime(update_command(args)),
         Some(Command::Config(args)) => config_command(args),
         Some(Command::Mcp(args)) => with_runtime(mcp_commands::mcp_command(args)),
@@ -5191,6 +7516,40 @@ mod tests {
     use super::*;
     use tipple_config::ProviderConfig;
     use tipple_provider::ModelInfo;
+
+    #[test]
+    fn map_flags_parse() {
+        let cli = Cli::try_parse_from([
+            "tipple",
+            "map",
+            "--limit",
+            "5",
+            "--symbols",
+            "2",
+            "--json",
+            "part/tools",
+        ])
+        .unwrap();
+        match cli.command {
+            Some(Command::Map(args)) => {
+                assert_eq!(args.limit, 5);
+                assert_eq!(args.symbols, 2);
+                assert!(args.json);
+                assert_eq!(args.path, Some(PathBuf::from("part/tools")));
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+        let defaults = Cli::try_parse_from(["tipple", "map"]).unwrap();
+        match defaults.command {
+            Some(Command::Map(args)) => {
+                assert_eq!(args.limit, 30);
+                assert_eq!(args.symbols, 8);
+                assert!(!args.json);
+                assert!(args.path.is_none());
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
 
     #[test]
     fn image_flag_parses_repeatable_paths() {
@@ -5575,6 +7934,48 @@ mod tests {
     }
 
     #[test]
+    fn auth_status_shows_secret_manager_references() {
+        let mut config = Config::default();
+        config.secrets = tipple_config::SecretsConfig {
+            provider: "auto".to_string(),
+            refs: std::collections::BTreeMap::from([
+                (
+                    "anthropic".to_string(),
+                    "op://Private/Anthropic/credential".to_string(),
+                ),
+                ("groq".to_string(), "bw:groq-key".to_string()),
+            ]),
+        };
+        let store = tipple_config::FileStore::new(
+            std::env::temp_dir().join(format!("tipple-auth-manager-{}.toml", std::process::id())),
+        );
+        let rows = auth_status_rows(&config, &|_| None, &store);
+        let find = |name: &str| {
+            rows.iter()
+                .find(|(provider, _)| provider == name)
+                .map(|(_, source)| source.clone())
+                .unwrap()
+        };
+        assert_eq!(
+            find("anthropic"),
+            "1password (op://Private/Anthropic/credential)"
+        );
+        assert_eq!(find("groq"), "bitwarden (bw:groq-key)");
+        assert_eq!(find("openai"), "not set");
+        let mut disabled = config.clone();
+        disabled.secrets.provider = "off".to_string();
+        let rows = auth_status_rows(&disabled, &|_| None, &store);
+        let find = |name: &str| {
+            rows.iter()
+                .find(|(provider, _)| provider == name)
+                .map(|(_, source)| source.clone())
+                .unwrap()
+        };
+        assert_eq!(find("anthropic"), "not set");
+        assert!(!secret_reference_active(&config.secrets, "not-a-reference"));
+    }
+
+    #[test]
     fn auth_status_command_runs() {
         let output = run(["tipple", "auth", "status"]);
         assert_eq!(output.code, 0);
@@ -5642,7 +8043,12 @@ mod tests {
             cwd: "/tmp/project".to_string(),
             model: "claude-sonnet-4-5".to_string(),
             parent_id: None,
+            origin_id: None,
+            label: None,
             title: None,
+            tags: Vec::new(),
+            pinned: false,
+            folder: None,
             message_count: 4,
         }];
         let text = format_sessions(&summaries);
@@ -5758,6 +8164,55 @@ mod tests {
     }
 
     #[test]
+    fn session_listing_shows_pins_tags_and_folders_and_filters() {
+        let summaries = vec![
+            tipple_session::SessionSummary {
+                id: "aaa".to_string(),
+                created_at: 1,
+                updated_at: 2,
+                cwd: "/repo".to_string(),
+                model: "m".to_string(),
+                parent_id: None,
+                origin_id: None,
+                label: None,
+                title: Some("Fix compile".to_string()),
+                tags: vec!["bug".to_string(), "ui".to_string()],
+                pinned: true,
+                folder: Some("release".to_string()),
+                message_count: 3,
+            },
+            tipple_session::SessionSummary {
+                id: "bbb".to_string(),
+                created_at: 1,
+                updated_at: 3,
+                cwd: "/repo".to_string(),
+                model: "m".to_string(),
+                parent_id: None,
+                origin_id: None,
+                label: None,
+                title: None,
+                tags: vec!["ui".to_string()],
+                pinned: false,
+                folder: None,
+                message_count: 1,
+            },
+        ];
+        let text = format_sessions(&summaries);
+        assert!(text.contains("* Fix compile  aaa"));
+        assert!(text.contains("[release]"));
+        assert!(text.contains("#bug #ui"));
+        let pinned = filter_sessions(summaries.clone(), &[], None, true);
+        assert_eq!(pinned.len(), 1);
+        assert_eq!(pinned[0].id, "aaa");
+        let tagged = filter_sessions(summaries.clone(), &["#bug".to_string()], None, false);
+        assert_eq!(tagged.len(), 1);
+        let foldered = filter_sessions(summaries.clone(), &[], Some("release"), false);
+        assert_eq!(foldered.len(), 1);
+        let ui = filter_sessions(summaries, &["ui".to_string()], None, false);
+        assert_eq!(ui.len(), 2);
+    }
+
+    #[test]
     fn session_titles_render_before_the_id_when_present() {
         let untitled = vec![tipple_session::SessionSummary {
             id: "abc123".to_string(),
@@ -5766,7 +8221,12 @@ mod tests {
             cwd: "/tmp/project".to_string(),
             model: "claude-sonnet-4-5".to_string(),
             parent_id: None,
+            origin_id: None,
+            label: None,
             title: None,
+            tags: Vec::new(),
+            pinned: false,
+            folder: None,
             message_count: 4,
         }];
         assert!(format_sessions(&untitled).starts_with("abc123"));
@@ -5864,6 +8324,41 @@ mod tests {
     }
 
     #[test]
+    fn rewind_args_parse_and_turn_rows_format() {
+        let cli = Cli::try_parse_from(["tipple", "rewind", "--turn", "2", "--session", "abc"])
+            .expect("parse rewind");
+        match cli.command {
+            Some(Command::Rewind(args)) => {
+                assert_eq!(args.turn, Some(2));
+                assert_eq!(args.session.as_deref(), Some("abc"));
+                assert!(!args.list);
+                assert!(!args.no_files);
+            }
+            _ => panic!("expected rewind"),
+        }
+        let list = Cli::try_parse_from(["tipple", "rewind", "--list", "--no-files"])
+            .expect("parse rewind list");
+        match list.command {
+            Some(Command::Rewind(args)) => {
+                assert!(args.list);
+                assert!(args.no_files);
+            }
+            _ => panic!("expected rewind list"),
+        }
+        let turns = vec![tipple_session::SessionTurn {
+            index: 1,
+            ts: 1_700_000_000_000,
+            preview: "fix parser".to_string(),
+            messages: 3,
+        }];
+        let formatted = format_turns(&turns);
+        assert!(formatted.contains("1  "));
+        assert!(formatted.contains("3 msgs"));
+        assert!(formatted.contains("fix parser"));
+        assert!(format_turns(&[]).contains("no turns"));
+    }
+
+    #[test]
     fn skills_args_parse_and_formats_list_rows() {
         let parsed = Cli::try_parse_from(["tipple", "skills", "show", "reviewer"])
             .expect("parse skills show");
@@ -5901,6 +8396,36 @@ mod tests {
         assert!(text.contains("deploy  Ship a release"));
         assert!(text.contains("[user]"));
         assert!(format_skills(&[], project_dir).contains("no skills loaded"));
+    }
+
+    #[test]
+    fn pr_narrative_args_parse() {
+        match Cli::try_parse_from([
+            "tipple",
+            "pr",
+            "narrative",
+            "--base",
+            "main",
+            "--issue",
+            "TIP-13",
+            "--verify",
+            "cargo test --workspace",
+            "--json",
+        ])
+        .expect("parse pr narrative")
+        .command
+        {
+            Some(Command::Pr(args)) => match args.action {
+                Some(PrAction::Narrative(narrative)) => {
+                    assert_eq!(narrative.base.as_deref(), Some("main"));
+                    assert_eq!(narrative.issue.as_deref(), Some("TIP-13"));
+                    assert_eq!(narrative.verification, vec!["cargo test --workspace"]);
+                    assert!(narrative.json);
+                }
+                _ => panic!("expected pr narrative"),
+            },
+            _ => panic!("expected pr"),
+        }
     }
 
     #[test]
@@ -6095,6 +8620,135 @@ mod tests {
     }
 
     #[test]
+    fn changelog_commands_parse() {
+        match Cli::try_parse_from([
+            "tipple",
+            "changelog",
+            "--from",
+            "v0.1.0",
+            "--version",
+            "0.2.0",
+            "--date",
+            "2027-01-01",
+            "--write",
+            "--json",
+        ])
+        .expect("parse changelog")
+        .command
+        {
+            Some(Command::Changelog(args)) => {
+                assert_eq!(args.from.as_deref(), Some("v0.1.0"));
+                assert_eq!(args.version.as_deref(), Some("0.2.0"));
+                assert_eq!(args.date.as_deref(), Some("2027-01-01"));
+                assert!(args.write);
+                assert!(args.json);
+                assert!(!args.include_merges);
+                assert!(args.output.is_none());
+            }
+            _ => panic!("expected changelog"),
+        }
+        match Cli::try_parse_from([
+            "tipple",
+            "changelog",
+            "--include-merges",
+            "--output",
+            "out.md",
+        ])
+        .expect("parse changelog output")
+        .command
+        {
+            Some(Command::Changelog(args)) => {
+                assert!(args.include_merges);
+                assert_eq!(args.output.as_deref(), Some(Path::new("out.md")));
+                assert!(!args.write);
+            }
+            _ => panic!("expected changelog"),
+        }
+    }
+
+    #[test]
+    fn ship_commands_parse() {
+        match Cli::try_parse_from([
+            "tipple",
+            "ship",
+            "42",
+            "--test-command",
+            "cargo test -p tipple-core",
+            "--draft",
+            "--json",
+        ])
+        .expect("parse ship")
+        .command
+        {
+            Some(Command::Ship(args)) => {
+                assert_eq!(args.issue.as_deref(), Some("42"));
+                assert_eq!(
+                    args.test_command.as_deref(),
+                    Some("cargo test -p tipple-core")
+                );
+                assert!(args.draft);
+                assert!(args.json);
+                assert!(!args.pick);
+                assert!(!args.no_pr);
+            }
+            _ => panic!("expected ship"),
+        }
+        match Cli::try_parse_from(["tipple", "ship", "--pick", "--label", "bug", "--plan-only"])
+            .expect("parse ship pick")
+            .command
+        {
+            Some(Command::Ship(args)) => {
+                assert!(args.pick);
+                assert_eq!(args.label.as_deref(), Some("bug"));
+                assert!(args.plan_only);
+                assert!(args.issue.is_none());
+            }
+            _ => panic!("expected ship"),
+        }
+    }
+
+    #[test]
+    fn release_commands_parse() {
+        match Cli::try_parse_from([
+            "tipple",
+            "release",
+            "--bump",
+            "minor",
+            "--date",
+            "2027-01-01",
+            "--notes-file",
+            "notes.md",
+            "--apply",
+            "--json",
+        ])
+        .expect("parse release")
+        .command
+        {
+            Some(Command::Release(args)) => {
+                assert_eq!(args.bump.as_deref(), Some("minor"));
+                assert_eq!(args.date.as_deref(), Some("2027-01-01"));
+                assert_eq!(args.notes_file.as_deref(), Some(Path::new("notes.md")));
+                assert!(args.apply);
+                assert!(args.json);
+                assert!(!args.no_commit);
+            }
+            _ => panic!("expected release"),
+        }
+        match Cli::try_parse_from(["tipple", "release", "--version", "0.4.0", "--no-tag"])
+            .expect("parse release version")
+            .command
+        {
+            Some(Command::Release(args)) => {
+                assert_eq!(args.version.as_deref(), Some("0.4.0"));
+                assert!(args.no_tag);
+                assert!(!args.apply);
+                assert!(args.bump.is_none());
+            }
+            _ => panic!("expected release"),
+        }
+    }
+
+    #[test]
     fn issue_commands_parse() {
         match Cli::try_parse_from([
             "tipple",
@@ -6135,6 +8789,60 @@ mod tests {
                 _ => panic!("expected issue comment"),
             },
             _ => panic!("expected issue"),
+        }
+    }
+
+    #[test]
+    fn preview_subcommands_parse() {
+        match Cli::try_parse_from([
+            "tipple",
+            "preview",
+            "start",
+            "npm run dev",
+            "--port",
+            "5173",
+            "--name",
+            "web",
+            "--timeout",
+            "30",
+        ])
+        .expect("parse preview start")
+        .command
+        {
+            Some(Command::Preview(args)) => match args.action {
+                Some(PreviewAction::Start {
+                    command,
+                    port,
+                    name,
+                    cwd,
+                    timeout,
+                }) => {
+                    assert_eq!(command, "npm run dev");
+                    assert_eq!(port, Some(5173));
+                    assert_eq!(name.as_deref(), Some("web"));
+                    assert!(cwd.is_none());
+                    assert_eq!(timeout, 30);
+                }
+                _ => panic!("expected preview start"),
+            },
+            _ => panic!("expected preview"),
+        }
+        match Cli::try_parse_from(["tipple", "preview"])
+            .expect("parse preview")
+            .command
+        {
+            Some(Command::Preview(args)) => assert!(args.action.is_none()),
+            _ => panic!("expected preview"),
+        }
+        match Cli::try_parse_from(["tipple", "preview", "stop", "preview-1"])
+            .expect("parse preview stop")
+            .command
+        {
+            Some(Command::Preview(args)) => match args.action {
+                Some(PreviewAction::Stop { id }) => assert_eq!(id, "preview-1"),
+                _ => panic!("expected preview stop"),
+            },
+            _ => panic!("expected preview"),
         }
     }
 
@@ -6343,6 +9051,27 @@ mod tests {
         assert!(json.contains("\"score\": 1.5"));
     }
     #[test]
+    fn stats_args_parse_days_and_json_flag() {
+        let parsed =
+            Cli::try_parse_from(["tipple", "stats", "--days", "14", "--json"]).expect("stats");
+        match parsed.command {
+            Some(Command::Stats(args)) => {
+                assert_eq!(args.days, 14);
+                assert!(args.json);
+            }
+            _ => panic!("expected stats args"),
+        }
+        let defaults = Cli::try_parse_from(["tipple", "stats"]).expect("stats default");
+        match defaults.command {
+            Some(Command::Stats(args)) => {
+                assert_eq!(args.days, 30);
+                assert!(!args.json);
+            }
+            _ => panic!("expected stats args"),
+        }
+    }
+
+    #[test]
     fn usage_args_parse_days_and_json_flag() {
         let parsed =
             Cli::try_parse_from(["tipple", "usage", "--days", "3", "--json"]).expect("usage");
@@ -6360,6 +9089,71 @@ mod tests {
                 assert!(!args.json);
             }
             _ => panic!("expected usage args"),
+        }
+    }
+
+    #[test]
+    fn dashboard_args_parse_paths_and_flags() {
+        let parsed = Cli::try_parse_from([
+            "tipple",
+            "dashboard",
+            "repo-a",
+            "repo-b",
+            "--days",
+            "30",
+            "--session-limit",
+            "4",
+            "--html",
+        ])
+        .expect("dashboard");
+        match parsed.command {
+            Some(Command::Dashboard(args)) => {
+                assert_eq!(args.paths.len(), 2);
+                assert_eq!(args.days, 30);
+                assert_eq!(args.session_limit, 4);
+                assert!(args.html);
+                assert!(!args.json);
+                assert!(!args.no_issues);
+            }
+            _ => panic!("expected dashboard args"),
+        }
+        let defaults = Cli::try_parse_from(["tipple", "dashboard"]).expect("dashboard default");
+        match defaults.command {
+            Some(Command::Dashboard(args)) => {
+                assert!(args.paths.is_empty());
+                assert_eq!(args.days, 90);
+                assert_eq!(args.limit, 5);
+                assert_eq!(args.session_limit, 10);
+            }
+            _ => panic!("expected dashboard args"),
+        }
+    }
+
+    #[test]
+    fn health_args_parse_paths_and_flags() {
+        let parsed = Cli::try_parse_from([
+            "tipple", "health", "repo-a", "repo-b", "--days", "30", "--limit", "5", "--html",
+        ])
+        .expect("health");
+        match parsed.command {
+            Some(Command::Health(args)) => {
+                assert_eq!(args.paths.len(), 2);
+                assert_eq!(args.days, 30);
+                assert_eq!(args.limit, 5);
+                assert!(args.html);
+                assert!(!args.json);
+                assert!(!args.no_issues);
+            }
+            _ => panic!("expected health args"),
+        }
+        let defaults = Cli::try_parse_from(["tipple", "health"]).expect("health default");
+        match defaults.command {
+            Some(Command::Health(args)) => {
+                assert!(args.paths.is_empty());
+                assert_eq!(args.days, 90);
+                assert_eq!(args.limit, 10);
+            }
+            _ => panic!("expected health args"),
         }
     }
 
@@ -6605,6 +9399,36 @@ mod tests {
     }
 
     #[test]
+    fn telemetry_and_bug_commands_parse() {
+        let cli = Cli::try_parse_from(["tipple", "telemetry", "summary", "--json"]).unwrap();
+        match cli.command {
+            Some(Command::Telemetry(args)) => match args.action {
+                Some(TelemetryAction::Summary { json }) => assert!(json),
+                _ => panic!("expected telemetry summary"),
+            },
+            _ => panic!("expected telemetry command"),
+        }
+        let cli = Cli::try_parse_from(["tipple", "telemetry", "clear"]).unwrap();
+        match cli.command {
+            Some(Command::Telemetry(args)) => {
+                assert!(matches!(args.action, Some(TelemetryAction::Clear)))
+            }
+            _ => panic!("expected telemetry command"),
+        }
+        let cli =
+            Cli::try_parse_from(["tipple", "bug", "bundle", "--out", "/tmp/b.tar.gz"]).unwrap();
+        match cli.command {
+            Some(Command::Bug(args)) => match args.action {
+                Some(BugAction::Bundle { out }) => {
+                    assert_eq!(out.as_deref(), Some(std::path::Path::new("/tmp/b.tar.gz")))
+                }
+                _ => panic!("expected bug bundle"),
+            },
+            _ => panic!("expected bug command"),
+        }
+    }
+
+    #[test]
     fn safe_flag_parses_globally() {
         let cli = Cli::try_parse_from(["tipple", "--safe", "run", "hello"]).unwrap();
         assert!(cli.safe);
@@ -6645,5 +9469,51 @@ mod tests {
             },
             _ => panic!("expected env command"),
         }
+    }
+
+    #[test]
+    fn fork_compare_formats_answers_and_files_side_by_side() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-fork-compare-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = tipple_session::SessionStore::new(&dir);
+        let parent = store.create("/tmp/project", "model-x").unwrap();
+        parent
+            .append_message(&tipple_provider::Message::user("question"))
+            .unwrap();
+        parent
+            .append_message(&tipple_provider::Message::assistant("parent answer"))
+            .unwrap();
+        let fork_a = store.fork_session(parent.id(), None, Some("a")).unwrap();
+        fork_a
+            .session
+            .append_message(&tipple_provider::Message::user("go left"))
+            .unwrap();
+        fork_a
+            .session
+            .append_message(&tipple_provider::Message::assistant("left answer"))
+            .unwrap();
+        let fork_b = store.fork_session(parent.id(), None, Some("b")).unwrap();
+        fork_b
+            .session
+            .append_message(&tipple_provider::Message::assistant("right answer"))
+            .unwrap();
+        let text = format_compare(&store, fork_a.session.id(), fork_b.session.id()).unwrap();
+        assert!(text.contains("left answer"));
+        assert!(text.contains("right answer"));
+        assert!(text.contains("files changed:"));
+        let forks = store.forks_of(parent.id()).unwrap();
+        let listed = format_forks(&store, parent.id(), &forks);
+        assert!(listed.contains("[a]"));
+        assert!(listed.contains("left answer"));
+        assert!(listed.contains("in / 0 out tokens"));
+        assert!(format_forks(&store, "other", &[]).contains("no forks"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

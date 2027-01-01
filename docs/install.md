@@ -1,7 +1,18 @@
 # Installing TippleTree
 
-TippleTree ships as a single Linux x86_64 binary named `tipple`, also
-installed as `tt`.
+TippleTree ships as a single binary named `tipple`, also installed as `tt`.
+Every release publishes one archive per target:
+
+| Target | Archive | Binary |
+| --- | --- | --- |
+| Linux x86_64 | `tipple-linux-x86_64.tar.gz` | `tipple` |
+| Linux aarch64 | `tipple-linux-aarch64.tar.gz` | `tipple` |
+| macOS Apple silicon | `tipple-macos-aarch64.tar.gz` | `tipple` |
+| macOS Intel | `tipple-macos-x86_64.tar.gz` | `tipple` |
+| Windows x86_64 | `tipple-windows-x86_64.zip` | `tipple.exe` |
+
+Each archive has a `.sha256` file beside it, and the release also carries a
+combined `SHA256SUMS`.
 
 ## Install script
 
@@ -9,25 +20,27 @@ installed as `tt`.
 curl -fsSL https://raw.githubusercontent.com/every-lemon/tippletree/main/scripts/install.sh | sh
 ```
 
-The script downloads the latest release archive
-(`tipple-linux-x86_64.tar.gz`), checks it against the published SHA256 file,
-installs `tipple` into `~/.local/bin`, and links `tt` beside it.
+The script picks the archive for the machine it runs on from `uname`
+(Linux or macOS, x86_64 or aarch64), checks it against the published SHA256
+file, installs `tipple` into `~/.local/bin`, and links `tt` beside it.
 
 Options:
 
 ```sh
 sh scripts/install.sh --prefix /usr/local/bin
 sh scripts/install.sh --version v0.0.1
+TIPPLETREE_ARCHIVE=tipple-linux-aarch64.tar.gz sh scripts/install.sh
 ```
 
 The script is idempotent: running it again replaces the installed binary
 and refreshes the `tt` symlink. It also generates man pages with
 `tipple man --dir` into `~/.local/share/man/man1` (override with
 `MANDIR=/some/path`), so `man tipple` and `man tipple-run` work after install.
+It needs `curl`, `tar`, `sha256sum` (or `shasum`), and `install`.
 
 ## Manual install
 
-1. Download `tipple-linux-x86_64.tar.gz` and its `.sha256` file from the
+1. Download the archive for your target and its `.sha256` file from the
    GitHub Releases page.
 2. Verify the archive:
 
@@ -35,8 +48,26 @@ and refreshes the `tt` symlink. It also generates man pages with
    sha256sum -c tipple-linux-x86_64.tar.gz.sha256
    ```
 
+   macOS: the shipped archives are not notarised; clear the quarantine flag
+   with `xattr -d com.apple.quarantine tipple` if Gatekeeper blocks the
+   binary.
+
 3. Extract `tipple`, `LICENSE`, and `README.md`, then move `tipple` onto your
    `PATH` and optionally link `ln -s tipple tt`.
+
+## Windows
+
+Download `tipple-windows-x86_64.zip` and its `.sha256` file from the GitHub
+Releases page, verify it, and extract `tipple.exe`, `LICENSE`, and
+`README.md` to a folder on your `PATH`:
+
+```powershell
+Get-FileHash tipple-windows-x86_64.zip -Algorithm SHA256
+Expand-Archive tipple-windows-x86_64.zip -DestinationPath "$env:USERPROFILE\.local\bin"
+```
+
+The release workflow builds all five archives on tag pushes (`v*`): Linux
+x86_64 and aarch64, macOS aarch64 and x86_64, and Windows x86_64.
 
 ## Updating
 

@@ -261,8 +261,7 @@ fn instructions_text(
 fn extract_url(text: &str) -> Option<String> {
     for token in text.split_whitespace() {
         if let Some(index) = token.find("https://") {
-            let candidate = token[index..]
-                .trim_end_matches(|ch: char| matches!(ch, '.' | ',' | ')' | ']' | '"' | '\''));
+            let candidate = token[index..].trim_end_matches(['.', ',', ')', ']', '"', '\'']);
             if !candidate.is_empty() {
                 return Some(candidate.to_string());
             }
@@ -521,7 +520,28 @@ fn finish(
             }
             text
         }
-        None => build_body(title, &files, options, conventions, dirty),
+        None => {
+            let narrative_options = crate::pr_narrative::NarrativeOptions {
+                base: Some(base.to_string()),
+                title: Some(title.to_string()),
+                issue: options.issue.clone(),
+                verification: options.verification.clone(),
+                note: if dirty {
+                    Some(
+                        "Includes uncommitted changes that were present in the working tree"
+                            .to_string(),
+                    )
+                } else {
+                    None
+                },
+                footer: conventions.body_footer.clone(),
+                ..crate::pr_narrative::NarrativeOptions::default()
+            };
+            match crate::pr_narrative::build_narrative(repo, &narrative_options) {
+                Ok(narrative) => narrative.body,
+                Err(_) => build_body(title, &files, options, conventions, dirty),
+            }
+        }
     };
     let mut report = AutoPrReport {
         branch: branch.to_string(),
@@ -636,7 +656,7 @@ fn finish(
         .and_then(|status| crate::signing::protection_summary(&status));
     match capture(&gh, &args, repo) {
         Ok((true, stdout, _)) => {
-            report.url = extract_url(&stdout).or_else(|| Some(stdout));
+            report.url = extract_url(&stdout).or(Some(stdout));
             Ok(report)
         }
         Ok((false, stdout, stderr)) => {

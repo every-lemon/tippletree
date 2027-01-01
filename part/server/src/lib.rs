@@ -365,6 +365,20 @@ impl Tool for GatedTool {
                     return self.inner.execute(input, ctx).await;
                 }
                 let decision = self.gate.request(self.inner.name(), &input).await;
+                let pattern =
+                    tipple_tools::approval_telemetry::default_pattern(self.inner.name(), &input);
+                let label = match decision {
+                    ApprovalDecision::AllowOnce => "allow_once",
+                    ApprovalDecision::AlwaysAllow => "always_allow",
+                    ApprovalDecision::Deny => "deny",
+                };
+                let _ = tipple_tools::approval_telemetry::record_approval(
+                    &tipple_config::paths().state_dir,
+                    self.inner.name(),
+                    &pattern,
+                    label,
+                    "server",
+                );
                 match decision {
                     ApprovalDecision::AllowOnce => self.inner.execute(input, ctx).await,
                     ApprovalDecision::AlwaysAllow => {
@@ -646,10 +660,14 @@ impl Server {
             "session/live" => RequestOutcome::Immediate(self.session_live()),
             "session/attach" => RequestOutcome::Immediate(self.session_attach(params)),
             "session/detach" => RequestOutcome::Immediate(self.session_detach(params)),
+            "session/fork" => RequestOutcome::Immediate(self.session_fork(params)),
+            "session/forks" => RequestOutcome::Immediate(self.session_forks(params)),
+            "session/compare" => RequestOutcome::Immediate(self.session_compare(params)),
             "models/list" => RequestOutcome::Immediate(self.models_list(params)),
             "workspace/diff" => RequestOutcome::Immediate(self.workspace_diff(params)),
             "pr/create" => RequestOutcome::Immediate(self.pr_create(params)),
             "pr/review" => RequestOutcome::Immediate(self.pr_review(params)),
+            "pr/narrative" => RequestOutcome::Immediate(self.pr_narrative(params)),
             "ci/watch" => RequestOutcome::Immediate(self.ci_watch(params)),
             "issue/list" => RequestOutcome::Immediate(self.issue_list(params).await),
             "issue/show" => RequestOutcome::Immediate(self.issue_show(params).await),
@@ -693,6 +711,7 @@ impl Server {
                 "prReview": true,
                 "attach": true,
                 "live": true,
+                "fork": true,
                 "ciWatch": true,
                 "issues": true,
                 "commit": true
@@ -912,6 +931,133 @@ impl Server {
         }))
     }
 
+    fn fork_summary_json(&self, summary: &tipple_session::SessionSummary) -> Value {
+        let state = self.options.session_store.load(&summary.id).ok();
+        let last_answer = state.as_ref().and_then(tipple_session::last_assistant_text);
+        let changed_files = state
+            .as_ref()
+            .map(tipple_session::changed_files)
+            .unwrap_or_default();
+        let usage = state
+            .as_ref()
+            .map(|value| value.usage.clone())
+            .unwrap_or_default();
+        let cost = state.as_ref().and_then(|value| value.cost_usd);
+        json!({
+            "id": summary.id,
+            "label": summary.label,
+            "title": summary.title,
+            "originId": summary.origin_id,
+            "messageCount": summary.message_count,
+            "updatedAt": summary.updated_at,
+            "lastAnswer": last_answer,
+            "changedFiles": changed_files,
+            "usage": {
+                "inputTokens": usage.input_tokens,
+                "outputTokens": usage.output_tokens
+            },
+            "costUsd": cost
+        })
+    }
+
+    fn session_fork(&mut self, params: Value) -> Result<Value, RpcError> {
+        let Some(session_id) = params
+            .get("sessionId")
+            .or_else(|| params.get("session_id"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+        else {
+            return Err(RpcError::new(-32602, "missing sessionId"));
+        };
+        let at_turn = params
+            .get("atTurn")
+            .or_else(|| params.get("at_turn"))
+            .and_then(Value::as_u64)
+            .map(|value| value as usize);
+        let label = params
+            .get("label")
+            .or_else(|| params.get("name"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let fork = self
+            .options
+            .session_store
+            .fork_session(&session_id, at_turn, label.as_deref())
+            .map_err(|err| RpcError::new(-32000, format!("failed to fork session: {err}")))?;
+        let child_id = fork.session.id().to_string();
+        self.send_notification(
+            "session/forked",
+            json!({
+                "parentId": session_id,
+                "childId": child_id,
+                "label": fork.label,
+                "atTurn": fork.at_turn,
+                "keptMessages": fork.kept_messages
+            }),
+        );
+        Ok(json!({
+            "parentId": session_id,
+            "sessionId": child_id,
+            "label": fork.label,
+            "atTurn": fork.at_turn,
+            "keptMessages": fork.kept_messages
+        }))
+    }
+
+    fn session_forks(&mut self, params: Value) -> Result<Value, RpcError> {
+        let Some(session_id) = params
+            .get("sessionId")
+            .or_else(|| params.get("session_id"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+        else {
+            return Err(RpcError::new(-32602, "missing sessionId"));
+        };
+        let forks = self
+            .options
+            .session_store
+            .forks_of(&session_id)
+            .map_err(|err| RpcError::new(-32000, format!("failed to list forks: {err}")))?;
+        let entries: Vec<Value> = forks
+            .iter()
+            .map(|summary| self.fork_summary_json(summary))
+            .collect();
+        Ok(json!({ "sessionId": session_id, "forks": entries }))
+    }
+
+    fn session_compare(&mut self, params: Value) -> Result<Value, RpcError> {
+        let Some(a) = params.get("a").and_then(Value::as_str) else {
+            return Err(RpcError::new(-32602, "missing a"));
+        };
+        let Some(b) = params.get("b").and_then(Value::as_str) else {
+            return Err(RpcError::new(-32602, "missing b"));
+        };
+        let state_a = self
+            .options
+            .session_store
+            .load(a)
+            .map_err(|err| RpcError::new(-32004, format!("session not found: {err}")))?;
+        let state_b = self
+            .options
+            .session_store
+            .load(b)
+            .map_err(|err| RpcError::new(-32004, format!("session not found: {err}")))?;
+        let side = |state: &tipple_session::SessionState| {
+            json!({
+                "id": state.id,
+                "label": state.label,
+                "lastAnswer": tipple_session::last_assistant_text(state),
+                "changedFiles": tipple_session::changed_files(state),
+                "usage": {
+                    "inputTokens": state.usage.input_tokens,
+                    "outputTokens": state.usage.output_tokens
+                },
+                "costUsd": state.cost_usd
+            })
+        };
+        Ok(json!({ "a": side(&state_a), "b": side(&state_b) }))
+    }
+
     fn session_detach(&mut self, params: Value) -> Result<Value, RpcError> {
         let Some(session_id) = params
             .get("sessionId")
@@ -1103,7 +1249,7 @@ impl Server {
             let note = "[image attachment(s) omitted: model is text-only]";
             match input.as_mut() {
                 Some(text) => {
-                    text.push_str("\n");
+                    text.push('\n');
                     text.push_str(note);
                 }
                 None => input = Some(note.to_string()),
@@ -1169,6 +1315,7 @@ impl Server {
             .with_model_roles(&self.options.config.roles)
             .with_safeguard(&self.options.config.safeguard, confirmer)
             .with_second_opinion_config(&self.options.config.second_opinion)
+            .with_audit(&self.options.config.audit)
             .with_teams(&self.options.config.teams)
             .with_fallback_models(self.options.config.general.fallback_models.clone());
         if let Some(instructions) = instructions {
@@ -1455,6 +1602,46 @@ impl Server {
             .map_err(|err| RpcError::new(-32000, format!("serialize report: {err}")))
     }
 
+    fn pr_narrative(&mut self, params: Value) -> Result<Value, RpcError> {
+        let cwd = self.issue_cwd(&params);
+        let verification: Vec<String> = params
+            .get("verification")
+            .or_else(|| params.get("verify"))
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let options = tipple_tools::NarrativeOptions {
+            base: params
+                .get("base")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            title: params
+                .get("title")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            issue: params
+                .get("issue")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            verification,
+            ..tipple_tools::NarrativeOptions::default()
+        };
+        let narrative = tipple_tools::build_narrative(&cwd, &options)
+            .map_err(|err| RpcError::new(-32000, err))?;
+        self.send_notification(
+            "pr/narrativeReady",
+            json!({"title": narrative.title, "files": narrative.files.len()}),
+        );
+        serde_json::to_value(&narrative)
+            .map_err(|err| RpcError::new(-32000, format!("serialize narrative: {err}")))
+    }
+
     fn pr_review(&mut self, params: Value) -> Result<Value, RpcError> {
         let number = params
             .get("number")
@@ -1689,7 +1876,7 @@ impl Server {
                     .filter(|value| *value)
                     .map(|_| tipple_tools::suggest_subject(&[], &style))
             });
-        serde_json::to_value(&serde_json::json!({
+        serde_json::to_value(serde_json::json!({
             "style": style,
             "suggestion": suggestion
         }))
@@ -2323,10 +2510,9 @@ impl Server {
                     let session_id = session_id.clone();
                     tokio::spawn(async move {
                         let decision = rx.await.ok().flatten();
-                        let logged = match &decision {
-                            Some(reason) => Some(tipple_loop::log_override(&report, reason)),
-                            None => None,
-                        };
+                        let logged = decision
+                            .as_ref()
+                            .map(|reason| tipple_loop::log_override(&report, reason));
                         let resolution = match &decision {
                             Some(reason) => match &logged {
                                 Some(Ok(path)) => json!({
@@ -2397,6 +2583,12 @@ fn agent_instructions(cwd: &Path, agent: &str) -> (Option<String>, Option<Vec<St
                 return (
                     Some("You are in plan mode. Inspect the workspace with read-only tools and return a concrete step-by-step plan. Do not modify files.".to_string()),
                     Some(vec!["read".to_string(), "glob".to_string(), "grep".to_string()]),
+                )
+            }
+            SubagentType::Testgen => {
+                return (
+                    Some("You are in test-generation mode. Write tests for existing code: read the target files and their uncovered paths, add or update test files only, run the tests to verify they pass, and never modify production source files.".to_string()),
+                    None,
                 )
             }
         }
@@ -2858,6 +3050,92 @@ mod tests {
             .await;
         assert_eq!(detached["result"]["detached"], true);
         assert_eq!(detached["result"]["attachedClients"], 0);
+        drop(client);
+        let _ = server.await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn fork_session_creates_independent_branch_and_compare() {
+        let dir = temp_dir("fork");
+        let provider: Arc<dyn Provider> = Arc::new(ScriptedProvider::new(vec![
+            text_events("first reply"),
+            text_events("fork reply"),
+        ]));
+        let (mut client, server) = start_server(&dir, provider, Config::default()).await;
+        client.request(1, "initialize", json!({})).await;
+        let created = client
+            .request(
+                2,
+                "session/new",
+                json!({"cwd": dir.display().to_string(), "model": "mock-model", "provider": "mock"}),
+            )
+            .await;
+        let session_id = created["result"]["sessionId"].as_str().unwrap().to_string();
+        client
+            .send(&json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "session/prompt",
+                "params": {"sessionId": session_id, "input": "hello"}
+            }))
+            .await;
+        loop {
+            let message = client.read().await;
+            if message.get("id") == Some(&json!(3)) && message.get("method").is_none() {
+                break;
+            }
+        }
+        let fork = client
+            .request(
+                4,
+                "session/fork",
+                json!({"sessionId": session_id, "label": "alt"}),
+            )
+            .await;
+        let child = fork["result"]["sessionId"].as_str().unwrap().to_string();
+        assert_ne!(child, session_id);
+        assert_eq!(fork["result"]["label"], "alt");
+        assert_eq!(fork["result"]["parentId"], session_id);
+        let forks = client
+            .request(5, "session/forks", json!({"sessionId": session_id}))
+            .await;
+        let entries = forks["result"]["forks"].as_array().unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0]["id"], child);
+        assert!(entries[0]["lastAnswer"]
+            .as_str()
+            .unwrap()
+            .contains("first reply"));
+        let resumed = client
+            .request(6, "session/resume", json!({"sessionId": child}))
+            .await;
+        assert_eq!(resumed["result"]["sessionId"], child);
+        client
+            .send(&json!({
+                "jsonrpc": "2.0",
+                "id": 7,
+                "method": "session/prompt",
+                "params": {"sessionId": child, "input": "branch out"}
+            }))
+            .await;
+        loop {
+            let message = client.read().await;
+            if message.get("id") == Some(&json!(7)) && message.get("method").is_none() {
+                break;
+            }
+        }
+        let compare = client
+            .request(8, "session/compare", json!({"a": session_id, "b": child}))
+            .await;
+        assert!(compare["result"]["a"]["lastAnswer"]
+            .as_str()
+            .unwrap()
+            .contains("first reply"));
+        assert!(compare["result"]["b"]["lastAnswer"]
+            .as_str()
+            .unwrap()
+            .contains("fork reply"));
         drop(client);
         let _ = server.await;
         let _ = std::fs::remove_dir_all(&dir);

@@ -315,7 +315,7 @@ pub fn map_failure(log: &str) -> FailureMapping {
         for token in trimmed.split(|ch: char| {
             ch.is_whitespace() || matches!(ch, '(' | ')' | ',' | '"' | '\'' | '`' | '[' | ']')
         }) {
-            let token = token.trim_start_matches(|ch: char| ch == '-' || ch == '>');
+            let token = token.trim_start_matches(['-', '>']);
             let token = token.trim_end_matches([':', '.', ')', ',']);
             let candidate = token.split_once(':').map(|(path, _)| path).unwrap_or(token);
             if candidate.contains('/') || candidate.contains('.') {

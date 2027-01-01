@@ -7,7 +7,7 @@ use std::thread::JoinHandle;
 use serde_json::{json, Value};
 use tipple_config::{
     AgentDefinition, AgentLoader, CommandLoader, CommandResolver, Config, HookEvent, Permission,
-    ProviderConfig, SkillResolver,
+    SkillResolver,
 };
 use tipple_loop::{AgentEvent, AgentLoop, Cancellation, LoopConfig, LoopOutcome, SubagentType};
 use tipple_provider::{Message, ProviderRegistry, Role as ProviderRole};
@@ -66,6 +66,7 @@ pub enum CoreCommand {
     ExportSession(String),
     ImportSession(String),
     NewSession,
+    ForkSession(Option<String>),
     ResumeSession(String),
     ResumeSessionAt {
         id: String,
@@ -88,6 +89,25 @@ pub enum CoreCommand {
     AuditCommand(String),
     RefreshSessions,
     DeleteSession(String),
+    SetSessionPinned {
+        id: String,
+        pinned: bool,
+    },
+    SetSessionTags {
+        id: String,
+        tags: Vec<String>,
+    },
+    SetSessionFolder {
+        id: String,
+        folder: Option<String>,
+    },
+    AddBookmark {
+        message_index: usize,
+        label: String,
+    },
+    RemoveBookmark {
+        message_index: usize,
+    },
     SaveProvider {
         provider: String,
         api_key: String,
@@ -211,10 +231,16 @@ impl tipple_safeguard::Confirmer for ApprovalConfirmer {
     }
 }
 
+struct PendingApproval {
+    sender: oneshot::Sender<ApprovalDecision>,
+    tool: String,
+    pattern: String,
+}
+
 pub struct ApprovalState {
     next_id: AtomicU64,
     events: std::sync::mpsc::Sender<AppEvent>,
-    pending: Mutex<HashMap<u64, oneshot::Sender<ApprovalDecision>>>,
+    pending: Mutex<HashMap<u64, PendingApproval>>,
 }
 
 impl ApprovalState {
@@ -229,7 +255,15 @@ impl ApprovalState {
     fn request(&self, tool: &str, input: &Value) -> oneshot::Receiver<ApprovalDecision> {
         let request_id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = oneshot::channel();
-        self.pending.lock().unwrap().insert(request_id, tx);
+        let pattern = crate::permissions::suggest_pattern(tool, &input.to_string());
+        self.pending.lock().unwrap().insert(
+            request_id,
+            PendingApproval {
+                sender: tx,
+                tool: tool.to_string(),
+                pattern,
+            },
+        );
         let _ = self.events.send(AppEvent::PermissionRequested {
             request_id,
             tool: tool.to_string(),
@@ -239,8 +273,20 @@ impl ApprovalState {
     }
 
     pub fn resolve(&self, request_id: u64, decision: ApprovalDecision) {
-        if let Some(tx) = self.pending.lock().unwrap().remove(&request_id) {
-            let _ = tx.send(decision);
+        if let Some(pending) = self.pending.lock().unwrap().remove(&request_id) {
+            let label = match decision {
+                ApprovalDecision::AllowOnce => "allow_once",
+                ApprovalDecision::AlwaysAllow => "always_allow",
+                ApprovalDecision::Deny => "deny",
+            };
+            let _ = tipple_tools::approval_telemetry::record_approval(
+                &tipple_config::paths().state_dir,
+                &pending.tool,
+                &pending.pattern,
+                label,
+                "tui",
+            );
+            let _ = pending.sender.send(decision);
         }
     }
 }
@@ -1069,7 +1115,7 @@ impl Worker {
             return AgentSpec {
                 instructions: Some(instructions),
                 allowlist: custom.tools.clone(),
-                read_only: false,
+                read_only: custom.is_read_only(),
                 provider: custom.provider.clone(),
                 model: custom.model.clone(),
             };
@@ -1090,6 +1136,15 @@ impl Worker {
                 ),
                 allowlist: None,
                 read_only: true,
+                provider: None,
+                model: None,
+            },
+            Some(SubagentType::Testgen) => AgentSpec {
+                instructions: Some(
+                    "You are in test-generation mode. Write tests for existing code: read the target files and their uncovered paths, add or update test files only, run the tests to verify they pass, and never modify production source files.".to_string(),
+                ),
+                allowlist: None,
+                read_only: false,
                 provider: None,
                 model: None,
             },
@@ -1135,6 +1190,7 @@ impl Worker {
                 })),
             )
             .with_second_opinion_config(&self.config.second_opinion)
+            .with_audit(&self.config.audit)
             .with_teams(&self.config.teams)
             .with_fallback_models(self.config.general.fallback_models.clone());
         let spec = self.resolve_agent_spec(name);
@@ -1166,6 +1222,10 @@ impl Worker {
             (
                 "explore".to_string(),
                 "Read-only exploration agent".to_string(),
+            ),
+            (
+                "testgen".to_string(),
+                "Coverage-guided test-generation agent".to_string(),
             ),
         ];
         for custom in &self.custom_agents {
@@ -1250,6 +1310,7 @@ impl Worker {
                         id: item.id.clone(),
                         content: item.content.clone(),
                         status: item.status.as_str().to_string(),
+                        depends_on: item.depends_on.clone(),
                     })
                     .collect();
                 if let Err(err) = session.set_todos(&records) {
@@ -1662,7 +1723,7 @@ impl Worker {
         let tokens: Vec<&str> = raw.split_whitespace().collect();
         let timeout = self.config.tools.audit.timeout;
         let cwd = self.cwd.clone();
-        let fix = tokens.iter().any(|token| *token == "--fix");
+        let fix = tokens.contains(&"--fix");
         let command = if fix || tokens.is_empty() {
             if self.config.tools.audit.command.trim().is_empty() {
                 None
@@ -1769,8 +1830,27 @@ impl Worker {
                     tokens: 0,
                     cost_micros: 0,
                 });
+                self.emit(AppEvent::SessionBookmarks(Vec::new()));
             }
             Err(err) => self.emit(AppEvent::TurnError(format!("session create failed: {err}"))),
+        }
+    }
+
+    fn fork_session(&mut self, label: Option<&str>) {
+        let Some(session) = &self.session else {
+            self.emit(AppEvent::Info(
+                "nothing to fork: no active session".to_string(),
+            ));
+            return;
+        };
+        match self.store.fork_session(session.id(), None, label) {
+            Ok(fork) => {
+                let label = fork.label.clone();
+                let id = fork.session.id().to_string();
+                self.resume_session(&id);
+                self.emit(AppEvent::Info(format!("forked session as {label}")));
+            }
+            Err(err) => self.emit(AppEvent::TurnError(format!("fork failed: {err}"))),
         }
     }
 
@@ -1816,6 +1896,23 @@ impl Worker {
                     }
                     restored.saturating_sub(1)
                 });
+                let bookmarks: Vec<usize> = state
+                    .bookmarks
+                    .iter()
+                    .filter_map(|bookmark| {
+                        let mut restored = 0usize;
+                        for message in state
+                            .messages
+                            .iter()
+                            .take(bookmark.message_index.saturating_add(1))
+                        {
+                            if to_restored(message).is_some() {
+                                restored += 1;
+                            }
+                        }
+                        restored.checked_sub(1)
+                    })
+                    .collect();
                 self.session = None;
                 self.emit(AppEvent::SessionRestored {
                     id: state.id,
@@ -1823,6 +1920,7 @@ impl Worker {
                     tokens,
                     cost_micros,
                 });
+                self.emit(AppEvent::SessionBookmarks(bookmarks));
                 if let Some(target) = target {
                     self.emit(AppEvent::JumpToTurn(target));
                 }
@@ -1842,11 +1940,7 @@ impl Worker {
                 }
             }
             Err(_) => {
-                let entry = self
-                    .config
-                    .providers
-                    .entry(provider.clone())
-                    .or_insert_with(ProviderConfig::default);
+                let entry = self.config.providers.entry(provider.clone()).or_default();
                 entry.api_key = Some(trimmed);
             }
         }
@@ -1935,6 +2029,64 @@ impl Worker {
         }
     }
 
+    fn set_session_pinned(&mut self, id: &str, pinned: bool) {
+        let result = self
+            .store
+            .open(id)
+            .and_then(|session| session.set_pinned(pinned));
+        match result {
+            Ok(()) => self.emit(AppEvent::Info(format!(
+                "{} session {id}",
+                if pinned { "pinned" } else { "unpinned" }
+            ))),
+            Err(err) => self.emit(AppEvent::TurnError(format!("session pin failed: {err}"))),
+        }
+        self.refresh_sessions();
+    }
+
+    fn set_session_tags(&mut self, id: &str, tags: Vec<String>) {
+        let result = self
+            .store
+            .open(id)
+            .and_then(|session| session.set_tags(&tags));
+        match result {
+            Ok(()) => self.emit(AppEvent::Info(format!("updated tags for session {id}"))),
+            Err(err) => self.emit(AppEvent::TurnError(format!("session tag failed: {err}"))),
+        }
+        self.refresh_sessions();
+    }
+
+    fn set_session_folder(&mut self, id: &str, folder: Option<String>) {
+        let result = self
+            .store
+            .open(id)
+            .and_then(|session| session.set_folder(folder.as_deref()));
+        match result {
+            Ok(()) => self.emit(AppEvent::Info(match &folder {
+                Some(folder) => format!("moved session {id} to folder {folder}"),
+                None => format!("cleared folder for session {id}"),
+            })),
+            Err(err) => self.emit(AppEvent::TurnError(format!("session folder failed: {err}"))),
+        }
+        self.refresh_sessions();
+    }
+
+    fn add_bookmark(&mut self, message_index: usize, label: String) {
+        if let Some(session) = self.session.as_ref() {
+            if let Err(err) = session.add_bookmark(message_index, &label) {
+                self.emit(AppEvent::TurnError(format!("bookmark failed: {err}")));
+            }
+        }
+    }
+
+    fn remove_bookmark(&mut self, message_index: usize) {
+        if let Some(session) = self.session.as_ref() {
+            if let Err(err) = session.remove_bookmark(message_index) {
+                self.emit(AppEvent::TurnError(format!("bookmark failed: {err}")));
+            }
+        }
+    }
+
     fn refresh_sessions(&self) {
         let entries = match self.store.list() {
             Ok(list) => list
@@ -1950,6 +2102,9 @@ impl Worker {
                         model: summary.model,
                         messages: summary.message_count,
                         updated_at: summary.updated_at,
+                        tags: summary.tags,
+                        pinned: summary.pinned,
+                        folder: summary.folder,
                     }
                 })
                 .collect(),
@@ -2121,6 +2276,22 @@ async fn run_worker(
                         Some(CoreCommand::RenameSession { id, title }) => {
                             worker.rename_session(id, title);
                         }
+                        Some(CoreCommand::SetSessionPinned { id, pinned }) => {
+                            worker.set_session_pinned(&id, pinned);
+                        }
+                        Some(CoreCommand::SetSessionTags { id, tags }) => {
+                            worker.set_session_tags(&id, tags);
+                        }
+                        Some(CoreCommand::SetSessionFolder { id, folder }) => {
+                            worker.set_session_folder(&id, folder);
+                        }
+                        Some(CoreCommand::AddBookmark {
+                            message_index,
+                            label,
+                        }) => worker.add_bookmark(message_index, label),
+                        Some(CoreCommand::RemoveBookmark { message_index }) => {
+                            worker.remove_bookmark(message_index);
+                        }
                         Some(CoreCommand::RefreshPermissions) => worker.emit_permissions(),
                         Some(CoreCommand::ReloadConfig(config)) => worker.reload_config(config),
                         Some(CoreCommand::TogglePermission(entry)) => {
@@ -2156,6 +2327,7 @@ async fn run_worker(
                         Some(CoreCommand::Submit(_))
                         | Some(CoreCommand::SubmitTemplate(_))
                         | Some(CoreCommand::NewSession)
+                        | Some(CoreCommand::ForkSession(_))
                         | Some(CoreCommand::ResumeSession(_))
                         | Some(CoreCommand::ResumeSessionAt { .. })
                         | Some(CoreCommand::CreatePr { .. })
@@ -2211,6 +2383,22 @@ async fn run_worker(
                 Some(CoreCommand::RenameSession { id, title }) => {
                     worker.rename_session(id, title);
                 }
+                Some(CoreCommand::SetSessionPinned { id, pinned }) => {
+                    worker.set_session_pinned(&id, pinned);
+                }
+                Some(CoreCommand::SetSessionTags { id, tags }) => {
+                    worker.set_session_tags(&id, tags);
+                }
+                Some(CoreCommand::SetSessionFolder { id, folder }) => {
+                    worker.set_session_folder(&id, folder);
+                }
+                Some(CoreCommand::AddBookmark {
+                    message_index,
+                    label,
+                }) => worker.add_bookmark(message_index, label),
+                Some(CoreCommand::RemoveBookmark { message_index }) => {
+                    worker.remove_bookmark(message_index);
+                }
                 Some(CoreCommand::SetAgent(name)) => worker.set_agent(name),
                 Some(CoreCommand::Compact) => worker.compact_history().await,
                 Some(CoreCommand::RefreshWorkspace) => worker.refresh_workspace(),
@@ -2232,6 +2420,7 @@ async fn run_worker(
                     }
                 }
                 Some(CoreCommand::NewSession) => worker.new_session(),
+                Some(CoreCommand::ForkSession(label)) => worker.fork_session(label.as_deref()),
                 Some(CoreCommand::ResumeSession(id)) => worker.resume_session(&id),
                 Some(CoreCommand::ResumeSessionAt { id, message_index }) => {
                     worker.resume_session_at(&id, Some(message_index))

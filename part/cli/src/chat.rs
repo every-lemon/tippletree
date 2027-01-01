@@ -20,10 +20,11 @@ pub const CONTINUATION_PROMPT: &str = "… ";
 pub const CHAT_HELP: &str = "\
 Commands:
   /model <name>   switch model
-  /agent <name>   switch agent (general, plan, explore, or custom)
+  /agent <name>   switch agent (general, plan, explore, testgen, or custom)
   /compact        compact conversation history
   /git <cmd>      git status/stage/unstage/discard/commit/branch/stash/fetch/pull/push/pr/log/blame/conflicts
   /pr [title]     commit, push, and open a pull request for workspace changes
+  /pr narrative [--issue ref] [--base ref] generate a PR narrative from the diff
   /pr review <n> [--apply] read review comments, apply suggested fixes, reply, and re-request review
   /ci watch <n> [--once] [--no-fix] watch CI checks for a pull request and attempt fixes
   /issue <n> | /issue list [query] | /issue create <title> load, list, or create tracker issues
@@ -36,6 +37,9 @@ Commands:
   /subagents      list child sessions spawned from this session
   /resume <id>    continue a saved session
   /new            start a new session
+  /fork [label]   fork this session and switch to the fork
+  /forks          list forks of this session
+  /compare <a> <b> compare two forks side by side
   /help           show this help
   /quit           exit chat
 
@@ -66,6 +70,9 @@ pub enum ChatCommand {
     Subagents,
     Resume(Option<String>),
     New,
+    Fork(Option<String>),
+    Forks,
+    Compare(String, String),
     Help,
     Quit,
     Unknown(String),
@@ -104,6 +111,20 @@ pub fn parse_chat_input(input: &str) -> ChatCommand {
         "subagent" | "subagents" => ChatCommand::Subagents,
         "resume" => ChatCommand::Resume(arg),
         "new" => ChatCommand::New,
+        "fork" => ChatCommand::Fork(arg),
+        "forks" => ChatCommand::Forks,
+        "compare" => {
+            let tokens: Vec<String> = arg
+                .as_deref()
+                .unwrap_or("")
+                .split_whitespace()
+                .map(str::to_string)
+                .collect();
+            match (tokens.first(), tokens.get(1)) {
+                (Some(a), Some(b)) => ChatCommand::Compare(a.clone(), b.clone()),
+                _ => ChatCommand::Compare(String::new(), String::new()),
+            }
+        }
         "help" => ChatCommand::Help,
         "quit" | "exit" => ChatCommand::Quit,
         other => ChatCommand::Unknown(other.to_string()),
@@ -280,6 +301,7 @@ impl ChatRuntime {
             loop_config(&self.provider_name, &self.model, self.max_turns)
                 .with_model_roles(&self.config.roles)
                 .with_second_opinion_config(&self.config.second_opinion)
+                .with_audit(&self.config.audit)
                 .with_teams(&self.config.teams)
                 .with_fallback_models(self.config.general.fallback_models.clone()),
             &tools,
@@ -745,6 +767,34 @@ impl ChatRuntime {
                 let tokens: Vec<&str> = raw.split_whitespace().collect();
                 if tokens
                     .first()
+                    .map(|word| word.eq_ignore_ascii_case("narrative"))
+                    .unwrap_or(false)
+                {
+                    let issue = tokens
+                        .windows(2)
+                        .find(|pair| pair[0] == "--issue")
+                        .map(|pair| pair[1].to_string());
+                    let base = tokens
+                        .windows(2)
+                        .find(|pair| pair[0] == "--base")
+                        .map(|pair| pair[1].to_string());
+                    let options = tipple_tools::NarrativeOptions {
+                        base,
+                        issue,
+                        ..tipple_tools::NarrativeOptions::default()
+                    };
+                    match tipple_tools::build_narrative(&self.cwd, &options) {
+                        Ok(narrative) => {
+                            let _ = writeln!(out, "{}", tipple_tools::format_narrative(&narrative));
+                        }
+                        Err(error) => {
+                            let _ = writeln!(err, "pr narrative error: {error}");
+                        }
+                    }
+                    return true;
+                }
+                if tokens
+                    .first()
                     .map(|word| word.eq_ignore_ascii_case("review"))
                     .unwrap_or(false)
                 {
@@ -758,8 +808,8 @@ impl ChatRuntime {
                         );
                         return true;
                     };
-                    let apply = tokens.iter().any(|value| *value == "--apply");
-                    let dry_run = tokens.iter().any(|value| *value == "--dry-run");
+                    let apply = tokens.contains(&"--apply");
+                    let dry_run = tokens.contains(&"--dry-run");
                     let max_comments = tokens
                         .windows(2)
                         .find(|pair| pair[0] == "--max-comments")
@@ -1053,7 +1103,7 @@ impl ChatRuntime {
                 let raw = raw.unwrap_or_default();
                 let tokens: Vec<&str> = raw.split_whitespace().collect();
                 let timeout = self.config.tools.audit.timeout;
-                if tokens.iter().any(|token| *token == "--fix") {
+                if tokens.contains(&"--fix") {
                     match tipple_tools::audit::run_audit_fix(&self.cwd, timeout).await {
                         Ok(value) => {
                             let text = tipple_tools::audit::format_audit_fix(&value);
@@ -1155,6 +1205,70 @@ impl ChatRuntime {
             }
             ChatCommand::New => {
                 self.start_new_session(out, err);
+                true
+            }
+            ChatCommand::Fork(label) => {
+                let Some(session) = self.session.clone() else {
+                    let _ = writeln!(err, "error: no active session to fork");
+                    return true;
+                };
+                match self
+                    .store
+                    .fork_session(session.id(), None, label.as_deref())
+                {
+                    Ok(fork) => {
+                        let new_id = fork.session.id().to_string();
+                        let state = fork.session.state().ok();
+                        self.history = state.map(|value| value.messages).unwrap_or_default();
+                        let _ = fork.session.set_agent_mode(&self.agent.name);
+                        self.session = Some(Arc::new(fork.session));
+                        let _ = writeln!(
+                            out,
+                            "forked {} -> {new_id} [{}] at turn {} ({} messages); now on fork",
+                            session.id(),
+                            fork.label,
+                            fork.at_turn,
+                            fork.kept_messages
+                        );
+                    }
+                    Err(error) => {
+                        let _ = writeln!(err, "error: cannot fork: {error}");
+                    }
+                }
+                true
+            }
+            ChatCommand::Forks => {
+                let Some(session) = self.session.clone() else {
+                    let _ = writeln!(err, "error: no active session");
+                    return true;
+                };
+                match self.store.forks_of(session.id()) {
+                    Ok(forks) => {
+                        let _ = write!(
+                            out,
+                            "{}",
+                            crate::format_forks(&self.store, session.id(), &forks)
+                        );
+                    }
+                    Err(error) => {
+                        let _ = writeln!(err, "error: cannot list forks: {error}");
+                    }
+                }
+                true
+            }
+            ChatCommand::Compare(a, b) => {
+                if a.is_empty() || b.is_empty() {
+                    let _ = writeln!(err, "usage: /compare <session-a> <session-b>");
+                    return true;
+                }
+                match crate::format_compare(&self.store, &a, &b) {
+                    Ok(text) => {
+                        let _ = write!(out, "{text}");
+                    }
+                    Err(error) => {
+                        let _ = writeln!(err, "error: cannot compare: {error}");
+                    }
+                }
                 true
             }
             ChatCommand::Help => {
@@ -1328,6 +1442,24 @@ mod tests {
             history: Vec::new(),
         };
         (runtime, dir)
+    }
+
+    #[test]
+    fn fork_chat_commands_parse() {
+        assert_eq!(
+            parse_chat_input("/fork alt"),
+            ChatCommand::Fork(Some("alt".to_string()))
+        );
+        assert_eq!(parse_chat_input("/fork"), ChatCommand::Fork(None));
+        assert_eq!(parse_chat_input("/forks"), ChatCommand::Forks);
+        assert_eq!(
+            parse_chat_input("/compare abc def"),
+            ChatCommand::Compare("abc".to_string(), "def".to_string())
+        );
+        assert_eq!(
+            parse_chat_input("/compare abc"),
+            ChatCommand::Compare(String::new(), String::new())
+        );
     }
 
     #[test]

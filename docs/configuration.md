@@ -28,8 +28,12 @@ every section has defaults, so an empty file behaves like no file at all.
 | `$XDG_STATE_HOME/tippletree/workspaces.json` | recent workspaces for the `/cwd` picker |
 | `$XDG_CONFIG_HOME/tippletree/memory.md` | global persistent memory entries (one `- entry` per line) |
 | `.tippletree/memory.md` in the workspace | project-scoped persistent memory entries |
+| `$XDG_CONFIG_HOME/tippletree/knowledge.json` | global knowledge entries |
+| `.tippletree/knowledge.json` in the workspace | project knowledge entries and ingested doc chunks |
 | `.tippletree/safe-mode` in the workspace or an ancestor | enable safe mode for every run in that repository (empty marker file) |
 | `.tippletree/env.md` in the workspace or an ancestor | environment recipes listed in the system prompt and runnable with `tipple env` |
+| `$XDG_STATE_HOME/tippletree/telemetry/events.jsonl` | local telemetry events (JSON lines; no prompts or secrets) |
+| `$XDG_STATE_HOME/tippletree/bug-bundle.tar.gz` | default output of `tipple bug bundle` |
 | `.tippletree/agents/`, `.tippletree/commands/`, `.tippletree/skills/` in the workspace | project-scoped definitions (project wins over global on name clashes) |
 | `TIPPLE.md` in the workspace or any ancestor, plus `~/.config/tippletree/TIPPLE.md` | context appended to the system prompt (legacy `TIPPLETREE.md` and `AGENTS.md` fallbacks are still read when `TIPPLE.md` is absent) |
 
@@ -76,6 +80,13 @@ validates the value before saving:
 | `general.default_provider` | known provider name (`none`/`unset` clears) |
 | `general.theme` (alias `tui.theme`) | built-in or custom theme name |
 | `general.editor` | editor command, e.g. `"code --wait"` |
+| `remote.target` | `local`, `docker`, `devcontainer`, or `ssh` |
+| `remote.workspace` | host workspace path (`none`/`unset` clears) |
+| `remote.docker.image`, `remote.docker.container`, `remote.docker.network` | Docker target settings (`none` clears) |
+| `remote.docker.workdir` | container working directory |
+| `remote.ssh.host`, `remote.ssh.user`, `remote.ssh.identity`, `remote.ssh.remote_root` | SSH target settings |
+| `remote.ssh.port` | SSH port (`none` clears) |
+| `remote.ssh.sync` | `true` or `false` |
 | `general.check_for_updates` | `true` or `false` |
 | `general.offline` | `true` or `false` |
 | `general.update_channel` | `stable`, `beta`, or `nightly` |
@@ -119,7 +130,8 @@ Keys resolve in this order:
 
 1. `<PROVIDER>_API_KEY` environment variable
 2. the active secret store (OS keychain, else `secrets.toml`)
-3. `providers.<name>.api_key` in `config.toml` (legacy plaintext)
+3. a `[secrets] refs` entry read from 1Password or Bitwarden
+4. `providers.<name>.api_key` in `config.toml` (legacy plaintext)
 
 `tipple auth status` shows the resolved source for every provider plus the
 backend in use. `tipple auth remove <provider>` deletes the stored key and any
@@ -127,6 +139,33 @@ plaintext copy in `config.toml`. `TIPPLETREE_KEYCHAIN=off` (also `file` or
 `false`) forces the secure file fallback; `TIPPLETREE_KEYCHAIN_PROGRAM` points
 the keychain backend at a specific helper binary; `TIPPLETREE_SECRETS_FILE`
 relocates the fallback file.
+
+### `[secrets]`
+
+Keep provider keys in 1Password or Bitwarden instead of `config.toml`. Each
+provider points at a reference; the value is read through the vendor CLI when
+the provider resolves a key, and nothing is cached to disk.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `provider` | `"auto"` \| `"onepassword"` \| `"bitwarden"` \| `"off"` | `"auto"` | which manager may be used; `auto` follows the reference prefix, `off` disables lookups |
+| `refs` | table of provider → reference | `{}` | `op://vault/item/field` for 1Password, `bw:<item>` (password) or `bw:<item>:<field>` for Bitwarden |
+
+```toml
+[secrets]
+provider = "auto"
+
+[secrets.refs]
+anthropic = "op://Private/Anthropic/credential"
+openai = "bw:openai-api-key"
+```
+
+1Password references run `op read <reference>`, which uses the signed-in `op`
+session or `OP_SERVICE_ACCOUNT_TOKEN`. Bitwarden references run
+`bw get password <item>` (or `bw get <field> <item>`), which needs an unlocked
+session in `BW_SESSION`. `tipple config validate` reports an unknown
+`secrets.provider` and any reference that is not an `op://` or `bw:` form.
+See [secrets.md](secrets.md) for the lookup order and CLI setup.
 
 ### Config profiles
 
@@ -448,6 +487,35 @@ previous theme. The saved file is a plain token table, so it can be shared by
 copying it into another machine's user themes folder or into
 `.tippletree/themes/` for a project.
 
+### Inline images
+
+The TUI previews attached PNG images inline through the terminal's graphics
+protocol: kitty graphics (kitty, Ghostty, WezTerm, or any `*kitty*` `TERM`)
+or sixel (foot, mlterm, yaft, or a `*sixel*` `TERM`). Attach an image with
+`@shot.png` or `Ctrl+V`, then run `/images` to open the preview overlay; the
+overlay shows the file name, dimensions, size, and detected protocol, and
+`Esc` closes it. Only PNG images can be previewed inline: the kitty path
+transmits the PNG bytes directly and the sixel path decodes 8-bit
+non-interlaced PNG in-tree and quantises it to a 216-colour cube. Override
+detection with `TIPPLE_TREE_IMAGE_PROTOCOL=kitty|sixel|off` (or the
+`TIPPLETREE_` alias).
+
+### Language and accessibility
+
+The TUI interface language comes from `TIPPLE_TREE_LANG` (or the
+`TIPPLETREE_` alias), falling back to `LC_ALL`/`LC_MESSAGES`/`LANG`. English
+(`en`), Spanish (`es`), German (`de`), and French (`fr`) are built in for the
+status bar, composer placeholder, and overlay titles; `/language [code]`
+shows or switches the language for the session.
+
+Screen reader mode (`TIPPLE_TREE_SCREEN_READER=1` or `/screen-reader`)
+turns on the high-contrast theme, reduced motion, a state-carrying terminal
+title (`idle` / `streaming` / `awaiting approval` / `awaiting review`), and a
+bell plus desktop notification with "Reply ready" whenever a turn finishes.
+The `NO_COLOR` environment variable (any non-empty value) switches the TUI to
+a monochrome theme that keeps bold and underline styling but emits no colour
+codes.
+
 ### `[providers.<name>]`
 
 One table per provider. Known providers: `anthropic`, `openai`,
@@ -473,6 +541,57 @@ max_concurrent = 2
 [providers.openai]
 base_url = "http://127.0.0.1:8080/v1"
 ```
+
+### `[remote]`
+
+Run shell commands on a remote target instead of the local host. When
+`remote.target` is not `local`, the `shell` tool routes every command through
+that target (and `tipple remote run` does the same from the CLI). File tools
+(`read`, `write`, `edit`, `glob`, `grep`) still work on the local workspace;
+the workspace directory is bind-mounted into containers and commands execute
+with the working directory mapped below the mount or remote root.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `remote.target` | string | `"local"` | `local`, `docker`, `devcontainer`, or `ssh` |
+| `remote.workspace` | string | unset | host workspace mounted/synced (defaults to the current directory) |
+| `remote.docker.image` | string | unset | image for one-off `docker run --rm -i` commands |
+| `remote.docker.container` | string | unset | existing container for `docker exec -i` (takes precedence over `image`) |
+| `remote.docker.workdir` | string | `"/workspace"` | mount point and working directory inside the container |
+| `remote.docker.network` | string | unset | `--network` value such as `none` or `bridge` |
+| `remote.docker.env` | table | `{}` | extra `-e KEY=VALUE` environment variables |
+| `remote.docker.extra_args` | array | `[]` | extra arguments passed to `docker run` before the image |
+| `remote.docker.timeout_ms` | integer | `120000` | command timeout inside Docker |
+| `remote.ssh.host` | string | unset | SSH host (required for the `ssh` target) |
+| `remote.ssh.user` | string | unset | SSH user |
+| `remote.ssh.port` | integer | unset | SSH port (`-p`) |
+| `remote.ssh.identity` | string | unset | SSH identity file (`-i`) |
+| `remote.ssh.remote_root` | string | `"."` | directory on the remote host that mirrors the workspace |
+| `remote.ssh.options` | array | `[]` | extra `ssh` options such as `["-o", "StrictHostKeyChecking=accept-new"]` |
+| `remote.ssh.sync` | bool | `false` | run `rsync -az --delete` before each SSH command |
+| `remote.ssh.timeout_ms` | integer | `120000` | SSH/sync timeout |
+
+```toml
+[remote]
+target = "devcontainer"
+
+[remote.docker]
+network = "none"
+
+[remote.ssh]
+host = "dev.example"
+user = "ci"
+remote_root = "/srv/app"
+sync = true
+```
+
+The `devcontainer` target discovers `.devcontainer/devcontainer.json` (or
+`.devcontainer.json`), honouring `image`, `build.dockerfile`/`build.context`
+(image built once as `tippletree-devcontainer-<hash>`), `workspaceFolder`,
+`containerEnv`/`remoteEnv`, and `mounts`. Commands are one-shot per call, so
+the persistent shell session is bypassed for remote targets. SSH commands run
+`cd <remote_root>/<relative cwd> && bash -s` with the command on stdin; with
+`sync = true` the workspace is rsynced to `remote_root` first.
 
 ### `[local]`
 
@@ -565,6 +684,19 @@ permission = "allow"
 | `max_bytes` | integer | `52428800` | maximum bytes captured per snapshot |
 
 See [snapshots.md](snapshots.md).
+
+#### Live preview: `[tools.preview]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `ready_timeout_secs` | integer | `20` | how long the `preview` tool waits for the dev server to listen |
+| `host` | string | `"127.0.0.1"` | host printed in preview URLs (`0.0.0.0` is reported as `127.0.0.1`) |
+
+```toml
+[tools.preview]
+ready_timeout_secs = 30
+host = "127.0.0.1"
+```
 
 #### Lint, coverage, and audit: `[tools.lint]`, `[tools.coverage]`, `[tools.audit]`
 
@@ -686,6 +818,15 @@ prompt note instead of a hard failure.
 
 See [long-session.md](long-session.md) for logs, reports, and resuming.
 
+### `[telemetry]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `enabled` | bool | `true` | record local-only telemetry events under the state dir; no data leaves the machine |
+
+See [telemetry.md](telemetry.md) for event format, `tipple telemetry`, and
+`tipple bug bundle`.
+
 ### `[safe_mode]`
 
 | Key | Type | Default | Meaning |
@@ -743,6 +884,22 @@ See [review.md](review.md#second-opinion-review-gate) for controls.
 See [subagents.md](subagents.md) for child sessions, permissions, events, and
 CLI usage.
 
+### `[policy]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `preset` | string | `balanced` | `strict`, `balanced`, or `yolo` posture applied when config loads |
+
+See [policy.md](policy.md) for what each preset changes.
+
+### `[audit]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `enabled` | bool | `true` | append every tool call and its decision to the audit log |
+| `path` | string | state dir `audit/tool-calls.jsonl` | where the JSONL audit log is written |
+
+See [policy.md](policy.md#tool-call-audit-log) and `tipple audit log`.
 ### `[teams.<name>]`
 
 | Key | Type | Default | Meaning |
@@ -757,6 +914,28 @@ CLI usage.
 
 See [teams.md](teams.md) for the `team_task` and `team_parallel` tools and
 `tipple run --team`.
+
+### `[safeguard]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `mode` | string | `standard` | `strict`, `standard`, or `off` for the offensive-security policy |
+| `authorized_security_testing` | bool | `false` | lower blocks to confirmations for authorized work on your own systems |
+| `exempt_hosts` | array | `["localhost", "127.0.0.1", "::1", "scanme.nmap.org"]` | hosts treated as authorized targets |
+| `egress` | table | defaults below | `[safeguard.egress]` outbound data-transfer policy |
+
+### `[safeguard.egress]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `mode` | string | `standard` | `strict`, `standard`, or `off` for outbound transfer checks |
+| `allow_hosts` | array | localhost, GitHub, crates.io, npm, PyPI, RubyGems, Go proxy, Docker Hub, … | hosts allowed without confirmation (wildcards like `*.internal.example` work) |
+| `deny_hosts` | array | `[]` | hosts always blocked |
+| `secret_patterns` | array | `[]` | extra regexes over paths and payload text |
+| `max_auto_approve_bytes` | integer | `65536` | payloads above this always require confirmation |
+
+See [safeguard.md](safeguard.md#network-egress) for the decision order and
+`tipple safeguard egress check`.
 
 ### `[compaction]`
 
@@ -909,6 +1088,26 @@ keywords = ["crash", "panic", "regression"]
 `[issues.triage]` drives `tipple issue triage` and the `issue_triage` tool:
 rule-based labels, duplicate matches, least-loaded assignment, and a proposed
 plan (dry run unless `--apply`). See [docs/triage.md](triage.md).
+### `[issue_pr]`
+
+Issue-to-PR pipeline behaviour for `tipple ship`.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `plan` | bool | `true` | run a planning stage before implementing |
+| `test_command` | string | unset | command run before opening the PR; a failure stops the pipeline |
+| `draft` | bool | `false` | open the pull request as a draft |
+| `labels` | list | `[]` | labels applied to the pull request |
+| `branch_prefix` | string | `"tipple/"` | branch prefix for the PR branch |
+
+```toml
+[issue_pr]
+plan = true
+test_command = "cargo test --workspace"
+draft = false
+labels = []
+branch_prefix = "tipple/"
+```
 
 ### `[commit]`
 
@@ -956,6 +1155,44 @@ desktop client shows the resolution; the approval link and the phone page are
 served by the same `--web` server, so the phone must be able to reach
 `public_url`. Push delivery uses the `curl` binary.
 
+### `[changelog]`
+
+Changelog generation for `tipple changelog`.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `file` | string | `"CHANGELOG.md"` | changelog file `tipple changelog --write` prepends to |
+| `repo_url` | string | unset | base repository URL used to link `(#123)` pull request numbers |
+
+```toml
+[changelog]
+file = "CHANGELOG.md"
+repo_url = "https://github.com/every-lemon/tippletree"
+```
+
+### `[release]`
+
+Release assistant behaviour for `tipple release`.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `tag_prefix` | string | `"v"` | prefix for the release tag (`v0.1.0`) |
+| `version_file` | string | `"Cargo.toml"` | manifest whose version is read and bumped |
+| `changelog_file` | string | `"CHANGELOG.md"` | changelog updated by `--apply` |
+| `commit` | bool | `true` | commit the version and changelog changes |
+| `tag` | bool | `true` | create the release tag |
+| `commit_message` | string | `"Release {tag}"` | commit subject; `{tag}` is replaced with the tag |
+
+```toml
+[release]
+tag_prefix = "v"
+version_file = "Cargo.toml"
+changelog_file = "CHANGELOG.md"
+commit = true
+tag = true
+commit_message = "Release {tag}"
+```
+
 ### `[budget]`
 
 | Key | Type | Default | Meaning |
@@ -978,6 +1215,30 @@ turn stops with a notice naming the cap. Raise `[budget] session_usd` or
 0.5,0.8,0.95` edits the thresholds (`none` restores the default `[0.8]`).
 The TUI `/usage` panel and `tipple usage` read the ledger to report totals
 for today, the last days, and by model and provider.
+
+### `[sync]`
+
+Settings and session sync through a git remote you own (`tipple sync`).
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `remote` | string | unset | git URL of the sync repository (set by `tipple sync remote <url>`) |
+| `branch` | string | `main` | branch inside the sync repository |
+| `settings` | bool | `true` | sync `config.toml`, `tui.toml`, `memory.md`, and the agents, commands, and skills folders |
+| `sessions` | bool | `true` | sync session transcripts |
+
+```toml
+[sync]
+remote = "git@github.com:me/tippletree-sync.git"
+branch = "main"
+settings = true
+sessions = true
+```
+
+The synced copy of `config.toml` never carries credentials: `api_key`,
+`bearer_token`, `github_token`, `linear_api_key`, and MCP `env`/`headers`
+values are written as `<redacted>`. Pulling merges the remote settings into the
+local file and keeps the local secrets, and `secrets.toml` is never synced.
 
 ## `tui.toml`
 
@@ -1029,5 +1290,9 @@ Read the diff and report concrete issues.
 | `TIPPLETREE_SECRETS_FILE` | path of the fallback `secrets.toml` file |
 | `TIPPLETREE_MOUSE=0` | disable mouse capture for this run |
 | `TIPPLETREE_ANIMATIONS=0` | reduced motion for this run |
+| `TIPPLE_TREE_IMAGE_PROTOCOL=kitty|sixel|off` (or `TIPPLETREE_IMAGE_PROTOCOL`) | force or disable inline image protocol detection |
+| `TIPPLE_TREE_LANG=en|es|de|fr` (or `TIPPLETREE_LANG`) | TUI interface language, overriding `LC_ALL`/`LANG` |
+| `TIPPLE_TREE_SCREEN_READER=1` (or `TIPPLETREE_SCREEN_READER`) | screen reader mode: high contrast, reduced motion, reply announcements |
+| `NO_COLOR=1` | monochrome TUI theme (no colour codes; bold and underline kept) |
 | `TIPPLE_TREE_THEME=<name>` (or `TIPPLETREE_THEME`) | TUI theme override (same as `--theme`) |
 | `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `HOME` | change where config and state are read and written |

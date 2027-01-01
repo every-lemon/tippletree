@@ -9,7 +9,9 @@ flags work before or after the subcommand.
 | --- | --- |
 | `-V`, `--version` | print the version |
 | `--cwd <path>` | start the TUI in this workspace directory (top-level; `tipple run` also accepts `--cwd`) |
+| `-i`, `--interactive` | start the line-based interactive chat instead of the full TUI (top-level; same REPL as `tipple chat`) |
 | `--agent <name>` | run as `general`, `plan`, `explore`, or a custom agent name (from `.tippletree/agents` or the config dir) |
+| `--agent <name>` | run as `general`, `plan`, `explore`, `testgen`, or a custom agent name (from `.tippletree/agents` or the config dir) |
 | `--demo` | use the offline scripted provider (same as `TIPPLETREE_DEMO=1`) |
 | `--safe` | safe mode for untrusted repositories: no network, no package installs, writes confined to the workspace (see [safe-mode.md](safe-mode.md)) |
 | `--theme <name>` | TUI colour theme: `dark`, `light`, `high-contrast`, `forest`, `sunset`, or any theme listed by `tipple themes list` |
@@ -35,6 +37,41 @@ tipple init --global
 tipple init --force
 ```
 
+## `tipple migrate`
+
+Import instruction files and settings from Claude Code (`CLAUDE.md`,
+`.claude/CLAUDE.md`), Cursor (`.cursorrules`, `.cursor/rules/*.mdc`),
+`AGENTS.md`, GitHub Copilot (`.github/copilot-instructions.md`), and Codex
+(`.codex/config.toml`) into `TIPPLE.md` and `config.toml`. Dry run by default;
+see [docs/migrate.md](migrate.md).
+
+| Flag | Meaning |
+| --- | --- |
+| `--apply` | write `TIPPLE.md` and `config.toml` |
+| `--global` | import from the home directory into the global config directory |
+| `--force` | overwrite existing sections and config values |
+| `--json` | emit the report as JSON |
+
+```sh
+tipple migrate
+tipple migrate --apply
+tipple migrate --global --apply
+## `tipple conventions`
+
+Scan the repository for build, test, lint, format, and commit conventions and
+propose a reviewable block for `TIPPLE.md`; see
+[docs/conventions.md](conventions.md).
+
+| Flag | Meaning |
+| --- | --- |
+| `--apply` | write the conventions block into `TIPPLE.md` |
+| `--json` | emit the discovered conventions as JSON |
+
+```sh
+tipple conventions
+tipple conventions --apply
+```
+
 ## `tipple` (interactive TUI)
 
 ```sh
@@ -45,7 +82,7 @@ tipple --demo
 
 The TUI has a `/` palette (`/agent`, `/skill`, `/compact`, `/undo`,
 `/checkpoints`, `/diff`, `/copy`, `/tool`, `/export`, `/usage`, `/cwd`, `/memory`, `/permissions`, `/model`, `/sessions`,
-`/new`, `/settings`, `/theme [name|editor]`, `/edit`, `/rewind [n]`, `/open <path>[:line]`, `/search <query>`, `/find`, `/explain [text]`, `/mouse`, `/animations`, `/clear`,
+`/new`, `/fork [label]`, `/settings`, `/theme [name|editor]`, `/images`, `/language [code]`, `/screen-reader`, `/edit`, `/rewind [n]`, `/open <path>[:line]`, `/search <query>`, `/find`, `/explain [text]`, `/mouse`, `/animations`, `/clear`,
 `/help`, `/quit`), `@` file mentions (including image attachments such as
 `@shot.png`), `Ctrl+V` clipboard image attachments (Linux `wl-paste`/`xclip`), command
 templates, and an `@`-mention context injector. `Ctrl+Shift+E` (or
@@ -285,6 +322,28 @@ the new theme with `/theme <name>`, the command palette, the settings overlay,
 overlay that edits the same tokens with live preview and saves the file for
 you.
 
+## `/language [code]`
+
+Shows the current interface language, or switches it to one of `en`, `es`,
+`de`, or `fr` (names and locale codes such as `es_ES` are accepted). The
+default comes from `TIPPLE_TREE_LANG`, then `LC_ALL`/`LC_MESSAGES`/`LANG`.
+
+## `/screen-reader`
+
+Toggles screen reader mode: high-contrast theme, reduced motion, a terminal
+title that reports `idle`, `streaming`, `awaiting approval`, or `awaiting
+review`, and a bell plus notification with "Reply ready" when a reply
+finishes. Set `NO_COLOR=1` for a monochrome theme that keeps bold and
+underline but emits no colour codes.
+
+## `/images`
+
+Previews the last PNG attached to the composer (`@shot.png` or `Ctrl+V`)
+inline using the terminal's graphics protocol. The overlay shows the file
+name, pixel dimensions, size, and detected protocol (`kitty` or `sixel`);
+`Esc` closes it. Only PNG is supported; override detection with
+`TIPPLE_TREE_IMAGE_PROTOCOL=kitty|sixel|off`.
+
 ## `tipple run --long`
 
 Run a bounded autonomous long session. `--start-at`, `--min-duration`,
@@ -370,6 +429,9 @@ Slash commands:
 | `/sessions` | list saved sessions |
 | `/resume <id>` | continue a saved session |
 | `/new` | start a new session |
+| `/fork [label]` | copy the current session into an independent branch and switch to it |
+| `/forks` | list forks of the current session with last answers and token usage |
+| `/compare <a> <b>` | show two sessions' last answers, changed files, and usage side by side |
 | `/help` | show chat help |
 | `/quit` | exit chat |
 
@@ -410,10 +472,14 @@ tipple agent show reviewer
 | `tipple mcp add <name> --url <url>` | add a streamable HTTP MCP server (flags `--header KEY=VALUE`) |
 | `tipple mcp remove <name>` | remove a configured MCP server |
 | `tipple mcp test <name>` | connect, list tools, report count, and shut down cleanly |
+| `tipple mcp catalog [query] [--json]` | browse well-known MCP servers with transport, command or URL, required variables, and tags |
+| `tipple mcp install <name> [--alias <server>] [--env KEY=VALUE]...` | add a catalog entry to `[mcp]`, substituting variables into arguments, URLs, and headers |
 
 ```sh
 tipple mcp list
 tipple mcp add docs -- npx -y @modelcontextprotocol/server-filesystem /tmp
+tipple mcp catalog browser
+tipple mcp install github --env GITHUB_TOKEN=<value>
 tipple mcp test docs
 tipple mcp remove docs
 ```
@@ -477,6 +543,36 @@ app-server `pr/create` request, which emits a `pr/created` notification with
 the URL, branch, title, `existing` flag and fallback instructions. With
 `[auto_pr] enabled = true` and `run_on_finish = true`, `tipple run` opens the
 PR automatically after a successful run.
+
+## `tipple pr narrative`
+
+Generate a pull request narrative from the branch diff and linked issue. It
+collects the commits ahead of the base, the changed files with line counts,
+groups them by area (`part/tools`, `part/cli`, `.github`, ...), derives
+verification steps from the changed crates (or takes `--verify`), and flags
+risks such as workflow changes, config-surface edits, security-sensitive
+paths, dependency bumps, and broad change sets. Issue codes in the branch name
+(for example `tipple/TIP-13-…`) are picked up automatically and linked as
+`Fixes TIP-13` (numeric references become `Closes #12`).
+
+| Flag | Meaning |
+| --- | --- |
+| `--base <ref>` | base branch or ref to compare against (default `origin/HEAD`, then `main`) |
+| `--issue <ref>` | issue reference to link (number, `#12`, or tracker code) |
+| `--title <text>` | title override (default: first commit subject or branch) |
+| `--verify <step>` | verification step to list (repeatable) |
+| `--out <file>` | write the narrative markdown to a file |
+| `--json` | emit the narrative structure as JSON |
+
+```sh
+tipple pr narrative --issue 42
+tipple pr narrative --base main --out pr-body.md
+```
+
+The generated body is what `tipple pr create` uses when no `--body` is given
+(Summary, Changes, Verification, Risks, and the closing issue line). Chat has
+`/pr narrative [--issue ref] [--base ref]`, and the app-server exposes
+`pr/narrative` with a `pr/narrativeReady` notification.
 
 ## `tipple pr review <number>`
 
@@ -575,6 +671,35 @@ and conversation context, `/issue list [query]` lists issues, and
 `issue/listed`, `issue/loaded`, `issue/created`, `issue/commented`, and
 `issue/closed` notifications for the web UI.
 
+## `tipple ship <issue>`
+
+Issue-to-PR pipeline: pick an issue, plan it, implement it, test it, and open a
+pull request that closes it. Each agent stage runs the configured provider and
+tools in the workspace; the planning stage writes nothing and its numbered plan
+becomes the pull request's Changes list.
+
+| Command | Meaning |
+| --- | --- |
+| `tipple ship 42` | plan, implement, and open a PR for issue 42 |
+| `tipple ship --pick` | pick the lowest-numbered open issue and ship it |
+| `tipple ship --pick --label bug` | restrict the pick to one label |
+| `tipple ship 42 --plan-only` | print the plan and stop |
+| `tipple ship 42 --no-plan` | skip the planning stage |
+| `tipple ship 42 --test-command "<cmd>"` | run a test command before opening the PR |
+| `tipple ship 42 --draft` | open the pull request as a draft |
+| `tipple ship 42 --no-pr` | implement and test without opening a PR |
+| `tipple ship 42 --json` | emit the PR report as JSON |
+
+```sh
+tipple ship --pick --label bug --test-command "cargo test --workspace"
+tipple ship 42 --plan-only
+```
+
+A failing test command stops the pipeline with the tail of its output and
+leaves no pull request behind. The PR title is the issue title with its
+reference, the body carries Summary, Changes, Verification, and
+`Closes #<number>`, and the branch uses `[issue_pr] branch_prefix`.
+
 ## `tipple commit`
 
 Scan staged changes for secrets, then commit. The scan runs on every commit by
@@ -648,6 +773,75 @@ tipple protect main --json
 
 Chat has `/protect [branch]`. The app-server exposes `protection/check` with a
 `protection/checked` notification.
+## `tipple changelog`
+
+Generate a changelog section from git history. Subjects in the repository's
+`Added for ...`, `Changed for ...`, `Fixed for ...`, `Removed for ...` style,
+conventional-commit prefixes (`feat:`, `fix:`, `docs:`, ...), and plain verbs
+are grouped under `### Added`, `### Changed`, `### Fixed`, and `### Removed`
+headings; a trailing `(#123)` becomes a pull request link when a repository URL
+is known. Merge commits are skipped unless `--include-merges` is passed, and
+duplicate summaries are listed once.
+
+The range defaults to the newest tag reachable from `HEAD` up to `HEAD`, or the
+whole history when the repository has no tags.
+
+| Command | Meaning |
+| --- | --- |
+| `tipple changelog` | print the section for the latest tag..HEAD as `Unreleased` |
+| `tipple changelog --from <ref> --to <ref>` | pick the commit range explicitly |
+| `tipple changelog --version <version>` | use a version heading instead of `Unreleased` |
+| `tipple changelog --date <YYYY-MM-DD>` | set the release date shown in the heading (defaults to today) |
+| `tipple changelog --include-merges` | include merge commits |
+| `tipple changelog --repo-url <url>` | base URL for pull request links |
+| `tipple changelog --write` | prepend the section to the configured changelog file |
+| `tipple changelog --output <path>` | prepend the section to this file instead of printing it |
+| `tipple changelog --json` | emit the section, range, and parsed commits as JSON |
+
+```sh
+tipple changelog
+tipple changelog --version 0.1.0 --date 2027-01-01 --write
+tipple changelog --from v0.0.1 --to HEAD --json > section.json
+```
+
+`--write` and `--output` are idempotent for an `Unreleased` section: the
+existing `## Unreleased` block is replaced in place, while a versioned section
+is inserted under the `# Changelog` title. The file defaults to `CHANGELOG.md`
+and is set with `[changelog] file`.
+
+## `tipple release`
+
+Draft and cut a release. Reads the current version from the manifest
+(`[workspace.package] version`, else `[package] version`), computes the next
+version from `--bump` or `--version`, drafts the changelog section for the
+commits since the latest tag (or `--from`) with `tipple changelog`, and renders
+GitHub-ready release notes with a compare link when `--repo-url` is known.
+
+Without `--apply` the plan is printed and nothing is written. With `--apply`
+the manifest version is rewritten, the changelog section is inserted under the
+`# Changelog` title, `--notes-file` is written when given, the changed files are
+committed, and the tag is created. Applying refuses to run on a dirty working
+tree unless `--allow-dirty` is passed.
+
+| Command | Meaning |
+| --- | --- |
+| `tipple release` | print the plan for a patch bump |
+| `tipple release --bump minor` | bump the minor version (`patch`, `minor`, `major`) |
+| `tipple release --version 0.2.0` | use an explicit version |
+| `tipple release --date 2027-01-01` | set the release date (defaults to today) |
+| `tipple release --from v0.1.0` | start the changelog range at a ref instead of the latest tag |
+| `tipple release --repo-url <url>` | base URL for PR and compare links |
+| `tipple release --notes-file <path>` | write the release notes to a file |
+| `tipple release --apply` | bump, update the changelog, commit, and tag |
+| `tipple release --no-commit` / `--no-tag` / `--no-changelog` | skip a step when applying |
+| `tipple release --allow-dirty` | apply even with uncommitted changes |
+| `tipple release --json` | emit the plan or outcome as JSON |
+
+```sh
+tipple release --bump minor --repo-url https://github.com/every-lemon/tippletree
+tipple release --bump minor --apply --notes-file dist/notes.md
+gh release create v0.1.0 --notes-file dist/notes.md dist/*
+```
 
 ## `tipple git <args>`
 
@@ -720,15 +914,90 @@ eval "$(tipple shell-hook bash)"      # record failures from your own terminal
 The agent is asked to end with a `COMMAND: <corrected command>` line; the
 command prints the explanation, the suggested command, and with `--json` both
 fields.
+## `tipple explain`
+
+Print a fast repository onboarding overview without calling a model: language
+mix by files and lines, top directories, detected manifests with build/test
+commands, entry points, test files, docs, CI workflows, and project guidance
+(`TIPPLE.md`, `.tippletree/` contents). With `--ask` the same overview
+grounds a read-only `explore` agent turn that answers a question about the
+codebase.
+
+```sh
+tipple explain
+tipple explain --json
+tipple explain ./path/to/repo
+tipple explain --ask "how do I run the tests and where is the CLI wired?"
+## `tipple testgen`
+
+Write tests for the least-covered code. The command runs the project coverage
+tool, ranks the lowest-coverage source files (test files are skipped) with
+their uncovered line ranges, and starts a `testgen` agent turn with that gap
+report. After the run it re-runs coverage and prints the before/after score
+and any improved files.
+
+```sh
+tipple testgen                       # target the 5 lowest-coverage files
+tipple testgen --top 3 src/parser    # limit to 3 files matching "src/parser"
+tipple testgen --target 85           # exit non-zero unless coverage reaches 85%
+tipple testgen --dry-run             # print the gap plan and prompt only
+tipple testgen --no-verify           # skip the post-run coverage check
+```
+
+| Flag | Meaning |
+| --- | --- |
+| `<path>` | repository directory (defaults to the current directory) |
+| `--json` | print the overview as structured JSON |
+| `--ask <question>` | answer the question with the `explore` agent using the overview as context |
+| `--model`, `--provider` | override the model or provider for `--ask` |
+| `<paths>` | only consider files whose path contains one of these substrings |
+| `--top <n>` | how many lowest-coverage files to target (default 5) |
+| `--target <pct>` | fail when line coverage stays below this percentage |
+| `--dry-run` | print the coverage gap plan and the agent prompt without calling a model |
+| `--no-verify` | skip re-running coverage after the agent turn |
+| `--model`, `--provider`, `--max-turns` | override the model, provider, or turn limit |
+
+The same mode is available directly with `tipple run --agent testgen "..."`,
+`/agent testgen` in chat and the TUI, and `--agent testgen` on `tipple serve`.
+See [quality.md](quality.md#test-generation-mode).
+
+## `tipple approvals`
+
+Summarize recorded approval decisions and suggest policy rules from what you
+approve repeatedly. The TUI and app-server record every `ask` decision (tool,
+pattern, allow once / always allow / deny, source) to
+`<state dir>/approvals.jsonl`.
+
+```sh
+tipple approvals                    # summary and suggested [tools.rules] entries
+tipple approvals --threshold 5      # require more approvals before suggesting
+tipple approvals --json             # structured summary and suggestions
+tipple approvals --apply            # write the suggested rules into config.toml
+tipple approvals --clear            # delete the recorded approvals log
+```
+
+A rule is suggested when the same tool and pattern was approved at least
+`--threshold` times (default 3) and never denied, and the rule is not already
+configured. Suggested entries print as ready-to-paste TOML:
+
+```toml
+[tools.rules.shell]
+"cargo *" = "allow"
+```
 
 ## `tipple models [provider]`
 
 List the static model catalog, marking the configured default. Pass a
-provider name to filter.
+provider name to filter, or `roles` to show the model role table with
+fallbacks, provider, model, and reasoning effort per role (planner, coder,
+summariser, subagent, and per-tool overrides). `--roles` is the flag form of
+`tipple models roles`.
 
 ```sh
 tipple models
 tipple models openai
+tipple models roles
+tipple models --roles
 ```
 
 ## `tipple auth`
@@ -749,6 +1018,34 @@ tipple auth remove anthropic
 
 Keys are resolved from `<PROVIDER>_API_KEY`, then the OS keychain (or
 `~/.config/tippletree/secrets.toml` fallback), then plaintext config.toml.
+
+## `tipple remote`
+
+Run a shell command on a remote execution target configured under
+`[remote]` (see [configuration.md](configuration.md)). Used by the `shell`
+tool automatically when `remote.target` is not `local`.
+
+| Command | What it does |
+| --- | --- |
+| `tipple remote status` | print the configured target, workspace, docker/ssh/rsync availability, and detected devcontainer |
+| `tipple remote run [--target <t>] [--cwd <dir>] [--timeout-ms <n>] <command...>` | run one command on the target (`local`, `docker`, `devcontainer`, or `ssh`); exits with the command's exit code |
+| `tipple remote sync` | rsync the workspace to `remote.ssh.remote_root` over SSH |
+
+```sh
+tipple remote status
+tipple remote run --target local git status
+tipple remote run --target docker cargo test
+tipple remote run cargo test          # uses remote.target from config
+tipple remote sync
+```
+
+Docker and devcontainer targets mount the host workspace at
+`remote.docker.workdir` (default `/workspace`) or the devcontainer's
+`workspaceFolder`; `remote.docker.container` uses `docker exec` in an existing
+container instead. SSH targets run `cd <remote_root>/<relative cwd> && bash -s`
+with the command on stdin; set `remote.ssh.sync = true` to rsync first.
+Commands are one-shot, so the persistent shell session is not used for remote
+targets.
 
 ## `tipple search --semantic <query>`
 
@@ -792,6 +1089,29 @@ and updates the index as new messages are written.
 | `--model <model>` | only sessions using that model |
 | `--since <days>` | only sessions updated in the last N days |
 | `--live` | only sessions currently hosted by a running server (`tipple sessions list --live` is equivalent) |
+| `--tag <tag>` | only sessions carrying this tag (repeatable) |
+| `--folder <name>` | only sessions in that folder |
+| `--pinned` | only pinned sessions |
+
+Session metadata lives in the session's own JSONL file as events, so it
+survives moves and exports:
+
+```sh
+tipple sessions tag abc123 bug ui       # add tags
+tipple sessions untag abc123 ui         # remove tags
+tipple sessions pin abc123              # pin to the top of the list
+tipple sessions unpin abc123
+tipple sessions folder abc123 release   # set a folder (omit the name to clear)
+tipple sessions list --tag bug --folder release --pinned
+tipple sessions bookmarks abc123
+tipple sessions bookmark abc123 4 "final answer"
+tipple sessions unbookmark abc123 4
+```
+
+Pinned sessions sort first and are marked `*` in `tipple sessions list`, with
+`[folder]` and `#tags` shown after the row. Transcript bookmarks are stored on
+the session by message index with an optional label (defaults to the start of
+the message text) and appear as `★` markers in the TUI transcript.
 
 ### `tipple attach [<session-id>]`
 
@@ -844,8 +1164,24 @@ files; `tipple doctor` reports the current index size and points here.
 
 | Flag | Meaning |
 | --- | --- |
-| `--format <json\|md>` | output format, default `md` |
+| `--format <json\|md\|html\|cast\|openai\|anthropic>` | output format, default `md`; `cast` (alias `asciinema`) writes an asciinema v2 `.cast` replay |
 | `-o`, `--output <file>` | write to a file instead of stdout |
+
+The `cast` format replays the session like a terminal recording: the header
+line carries `version: 2`, `width: 100`, `height: 32`, the session title and
+`TIPPLETREE_SESSION` env, and each output event prints colored user prompts,
+assistant text, thinking, tool calls, truncated tool output, and usage lines
+with timestamps derived from the session's stored event times. Play it with
+`asciinema play session.cast` or any asciinema v2 player.
+
+```sh
+tipple sessions export 1a2cd91e9c3f34405 --format cast -o session.cast
+```
+
+`openai` writes OpenAI Chat Completions messages (`system`/`user`/`assistant`
+with `tool_calls`, and `tool` messages for results); `anthropic` writes an
+Anthropic Messages request with a top-level `system` prompt, `content` blocks
+(`text`, `tool_use`, `tool_result`, `thinking`), and `max_tokens`.
 
 ### `tipple sessions diff <left> <right>`
 
@@ -872,10 +1208,52 @@ tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1
 tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1 --only-changes --ignore-whitespace
 tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1 --json -o diff.json
 ```
+```
 
-### `tipple sessions import <file>`
 
-Import a session previously exported as JSON; prints the new session id.
+### `tipple sessions import <file> [--format auto\|json\|openai\|anthropic]`
+
+Import a session previously exported as JSON (`--format json`) or a message
+file in OpenAI or Anthropic format. `auto` (the default) detects the format
+from the JSON shape: a top-level `system`, `max_tokens`, or
+`tool_use`/`tool_result` blocks mean Anthropic; `tool`/`function` roles or
+`tool_calls` mean OpenAI. The imported session is rooted at the current
+directory; prints the new session id.
+
+```sh
+tipple sessions export 1a2cd91e9c3f34405 --format openai -o openai.json
+tipple sessions export 1a2cd91e9c3f34405 --format anthropic -o anthropic.json
+tipple sessions import openai.json
+tipple sessions import anthropic.json --format anthropic
+```
+
+### `tipple sessions fork <id>`
+
+Copy a session into an independent fork up to a chosen user turn (the whole
+transcript by default), keeping the cwd, model, and agent mode. The fork gets
+its own id and label and records its origin; the parent transcript gets a
+`fork` custom event naming the child, turn, and label.
+
+| Flag | Meaning |
+| --- | --- |
+| `--at-turn <n>` | keep only the first `n` user turns (default: all turns) |
+| `--name <label>` | label for the fork (alias `--label`; default `fork-<n>`) |
+
+### `tipple sessions forks <id>`
+
+List forks of a session with id, label, message count, and timestamps;
+`--json` emits the same fields as JSON.
+
+### `tipple sessions compare <a> <b>`
+
+Compare two sessions (typically a fork and its parent or sibling) side by side:
+id, label, last assistant answer, files changed, token usage, and cost.
+
+```sh
+tipple sessions fork 1a2cd91e9c3f34405 --at-turn 2 --name plan-b
+tipple sessions forks 1a2cd91e9c3f34405
+tipple sessions compare 1a2cd91e9c3f34405 9b4e2f10aa7c55661
+```
 
 ### `tipple sessions prune --older-than <days>`
 
@@ -893,6 +1271,64 @@ tipple sessions import dump.json
 tipple sessions prune --older-than 30
 ```
 
+## `tipple dashboard`
+
+Show several workspaces side by side: each repository's health report combined
+with session activity (session count, messages, spend, tokens, last active
+time), hotspots, and recent sessions from the session store and usage ledger.
+
+| Flag | Meaning |
+| --- | --- |
+| `--days <n>` | window for hotspots, dependency age, and activity (default 90) |
+| `--limit <n>` | maximum hotspots per workspace (default 5) |
+| `--session-limit <n>` | maximum sessions overall and per workspace (default 10) |
+| `--no-issues` | skip the `gh issue list` query |
+| `--json` | emit `window_days`, `workspaces`, and `sessions` |
+| `--html` | render a self-contained HTML dashboard |
+
+```sh
+tipple dashboard
+tipple dashboard repo-a repo-b --html > workspaces.html
+```
+
+See [health.md](health.md).
+
+## `tipple health`
+
+Summarise repository health: test files and cases, coverage, dependency count
+and lockfile age, open issues, and git churn hotspots. Pass one or more
+directories to compare repositories side by side.
+
+| Flag | Meaning |
+| --- | --- |
+| `--days <n>` | window for hotspot and dependency age analysis (default 90) |
+| `--limit <n>` | maximum hotspots per repository (default 10) |
+| `--no-issues` | skip the `gh issue list` query |
+| `--json` | emit the report object (or array for several paths) |
+| `--html` | render a self-contained HTML dashboard |
+
+```sh
+tipple health
+tipple health --json
+tipple health repo-a repo-b --html > health.html
+```
+
+See [health.md](health.md).
+
+## `tipple stats`
+
+Cost analytics from the usage ledger: spend, tokens (input, output, cache read
+and write), requests, sessions, averages, the peak day, a daily series, and
+per-model and per-provider shares over a rolling window.
+
+| Flag | Meaning |
+| --- | --- |
+| `--days <n>` | days in the window, including today (default 30) |
+| `--json` | emit `days`, `total`, `average`, `peak_day`, `by_day`, `by_model`, and `by_provider` |
+
+```sh
+tipple stats
+tipple stats --days 14 --json
 ## `tipple worklog`
 
 Track time per session and task; entries are stored under the state
@@ -924,6 +1360,58 @@ in `.tippletree/memory.md` under the current directory.
 | `tipple memory` | list entries with their scope path |
 | `tipple memory add "<text>" [--project]` | add an entry (global by default, `--project` for the workspace) |
 | `tipple memory remove <index-or-text>` | remove by listed index, exact text, or a unique substring |
+
+## `tipple knowledge`
+
+Durable project knowledge facts plus retrieval over repository docs. Entries
+are JSON records with an id, tags, and optional source; ingested docs are
+chunked by Markdown headings and tagged `doc`. Project knowledge lives in
+`.tippletree/knowledge.json`; global knowledge lives in
+`$XDG_CONFIG_HOME/tippletree/knowledge.json`.
+
+| Command | Meaning |
+| --- | --- |
+| `tipple knowledge` | list entries (both scopes; `--global` for global only) |
+| `tipple knowledge add "<text>" [--tag <tag>]... [--source <ref>] [--global]` | add a fact (project scope by default) |
+| `tipple knowledge search "<query>" [--limit N] [--global]` | rank entries by term, tag, and source matches |
+| `tipple knowledge remove <id-or-text> [--global]` | remove by id, exact text, or substring |
+| `tipple knowledge ingest [--path <dir>] [--global]` | chunk and index Markdown/reStructuredText/text docs, replacing changed sources |
+
+All subcommands accept `--json`. The agent also has a `knowledge` tool with
+`add`, `search`, `list`, `remove`, and `ingest` actions.
+## `tipple sync`
+
+Keep settings and session history in step across machines through a git
+repository you own. The clone lives in `$XDG_STATE_HOME/tippletree/sync` and
+holds a `settings/` folder (redacted `config.toml`, `tui.toml`, `memory.md`,
+and `agents/`, `commands/`, `skills/`) plus a `sessions/` folder of JSONL
+transcripts.
+
+| Command | Meaning |
+| --- | --- |
+| `tipple sync remote <url>` | store the git URL of the sync repository in `[sync] remote` |
+| `tipple sync` | pull, then push (a no-op when nothing changed) |
+| `tipple sync pull` | fetch the repository and apply remote changes locally |
+| `tipple sync push` | commit local changes and push them to the repository |
+| `tipple sync status` | show the remote, branch, clone path, and pending pull or push files |
+
+| Flag | Meaning |
+| --- | --- |
+| `--json` | emit the summary as JSON (`remote`, `branch`, `pulled`, `pushed`, `unchanged`, `conflicts`) |
+
+```sh
+tipple sync remote git@github.com:me/tippletree-sync.git
+tipple sync
+tipple sync status
+```
+
+Files are compared by content against the last synced hash recorded in
+`sync-state.json`: a file only one side has is transferred, and a file one
+side changed while the other stayed put follows the changed side. When both
+sides changed the same file, the local copy wins and the remote version is
+kept beside it as `<name>.sync-conflict`. Credentials are never written into
+the sync repository; pulling `config.toml` merges remote settings over the
+local file and leaves the local keys intact.
 
 ## `tipple usage`
 
@@ -988,7 +1476,8 @@ tipple skills remove deploy
 ## `tipple plugins`
 
 Plugins are git repositories with a `.tipple-plugin.toml` manifest (name,
-version, optional skills directory, optional hook entry points). Installed
+version, optional skills directory, optional hook entry points, optional
+sandboxed WASM `[[tools]]`). Installed
 plugins live in `$XDG_CONFIG_HOME/tippletree/plugins/<name>/` and are
 recorded in `installed.json`.
 
@@ -1040,6 +1529,25 @@ tipple eval run core --model claude-sonnet-4-5 --json
 tipple eval run .tippletree/evals/team.toml --filter write-file
 ```
 
+## `tipple bench`
+
+`tipple bench run <suite> --models <routes>` scores several `provider/model`
+routes on one eval suite and ranks them by pass rate, then cost, then speed.
+
+| Command | Meaning |
+| --- | --- |
+| `tipple bench run [suite] --models <routes>` | score each route on the suite (flags `--role`, `--filter`, `--json`, `--no-save`, `--apply`) |
+| `tipple bench report [id] [--json]` | show a saved run, newest by default |
+| `tipple bench pick [--role <role>] [--run <id>] [--apply] [--json]` | choose the best route per role, writing `roles.<role>` with `--apply` |
+
+```sh
+tipple bench run core --models anthropic/claude-sonnet-4-5,ollama/qwen2.5-coder:7b
+tipple bench run .tippletree/evals/team.toml --models openai/gpt-5,anthropic/claude-sonnet-4-5 --role coder --apply
+tipple bench pick --role coder --apply
+```
+
+See [bench.md](bench.md) for scoring, saved runs, and role picking.
+
 ## `tipple hooks list`
 
 Print the lifecycle hooks loaded from `[[hooks.entries]]`, one per line:
@@ -1079,6 +1587,28 @@ tipple undo
 tipple undo --all --session 1a2cd91e9c3f34405
 ```
 
+## `tipple rewind`
+
+Rewind a session to an earlier turn: keeps the turns up to and including the
+target turn, drops every later message from the transcript, and reverts the file
+checkpoints recorded after that turn so the workspace matches what it was at
+the end of the target turn. A `session_rewind` event with the kept turn count
+is appended to the session.
+
+| Flag | Meaning |
+| --- | --- |
+| `--list` | list turns (index, time, message count, prompt preview) without changing anything |
+| `--turn <n>` | keep turns 1..=n and drop later ones; `0` drops every turn |
+| `--no-files` | rewind the conversation only and leave workspace files untouched |
+| `--session <id>` | target a specific session (defaults to the most recent) |
+
+```sh
+tipple rewind --list
+tipple rewind --turn 2
+tipple rewind --turn 0 --session 1a2cd91e9c3f34405
+tipple rewind --turn 1 --list
+```
+
 ## `tipple snapshot`
 
 Capture the workspace tree and roll it back later; the agent loop also takes
@@ -1096,6 +1626,32 @@ a snapshot automatically before destructive shell commands. See
 tipple snapshot create "before migration" --cwd .
 tipple snapshot list
 tipple snapshot restore 19a1b2c3-1234-00 --cwd .
+```
+
+## `tipple preview`
+
+Start a dev server as a background job and hand back its URL. The `preview`
+builtin tool does the same from inside an agent turn (`start`, `list`, `stop`,
+`output`); either path records the preview under `<state dir>/previews` so
+both surfaces see the same previews.
+
+| Command | Meaning |
+| --- | --- |
+| `tipple preview list` | list previews with id, status, name, URL, port, and command |
+| `tipple preview start <command> [--port <port>] [--name <name>] [--cwd <dir>] [--timeout <secs>]` | start the dev server, wait until its port accepts connections, and print the URL |
+| `tipple preview stop <id>` | stop a preview and its background job |
+| `tipple preview output <id> [--lines <n>]` | show recent output from the preview server |
+
+The port is taken from `--port` or detected from common dev-server output
+(`http://localhost:5173`, `http://127.0.0.1:3000`, `0.0.0.0:8080`, `[::]:9000`).
+Start waits up to `--timeout` seconds (default `[tools.preview]
+ready_timeout_secs` = 20) for the port to open, fails early with the server's
+output if the process exits, and kills the job if it never listens.
+
+```sh
+tipple preview start "npm run dev" --name web
+tipple preview output preview-19a1b2c3-1234
+tipple preview stop preview-19a1b2c3-1234
 ```
 
 ## `tipple bisect`
@@ -1140,6 +1696,7 @@ defaults (theme, default provider/model, tool permissions, providers).
 | `tipple config profile off [--global]` | clear the project or global profile selection |
 | `tipple config profile set <name> <key> <value>` | validate and set a scalar key inside a profile |
 | `tipple config profile delete <name>` | delete a saved profile |
+| `tipple remote status\|run\|sync` | show the remote target and tool availability, run a command in Docker/devcontainer/SSH, or sync the workspace over SSH |
 | `tipple search --semantic <query>` | search code semantically with the local chunk index; `--rebuild`, `--cwd`, `--limit`, `--json` |
 
 ```sh
@@ -1177,6 +1734,29 @@ tipple env run test --dry-run
 `run` executes each recipe step with `bash -lc` in the workspace, printing
 output and stopping at the first failing step. `--dry-run` only prints the
 commands. See [env.md](env.md) for the file format.
+
+## `tipple telemetry`
+
+Inspect local telemetry events (stored under the state dir, never sent
+anywhere).
+
+```sh
+tipple telemetry
+tipple telemetry summary --json
+tipple telemetry clear
+```
+
+See [telemetry.md](telemetry.md).
+
+## `tipple bug bundle`
+
+Write a redacted diagnostic archive with the doctor report, redacted config,
+platform information, telemetry summary, and newest log tail.
+
+```sh
+tipple bug bundle
+tipple bug bundle --out /tmp/tipple-bundle.tar.gz
+```
 
 ## `tipple update [--check]`
 
@@ -1255,6 +1835,32 @@ In the TUI, key `7` (or the command palette's **Panel: Jobs**) opens the Jobs
 side-panel tab and a `● N jobs` chip appears in the status bar while jobs are
 running.
 
+## `tipple audit-log`
+
+Read the tool-call audit log (see [policy.md](policy.md)).
+
+```sh
+tipple audit-log
+tipple audit-log --tail 100
+tipple audit-log --tool shell
+tipple audit-log --json
+```
+
+## `tipple watch`
+
+Re-run a failing command and auto-fix until it passes (see
+[watch.md](watch.md)).
+
+```sh
+tipple watch cargo test -p tipple-loop
+tipple watch --max-attempts 4 --timeout-secs 300 cargo test --workspace
+tipple watch --fix "cargo fmt" -- cargo fmt -- --check
+tipple watch --no-agent cargo test
+```
+
+Each failure hands the tail of the output to the agent (`tipple run`) or to
+`--fix`, then re-runs the command. It exits non-zero if the command is still
+failing after `--max-attempts` attempts.
 ## `tipple swarm`
 
 Shared task board and merge queue for parallel agents (see
@@ -1340,11 +1946,20 @@ existing or exist without being documented in `docs/commands.md`; it exits `1`
 when anything drifted, `0` when clean, and `--json` prints the findings as
 JSON. `tipple docs` (or `tipple docs list`) names the generated files.
 
+`tipple docs site` builds a static HTML site from the markdown docs: one page
+per `docs/**/*.md` file plus `README.md` as `index.html`, with a sidebar
+navigation, a shared `style.css`, and a `search-index.json` listing each page's
+title and headings. Relative `.md` links are rewritten to the matching `.html`
+pages. `--dir` picks the docs directory (default `docs`) and `--out` the output
+directory (default `site`).
+
 ```sh
 tipple docs generate
 tipple docs check
 tipple docs check --json
 tipple docs generate --dir site/docs
+tipple docs site
+tipple docs site --out public
 ```
 
 ## `tipple notify`
@@ -1360,6 +1975,24 @@ notification title (default `TippleTree`), `--no-bell` skips the bell, and
 tipple notify "build finished"
 tipple notify --title Deploy --no-bell "staging is green"
 ```
+
+## `tipple map`
+
+Rank the workspace's source files by dependency centrality and print each
+file's symbols and dependencies; see [repo-map.md](repo-map.md) for the
+extraction rules and ranking.
+
+```sh
+tipple map
+tipple map --limit 15 --symbols 4
+tipple map part/tools --json
+```
+
+The optional positional argument limits the map to a subdirectory; `--limit`
+(default 30) caps how many files are printed, `--symbols` (default 8) caps the
+symbols listed per file, and `--json` emits `{ root, files, edges }` for
+scripts. In the TUI, key `8` (or the command palette's **Panel: Map**) opens
+the Map side-panel tab.
 
 ## Related docs
 

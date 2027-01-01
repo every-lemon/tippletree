@@ -52,21 +52,11 @@ pub struct WorklogSummary {
     pub tasks: Vec<WorklogTotal>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct WorklogFilter {
     pub session_id: Option<String>,
     pub task: Option<String>,
     pub since: Option<u64>,
-}
-
-impl Default for WorklogFilter {
-    fn default() -> Self {
-        Self {
-            session_id: None,
-            task: None,
-            since: None,
-        }
-    }
 }
 
 #[derive(Debug, Clone)]

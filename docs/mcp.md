@@ -46,6 +46,40 @@ tipple mcp test docs
 tipple mcp remove docs
 ```
 
+### Catalog
+
+`tipple mcp catalog [query]` lists well-known MCP servers with their
+transport, launch command or URL, the variables they need, and their tags.
+Pass a query to search names, descriptions, and tags, and `--json` for a
+machine-readable list.
+
+```sh
+tipple mcp catalog
+tipple mcp catalog browser
+tipple mcp catalog --json
+```
+
+`tipple mcp install <name>` adds a catalog entry to `[mcp]` under its own
+name, or under `--alias <name>` when you want more than one instance. Values
+for the variables an entry declares (tokens, keys, team ids) are passed with
+`--env KEY=VALUE`; the command fails and names every missing variable before
+writing anything. Variables used inside arguments, URLs, or headers are
+substituted from the same values, and stdio servers also receive them in the
+server's `env` table.
+
+```sh
+tipple mcp install filesystem
+tipple mcp install playwright --alias browser
+tipple mcp install github --env GITHUB_TOKEN=<value>
+tipple mcp install slack --env SLACK_BOT_TOKEN=<value> --env SLACK_TEAM_ID=<value>
+tipple mcp test github
+```
+
+Catalog entries ship with TippleTree and cover the reference servers
+(filesystem, git, memory, sequential-thinking, time, fetch, everything) plus
+browser automation, search, GitHub's hosted endpoint, Sentry, and Slack. Any
+other server can still be added by hand with `tipple mcp add`.
+
 - `list` prints each server with enabled/disabled state, transport, command or
   URL, and any configured timeout.
 - `add` writes `[mcp.<name>]` to config; use `--env KEY=VALUE` and

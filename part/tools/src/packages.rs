@@ -323,7 +323,7 @@ pub fn validate_package_spec(spec: &str) -> Result<String, String> {
 
 pub fn package_name(spec: &str) -> String {
     let cut = spec
-        .find(|ch: char| matches!(ch, '=' | '<' | '>' | '!' | '~' | '[' | ' ' | '@' | ';'))
+        .find(['=', '<', '>', '!', '~', '[', ' ', '@', ';'])
         .unwrap_or(spec.len());
     spec[..cut].trim().to_string()
 }
@@ -578,6 +578,7 @@ async fn run_program(
     timeout_ms: u64,
 ) -> Result<(i32, String), String> {
     let mut command = tokio::process::Command::new(program);
+    crate::runtimes::apply_toolchain_env(&mut command, cwd);
     command
         .args(args)
         .current_dir(cwd)

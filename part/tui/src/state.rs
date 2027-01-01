@@ -4,6 +4,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent,
 
 use crate::errors::FriendlyError;
 use crate::fileopen::FileRef;
+use crate::i18n::Language;
 use crate::keymap::{Action, Keymap};
 use crate::mentions::{active_mention_token, fuzzy_filter, replace_mention_token};
 use crate::search::{group_matches, SearchGroup, SearchMatch, SearchOutput};
@@ -26,16 +27,20 @@ pub const SIDEBAR_MIN_WIDTH: u16 = 100;
 pub const SIDEBAR_MIN_PANE: u16 = 20;
 pub const SIDEBAR_MAX_PANE: u16 = 60;
 
-pub const BUILTIN_AGENTS: [(&str, &str); 3] = [
+pub const BUILTIN_AGENTS: [(&str, &str); 4] = [
     ("general", "Full read/write agent"),
     ("plan", "Read-only planning agent"),
     ("explore", "Read-only exploration agent"),
+    ("testgen", "Coverage-guided test-generation agent"),
 ];
 
 pub const LONG_TURN_MS: u64 = 1500;
 
-pub const COMMANDS: [(&str, &str); 35] = [
-    ("/agent", "Switch agent mode (general, plan, explore)"),
+pub const COMMANDS: &[(&str, &str)] = &[
+    (
+        "/agent",
+        "Switch agent mode (general, plan, explore, testgen)",
+    ),
     ("/usage", "Show usage totals from the ledger"),
     ("/cwd", "Switch workspace directory"),
     ("/memory", "Show, add, or remove saved memory entries"),
@@ -64,6 +69,7 @@ pub const COMMANDS: [(&str, &str); 35] = [
     ("/model", "Switch the active model"),
     ("/sessions", "New fetch, resume, or delete sessions"),
     ("/new", "Start a new session"),
+    ("/fork", "Fork the current session into a new branch"),
     ("/settings", "Open the settings overlay"),
     ("/find", "Search the transcript"),
     ("/edit", "Edit and resend the last user message"),
@@ -74,12 +80,44 @@ pub const COMMANDS: [(&str, &str); 35] = [
         "/theme",
         "Pick a theme by name, edit one with `editor`, or cycle with no name",
     ),
+    (
+        "/images",
+        "Preview the attached PNG inline with kitty or sixel",
+    ),
+    (
+        "/language",
+        "Show or set the interface language (en, es, de, fr)",
+    ),
+    (
+        "/screen-reader",
+        "Toggle screen reader mode (high contrast, reduced motion, announcements)",
+    ),
     ("/mouse", "Toggle mouse capture"),
     ("/animations", "Toggle reduced motion"),
     ("/clear", "Clear the transcript"),
     ("/help", "Show keys and commands"),
     ("/quit", "Exit TippleTree"),
 ];
+
+fn env_flag(name: &str) -> bool {
+    match std::env::var(name) {
+        Ok(value) => !matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "" | "0" | "off" | "false" | "no"
+        ),
+        Err(_) => false,
+    }
+}
+
+fn screen_reader_from_env() -> bool {
+    env_flag("TIPPLE_TREE_SCREEN_READER") || env_flag("TIPPLETREE_SCREEN_READER")
+}
+
+fn no_color_from_env() -> bool {
+    std::env::var("NO_COLOR")
+        .map(|value| !value.is_empty())
+        .unwrap_or(false)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
@@ -241,6 +279,24 @@ pub struct ThemeEditor {
     pub dir: std::path::PathBuf,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImageOverlay {
+    pub path: String,
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    pub bytes: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImagePlacement {
+    pub path: String,
+    pub x: u16,
+    pub y: u16,
+    pub cols: u16,
+    pub rows: u16,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SideTab {
     Files,
@@ -250,18 +306,20 @@ pub enum SideTab {
     Git,
     Sessions,
     Jobs,
+    Map,
 }
 
 impl SideTab {
     pub fn from_index(index: usize) -> Self {
-        match index % 7 {
+        match index % 8 {
             0 => SideTab::Files,
             1 => SideTab::Diff,
             2 => SideTab::Todo,
             3 => SideTab::Usage,
             4 => SideTab::Git,
             5 => SideTab::Sessions,
-            _ => SideTab::Jobs,
+            6 => SideTab::Jobs,
+            _ => SideTab::Map,
         }
     }
 
@@ -274,6 +332,7 @@ impl SideTab {
             SideTab::Git => 4,
             SideTab::Sessions => 5,
             SideTab::Jobs => 6,
+            SideTab::Map => 7,
         }
     }
 
@@ -286,8 +345,27 @@ impl SideTab {
             SideTab::Git => "Git",
             SideTab::Sessions => "Sessions",
             SideTab::Jobs => "Jobs",
+            SideTab::Map => "Map",
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MapFileView {
+    pub path: String,
+    pub language: String,
+    pub rank_micros: u64,
+    pub symbols: Vec<String>,
+    pub deps: Vec<String>,
+    pub dependents: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MapView {
+    pub files: Vec<MapFileView>,
+    pub total_files: usize,
+    pub total_symbols: usize,
+    pub edges: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -384,6 +462,7 @@ pub struct VisualState {
 pub struct CopyBlock {
     pub label: String,
     pub text: String,
+    pub message_index: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -471,6 +550,9 @@ pub struct SessionEntry {
     pub model: String,
     pub messages: usize,
     pub updated_at: u64,
+    pub tags: Vec<String>,
+    pub pinned: bool,
+    pub folder: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1049,6 +1131,7 @@ pub enum AppEvent {
     SkillsLoaded(Vec<(String, String)>),
     SessionSearchResults(Vec<SessionSearchEntry>),
     JumpToTurn(usize),
+    SessionBookmarks(Vec<usize>),
     PrCreated {
         url: Option<String>,
         branch: String,
@@ -1082,6 +1165,7 @@ pub enum AppEvent {
         jobs: Vec<JobView>,
         output: Option<JobOutput>,
     },
+    MapUpdated(MapView),
     SafeguardBlocked {
         rule: String,
         category: String,
@@ -1148,6 +1232,7 @@ pub enum Effect {
         model: String,
     },
     NewSession,
+    ForkSession(Option<String>),
     ResumeSession(String),
     ResumeSessionAt {
         id: String,
@@ -1170,6 +1255,25 @@ pub enum Effect {
     AuditCommand(String),
     RefreshSessions,
     DeleteSession(String),
+    SetSessionPinned {
+        id: String,
+        pinned: bool,
+    },
+    SetSessionTags {
+        id: String,
+        tags: Vec<String>,
+    },
+    SetSessionFolder {
+        id: String,
+        folder: Option<String>,
+    },
+    AddBookmark {
+        message_index: usize,
+        label: String,
+    },
+    RemoveBookmark {
+        message_index: usize,
+    },
     SaveProvider {
         provider: String,
         api_key: String,
@@ -1180,6 +1284,7 @@ pub enum Effect {
     },
     RefreshUsage,
     RefreshJobs,
+    RefreshMap,
     ChangeWorkspace(String),
     RefreshPermissions,
     TogglePermission(PermissionEntry),
@@ -1219,6 +1324,7 @@ pub struct TuiState {
     pub todos: Vec<TodoItem>,
     pub jobs: Vec<JobView>,
     pub jobs_output: Option<JobOutput>,
+    pub map: Option<MapView>,
     pub safeguard_banner: Option<String>,
     pub scroll_from_bottom: usize,
     pub status: Status,
@@ -1277,6 +1383,8 @@ pub struct TuiState {
     pub wrap: bool,
     pub hooks_count: usize,
     pub session_rename: Option<String>,
+    pub session_tagging: Option<String>,
+    pub session_folder_edit: Option<String>,
     pub agent: String,
     pub agents: Vec<(String, String)>,
     pub permission_mode: String,
@@ -1318,6 +1426,8 @@ pub struct TuiState {
     pub session_search: String,
     pub session_search_results: Vec<SessionSearchEntry>,
     pub jump_target: Option<usize>,
+    pub bookmarks: Vec<usize>,
+    pub bookmark_cursor: usize,
     pub last_pr: Option<String>,
     pub ci_watch: Option<String>,
     pub session_import: Option<String>,
@@ -1333,6 +1443,12 @@ pub struct TuiState {
     pub permissions_overlay: Option<PermissionsOverlay>,
     pub permissions: Vec<PermissionEntry>,
     pub theme_editor: Option<ThemeEditor>,
+    pub image_protocol: crate::canvas::ImageProtocol,
+    pub image_overlay: Option<ImageOverlay>,
+    pub image_placement: Option<ImagePlacement>,
+    pub language: Language,
+    pub screen_reader: bool,
+    pub no_color: bool,
 }
 
 impl Default for TuiState {
@@ -1360,7 +1476,7 @@ pub fn palette_theme_items(names: &[&str]) -> Vec<crate::palette::PaletteItem> {
 
 impl TuiState {
     pub fn new() -> Self {
-        Self {
+        let mut state = Self {
             messages: Vec::new(),
             input: String::new(),
             cursor: 0,
@@ -1376,6 +1492,7 @@ impl TuiState {
             todos: Vec::new(),
             jobs: Vec::new(),
             jobs_output: None,
+            map: None,
             safeguard_banner: None,
             scroll_from_bottom: 0,
             status: Status::Idle,
@@ -1434,6 +1551,8 @@ impl TuiState {
             wrap: true,
             hooks_count: 0,
             session_rename: None,
+            session_tagging: None,
+            session_folder_edit: None,
             agent: "general".to_string(),
             agents: BUILTIN_AGENTS
                 .iter()
@@ -1478,6 +1597,8 @@ impl TuiState {
             session_search: String::new(),
             session_search_results: Vec::new(),
             jump_target: None,
+            bookmarks: Vec::new(),
+            bookmark_cursor: 0,
             last_pr: None,
             ci_watch: None,
             session_import: None,
@@ -1493,6 +1614,30 @@ impl TuiState {
             permissions_overlay: None,
             permissions: Vec::new(),
             theme_editor: None,
+            image_protocol: crate::canvas::ImageProtocol::detect(),
+            image_overlay: None,
+            image_placement: None,
+            language: Language::detect(),
+            screen_reader: screen_reader_from_env(),
+            no_color: no_color_from_env(),
+        };
+        state.apply_accessibility_defaults();
+        state
+    }
+
+    fn apply_accessibility_defaults(&mut self) {
+        if self.no_color {
+            self.theme = crate::theme::monochrome(self.theme);
+        }
+        if self.screen_reader {
+            self.reduced_motion = true;
+            let theme = crate::theme::theme_by_name("high-contrast");
+            self.theme = if self.no_color {
+                crate::theme::monochrome(theme)
+            } else {
+                theme
+            };
+            self.theme_name = self.theme.name.to_string();
         }
     }
 
@@ -1635,7 +1780,7 @@ impl TuiState {
             .chain(self.templates.iter().cloned())
             .filter(|(name, _)| {
                 let bare = name.trim_start_matches('/');
-                bare.starts_with(&query)
+                bare.starts_with(query)
             })
             .collect();
         matches.dedup_by(|left, right| left.0 == right.0);
@@ -1914,6 +2059,41 @@ impl TuiState {
                 &["theme", "editor", "custom", "colour", "color", "palette"],
             ),
             PaletteItem::new(
+                "cmd:/images",
+                "Preview attached image",
+                "Show an attached PNG inline with kitty or sixel",
+                "/images",
+                &["image", "preview", "picture", "inline", "kitty", "sixel"],
+            ),
+            PaletteItem::new(
+                "cmd:/language",
+                "Language",
+                "Show or set the interface language (en, es, de, fr)",
+                "/language",
+                &[
+                    "language",
+                    "locale",
+                    "i18n",
+                    "translate",
+                    "idioma",
+                    "sprache",
+                ],
+            ),
+            PaletteItem::new(
+                "cmd:/screen-reader",
+                "Screen reader mode",
+                "High contrast, reduced motion, and reply announcements",
+                "/screen-reader",
+                &[
+                    "accessibility",
+                    "a11y",
+                    "screen",
+                    "reader",
+                    "contrast",
+                    "announce",
+                ],
+            ),
+            PaletteItem::new(
                 "cmd:/mouse",
                 "Toggle mouse capture",
                 "Turn mouse capture on or off",
@@ -1982,6 +2162,21 @@ impl TuiState {
                 "Side panel background jobs",
                 "7",
                 &["panel", "tab", "jobs", "background", "sidebar"],
+            ),
+            PaletteItem::new(
+                "tab.map",
+                "Panel: Map",
+                "Side panel repository map",
+                "8",
+                &[
+                    "panel",
+                    "tab",
+                    "map",
+                    "repo",
+                    "symbols",
+                    "dependencies",
+                    "sidebar",
+                ],
             ),
         ];
         let agent_rows: Vec<(String, String)> = if self.agents.is_empty() {
@@ -2120,6 +2315,7 @@ impl TuiState {
                 "todo" => SideTab::Todo,
                 "git" => SideTab::Git,
                 "jobs" => SideTab::Jobs,
+                "map" => SideTab::Map,
                 _ => SideTab::Usage,
             };
             self.sidebar_open = true;
@@ -2128,6 +2324,9 @@ impl TuiState {
             }
             if self.tab == SideTab::Jobs {
                 return vec![Effect::RefreshJobs];
+            }
+            if self.tab == SideTab::Map {
+                return vec![Effect::RefreshMap];
             }
             return Vec::new();
         }
@@ -2186,6 +2385,76 @@ impl TuiState {
             .find(|message| message.role == Role::Assistant)
             .map(|message| message.text())
             .filter(|text| !text.trim().is_empty())
+    }
+
+    fn toggle_latest_bookmark(&mut self) -> Vec<Effect> {
+        let target = self.messages.iter().rposition(|message| {
+            message.role == Role::Assistant && !message.text().trim().is_empty()
+        });
+        match target {
+            Some(index) => self.toggle_bookmark(index),
+            None => {
+                self.info = Some("no assistant message to bookmark".to_string());
+                Vec::new()
+            }
+        }
+    }
+
+    fn toggle_bookmark(&mut self, index: usize) -> Vec<Effect> {
+        if index >= self.messages.len() {
+            return Vec::new();
+        }
+        if let Some(position) = self.bookmarks.iter().position(|value| *value == index) {
+            self.bookmarks.remove(position);
+            self.bookmark_cursor = 0;
+            self.info = Some(format!("removed bookmark on message {}", index + 1));
+            return vec![Effect::RemoveBookmark {
+                message_index: index,
+            }];
+        }
+        self.bookmarks.push(index);
+        self.bookmarks.sort_unstable();
+        self.bookmark_cursor = 0;
+        let label: String = self.messages[index]
+            .text()
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .chars()
+            .take(48)
+            .collect();
+        self.info = Some(format!("bookmarked message {}", index + 1));
+        vec![Effect::AddBookmark {
+            message_index: index,
+            label,
+        }]
+    }
+
+    fn jump_next_bookmark(&mut self) -> Vec<Effect> {
+        let valid: Vec<usize> = self
+            .bookmarks
+            .iter()
+            .copied()
+            .filter(|index| *index < self.messages.len())
+            .collect();
+        if valid.is_empty() {
+            self.info = Some("no bookmarks in this transcript (b to add one)".to_string());
+            return Vec::new();
+        }
+        let position = self.bookmark_cursor % valid.len();
+        let index = valid[position];
+        self.bookmark_cursor = position + 1;
+        self.jump_target = Some(index);
+        self.scroll_from_bottom = 0;
+        self.focus = Focus::Transcript;
+        self.info = Some(format!(
+            "bookmark {}/{} · message {}",
+            position + 1,
+            valid.len(),
+            index + 1
+        ));
+        Vec::new()
     }
 
     fn copy_last_reply(&mut self) {
@@ -2420,6 +2689,18 @@ impl TuiState {
     }
 
     pub fn terminal_title(&self) -> String {
+        if self.screen_reader {
+            let state = if self.approval.is_some() {
+                self.language.t("a11y.awaiting_approval")
+            } else if self.review.is_some() || self.second_opinion.is_some() {
+                self.language.t("a11y.awaiting_review")
+            } else if self.is_streaming() {
+                self.language.t("status.streaming")
+            } else {
+                self.language.t("status.idle")
+            };
+            return format!("TippleTree · {state}");
+        }
         if let Some(title) = self.session_title() {
             return format!("TippleTree · {title}");
         }
@@ -2705,7 +2986,12 @@ impl TuiState {
     }
 
     pub fn set_theme(&mut self, name: &str) {
-        self.theme = theme_by_name(name);
+        let theme = theme_by_name(name);
+        self.theme = if self.no_color {
+            crate::theme::monochrome(theme)
+        } else {
+            theme
+        };
         self.theme_name = self.theme.name.to_string();
     }
 
@@ -2753,6 +3039,7 @@ impl TuiState {
             || self.memory_overlay.is_some()
             || self.permissions_overlay.is_some()
             || self.theme_editor.is_some()
+            || self.image_overlay.is_some()
             || self.model_picker.is_some()
             || self.help_open
             || self.session_picker.is_some()
@@ -2767,7 +3054,7 @@ impl TuiState {
 
     pub fn copy_blocks(&self) -> Vec<CopyBlock> {
         let mut blocks = Vec::new();
-        for message in &self.messages {
+        for (message_index, message) in self.messages.iter().enumerate() {
             for part in &message.parts {
                 match part {
                     Part::Text(text) => {
@@ -2775,6 +3062,7 @@ impl TuiState {
                             blocks.push(CopyBlock {
                                 label: role_label_for_copy(message.role),
                                 text: text.clone(),
+                                message_index,
                             });
                         }
                     }
@@ -2783,6 +3071,7 @@ impl TuiState {
                             blocks.push(CopyBlock {
                                 label: "thinking".to_string(),
                                 text: text.clone(),
+                                message_index,
                             });
                         }
                     }
@@ -2791,6 +3080,7 @@ impl TuiState {
                             blocks.push(CopyBlock {
                                 label: format!("tool:{}", call.name),
                                 text: call.output.clone(),
+                                message_index,
                             });
                         }
                     }
@@ -2799,6 +3089,7 @@ impl TuiState {
                             blocks.push(CopyBlock {
                                 label: format!("subagent:{}", subagent.id),
                                 text: subagent.text.clone(),
+                                message_index,
                             });
                         }
                     }
@@ -3054,7 +3345,9 @@ impl TuiState {
                 if was_streaming {
                     self.completion_started_ms = Some(self.elapsed_ms);
                 }
-                if was_streaming
+                if was_streaming && self.screen_reader {
+                    self.pending_completion = Some("Reply ready".to_string());
+                } else if was_streaming
                     && self.notify
                     && !self.focused
                     && self.elapsed_ms.saturating_sub(self.turn_started_ms) >= LONG_TURN_MS
@@ -3317,6 +3610,10 @@ impl TuiState {
                 self.scroll_from_bottom = 0;
                 self.focus = Focus::Transcript;
             }
+            AppEvent::SessionBookmarks(indices) => {
+                self.bookmarks = indices;
+                self.bookmark_cursor = 0;
+            }
             AppEvent::PrCreated {
                 url,
                 branch,
@@ -3420,6 +3717,9 @@ impl TuiState {
             AppEvent::JobsUpdated { jobs, output } => {
                 self.jobs = jobs;
                 self.jobs_output = output;
+            }
+            AppEvent::MapUpdated(map) => {
+                self.map = Some(map);
             }
             AppEvent::SafeguardBlocked {
                 rule,
@@ -4036,6 +4336,13 @@ impl TuiState {
         if self.theme_editor.is_some() {
             return self.handle_theme_editor_key(key);
         }
+        if self.image_overlay.is_some() {
+            if matches!(key.code, KeyCode::Esc | KeyCode::Char('q')) {
+                self.image_overlay = None;
+                self.image_placement = None;
+            }
+            return Vec::new();
+        }
         if self.onboarding.is_some() {
             return self.handle_onboarding_key(key);
         }
@@ -4329,7 +4636,7 @@ impl TuiState {
         match key.code {
             KeyCode::Esc => {
                 self.workspace_search = None;
-                return Vec::new();
+                Vec::new()
             }
             KeyCode::Tab => {
                 search.focus = match search.focus {
@@ -4338,17 +4645,17 @@ impl TuiState {
                     SearchFocus::Case => SearchFocus::Mode,
                     SearchFocus::Mode => SearchFocus::Query,
                 };
-                return Vec::new();
+                Vec::new()
             }
             KeyCode::Up => {
                 search.selected = search.selected.saturating_sub(1);
-                return Vec::new();
+                Vec::new()
             }
             KeyCode::Down => {
                 if search.selected + 1 < search.matches.len() {
                     search.selected += 1;
                 }
-                return Vec::new();
+                Vec::new()
             }
             KeyCode::Enter => {
                 if search.focus == SearchFocus::Mode {
@@ -4378,7 +4685,7 @@ impl TuiState {
                         line: Some(item.line),
                     }];
                 }
-                return Vec::new();
+                Vec::new()
             }
             KeyCode::Char(' ') if search.focus == SearchFocus::Case => {
                 search.case_sensitive = !search.case_sensitive;
@@ -4386,7 +4693,7 @@ impl TuiState {
                 if let Some(search) = self.workspace_search.as_mut() {
                     search.mark_dirty(now);
                 }
-                return Vec::new();
+                Vec::new()
             }
             KeyCode::Backspace => {
                 let changed = match search.focus {
@@ -4400,7 +4707,7 @@ impl TuiState {
                         search.mark_dirty(now);
                     }
                 }
-                return Vec::new();
+                Vec::new()
             }
             KeyCode::Char(ch)
                 if !key.modifiers.contains(KeyModifiers::CONTROL)
@@ -4438,9 +4745,9 @@ impl TuiState {
                         search.mark_dirty(now);
                     }
                 }
-                return Vec::new();
+                Vec::new()
             }
-            _ => return Vec::new(),
+            _ => Vec::new(),
         }
     }
 
@@ -4488,6 +4795,10 @@ impl TuiState {
             self.tab = SideTab::Jobs;
             return vec![Effect::RefreshJobs];
         }
+        if self.keymap.matches(Action::MapTab, &key) {
+            self.tab = SideTab::Map;
+            return vec![Effect::RefreshMap];
+        }
         if self.keymap.matches(Action::VisualMode, &key) {
             let total = self.copy_blocks().len();
             if total > 0 {
@@ -4517,6 +4828,8 @@ impl TuiState {
             KeyCode::Char('G') => self.follow_tail(),
             KeyCode::Char('j') => self.scroll_down(1),
             KeyCode::Char('k') => self.scroll_up(1),
+            KeyCode::Char('b') => return self.toggle_latest_bookmark(),
+            KeyCode::Char('B') => return self.jump_next_bookmark(),
             KeyCode::Char('[') => {
                 self.cycle_selection(false);
             }
@@ -4624,6 +4937,63 @@ impl TuiState {
         }
         self.onboarding = Some(onboarding);
         Vec::new()
+    }
+
+    pub fn open_image_overlay(&mut self, attachments: Vec<std::path::PathBuf>) {
+        if self.image_protocol == crate::canvas::ImageProtocol::Off {
+            self.messages.push(Message::new(
+                Role::System,
+                "inline images need a kitty or sixel terminal (set TIPPLE_TREE_IMAGE_PROTOCOL=kitty|sixel to override)".to_string(),
+            ));
+            self.scroll_from_bottom = 0;
+            return;
+        }
+        let Some(path) = attachments.last() else {
+            self.messages.push(Message::new(
+                Role::System,
+                "no image attached — add one with @path.png or Ctrl+V".to_string(),
+            ));
+            self.scroll_from_bottom = 0;
+            return;
+        };
+        let bytes = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(err) => {
+                self.messages.push(Message::new(
+                    Role::System,
+                    format!("cannot read {}: {err}", path.display()),
+                ));
+                self.scroll_from_bottom = 0;
+                return;
+            }
+        };
+        match tipple_term::png_dimensions(&bytes) {
+            Some((width, height)) => {
+                let name = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("image")
+                    .to_string();
+                self.image_overlay = Some(ImageOverlay {
+                    path: path.display().to_string(),
+                    name,
+                    width,
+                    height,
+                    bytes: bytes.len(),
+                });
+                self.image_placement = None;
+            }
+            None => {
+                self.messages.push(Message::new(
+                    Role::System,
+                    format!(
+                        "only PNG images can be previewed inline ({})",
+                        path.display()
+                    ),
+                ));
+                self.scroll_from_bottom = 0;
+            }
+        }
     }
 
     pub fn open_theme_editor(&mut self) {
@@ -4975,7 +5345,7 @@ impl TuiState {
                     self.notify_sound = !self.notify_sound;
                     self.prefs_dirty = true;
                 }
-                6 | 7 | 8 => {}
+                6..=8 => {}
                 9 => {
                     self.settings_open = false;
                     return self.execute_command("/memory");
@@ -5100,6 +5470,16 @@ impl TuiState {
                 self.visual = None;
                 if let Some(text) = text {
                     return self.explain_text(&text);
+                }
+            }
+            KeyCode::Char('b') => {
+                if let Some((low, _)) = self.visual_range() {
+                    let blocks = self.copy_blocks();
+                    if let Some(block) = blocks.get(low) {
+                        let index = block.message_index;
+                        self.visual = None;
+                        return self.toggle_bookmark(index);
+                    }
                 }
             }
             _ => {}
@@ -5389,6 +5769,83 @@ impl TuiState {
             }
             return Vec::new();
         }
+        if let Some(mut buffer) = self.session_tagging.clone() {
+            match key.code {
+                KeyCode::Esc => self.session_tagging = None,
+                KeyCode::Backspace => {
+                    buffer.pop();
+                    self.session_tagging = Some(buffer);
+                }
+                KeyCode::Char(ch)
+                    if !key.modifiers.contains(KeyModifiers::CONTROL)
+                        && !key.modifiers.contains(KeyModifiers::ALT) =>
+                {
+                    if buffer.chars().count() < 120 {
+                        buffer.push(ch);
+                    }
+                    self.session_tagging = Some(buffer);
+                }
+                KeyCode::Enter => {
+                    self.session_tagging = None;
+                    if selected == 0 {
+                        return Vec::new();
+                    }
+                    let tags: Vec<String> = buffer
+                        .split(|ch: char| ch == ',' || ch.is_whitespace())
+                        .map(|tag| tag.trim().trim_start_matches('#').to_string())
+                        .filter(|tag| !tag.is_empty())
+                        .collect();
+                    if let Some(entry) = self.sessions.get_mut(selected - 1) {
+                        entry.tags = tags.clone();
+                        return vec![Effect::SetSessionTags {
+                            id: entry.id.clone(),
+                            tags,
+                        }];
+                    }
+                }
+                _ => {}
+            }
+            return Vec::new();
+        }
+        if let Some(mut buffer) = self.session_folder_edit.clone() {
+            match key.code {
+                KeyCode::Esc => self.session_folder_edit = None,
+                KeyCode::Backspace => {
+                    buffer.pop();
+                    self.session_folder_edit = Some(buffer);
+                }
+                KeyCode::Char(ch)
+                    if !key.modifiers.contains(KeyModifiers::CONTROL)
+                        && !key.modifiers.contains(KeyModifiers::ALT) =>
+                {
+                    if buffer.chars().count() < 80 {
+                        buffer.push(ch);
+                    }
+                    self.session_folder_edit = Some(buffer);
+                }
+                KeyCode::Enter => {
+                    self.session_folder_edit = None;
+                    if selected == 0 {
+                        return Vec::new();
+                    }
+                    let folder = buffer.trim().to_string();
+                    let folder = if folder.is_empty() {
+                        None
+                    } else {
+                        Some(folder)
+                    };
+                    if let Some(entry) = self.sessions.get_mut(selected - 1) {
+                        entry.folder = folder.clone();
+                        return vec![Effect::SetSessionFolder {
+                            id: entry.id.clone(),
+                            folder,
+                        }];
+                    }
+                }
+                _ => {}
+            }
+            return Vec::new();
+        }
         if let Some(mut buffer) = self.session_rename.clone() {
             match key.code {
                 KeyCode::Esc => {
@@ -5452,9 +5909,42 @@ impl TuiState {
             KeyCode::Esc => {
                 self.session_picker = None;
                 self.session_rename = None;
+                self.session_tagging = None;
+                self.session_folder_edit = None;
                 self.session_search.clear();
                 self.session_search_results.clear();
                 self.session_import = None;
+            }
+            KeyCode::Char('p') => {
+                if selected > 0 {
+                    if let Some(entry) = self.sessions.get_mut(selected - 1) {
+                        entry.pinned = !entry.pinned;
+                        let pinned = entry.pinned;
+                        self.info = Some(if pinned {
+                            format!("pinned session {}", entry.id)
+                        } else {
+                            format!("unpinned session {}", entry.id)
+                        });
+                        return vec![Effect::SetSessionPinned {
+                            id: entry.id.clone(),
+                            pinned,
+                        }];
+                    }
+                }
+            }
+            KeyCode::Char('t') => {
+                if selected > 0 {
+                    if let Some(entry) = self.sessions.get(selected - 1) {
+                        self.session_tagging = Some(entry.tags.join(" "));
+                    }
+                }
+            }
+            KeyCode::Char('f') => {
+                if selected > 0 {
+                    if let Some(entry) = self.sessions.get(selected - 1) {
+                        self.session_folder_edit = Some(entry.folder.clone().unwrap_or_default());
+                    }
+                }
             }
             KeyCode::Char('e') => {
                 if selected > 0 {
@@ -5722,6 +6212,8 @@ impl TuiState {
             Some((name, rest)) => (name, rest.trim()),
             None => (input, ""),
         };
+        let attachments =
+            crate::mentions::image_attachment_paths(&self.input, std::path::Path::new(&self.cwd));
         self.input.clear();
         self.cursor = 0;
         self.palette_selected = 0;
@@ -5790,7 +6282,7 @@ impl TuiState {
                         self.info = Some("usage: /pr review <number> [--apply]".to_string());
                         return Vec::new();
                     };
-                    let apply = parts.iter().any(|value| *value == "--apply");
+                    let apply = parts.contains(&"--apply");
                     return vec![Effect::ReviewPr { number, apply }];
                 }
                 let title = argument.trim();
@@ -5815,8 +6307,8 @@ impl TuiState {
                     self.info = Some("usage: /ci watch <number> [--once] [--no-fix]".to_string());
                     return Vec::new();
                 };
-                let once = parts.iter().any(|token| *token == "--once");
-                let fix = !parts.iter().any(|token| *token == "--no-fix");
+                let once = parts.contains(&"--once");
+                let fix = !parts.contains(&"--no-fix");
                 return vec![Effect::WatchCi { number, once, fix }];
             }
             "/issue" => {
@@ -5878,6 +6370,14 @@ impl TuiState {
             }
             "/new" => {
                 return vec![Effect::NewSession];
+            }
+            "/fork" => {
+                let label = argument.trim();
+                return vec![Effect::ForkSession(if label.is_empty() {
+                    None
+                } else {
+                    Some(label.to_string())
+                })];
             }
             "/find" => {
                 self.find = Some(FindState {
@@ -5964,6 +6464,47 @@ impl TuiState {
                     format!("unknown theme `{}` (available: {available})", argument),
                 ));
                 return Vec::new();
+            }
+            "/images" => {
+                self.open_image_overlay(attachments);
+            }
+            "/language" => {
+                if argument.is_empty() {
+                    let text = self.language.format(
+                        "language.current",
+                        &[
+                            ("code", self.language.code()),
+                            ("label", self.language.label()),
+                        ],
+                    );
+                    self.info = Some(text);
+                } else if let Some(language) = crate::i18n::Language::from_code(argument) {
+                    self.language = language;
+                    let text = self.language.format(
+                        "language.current",
+                        &[("code", language.code()), ("label", language.label())],
+                    );
+                    self.info = Some(text);
+                } else {
+                    let codes = crate::i18n::Language::codes();
+                    let text = self.language.format(
+                        "language.unknown",
+                        &[("input", argument), ("codes", &codes)],
+                    );
+                    self.messages.push(Message::new(Role::System, text));
+                    self.scroll_from_bottom = 0;
+                }
+            }
+            "/screen-reader" => {
+                self.screen_reader = !self.screen_reader;
+                let key = if self.screen_reader {
+                    self.reduced_motion = true;
+                    self.set_theme("high-contrast");
+                    "a11y.screen_reader_on"
+                } else {
+                    "a11y.screen_reader_off"
+                };
+                self.info = Some(self.language.t(key).to_string());
             }
             "/mouse" => {
                 self.mouse_enabled = !self.mouse_enabled;
@@ -6182,13 +6723,16 @@ impl TuiState {
                         if row == tab_row && sidebar.width > 2 {
                             let inner_x = col.saturating_sub(sidebar.x + 1);
                             let inner_w = sidebar.width.saturating_sub(2).max(1);
-                            let index = (inner_x as usize * 7 / inner_w as usize).min(6);
+                            let index = (inner_x as usize * 8 / inner_w as usize).min(7);
                             self.tab = SideTab::from_index(index);
                             if self.tab == SideTab::Usage {
                                 return vec![Effect::RefreshUsage];
                             }
                             if self.tab == SideTab::Jobs {
                                 return vec![Effect::RefreshJobs];
+                            }
+                            if self.tab == SideTab::Map {
+                                return vec![Effect::RefreshMap];
                             }
                         }
                         return Vec::new();
@@ -6800,6 +7344,36 @@ mod tests {
     }
 
     #[test]
+    fn map_tab_key_requests_map_and_updates_panel_state() {
+        let mut state = TuiState::new();
+        state.apply(key(KeyCode::Tab));
+        let effects = state.apply(key(KeyCode::Char('8')));
+        assert_eq!(state.tab, SideTab::Map);
+        assert_eq!(effects, vec![Effect::RefreshMap]);
+        state.apply(Event::App(AppEvent::MapUpdated(MapView {
+            files: vec![MapFileView {
+                path: "src/lib.rs".to_string(),
+                language: "rust".to_string(),
+                rank_micros: 250_000,
+                symbols: vec!["fn entry:1".to_string()],
+                deps: vec!["src/util.rs".to_string()],
+                dependents: 2,
+            }],
+            total_files: 1,
+            total_symbols: 1,
+            edges: 1,
+        })));
+        let map = state.map.as_ref().unwrap();
+        assert_eq!(map.files.len(), 1);
+        assert_eq!(map.files[0].path, "src/lib.rs");
+        assert_eq!(map.total_symbols, 1);
+        state.tab = SideTab::Files;
+        let effects = state.run_palette_action("tab.map");
+        assert_eq!(effects, vec![Effect::RefreshMap]);
+        assert_eq!(state.tab, SideTab::Map);
+    }
+
+    #[test]
     fn jobs_tab_key_requests_jobs_and_updates_panel_state() {
         let mut state = TuiState::new();
         state.apply(key(KeyCode::Tab));
@@ -6837,7 +7411,7 @@ mod tests {
         let mut state = TuiState::new();
         typed(&mut state, "/");
         assert!(state.palette_active());
-        assert_eq!(state.palette_matches().len(), 35);
+        assert_eq!(state.palette_matches().len(), COMMANDS.len());
         assert!(state
             .palette_matches()
             .iter()
@@ -7149,6 +7723,20 @@ mod tests {
             vec![Effect::SubmitTemplate("/review src/lib.rs".to_string())]
         );
         assert_eq!(state.input, "");
+    }
+
+    #[test]
+    fn fork_command_emits_session_fork_effect() {
+        let mut state = TuiState::new();
+        let effects = state.execute_command("/fork alt-branch");
+        assert_eq!(
+            effects,
+            vec![Effect::ForkSession(Some("alt-branch".to_string()))]
+        );
+        assert_eq!(
+            state.execute_command("/fork"),
+            vec![Effect::ForkSession(None)]
+        );
     }
 
     #[test]
@@ -7539,6 +8127,127 @@ mod tests {
     }
 
     #[test]
+    fn images_command_previews_attached_png_and_closes_on_escape() {
+        let root = std::env::temp_dir().join(format!("tipple-images-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let mut png = vec![0u8; 24];
+        png[..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
+        png[12..16].copy_from_slice(b"IHDR");
+        png[16..20].copy_from_slice(&640u32.to_be_bytes());
+        png[20..24].copy_from_slice(&480u32.to_be_bytes());
+        let path = root.join("shot.png");
+        std::fs::write(&path, &png).unwrap();
+        std::fs::write(root.join("clip.gif"), b"GIF89a").unwrap();
+        let mut state = TuiState::new();
+        state.cwd = root.display().to_string();
+        state.image_protocol = crate::canvas::ImageProtocol::Kitty;
+        state.execute_command("/images");
+        assert!(state.image_overlay.is_none());
+        assert!(state
+            .messages
+            .last()
+            .unwrap()
+            .text()
+            .contains("no image attached"));
+        state.input = "@shot.png".to_string();
+        state.execute_command("/images");
+        let overlay = state.image_overlay.as_ref().expect("overlay");
+        assert_eq!(overlay.name, "shot.png");
+        assert_eq!(overlay.width, 640);
+        assert_eq!(overlay.height, 480);
+        assert_eq!(overlay.bytes, 24);
+        state.apply(key(KeyCode::Esc));
+        assert!(state.image_overlay.is_none());
+        state.input = "@clip.gif".to_string();
+        state.execute_command("/images");
+        assert!(state.image_overlay.is_none());
+        assert!(state
+            .messages
+            .last()
+            .unwrap()
+            .text()
+            .contains("only PNG images"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn images_command_reports_unsupported_terminals() {
+        let mut state = TuiState::new();
+        state.image_protocol = crate::canvas::ImageProtocol::Off;
+        state.execute_command("/images");
+        assert!(state.image_overlay.is_none());
+        assert!(state
+            .messages
+            .last()
+            .unwrap()
+            .text()
+            .contains("kitty or sixel terminal"));
+    }
+
+    #[test]
+    fn language_command_switches_interface_language() {
+        let mut state = TuiState::new();
+        state.language = crate::i18n::Language::En;
+        state.execute_command("/language es");
+        assert_eq!(state.language, crate::i18n::Language::Es);
+        assert_eq!(state.info.as_deref(), Some("idioma: es (Español)"));
+        state.execute_command("/language");
+        assert_eq!(state.info.as_deref(), Some("idioma: es (Español)"));
+        state.execute_command("/language klingon");
+        assert!(state
+            .messages
+            .last()
+            .unwrap()
+            .text()
+            .contains("idioma desconocido"));
+        state.execute_command("/language en");
+        assert_eq!(state.language, crate::i18n::Language::En);
+        assert_eq!(state.info.as_deref(), Some("language: en (English)"));
+        assert_eq!(state.language.t("status.idle"), "idle");
+    }
+
+    #[test]
+    fn screen_reader_mode_sets_high_contrast_and_announces_state() {
+        let mut state = TuiState::new();
+        state.screen_reader = false;
+        state.reduced_motion = false;
+        state.no_color = false;
+        state.language = crate::i18n::Language::En;
+        state.set_theme("forest");
+        state.execute_command("/screen-reader");
+        assert!(state.screen_reader);
+        assert!(state.reduced_motion);
+        assert_eq!(state.theme_name, "high-contrast");
+        assert_eq!(state.terminal_title(), "TippleTree · idle");
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(AppEvent::Delta("hi".to_string())));
+        assert_eq!(state.terminal_title(), "TippleTree · streaming");
+        state.apply(Event::App(AppEvent::MessageCompleted));
+        assert_eq!(
+            state.take_completion_notice().as_deref(),
+            Some("Reply ready")
+        );
+        assert_eq!(state.terminal_title(), "TippleTree · idle");
+        state.execute_command("/screen-reader");
+        assert!(!state.screen_reader);
+        assert_eq!(state.theme_name, "high-contrast");
+    }
+
+    #[test]
+    fn no_color_mode_renders_monochrome_theme_tokens() {
+        let mut state = TuiState::new();
+        state.no_color = true;
+        state.set_theme("forest");
+        assert_eq!(state.theme_name, "forest");
+        assert_eq!(state.theme.accent, crate::canvas::Color::Default);
+        assert_eq!(state.theme.background, crate::canvas::Color::Default);
+        state.no_color = false;
+        state.set_theme("forest");
+        assert_ne!(state.theme.accent, crate::canvas::Color::Default);
+    }
+
+    #[test]
     fn palette_lists_theme_editor_action() {
         let state = TuiState::new();
         let items = state.command_palette_items();
@@ -7593,6 +8302,9 @@ mod tests {
             model: "m".to_string(),
             messages: 2,
             updated_at: 10,
+            tags: Vec::new(),
+            pinned: false,
+            folder: None,
         }])));
         state.session_picker = Some(SessionPicker {
             selected: 1,
@@ -7666,6 +8378,81 @@ mod tests {
         assert!(copied.contains("tool output"));
         assert!(copied.contains("second block"));
         assert_eq!(state.take_clipboard(), None);
+    }
+
+    #[test]
+    fn session_picker_pin_tag_and_folder_edits_emit_effects() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::SessionsLoaded(vec![SessionEntry {
+            id: "s1".to_string(),
+            title: Some("Fix".to_string()),
+            model: "m".to_string(),
+            messages: 1,
+            updated_at: 10,
+            tags: vec!["bug".to_string()],
+            pinned: false,
+            folder: None,
+        }])));
+        state.session_picker = Some(SessionPicker {
+            selected: 1,
+            confirm_delete: false,
+        });
+        let effects = state.apply(key(KeyCode::Char('p')));
+        assert_eq!(
+            effects,
+            vec![Effect::SetSessionPinned {
+                id: "s1".to_string(),
+                pinned: true
+            }]
+        );
+        assert!(state.sessions[0].pinned);
+        state.apply(key(KeyCode::Char('t')));
+        assert_eq!(state.session_tagging.as_deref(), Some("bug"));
+        typed(&mut state, " shell");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(
+            effects,
+            vec![Effect::SetSessionTags {
+                id: "s1".to_string(),
+                tags: vec!["bug".to_string(), "shell".to_string()]
+            }]
+        );
+        state.apply(key(KeyCode::Char('f')));
+        typed(&mut state, "release");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(
+            effects,
+            vec![Effect::SetSessionFolder {
+                id: "s1".to_string(),
+                folder: Some("release".to_string())
+            }]
+        );
+        assert_eq!(state.sessions[0].folder.as_deref(), Some("release"));
+    }
+
+    #[test]
+    fn transcript_bookmarks_toggle_and_jump() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(AppEvent::Delta("first reply".to_string())));
+        state.apply(Event::App(AppEvent::MessageCompleted));
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(AppEvent::Delta("second reply".to_string())));
+        state.apply(Event::App(AppEvent::MessageCompleted));
+        state.apply(key(KeyCode::Tab));
+        let effects = state.apply(key(KeyCode::Char('b')));
+        assert!(matches!(
+            effects.first(),
+            Some(Effect::AddBookmark { message_index, label })
+                if *message_index == 1 && label.contains("second reply")
+        ));
+        assert_eq!(state.bookmarks, vec![1]);
+        let effects = state.apply(key(KeyCode::Char('B')));
+        assert!(effects.is_empty());
+        assert_eq!(state.jump_target, Some(1));
+        let effects = state.apply(key(KeyCode::Char('b')));
+        assert_eq!(effects, vec![Effect::RemoveBookmark { message_index: 1 }]);
+        assert!(state.bookmarks.is_empty());
     }
 
     #[test]
@@ -7826,6 +8613,9 @@ mod tests {
             model: "m".to_string(),
             messages: 2,
             updated_at: 10,
+            tags: Vec::new(),
+            pinned: false,
+            folder: None,
         }])));
         state.session_id = "abc".to_string();
         assert_eq!(state.session_title().as_deref(), Some("Fix compile"));
@@ -7865,6 +8655,9 @@ mod tests {
             model: "m".to_string(),
             messages: 2,
             updated_at: 10,
+            tags: Vec::new(),
+            pinned: false,
+            folder: None,
         }])));
         state.session_picker = Some(SessionPicker {
             selected: 1,
@@ -7925,6 +8718,11 @@ mod tests {
             vec![Effect::SetAgent("explore".to_string())]
         );
         assert_eq!(state.agent, "explore");
+        assert_eq!(
+            state.apply(Event::Key(ctrl_g)),
+            vec![Effect::SetAgent("testgen".to_string())]
+        );
+        assert_eq!(state.agent, "testgen");
         assert_eq!(
             state.apply(Event::Key(ctrl_g)),
             vec![Effect::SetAgent("general".to_string())]
@@ -8277,6 +9075,9 @@ mod tests {
             model: "m".to_string(),
             messages: 1,
             updated_at: 1,
+            tags: Vec::new(),
+            pinned: false,
+            folder: None,
         }])));
         assert_eq!(state.terminal_title(), "TippleTree · Cache pass");
     }
@@ -8502,6 +9303,9 @@ mod tests {
             model: "m".to_string(),
             messages: 2,
             updated_at: 10,
+            tags: Vec::new(),
+            pinned: false,
+            folder: None,
         }])));
         state.session_picker = Some(SessionPicker {
             selected: 0,
@@ -8580,6 +9384,9 @@ mod tests {
             model: "m".to_string(),
             messages: 2,
             updated_at: 10,
+            tags: Vec::new(),
+            pinned: false,
+            folder: None,
         }])));
         state.session_picker = Some(SessionPicker {
             selected: 1,
@@ -9726,7 +10533,7 @@ mod tests {
         let effects = state.apply(key(KeyCode::Char('y')));
         assert!(effects.is_empty());
         assert_eq!(state.session_tabs.len(), 1);
-        assert!(state.tab_close_confirm == false || state.status == Status::Idle);
+        assert!(!state.tab_close_confirm || state.status == Status::Idle);
     }
 
     #[test]

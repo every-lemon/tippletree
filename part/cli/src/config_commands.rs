@@ -174,6 +174,24 @@ pub fn validate_config(
     }
 
     if !matches!(
+        config.secrets.provider.trim().to_ascii_lowercase().as_str(),
+        "" | "auto" | "off" | "none" | "op" | "1password" | "onepassword" | "bw" | "bitwarden"
+    ) {
+        issues.push(ConfigIssue::error(
+            "secrets.provider",
+            format!(
+                "unknown secret manager `{}` (use auto, onepassword, bitwarden, or off)",
+                config.secrets.provider
+            ),
+        ));
+    }
+    for (provider, reference) in &config.secrets.refs {
+        if let Err(err) = tipple_config::parse_reference(reference) {
+            issues.push(ConfigIssue::error(format!("secrets.refs.{provider}"), err));
+        }
+    }
+
+    if !matches!(
         config.local.runtime.trim().to_ascii_lowercase().as_str(),
         "" | "auto" | "ollama" | "llamacpp" | "llama-cpp" | "llama.cpp" | "llama-server" | "llama"
     ) {
@@ -421,6 +439,63 @@ pub fn validate_config(
                 config.general.theme,
                 themes.join(", ")
             ),
+        ));
+    }
+
+    let remote_target = config.remote.target.trim().to_ascii_lowercase();
+    if !matches!(
+        remote_target.as_str(),
+        "local" | "docker" | "devcontainer" | "ssh"
+    ) {
+        issues.push(ConfigIssue::error(
+            "remote.target",
+            format!(
+                "unknown target `{}` (expected local, docker, devcontainer, or ssh)",
+                config.remote.target
+            ),
+        ));
+    }
+    if remote_target == "docker" {
+        let has_image = config
+            .remote
+            .docker
+            .image
+            .as_deref()
+            .map(|value| !value.trim().is_empty())
+            .unwrap_or(false);
+        let has_container = config
+            .remote
+            .docker
+            .container
+            .as_deref()
+            .map(|value| !value.trim().is_empty())
+            .unwrap_or(false);
+        if !has_image && !has_container {
+            issues.push(ConfigIssue::error(
+                "remote.docker.image",
+                "docker target needs remote.docker.image or remote.docker.container",
+            ));
+        }
+    }
+    if remote_target == "ssh" {
+        let has_host = config
+            .remote
+            .ssh
+            .host
+            .as_deref()
+            .map(|value| !value.trim().is_empty())
+            .unwrap_or(false);
+        if !has_host {
+            issues.push(ConfigIssue::error(
+                "remote.ssh.host",
+                "ssh target needs remote.ssh.host",
+            ));
+        }
+    }
+    if config.remote.docker.workdir.trim().is_empty() {
+        issues.push(ConfigIssue::error(
+            "remote.docker.workdir",
+            "container working directory must not be empty",
         ));
     }
 
@@ -686,6 +761,119 @@ pub fn apply_config_set(
                 Ok(format!("general.theme = {theme}"))
             }
         }
+        "remote.target" => {
+            let lowered = value.to_ascii_lowercase();
+            if !matches!(
+                lowered.as_str(),
+                "local" | "docker" | "devcontainer" | "ssh"
+            ) {
+                Err(format!(
+                    "remote.target: expected local, docker, devcontainer, or ssh, got `{value}`"
+                ))
+            } else {
+                config.remote.target = lowered.clone();
+                Ok(format!("remote.target = {lowered}"))
+            }
+        }
+        "remote.workspace" => {
+            if is_unset(value) {
+                config.remote.workspace = None;
+                Ok("remote.workspace = (unset)".to_string())
+            } else {
+                config.remote.workspace = Some(value.to_string());
+                Ok(format!("remote.workspace = {value}"))
+            }
+        }
+        "remote.docker.image" => {
+            if is_unset(value) {
+                config.remote.docker.image = None;
+                Ok("remote.docker.image = (unset)".to_string())
+            } else {
+                config.remote.docker.image = Some(value.to_string());
+                Ok(format!("remote.docker.image = {value}"))
+            }
+        }
+        "remote.docker.container" => {
+            if is_unset(value) {
+                config.remote.docker.container = None;
+                Ok("remote.docker.container = (unset)".to_string())
+            } else {
+                config.remote.docker.container = Some(value.to_string());
+                Ok(format!("remote.docker.container = {value}"))
+            }
+        }
+        "remote.docker.workdir" => {
+            if value.trim().is_empty() {
+                Err("remote.docker.workdir: must not be empty".to_string())
+            } else {
+                config.remote.docker.workdir = value.to_string();
+                Ok(format!("remote.docker.workdir = {value}"))
+            }
+        }
+        "remote.docker.network" => {
+            if is_unset(value) {
+                config.remote.docker.network = None;
+                Ok("remote.docker.network = (unset)".to_string())
+            } else {
+                config.remote.docker.network = Some(value.to_string());
+                Ok(format!("remote.docker.network = {value}"))
+            }
+        }
+        "remote.ssh.host" => {
+            if is_unset(value) {
+                config.remote.ssh.host = None;
+                Ok("remote.ssh.host = (unset)".to_string())
+            } else {
+                config.remote.ssh.host = Some(value.to_string());
+                Ok(format!("remote.ssh.host = {value}"))
+            }
+        }
+        "remote.ssh.user" => {
+            if is_unset(value) {
+                config.remote.ssh.user = None;
+                Ok("remote.ssh.user = (unset)".to_string())
+            } else {
+                config.remote.ssh.user = Some(value.to_string());
+                Ok(format!("remote.ssh.user = {value}"))
+            }
+        }
+        "remote.ssh.port" => {
+            if is_unset(value) {
+                config.remote.ssh.port = None;
+                Ok("remote.ssh.port = (unset)".to_string())
+            } else {
+                let port: u16 = value.trim().parse().map_err(|_| {
+                    format!("remote.ssh.port: expected a port number, got `{value}`")
+                })?;
+                if port == 0 {
+                    return Err("remote.ssh.port: must be between 1 and 65535".to_string());
+                }
+                config.remote.ssh.port = Some(port);
+                Ok(format!("remote.ssh.port = {port}"))
+            }
+        }
+        "remote.ssh.identity" => {
+            if is_unset(value) {
+                config.remote.ssh.identity = None;
+                Ok("remote.ssh.identity = (unset)".to_string())
+            } else {
+                config.remote.ssh.identity = Some(value.to_string());
+                Ok(format!("remote.ssh.identity = {value}"))
+            }
+        }
+        "remote.ssh.remote_root" => {
+            if value.trim().is_empty() {
+                Err("remote.ssh.remote_root: must not be empty".to_string())
+            } else {
+                config.remote.ssh.remote_root = value.to_string();
+                Ok(format!("remote.ssh.remote_root = {value}"))
+            }
+        }
+        "remote.ssh.sync" => {
+            let parsed = parse_bool(key, value)?;
+            config.remote.ssh.sync = parsed;
+            Ok(format!("remote.ssh.sync = {parsed}"))
+        }
         "semantic_search.backend" => {
             let lowered = value.to_ascii_lowercase();
             if !matches!(lowered.as_str(), "auto" | "fallback" | "ollama" | "openai") {
@@ -841,6 +1029,27 @@ pub fn apply_config_set(
             config.compaction.keep_recent_turns = parsed;
             Ok(format!("compaction.keep_recent_turns = {parsed}"))
         }
+        "policy.preset" => {
+            let parsed = tipple_config::PolicyPreset::parse(value)
+                .ok_or_else(|| format!("invalid value for {key}: use strict, balanced, or yolo"))?;
+            config.policy.preset = parsed;
+            Ok(format!("policy.preset = {}", parsed.label()))
+        }
+        "audit.enabled" => {
+            let parsed = parse_bool(key, value)?;
+            config.audit.enabled = parsed;
+            Ok(format!("audit.enabled = {parsed}"))
+        }
+        "audit.path" => {
+            let trimmed = value.trim();
+            if trimmed.is_empty() {
+                config.audit.path = None;
+                Ok("audit.path = (unset)".to_string())
+            } else {
+                config.audit.path = Some(trimmed.to_string());
+                Ok(format!("audit.path = {trimmed}"))
+            }
+        }
         "subagents.enabled" => {
             let parsed = parse_bool(key, value)?;
             config.subagents.enabled = parsed;
@@ -957,6 +1166,11 @@ pub fn apply_config_set(
             let parsed = parse_bool(key, value)?;
             config.ci_watch.enabled = parsed;
             Ok(format!("ci_watch.enabled = {parsed}"))
+        }
+        "telemetry.enabled" => {
+            let parsed = parse_bool(key, value)?;
+            config.telemetry.enabled = parsed;
+            Ok(format!("telemetry.enabled = {parsed}"))
         }
         "safe_mode.enabled" => {
             let parsed = parse_bool(key, value)?;
@@ -1431,6 +1645,29 @@ mod tests {
         assert!(joined.contains("error: general.update_channel:"));
         assert!(joined.contains("error: general.editor: editor program"));
         assert!(has_errors(&issues));
+    }
+
+    #[test]
+    fn validation_checks_secret_manager_settings() {
+        let mut config = Config::default();
+        config.secrets.provider = "vault".to_string();
+        config.secrets.refs.insert(
+            "anthropic".to_string(),
+            "op://Private/Anthropic/credential".to_string(),
+        );
+        config
+            .secrets
+            .refs
+            .insert("openai".to_string(), "plain-token".to_string());
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        let joined = issues
+            .iter()
+            .map(ConfigIssue::line)
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(joined.contains("error: secrets.provider: unknown secret manager"));
+        assert!(joined.contains("error: secrets.refs.openai: unsupported secret reference"));
+        assert!(!joined.contains("secrets.refs.anthropic"));
     }
 
     #[test]

@@ -15,21 +15,12 @@ pub enum DiffOp {
     Added,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct DiffOptions {
     #[serde(default)]
     pub include_thinking: bool,
     #[serde(default)]
     pub ignore_whitespace: bool,
-}
-
-impl Default for DiffOptions {
-    fn default() -> Self {
-        Self {
-            include_thinking: false,
-            ignore_whitespace: false,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -458,8 +449,14 @@ mod tests {
             cwd: "/work".to_string(),
             model: "mock-model".to_string(),
             parent_id: None,
+            origin_id: None,
+            label: None,
             title: Some("same task".to_string()),
             agent_mode: None,
+            tags: Vec::new(),
+            pinned: false,
+            folder: None,
+            bookmarks: Vec::new(),
             messages,
             todos: Vec::new(),
             usage: TokenUsage::default(),

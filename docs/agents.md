@@ -39,9 +39,37 @@ You review code changes. Focus on correctness, regressions, and tests.
 | `mode` | no | `primary` or `subagent` (default `subagent`) |
 | `permissions` | no | per-tool `allow` / `ask` / `deny` overrides |
 
-The body is appended to the system prompt. Built-in agents are `general`
-(full access), `plan` (read-only planning), and `explore` (read-only
-exploration).
+The body is appended to the system prompt. `role` is an optional default model
+role hint shown by `tipple agent show`.
+
+### Built-in agents
+
+TippleTree embeds these presets in the binary; `tipple agent list` marks their
+source as `builtin` (user agents show their file path):
+
+| Agent | Mode | Tools / posture | Purpose |
+| --- | --- | --- | --- |
+| `general` | primary | all tools, ask before shell | default full-tool coding agent |
+| `build` | primary | all tools, ask before shell | implementation work |
+| `plan` | subagent | read-only, write/edit/apply_patch/shell deny | explores and writes a plan |
+| `explore` | subagent | read-only, write/edit/apply_patch/shell deny | codebase search and report |
+| `debug` | primary | debugger, cargo, shell ask | reproduce, bisect, instrument, fix, regression test |
+| `review` | primary | read-only, git diff/status/log | critic with severities and file:line |
+| `test` | primary | read/glob/grep/write/edit/shell, writes ask | tests and coverage, no production changes without asking |
+| `testgen` | subagent | all tools | coverage-guided test generation driven by `tipple testgen` |
+| `docs` | primary | read/write/edit, shell deny | docs, changelog, comments |
+| `refactor` | primary | edit/ast tools, shell ask | behaviour-preserving small steps |
+| `git` | primary | git tools only, write/edit/shell deny | commits, branches, PRs, rebases |
+| `security` | primary | read/scan/web, write/edit/shell deny (shell ask) | defensive audit: CVEs, secrets, unsafe input |
+| `explain` | primary | read-only | onboarding and architecture explanations |
+| `perf` | primary | shell/cargo/lint, edits ask | profiling and measured optimisations |
+| `migrate` | primary | edits and cargo, shell ask | framework/edition/dependency upgrades |
+
+A user-level file in `~/.config/tippletree/agents/` or
+`.tippletree/agents/` with the same name overrides the built-in preset
+(project wins over global). `tipple agent show <name>` reports `source: builtin`
+or the user file path, plus the tool allowlist, permissions, model role, and
+prompt.
 
 Manage and inspect agents:
 

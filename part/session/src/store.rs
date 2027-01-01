@@ -43,10 +43,18 @@ fn validate_id(id: &str) -> Result<(), SessionError> {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionBookmark {
+    pub message_index: usize,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionTodo {
     pub id: String,
     pub content: String,
     pub status: String,
+    #[serde(default)]
+    pub depends_on: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -56,6 +64,8 @@ pub struct SessionMeta {
     pub cwd: String,
     pub model: String,
     pub parent_id: Option<String>,
+    pub origin_id: Option<String>,
+    pub label: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -157,6 +167,10 @@ enum RawLine {
         parent_id: Option<String>,
         #[serde(default)]
         title: Option<String>,
+        #[serde(default)]
+        origin_id: Option<String>,
+        #[serde(default)]
+        label: Option<String>,
     },
     Message {
         ts: u64,
@@ -190,12 +204,34 @@ pub struct SessionState {
     pub cwd: String,
     pub model: String,
     pub parent_id: Option<String>,
+    pub origin_id: Option<String>,
+    pub label: Option<String>,
     pub title: Option<String>,
     pub agent_mode: Option<String>,
+    pub tags: Vec<String>,
+    pub pinned: bool,
+    pub folder: Option<String>,
+    pub bookmarks: Vec<SessionBookmark>,
     pub messages: Vec<Message>,
     pub todos: Vec<SessionTodo>,
     pub usage: TokenUsage,
     pub cost_usd: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionTurn {
+    pub index: usize,
+    pub ts: u64,
+    pub preview: String,
+    pub messages: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RewindOutcome {
+    pub kept_turns: usize,
+    pub removed_turns: usize,
+    pub removed_messages: usize,
+    pub cutoff_ts: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -219,8 +255,22 @@ pub struct SessionSummary {
     pub cwd: String,
     pub model: String,
     pub parent_id: Option<String>,
+    pub origin_id: Option<String>,
+    pub label: Option<String>,
     pub title: Option<String>,
+    pub tags: Vec<String>,
+    pub pinned: bool,
+    pub folder: Option<String>,
     pub message_count: usize,
+}
+
+#[derive(Debug, Clone)]
+pub struct SessionFork {
+    pub session: Session,
+    pub origin_id: String,
+    pub at_turn: usize,
+    pub kept_messages: usize,
+    pub label: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -323,6 +373,8 @@ impl SessionStore {
             cwd: cwd.into(),
             model: model.into(),
             parent_id,
+            origin_id: None,
+            label: None,
         };
         let header = RawLine::Meta {
             id: meta.id.clone(),
@@ -331,6 +383,8 @@ impl SessionStore {
             model: meta.model.clone(),
             parent_id: meta.parent_id.clone(),
             title: None,
+            origin_id: None,
+            label: None,
         };
         let mut line =
             serde_json::to_string(&header).map_err(|err| SessionError::Parse(err.to_string()))?;
@@ -348,6 +402,122 @@ impl SessionStore {
             store: self.clone(),
             meta,
         })
+    }
+
+    pub fn fork_session(
+        &self,
+        id: &str,
+        at_turn: Option<usize>,
+        label: Option<&str>,
+    ) -> Result<SessionFork, SessionError> {
+        validate_id(id)?;
+        let state = self.load(id)?;
+        let user_turns = state
+            .messages
+            .iter()
+            .filter(|message| message.role == Role::User)
+            .count();
+        let keep_turns = at_turn.unwrap_or(user_turns);
+        if keep_turns == 0 || keep_turns > user_turns {
+            return Err(SessionError::InvalidFork(format!(
+                "cannot fork at turn {keep_turns}: session has {user_turns} user turn(s)"
+            )));
+        }
+        let mut cutoff = state.messages.len();
+        if at_turn.is_some() {
+            let mut seen = 0usize;
+            for (index, message) in state.messages.iter().enumerate() {
+                if message.role == Role::User {
+                    seen += 1;
+                    if seen == keep_turns + 1 {
+                        cutoff = index;
+                        break;
+                    }
+                }
+            }
+        }
+        let kept = state.messages[..cutoff].to_vec();
+        let fork_id = next_id();
+        validate_id(&fork_id)?;
+        fs::create_dir_all(&self.root).map_err(|err| SessionError::Io(err.to_string()))?;
+        let label_text = label
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| {
+                format!(
+                    "fork-{}",
+                    self.forks_of(id).map(|f| f.len()).unwrap_or(0) + 1
+                )
+            });
+        let created_at = now_millis();
+        let header = RawLine::Meta {
+            id: fork_id.clone(),
+            created_at,
+            cwd: state.cwd.clone(),
+            model: state.model.clone(),
+            parent_id: None,
+            title: Some(label_text.clone()),
+            origin_id: Some(id.to_string()),
+            label: Some(label_text.clone()),
+        };
+        let mut line =
+            serde_json::to_string(&header).map_err(|err| SessionError::Parse(err.to_string()))?;
+        line.push('\n');
+        let path = self.session_path(&fork_id);
+        let mut file = OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&path)
+            .map_err(|err| SessionError::Io(err.to_string()))?;
+        file.write_all(line.as_bytes())
+            .map_err(|err| SessionError::Io(err.to_string()))?;
+        file.sync_data()
+            .map_err(|err| SessionError::Io(err.to_string()))?;
+        let fork = Session {
+            store: self.clone(),
+            meta: SessionMeta {
+                id: fork_id.clone(),
+                created_at,
+                cwd: state.cwd.clone(),
+                model: state.model.clone(),
+                parent_id: None,
+                origin_id: Some(id.to_string()),
+                label: Some(label_text.clone()),
+            },
+        };
+        for message in &kept {
+            fork.append_message(message)?;
+        }
+        if let Some(mode) = &state.agent_mode {
+            fork.set_agent_mode(mode)?;
+        }
+        let parent = self.open(id)?;
+        parent.append_event(&SessionEvent::custom(
+            "fork",
+            serde_json::json!({
+                "child_id": fork_id,
+                "at_turn": keep_turns,
+                "label": label_text
+            }),
+        ))?;
+        Ok(SessionFork {
+            session: fork,
+            origin_id: id.to_string(),
+            at_turn: keep_turns,
+            kept_messages: kept.len(),
+            label: label_text,
+        })
+    }
+
+    pub fn forks_of(&self, id: &str) -> Result<Vec<SessionSummary>, SessionError> {
+        let mut forks: Vec<SessionSummary> = self
+            .list()?
+            .into_iter()
+            .filter(|summary| summary.origin_id.as_deref() == Some(id))
+            .collect();
+        forks.sort_by(|left, right| left.created_at.cmp(&right.created_at));
+        Ok(forks)
     }
 
     pub fn load(&self, id: &str) -> Result<SessionState, SessionError> {
@@ -378,6 +548,8 @@ impl SessionStore {
                 cwd: state.cwd,
                 model: state.model,
                 parent_id: state.parent_id,
+                origin_id: state.origin_id,
+                label: state.label,
             },
         })
     }
@@ -422,15 +594,21 @@ impl SessionStore {
                     cwd: state.cwd,
                     model: state.model,
                     parent_id: state.parent_id,
+                    origin_id: state.origin_id,
+                    label: state.label,
                     title: state.title,
+                    tags: state.tags,
+                    pinned: state.pinned,
+                    folder: state.folder,
                     message_count: state.messages.len(),
                 });
             }
         }
         summaries.sort_by(|left, right| {
             right
-                .updated_at
-                .cmp(&left.updated_at)
+                .pinned
+                .cmp(&left.pinned)
+                .then_with(|| right.updated_at.cmp(&left.updated_at))
                 .then_with(|| left.id.cmp(&right.id))
         });
         Ok(summaries)
@@ -507,6 +685,24 @@ impl SessionStore {
 
     pub fn export_markdown_to(&self, id: &str, path: &Path) -> Result<(), SessionError> {
         let contents = self.export_markdown(id)?;
+        write_export(path, &contents)
+    }
+
+    pub fn export_cast(&self, id: &str) -> Result<String, SessionError> {
+        validate_id(id)?;
+        let path = self.session_path(id);
+        let contents = match fs::read_to_string(&path) {
+            Ok(contents) => contents,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                return Err(SessionError::NotFound(id.to_string()))
+            }
+            Err(err) => return Err(SessionError::Io(err.to_string())),
+        };
+        Ok(crate::cast::render_cast(&contents, id))
+    }
+
+    pub fn export_cast_to(&self, id: &str, path: &Path) -> Result<(), SessionError> {
+        let contents = self.export_cast(id)?;
         write_export(path, &contents)
     }
 
@@ -698,6 +894,20 @@ fn render_markdown(state: &SessionState) -> String {
     output
 }
 
+fn turn_preview(text: &str) -> String {
+    let line = text
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("");
+    let single: String = line.chars().take(60).collect();
+    if text.lines().count() > 1 || line.chars().count() > 60 {
+        format!("{single}…")
+    } else {
+        single
+    }
+}
+
 fn sanitize_message(message: &Message) -> Message {
     let content = message
         .content
@@ -723,6 +933,10 @@ fn parse_state(id: &str, contents: &str) -> Result<SessionState, SessionError> {
     let mut cost_usd: Option<f64> = None;
     let mut title: Option<String> = None;
     let mut agent_mode: Option<String> = None;
+    let mut tags: Vec<String> = Vec::new();
+    let mut pinned = false;
+    let mut folder: Option<String> = None;
+    let mut bookmarks: Vec<SessionBookmark> = Vec::new();
     let mut todos: Vec<SessionTodo> = Vec::new();
     let mut updated_at = 0u64;
     for line in lines.iter() {
@@ -734,6 +948,8 @@ fn parse_state(id: &str, contents: &str) -> Result<SessionState, SessionError> {
                 model,
                 parent_id,
                 title: header_title,
+                origin_id: header_origin,
+                label: header_label,
             }) => {
                 if meta.is_none() {
                     meta = Some(SessionMeta {
@@ -742,9 +958,16 @@ fn parse_state(id: &str, contents: &str) -> Result<SessionState, SessionError> {
                         cwd,
                         model,
                         parent_id,
+                        origin_id: header_origin.clone(),
+                        label: header_label.clone(),
                     });
                     if let Some(header_title) = header_title {
                         title = Some(header_title);
+                    }
+                    if let Some(value) = header_label {
+                        if title.is_none() {
+                            title = Some(value);
+                        }
                     }
                     updated_at = created_at;
                 }
@@ -783,6 +1006,54 @@ fn parse_state(id: &str, contents: &str) -> Result<SessionState, SessionError> {
                         }
                     }
                 }
+                if name == "tags" {
+                    tags = data
+                        .get("tags")
+                        .and_then(Value::as_array)
+                        .map(|items| {
+                            items
+                                .iter()
+                                .filter_map(Value::as_str)
+                                .map(str::trim)
+                                .filter(|tag| !tag.is_empty())
+                                .map(str::to_string)
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                }
+                if name == "pinned" {
+                    if let Some(value) = data.get("pinned").and_then(Value::as_bool) {
+                        pinned = value;
+                    }
+                }
+                if name == "folder" {
+                    folder = data
+                        .get("folder")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|folder| !folder.is_empty())
+                        .map(str::to_string);
+                }
+                if name == "bookmark" {
+                    if let Some(index) = data.get("message_index").and_then(Value::as_u64) {
+                        let label = data
+                            .get("label")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                            .trim()
+                            .to_string();
+                        bookmarks.retain(|item| item.message_index != index as usize);
+                        bookmarks.push(SessionBookmark {
+                            message_index: index as usize,
+                            label,
+                        });
+                    }
+                }
+                if name == "bookmark_remove" {
+                    if let Some(index) = data.get("message_index").and_then(Value::as_u64) {
+                        bookmarks.retain(|item| item.message_index != index as usize);
+                    }
+                }
             }
             Ok(RawLine::Todos { ts, items }) => {
                 updated_at = updated_at.max(ts);
@@ -806,8 +1077,14 @@ fn parse_state(id: &str, contents: &str) -> Result<SessionState, SessionError> {
         cwd: meta.cwd,
         model: meta.model,
         parent_id: meta.parent_id,
+        origin_id: meta.origin_id,
+        label: meta.label,
         title,
         agent_mode,
+        tags,
+        pinned,
+        folder,
+        bookmarks,
         messages,
         todos,
         usage,
@@ -974,6 +1251,109 @@ impl Session {
         Ok(removed)
     }
 
+    pub fn turns(&self) -> Result<Vec<SessionTurn>, SessionError> {
+        let contents =
+            fs::read_to_string(self.path()).map_err(|err| SessionError::Io(err.to_string()))?;
+        let mut turns: Vec<SessionTurn> = Vec::new();
+        for line in contents.lines() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let value: Value =
+                serde_json::from_str(line).map_err(|err| SessionError::Io(err.to_string()))?;
+            if value.get("type").and_then(Value::as_str) != Some("message") {
+                continue;
+            }
+            let Some(raw) = value.get("message") else {
+                continue;
+            };
+            let Ok(message) = serde_json::from_value::<Message>(raw.clone()) else {
+                continue;
+            };
+            let ts = value.get("ts").and_then(Value::as_u64).unwrap_or(0);
+            if message.role == Role::User {
+                turns.push(SessionTurn {
+                    index: turns.len() + 1,
+                    ts,
+                    preview: turn_preview(&message.text()),
+                    messages: 1,
+                });
+            } else if let Some(turn) = turns.last_mut() {
+                turn.messages += 1;
+            }
+        }
+        Ok(turns)
+    }
+
+    pub fn rewind_to_turn(&self, keep_turns: usize) -> Result<RewindOutcome, SessionError> {
+        let path = self.path();
+        let contents =
+            fs::read_to_string(&path).map_err(|err| SessionError::Io(err.to_string()))?;
+        let mut kept: Vec<String> = Vec::new();
+        let mut message_index = 0usize;
+        let mut user_count = 0usize;
+        let mut cut: Option<usize> = None;
+        let mut cutoff_ts: Option<u64> = None;
+        let mut removed_messages = 0usize;
+        let mut removed_turns = 0usize;
+        for line in contents.lines() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let value: Value =
+                serde_json::from_str(line).map_err(|err| SessionError::Io(err.to_string()))?;
+            let is_message = value.get("type").and_then(Value::as_str) == Some("message");
+            if !is_message {
+                kept.push(line.to_string());
+                continue;
+            }
+            let is_user = value.pointer("/message/role").and_then(Value::as_str) == Some("user");
+            if cut.is_none() && (keep_turns == 0 || (is_user && user_count == keep_turns)) {
+                cut = Some(message_index);
+                cutoff_ts = value.get("ts").and_then(Value::as_u64);
+            }
+            message_index += 1;
+            if cut.is_some() {
+                removed_messages += 1;
+                if is_user {
+                    removed_turns += 1;
+                }
+                continue;
+            }
+            if is_user {
+                user_count += 1;
+            }
+            kept.push(line.to_string());
+        }
+        if removed_messages == 0 {
+            return Ok(RewindOutcome {
+                kept_turns: user_count,
+                removed_turns: 0,
+                removed_messages: 0,
+                cutoff_ts: None,
+            });
+        }
+        let mut rewritten = kept.join("\n");
+        rewritten.push('\n');
+        fs::write(&path, rewritten).map_err(|err| SessionError::Io(err.to_string()))?;
+        self.append_event(&SessionEvent::custom(
+            "session_rewind",
+            serde_json::json!({
+                "kept_turns": user_count,
+                "removed_turns": removed_turns,
+                "removed_messages": removed_messages,
+                "cutoff_ts": cutoff_ts,
+            }),
+        ))?;
+        self.store.refresh_index_session(&self.meta.id);
+        Ok(RewindOutcome {
+            kept_turns: user_count,
+            removed_turns,
+            removed_messages,
+            cutoff_ts,
+        })
+    }
+
     pub fn set_todos(&self, items: &[SessionTodo]) -> Result<(), SessionError> {
         self.append_event(&SessionEvent::todos(items.to_vec()))
     }
@@ -999,6 +1379,49 @@ impl Session {
 
     pub fn title(&self) -> Result<Option<String>, SessionError> {
         Ok(self.state()?.title)
+    }
+
+    pub fn set_tags(&self, tags: &[String]) -> Result<(), SessionError> {
+        let mut clean: Vec<String> = Vec::new();
+        for tag in tags {
+            let tag = tag.trim().trim_start_matches('#').to_string();
+            if !tag.is_empty() && !clean.iter().any(|existing| existing == &tag) {
+                clean.push(tag);
+            }
+        }
+        self.append_event(&SessionEvent::custom(
+            "tags",
+            serde_json::json!({"tags": clean}),
+        ))
+    }
+
+    pub fn set_pinned(&self, pinned: bool) -> Result<(), SessionError> {
+        self.append_event(&SessionEvent::custom(
+            "pinned",
+            serde_json::json!({"pinned": pinned}),
+        ))
+    }
+
+    pub fn set_folder(&self, folder: Option<&str>) -> Result<(), SessionError> {
+        let folder = folder.map(str::trim).filter(|value| !value.is_empty());
+        self.append_event(&SessionEvent::custom(
+            "folder",
+            serde_json::json!({"folder": folder}),
+        ))
+    }
+
+    pub fn add_bookmark(&self, message_index: usize, label: &str) -> Result<(), SessionError> {
+        self.append_event(&SessionEvent::custom(
+            "bookmark",
+            serde_json::json!({"message_index": message_index, "label": label.trim()}),
+        ))
+    }
+
+    pub fn remove_bookmark(&self, message_index: usize) -> Result<(), SessionError> {
+        self.append_event(&SessionEvent::custom(
+            "bookmark_remove",
+            serde_json::json!({"message_index": message_index}),
+        ))
     }
 
     pub fn store(&self) -> &SessionStore {
@@ -1392,11 +1815,13 @@ mod tests {
                     id: "1".to_string(),
                     content: "write tests".to_string(),
                     status: "in_progress".to_string(),
+                    depends_on: Vec::new(),
                 },
                 SessionTodo {
                     id: "2".to_string(),
                     content: "ship".to_string(),
                     status: "pending".to_string(),
+                    depends_on: Vec::new(),
                 },
             ])
             .unwrap();
@@ -1469,6 +1894,49 @@ mod tests {
     }
 
     #[test]
+    fn tags_pins_folders_and_bookmarks_persist() {
+        let dir = TestDir::new("metadata");
+        let store = SessionStore::new(&dir.path);
+        let first = store.create("/repo", "model").unwrap();
+        let first_id = first.id().to_string();
+        first
+            .set_tags(&[
+                "#bug".to_string(),
+                "bug".to_string(),
+                "".to_string(),
+                "ui".to_string(),
+            ])
+            .unwrap();
+        first.set_pinned(true).unwrap();
+        first.set_folder(Some("release")).unwrap();
+        first.add_bookmark(2, "reply two").unwrap();
+        first.add_bookmark(0, "first").unwrap();
+        let second = store.create("/repo", "model").unwrap();
+        second.set_tags(&["ui".to_string()]).unwrap();
+        let state = store.load(&first_id).unwrap();
+        assert_eq!(state.tags, vec!["bug".to_string(), "ui".to_string()]);
+        assert!(state.pinned);
+        assert_eq!(state.folder.as_deref(), Some("release"));
+        assert_eq!(state.bookmarks.len(), 2);
+        assert_eq!(state.bookmarks[1].message_index, 0);
+        let summaries = store.list().unwrap();
+        assert_eq!(summaries[0].id, first_id);
+        assert!(summaries[0].pinned);
+        assert_eq!(summaries[0].folder.as_deref(), Some("release"));
+        assert_eq!(summaries[0].tags, vec!["bug".to_string(), "ui".to_string()]);
+        first.remove_bookmark(2).unwrap();
+        first.set_folder(None).unwrap();
+        first.set_pinned(false).unwrap();
+        first.set_tags(&[]).unwrap();
+        let state = store.load(&first_id).unwrap();
+        assert_eq!(state.bookmarks.len(), 1);
+        assert_eq!(state.bookmarks[0].message_index, 0);
+        assert!(state.folder.is_none());
+        assert!(!state.pinned);
+        assert!(state.tags.is_empty());
+    }
+
+    #[test]
     fn truncate_user_messages_removes_target_turn_and_later() {
         let dir = TestDir::new("truncate-users");
         let store = SessionStore::new(&dir.path);
@@ -1496,5 +1964,224 @@ mod tests {
         assert_eq!(state.messages[1].text(), "reply one");
         assert_eq!(session.truncate_user_messages(0).unwrap(), 2);
         assert!(store.load(&id).unwrap().messages.is_empty());
+    }
+
+    #[test]
+    fn turns_list_and_rewind_keeps_earlier_turns() {
+        let dir = TestDir::new("rewind");
+        let store = SessionStore::new(&dir.path);
+        let session = store.create("/repo", "model").unwrap();
+        let id = session.id().to_string();
+        let base = 1_700_000_000_000u64;
+        session
+            .append_event(&SessionEvent::message(Message::user("first task")).with_ts(base + 1_000))
+            .unwrap();
+        session
+            .append_event(
+                &SessionEvent::message(Message::new(
+                    Role::Assistant,
+                    vec![Content::text("first reply")],
+                ))
+                .with_ts(base + 2_000),
+            )
+            .unwrap();
+        session
+            .append_event(
+                &SessionEvent::message(Message::user("second task\nwith details"))
+                    .with_ts(base + 3_000),
+            )
+            .unwrap();
+        session
+            .append_event(
+                &SessionEvent::message(Message::new(
+                    Role::Assistant,
+                    vec![Content::text("second reply")],
+                ))
+                .with_ts(base + 4_000),
+            )
+            .unwrap();
+        session
+            .append_event(&SessionEvent::message(Message::user("third task")).with_ts(base + 5_000))
+            .unwrap();
+        let turns = session.turns().unwrap();
+        assert_eq!(turns.len(), 3);
+        assert_eq!(turns[0].index, 1);
+        assert_eq!(turns[0].preview, "first task");
+        assert_eq!(turns[0].messages, 2);
+        assert_eq!(turns[0].ts, base + 1_000);
+        assert_eq!(turns[1].preview, "second task…");
+        assert_eq!(turns[2].messages, 1);
+        let outcome = session.rewind_to_turn(1).unwrap();
+        assert_eq!(outcome.kept_turns, 1);
+        assert_eq!(outcome.removed_turns, 2);
+        assert_eq!(outcome.removed_messages, 3);
+        assert_eq!(outcome.cutoff_ts, Some(base + 3_000));
+        let state = store.load(&id).unwrap();
+        assert_eq!(state.messages.len(), 2);
+        assert_eq!(state.messages[0].text(), "first task");
+        assert_eq!(state.messages[1].text(), "first reply");
+        let contents = fs::read_to_string(session.path()).unwrap();
+        assert!(contents.contains("session_rewind"));
+        let outcome = session.rewind_to_turn(5).unwrap();
+        assert_eq!(outcome.removed_messages, 0);
+        assert!(outcome.cutoff_ts.is_none());
+        let outcome = session.rewind_to_turn(0).unwrap();
+        assert_eq!(outcome.kept_turns, 0);
+        assert_eq!(outcome.removed_messages, 2);
+        assert!(store.load(&id).unwrap().messages.is_empty());
+    }
+}
+
+pub fn last_assistant_text(state: &SessionState) -> Option<String> {
+    state
+        .messages
+        .iter()
+        .rev()
+        .find(|message| message.role == Role::Assistant)
+        .map(Message::text)
+        .map(|text| text.trim().to_string())
+        .filter(|text| !text.is_empty())
+}
+
+pub fn changed_files(state: &SessionState) -> Vec<String> {
+    let mut files: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    for message in &state.messages {
+        for block in &message.content {
+            if let tipple_provider::Content::ToolUse { name, input, .. } = block {
+                if !matches!(name.as_str(), "write" | "edit" | "apply_patch") {
+                    continue;
+                }
+                if let Some(path) = input.get("path").and_then(Value::as_str) {
+                    files.insert(path.to_string());
+                } else if let Some(patch) = input
+                    .get("input")
+                    .or_else(|| input.get("patch"))
+                    .and_then(Value::as_str)
+                {
+                    for line in patch.lines() {
+                        if let Some(rest) = line
+                            .strip_prefix("*** Update File: ")
+                            .or_else(|| line.strip_prefix("*** Add File: "))
+                            .or_else(|| line.strip_prefix("*** Delete File: "))
+                        {
+                            files.insert(rest.trim().to_string());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    files.into_iter().collect()
+}
+
+#[cfg(test)]
+mod fork_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tipple_provider::Content;
+
+    static FORK_DIRS: AtomicUsize = AtomicUsize::new(0);
+
+    struct TestDir {
+        path: PathBuf,
+    }
+
+    impl TestDir {
+        fn new(label: &str) -> Self {
+            let id = FORK_DIRS.fetch_add(1, Ordering::SeqCst);
+            let path = std::env::temp_dir().join(format!(
+                "tipple-session-fork-{label}-{}-{id}",
+                std::process::id()
+            ));
+            let _ = fs::remove_dir_all(&path);
+            fs::create_dir_all(&path).unwrap();
+            Self { path }
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.path);
+        }
+    }
+
+    #[test]
+    fn forks_copy_transcript_at_turn_and_diverge() {
+        let dir = TestDir::new("fork");
+        let store = SessionStore::new(&dir.path);
+        let session = store.create("/tmp/project", "model-x").unwrap();
+        session.append_message(&Message::user("first")).unwrap();
+        session
+            .append_message(&Message::assistant("answer one"))
+            .unwrap();
+        session.append_message(&Message::user("second")).unwrap();
+        session
+            .append_message(&Message::assistant("answer two"))
+            .unwrap();
+        session.set_agent_mode("plan").unwrap();
+
+        let fork = store
+            .fork_session(session.id(), Some(1), Some("alt"))
+            .unwrap();
+        assert_eq!(fork.label, "alt");
+        assert_eq!(fork.at_turn, 1);
+        assert_eq!(fork.kept_messages, 2);
+        let state = fork.session.state().unwrap();
+        assert_eq!(state.messages.len(), 2);
+        assert_eq!(state.messages[1].text(), "answer one");
+        assert_eq!(state.agent_mode.as_deref(), Some("plan"));
+        assert_eq!(state.origin_id.as_deref(), Some(session.id()));
+        assert_eq!(state.label.as_deref(), Some("alt"));
+        assert_eq!(state.cwd, "/tmp/project");
+        assert_eq!(state.model, "model-x");
+
+        fork.session
+            .append_message(&Message::user("fork question"))
+            .unwrap();
+        assert_eq!(session.state().unwrap().messages.len(), 4);
+        assert_eq!(fork.session.state().unwrap().messages.len(), 3);
+
+        let raw = fs::read_to_string(store.session_path(session.id())).unwrap();
+        assert!(raw.contains("\"name\":\"fork\""));
+        assert!(raw.contains(&fork.session.id().to_string()));
+        let forks = store.forks_of(session.id()).unwrap();
+        assert_eq!(forks.len(), 1);
+        assert_eq!(forks[0].id, fork.session.id());
+        assert_eq!(forks[0].label.as_deref(), Some("alt"));
+
+        let full = store.fork_session(session.id(), None, None).unwrap();
+        assert_eq!(full.kept_messages, 4);
+        assert_eq!(full.label, "fork-2");
+        assert!(store.fork_session(session.id(), Some(0), None).is_err());
+        assert!(store.fork_session(session.id(), Some(9), None).is_err());
+    }
+
+    #[test]
+    fn compare_helpers_extract_last_answer_and_changed_files() {
+        let dir = TestDir::new("compare");
+        let store = SessionStore::new(&dir.path);
+        let session = store.create("/tmp/project", "model-x").unwrap();
+        session.append_message(&Message::user("do work")).unwrap();
+        session
+            .append_message(&Message::new(
+                Role::Assistant,
+                vec![
+                    Content::text("final answer"),
+                    Content::tool_use(
+                        "call_1",
+                        "write",
+                        serde_json::json!({"path": "src/a.rs", "content": "x"}),
+                    ),
+                    Content::tool_use(
+                        "call_2",
+                        "apply_patch",
+                        serde_json::json!({"input": "*** Update File: src/b.rs\n@@\n+a\n"}),
+                    ),
+                ],
+            ))
+            .unwrap();
+        let state = session.state().unwrap();
+        assert_eq!(last_assistant_text(&state).as_deref(), Some("final answer"));
+        assert_eq!(changed_files(&state), vec!["src/a.rs", "src/b.rs"]);
     }
 }

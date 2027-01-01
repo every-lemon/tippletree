@@ -174,15 +174,15 @@ pub fn now_millis() -> u64 {
         .unwrap_or(0)
 }
 
-fn day_index(ms: u64) -> i64 {
+pub fn day_index(ms: u64) -> i64 {
     (ms / 86_400_000) as i64
 }
 
-fn day_string(ms: u64) -> String {
+pub fn day_string(ms: u64) -> String {
     day_string_from_index(day_index(ms))
 }
 
-fn day_string_from_index(days: i64) -> String {
+pub fn day_string_from_index(days: i64) -> String {
     let (year, month, day) = civil_from_days(days);
     format!("{year:04}-{month:02}-{day:02}")
 }
@@ -216,8 +216,8 @@ mod tests {
         let dir =
             std::env::temp_dir().join(format!("tipple-ledger-{label}-{}-{id}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
-        let path = dir.join("ledger.jsonl");
-        path
+
+        dir.join("ledger.jsonl")
     }
 
     fn record(ts: u64, provider: &str, model: &str, cost: f64) -> UsageRecord {

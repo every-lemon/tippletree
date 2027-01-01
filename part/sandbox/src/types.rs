@@ -186,3 +186,121 @@ fn is_private_host(host: &str) -> bool {
     }
     false
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::SandboxError;
+
+    #[test]
+    fn web_policy_parses_hosts_and_schemes() {
+        let policy = WebPolicy::new();
+        assert!(policy.check_url("https://example.com").is_ok());
+        assert!(policy.check_url("HTTPS://Example.COM./path").is_ok());
+        assert!(policy.check_url("https://example.com:8443/x?y=1").is_ok());
+        assert!(policy.check_url("https://user:pass@example.com/x").is_ok());
+        assert!(policy.check_url("http://8.8.8.8").is_ok());
+        assert!(policy.check_url("http://[2001:4860:4860::8888]/").is_ok());
+        assert!(matches!(
+            policy.check_url("example.com"),
+            Err(SandboxError::InvalidPath(_))
+        ));
+        assert!(matches!(
+            policy.check_url("ftp://example.com"),
+            Err(SandboxError::Network(_))
+        ));
+        assert!(matches!(
+            policy.check_url("https://"),
+            Err(SandboxError::Network(_))
+        ));
+    }
+
+    #[test]
+    fn web_policy_enforces_allow_and_deny_lists() {
+        let policy = WebPolicy::new()
+            .allow_hosts(vec!["Example.COM".to_string()])
+            .deny_host("blocked.example.com");
+        assert!(policy.check_url("https://example.com/a").is_ok());
+        assert!(matches!(
+            policy.check_url("https://other.com"),
+            Err(SandboxError::Network(_))
+        ));
+        let denied = WebPolicy::new()
+            .allow_hosts(vec!["blocked.example.com".to_string()])
+            .deny_host("BLOCKED.example.com");
+        assert!(matches!(
+            denied.check_url("https://blocked.example.com"),
+            Err(SandboxError::Network(_))
+        ));
+    }
+
+    #[test]
+    fn web_policy_blocks_private_hosts_unless_allowed() {
+        let policy = WebPolicy::new();
+        for url in [
+            "http://localhost",
+            "http://foo.localhost",
+            "http://metadata.google.internal",
+            "http://printer.local",
+            "http://127.0.0.1",
+            "http://10.1.2.3",
+            "http://172.16.0.1",
+            "http://192.168.1.10",
+            "http://169.254.1.1",
+            "http://0.0.0.0",
+            "http://224.0.0.1",
+            "http://255.255.255.255",
+            "http://[::1]:8080",
+            "http://[fc00::1]",
+            "http://[fe80::1]",
+        ] {
+            assert!(
+                matches!(policy.check_url(url), Err(SandboxError::Network(_))),
+                "{url}"
+            );
+        }
+        let permissive = WebPolicy::new().allow_private(true);
+        assert!(permissive.check_url("http://localhost").is_ok());
+        assert!(permissive.check_url("http://127.0.0.1").is_ok());
+        assert!(permissive.check_url("http://192.168.1.10").is_ok());
+    }
+
+    #[test]
+    fn decisions_map_permissions_and_prioritize_deny() {
+        assert_eq!(
+            Decision::from_permission(Permission::Allow),
+            Decision::Allow
+        );
+        assert_eq!(Decision::from_permission(Permission::Ask), Decision::Ask);
+        assert_eq!(Decision::from_permission(Permission::Deny), Decision::Deny);
+        assert!(Decision::Allow.is_allow());
+        assert!(!Decision::Ask.is_allow());
+        assert!(!Decision::Deny.is_allow());
+        assert!(Decision::Deny.priority() > Decision::Ask.priority());
+        assert!(Decision::Ask.priority() > Decision::Allow.priority());
+    }
+
+    #[test]
+    fn resource_limits_report_empty_until_set() {
+        assert!(ResourceLimits::default().is_empty());
+        assert!(!ResourceLimits::default().open_files(10).is_empty());
+        assert!(!ResourceLimits::default().cpu_seconds(1).is_empty());
+        assert!(!ResourceLimits::default().address_space_bytes(1).is_empty());
+    }
+
+    #[test]
+    fn sandbox_errors_render_messages() {
+        assert!(SandboxError::Escape("x".to_string())
+            .to_string()
+            .contains("escapes"));
+        assert!(SandboxError::Sensitive("x".to_string())
+            .to_string()
+            .contains("protected"));
+        assert!(SandboxError::InvalidPath("x".to_string())
+            .to_string()
+            .contains("invalid"));
+        assert!(SandboxError::Network("x".to_string())
+            .to_string()
+            .contains("blocked"));
+    }
+}

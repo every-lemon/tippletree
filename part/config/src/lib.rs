@@ -12,13 +12,16 @@ pub mod context;
 pub mod env_recipe;
 pub mod frontmatter;
 pub mod hooks;
+pub mod import;
 pub mod install;
 pub mod plugins;
 pub mod profiles;
 pub mod reload;
+pub mod secret_manager;
 pub mod secrets;
 pub mod skills;
 pub mod snippets;
+pub mod telemetry;
 
 pub use agents::{AgentDefinition, AgentLoadReport, AgentLoader, AgentMode};
 pub use snippets::{builtin_snippets, expand_snippet, Snippet, SnippetLoadReport, SnippetLoader};
@@ -36,8 +39,9 @@ pub use install::{
     set_plugin_enabled, update_skill, InstalledPluginOutcome, InstalledSkillOutcome, PluginSummary,
 };
 pub use plugins::{
-    effective_hooks, plugin_hooks, InstallRegistry, InstalledPlugin, InstalledSkill, PluginHook,
-    PluginManifest, MANIFEST_FILE, PLUGINS_DIR, REGISTRY_FILE, SKILLS_DIR,
+    effective_hooks, plugin_hooks, plugin_tool_specs, InstallRegistry, InstalledPlugin,
+    InstalledSkill, PluginHook, PluginManifest, PluginTool, PluginToolSpec, MANIFEST_FILE,
+    PLUGINS_DIR, REGISTRY_FILE, SKILLS_DIR,
 };
 pub use profiles::{
     apply_profile, clear_project_profile, find_project_profile, list_profiles, load_detailed_from,
@@ -46,6 +50,11 @@ pub use profiles::{
     SAFE_MODE_MARKER,
 };
 pub use reload::{ConfigWatcher, ReloadOutcome};
+pub use secret_manager::{
+    describe_reference, lookup_secret_manager, lookup_secret_manager_with, manager_allowed,
+    parse_reference, run_program, secret_manager_installed, SecretManager, SecretQuery,
+    SecretsConfig,
+};
 pub use secrets::{
     default_store, default_store_for, delete_api_key, lookup_api_key, lookup_api_key_in,
     secret_account, store_api_key, FileStore, KeychainStore, SecretBackendKind, SecretError,
@@ -54,6 +63,10 @@ pub use secrets::{
 pub use skills::{
     parse_skill, SkillDefinition, SkillError, SkillInvocation, SkillLoadReport, SkillLoader,
     SkillResolver,
+};
+pub use telemetry::{
+    Telemetry, TelemetryEvent, TelemetrySummary, MAX_TELEMETRY_EVENTS, TELEMETRY_DIR,
+    TELEMETRY_FILE,
 };
 
 pub const APP_NAME: &str = "tippletree";
@@ -64,22 +77,23 @@ fn unversioned_config() -> u32 {
     0
 }
 
+pub mod knowledge;
 pub mod memory;
 
+pub use knowledge::{
+    format_hits, IngestReport, KnowledgeEntry, KnowledgeError, KnowledgeHit, KnowledgePaths,
+    KnowledgeScope, KnowledgeStore,
+};
 pub use memory::{MemoryEntry, MemoryError, MemoryPaths, MemoryResolver, MemoryScope, MemoryStore};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[derive(Default)]
 pub enum Permission {
     Allow,
+    #[default]
     Ask,
     Deny,
-}
-
-impl Default for Permission {
-    fn default() -> Self {
-        Self::Ask
-    }
 }
 
 fn default_theme() -> String {
@@ -362,6 +376,22 @@ impl Default for DebugConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct PreviewConfig {
+    pub ready_timeout_secs: u64,
+    pub host: String,
+}
+
+impl Default for PreviewConfig {
+    fn default() -> Self {
+        Self {
+            ready_timeout_secs: 20,
+            host: "127.0.0.1".to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ToolOutputConfig {
     pub compress: bool,
     pub max_chars: usize,
@@ -395,6 +425,7 @@ pub struct ToolsConfig {
     pub audit: AuditConfig,
     pub shell: ShellConfig,
     pub debug: DebugConfig,
+    pub preview: PreviewConfig,
     pub tool_output: ToolOutputConfig,
 }
 
@@ -413,6 +444,7 @@ impl Default for ToolsConfig {
             audit: AuditConfig::default(),
             shell: ShellConfig::default(),
             debug: DebugConfig::default(),
+            preview: PreviewConfig::default(),
             tool_output: ToolOutputConfig::default(),
         }
     }
@@ -602,10 +634,126 @@ impl TeamConfig {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PolicyPreset {
+    Strict,
+    Balanced,
+    Yolo,
+}
+
+impl Default for PolicyPreset {
+    fn default() -> Self {
+        Self::Balanced
+    }
+}
+
+impl PolicyPreset {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "strict" => Some(Self::Strict),
+            "balanced" => Some(Self::Balanced),
+            "yolo" => Some(Self::Yolo),
+            _ => None,
+        }
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            Self::Strict => "strict",
+            Self::Balanced => "balanced",
+            Self::Yolo => "yolo",
+        }
+    }
+
+    pub fn describe(&self) -> &'static str {
+        match self {
+            Self::Strict => "every mutating or network tool asks first, safeguard runs in strict mode, autonomous subagents and auto-PR are off",
+            Self::Balanced => "read-only tools run freely, mutating and network tools ask, safeguard standard",
+            Self::Yolo => "tools run without asking; safeguard still blocks offensive security work",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PolicyConfig {
+    pub preset: PolicyPreset,
+}
+
+impl PolicyConfig {
+    pub fn apply(&self, config: &mut Config) {
+        match self.preset {
+            PolicyPreset::Balanced => {}
+            PolicyPreset::Strict => {
+                config.tools.default = Permission::Ask;
+                for tool in [
+                    "shell",
+                    "write",
+                    "edit",
+                    "apply_patch",
+                    "background_jobs",
+                    "git_commit",
+                    "pr_create",
+                    "issue_create",
+                ] {
+                    config
+                        .tools
+                        .permissions
+                        .entry(tool.to_string())
+                        .or_insert(Permission::Ask);
+                }
+                config.safeguard.mode = "strict".to_string();
+                config.subagents.enabled = false;
+                config.auto_pr.enabled = false;
+            }
+            PolicyPreset::Yolo => {
+                config.tools.default = Permission::Allow;
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AuditLogConfig {
+    pub enabled: bool,
+    pub path: Option<String>,
+}
+
+impl Default for AuditLogConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            path: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SessionsConfig {
     pub auto_prune_days: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SyncConfig {
+    pub remote: Option<String>,
+    pub branch: String,
+    pub settings: bool,
+    pub sessions: bool,
+}
+
+impl Default for SyncConfig {
+    fn default() -> Self {
+        Self {
+            remote: None,
+            branch: "main".to_string(),
+            settings: true,
+            sessions: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -711,14 +859,9 @@ impl Default for SafeguardConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+#[derive(Default)]
 pub struct SafeModeConfig {
     pub enabled: bool,
-}
-
-impl Default for SafeModeConfig {
-    fn default() -> Self {
-        Self { enabled: false }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -767,6 +910,18 @@ pub fn default_egress_allow_hosts() -> Vec<String> {
     .iter()
     .map(|host| (*host).to_string())
     .collect()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TelemetryConfig {
+    pub enabled: bool,
+}
+
+impl Default for TelemetryConfig {
+    fn default() -> Self {
+        Self { enabled: true }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -952,6 +1107,68 @@ impl Default for ApprovalPushConfig {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct ChangelogConfig {
+    pub file: String,
+    pub repo_url: Option<String>,
+}
+
+impl Default for ChangelogConfig {
+    fn default() -> Self {
+        Self {
+            file: "CHANGELOG.md".to_string(),
+            repo_url: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct IssuePrConfig {
+    pub plan: bool,
+    pub test_command: Option<String>,
+    pub draft: bool,
+    pub labels: Vec<String>,
+    pub branch_prefix: String,
+}
+
+impl Default for IssuePrConfig {
+    fn default() -> Self {
+        Self {
+            plan: true,
+            test_command: None,
+            draft: false,
+            labels: Vec::new(),
+            branch_prefix: "tipple/".to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ReleaseConfig {
+    pub tag_prefix: String,
+    pub version_file: String,
+    pub changelog_file: String,
+    pub commit: bool,
+    pub tag: bool,
+    pub commit_message: String,
+}
+
+impl Default for ReleaseConfig {
+    fn default() -> Self {
+        Self {
+            tag_prefix: "v".to_string(),
+            version_file: "Cargo.toml".to_string(),
+            changelog_file: "CHANGELOG.md".to_string(),
+            commit: true,
+            tag: true,
+            commit_message: "Release {tag}".to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct IssuesConfig {
     pub provider: String,
     pub repo: Option<String>,
@@ -1024,6 +1241,80 @@ impl Default for ModelRolesConfig {
             subagent: ModelRoleConfig::default(),
             reviewer: ModelRoleConfig::default(),
             tools: BTreeMap::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DockerRemoteConfig {
+    pub image: Option<String>,
+    pub container: Option<String>,
+    pub workdir: String,
+    pub network: Option<String>,
+    pub env: BTreeMap<String, String>,
+    pub extra_args: Vec<String>,
+    pub timeout_ms: u64,
+}
+
+impl Default for DockerRemoteConfig {
+    fn default() -> Self {
+        Self {
+            image: None,
+            container: None,
+            workdir: "/workspace".to_string(),
+            network: None,
+            env: BTreeMap::new(),
+            extra_args: Vec::new(),
+            timeout_ms: 120_000,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SshRemoteConfig {
+    pub host: Option<String>,
+    pub user: Option<String>,
+    pub port: Option<u16>,
+    pub identity: Option<String>,
+    pub remote_root: String,
+    pub options: Vec<String>,
+    pub sync: bool,
+    pub timeout_ms: u64,
+}
+
+impl Default for SshRemoteConfig {
+    fn default() -> Self {
+        Self {
+            host: None,
+            user: None,
+            port: None,
+            identity: None,
+            remote_root: ".".to_string(),
+            options: Vec::new(),
+            sync: false,
+            timeout_ms: 120_000,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RemoteConfig {
+    pub target: String,
+    pub workspace: Option<String>,
+    pub docker: DockerRemoteConfig,
+    pub ssh: SshRemoteConfig,
+}
+
+impl Default for RemoteConfig {
+    fn default() -> Self {
+        Self {
+            target: "local".to_string(),
+            workspace: None,
+            docker: DockerRemoteConfig::default(),
+            ssh: SshRemoteConfig::default(),
         }
     }
 }
@@ -1105,19 +1396,28 @@ pub struct Config {
     pub hooks: HooksConfig,
     pub review: ReviewConfig,
     pub safeguard: SafeguardConfig,
+    pub telemetry: TelemetryConfig,
     pub safe_mode: SafeModeConfig,
     pub second_opinion: SecondOpinionConfig,
     pub long_session: LongSessionConfig,
     pub sessions: SessionsConfig,
+    pub sync: SyncConfig,
     pub auto_pr: AutoPrConfig,
     pub pr_review: PrReviewConfig,
     pub ci_watch: CiWatchConfig,
     pub commit: CommitConfig,
     pub approval_push: ApprovalPushConfig,
+    pub changelog: ChangelogConfig,
+    pub issue_pr: IssuePrConfig,
+    pub release: ReleaseConfig,
     pub issues: IssuesConfig,
     pub budget: BudgetConfig,
     pub roles: ModelRolesConfig,
+    pub policy: PolicyConfig,
+    pub audit: AuditLogConfig,
+    pub remote: RemoteConfig,
     pub semantic_search: SemanticSearchConfig,
+    pub secrets: SecretsConfig,
     #[serde(default)]
     pub keys: BTreeMap<String, String>,
 }
@@ -1129,6 +1429,7 @@ impl Default for Config {
             general: GeneralConfig::default(),
             providers: BTreeMap::new(),
             local: LocalConfig::default(),
+            secrets: SecretsConfig::default(),
             tools: ToolsConfig::default(),
             mcp: McpConfig::default(),
             compaction: CompactionConfig::default(),
@@ -1137,18 +1438,26 @@ impl Default for Config {
             hooks: HooksConfig::default(),
             review: ReviewConfig::default(),
             safeguard: SafeguardConfig::default(),
+            telemetry: TelemetryConfig::default(),
             safe_mode: SafeModeConfig::default(),
             second_opinion: SecondOpinionConfig::default(),
             long_session: LongSessionConfig::default(),
             sessions: SessionsConfig::default(),
+            sync: SyncConfig::default(),
             auto_pr: AutoPrConfig::default(),
             pr_review: PrReviewConfig::default(),
             ci_watch: CiWatchConfig::default(),
             commit: CommitConfig::default(),
             approval_push: ApprovalPushConfig::default(),
+            changelog: ChangelogConfig::default(),
+            issue_pr: IssuePrConfig::default(),
+            release: ReleaseConfig::default(),
             issues: IssuesConfig::default(),
             budget: BudgetConfig::default(),
             roles: ModelRolesConfig::default(),
+            policy: PolicyConfig::default(),
+            audit: AuditLogConfig::default(),
+            remote: RemoteConfig::default(),
             semantic_search: SemanticSearchConfig::default(),
             keys: BTreeMap::new(),
         }
@@ -1438,7 +1747,14 @@ pub fn resolve_api_key_with_store(
     store: &dyn SecretStore,
 ) -> Option<String> {
     resolve_api_key_with(config, provider, lookup, &|provider| {
-        lookup_api_key_in(store, provider).ok().flatten()
+        lookup_api_key_in(store, provider)
+            .ok()
+            .flatten()
+            .or_else(|| {
+                lookup_secret_manager(&config.secrets, provider)
+                    .ok()
+                    .flatten()
+            })
     })
 }
 
@@ -1797,6 +2113,50 @@ mod tests {
     }
 
     #[test]
+    fn policy_presets_apply_baseline() {
+        let mut config = Config::default();
+        assert_eq!(config.policy.preset, PolicyPreset::Balanced);
+        assert_eq!(config.safeguard.mode, "standard");
+        config
+            .tools
+            .permissions
+            .insert("write".to_string(), Permission::Allow);
+        config.policy.preset = PolicyPreset::Strict;
+        let policy = config.policy.clone();
+        policy.apply(&mut config);
+        assert_eq!(config.safeguard.mode, "strict");
+        assert!(!config.subagents.enabled);
+        assert!(!config.auto_pr.enabled);
+        assert_eq!(
+            config.tools.permissions.get("write"),
+            Some(&Permission::Allow)
+        );
+        assert_eq!(
+            config.tools.permissions.get("shell"),
+            Some(&Permission::Ask)
+        );
+
+        let mut yolo = Config::default();
+        yolo.policy.preset = PolicyPreset::Yolo;
+        let policy = yolo.policy.clone();
+        policy.apply(&mut yolo);
+        assert_eq!(yolo.tools.default, Permission::Allow);
+        assert_eq!(yolo.safeguard.mode, "standard");
+        assert!(yolo.subagents.enabled);
+
+        let parsed = parse(
+            "[policy]\npreset = \"strict\"\n\n[audit]\npath = \"/tmp/audit.jsonl\"\n",
+            std::path::Path::new("test.toml"),
+        )
+        .unwrap();
+        assert_eq!(parsed.policy.preset, PolicyPreset::Strict);
+        assert!(parsed.audit.enabled);
+        assert_eq!(parsed.audit.path.as_deref(), Some("/tmp/audit.jsonl"));
+        assert_eq!(PolicyPreset::parse("YOLO"), Some(PolicyPreset::Yolo));
+        assert_eq!(PolicyPreset::parse("bogus"), None);
+    }
+
+    #[test]
     fn compaction_defaults_and_overrides_parse() {
         let defaults = Config::default();
         assert!(defaults.compaction.enabled);
@@ -2067,6 +2427,39 @@ model = "task-model"
         assert_eq!(
             config.roles.tools["task"].model.as_deref(),
             Some("task-model")
+        );
+    }
+
+    #[test]
+    fn remote_config_parses() {
+        let defaults = Config::default().remote;
+        assert_eq!(defaults.target, "local");
+        assert_eq!(defaults.docker.workdir, "/workspace");
+        assert_eq!(defaults.ssh.remote_root, ".");
+        assert!(!defaults.ssh.sync);
+        let config = crate::parse(
+            "[remote]\ntarget = \"ssh\"\nworkspace = \"/tmp/work\"\n[remote.docker]\nimage = \"ubuntu:24.04\"\nnetwork = \"none\"\n[remote.docker.env]\nRUST_LOG = \"debug\"\n[remote.ssh]\nhost = \"dev.example\"\nuser = \"ci\"\nport = 2222\nidentity = \"/tmp/key\"\nremote_root = \"/srv/app\"\nsync = true\noptions = [\"-o\", \"BatchMode=yes\"]\n",
+            Path::new("config.toml"),
+        )
+        .unwrap();
+        let remote = config.remote;
+        assert_eq!(remote.target, "ssh");
+        assert_eq!(remote.workspace.as_deref(), Some("/tmp/work"));
+        assert_eq!(remote.docker.image.as_deref(), Some("ubuntu:24.04"));
+        assert_eq!(remote.docker.network.as_deref(), Some("none"));
+        assert_eq!(
+            remote.docker.env.get("RUST_LOG").map(String::as_str),
+            Some("debug")
+        );
+        assert_eq!(remote.ssh.host.as_deref(), Some("dev.example"));
+        assert_eq!(remote.ssh.user.as_deref(), Some("ci"));
+        assert_eq!(remote.ssh.port, Some(2222));
+        assert_eq!(remote.ssh.identity.as_deref(), Some("/tmp/key"));
+        assert_eq!(remote.ssh.remote_root, "/srv/app");
+        assert!(remote.ssh.sync);
+        assert_eq!(
+            remote.ssh.options,
+            vec!["-o".to_string(), "BatchMode=yes".to_string()]
         );
     }
 
