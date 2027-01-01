@@ -1,0 +1,272 @@
+# Tippletree app-server protocol
+
+The Tippletree app-server is a JSON-RPC 2.0 server over stdio for editor and IDE integrations. It exposes the same agent loop, providers, tools, sessions, and permissions used by the CLI and TUI without requiring a terminal UI.
+
+## Framing
+
+- Input accepts two framings:
+  - Newline-delimited JSON-RPC: one JSON object per line.
+  - `Content-Length` framing: a `Content-Length: <bytes>` header followed by a blank line and the JSON body. This is useful for LSP-style clients.
+- Output is always newline-delimited JSON-RPC, one JSON object per line.
+- Requests have `jsonrpc: "2.0"`, an `id`, a `method`, and optional `params`.
+- Responses echo the request `id` and contain either `result` or `error`.
+- Notifications have no `id` and carry `method` and `params`.
+- Server-to-client requests have an `id` and expect a response.
+
+## Methods
+
+### `initialize`
+
+Params:
+
+```json
+{
+  "clientInfo": { "name": "example-editor", "version": "1.0" },
+  "capabilities": {}
+}
+```
+
+Result:
+
+```json
+{
+  "protocolVersion": "1",
+  "serverInfo": { "name": "tipple-server", "version": "0.0.1" },
+  "capabilities": {
+    "tools": true,
+    "permissions": true,
+    "sessions": true,
+    "modelList": true
+  }
+}
+```
+
+### `session/new`
+
+Creates a persisted session and returns its id. `provider`, `model`, and `agent` are optional.
+
+Params:
+
+```json
+{
+  "cwd": "/repo",
+  "provider": "openai",
+  "model": "gpt-5",
+  "agent": "general"
+}
+```
+
+Result:
+
+```json
+{
+  "sessionId": "abc123",
+  "cwd": "/repo",
+  "model": "gpt-5",
+  "provider": "openai",
+  "agent": "general"
+}
+```
+
+### `session/prompt`
+
+Starts a turn for a session. The request response is sent after the turn finishes, while progress is streamed as notifications. Only one turn can be active at a time.
+
+Params:
+
+```json
+{ "sessionId": "abc123", "input": "Fix the failing test" }
+```
+
+Result:
+
+```json
+{
+  "sessionId": "abc123",
+  "stopReason": "end_turn",
+  "turns": 2,
+  "usage": {
+    "input_tokens": 120,
+    "output_tokens": 40,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 0
+  },
+  "costUsd": 0.0012
+}
+```
+
+### `session/cancel`
+
+Cancels the active turn. The optional `sessionId` is accepted for compatibility with per-session clients. The active `session/prompt` completes with stop reason `cancelled`.
+
+Params:
+
+```json
+{ "sessionId": "abc123" }
+```
+
+Result:
+
+```json
+{ "cancelled": true }
+```
+
+### `session/list`
+
+Returns stored sessions, newest first.
+
+Params: `{}`
+
+Result:
+
+```json
+{
+  "sessions": [
+    {
+      "id": "abc123",
+      "cwd": "/repo",
+      "model": "gpt-5",
+      "title": "Fix failing test",
+      "updatedAt": 1767225600000,
+      "messageCount": 4,
+      "agentMode": "general",
+      "todoCount": 2
+    }
+  ]
+}
+```
+
+### `session/resume`
+
+Loads a saved session into the server and restores its message history, todos, and agent mode.
+
+Params:
+
+```json
+{ "sessionId": "abc123" }
+```
+
+Result:
+
+```json
+{
+  "sessionId": "abc123",
+  "cwd": "/repo",
+  "model": "gpt-5",
+  "provider": "openai",
+  "agentMode": "general",
+  "messageCount": 4,
+  "todos": [
+    { "id": "1", "content": "inspect failure", "status": "completed" }
+  ],
+  "usage": {
+    "input_tokens": 120,
+    "output_tokens": 40,
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 0
+  },
+  "costUsd": 0.0012
+}
+```
+
+### `models/list`
+
+Lists curated model metadata. An optional `provider` filters the list.
+
+Params:
+
+```json
+{ "provider": "openai" }
+```
+
+Result:
+
+```json
+{
+  "models": [
+    {
+      "id": "gpt-5",
+      "provider": "openai",
+      "contextWindow": 400000,
+      "maxOutputTokens": 128000,
+      "inputCostPerMillion": 1.25,
+      "outputCostPerMillion": 10.0
+    }
+  ]
+}
+```
+
+## Notifications
+
+All turn notifications include `sessionId`.
+
+- `message/delta` — `{ "sessionId": "...", "text": "..." }`
+- `reasoning/delta` — `{ "sessionId": "...", "text": "..." }`
+- `tool/start` — `{ "sessionId": "...", "id": "call_1", "name": "shell", "input": {} }`
+- `tool/update` — `{ "sessionId": "...", "id": "call_1", "name": "shell", "content": "...", "isError": false, "title": "shell" }`
+- `tool/end` — `{ "sessionId": "...", "id": "call_1", "name": "shell" }`
+- `usage/update` — `{ "sessionId": "...", "turn": 1, "turnUsage": {}, "usage": {}, "costUsd": 0.001 }`
+- `turn/complete` — `{ "sessionId": "...", "stopReason": "end_turn", "turns": 2, "usage": {}, "costUsd": 0.0012 }`
+- `turn/error` — `{ "sessionId": "...", "message": "..." }`
+- `session/todos` — `{ "sessionId": "...", "items": [] }`
+- `subagent/delta` — `{ "sessionId": "...", "subagentId": "subagent-1", "text": "..." }`
+- `budget/warning` / `budget/exceeded` — `{ "sessionId": "...", "scope": "session", "spentUsd": 0.8, "capUsd": 1.0 }`
+- `context/compacted` — `{ "sessionId": "...", "savedTokens": 1200 }`
+
+## Permission approval
+
+When a tool requires approval, the server sends a request to the client:
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": "perm-1",
+  "method": "permission/request",
+  "params": {
+    "requestId": "perm-1",
+    "tool": "write",
+    "input": { "path": "src/main.rs", "content": "..." }
+  }
+}
+```
+
+The client responds with one of:
+
+```json
+{ "jsonrpc": "2.0", "id": "perm-1", "result": "allow_once" }
+{ "jsonrpc": "2.0", "id": "perm-1", "result": "always" }
+{ "jsonrpc": "2.0", "id": "perm-1", "result": "deny" }
+```
+
+`"always"` allows the tool for the remainder of the server process. A denial returns an error tool result to the model.
+
+## Errors
+
+JSON-RPC error objects use standard codes:
+
+- `-32700` parse error
+- `-32601` method not found
+- `-32602` invalid params
+- `-32000` server/turn error
+- `-32001` provider error
+- `-32004` session not found
+
+## Example transcript
+
+```text
+-> {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientInfo":{"name":"editor"}}}
+<- {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"1","serverInfo":{"name":"tipple-server","version":"0.0.1"},"capabilities":{"tools":true,"permissions":true,"sessions":true,"modelList":true}}}
+-> {"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/repo","model":"gpt-5"}}
+<- {"jsonrpc":"2.0","id":2,"result":{"sessionId":"abc123","cwd":"/repo","model":"gpt-5","provider":"openai","agent":"general"}}
+-> {"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"sessionId":"abc123","input":"Run the tests"}}
+<- {"jsonrpc":"2.0","method":"reasoning/delta","params":{"sessionId":"abc123","text":"Checking the test command"}}
+<- {"jsonrpc":"2.0","method":"message/delta","params":{"sessionId":"abc123","text":"I'll run "}}
+<- {"jsonrpc":"2.0","method":"tool/start","params":{"sessionId":"abc123","id":"call_1","name":"shell","input":{"command":"cargo test"}}}
+<- {"jsonrpc":"2.0","id":"perm-1","method":"permission/request","params":{"requestId":"perm-1","tool":"shell","input":{"command":"cargo test"}}}
+-> {"jsonrpc":"2.0","id":"perm-1","result":"allow_once"}
+<- {"jsonrpc":"2.0","method":"tool/update","params":{"sessionId":"abc123","id":"call_1","name":"shell","content":"test result: ok","isError":false,"title":"shell"}}
+<- {"jsonrpc":"2.0","method":"tool/end","params":{"sessionId":"abc123","id":"call_1","name":"shell"}}
+<- {"jsonrpc":"2.0","method":"usage/update","params":{"sessionId":"abc123","turn":1,"turnUsage":{"input_tokens":80,"output_tokens":20,"cache_creation_input_tokens":0,"cache_read_input_tokens":0},"usage":{"input_tokens":80,"output_tokens":20,"cache_creation_input_tokens":0,"cache_read_input_tokens":0},"costUsd":0.0005}}
+<- {"jsonrpc":"2.0","method":"turn/complete","params":{"sessionId":"abc123","stopReason":"end_turn","turns":1,"usage":{"input_tokens":80,"output_tokens":20,"cache_creation_input_tokens":0,"cache_read_input_tokens":0},"costUsd":0.0005}}
+<- {"jsonrpc":"2.0","id":3,"result":{"sessionId":"abc123","stopReason":"end_turn","turns":1,"usage":{"input_tokens":80,"output_tokens":20,"cache_creation_input_tokens":0,"cache_read_input_tokens":0},"costUsd":0.0005}}
+```

@@ -1,0 +1,1320 @@
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+
+use serde_json::{json, Value};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt};
+use tokio::sync::{mpsc, oneshot};
+use tokio::task::JoinHandle;
+use tipple_config::{AgentLoader, Config, Permission};
+use tipple_loop::{AgentEvent, AgentLoop, Cancellation, LoopConfig, LoopOutcome, SubagentType};
+use tipple_provider::{Message, Provider, ProviderError, ProviderRegistry};
+use tipple_session::{Session, SessionStore};
+use tipple_tools::{
+    permission_for_config, Tool, ToolContext, ToolError, ToolKind, ToolOutput, ToolRegistry,
+};
+
+pub mod framing;
+
+pub type ProviderFactory =
+    Arc<dyn Fn(&str, &str) -> Result<Arc<dyn Provider>, ProviderError> + Send + Sync>;
+
+#[derive(Clone)]
+pub struct ServeOptions {
+    pub config: Config,
+    pub session_store: SessionStore,
+    pub provider_factory: ProviderFactory,
+}
+
+impl ServeOptions {
+    pub fn from_environment() -> Self {
+        let config = tipple_config::load().unwrap_or_default();
+        let session_store = SessionStore::from_paths(&tipple_config::paths());
+        Self::with_config_and_store(config, session_store)
+    }
+
+    pub fn with_config_and_store(config: Config, session_store: SessionStore) -> Self {
+        let registry = ProviderRegistry::from_config(&config);
+        let provider_factory = Arc::new(move |provider: &str, _model: &str| {
+            registry.resolve(provider)
+        });
+        Self {
+            config,
+            session_store,
+            provider_factory,
+        }
+    }
+}
+
+pub async fn serve<R, W>(reader: R, writer: W) -> io::Result<()>
+where
+    R: AsyncRead + Unpin + Send + 'static,
+    W: AsyncWrite + Unpin + Send + 'static,
+{
+    serve_with(reader, writer, ServeOptions::from_environment()).await
+}
+
+pub async fn serve_with<R, W>(reader: R, writer: W, options: ServeOptions) -> io::Result<()>
+where
+    R: AsyncRead + Unpin + Send + 'static,
+    W: AsyncWrite + Unpin + Send + 'static,
+{
+    let (in_tx, mut in_rx) = mpsc::unbounded_channel::<String>();
+    let reader_task = tokio::spawn(async move {
+        let mut reader = tokio::io::BufReader::new(reader);
+        loop {
+            match framing::read_message(&mut reader).await {
+                Ok(Some(message)) => {
+                    if in_tx.send(message).is_err() {
+                        break;
+                    }
+                }
+                Ok(None) => break,
+                Err(_) => break,
+            }
+        }
+    });
+    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Value>();
+    let writer_task = tokio::spawn(async move {
+        let mut writer = writer;
+        while let Some(message) = out_rx.recv().await {
+            let line = match serde_json::to_string(&message) {
+                Ok(line) => line,
+                Err(_) => continue,
+            };
+            if writer.write_all(line.as_bytes()).await.is_err() {
+                break;
+            }
+            if writer.write_all(b"\n").await.is_err() {
+                break;
+            }
+            if writer.flush().await.is_err() {
+                break;
+            }
+        }
+    });
+
+    let gate = Arc::new(ApprovalGate::new(out_tx.clone()));
+    let mut server = Server {
+        options,
+        gate,
+        out_tx,
+        sessions: BTreeMap::new(),
+        active: None,
+        initialized: false,
+        pending_request_id: None,
+    };
+
+    loop {
+        if let Some(mut turn) = server.active.take() {
+            tokio::select! {
+                biased;
+                incoming = in_rx.recv() => {
+                    server.active = Some(turn);
+                    match incoming {
+                        Some(raw) => server.handle_incoming(&raw).await,
+                        None => {
+                            if let Some(active) = server.active.as_ref() {
+                                active.cancel.cancel();
+                            }
+                            break;
+                        }
+                    }
+                }
+                event = turn.events.recv() => {
+                    match event {
+                        Some(event) => {
+                            server.forward_event(&turn.session_id, event);
+                            server.active = Some(turn);
+                        }
+                        None => {
+                            let result = (&mut turn.handle).await;
+                            server.finish_turn(turn, result);
+                        }
+                    }
+                }
+                result = &mut turn.handle => {
+                    server.finish_turn(turn, result);
+                }
+            }
+        } else {
+            let incoming = match in_rx.recv().await {
+                Some(raw) => raw,
+                None => break,
+            };
+            server.handle_incoming(&incoming).await;
+        }
+    }
+    reader_task.abort();
+    drop(server);
+    let _ = writer_task.await;
+    Ok(())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ApprovalDecision {
+    AllowOnce,
+    AlwaysAllow,
+    Deny,
+}
+
+struct ApprovalGate {
+    next_id: AtomicU64,
+    out_tx: mpsc::UnboundedSender<Value>,
+    pending: Mutex<HashMap<String, oneshot::Sender<ApprovalDecision>>>,
+    always_allowed: Mutex<HashSet<String>>,
+}
+
+impl ApprovalGate {
+    fn new(out_tx: mpsc::UnboundedSender<Value>) -> Self {
+        Self {
+            next_id: AtomicU64::new(1),
+            out_tx,
+            pending: Mutex::new(HashMap::new()),
+            always_allowed: Mutex::new(HashSet::new()),
+        }
+    }
+
+    fn is_always_allowed(&self, tool: &str) -> bool {
+        self.always_allowed.lock().unwrap().contains(tool)
+    }
+
+    fn allow_always(&self, tool: &str) {
+        self.always_allowed.lock().unwrap().insert(tool.to_string());
+    }
+
+    async fn request(&self, tool: &str, input: &Value) -> ApprovalDecision {
+        let request_id = format!(
+            "perm-{}",
+            self.next_id.fetch_add(1, Ordering::SeqCst)
+        );
+        let (tx, rx) = oneshot::channel();
+        self.pending.lock().unwrap().insert(request_id.clone(), tx);
+        let _ = self.out_tx.send(json!({
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "method": "permission/request",
+            "params": {
+                "requestId": request_id,
+                "tool": tool,
+                "input": input
+            }
+        }));
+        match rx.await {
+            Ok(decision) => decision,
+            Err(_) => ApprovalDecision::Deny,
+        }
+    }
+
+    fn resolve(&self, response: &Value) {
+        let Some(id) = response.get("id").and_then(Value::as_str) else {
+            return;
+        };
+        let decision = if response.get("error").is_some() {
+            ApprovalDecision::Deny
+        } else {
+            parse_decision(response.get("result"))
+        };
+        if let Some(tx) = self.pending.lock().unwrap().remove(id) {
+            let _ = tx.send(decision);
+        }
+    }
+}
+
+fn parse_decision(result: Option<&Value>) -> ApprovalDecision {
+    let value = match result {
+        Some(Value::String(text)) => text.clone(),
+        Some(Value::Object(map)) => map
+            .get("decision")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string(),
+        _ => String::new(),
+    };
+    match value.trim().to_ascii_lowercase().as_str() {
+        "allow_once" | "allowonce" | "allow" => ApprovalDecision::AllowOnce,
+        "always" | "always_allow" | "alwaysallow" | "allow_always" => {
+            ApprovalDecision::AlwaysAllow
+        }
+        _ => ApprovalDecision::Deny,
+    }
+}
+
+struct GatedTool {
+    inner: Arc<dyn Tool>,
+    permission: Permission,
+    gate: Arc<ApprovalGate>,
+}
+
+#[async_trait::async_trait]
+impl Tool for GatedTool {
+    fn name(&self) -> &str {
+        self.inner.name()
+    }
+
+    fn description(&self) -> &str {
+        self.inner.description()
+    }
+
+    fn input_schema(&self) -> Value {
+        self.inner.input_schema()
+    }
+
+    fn default_permission(&self) -> Option<Permission> {
+        Some(Permission::Allow)
+    }
+
+    async fn execute(&self, input: Value, ctx: &ToolContext) -> Result<ToolOutput, ToolError> {
+        match self.permission {
+            Permission::Allow => self.inner.execute(input, ctx).await,
+            Permission::Deny => Ok(ToolOutput::error(
+                ToolKind::Other,
+                self.inner.name().to_string(),
+                format!("permission denied for tool {}", self.inner.name()),
+            )),
+            Permission::Ask => {
+                if self.gate.is_always_allowed(self.inner.name()) {
+                    return self.inner.execute(input, ctx).await;
+                }
+                let decision = self.gate.request(self.inner.name(), &input).await;
+                match decision {
+                    ApprovalDecision::AllowOnce => self.inner.execute(input, ctx).await,
+                    ApprovalDecision::AlwaysAllow => {
+                        self.gate.allow_always(self.inner.name());
+                        self.inner.execute(input, ctx).await
+                    }
+                    ApprovalDecision::Deny => Ok(ToolOutput::error(
+                        ToolKind::Other,
+                        self.inner.name().to_string(),
+                        format!("permission denied for tool {}", self.inner.name()),
+                    )),
+                }
+            }
+        }
+    }
+}
+
+struct ActiveSession {
+    session: Arc<Session>,
+    history: Vec<Message>,
+    cwd: PathBuf,
+    model: String,
+    provider: String,
+    agent: String,
+}
+
+struct ActiveTurn {
+    session_id: String,
+    request_id: Value,
+    cancel: Cancellation,
+    events: mpsc::UnboundedReceiver<AgentEvent>,
+    handle: JoinHandle<LoopOutcome>,
+}
+
+struct Server {
+    options: ServeOptions,
+    gate: Arc<ApprovalGate>,
+    out_tx: mpsc::UnboundedSender<Value>,
+    sessions: BTreeMap<String, ActiveSession>,
+    active: Option<ActiveTurn>,
+    initialized: bool,
+    pending_request_id: Option<Value>,
+}
+
+struct RpcError {
+    code: i64,
+    message: String,
+}
+
+impl RpcError {
+    fn new(code: i64, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+enum RequestOutcome {
+    Immediate(Result<Value, RpcError>),
+    Deferred,
+}
+
+impl Server {
+    fn send_value(&self, value: Value) {
+        let _ = self.out_tx.send(value);
+    }
+
+    fn send_response(&self, id: Value, outcome: Result<Value, RpcError>) {
+        let response = match outcome {
+            Ok(result) => json!({"jsonrpc": "2.0", "id": id, "result": result}),
+            Err(error) => json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "error": {"code": error.code, "message": error.message}
+            }),
+        };
+        self.send_value(response);
+    }
+
+    fn send_notification(&self, method: &str, params: Value) {
+        self.send_value(json!({
+            "jsonrpc": "2.0",
+            "method": method,
+            "params": params
+        }));
+    }
+
+    async fn handle_incoming(&mut self, raw: &str) {
+        let message: Value = match serde_json::from_str(raw) {
+            Ok(value) => value,
+            Err(err) => {
+                self.send_value(json!({
+                    "jsonrpc": "2.0",
+                    "id": null,
+                    "error": {"code": -32700, "message": format!("parse error: {err}")}
+                }));
+                return;
+            }
+        };
+        let id = message.get("id").cloned();
+        if let Some(method) = message.get("method").and_then(Value::as_str) {
+            let params = message.get("params").cloned().unwrap_or_else(|| json!({}));
+            if let Some(id) = id {
+                self.pending_request_id = Some(id.clone());
+                let outcome = self.handle_request(method, params).await;
+                self.pending_request_id = None;
+                match outcome {
+                    RequestOutcome::Immediate(result) => self.send_response(id, result),
+                    RequestOutcome::Deferred => {}
+                }
+            }
+            return;
+        }
+        if message.get("result").is_some() || message.get("error").is_some() {
+            self.gate.resolve(&message);
+        }
+    }
+
+    async fn handle_request(&mut self, method: &str, params: Value) -> RequestOutcome {
+        match method {
+            "initialize" => RequestOutcome::Immediate(self.initialize(params)),
+            "session/new" => RequestOutcome::Immediate(self.session_new(params)),
+            "session/prompt" => self.session_prompt(params),
+            "session/cancel" => RequestOutcome::Immediate(self.session_cancel(params)),
+            "session/list" => RequestOutcome::Immediate(self.session_list()),
+            "session/resume" => RequestOutcome::Immediate(self.session_resume(params)),
+            "models/list" => RequestOutcome::Immediate(self.models_list(params)),
+            other => RequestOutcome::Immediate(Err(RpcError::new(
+                -32601,
+                format!("method not found: {other}"),
+            ))),
+        }
+    }
+
+    fn initialize(&mut self, params: Value) -> Result<Value, RpcError> {
+        let _client = params.get("clientInfo").cloned();
+        let _capabilities = params.get("capabilities").cloned();
+        self.initialized = true;
+        Ok(json!({
+            "protocolVersion": "1",
+            "serverInfo": {
+                "name": "tipple-server",
+                "version": env!("CARGO_PKG_VERSION")
+            },
+            "capabilities": {
+                "tools": true,
+                "permissions": true,
+                "sessions": true,
+                "modelList": true
+            }
+        }))
+    }
+
+    fn session_new(&mut self, params: Value) -> Result<Value, RpcError> {
+        let cwd = params
+            .get("cwd")
+            .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .map(PathBuf::from)
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_else(|| PathBuf::from("."));
+        let provider = params
+            .get("provider")
+            .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .map(str::to_string)
+            .or_else(|| self.options.config.general.default_provider.clone())
+            .unwrap_or_else(|| "openai".to_string());
+        let model = params
+            .get("model")
+            .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .map(str::to_string)
+            .or_else(|| self.options.config.general.default_model.clone())
+            .unwrap_or_else(|| "gpt-5".to_string());
+        let agent = params
+            .get("agent")
+            .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or("general")
+            .to_string();
+        let cwd_text = cwd.to_string_lossy().to_string();
+        let session = self
+            .options
+            .session_store
+            .create(&cwd_text, &model)
+            .map_err(|err| RpcError::new(-32000, format!("failed to create session: {err}")))?;
+        if let Err(err) = session.set_agent_mode(&agent) {
+            return Err(RpcError::new(-32000, format!("failed to persist agent mode: {err}")));
+        }
+        let id = session.id().to_string();
+        self.sessions.insert(
+            id.clone(),
+            ActiveSession {
+                session: Arc::new(session),
+                history: Vec::new(),
+                cwd,
+                model: model.clone(),
+                provider: provider.clone(),
+                agent: agent.clone(),
+            },
+        );
+        Ok(json!({
+            "sessionId": id,
+            "cwd": cwd_text,
+            "model": model,
+            "provider": provider,
+            "agent": agent
+        }))
+    }
+
+    fn session_prompt(&mut self, params: Value) -> RequestOutcome {
+        if self.active.is_some() {
+            return RequestOutcome::Immediate(Err(RpcError::new(
+                -32000,
+                "a turn is already running",
+            )));
+        }
+        let Some(session_id) = params
+            .get("sessionId")
+            .or_else(|| params.get("session_id"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+        else {
+            return RequestOutcome::Immediate(Err(RpcError::new(
+                -32602,
+                "missing sessionId",
+            )));
+        };
+        let input = params
+            .get("input")
+            .or_else(|| params.get("prompt"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let Some(input) = input else {
+            return RequestOutcome::Immediate(Err(RpcError::new(-32602, "missing input")));
+        };
+        let Some(session) = self.sessions.get(&session_id) else {
+            return RequestOutcome::Immediate(Err(RpcError::new(
+                -32004,
+                format!("session not found: {session_id}"),
+            )));
+        };
+        let provider = match (self.options.provider_factory)(&session.provider, &session.model) {
+            Ok(provider) => provider,
+            Err(err) => {
+                return RequestOutcome::Immediate(Err(RpcError::new(
+                    -32001,
+                    format!("provider error: {err}"),
+                )))
+            }
+        };
+        let mut registry = ToolRegistry::from_config_in(&self.options.config, &session.cwd);
+        let names = registry.names();
+        for name in names {
+            let Some(inner) = registry.get(&name) else {
+                continue;
+            };
+            let permission = self.options.config.tools.permissions.get(&name).copied().unwrap_or_else(|| {
+                inner
+                    .default_permission()
+                    .unwrap_or_else(|| permission_for_config(&self.options.config, &name))
+            });
+            registry.register(Arc::new(GatedTool {
+                inner,
+                permission,
+                gate: self.gate.clone(),
+            }));
+        }
+        let agent_name = session.agent.clone();
+        let (instructions, include) = agent_instructions(&session.cwd, &agent_name);
+        let tools = match include {
+            Some(include) => {
+                let refs: Vec<&str> = include.iter().map(String::as_str).collect();
+                let sandbox = registry.sandbox().clone();
+                Arc::new(registry.subset(Some(&refs), &[], sandbox))
+            }
+            None => Arc::new(registry),
+        };
+        let tool_names = tools.names();
+        let mut config = LoopConfig::for_provider(&session.provider, &session.model)
+            .with_agent_mode(agent_name.clone())
+            .with_hooks(&self.options.config.hooks)
+            .with_compaction_config(&self.options.config.compaction)
+            .with_subagent_config(&self.options.config.subagents)
+            .with_budget(&self.options.config.budget);
+        if let Some(instructions) = instructions {
+            let base = tipple_loop::default_system_prompt(&tool_names);
+            config.system = Some(format!("{base}\n\n{instructions}"));
+        }
+        let mut agent = AgentLoop::new(
+            provider,
+            tools,
+            config,
+            session.cwd.clone(),
+        )
+        .with_session(session.session.clone())
+        .with_mcp_config(self.options.config.clone());
+        let _ = &mut agent;
+        let mut messages = session.history.clone();
+        messages.push(Message::user(input));
+        let cancel = Cancellation::new();
+        let (events, handle) = agent.run_in_background(messages, cancel.clone());
+        let request_id = self.pending_request_id.clone().unwrap_or(Value::Null);
+        self.active = Some(ActiveTurn {
+            session_id,
+            request_id,
+            cancel,
+            events,
+            handle,
+        });
+        RequestOutcome::Deferred
+    }
+
+    fn session_cancel(&mut self, params: Value) -> Result<Value, RpcError> {
+        let _ = params;
+        let cancelled = match self.active.as_ref() {
+            Some(turn) => {
+                turn.cancel.cancel();
+                true
+            }
+            None => false,
+        };
+        Ok(json!({"cancelled": cancelled}))
+    }
+
+    fn session_list(&self) -> Result<Value, RpcError> {
+        let summaries = self
+            .options
+            .session_store
+            .list()
+            .map_err(|err| RpcError::new(-32000, format!("failed to list sessions: {err}")))?;
+        let mut sessions = Vec::new();
+        for summary in summaries {
+            let inspection = self.options.session_store.inspect(&summary.id).ok();
+            sessions.push(json!({
+                "id": summary.id,
+                "cwd": summary.cwd,
+                "model": summary.model,
+                "title": summary.title,
+                "updatedAt": summary.updated_at,
+                "messageCount": summary.message_count,
+                "agentMode": inspection.as_ref().and_then(|value| value.agent_mode.clone()),
+                "todoCount": inspection.as_ref().map(|value| value.todos.len()).unwrap_or(0)
+            }));
+        }
+        Ok(json!({"sessions": sessions}))
+    }
+
+    fn session_resume(&mut self, params: Value) -> Result<Value, RpcError> {
+        let Some(session_id) = params
+            .get("sessionId")
+            .or_else(|| params.get("session_id"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+        else {
+            return Err(RpcError::new(-32602, "missing sessionId"));
+        };
+        let state = self
+            .options
+            .session_store
+            .resume(&session_id)
+            .map_err(|err| RpcError::new(-32004, format!("failed to resume session: {err}")))?;
+        let session = self
+            .options
+            .session_store
+            .open(&session_id)
+            .map_err(|err| RpcError::new(-32004, format!("failed to open session: {err}")))?;
+        let provider = params
+            .get("provider")
+            .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+            .map(str::to_string)
+            .or_else(|| self.options.config.general.default_provider.clone())
+            .unwrap_or_else(|| "openai".to_string());
+        let agent = state.agent_mode.clone().unwrap_or_else(|| "general".to_string());
+        self.sessions.insert(
+            session_id.clone(),
+            ActiveSession {
+                session: Arc::new(session),
+                history: state.messages.clone(),
+                cwd: PathBuf::from(state.cwd.clone()),
+                model: state.model.clone(),
+                provider: provider.clone(),
+                agent: agent.clone(),
+            },
+        );
+        Ok(json!({
+            "sessionId": session_id,
+            "cwd": state.cwd,
+            "model": state.model,
+            "provider": provider,
+            "agentMode": agent,
+            "messageCount": state.messages.len(),
+            "todos": state.todos,
+            "usage": state.usage,
+            "costUsd": state.cost_usd
+        }))
+    }
+
+    fn models_list(&self, params: Value) -> Result<Value, RpcError> {
+        let provider_filter = params.get("provider").and_then(Value::as_str);
+        let mut models = Vec::new();
+        for catalog in tipple_provider::static_catalog() {
+            if let Some(provider) = provider_filter {
+                if !provider.trim().is_empty() && catalog.provider != provider {
+                    continue;
+                }
+            }
+            for model in catalog.models {
+                models.push(json!({
+                    "id": model.id,
+                    "provider": model.provider,
+                    "contextWindow": model.context_window,
+                    "maxOutputTokens": model.max_output_tokens,
+                    "inputCostPerMillion": model.input_cost_per_million,
+                    "outputCostPerMillion": model.output_cost_per_million
+                }));
+            }
+        }
+        Ok(json!({"models": models}))
+    }
+
+    fn forward_event(&self, session_id: &str, event: AgentEvent) {
+        match event {
+            AgentEvent::TextDelta { text } => {
+                self.send_notification("message/delta", json!({"sessionId": session_id, "text": text}));
+            }
+            AgentEvent::ReasoningDelta { text } => {
+                self.send_notification("reasoning/delta", json!({"sessionId": session_id, "text": text}));
+            }
+            AgentEvent::ToolStart { id, name, input } => {
+                self.send_notification("tool/start", json!({
+                    "sessionId": session_id,
+                    "id": id,
+                    "name": name,
+                    "input": input
+                }));
+            }
+            AgentEvent::ToolOutput {
+                id,
+                name,
+                content,
+                is_error,
+                display,
+            } => {
+                self.send_notification("tool/update", json!({
+                    "sessionId": session_id,
+                    "id": id,
+                    "name": name,
+                    "content": content,
+                    "isError": is_error,
+                    "title": display.title
+                }));
+            }
+            AgentEvent::ToolEnd { id, name } => {
+                self.send_notification("tool/end", json!({
+                    "sessionId": session_id,
+                    "id": id,
+                    "name": name
+                }));
+            }
+            AgentEvent::Usage {
+                turn,
+                turn_usage,
+                total_usage,
+                cost_usd,
+            } => {
+                self.send_notification("usage/update", json!({
+                    "sessionId": session_id,
+                    "turn": turn,
+                    "turnUsage": turn_usage,
+                    "usage": total_usage,
+                    "costUsd": cost_usd
+                }));
+            }
+            AgentEvent::Error { message } => {
+                self.send_notification("turn/error", json!({
+                    "sessionId": session_id,
+                    "message": message
+                }));
+            }
+            AgentEvent::TodoUpdated { items } => {
+                self.send_notification("session/todos", json!({
+                    "sessionId": session_id,
+                    "items": items
+                }));
+            }
+            AgentEvent::SubagentEvent { subagent_id, event } => {
+                if let AgentEvent::TextDelta { text } = event.as_ref() {
+                    self.send_notification("subagent/delta", json!({
+                        "sessionId": session_id,
+                        "subagentId": subagent_id,
+                        "text": text
+                    }));
+                }
+            }
+            AgentEvent::BudgetWarning { scope, spent_usd, cap_usd } => {
+                self.send_notification("budget/warning", json!({
+                    "sessionId": session_id,
+                    "scope": scope,
+                    "spentUsd": spent_usd,
+                    "capUsd": cap_usd
+                }));
+            }
+            AgentEvent::BudgetExceeded { scope, spent_usd, cap_usd } => {
+                self.send_notification("budget/exceeded", json!({
+                    "sessionId": session_id,
+                    "scope": scope,
+                    "spentUsd": spent_usd,
+                    "capUsd": cap_usd
+                }));
+            }
+            AgentEvent::Compacted { saved_tokens } => {
+                self.send_notification("context/compacted", json!({
+                    "sessionId": session_id,
+                    "savedTokens": saved_tokens
+                }));
+            }
+            _ => {}
+        }
+    }
+
+    fn finish_turn(&mut self, turn: ActiveTurn, result: Result<LoopOutcome, tokio::task::JoinError>) {
+        let session_id = turn.session_id;
+        match result {
+            Ok(outcome) => {
+                if let Some(active) = self.sessions.get_mut(&session_id) {
+                    active.history = outcome.messages.clone();
+                }
+                let stop_reason = serde_json::to_value(&outcome.stop_reason)
+                    .unwrap_or_else(|_| json!("unknown"));
+                let usage = serde_json::to_value(&outcome.usage).unwrap_or_else(|_| json!({}));
+                self.send_notification("turn/complete", json!({
+                    "sessionId": session_id,
+                    "stopReason": stop_reason,
+                    "turns": outcome.turns,
+                    "usage": usage,
+                    "costUsd": outcome.cost_usd
+                }));
+                self.send_response(turn.request_id, Ok(json!({
+                    "sessionId": session_id,
+                    "stopReason": stop_reason,
+                    "turns": outcome.turns,
+                    "usage": usage,
+                    "costUsd": outcome.cost_usd
+                })));
+            }
+            Err(err) => {
+                self.send_notification("turn/error", json!({
+                    "sessionId": session_id,
+                    "message": format!("turn failed: {err}")
+                }));
+                self.send_response(
+                    turn.request_id,
+                    Err(RpcError::new(-32000, format!("turn failed: {err}"))),
+                );
+            }
+        }
+    }
+}
+
+fn agent_instructions(cwd: &Path, agent: &str) -> (Option<String>, Option<Vec<String>>) {
+    if let Some(kind) = SubagentType::parse(agent) {
+        match kind {
+            SubagentType::General => return (None, None),
+            SubagentType::Explore => {
+                return (
+                    Some("You are an explore agent. Search and read the workspace with read-only tools and report what you found. Do not modify files.".to_string()),
+                    Some(vec!["read".to_string(), "glob".to_string(), "grep".to_string()]),
+                )
+            }
+            SubagentType::Plan => {
+                return (
+                    Some("You are in plan mode. Inspect the workspace with read-only tools and return a concrete step-by-step plan. Do not modify files.".to_string()),
+                    Some(vec!["read".to_string(), "glob".to_string(), "grep".to_string()]),
+                )
+            }
+        }
+    }
+    let report = AgentLoader::from_env(cwd).load();
+    if let Some(spec) = report.get(agent) {
+        let instructions = if spec.prompt.trim().is_empty() {
+            format!("You are the {} agent. Complete the assigned task.", spec.name)
+        } else {
+            spec.prompt.trim().to_string()
+        };
+        return (Some(instructions), spec.tools.clone());
+    }
+    (None, None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::VecDeque;
+    use std::time::Duration;
+
+    use futures_util::StreamExt;
+    use serde_json::json;
+    use tokio::io::{duplex, AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tipple_config::Permission as ConfigPermission;
+    use tipple_provider::{ChatRequest, ChatStream, ModelInfo, StopReason, StreamEvent, TokenUsage};
+
+    use crate::framing::read_message;
+
+    struct ScriptedProvider {
+        responses: Mutex<VecDeque<Vec<Result<StreamEvent, ProviderError>>>>,
+    }
+
+    impl ScriptedProvider {
+        fn new(responses: Vec<Vec<Result<StreamEvent, ProviderError>>>) -> Self {
+            Self {
+                responses: Mutex::new(responses.into()),
+            }
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl Provider for ScriptedProvider {
+        fn name(&self) -> &str {
+            "mock"
+        }
+
+        async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {
+            Ok(Vec::new())
+        }
+
+        async fn stream_chat(&self, _request: ChatRequest) -> Result<ChatStream, ProviderError> {
+            let response = self
+                .responses
+                .lock()
+                .unwrap()
+                .pop_front()
+                .unwrap_or_default();
+            Ok(futures_util::stream::iter(response).boxed())
+        }
+    }
+
+    struct HangingProvider;
+
+    #[async_trait::async_trait]
+    impl Provider for HangingProvider {
+        fn name(&self) -> &str {
+            "mock"
+        }
+
+        async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> {
+            Ok(Vec::new())
+        }
+
+        async fn stream_chat(&self, _request: ChatRequest) -> Result<ChatStream, ProviderError> {
+            let response = futures_util::stream::once(async {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                Ok(StreamEvent::TextDelta {
+                    text: "late".to_string(),
+                })
+            })
+            .boxed();
+            Ok(response)
+        }
+    }
+
+    fn text_events(text: &str) -> Vec<Result<StreamEvent, ProviderError>> {
+        vec![
+            Ok(StreamEvent::TextDelta {
+                text: text.to_string(),
+            }),
+            Ok(StreamEvent::Usage(TokenUsage {
+                input_tokens: 10,
+                output_tokens: 5,
+                cache_creation_input_tokens: 0,
+                cache_read_input_tokens: 0,
+            })),
+            Ok(StreamEvent::Done {
+                stop_reason: StopReason::EndTurn,
+            }),
+        ]
+    }
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-server-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn options_for(
+        dir: &Path,
+        provider: Arc<dyn Provider>,
+        config: Config,
+    ) -> ServeOptions {
+        ServeOptions {
+            config,
+            session_store: SessionStore::new(dir),
+            provider_factory: Arc::new(move |_, _| Ok(provider.clone())),
+        }
+    }
+
+    struct Client {
+        write: tokio::io::DuplexStream,
+        read: BufReader<tokio::io::DuplexStream>,
+    }
+
+    impl Client {
+        async fn send(&mut self, message: &Value) {
+            let line = serde_json::to_string(message).unwrap();
+            self.write.write_all(line.as_bytes()).await.unwrap();
+            self.write.write_all(b"\n").await.unwrap();
+            self.write.flush().await.unwrap();
+        }
+
+        async fn send_framed(&mut self, message: &Value) {
+            let body = serde_json::to_string(message).unwrap();
+            let frame = format!("Content-Length: {}\r\n\r\n{}", body.len(), body);
+            self.write.write_all(frame.as_bytes()).await.unwrap();
+            self.write.flush().await.unwrap();
+        }
+
+        async fn read(&mut self) -> Value {
+            let mut line = String::new();
+            let count = tokio::time::timeout(Duration::from_secs(5), self.read.read_line(&mut line))
+                .await
+                .expect("timed out waiting for server")
+                .unwrap();
+            assert!(count > 0, "server closed output");
+            serde_json::from_str(line.trim()).unwrap()
+        }
+
+        async fn request(&mut self, id: u64, method: &str, params: Value) -> Value {
+            self.send(&json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "method": method,
+                "params": params
+            }))
+            .await;
+            loop {
+                let message = self.read().await;
+                if message.get("id") == Some(&json!(id)) && message.get("method").is_none() {
+                    return message;
+                }
+            }
+        }
+    }
+
+    async fn start_server(
+        dir: &Path,
+        provider: Arc<dyn Provider>,
+        config: Config,
+    ) -> (Client, tokio::task::JoinHandle<io::Result<()>>) {
+        let (server_in, client_out) = duplex(65536);
+        let (client_in, server_out) = duplex(65536);
+        let options = options_for(dir, provider, config);
+        let task = tokio::spawn(async move { serve_with(server_in, server_out, options).await });
+        (
+            Client {
+                write: client_out,
+                read: BufReader::new(client_in),
+            },
+            task,
+        )
+    }
+
+    #[tokio::test]
+    async fn initialize_and_session_lifecycle() {
+        let dir = temp_dir("lifecycle");
+        let provider: Arc<dyn Provider> = Arc::new(ScriptedProvider::new(vec![text_events("ok")]));
+        let (mut client, server) = start_server(&dir, provider, Config::default()).await;
+        client
+            .send_framed(&json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "initialize",
+                "params": {"clientInfo": {"name": "editor"}, "capabilities": {}}
+            }))
+            .await;
+        let init = client.read().await;
+        assert_eq!(init["result"]["serverInfo"]["name"], "tipple-server");
+        assert_eq!(init["result"]["capabilities"]["permissions"], true);
+
+        let created = client
+            .request(
+                2,
+                "session/new",
+                json!({"cwd": dir.display().to_string(), "model": "mock-model", "provider": "mock", "agent": "plan"}),
+            )
+            .await;
+        let session_id = created["result"]["sessionId"].as_str().unwrap().to_string();
+        assert_eq!(created["result"]["agent"], "plan");
+
+        let listed = client.request(3, "session/list", json!({})).await;
+        let sessions = listed["result"]["sessions"].as_array().unwrap();
+        assert!(sessions.iter().any(|session| session["id"] == session_id));
+
+        let resumed = client
+            .request(4, "session/resume", json!({"sessionId": session_id}))
+            .await;
+        assert_eq!(resumed["result"]["sessionId"], session_id);
+        assert_eq!(resumed["result"]["agentMode"], "plan");
+
+        let models = client.request(5, "models/list", json!({"provider": "openai"})).await;
+        assert!(!models["result"]["models"].as_array().unwrap().is_empty());
+
+        drop(client);
+        let _ = server.await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn prompt_streams_notifications_and_completes() {
+        let dir = temp_dir("stream");
+        let provider: Arc<dyn Provider> = Arc::new(ScriptedProvider::new(vec![
+            vec![
+                Ok(StreamEvent::ReasoningDelta {
+                    text: "thinking".to_string(),
+                }),
+                Ok(StreamEvent::TextDelta {
+                    text: "working".to_string(),
+                }),
+                Ok(StreamEvent::ToolCallDone {
+                    id: "call_1".to_string(),
+                    name: "todo".to_string(),
+                    arguments: json!({"todos": [{"id": "1", "content": "ship"}]}),
+                }),
+                Ok(StreamEvent::Usage(TokenUsage {
+                    input_tokens: 10,
+                    output_tokens: 5,
+                    cache_creation_input_tokens: 0,
+                    cache_read_input_tokens: 0,
+                })),
+                Ok(StreamEvent::Done {
+                    stop_reason: StopReason::ToolUse,
+                }),
+            ],
+            text_events("done"),
+        ]));
+        let (mut client, server) = start_server(&dir, provider, Config::default()).await;
+        let init = client.request(1, "initialize", json!({})).await;
+        assert!(init["result"].is_object());
+        let created = client
+            .request(
+                2,
+                "session/new",
+                json!({"cwd": dir.display().to_string(), "model": "mock-model", "provider": "mock"}),
+            )
+            .await;
+        let session_id = created["result"]["sessionId"].as_str().unwrap().to_string();
+        client
+            .send(&json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "session/prompt",
+                "params": {"sessionId": session_id, "input": "run"}
+            }))
+            .await;
+        let mut notifications = Vec::new();
+        let response = loop {
+            let message = client.read().await;
+            if message.get("method") == Some(&json!("permission/request")) {
+                client
+                    .send(&json!({"jsonrpc": "2.0", "id": message["id"], "result": "allow_once"}))
+                    .await;
+                continue;
+            }
+            if message.get("id") == Some(&json!(3)) && message.get("method").is_none() {
+                break message;
+            }
+            if let Some(method) = message.get("method").and_then(Value::as_str) {
+                notifications.push(method.to_string());
+            }
+        };
+        assert_eq!(response["result"]["sessionId"], session_id);
+        assert_eq!(response["result"]["stopReason"], "end_turn");
+        for expected in [
+            "reasoning/delta",
+            "message/delta",
+            "tool/start",
+            "tool/update",
+            "tool/end",
+            "usage/update",
+            "turn/complete",
+        ] {
+            assert!(
+                notifications.iter().any(|method| method == expected),
+                "missing notification {expected}: {notifications:?}"
+            );
+        }
+        drop(client);
+        let _ = server.await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn permission_round_trip_allows_write() {
+        let dir = temp_dir("permission");
+        let provider: Arc<dyn Provider> = Arc::new(ScriptedProvider::new(vec![
+            vec![
+                Ok(StreamEvent::ToolCallDone {
+                    id: "call_1".to_string(),
+                    name: "write".to_string(),
+                    arguments: json!({"path": "note.txt", "content": "hello"}),
+                }),
+                Ok(StreamEvent::Done {
+                    stop_reason: StopReason::ToolUse,
+                }),
+            ],
+            text_events("saved"),
+        ]));
+        let mut config = Config::default();
+        config.tools.default = ConfigPermission::Ask;
+        let (mut client, server) = start_server(&dir, provider, config).await;
+        let _ = client.request(1, "initialize", json!({})).await;
+        let created = client
+            .request(
+                2,
+                "session/new",
+                json!({"cwd": dir.display().to_string(), "model": "mock-model", "provider": "mock"}),
+            )
+            .await;
+        let session_id = created["result"]["sessionId"].as_str().unwrap().to_string();
+        client
+            .send(&json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "session/prompt",
+                "params": {"sessionId": session_id, "input": "write file"}
+            }))
+            .await;
+        let mut saw_permission = false;
+        let response = loop {
+            let message = client.read().await;
+            if message.get("method") == Some(&json!("permission/request")) {
+                saw_permission = true;
+                assert_eq!(message["params"]["tool"], "write");
+                client
+                    .send(&json!({
+                        "jsonrpc": "2.0",
+                        "id": message["id"],
+                        "result": "allow_once"
+                    }))
+                    .await;
+                continue;
+            }
+            if message.get("id") == Some(&json!(3)) && message.get("method").is_none() {
+                break message;
+            }
+        };
+        assert!(saw_permission);
+        assert_eq!(response["result"]["stopReason"], "end_turn");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("note.txt")).unwrap(),
+            "hello"
+        );
+        drop(client);
+        let _ = server.await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn session_cancel_stops_active_turn() {
+        let dir = temp_dir("cancel");
+        let provider: Arc<dyn Provider> = Arc::new(HangingProvider);
+        let (mut client, server) = start_server(&dir, provider, Config::default()).await;
+        let _ = client.request(1, "initialize", json!({})).await;
+        let created = client
+            .request(
+                2,
+                "session/new",
+                json!({"cwd": dir.display().to_string(), "model": "mock-model", "provider": "mock"}),
+            )
+            .await;
+        let session_id = created["result"]["sessionId"].as_str().unwrap().to_string();
+        client
+            .send(&json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "session/prompt",
+                "params": {"sessionId": session_id, "input": "wait"}
+            }))
+            .await;
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        client
+            .send(&json!({
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "session/cancel",
+                "params": {"sessionId": session_id}
+            }))
+            .await;
+        let mut cancel_response = None;
+        let mut prompt_response = None;
+        while cancel_response.is_none() || prompt_response.is_none() {
+            let message = client.read().await;
+            if message.get("id") == Some(&json!(4)) {
+                cancel_response = Some(message);
+            } else if message.get("id") == Some(&json!(3)) {
+                prompt_response = Some(message);
+            }
+        }
+        assert_eq!(cancel_response.unwrap()["result"]["cancelled"], true);
+        assert_eq!(prompt_response.unwrap()["result"]["stopReason"], "cancelled");
+        drop(client);
+        let _ = server.await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn framing_accepts_newline_and_content_length() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let (mut write, read) = duplex(4096);
+            let mut reader = BufReader::new(read);
+            write
+                .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}\n")
+                .await
+                .unwrap();
+            let body = r#"{"jsonrpc":"2.0","id":2,"method":"initialize"}"#;
+            write
+                .write_all(format!("Content-Length: {}\r\n\r\n{}", body.len(), body).as_bytes())
+                .await
+                .unwrap();
+            let first = read_message(&mut reader).await.unwrap().unwrap();
+            let second = read_message(&mut reader).await.unwrap().unwrap();
+            assert!(first.contains("\"id\":1"));
+            assert_eq!(second, body);
+        });
+    }
+}

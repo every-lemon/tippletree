@@ -1,0 +1,19 @@
+[package]
+name = "tipple-server"
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+tipple-config.workspace = true
+tipple-core.workspace = true
+tipple-loop.workspace = true
+tipple-provider.workspace = true
+tipple-session.workspace = true
+tipple-tools.workspace = true
+async-trait = "0.1"
+futures-util = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["io-util", "io-std", "macros", "rt-multi-thread", "sync", "time"] }
