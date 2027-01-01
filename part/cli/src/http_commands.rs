@@ -22,7 +22,7 @@ struct SavedRequestFile {
     requests: BTreeMap<String, SavedRequestEntry>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct SavedRequestRecord {
     pub name: String,
     pub source: PathBuf,
@@ -95,7 +95,7 @@ pub fn substitute(text: &str, values: &BTreeMap<String, String>) -> Result<Strin
                 Some(value) => out.push_str(value),
                 None => {
                     if !missing.contains(&name) {
-                        missing.push(name);
+                        missing.push(name.clone());
                     }
                     out.push('{');
                     out.push_str(&name);

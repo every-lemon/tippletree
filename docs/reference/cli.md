@@ -1345,6 +1345,37 @@ Install a plugin from the marketplace index
 | `--force` | Replace an existing plugin with the same name |  |
 | `--json` | Print the installed plugin as JSON |  |
 
+## `tipple http`
+
+List, show, and run saved HTTP requests
+
+### `tipple http list`
+
+List saved HTTP requests
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--json` | Print the saved requests as JSON |  |
+
+### `tipple http show`
+
+Show one saved HTTP request
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<NAME>` | Saved request name |  |
+| `--json` | Print the request as JSON |  |
+
+### `tipple http run`
+
+Run a saved HTTP request
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<NAME>` | Saved request name |  |
+| `-p, --param <NAME=VALUE>` | Fill a {placeholder} in the request (repeatable) |  |
+| `--json` | Print the response as JSON |  |
+
 ## `tipple eval`
 
 List and run eval suites for regression testing
