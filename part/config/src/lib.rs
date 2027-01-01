@@ -62,6 +62,7 @@ pub struct GeneralConfig {
     pub check_for_updates: bool,
     pub log_level: Option<String>,
     pub log_file: Option<String>,
+    pub editor: Option<String>,
     pub max_concurrent: usize,
 }
 
@@ -75,6 +76,7 @@ impl Default for GeneralConfig {
             check_for_updates: true,
             log_level: None,
             log_file: None,
+            editor: None,
             max_concurrent: 2,
         }
     }

@@ -4,6 +4,7 @@ use crossterm::event::{
 use ratatui::layout::Rect;
 use ratatui::text::Line;
 
+use crate::fileopen::FileRef;
 use crate::mentions::{active_mention_token, fuzzy_filter, replace_mention_token};
 use crate::theme::{theme_by_name, theme_count, theme_index, theme_name_at, Theme};
 
@@ -31,7 +32,7 @@ pub const BUILTIN_AGENTS: [(&str, &str); 3] = [
 
 pub const LONG_TURN_MS: u64 = 1500;
 
-pub const COMMANDS: [(&str, &str); 26] = [
+pub const COMMANDS: [(&str, &str); 27] = [
     ("/agent", "Switch agent mode (general, plan, explore)"),
     ("/usage", "Show usage totals from the ledger"),
     ("/cwd", "Switch workspace directory"),
@@ -51,6 +52,7 @@ pub const COMMANDS: [(&str, &str); 26] = [
     ("/settings", "Open the settings overlay"),
     ("/find", "Search the transcript"),
     ("/edit", "Edit and resend the last user message"),
+    ("/open", "Open a workspace file in the editor"),
     ("/rewind", "Rewind to an earlier user message"),
     ("/theme", "Pick a theme by name, or cycle with no name"),
     ("/mouse", "Toggle mouse capture"),
@@ -548,6 +550,7 @@ pub enum Effect {
     ListCheckpoints,
     RevertToCheckpoint(u64),
     Rewind { keep_user_messages: usize, revert_checkpoint: Option<u64> },
+    OpenFile { path: String, line: Option<usize> },
     RunSkill(String),
     SearchSessions(String),
     ExportSession(String),
@@ -661,6 +664,10 @@ pub struct TuiState {
     pub rewind_picker: Option<RewindPicker>,
     pub rewind_confirm: Option<RewindConfirm>,
     pub edit_rewind: Option<usize>,
+    pub file_links: Vec<FileRef>,
+    pub selected_file: usize,
+    pub touched_files: Vec<String>,
+    pub touched_selected: usize,
     pub notify: bool,
     pub focused: bool,
     pub turn_started_ms: u64,
@@ -781,6 +788,10 @@ impl TuiState {
             rewind_picker: None,
             rewind_confirm: None,
             edit_rewind: None,
+            file_links: Vec::new(),
+            selected_file: 0,
+            touched_files: Vec::new(),
+            touched_selected: 0,
             notify: true,
             focused: true,
             turn_started_ms: 0,
@@ -985,6 +996,7 @@ impl TuiState {
             PaletteItem::new("cmd:/checkpoints", "Browse checkpoints", "Browse and revert file checkpoints", "/checkpoints", &["checkpoints", "restore", "undo"]),
             PaletteItem::new("cmd:/edit", "Edit last message", "Edit and resend the last user message", "/edit", &["edit", "resend", "retry"]),
             PaletteItem::new("cmd:/rewind", "Rewind conversation", "Jump back to an earlier user message", "/rewind", &["rewind", "truncate", "back"]),
+            PaletteItem::new("cmd:/open", "Open file", "Open a workspace file in your editor", "/open", &["open", "edit", "file", "editor"]),
             PaletteItem::new("cmd:/diff", "Open diff panel", "Workspace changes in the side panel", "/diff", &["diff", "changes", "panel"]),
             PaletteItem::new("cmd:/find", "Find in transcript", "Search the transcript", "Ctrl+F", &["find", "search", "transcript"]),
             PaletteItem::new("cmd:/copy", "Copy last reply", "Copy the last assistant reply", "Ctrl+Shift+Y", &["copy", "clipboard", "reply"]),
@@ -1845,6 +1857,12 @@ impl TuiState {
             }
             AppEvent::ToolCallStarted { name, summary } => {
                 let started_ms = self.elapsed_ms;
+                let detected = crate::fileopen::detect_in_tool(&name, &summary, "", std::path::Path::new(&self.cwd));
+                for reference in detected {
+                    if !self.touched_files.contains(&reference.path) {
+                        self.touched_files.push(reference.path);
+                    }
+                }
                 let message = self.current_message();
                 message.parts.push(Part::Tool(ToolCall {
                     name,
@@ -2567,6 +2585,123 @@ impl TuiState {
         Vec::new()
     }
 
+    pub fn refresh_file_links(&mut self) {
+        let cwd = std::path::PathBuf::from(&self.cwd);
+        let mut links: Vec<FileRef> = Vec::new();
+        let mut touched: Vec<String> = Vec::new();
+        for message in &self.messages {
+            for part in &message.parts {
+                match part {
+                    Part::Text(text) => {
+                        for reference in crate::fileopen::detect_in_text(text, &cwd) {
+                            if !links.iter().any(|existing| {
+                                existing.path == reference.path && existing.line == reference.line
+                            }) {
+                                links.push(reference);
+                            }
+                        }
+                    }
+                    Part::Tool(call) => {
+                        for reference in crate::fileopen::detect_in_tool(
+                            &call.name,
+                            &call.summary,
+                            &call.output,
+                            &cwd,
+                        ) {
+                            if !touched.contains(&reference.path) {
+                                touched.push(reference.path.clone());
+                            }
+                            if !links.iter().any(|existing| {
+                                existing.path == reference.path && existing.line == reference.line
+                            }) {
+                                links.push(reference);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        for path in &touched {
+            if !self.touched_files.contains(path) {
+                self.touched_files.push(path.clone());
+            }
+        }
+        if self.selected_file >= links.len() {
+            self.selected_file = links.len().saturating_sub(1);
+        }
+        if self.touched_selected >= self.touched_files.len() {
+            self.touched_selected = self.touched_files.len().saturating_sub(1);
+        }
+        self.file_links = links;
+    }
+
+    fn cycle_selection(&mut self, forward: bool) {
+        let sidebar_files = self.sidebar_open && self.tab == SideTab::Files && !self.touched_files.is_empty();
+        let len = if sidebar_files {
+            self.touched_files.len()
+        } else {
+            self.file_links.len()
+        };
+        if len == 0 {
+            return;
+        }
+        let current = if sidebar_files {
+            self.touched_selected
+        } else {
+            self.selected_file
+        };
+        let next = if forward {
+            (current + 1) % len
+        } else {
+            (current + len - 1) % len
+        };
+        if sidebar_files {
+            self.touched_selected = next;
+        } else {
+            self.selected_file = next;
+        }
+    }
+
+    fn open_selected_file(&mut self) -> Vec<Effect> {
+        if self.sidebar_open && self.tab == SideTab::Files && !self.touched_files.is_empty() {
+            if let Some(path) = self.touched_files.get(self.touched_selected).cloned() {
+                return vec![Effect::OpenFile { path, line: None }];
+            }
+        }
+        if let Some(reference) = self.file_links.get(self.selected_file).cloned() {
+            return vec![Effect::OpenFile {
+                path: reference.path,
+                line: reference.line,
+            }];
+        }
+        self.messages.push(Message::new(
+            Role::System,
+            "no file reference selected".to_string(),
+        ));
+        self.scroll_from_bottom = 0;
+        Vec::new()
+    }
+
+    fn open_path_command(&mut self, argument: &str) -> Vec<Effect> {
+        let raw = argument.split_whitespace().next().unwrap_or(argument.trim());
+        let cwd = std::path::PathBuf::from(&self.cwd);
+        match crate::fileopen::parse_reference(raw, &cwd) {
+            Some(reference) => vec![Effect::OpenFile {
+                path: reference.path,
+                line: reference.line,
+            }],
+            None => {
+                self.messages.push(Message::new(
+                    Role::System,
+                    format!("file not found in workspace: {raw}"),
+                ));
+                self.scroll_from_bottom = 0;
+                Vec::new()
+            }
+        }
+    }
+
     fn handle_transcript_key(&mut self, key: KeyEvent) -> Vec<Effect> {
         match key.code {
             KeyCode::Up => self.scroll_up(1),
@@ -2577,6 +2712,13 @@ impl TuiState {
             KeyCode::Char('G') => self.follow_tail(),
             KeyCode::Char('j') => self.scroll_down(1),
             KeyCode::Char('k') => self.scroll_up(1),
+            KeyCode::Enter | KeyCode::Char('o') => return self.open_selected_file(),
+            KeyCode::Char('[') => {
+                self.cycle_selection(false);
+            }
+            KeyCode::Char(']') => {
+                self.cycle_selection(true);
+            }
             KeyCode::Char('r') => self.reasoning_expanded = !self.reasoning_expanded,
             KeyCode::Char('t') => self.tools_expanded = !self.tools_expanded,
             KeyCode::Char('s') => self.subagents_expanded = !self.subagents_expanded,
@@ -3536,6 +3678,12 @@ impl TuiState {
                 self.settings_open = true;
                 self.settings_selected = 0;
             }
+            "/open" => {
+                if argument.is_empty() {
+                    return self.open_selected_file();
+                }
+                return self.open_path_command(argument);
+            }
             "/edit" => {
                 if self.load_last_user_for_edit() {
                     self.info = Some("editing last message: press Enter to resend".to_string());
@@ -4323,7 +4471,7 @@ mod tests {
         let mut state = TuiState::new();
         typed(&mut state, "/");
         assert!(state.palette_active());
-        assert_eq!(state.palette_matches().len(), 26);
+        assert_eq!(state.palette_matches().len(), 27);
         typed(&mut state, "he");
         assert_eq!(state.palette_matches().len(), 1);
         assert_eq!(state.palette_matches()[0].0, "/help");
@@ -6245,6 +6393,102 @@ mod tests {
         assert!(effects.is_empty());
         assert!(state.messages.iter().any(|message| message.role == Role::System
             && message.text().contains("not enough user turns")));
+    }
+
+    fn temp_workspace(label: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-state-open-{label}-{}-{}",
+            std::process::id(),
+            now_millis()
+        ));
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("src/lib.rs"), "pub fn demo() {}\n").unwrap();
+        std::fs::write(dir.join("README.md"), "# demo\n").unwrap();
+        dir
+    }
+
+    #[test]
+    fn transcript_file_references_open_with_enter_and_o() {
+        let workspace = temp_workspace("links");
+        let mut state = TuiState::new();
+        state.cwd = workspace.display().to_string();
+        state.messages.push(Message::new(
+            Role::Assistant,
+            "See `src/lib.rs:5` and README.md for details.",
+        ));
+        state.refresh_file_links();
+        assert_eq!(state.file_links.len(), 2);
+        assert_eq!(state.file_links[0].path, "src/lib.rs");
+        state.focus = Focus::Transcript;
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(
+            effects,
+            vec![Effect::OpenFile {
+                path: "src/lib.rs".to_string(),
+                line: Some(5)
+            }]
+        );
+        state.apply(key(KeyCode::Char(']')));
+        let effects = state.apply(key(KeyCode::Char('o')));
+        assert_eq!(
+            effects,
+            vec![Effect::OpenFile {
+                path: "README.md".to_string(),
+                line: None
+            }]
+        );
+        let _ = std::fs::remove_dir_all(&workspace);
+    }
+
+    #[test]
+    fn open_command_parses_line_numbers_and_reports_missing_files() {
+        let workspace = temp_workspace("command");
+        let mut state = TuiState::new();
+        state.cwd = workspace.display().to_string();
+        typed(&mut state, "/open src/lib.rs:12");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(
+            effects,
+            vec![Effect::OpenFile {
+                path: "src/lib.rs".to_string(),
+                line: Some(12)
+            }]
+        );
+        typed(&mut state, "/open nope.rs");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(effects.is_empty());
+        assert!(state
+            .messages
+            .iter()
+            .any(|message| message.role == Role::System
+                && message.text().contains("file not found in workspace")));
+        let _ = std::fs::remove_dir_all(&workspace);
+    }
+
+    #[test]
+    fn touched_files_list_opens_from_files_panel() {
+        let workspace = temp_workspace("touched");
+        let mut state = TuiState::new();
+        state.cwd = workspace.display().to_string();
+        state.sidebar_open = true;
+        state.tab = SideTab::Files;
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Tool)));
+        state.apply(Event::App(AppEvent::ToolCallStarted {
+            name: "write".to_string(),
+            summary: r#"{"path":"src/lib.rs","content":"x"}"#.to_string(),
+        }));
+        state.refresh_file_links();
+        assert_eq!(state.touched_files, vec!["src/lib.rs".to_string()]);
+        state.focus = Focus::Transcript;
+        let effects = state.apply(key(KeyCode::Char('o')));
+        assert_eq!(
+            effects,
+            vec![Effect::OpenFile {
+                path: "src/lib.rs".to_string(),
+                line: None
+            }]
+        );
+        let _ = std::fs::remove_dir_all(&workspace);
     }
 
 }

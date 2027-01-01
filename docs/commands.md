@@ -28,7 +28,7 @@ tipple --demo
 
 The TUI has a `/` palette (`/agent`, `/skill`, `/compact`, `/undo`,
 `/checkpoints`, `/diff`, `/copy`, `/tool`, `/export`, `/usage`, `/cwd`, `/memory`, `/permissions`, `/model`, `/sessions`,
-`/new`, `/settings`, `/theme [name]`, `/edit`, `/rewind [n]`, `/find`, `/mouse`, `/animations`, `/clear`,
+`/new`, `/settings`, `/theme [name]`, `/edit`, `/rewind [n]`, `/open <path>[:line]`, `/find`, `/mouse`, `/animations`, `/clear`,
 `/help`, `/quit`), `@` file mentions, command templates, and an `@`-mention
 context injector. `/cwd [path]` switches the workspace (starting a new session
 rooted there); with no path it opens a workspace picker that browses from the
@@ -54,6 +54,13 @@ file checkpoints were recorded after the target message, a prompt offers to
 revert them too (`y` reverts, `n` keeps files). `tipple run --resume <id>
 --rewind <n>` gives the same truncation one-shot by dropping the last `n` user
 turns before running the new prompt.
+
+File references in the transcript (paths in `read`/`write`/`edit` tool
+cards, inline code that names an existing workspace file, and `@` mentions)
+are selectable: `[`/`]` cycle references and `Enter` or `o` opens the chosen
+one in `[general] editor` / `$EDITOR` / `nvim`/`vim`/`nano`, suspending the
+TUI and redrawing on exit; `/open <path>[:line]` opens a path directly and the
+Files panel shows files touched this session for the same action.
 
 Press `Ctrl+P` (or the leader chord `Ctrl+X` then `p`) to
 open the command palette: a fuzzy, recently-used-first list of app actions

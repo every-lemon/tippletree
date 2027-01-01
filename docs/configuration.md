@@ -43,6 +43,7 @@ update staging. No XDG or home-directory paths are used.
 | `check_for_updates` | bool | `true` | check GitHub releases for a newer version on TUI start (cached daily, shown in the status bar) |
 | `log_level` | string | unset (off) | optional file logging level: `error`, `warn`, `info`, `debug`, or `off` |
 | `log_file` | string | `<state dir>/logs/tippletree.log` | log file path (relative paths resolve from the working directory) |
+| `editor` | string | `$EDITOR`, else `nvim`/`vim`/`nano`/`vi` | editor command used by `/open`, `o`/`Enter` on transcript file references, and the Files panel touched list; e.g. `"code --wait"` |
 | `max_concurrent` | integer | `2` | global default concurrent request limit per provider |
 
 ```toml
@@ -60,6 +61,21 @@ caches the answer in the state directory (never blocking startup), and shows
 `update available: vX.Y.Z — run tipple update` in the status bar when a newer
 release exists. Offline checks fail silently and are retried the next day.
 Set `check_for_updates = false` to turn the check off.
+
+### Opening files in an editor
+
+Transcript file references — paths in `read`/`write`/`edit` tool cards,
+inline code matching an existing workspace file, and `@` mentions — are
+selectable: press `Enter` or `o` to open the selected reference, and `[`/`]`
+to cycle between references. `/open <path>` (with optional `:line`) opens a
+file directly. The Files panel also lists files touched this session, which
+open the same way (`o` while the Files tab is active cycles/opens them).
+
+The editor comes from `[general] editor`, then `$EDITOR`, then the first of
+`nvim`, `vim`, `nano` found on `PATH`, falling back to `vi`. The TUI restores
+the terminal before launching the editor suspended and re-enters the TUI and
+redraws when it exits. A `:line` suffix is passed as `+line` before the path
+(e.g. `nvim +42 src/lib.rs`).
 
 ### Logging and crash reports
 

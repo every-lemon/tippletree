@@ -109,6 +109,10 @@ writes `config.toml` for you.
   `[tools] rules`, `d`/`Enter`/`Esc` deny — never defaults to allow).
   `/permissions` lists config rules and session grants, toggles decisions, and
   removes session grants; `Esc` cancels a running turn, `Ctrl+C` twice exits.
+- Open file references from the transcript (`Enter`/`o`) and `/open
+  <path>[:line]` in your configured editor (`[general] editor` or `$EDITOR`,
+  falling back to `nvim`/`vim`/`nano`), with the TUI suspended and redrawn on
+  return; the Files panel lists files touched this session.
 - Edit and resend: `Up` on an empty composer or `/edit` loads the last user
   message, and `Enter` rewinds the session to that point and starts a fresh
   turn; `/rewind [n]` picks an earlier user turn (offering to revert file
