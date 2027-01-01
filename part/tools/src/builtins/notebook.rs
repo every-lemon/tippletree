@@ -132,7 +132,10 @@ fn format_output(output: &Value) -> String {
                 .get("name")
                 .and_then(Value::as_str)
                 .unwrap_or("stdout");
-            format!("stream/{name}: {}", text_value(output.get("text")).trim_end())
+            format!(
+                "stream/{name}: {}",
+                text_value(output.get("text")).trim_end()
+            )
         }
         "execute_result" | "display_data" => {
             let rendered = output
@@ -151,10 +154,7 @@ fn format_output(output: &Value) -> String {
             let evalue = output.get("evalue").and_then(Value::as_str).unwrap_or("");
             format!("error: {ename}: {evalue}")
         }
-        other => format!(
-            "{other}: {}",
-            text_value(output.get("text")).trim_end()
-        ),
+        other => format!("{other}: {}", text_value(output.get("text")).trim_end()),
     }
 }
 
@@ -164,7 +164,10 @@ fn format_notebook(notebook: &Value, selected: Option<&[usize]>, path: &str) -> 
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
-    let nbformat = notebook.get("nbformat").and_then(Value::as_u64).unwrap_or(0);
+    let nbformat = notebook
+        .get("nbformat")
+        .and_then(Value::as_u64)
+        .unwrap_or(0);
     let minor = notebook
         .get("nbformat_minor")
         .and_then(Value::as_u64)
@@ -299,22 +302,20 @@ async fn run_python(
             return Err(err.to_string());
         }
     }
-    let output = match tokio::time::timeout(
-        Duration::from_millis(timeout_ms),
-        child.wait_with_output(),
-    )
-    .await
-    {
-        Ok(Ok(output)) => output,
-        Ok(Err(err)) => {
-            let _ = std::fs::remove_dir_all(&scratch);
-            return Err(err.to_string());
-        }
-        Err(_) => {
-            let _ = std::fs::remove_dir_all(&scratch);
-            return Err(format!("execution timed out after {timeout_ms} ms"));
-        }
-    };
+    let output =
+        match tokio::time::timeout(Duration::from_millis(timeout_ms), child.wait_with_output())
+            .await
+        {
+            Ok(Ok(output)) => output,
+            Ok(Err(err)) => {
+                let _ = std::fs::remove_dir_all(&scratch);
+                return Err(err.to_string());
+            }
+            Err(_) => {
+                let _ = std::fs::remove_dir_all(&scratch);
+                return Err(format!("execution timed out after {timeout_ms} ms"));
+            }
+        };
     let stdout_text = String::from_utf8_lossy(&output.stdout).to_string();
     let stderr_text = String::from_utf8_lossy(&output.stderr).to_string();
     let result_text = match std::fs::read_to_string(&result_path) {
@@ -411,10 +412,12 @@ fn apply_runs(notebook: &mut Value, runs: &[CellRun]) -> String {
             cell["execution_count"] = json!(count);
             let mut outputs = Vec::new();
             if !run.stdout.is_empty() {
-                outputs.push(json!({"output_type": "stream", "name": "stdout", "text": run.stdout}));
+                outputs
+                    .push(json!({"output_type": "stream", "name": "stdout", "text": run.stdout}));
             }
             if !run.stderr.is_empty() {
-                outputs.push(json!({"output_type": "stream", "name": "stderr", "text": run.stderr}));
+                outputs
+                    .push(json!({"output_type": "stream", "name": "stderr", "text": run.stderr}));
             }
             if let Some(result) = &run.result {
                 outputs.push(json!({
@@ -551,7 +554,11 @@ impl Tool for NotebookTool {
                 let mut notebook = match read_notebook(&full_path) {
                     Ok(notebook) => notebook,
                     Err(ToolError::InvalidArgs(message)) => {
-                        return Ok(ToolOutput::error(ToolKind::Write, path.to_string(), message));
+                        return Ok(ToolOutput::error(
+                            ToolKind::Write,
+                            path.to_string(),
+                            message,
+                        ));
                     }
                     Err(other) => return Err(other),
                 };
@@ -567,10 +574,7 @@ impl Tool for NotebookTool {
                             let cell = cells.get(index).ok_or_else(|| {
                                 ToolError::InvalidArgs(format!("cell {index} out of range"))
                             })?;
-                            let kind = cell
-                                .get("cell_type")
-                                .and_then(Value::as_str)
-                                .unwrap_or("");
+                            let kind = cell.get("cell_type").and_then(Value::as_str).unwrap_or("");
                             if kind != "code" {
                                 return Err(ToolError::InvalidArgs(format!(
                                     "cell {index} is {kind}, not code"
@@ -629,9 +633,7 @@ impl Tool for NotebookTool {
                     cost_usd: None,
                 })
             }
-            other => Err(ToolError::InvalidArgs(format!(
-                "unknown action: {other}"
-            ))),
+            other => Err(ToolError::InvalidArgs(format!("unknown action: {other}"))),
         }
     }
 }
@@ -710,7 +712,8 @@ mod tests {
     async fn executes_cells_and_writes_outputs_back() {
         let root = temp_dir("execute");
         let mut notebook = sample_notebook();
-        notebook["cells"][1]["source"] = json!(["value = 2 + 3\n", "print('sum', value)\n", "value * 2"]);
+        notebook["cells"][1]["source"] =
+            json!(["value = 2 + 3\n", "print('sum', value)\n", "value * 2"]);
         let path = root.join("run.ipynb");
         std::fs::write(&path, serde_json::to_string(&notebook).unwrap()).unwrap();
         let tool = NotebookTool;
@@ -729,8 +732,10 @@ mod tests {
         assert!(outputs
             .iter()
             .any(|item| item["output_type"] == "stream" && item["text"] == "sum 5\n"));
-        assert!(outputs.iter().any(|item| item["output_type"] == "execute_result"
-            && item["data"]["text/plain"] == "10"));
+        assert!(outputs
+            .iter()
+            .any(|item| item["output_type"] == "execute_result"
+                && item["data"]["text/plain"] == "10"));
     }
 
     #[tokio::test]
