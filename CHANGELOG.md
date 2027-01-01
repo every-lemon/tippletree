@@ -7,6 +7,11 @@ First release of TippleTree, a terminal coding agent.
 ### CLI
 - Consensus edits: `[second_opinion] consensus = true` gates `write`, `edit`, and `apply_patch` (configurable via `consensus_tools`) on approval from a different reviewer model route before the tool runs, returning the rejection reason to the agent; `block_on_unavailable` controls fail-closed behavior when no reviewer route is reachable.
 
+- Explain hotkey: `Ctrl+Shift+E` (or `/explain [text]`, or `e` in visual mode)
+  sends the selected transcript blocks, the composer draft, or the last tool
+  command to the agent as an "Explain this" prompt, fenced as code; while a
+  turn is streaming the prompt is placed in the composer, and the keybinding is
+  remappable as `explain_selection`.
 - Environment recipes: `.tippletree/env.md` markdown recipes (level-2 headings
   with fenced shell steps and descriptions) load from the workspace or nearest
   ancestor, are listed compactly in the agent system prompt, and are exposed
