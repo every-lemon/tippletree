@@ -806,11 +806,11 @@ fn tool_lines(
         }
     } else {
         spans.push(Span::styled(
-            call.name.clone(),
+            format!("Called {}", call.name),
             Style::default().fg(theme.tool).add_modifier(Modifier::BOLD),
         ));
         spans.push(Span::styled(
-            format!(" {summary}"),
+            format!("({summary})"),
             Style::default().fg(theme.foreground),
         ));
     }
@@ -862,7 +862,7 @@ fn tool_lines(
             for wrapped in wrap_maybe(raw, width.saturating_sub(4).max(8), state.wrap) {
                 out.push(Line::from(vec![
                     Span::raw(indent.to_string()),
-                    Span::styled("  │ ", Style::default().fg(theme.muted)),
+                    Span::styled("  └ ", Style::default().fg(theme.muted)),
                     Span::styled(wrapped, Style::default().fg(theme.foreground)),
                 ]));
             }
