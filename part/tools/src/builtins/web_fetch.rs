@@ -155,7 +155,7 @@ impl Tool for WebFetchTool {
             response = Some(fetched);
             break;
         }
-        let response =
+        let mut response =
             response.ok_or_else(|| ToolError::Other("too many redirects".to_string()))?;
         if !response.status().is_success() {
             let status = response.status().as_u16();
@@ -172,12 +172,20 @@ impl Tool for WebFetchTool {
             .and_then(|value| value.to_str().ok())
             .unwrap_or("")
             .to_ascii_lowercase();
-        let bytes = response
-            .bytes()
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response
+            .chunk()
             .await
-            .map_err(|err| ToolError::Io(err.to_string()))?;
-        let capped = &bytes[..bytes.len().min(MAX_DOWNLOAD_BYTES)];
-        let body = String::from_utf8_lossy(capped);
+            .map_err(|err| ToolError::Io(err.to_string()))?
+        {
+            let remaining = MAX_DOWNLOAD_BYTES.saturating_sub(bytes.len());
+            if chunk.len() >= remaining {
+                bytes.extend_from_slice(&chunk[..remaining]);
+                break;
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        let body = String::from_utf8_lossy(&bytes);
         let text = if content_type.contains("html") || body.contains('<') {
             html_to_text(&body)
         } else {
@@ -194,6 +202,38 @@ impl Tool for WebFetchTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn stops_reading_an_endless_response_at_the_download_cap() {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            use tokio::io::AsyncWriteExt;
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let _ = socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\n")
+                .await;
+            let chunk = vec![b'a'; 64 * 1024];
+            while socket.write_all(&chunk).await.is_ok() {}
+        });
+        let sandbox = std::sync::Arc::new(
+            tipple_sandbox::Sandbox::new(".")
+                .with_web_policy(tipple_sandbox::WebPolicy::new().allow_private(true)),
+        );
+        let ctx = ToolContext::new(".").with_sandbox(sandbox);
+        let result = tokio::time::timeout(
+            Duration::from_secs(10),
+            WebFetchTool.execute(json!({"url": format!("http://{addr}/")}), &ctx),
+        )
+        .await
+        .expect("web_fetch kept reading past its download cap")
+        .unwrap();
+        assert!(!result.is_error);
+        assert!(result.content.chars().count() <= MAX_MAX_CHARS + 256);
+        server.abort();
+    }
 
     #[test]
     fn strips_html_to_readable_text() {

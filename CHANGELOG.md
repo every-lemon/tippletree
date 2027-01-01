@@ -717,3 +717,4 @@ First release of TippleTree, a terminal coding agent.
   any test command locally, exiting non-zero on the first failing round;
   documented in docs/hardening.md.
 - Dashboard server header limits: the web server reads its request line and headers through the bounded line reader, so an unterminated line over 16 KiB closes the connection instead of growing the buffer, and header counts and the 32 MiB body cap stay enforced; documented in docs/hardening.md.
+- Web fetch download cap: `web_fetch` now streams the response body and stops reading at its 500 KB cap instead of buffering the whole response before trimming, so an endless or oversized response cannot grow memory; documented in docs/hardening.md.
