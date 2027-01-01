@@ -312,6 +312,9 @@ writes `config.toml` for you.
   route to approve each `write`/`edit`/`apply_patch` tool call before it runs,
   rejecting unsafe changes with the reviewer's reason (set `consensus_tools`
   to change the gated tools or `block_on_unavailable` to fail closed).
+- Context compaction v2: compaction is budget-aware (`threshold × context
+  window`) and keeps the task statement, open files, decisions, and per-file
+  memory snippets verbatim in the compacted summary.
 - Failure triage: failed `shell` results append a `[failure triage]`
   classification line, and the `triage_failure` tool classifies build, test,
   permission, dependency, network, timeout, runtime, and not-found failures

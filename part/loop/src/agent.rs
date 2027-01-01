@@ -416,26 +416,42 @@ impl AgentLoop {
         sink: &EventSink,
         model: &str,
     ) -> Result<CompactionOutcome, tipple_provider::ProviderError> {
-        let keep_start =
-            match compaction::plan_compaction(messages, self.config.compaction_keep_recent_turns) {
-                Some(index) => index,
-                None => {
-                    return Ok(CompactionOutcome {
-                        compacted: false,
-                        saved_tokens: 0,
-                        removed_messages: 0,
-                    });
-                }
-            };
-        let old_messages = messages[..keep_start].to_vec();
         let window = self.effective_context_window_for(model);
+        let Some(plan) = compaction::plan_budgeted_compaction(
+            messages,
+            window,
+            self.config.compaction_threshold,
+            self.config.compaction_keep_recent_turns,
+            self.config.system.as_deref(),
+        ) else {
+            return Ok(CompactionOutcome {
+                compacted: false,
+                saved_tokens: 0,
+                removed_messages: 0,
+            });
+        };
+        let keep_start = plan.keep_start;
+        let old_messages = messages[..keep_start].to_vec();
         let summary = self
             .summarize_with_role(&old_messages, window, sink)
             .await?;
-        let before_tokens =
-            compaction::estimate_messages_tokens(messages, self.config.system.as_deref(), &[]);
+        let before_tokens = plan.before_tokens;
+        let system_tokens = self
+            .config
+            .system
+            .as_deref()
+            .map(compaction::estimate_text_tokens)
+            .unwrap_or(0);
+        let available = plan
+            .budget_tokens
+            .saturating_sub(system_tokens + plan.kept_tokens);
         let mut compacted_messages = Vec::with_capacity(messages.len() - keep_start + 1);
-        compacted_messages.push(compaction::summary_message(&summary));
+        compacted_messages.push(compaction::bounded_summary_message(
+            &summary,
+            &plan.pinned,
+            &plan.files,
+            available.max(compaction::MIN_SUMMARY_TOKENS),
+        ));
         compacted_messages.extend_from_slice(&messages[keep_start..]);
         let after_tokens = compaction::estimate_messages_tokens(
             &compacted_messages,
@@ -450,6 +466,16 @@ impl AgentLoop {
                 json!({
                     "saved_tokens": saved_tokens,
                     "removed_messages": keep_start,
+                    "budget_tokens": plan.budget_tokens,
+                    "pinned_facts": {
+                        "task": plan.pinned.task,
+                        "open_files": plan.pinned.open_files,
+                        "decisions": plan.pinned.decisions,
+                    },
+                    "file_memory": plan.files.iter().map(|file| json!({
+                        "path": file.path,
+                        "actions": file.actions,
+                    })).collect::<Vec<_>>(),
                     "messages": messages,
                 }),
             );
