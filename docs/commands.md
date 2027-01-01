@@ -13,6 +13,7 @@ flags work before or after the subcommand.
 | `--demo` | use the offline scripted provider (same as `TIPPLETREE_DEMO=1`) |
 | `--theme <name>` | TUI colour theme: `dark`, `light`, `high-contrast`, `forest`, `sunset`, or any theme listed by `tipple themes list` |
 | `--log-level <level>` | enable file logging (`error`, `warn`, `info`, `debug`, or `off`) to `<state dir>/logs/tippletree.log`; off by default |
+| `--profile <name>` | apply a named config profile for this run (`none` disables profiles) |
 | `-h`, `--help` | print help |
 
 `tipple` with no subcommand launches the interactive TUI when stdin/stdout
@@ -131,8 +132,10 @@ Starts the headless JSON-RPC 2.0 app-server on stdin/stdout, with no TUI and
 no log output on stdout (diagnostics go to stderr). It uses the same config,
 providers, tool registry, sessions, and permission checks as `tipple run`;
 `--cwd`, `--agent`, `--model`, and `--provider` set the defaults for new
-sessions, and `--demo` selects the offline demo provider. The command exits
-cleanly when stdin closes.
+sessions, and `--demo` selects the offline demo provider. Config edits are
+picked up before each request and announced with a `config/reloaded`
+notification (invalid edits emit `config/error` and keep the old config). The
+command exits cleanly when stdin closes.
 
 With `--web`, the same app-server is exposed through an authenticated local
 HTTP bridge and an embedded browser client; print the tokened URL from
@@ -436,13 +439,20 @@ tipple models openai
 
 | Command | Meaning |
 | --- | --- |
-| `tipple auth set <provider> [key]` | save a provider key to config.toml (prompts on a TTY when omitted) |
-| `tipple auth status` | show which providers resolve from config, env, or not at all |
+| `tipple auth set <provider> [key]` | store a provider key in the OS keychain, or the `0600` fallback file when no keychain helper is available (prompts on a TTY when omitted) |
+| `tipple auth status` | show whether each provider resolves from env, keychain, fallback file, plaintext config, or not at all, plus the keychain backend |
+| `tipple auth remove <provider>` | delete a stored API key and any plaintext copy in config.toml |
+| `tipple auth migrate` | move plaintext API keys from config.toml into the active secret store |
 
 ```sh
 tipple auth set anthropic sk-ant-...
 tipple auth status
+tipple auth migrate
+tipple auth remove anthropic
 ```
+
+Keys are resolved from `<PROVIDER>_API_KEY`, then the OS keychain (or
+`~/.config/tippletree/secrets.toml` fallback), then plaintext config.toml.
 
 ## `tipple sessions`
 
@@ -675,6 +685,12 @@ defaults (theme, default provider/model, tool permissions, providers).
 | `tipple config validate` | validate values and print issues with key paths; exits non-zero on errors |
 | `tipple config migrate` | write the current `config_version`, backing up the old file to `config.toml.bak` |
 | `tipple config set <key> <value>` | validate and set a common scalar key (e.g. `general.model`, `general.theme`, `general.default_provider`, `budget.daily_usd`, `tui.theme`, `keys.quit`) |
+| `tipple config profile list\|show <name>` | list saved profiles (marking the active one) or print a profile overlay |
+| `tipple config profile create <name> [--force]` | snapshot the current effective config into a new profile |
+| `tipple config profile use <name> [--global]` | select a profile for this project (`.tippletree/profile`) or as the global default |
+| `tipple config profile off [--global]` | clear the project or global profile selection |
+| `tipple config profile set <name> <key> <value>` | validate and set a scalar key inside a profile |
+| `tipple config profile delete <name>` | delete a saved profile |
 
 ```sh
 tipple config validate
@@ -682,7 +698,16 @@ tipple config show
 tipple config set general.theme forest
 tipple config set budget.daily_usd 10
 tipple config migrate
+tipple config profile create work
+tipple config profile set work general.theme dark
+tipple config profile use work
+tipple --profile work run "audit this repo"
 ```
+
+Running sessions hot-reload config changes: the TUI applies new theme and
+keybindings and refreshes open tabs, `tipple chat` reloads before each prompt,
+and `tipple serve` emits `config/reloaded` / `config/error` notifications.
+Invalid edits keep the previous config and report the error.
 
 See [configuration.md](configuration.md) for the full list of settable keys
 and validation rules.

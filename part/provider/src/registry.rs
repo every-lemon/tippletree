@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use tipple_config::{env_var_for_provider, resolve_api_key_in, Config};
+use tipple_config::{env_var_for_provider, resolve_api_key_with_store, Config};
 
 use crate::anthropic::AnthropicProvider;
 use crate::bedrock::BedrockProvider;
@@ -79,6 +79,7 @@ impl ProviderRegistry {
         config: &Config,
         lookup: &dyn Fn(&str) -> Option<String>,
     ) -> Self {
+        let secret_store = tipple_config::default_store();
         let mut adapters: BTreeMap<String, Arc<dyn Provider>> = BTreeMap::new();
         let mut names: BTreeSet<String> = known_providers()
             .iter()
@@ -90,7 +91,8 @@ impl ProviderRegistry {
                 .providers
                 .get(&name)
                 .or_else(|| config.providers.get(&name.to_lowercase()));
-            let api_key = resolve_api_key_in(config, &name, lookup).or_else(|| {
+            let api_key = resolve_api_key_with_store(config, &name, lookup, secret_store.as_ref())
+                .or_else(|| {
                 if name == "azure" {
                     lookup("AZURE_OPENAI_API_KEY")
                         .map(|value| value.trim().to_string())

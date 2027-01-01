@@ -14,6 +14,9 @@ every section has defaults, so an empty file behaves like no file at all.
 | `$XDG_CONFIG_HOME/tippletree/skills/<name>/SKILL.md` | global skills (hand-written or installed with `tipple skills add`) |
 | `$XDG_CONFIG_HOME/tippletree/plugins/<name>/` | installed plugins with a `.tipple-plugin.toml` manifest |
 | `$XDG_CONFIG_HOME/tippletree/installed.json` | install registry recording skill/plugin sources, pinned commits, and enabled flags |
+| `$XDG_CONFIG_HOME/tippletree/profiles/<name>.toml` | named config profiles (TOML overlays merged onto `config.toml`) |
+| `$XDG_CONFIG_HOME/tippletree/secrets.toml` | fallback secret store for API keys (mode `0600`, used when no OS keychain is available) |
+| `.tippletree/profile` in the workspace | the profile selected for that project (one profile name per file) |
 | `$XDG_STATE_HOME/tippletree/sessions/<id>.jsonl` (default `~/.local/state/tippletree/`) | session transcripts |
 | `$XDG_STATE_HOME/tippletree/checkpoints/<session>.json` | file checkpoints for `/undo` |
 | `$XDG_STATE_HOME/tippletree/update/` | staged self-update downloads |
@@ -78,6 +81,80 @@ validates the value before saving:
 | `sessions.auto_prune_days` | positive integer (`none`/`unset` clears) |
 | `tools.default` | `allow`, `ask`, or `deny` |
 | `keys.<action>` | key chord for a TUI action, e.g. `keys.quit ctrl+q` |
+
+### API keys and the OS keychain
+
+`tipple auth set <provider> <key>` stores the key in the OS keychain when one
+is available: libsecret (`secret-tool`) on Linux and the `security` keychain
+on macOS. When no keychain helper is installed, or `TIPPLETREE_KEYCHAIN=off`
+is set, TippleTree writes the key to `$XDG_CONFIG_HOME/tippletree/secrets.toml`
+with `0600` permissions inside a `0700` config directory instead, and never
+writes the plaintext key to `config.toml`. A key previously stored in
+`config.toml` is removed when a provider key is saved, and
+`tipple auth migrate` moves every remaining plaintext key in `config.toml`
+into the active secret store.
+
+Keys resolve in this order:
+
+1. `<PROVIDER>_API_KEY` environment variable
+2. the active secret store (OS keychain, else `secrets.toml`)
+3. `providers.<name>.api_key` in `config.toml` (legacy plaintext)
+
+`tipple auth status` shows the resolved source for every provider plus the
+backend in use. `tipple auth remove <provider>` deletes the stored key and any
+plaintext copy in `config.toml`. `TIPPLETREE_KEYCHAIN=off` (also `file` or
+`false`) forces the secure file fallback; `TIPPLETREE_KEYCHAIN_PROGRAM` points
+the keychain backend at a specific helper binary; `TIPPLETREE_SECRETS_FILE`
+relocates the fallback file.
+
+### Config profiles
+
+Profiles are named config overlays stored as `profiles/<name>.toml` under the
+config directory. Each file uses the same schema as `config.toml` and is
+deep-merged onto the base config, so a profile only needs the keys it
+overrides:
+
+```toml
+# ~/.config/tippletree/profiles/work.toml
+[general]
+default_provider = "openai"
+default_model = "gpt-5"
+
+[budget]
+session_usd = 2.0
+```
+
+The active profile is chosen in this order:
+
+1. `--profile <name>` on any command, or `TIPPLETREE_PROFILE=<name>` (`none`
+   or `off` disables profiles for that run)
+2. `.tippletree/profile` in the workspace or the nearest ancestor directory
+3. `general.profile` in `config.toml`
+
+Switch the current project to a profile with
+`tipple config profile use <name>`, which writes `.tippletree/profile`; pass
+`--global` to set `general.profile` instead. `tipple config profile off`
+clears the project selection (`--global` clears the default).
+`tipple config profile create <name>` snapshots the current effective config
+into a new profile, `list`/`show`/`delete` manage profiles, and
+`tipple config profile set <name> <key> <value>` validates and sets a scalar
+key inside a profile. A missing, invalid, or misnamed profile fails with the
+profile path and the list of available profiles.
+
+### Hot reload
+
+Running sessions pick up config changes without a restart. The TUI polls
+`config.toml`, all profile files, and the project selection file about once a
+second; `tipple chat` checks before each prompt; `tipple serve` checks before
+each request. On a change the effective config is reloaded and re-merged with
+the active profile:
+
+- the TUI applies the new theme and keybindings and sends the new config to
+  each open session tab (providers, permissions, model roles, budget);
+- `tipple serve` emits `config/reloaded` (or `config/error` with the parse
+  message) notifications and rebuilds providers from the new config;
+- invalid TOML or a broken profile leaves the previous config in place and
+  reports the error once, so a half-written edit never breaks a live session.
 
 ### `[general]`
 
@@ -522,6 +599,10 @@ Read the diff and report concrete issues.
 | --- | --- |
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, … (`<PROVIDER>_API_KEY`) | provider credentials, overriding config.toml |
 | `TIPPLETREE_DEMO=1` | offline demo provider (same as `--demo`) |
+| `TIPPLETREE_PROFILE=<name>` | use a config profile for this run (`none` disables profiles) |
+| `TIPPLETREE_KEYCHAIN=off` | force the secure file secret store instead of the OS keychain |
+| `TIPPLETREE_KEYCHAIN_PROGRAM` | keychain helper binary to invoke instead of `secret-tool`/`security` |
+| `TIPPLETREE_SECRETS_FILE` | path of the fallback `secrets.toml` file |
 | `TIPPLETREE_MOUSE=0` | disable mouse capture for this run |
 | `TIPPLETREE_ANIMATIONS=0` | reduced motion for this run |
 | `TIPPLE_TREE_THEME=<name>` (or `TIPPLETREE_THEME`) | TUI theme override (same as `--theme`) |
