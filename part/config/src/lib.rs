@@ -904,6 +904,28 @@ impl Default for TriageConfig {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct ApprovalPushConfig {
+    pub enabled: bool,
+    pub provider: String,
+    pub url: String,
+    pub public_url: String,
+    pub timeout_secs: u64,
+}
+
+impl Default for ApprovalPushConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            provider: "ntfy".to_string(),
+            url: String::new(),
+            public_url: String::new(),
+            timeout_secs: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct IssuesConfig {
     pub provider: String,
     pub repo: Option<String>,
@@ -1032,6 +1054,7 @@ pub struct Config {
     pub pr_review: PrReviewConfig,
     pub ci_watch: CiWatchConfig,
     pub commit: CommitConfig,
+    pub approval_push: ApprovalPushConfig,
     pub issues: IssuesConfig,
     pub budget: BudgetConfig,
     pub roles: ModelRolesConfig,
@@ -1062,6 +1085,7 @@ impl Default for Config {
             pr_review: PrReviewConfig::default(),
             ci_watch: CiWatchConfig::default(),
             commit: CommitConfig::default(),
+            approval_push: ApprovalPushConfig::default(),
             issues: IssuesConfig::default(),
             budget: BudgetConfig::default(),
             roles: ModelRolesConfig::default(),

@@ -859,6 +859,33 @@ stage_all = true
 sign = false
 ```
 
+### `[approval_push]`
+
+Forward `permission/request` approvals from `tipple serve --web` to a phone and
+let the phone approve or deny through the web client.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `enabled` | bool | `false` | send a push notification for each permission request |
+| `provider` | string | `"ntfy"` | `ntfy` (topic URL, headers + body) or `json` (JSON POST payload) |
+| `url` | string | `""` | ntfy topic URL such as `https://ntfy.sh/my-topic`, or a JSON webhook URL |
+| `public_url` | string | bind address | base URL reachable from the phone, used to build the approval link |
+| `timeout_secs` | integer | `0` | auto-deny after this many seconds; `0` waits forever |
+
+```toml
+[approval_push]
+enabled = true
+provider = "ntfy"
+url = "https://ntfy.sh/my-tippletree-topic"
+public_url = "http://192.168.1.20:8787"
+timeout_secs = 300
+```
+
+When no approval arrives before `timeout_secs`, the request is denied and the
+desktop client shows the resolution; the approval link and the phone page are
+served by the same `--web` server, so the phone must be able to reach
+`public_url`. Push delivery uses the `curl` binary.
+
 ### `[budget]`
 
 | Key | Type | Default | Meaning |
