@@ -124,6 +124,41 @@ pub fn draw(frame: &mut Frame, state: &mut TuiState) {
     }
     draw_overlays(frame, state, area, rects);
     draw_toast(frame, state, area);
+    let placement = image_overlay_rects(state, area).and_then(|(_, rect)| {
+        state
+            .image_overlay
+            .as_ref()
+            .map(|overlay| crate::state::ImagePlacement {
+                path: overlay.path.clone(),
+                x: rect.x,
+                y: rect.y,
+                cols: rect.width,
+                rows: rect.height,
+            })
+    });
+    state.image_placement = placement;
+}
+
+fn image_overlay_rects(state: &TuiState, area: Rect) -> Option<(Rect, Rect)> {
+    let overlay = state.image_overlay.as_ref()?;
+    let aspect = overlay.height as f32 / overlay.width.max(1) as f32;
+    let cols = area.width.saturating_sub(8).clamp(8, 64);
+    let max_rows = area.height.saturating_sub(11).clamp(4, 20);
+    let rows = ((cols as f32 * aspect / 2.0).round() as u16).clamp(4, max_rows);
+    let progress = state.overlay_progress();
+    let box_rect = animated_rect(
+        area,
+        cols.saturating_add(2),
+        rows.saturating_add(4),
+        progress,
+    );
+    let image_rect = Rect::new(
+        box_rect.x.saturating_add(1),
+        box_rect.y.saturating_add(2),
+        box_rect.width.saturating_sub(2),
+        box_rect.height.saturating_sub(4),
+    );
+    Some((box_rect, image_rect))
 }
 
 fn draw_toast(frame: &mut Frame, state: &TuiState, area: Rect) {
@@ -460,7 +495,13 @@ fn message_lines(
             Vec::new(),
         );
     }
-    let prefix = role_label(message.role);
+    let bookmark_marker = if state.bookmarks.contains(&message_index) {
+        "★ "
+    } else {
+        ""
+    };
+    let prefix_owned = format!("{bookmark_marker}{}", role_label(message.role));
+    let prefix = prefix_owned.as_str();
     let prefix_style = role_style(message.role, &theme);
     let prefix_width = prefix.chars().count();
     let indent = " ".repeat(prefix_width);
@@ -2572,7 +2613,20 @@ fn draw_session_picker(frame: &mut Frame, state: &TuiState, area: Rect) {
     let theme = state.theme;
     let progress = state.overlay_progress();
     let rows = if state.session_search.is_empty() {
-        state.sessions.len() + 1
+        state.sessions.len()
+            + 1
+            + state
+                .sessions
+                .iter()
+                .filter(|entry| {
+                    !entry.tags.is_empty()
+                        || entry
+                            .folder
+                            .as_deref()
+                            .map(|folder| !folder.trim().is_empty())
+                            .unwrap_or(false)
+                })
+                .count()
     } else {
         state.session_search_results.len().max(1) * 2 + 3
     };
@@ -2667,6 +2721,7 @@ fn draw_session_picker(frame: &mut Frame, state: &TuiState, area: Rect) {
             Style::default().fg(theme.foreground)
         };
         let marker = if is_selected { "▸ " } else { "  " };
+        let pin = if entry.pinned { "★ " } else { "" };
         let label = match entry
             .title
             .as_deref()
@@ -2677,13 +2732,26 @@ fn draw_session_picker(frame: &mut Frame, state: &TuiState, area: Rect) {
         };
         lines.push(Line::from(Span::styled(
             format!(
-                "{marker}{label}  {} · {} msgs · {}",
+                "{marker}{pin}{label}  {} · {} msgs · {}",
                 entry.model,
                 entry.messages,
                 format_timestamp(entry.updated_at)
             ),
             style,
         )));
+        let mut meta: Vec<String> = Vec::new();
+        if let Some(folder) = entry.folder.as_deref().filter(|f| !f.trim().is_empty()) {
+            meta.push(format!("folder:{folder}"));
+        }
+        if !entry.tags.is_empty() {
+            meta.push(format!("#{}", entry.tags.join(" #")));
+        }
+        if !meta.is_empty() {
+            lines.push(Line::from(Span::styled(
+                format!("    {}", meta.join("  ")),
+                Style::default().fg(theme.muted),
+            )));
+        }
     }
     lines.push(Line::from(""));
     if let Some(buffer) = &state.session_import {
@@ -2705,6 +2773,32 @@ fn draw_session_picker(frame: &mut Frame, state: &TuiState, area: Rect) {
                 .fg(theme.accent)
                 .add_modifier(Modifier::BOLD),
         )));
+    } else if let Some(buffer) = &state.session_tagging {
+        let id = state
+            .sessions
+            .get(selected.saturating_sub(1))
+            .map(|entry| entry.id.clone())
+            .unwrap_or_default();
+        lines.push(Line::from(Span::styled(
+            format!(
+                "  Tags for {id} (space or comma separated): {buffer}▊  Enter save · Esc cancel"
+            ),
+            Style::default()
+                .fg(theme.accent)
+                .add_modifier(Modifier::BOLD),
+        )));
+    } else if let Some(buffer) = &state.session_folder_edit {
+        let id = state
+            .sessions
+            .get(selected.saturating_sub(1))
+            .map(|entry| entry.id.clone())
+            .unwrap_or_default();
+        lines.push(Line::from(Span::styled(
+            format!("  Folder for {id} (empty clears): {buffer}▊  Enter save · Esc cancel"),
+            Style::default()
+                .fg(theme.accent)
+                .add_modifier(Modifier::BOLD),
+        )));
     } else if picker.confirm_delete {
         let id = state
             .sessions
@@ -2719,7 +2813,11 @@ fn draw_session_picker(frame: &mut Frame, state: &TuiState, area: Rect) {
         )));
     } else {
         lines.push(Line::from(Span::styled(
-            " ↑↓ move · Enter resume · n new · r rename · e export · i import · d delete · Esc cancel",
+            " ↑↓ move · Enter resume · n new · r rename · t tags · f folder",
+            Style::default().fg(theme.muted),
+        )));
+        lines.push(Line::from(Span::styled(
+            " p pin · e export · i import · d delete · Esc cancel",
             Style::default().fg(theme.muted),
         )));
     }
@@ -2976,7 +3074,7 @@ fn draw_visual_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
     }
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
-        " j/k extend · y or Enter copy (OSC 52) · e explain · Esc cancel",
+        " j/k extend · y or Enter copy (OSC 52) · e explain · b bookmark · Esc cancel",
         Style::default().fg(theme.muted),
     )));
     frame.render_widget(Paragraph::new(lines).block(block), overlay);
@@ -3450,6 +3548,7 @@ fn modal_active(state: &TuiState) -> bool {
         || state.permissions_overlay.is_some()
         || state.memory_overlay.is_some()
         || state.theme_editor.is_some()
+        || state.image_overlay.is_some()
         || state.workspace_picker.is_some()
         || state.command_palette.is_some()
 }
@@ -3759,6 +3858,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
             ("g / G", "top / follow tail"),
             ("Ctrl+F", "find in transcript (n/N jump)"),
             ("v / c", "visual copy selection / copy last code block"),
+            ("b / B", "bookmark last reply / jump to next bookmark"),
             ("r / t / s", "toggle reasoning / tool / subagent"),
             ("1 2 3 4", "side panel tab (focus transcript)"),
             ("Ctrl+B", "toggle side panel"),
@@ -4110,6 +4210,38 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
             Style::default().fg(theme.muted),
         )));
         frame.render_widget(Paragraph::new(lines).block(block), overlay_area);
+    }
+
+    if let Some(overlay) = &state.image_overlay {
+        if let Some((box_rect, _)) = image_overlay_rects(state, area) {
+            frame.render_widget(Clear, box_rect);
+            let block = Block::bordered()
+                .border_style(Style::default().fg(fade_color(theme.accent, progress)))
+                .title(Span::styled(
+                    format!(" Image — {} ", overlay.name),
+                    overlay_title_style(progress, theme.accent),
+                ));
+            frame.render_widget(block, box_rect);
+            if box_rect.width > 2 && box_rect.height > 1 {
+                let meta = format!(
+                    " {}×{} · {} KB · {} · Esc close ",
+                    overlay.width,
+                    overlay.height,
+                    (overlay.bytes as f32 / 1024.0).max(0.1).round() as usize,
+                    state.image_protocol.label()
+                );
+                let meta_rect = Rect::new(
+                    box_rect.x.saturating_add(1),
+                    box_rect.y.saturating_add(1),
+                    box_rect.width.saturating_sub(2),
+                    1,
+                );
+                frame.render_widget(
+                    Paragraph::new(Span::styled(meta, Style::default().fg(theme.muted))),
+                    meta_rect,
+                );
+            }
+        }
     }
 
     if let Some(picker) = &state.workspace_picker {
@@ -4749,6 +4881,9 @@ mod tests {
                 model: "claude-sonnet".to_string(),
                 messages: 3,
                 updated_at: 1_700_000_000_000,
+                tags: Vec::new(),
+                pinned: false,
+                folder: None,
             },
         ])));
         state.session_picker = Some(crate::state::SessionPicker {
@@ -4883,6 +5018,9 @@ mod tests {
                 model: "claude-sonnet".to_string(),
                 messages: 3,
                 updated_at: 1_700_000_000_000,
+                tags: Vec::new(),
+                pinned: false,
+                folder: None,
             },
         ])));
         state.session_picker = Some(crate::state::SessionPicker {
@@ -5231,6 +5369,9 @@ mod tests {
                 model: "m".to_string(),
                 messages: 2,
                 updated_at: 1_700_000_000_000,
+                tags: Vec::new(),
+                pinned: false,
+                folder: None,
             },
         ])));
         state.session_picker = Some(crate::state::SessionPicker {
@@ -5460,6 +5601,9 @@ mod tests {
                 model: "claude-sonnet".to_string(),
                 messages: 3,
                 updated_at: 1_700_000_000_000,
+                tags: Vec::new(),
+                pinned: false,
+                folder: None,
             },
         ])));
         let text = render(&mut state, 120, 30);
@@ -5568,6 +5712,31 @@ mod tests {
             Some(crate::state::ThemeEditorInput::Hex("#7fd1ff".to_string()));
         let text = render(&mut state, 140, 34);
         assert!(text.contains("background hex: #7fd1ff"));
+    }
+
+    #[test]
+    fn image_overlay_renders_metadata_and_sets_placement() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.image_protocol = crate::canvas::ImageProtocol::Kitty;
+        state.image_overlay = Some(crate::state::ImageOverlay {
+            path: "/tmp/shot.png".to_string(),
+            name: "shot.png".to_string(),
+            width: 640,
+            height: 480,
+            bytes: 2048,
+        });
+        let text = render(&mut state, 120, 36);
+        assert!(text.contains("Image — shot.png"));
+        assert!(text.contains("640×480"));
+        assert!(text.contains("kitty"));
+        let placement = state.image_placement.as_ref().expect("placement");
+        assert_eq!(placement.path, "/tmp/shot.png");
+        assert!(placement.cols > 8);
+        assert!(placement.rows >= 4);
+        state.image_overlay = None;
+        let _ = render(&mut state, 120, 36);
+        assert!(state.image_placement.is_none());
     }
 
     #[test]

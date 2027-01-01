@@ -4,15 +4,18 @@ pub mod auto_pr;
 pub mod bisect;
 pub mod bootstrap;
 pub mod builtins;
+pub mod changelog;
 pub mod checkpoint;
 pub mod ci_watch;
 pub mod commit;
 pub mod commit_style;
+pub mod conventions;
 pub mod custom;
 pub mod dap;
 pub mod failure_triage;
 pub mod fix_loop;
 pub mod git_ops;
+pub mod health;
 pub mod issues;
 pub mod last_error;
 pub mod lsp_support;
@@ -38,6 +41,7 @@ pub mod test_runner;
 pub mod triage;
 pub mod types;
 pub mod util;
+pub mod wasm_plugin;
 
 pub use auto_pr::{
     create_auto_pr, default_base, format_report, read_conventions, slugify, AutoPrOptions,
@@ -46,6 +50,10 @@ pub use auto_pr::{
 pub use builtins::todo::{TodoItem, TodoList, TodoStatus};
 pub use builtins::web_search::{WebSearchResult, WebSearchTool};
 pub use builtins::{all_builtin_tools, all_builtin_tools_with_todo};
+pub use changelog::{
+    build_changelog, classify_subject, collect_commits, insert_section, render_section,
+    write_changelog, ChangeKind, ChangelogCommit, ChangelogOptions, ChangelogSection,
+};
 pub use checkpoint::{CheckpointError, CheckpointRecord, CheckpointStore};
 pub use ci_watch::{
     format_ci_report, watch_loop, watch_once, CiCheck, CiWatchOptions, CiWatchReport,
@@ -58,6 +66,10 @@ pub use commit::{
 };
 pub use commit_style::{
     analyze_subjects, format_style, learn_from_repo, suggest_subject, write_convention, CommitStyle,
+};
+pub use conventions::{
+    discover_conventions, format_conventions_report, render_conventions, write_conventions,
+    DiscoveredConventions,
 };
 pub use git_ops::{
     blame, branches, conflict_report, current_branch, discover_repo, parse_porcelain, remotes,
