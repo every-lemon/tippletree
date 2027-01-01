@@ -9,6 +9,7 @@ pub mod git_context;
 pub mod handoff;
 pub mod hooks;
 pub mod long_session;
+pub mod pool;
 pub mod review_bots;
 pub mod routing;
 pub mod second_opinion;
@@ -32,6 +33,10 @@ pub use long_session::{
     load_state as load_long_session_state, now_ms, run_long_session, state_path as long_state_path,
     LongSessionOptions, LongSessionOutcome, LongSessionState, GOAL_MARKER,
 };
+pub use pool::{
+    PoolBudget, PoolReport, WorkerPool, WorkerPoolHandle, WorkerResult, WorkerSpec, WorkerStatus,
+    MAX_STEER_ROUNDS,
+};
 pub use review_bots::{
     format_report as format_review_bots_report, merge_findings, report_value as review_bots_value,
     run_review_bots, MergedFinding, ReviewBotRun, ReviewBotsReport,
@@ -40,7 +45,6 @@ pub use routing::{
     explain_role_routes, reasoning_budget, resolve_role_routes, resolve_role_routes_with_policy,
     ModelRole, Route, RouteDecision,
 };
-pub use routing::{reasoning_budget, resolve_role_routes, ModelRole, Route};
 pub use second_opinion::{
     append_override, collect_workspace_diff, log_override, override_log_path, reviewer_routes,
     run_second_opinion, run_second_opinion_with_checklist, should_run, SecondOpinionFinding,

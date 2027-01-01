@@ -233,9 +233,11 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
 
+    type FakeDownloads = Mutex<Vec<(String, Result<Vec<u8>, UpdateError>)>>;
+
     struct FakeClient {
         release: Release,
-        downloads: Mutex<Vec<(String, Result<Vec<u8>, UpdateError>)>>,
+        downloads: FakeDownloads,
     }
 
     impl FakeClient {

@@ -1396,10 +1396,12 @@ mod tests {
     }
 
     fn policy_with(mode: &str, deny: &[&str], max_bytes: u64) -> EgressPolicy {
-        let mut config = EgressConfig::default();
-        config.mode = mode.to_string();
-        config.deny_hosts = deny.iter().map(|host| (*host).to_string()).collect();
-        config.max_auto_approve_bytes = max_bytes;
+        let config = EgressConfig {
+            mode: mode.to_string(),
+            deny_hosts: deny.iter().map(|host| (*host).to_string()).collect(),
+            max_auto_approve_bytes: max_bytes,
+            ..Default::default()
+        };
         EgressPolicy::from_config(&config)
     }
 
