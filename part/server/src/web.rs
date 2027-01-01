@@ -12,6 +12,7 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 use tokio::task::JoinHandle;
 
 use crate::approvals::{ApprovalRelay, APPROVAL_PAGE};
+use crate::framing::read_line_limited;
 use crate::{serve_with, ServeOptions};
 
 const WEB_UI: &str = include_str!("web_ui.html");
@@ -265,17 +266,18 @@ impl HttpRequest {
     }
 }
 
-async fn read_request(
-    reader: &mut BufReader<tokio::net::tcp::OwnedReadHalf>,
+async fn read_request<R: tokio::io::AsyncRead + Unpin>(
+    reader: &mut BufReader<R>,
 ) -> io::Result<HttpRequest> {
-    let mut request_line = String::new();
-    let read = reader.read_line(&mut request_line).await?;
-    if read == 0 || request_line.len() > MAX_HEADER_LINE {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "invalid request",
-        ));
-    }
+    let request_line = match read_line_limited(reader, MAX_HEADER_LINE).await? {
+        Some(line) if !line.trim().is_empty() => line,
+        _ => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid request",
+            ))
+        }
+    };
     let mut parts = request_line
         .trim_end_matches(['\r', '\n'])
         .split_whitespace();
@@ -286,17 +288,10 @@ async fn read_request(
     }
     let mut headers = HashMap::new();
     for _ in 0..MAX_HEADERS {
-        let mut line = String::new();
-        let count = reader.read_line(&mut line).await?;
-        if count == 0 {
-            break;
-        }
-        if line.len() > MAX_HEADER_LINE {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "header too long",
-            ));
-        }
+        let line = match read_line_limited(reader, MAX_HEADER_LINE).await? {
+            Some(line) => line,
+            None => break,
+        };
         let trimmed = line.trim_end_matches(['\r', '\n']);
         if trimmed.is_empty() {
             break;
@@ -1258,6 +1253,28 @@ mod tests {
         assert!(!authorized(&req, "other"));
         let anonymous = request_with(HashMap::new(), HashMap::new());
         assert!(!authorized(&anonymous, "good"));
+    }
+
+    #[tokio::test]
+    async fn read_request_rejects_overlong_lines_without_a_newline() {
+        let payload = vec![b'A'; MAX_HEADER_LINE + 512];
+        let mut reader = BufReader::new(std::io::Cursor::new(payload));
+        let err = read_request(&mut reader).await.unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        let huge_header = {
+            let mut data = b"GET / HTTP/1.1\r\n".to_vec();
+            data.resize(data.len() + MAX_HEADER_LINE + 512, b'B');
+            data
+        };
+        let mut reader = BufReader::new(std::io::Cursor::new(huge_header));
+        let err = read_request(&mut reader).await.unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        let mut reader = BufReader::new(std::io::Cursor::new(
+            b"GET /status HTTP/1.1\r\nHost: x\r\n\r\n".to_vec(),
+        ));
+        let request = read_request(&mut reader).await.unwrap();
+        assert_eq!(request.method, "GET");
+        assert_eq!(request.path, "/status");
     }
 
     #[test]
