@@ -7127,8 +7127,11 @@ impl TuiState {
         let chars = self.chars();
         let cursor = self.cursor.min(chars.len());
         let line_start = self.line_start();
-        let column = cursor - line_start;
-        if down {
+        let target_col: usize = chars[line_start..cursor]
+            .iter()
+            .map(|ch| tipple_term::char_width(*ch))
+            .sum();
+        let (start, end) = if down {
             let line_end = self.line_end();
             if line_end >= chars.len() {
                 return;
@@ -7139,8 +7142,7 @@ impl TuiState {
                 .position(|ch| *ch == '\n')
                 .map(|offset| next_start + offset)
                 .unwrap_or(chars.len());
-            let target = (next_start + column).min(next_end);
-            self.cursor = target;
+            (next_start, next_end)
         } else {
             if line_start == 0 {
                 return;
@@ -7151,9 +7153,20 @@ impl TuiState {
                 .rposition(|ch| *ch == '\n')
                 .map(|index| index + 1)
                 .unwrap_or(0);
-            let target = (prev_start + column).min(prev_end);
-            self.cursor = target;
+            (prev_start, prev_end)
+        };
+        let mut width = 0usize;
+        let mut best = start;
+        let mut best_diff = target_col;
+        for index in start..end {
+            width += tipple_term::char_width(chars[index]);
+            let diff = width.abs_diff(target_col);
+            if diff <= best_diff {
+                best_diff = diff;
+                best = index + 1;
+            }
         }
+        self.cursor = best;
     }
 }
 
@@ -7365,6 +7378,15 @@ mod tests {
         assert_eq!(state.input, "second");
         state.apply(key(KeyCode::Down));
         assert_eq!(state.input, "");
+    }
+
+    #[test]
+    fn vertical_cursor_movement_uses_display_columns_for_wide_glyphs() {
+        let mut state = TuiState::new();
+        state.input = "你好\nab".to_string();
+        state.cursor = 5;
+        state.apply(key(KeyCode::Up));
+        assert_eq!(state.cursor, 1);
     }
 
     #[test]

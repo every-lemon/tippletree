@@ -330,6 +330,8 @@ pub struct SessionExport {
     pub messages: Vec<Message>,
     pub usage: TokenUsage,
     pub cost_usd: Option<f64>,
+    #[serde(default)]
+    pub agent_mode: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -690,6 +692,7 @@ impl SessionStore {
             messages: state.messages,
             usage: state.usage,
             cost_usd: state.cost_usd,
+            agent_mode: state.agent_mode,
         };
         serde_json::to_string_pretty(&export).map_err(|err| SessionError::Parse(err.to_string()))
     }
@@ -747,6 +750,9 @@ impl SessionStore {
         }
         if let Some(title) = export.title.as_deref() {
             session.set_title(title)?;
+        }
+        if let Some(mode) = export.agent_mode.as_deref() {
+            session.set_agent_mode(mode)?;
         }
         Ok(session)
     }
@@ -1976,6 +1982,7 @@ mod tests {
             )
             .unwrap();
         session.set_title("Inspect main").unwrap();
+        session.set_agent_mode("plan").unwrap();
         let json = store.export_json(session.id()).unwrap();
         assert!(json.contains("inspect main"));
         let exported_path = dir.path.join("export.json");
@@ -1990,6 +1997,15 @@ mod tests {
         assert_eq!(state.messages[0].text(), "inspect main");
         assert_eq!(state.usage.input_tokens, 10);
         assert_eq!(state.cost_usd, Some(0.001));
+        assert_eq!(state.agent_mode.as_deref(), Some("plan"));
+        let mut legacy: serde_json::Value = serde_json::from_str(&json).unwrap();
+        legacy.as_object_mut().unwrap().remove("agent_mode");
+        let legacy_import = store.import_json(&legacy.to_string()).unwrap();
+        assert_eq!(
+            store.load(legacy_import.id()).unwrap().agent_mode,
+            None,
+            "an export without agent_mode should still import"
+        );
         let markdown = store.export_markdown(session.id()).unwrap();
         assert!(markdown.contains("# Inspect main"));
         assert!(markdown.contains("## User"));

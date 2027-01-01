@@ -1,5 +1,6 @@
 use serde_json::{json, Value};
 use tipple_config::{KnowledgeError, KnowledgeScope, KnowledgeStore, Permission};
+use tipple_sandbox::PathMode;
 
 use crate::registry::Tool;
 use crate::types::{ToolContext, ToolDisplay, ToolError, ToolKind, ToolOutput};
@@ -173,12 +174,7 @@ impl Tool for KnowledgeTool {
             "ingest" => {
                 let root = match input.get("path").and_then(Value::as_str) {
                     Some(path) if !path.trim().is_empty() => {
-                        let candidate = std::path::PathBuf::from(path);
-                        if candidate.is_absolute() {
-                            candidate
-                        } else {
-                            ctx.cwd.join(candidate)
-                        }
+                        ctx.check_path(path, PathMode::Read)?
                     }
                     _ => ctx.cwd.clone(),
                 };
@@ -299,6 +295,31 @@ mod tests {
             .await
             .unwrap();
         assert!(search.content.contains("docs/architecture.md"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn ingest_path_is_sandbox_checked() {
+        let dir = temp_dir("ingest-escape");
+        let workspace = dir.join("workspace");
+        fs::create_dir_all(&workspace).unwrap();
+        fs::write(
+            dir.join("outside.md"),
+            "# Outside\n\nNot part of the workspace.\n",
+        )
+        .unwrap();
+        let tool = tool_for(&workspace);
+        let sandbox = std::sync::Arc::new(tipple_sandbox::Sandbox::new(&workspace));
+        let ctx = ToolContext::new(&workspace).with_sandbox(sandbox);
+        let denied = tool
+            .execute(json!({"action": "ingest", "path": "../"}), &ctx)
+            .await;
+        assert!(matches!(denied, Err(ToolError::Denied(_))));
+        assert!(tool
+            .store
+            .list_scope(KnowledgeScope::Project)
+            .unwrap()
+            .is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
 }
