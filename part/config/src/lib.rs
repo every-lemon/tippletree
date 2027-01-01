@@ -36,8 +36,9 @@ pub use env_recipe::{
 };
 pub use hooks::{HookEntry, HookEvent, HooksConfig, HOOK_EVENTS};
 pub use install::{
-    install_plugin_repo, install_skill_repo, list_plugins, remove_plugin, remove_skill,
-    set_plugin_enabled, update_skill, InstalledPluginOutcome, InstalledSkillOutcome, PluginSummary,
+    find_manifest, install_plugin_repo, install_plugin_tree, install_skill_repo, list_plugins,
+    remove_plugin, remove_skill, set_plugin_enabled, update_skill, InstalledPluginOutcome,
+    InstalledSkillOutcome, PluginSummary,
 };
 pub use plugins::{
     effective_hooks, plugin_hooks, plugin_tool_specs, InstallRegistry, InstalledPlugin,
@@ -80,6 +81,7 @@ fn unversioned_config() -> u32 {
 }
 
 pub mod knowledge;
+pub mod marketplace;
 pub mod memory;
 
 pub use custom_tools::{
@@ -89,6 +91,11 @@ pub use custom_tools::{
 pub use knowledge::{
     format_hits, IngestReport, KnowledgeEntry, KnowledgeError, KnowledgeHit, KnowledgePaths,
     KnowledgeScope, KnowledgeStore,
+};
+pub use marketplace::{
+    find_entry, is_remote_source, load_index_file, local_index_path, parse_index, search_index,
+    validate_entry, validate_index, MarketplaceConfig, MarketplaceEntry, MarketplaceIndex,
+    MARKETPLACE_INDEX_VERSION, MARKETPLACE_KINDS,
 };
 pub use memory::{MemoryEntry, MemoryError, MemoryPaths, MemoryResolver, MemoryScope, MemoryStore};
 
@@ -1428,6 +1435,22 @@ impl Default for SemanticSearchConfig {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DatabaseConfig {
+    pub url: String,
+    pub read_only: bool,
+}
+
+impl Default for DatabaseConfig {
+    fn default() -> Self {
+        Self {
+            url: String::new(),
+            read_only: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LocalConfig {
@@ -1484,6 +1507,7 @@ pub struct Config {
     pub config_version: u32,
     pub general: GeneralConfig,
     pub providers: BTreeMap<String, ProviderConfig>,
+    pub databases: BTreeMap<String, DatabaseConfig>,
     pub local: LocalConfig,
     pub tools: ToolsConfig,
     pub mcp: McpConfig,
@@ -1519,6 +1543,7 @@ pub struct Config {
     pub audit: AuditLogConfig,
     pub remote: RemoteConfig,
     pub semantic_search: SemanticSearchConfig,
+    pub marketplace: MarketplaceConfig,
     pub secrets: SecretsConfig,
     pub lsp: LspConfig,
     #[serde(default)]
@@ -1531,6 +1556,7 @@ impl Default for Config {
             config_version: CONFIG_VERSION,
             general: GeneralConfig::default(),
             providers: BTreeMap::new(),
+            databases: BTreeMap::new(),
             local: LocalConfig::default(),
             secrets: SecretsConfig::default(),
             lsp: LspConfig::default(),
@@ -1567,6 +1593,7 @@ impl Default for Config {
             audit: AuditLogConfig::default(),
             remote: RemoteConfig::default(),
             semantic_search: SemanticSearchConfig::default(),
+            marketplace: MarketplaceConfig::default(),
             keys: BTreeMap::new(),
         }
     }

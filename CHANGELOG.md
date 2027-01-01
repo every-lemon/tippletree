@@ -4,6 +4,15 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- Database clients: `tipple db list|introspect|query|migrate` for SQLite and
+  PostgreSQL with named `[databases.<name>]` connections (`url`, `read_only`);
+  introspection covers tables, columns, and indexes, queries run read-only by
+  default with row limits and table/json/csv output, and `migrate --schema`
+  drafts `CREATE TABLE`/`CREATE INDEX`/`ALTER TABLE ADD COLUMN` statements as a
+  dry run with `--apply`; credentials in connection URLs are redacted from
+  every output and error and PostgreSQL passwords are passed through
+  `PGPASSWORD`; documented in docs/data.md and docs/configuration.md.
+
 - Ready-made examples under `examples/`: a sample `TIPPLE.md`, `.tippletree/`
   environment recipes, agents, commands, a skill, a prompt snippet, a review
   checklist in `.tipple/review.md`, shell-hook and hook-script snippets, a
@@ -13,6 +22,7 @@ First release of TippleTree, a terminal coding agent.
 
 ### CLI
 - Context compaction v2: budget-aware compaction enforces `threshold × context window`, trims kept recent turns until the compacted transcript fits, carries pinned task/open-file/decision facts plus per-file memory snippets verbatim into the summary, and adds `/compact preview` in the TUI and chat to show kept, summarized, dropped, and pinned content before it runs.
+- Plugin marketplace index: `[marketplace] index` (local path, `file://`, or `https://`) plus `tipple plugins search [query] [--index <src>] [--json]` reads a JSON index of plugins, skills, and themes (name, version, kind, description, author, source, sha256, tags), validates it (version, duplicate names, sha256 shape, kind), and searches names, descriptions, authors, and tags; unreachable or malformed indexes fail with the source named and nothing is written. `tipple plugins install <name> [--index <src>] [--force] [--json]` installs an index entry: it fetches the `.tar.gz`/`.tgz` archive (or reads a local directory source), verifies the bytes against the entry's sha256 before anything is written, unpacks into a staging directory rejecting absolute or `..` paths, requires `.tipple-plugin.toml` at the root or in a single top-level directory whose name and version match the index, and records the install in `installed.json`.
 
 - Project memory through the sync hub: `.tippletree/memory.md` at the repository root uploads and downloads as the record `projects/<project>/memory.md` (repository directory name in kebab-case), with the same last-synced hash and conflict-copy handling as other hub records.
 - Hub-backed `tipple sync`: with `[sync_server]` set and no `[sync] remote`, `tipple sync` (download then upload), `pull`, `push`, and `status` use the sync hub instead of a git remote, with `status` listing pending uploads and downloads; a configured git remote still wins.
@@ -706,3 +716,4 @@ First release of TippleTree, a terminal coding agent.
   manual dispatch with a `rounds` input), and `scripts/flake-hunt.sh` repeats
   any test command locally, exiting non-zero on the first failing round;
   documented in docs/hardening.md.
+- Dashboard server header limits: the web server reads its request line and headers through the bounded line reader, so an unterminated line over 16 KiB closes the connection instead of growing the buffer, and header counts and the 32 MiB body cap stay enforced; documented in docs/hardening.md.

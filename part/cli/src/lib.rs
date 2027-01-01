@@ -8,6 +8,7 @@ pub mod chat;
 pub mod checklist_commands;
 pub mod config_commands;
 pub mod dashboard;
+pub mod db_commands;
 pub mod docs_commands;
 pub mod docs_site;
 pub mod doctor;
@@ -20,6 +21,8 @@ pub mod init_commands;
 pub mod local_commands;
 pub mod logging;
 pub mod man;
+pub mod marketplace_commands;
+pub mod marketplace_install;
 pub mod mcp_commands;
 pub mod multi_commands;
 pub mod notify;
@@ -289,6 +292,63 @@ pub struct ChecklistArgs {
     pub path: Option<String>,
     #[arg(long, help = "Print the checklist as JSON")]
     pub json: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct DbArgs {
+    #[command(subcommand)]
+    pub action: Option<DbAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum DbAction {
+    #[command(about = "List configured database connections with redacted targets")]
+    List {
+        #[arg(long, help = "Print the connections as JSON")]
+        json: bool,
+    },
+    #[command(about = "Show tables, columns, and indexes for a database connection")]
+    Introspect {
+        #[arg(help = "Connection name from [databases] or a sqlite/postgres URL")]
+        target: String,
+        #[arg(long, help = "Print the schema as JSON")]
+        json: bool,
+    },
+    #[command(about = "Run a read-only SQL query with a row limit")]
+    Query {
+        #[arg(help = "Connection name from [databases] or a sqlite/postgres URL")]
+        target: String,
+        #[arg(help = "SQL statement to run")]
+        sql: String,
+        #[arg(
+            long,
+            default_value_t = 200,
+            help = "Maximum rows to return (max 5000)"
+        )]
+        max_rows: usize,
+        #[arg(
+            long,
+            default_value = "table",
+            help = "Row format: table, json, or csv"
+        )]
+        format: String,
+        #[arg(
+            long,
+            help = "Allow modifying statements (needs a read-write connection)"
+        )]
+        write: bool,
+    },
+    #[command(about = "Draft or apply a migration from a desired schema file")]
+    Migrate {
+        #[arg(help = "Connection name from [databases] or a sqlite/postgres URL")]
+        target: String,
+        #[arg(long, value_name = "FILE", help = "Desired schema SQL file")]
+        schema: PathBuf,
+        #[arg(long, help = "Execute the drafted statements")]
+        apply: bool,
+        #[arg(long, help = "Print the plan as JSON")]
+        json: bool,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -1069,6 +1129,32 @@ pub enum PluginsAction {
     Disable {
         #[arg(help = "Plugin name")]
         name: String,
+    },
+    #[command(about = "Search the plugin marketplace index")]
+    Search {
+        #[arg(help = "Search text matched against names, descriptions, authors, and tags")]
+        query: Option<String>,
+        #[arg(
+            long,
+            help = "Marketplace index path or URL (overrides [marketplace] index)"
+        )]
+        index: Option<String>,
+        #[arg(long, help = "Print the matching entries as JSON")]
+        json: bool,
+    },
+    #[command(about = "Install a plugin from the marketplace index")]
+    Install {
+        #[arg(help = "Marketplace entry name")]
+        name: String,
+        #[arg(
+            long,
+            help = "Marketplace index path or URL (overrides [marketplace] index)"
+        )]
+        index: Option<String>,
+        #[arg(long, help = "Replace an existing plugin with the same name")]
+        force: bool,
+        #[arg(long, help = "Print the installed plugin as JSON")]
+        json: bool,
     },
 }
 
@@ -1958,6 +2044,8 @@ pub enum Command {
     Review(ReviewArgs),
     #[command(about = "Show the repository review checklist from .tipple/review.md")]
     Checklist(ChecklistArgs),
+    #[command(about = "Inspect databases, run read-only queries, and draft migrations")]
+    Db(DbArgs),
     #[command(about = "Summarize recorded approvals and suggest policy rules from repeated ones")]
     Approvals(ApprovalsArgs),
     #[command(about = "Explain the last failed shell command and propose a corrected command")]
@@ -2243,6 +2331,10 @@ pub enum SyncAction {
     Upload,
     #[command(about = "Download settings and sessions from the sync hub")]
     Download,
+    #[command(about = "List the sync hub's records with their versions")]
+    Records,
+    #[command(about = "List the sync hub's conflict history")]
+    Conflicts,
 }
 
 #[derive(Args, Debug)]
@@ -8233,7 +8325,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Preview(args)) => with_runtime(preview_command(args)),
         Some(Command::Bisect(args)) => with_runtime(bisect_command(args)),
         Some(Command::Skills(args)) => skills_command(args),
-        Some(Command::Plugins(args)) => extension_commands::plugins_command(args),
+        Some(Command::Plugins(args)) => with_runtime(extension_commands::plugins_command(args)),
         Some(Command::Search(args)) => search_command(args),
         Some(Command::Eval(args)) => with_runtime(eval_commands::eval_command(args, demo)),
         Some(Command::Remote(args)) => with_runtime(remote_command(args)),
@@ -8256,6 +8348,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Attach(args)) => attach_commands::attach_command(args),
         Some(Command::Review(args)) => with_runtime(review_command(args)),
         Some(Command::Checklist(args)) => checklist_commands::checklist_command(args),
+        Some(Command::Db(args)) => db_commands::db_command(args),
         Some(Command::Approvals(args)) => approval_commands::approvals_command(args),
         Some(Command::FixLast(args)) => {
             with_runtime(fix_last_commands::fix_last_command(args, demo))

@@ -17,12 +17,24 @@ pub struct Record {
     pub hash: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConflictEntry {
+    pub path: String,
+    pub at: u64,
+    pub base_version: u64,
+    pub hub_version: u64,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Workspace {
     pub name: String,
     #[serde(default)]
     pub records: BTreeMap<String, Record>,
+    #[serde(default)]
+    pub conflicts: Vec<ConflictEntry>,
 }
+
+pub const MAX_CONFLICT_ENTRIES: usize = 200;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PutOutcome {
@@ -78,6 +90,7 @@ impl HubStore {
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(Workspace {
                 name: workspace.to_string(),
                 records: BTreeMap::new(),
+                conflicts: Vec::new(),
             }),
             Err(err) => Err(format!("{}: {err}", path.display())),
         }
@@ -96,6 +109,10 @@ impl HubStore {
 
     pub fn records(&self, workspace: &str) -> Result<Vec<Record>, String> {
         Ok(self.load(workspace)?.records.into_values().collect())
+    }
+
+    pub fn conflicts(&self, workspace: &str) -> Result<Vec<ConflictEntry>, String> {
+        Ok(self.load(workspace)?.conflicts)
     }
 
     pub fn put(
@@ -120,6 +137,17 @@ impl HubStore {
                 updated_at: 0,
                 hash: String::new(),
             });
+            workspace_data.conflicts.push(ConflictEntry {
+                path: path.to_string(),
+                at: updated_at,
+                base_version: base_version.unwrap_or(0),
+                hub_version: current_version,
+            });
+            if workspace_data.conflicts.len() > MAX_CONFLICT_ENTRIES {
+                let excess = workspace_data.conflicts.len() - MAX_CONFLICT_ENTRIES;
+                workspace_data.conflicts.drain(0..excess);
+            }
+            self.save(&workspace_data)?;
             return Ok(PutOutcome::Conflict(conflict));
         }
         let record = Record {
@@ -304,6 +332,15 @@ fn respond(request: &HubRequest, store: &HubStore, token: &str) -> (u16, String)
             Err(err) => (400, serde_json::json!({ "error": err }).to_string()),
         };
     }
+    if request.method == "GET" && request.path == "/v1/conflicts" {
+        return match store.conflicts(&workspace) {
+            Ok(conflicts) => (
+                200,
+                serde_json::json!({ "workspace": workspace, "conflicts": conflicts }).to_string(),
+            ),
+            Err(err) => (400, serde_json::json!({ "error": err }).to_string()),
+        };
+    }
     if request.method == "PUT" && request.path == "/v1/records" {
         let payload: serde_json::Value = match serde_json::from_slice(&request.body) {
             Ok(value) => value,
@@ -425,6 +462,29 @@ impl HubClient {
             .map_err(|err| err.to_string())?
             .unwrap_or_default();
         Ok(records)
+    }
+
+    pub async fn conflicts(&self) -> Result<Vec<ConflictEntry>, String> {
+        let (status, body) = self
+            .request(
+                "GET",
+                &format!("/v1/conflicts?workspace={}", self.workspace),
+                None,
+            )
+            .await?;
+        if status != 200 {
+            return Err(format!("hub returned {status}: {body}"));
+        }
+        let value: serde_json::Value =
+            serde_json::from_str(&body).map_err(|err| err.to_string())?;
+        let conflicts: Vec<ConflictEntry> = value
+            .get("conflicts")
+            .cloned()
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|err| err.to_string())?
+            .unwrap_or_default();
+        Ok(conflicts)
     }
 
     pub async fn put(
@@ -560,6 +620,27 @@ mod tests {
         let reloaded = HubStore::new(root.join("hub")).records("team").unwrap();
         assert_eq!(reloaded.len(), 1);
         assert_eq!(reloaded[0].content, "- b");
+    }
+
+    #[test]
+    fn conflicts_are_recorded_in_the_hub_history() {
+        let root = temp_root("history");
+        let store = HubStore::new(root.join("hub"));
+        store
+            .put("team", "settings/memory.md", "- a", None, 100)
+            .unwrap();
+        store
+            .put("team", "settings/memory.md", "- b", Some(1), 200)
+            .unwrap();
+        store
+            .put("team", "settings/memory.md", "- stale", Some(1), 300)
+            .unwrap();
+        let history = store.conflicts("team").unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].path, "settings/memory.md");
+        assert_eq!(history[0].base_version, 1);
+        assert_eq!(history[0].hub_version, 2);
+        assert_eq!(history[0].at, 300);
     }
 
     #[test]
