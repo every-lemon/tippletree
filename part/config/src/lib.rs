@@ -13,6 +13,9 @@ pub mod frontmatter;
 pub mod hooks;
 pub mod install;
 pub mod plugins;
+pub mod profiles;
+pub mod reload;
+pub mod secrets;
 pub mod skills;
 
 pub use agents::{AgentDefinition, AgentLoadReport, AgentLoader, AgentMode};
@@ -25,6 +28,17 @@ pub use hooks::{HookEntry, HookEvent, HooksConfig, HOOK_EVENTS};
 pub use plugins::{
     effective_hooks, plugin_hooks, InstallRegistry, InstalledPlugin, InstalledSkill, PluginHook,
     PluginManifest, MANIFEST_FILE, PLUGINS_DIR, REGISTRY_FILE, SKILLS_DIR,
+};
+pub use profiles::{
+    apply_profile, clear_project_profile, find_project_profile, list_profiles, load_detailed_from,
+    profile_path, profiles_dir, save_profile, valid_profile_name, write_project_profile,
+    LoadedConfig, PROJECT_DIR, PROFILES_DIR,
+};
+pub use reload::{ConfigWatcher, ReloadOutcome};
+pub use secrets::{
+    default_store, default_store_for, delete_api_key, lookup_api_key, lookup_api_key_in,
+    secret_account, store_api_key, FileStore, KeychainStore, SecretBackendKind, SecretError,
+    SecretStore, SECRETS_FILE,
 };
 pub use install::{
     install_plugin_repo, install_skill_repo, list_plugins, remove_plugin, remove_skill,
@@ -80,6 +94,7 @@ pub struct GeneralConfig {
     pub log_file: Option<String>,
     pub editor: Option<String>,
     pub max_concurrent: usize,
+    pub profile: Option<String>,
 }
 
 impl Default for GeneralConfig {
@@ -94,6 +109,7 @@ impl Default for GeneralConfig {
             log_file: None,
             editor: None,
             max_concurrent: 2,
+            profile: None,
         }
     }
 }
@@ -764,6 +780,7 @@ pub enum ConfigError {
     Parse { path: PathBuf, message: String },
     Serialize(String),
     UnsupportedVersion { path: PathBuf, version: u32 },
+    Profile { name: String, path: PathBuf, message: String },
 }
 
 impl fmt::Display for ConfigError {
@@ -775,6 +792,11 @@ impl fmt::Display for ConfigError {
             Self::UnsupportedVersion { path, version } => write!(
                 f,
                 "config at {} uses version {version}, newer than supported version {CONFIG_VERSION}",
+                path.display()
+            ),
+            Self::Profile { name, path, message } => write!(
+                f,
+                "config profile `{name}` at {}: {message}",
                 path.display()
             ),
         }
@@ -850,8 +872,14 @@ pub fn paths() -> Paths {
     Paths::resolve(&exe, &|key| std::env::var(key).ok())
 }
 
+pub fn load_detailed() -> Result<LoadedConfig, ConfigError> {
+    let paths = paths();
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    load_detailed_from(&paths, &cwd, &|key| std::env::var(key).ok())
+}
+
 pub fn load() -> Result<Config, ConfigError> {
-    load_from(&paths().config_file)
+    load_detailed().map(|loaded| loaded.config)
 }
 
 pub fn load_from(path: &Path) -> Result<Config, ConfigError> {
@@ -981,7 +1009,8 @@ pub fn env_var_for_provider(provider: &str) -> String {
 
 pub fn resolve_api_key(provider: &str) -> Option<String> {
     let config = load().unwrap_or_default();
-    resolve_api_key_in(&config, provider, &|key| std::env::var(key).ok())
+    let store = default_store();
+    resolve_api_key_with_store(&config, provider, &|key| std::env::var(key).ok(), store.as_ref())
 }
 
 pub fn resolve_api_key_in(
@@ -989,8 +1018,34 @@ pub fn resolve_api_key_in(
     provider: &str,
     lookup: &dyn Fn(&str) -> Option<String>,
 ) -> Option<String> {
+    resolve_api_key_with(config, provider, lookup, &|_| None)
+}
+
+pub fn resolve_api_key_with_store(
+    config: &Config,
+    provider: &str,
+    lookup: &dyn Fn(&str) -> Option<String>,
+    store: &dyn SecretStore,
+) -> Option<String> {
+    resolve_api_key_with(config, provider, lookup, &|provider| {
+        lookup_api_key_in(store, provider).ok().flatten()
+    })
+}
+
+pub fn resolve_api_key_with(
+    config: &Config,
+    provider: &str,
+    lookup: &dyn Fn(&str) -> Option<String>,
+    secret_lookup: &dyn Fn(&str) -> Option<String>,
+) -> Option<String> {
     let env_key = env_var_for_provider(provider);
     if let Some(value) = lookup(&env_key) {
+        let trimmed = value.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+    if let Some(value) = secret_lookup(provider) {
         let trimmed = value.trim();
         if !trimmed.is_empty() {
             return Some(trimmed.to_string());

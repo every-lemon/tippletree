@@ -18,10 +18,28 @@ use tipple_tools::{
 };
 
 pub mod framing;
+pub mod live;
 pub mod web;
 
 pub type ProviderFactory =
     Arc<dyn Fn(&str, &str) -> Result<Arc<dyn Provider>, ProviderError> + Send + Sync>;
+
+#[derive(Clone, Debug)]
+pub struct LiveOptions {
+    pub transport: String,
+    pub url: Option<String>,
+    pub token: Option<String>,
+}
+
+impl Default for LiveOptions {
+    fn default() -> Self {
+        Self {
+            transport: "stdio".to_string(),
+            url: None,
+            token: None,
+        }
+    }
+}
 
 #[derive(Clone)]
 pub struct ServeOptions {
@@ -29,6 +47,8 @@ pub struct ServeOptions {
     pub session_store: SessionStore,
     pub provider_factory: ProviderFactory,
     pub default_agent: Option<String>,
+    pub live: LiveOptions,
+    pub on_config_reload: Option<Arc<dyn Fn(&Config) + Send + Sync>>,
 }
 
 impl ServeOptions {
@@ -48,6 +68,8 @@ impl ServeOptions {
             session_store,
             provider_factory,
             default_agent: None,
+            live: LiveOptions::default(),
+            on_config_reload: None,
         }
     }
 }
@@ -102,12 +124,23 @@ where
 
     let gate = Arc::new(ApprovalGate::new(out_tx.clone()));
     let review_gate = Arc::new(ReviewGate::new(out_tx.clone()));
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let watcher = tipple_config::ConfigWatcher::seeded(
+        tipple_config::paths(),
+        cwd,
+        options.config.clone(),
+    );
     let second_opinion_gate = Arc::new(SecondOpinionGate::new(out_tx.clone()));
+    let live_options = options.live.clone();
     let mut server = Server {
         options,
+        watcher,
         gate,
         review_gate,
         second_opinion_gate,
+        live: live_options,
+        attached: HashMap::new(),
+        last_writer: HashMap::new(),
         out_tx,
         sessions: BTreeMap::new(),
         active: None,
@@ -156,6 +189,9 @@ where
         }
     }
     reader_task.abort();
+    for session_id in server.sessions.keys() {
+        live::remove(session_id);
+    }
     drop(server);
     let _ = writer_task.await;
     Ok(())
@@ -430,9 +466,13 @@ impl SecondOpinionGate {
 
 struct Server {
     options: ServeOptions,
+    watcher: tipple_config::ConfigWatcher,
     gate: Arc<ApprovalGate>,
     review_gate: Arc<ReviewGate>,
     second_opinion_gate: Arc<SecondOpinionGate>,
+    live: LiveOptions,
+    attached: HashMap<String, Vec<Value>>,
+    last_writer: HashMap<String, String>,
     out_tx: mpsc::UnboundedSender<Value>,
     sessions: BTreeMap<String, ActiveSession>,
     active: Option<ActiveTurn>,
@@ -484,7 +524,34 @@ impl Server {
         }));
     }
 
+    fn refresh_config(&mut self) {
+        match self.watcher.poll() {
+            tipple_config::ReloadOutcome::Unchanged => {}
+            tipple_config::ReloadOutcome::Reloaded(loaded) => {
+                let config = loaded.config.clone();
+                self.options.config = config.clone();
+                if let Some(hook) = &self.options.on_config_reload {
+                    hook(&config);
+                }
+                let profile = loaded.profile.clone().unwrap_or_default();
+                self.send_value(json!({
+                    "jsonrpc": "2.0",
+                    "method": "config/reloaded",
+                    "params": {"profile": profile}
+                }));
+            }
+            tipple_config::ReloadOutcome::Invalid(message) => {
+                self.send_value(json!({
+                    "jsonrpc": "2.0",
+                    "method": "config/error",
+                    "params": {"message": message}
+                }));
+            }
+        }
+    }
+
     async fn handle_incoming(&mut self, raw: &str) {
+        self.refresh_config();
         let message: Value = match serde_json::from_str(raw) {
             Ok(value) => value,
             Err(err) => {
@@ -525,6 +592,9 @@ impl Server {
             "session/cancel" => RequestOutcome::Immediate(self.session_cancel(params)),
             "session/list" => RequestOutcome::Immediate(self.session_list()),
             "session/resume" => RequestOutcome::Immediate(self.session_resume(params)),
+            "session/live" => RequestOutcome::Immediate(self.session_live()),
+            "session/attach" => RequestOutcome::Immediate(self.session_attach(params)),
+            "session/detach" => RequestOutcome::Immediate(self.session_detach(params)),
             "models/list" => RequestOutcome::Immediate(self.models_list(params)),
             "workspace/diff" => RequestOutcome::Immediate(self.workspace_diff(params)),
             "pr/create" => RequestOutcome::Immediate(self.pr_create(params)),
@@ -563,10 +633,254 @@ impl Server {
                 "jobs": true,
                 "pullRequests": true,
                 "prReview": true,
+                "attach": true,
+                "live": true,
                 "ciWatch": true,
                 "issues": true
             }
         }))
+    }
+
+    fn client_info(params: &Value) -> Value {
+        match params.get("client") {
+            Some(Value::Object(object)) => Value::Object(object.clone()),
+            Some(Value::String(label)) => json!({ "label": label }),
+            _ => json!({ "label": "client" }),
+        }
+    }
+
+    fn client_label(params: &Value) -> String {
+        params
+            .get("client")
+            .and_then(|client| {
+                client
+                    .get("label")
+                    .or_else(|| client.get("id"))
+                    .and_then(Value::as_str)
+                    .or_else(|| client.as_str())
+            })
+            .or_else(|| {
+                params
+                    .get("clientId")
+                    .and_then(Value::as_str)
+            })
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .unwrap_or("owner")
+            .to_string()
+    }
+
+    fn publish_live(&self, session_id: &str) {
+        let Some(session) = self.sessions.get(session_id) else {
+            return;
+        };
+        let status = if self
+            .active
+            .as_ref()
+            .map(|turn| turn.session_id == session_id)
+            .unwrap_or(false)
+        {
+            "running"
+        } else {
+            "idle"
+        };
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_millis() as u64)
+            .unwrap_or(0);
+        let entry = live::LiveSession {
+            session_id: session_id.to_string(),
+            pid: std::process::id(),
+            host: live::hostname(),
+            provider: session.provider.clone(),
+            model: session.model.clone(),
+            agent: session.agent.clone(),
+            status: status.to_string(),
+            transport: self.live.transport.clone(),
+            url: self.live.url.clone(),
+            token: self.live.token.clone(),
+            cwd: session.cwd.to_string_lossy().to_string(),
+            updated_at: now,
+            attached_clients: self.attached.get(session_id).map(Vec::len).unwrap_or(0),
+        };
+        let _ = live::publish(&entry);
+    }
+
+    fn append_note(&mut self, session_id: &str, text: &str) {
+        let message = Message::new(
+            tipple_provider::Role::System,
+            vec![tipple_provider::Content::text(text)],
+        );
+        if let Some(session) = self.sessions.get_mut(session_id) {
+            session.history.push(message.clone());
+            let _ = session.session.append_message(&message);
+        }
+    }
+
+    fn record_writer(&mut self, session_id: &str, params: &Value) {
+        let label = Self::client_label(params);
+        if let Some(previous) = self.last_writer.get(session_id).cloned() {
+            if previous != label {
+                let note = format!(
+                    "client {label} took over the session from {previous} (last writer wins)"
+                );
+                self.append_note(session_id, &note);
+                self.send_notification("session/writer", json!({
+                    "sessionId": session_id,
+                    "writer": label,
+                    "previous": previous
+                }));
+            }
+        }
+        self.last_writer.insert(session_id.to_string(), label);
+    }
+
+    fn session_live(&self) -> Result<Value, RpcError> {
+        let mut sessions = Vec::new();
+        for (id, session) in &self.sessions {
+            let status = if self
+                .active
+                .as_ref()
+                .map(|turn| &turn.session_id == id)
+                .unwrap_or(false)
+            {
+                "running"
+            } else {
+                "idle"
+            };
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|duration| duration.as_millis() as u64)
+                .unwrap_or(0);
+            sessions.push(live::LiveSession {
+                session_id: id.clone(),
+                pid: std::process::id(),
+                host: live::hostname(),
+                provider: session.provider.clone(),
+                model: session.model.clone(),
+                agent: session.agent.clone(),
+                status: status.to_string(),
+                transport: self.live.transport.clone(),
+                url: self.live.url.clone(),
+                token: None,
+                cwd: session.cwd.to_string_lossy().to_string(),
+                updated_at: now,
+                attached_clients: self.attached.get(id).map(Vec::len).unwrap_or(0),
+            });
+        }
+        Ok(json!({ "sessions": sessions }))
+    }
+
+    fn session_attach(&mut self, params: Value) -> Result<Value, RpcError> {
+        let Some(session_id) = params
+            .get("sessionId")
+            .or_else(|| params.get("session_id"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+        else {
+            return Err(RpcError::new(-32602, "missing sessionId"));
+        };
+        if !self.sessions.contains_key(&session_id) {
+            let state = self
+                .options
+                .session_store
+                .resume(&session_id)
+                .map_err(|err| RpcError::new(-32004, format!("failed to resume session: {err}")))?;
+            let session = self
+                .options
+                .session_store
+                .open(&session_id)
+                .map_err(|err| RpcError::new(-32004, format!("failed to open session: {err}")))?;
+            let provider = self
+                .options
+                .config
+                .general
+                .default_provider
+                .clone()
+                .unwrap_or_else(|| "openai".to_string());
+            let agent = state
+                .agent_mode
+                .clone()
+                .or_else(|| self.options.default_agent.clone())
+                .unwrap_or_else(|| "general".to_string());
+            self.sessions.insert(
+                session_id.clone(),
+                ActiveSession {
+                    session: Arc::new(session),
+                    history: state.messages.clone(),
+                    cwd: PathBuf::from(state.cwd.clone()),
+                    model: state.model.clone(),
+                    provider,
+                    agent,
+                },
+            );
+        }
+        let client = Self::client_info(&params);
+        let label = Self::client_label(&params);
+        let attached = self.attached.entry(session_id.clone()).or_default();
+        attached.push(client.clone());
+        let count = attached.len();
+        let note = format!(
+            "client {label} attached to this session (owner pid {} on {}); prompts are last-writer-wins",
+            std::process::id(),
+            live::hostname()
+        );
+        self.append_note(&session_id, &note);
+        self.send_notification("session/attached", json!({
+            "sessionId": session_id,
+            "client": client,
+            "owner": { "pid": std::process::id(), "host": live::hostname() },
+            "attachedClients": count
+        }));
+        self.publish_live(&session_id);
+        let session = self
+            .sessions
+            .get(&session_id)
+            .ok_or_else(|| RpcError::new(-32004, format!("session not found: {session_id}")))?;
+        let messages = serde_json::to_value(&session.history).unwrap_or_else(|_| json!([]));
+        Ok(json!({
+            "sessionId": session_id,
+            "cwd": session.cwd.to_string_lossy().to_string(),
+            "provider": session.provider,
+            "model": session.model,
+            "agent": session.agent,
+            "owner": { "pid": std::process::id(), "host": live::hostname() },
+            "attachedClients": count,
+            "lastWriterWins": true,
+            "messages": messages
+        }))
+    }
+
+    fn session_detach(&mut self, params: Value) -> Result<Value, RpcError> {
+        let Some(session_id) = params
+            .get("sessionId")
+            .or_else(|| params.get("session_id"))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+        else {
+            return Err(RpcError::new(-32602, "missing sessionId"));
+        };
+        let client = Self::client_info(&params);
+        let label = Self::client_label(&params);
+        let count = if let Some(list) = self.attached.get_mut(&session_id) {
+            if let Some(index) = list.iter().position(|item| item == &client) {
+                list.remove(index);
+            } else if !list.is_empty() {
+                list.pop();
+            }
+            list.len()
+        } else {
+            0
+        };
+        let note = format!("client {label} detached; session left running");
+        self.append_note(&session_id, &note);
+        self.send_notification("session/detached", json!({
+            "sessionId": session_id,
+            "client": client,
+            "attachedClients": count
+        }));
+        self.publish_live(&session_id);
+        Ok(json!({ "detached": true, "attachedClients": count }))
     }
 
     fn session_new(&mut self, params: Value) -> Result<Value, RpcError> {
@@ -619,6 +933,7 @@ impl Server {
                 agent: agent.clone(),
             },
         );
+        self.publish_live(&id);
         Ok(json!({
             "sessionId": id,
             "cwd": cwd_text,
@@ -652,6 +967,7 @@ impl Server {
             .and_then(Value::as_str)
             .map(str::to_string);
         let images_param = params.get("images").cloned();
+        self.record_writer(&session_id, &params);
         let Some(session) = self.sessions.get(&session_id) else {
             return RequestOutcome::Immediate(Err(RpcError::new(
                 -32004,
@@ -797,6 +1113,7 @@ impl Server {
         let cancel = Cancellation::new();
         let (events, handle) = agent.run_in_background(messages, cancel.clone());
         let request_id = self.pending_request_id.clone().unwrap_or(Value::Null);
+        self.publish_live(&session_id);
         self.active = Some(ActiveTurn {
             session_id,
             request_id,
@@ -884,7 +1201,7 @@ impl Server {
                 agent: agent.clone(),
             },
         );
-        Ok(json!({
+        let result = Ok(json!({
             "sessionId": session_id,
             "cwd": state.cwd,
             "model": state.model,
@@ -894,7 +1211,9 @@ impl Server {
             "todos": state.todos,
             "usage": state.usage,
             "costUsd": state.cost_usd
-        }))
+        }));
+        self.publish_live(&session_id);
+        result
     }
 
     fn pr_create(&mut self, params: Value) -> Result<Value, RpcError> {
@@ -1554,6 +1873,7 @@ impl Server {
 
     fn finish_turn(&mut self, turn: ActiveTurn, result: Result<LoopOutcome, tokio::task::JoinError>) {
         let session_id = turn.session_id;
+        let live_id = session_id.clone();
         match result {
             Ok(outcome) => {
                 if let Some(active) = self.sessions.get_mut(&session_id) {
@@ -1628,6 +1948,7 @@ impl Server {
                 );
             }
         }
+        self.publish_live(&live_id);
     }
 }
 
@@ -1772,6 +2093,8 @@ mod tests {
             session_store: SessionStore::new(dir),
             provider_factory: Arc::new(move |_, _| Ok(provider.clone())),
             default_agent: None,
+            live: Default::default(),
+            on_config_reload: None,
         }
     }
 
@@ -1964,6 +2287,124 @@ mod tests {
                 "missing notification {expected}: {notifications:?}"
             );
         }
+        drop(client);
+        let _ = server.await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn attach_detach_and_live_sessions_round_trip() {
+        let dir = temp_dir("attach");
+        let provider: Arc<dyn Provider> = Arc::new(ScriptedProvider::new(vec![
+            text_events("owner reply"),
+            text_events("attached reply"),
+        ]));
+        let (mut client, server) = start_server(&dir, provider, Config::default()).await;
+        client.request(1, "initialize", json!({})).await;
+        let created = client
+            .request(
+                2,
+                "session/new",
+                json!({"cwd": dir.display().to_string(), "model": "mock-model", "provider": "mock"}),
+            )
+            .await;
+        let session_id = created["result"]["sessionId"].as_str().unwrap().to_string();
+        client
+            .send(&json!({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "session/prompt",
+                "params": {
+                    "sessionId": session_id,
+                    "input": "owner prompt",
+                    "client": {"label": "tui", "pid": 1, "host": "test"}
+                }
+            }))
+            .await;
+        let response = loop {
+            let message = client.read().await;
+            if message.get("id") == Some(&json!(3)) && message.get("method").is_none() {
+                break message;
+            }
+        };
+        assert_eq!(response["result"]["stopReason"], "end_turn");
+
+        let attached = client
+            .request(
+                4,
+                "session/attach",
+                json!({
+                    "sessionId": session_id,
+                    "client": {"label": "attach", "pid": 2, "host": "test"}
+                }),
+            )
+            .await;
+        assert_eq!(attached["result"]["sessionId"], session_id);
+        assert_eq!(attached["result"]["lastWriterWins"], true);
+        assert_eq!(attached["result"]["attachedClients"], 1);
+        let messages = attached["result"]["messages"].as_array().unwrap();
+        let has_note = messages.iter().any(|message| {
+            message["content"]
+                .as_array()
+                .map(|blocks| {
+                    blocks.iter().any(|block| {
+                        block["text"]
+                            .as_str()
+                            .map(|text| text.contains("client attach attached to this session"))
+                            .unwrap_or(false)
+                    })
+                })
+                .unwrap_or(false)
+        });
+        assert!(has_note, "attach note missing from transcript: {messages:?}");
+
+        let live = client.request(5, "session/live", json!({})).await;
+        let sessions = live["result"]["sessions"].as_array().unwrap();
+        let entry = sessions
+            .iter()
+            .find(|session| session["session_id"] == session_id)
+            .expect("live session entry");
+        assert_eq!(entry["status"], "idle");
+        assert_eq!(entry["attached_clients"], 1);
+        assert_eq!(entry["pid"].as_u64(), Some(std::process::id() as u64));
+
+        client
+            .send(&json!({
+                "jsonrpc": "2.0",
+                "id": 6,
+                "method": "session/prompt",
+                "params": {
+                    "sessionId": session_id,
+                    "input": "attached prompt",
+                    "client": {"label": "attach", "pid": 2, "host": "test"}
+                }
+            }))
+            .await;
+        let mut saw_writer = false;
+        let response = loop {
+            let message = client.read().await;
+            if message.get("method") == Some(&json!("session/writer")) {
+                saw_writer = true;
+            }
+            if message.get("id") == Some(&json!(6)) && message.get("method").is_none() {
+                break message;
+            }
+        };
+        assert!(saw_writer, "writer change notification missing");
+        assert_eq!(response["result"]["stopReason"], "end_turn");
+
+        let detached = client
+            .request(
+                7,
+                "session/detach",
+                json!({
+                    "sessionId": session_id,
+                    "client": {"label": "attach", "pid": 2, "host": "test"}
+                }),
+            )
+            .await;
+        assert_eq!(detached["result"]["detached"], true);
+        assert_eq!(detached["result"]["attachedClients"], 0);
         drop(client);
         let _ = server.await;
         let _ = std::fs::remove_dir_all(&dir);
