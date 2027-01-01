@@ -732,11 +732,25 @@ fn status_word(status: ToolStatus) -> &'static str {
     }
 }
 
+fn display_width(text: &str) -> usize {
+    text.chars().map(tipple_term::char_width).sum()
+}
+
 fn truncate_display(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
+    if display_width(text) <= max {
         return text.to_string();
     }
-    let mut out: String = text.chars().take(max.saturating_sub(1)).collect();
+    let budget = max.saturating_sub(1);
+    let mut out = String::new();
+    let mut used = 0usize;
+    for ch in text.chars() {
+        let width = tipple_term::char_width(ch);
+        if used + width > budget {
+            break;
+        }
+        out.push(ch);
+        used += width;
+    }
     out.push('…');
     out
 }
@@ -885,25 +899,26 @@ pub fn wrap_text(text: &str, width: usize) -> Vec<String> {
         let mut current_len = 0usize;
         for word in raw.split_inclusive(' ') {
             let trimmed = word.trim_end();
-            let word_len = trimmed.chars().count();
-            if current_len > 0 && current_len + word_len > width {
+            let word_width = display_width(trimmed);
+            if current_len > 0 && current_len + word_width > width {
                 lines.push(current.trim_end().to_string());
                 current.clear();
                 current_len = 0;
             }
-            if word_len > width {
+            if word_width > width {
                 for ch in trimmed.chars() {
-                    if current_len == width {
+                    let ch_width = tipple_term::char_width(ch);
+                    if current_len > 0 && current_len + ch_width > width {
                         lines.push(current.clone());
                         current.clear();
                         current_len = 0;
                     }
                     current.push(ch);
-                    current_len += 1;
+                    current_len += ch_width;
                 }
             } else {
                 current.push_str(word);
-                current_len += word.chars().count();
+                current_len += display_width(word);
             }
         }
         lines.push(current.trim_end().to_string());
@@ -1446,7 +1461,7 @@ fn draw_composer(frame: &mut Frame, state: &TuiState, area: Rect) {
             line_index += 1;
             col = 0;
         } else {
-            col += 1;
+            col += tipple_term::char_width(*ch);
         }
     }
     let image_paths =
@@ -1527,7 +1542,7 @@ fn draw_composer(frame: &mut Frame, state: &TuiState, area: Rect) {
     frame.render_widget(Paragraph::new(lines), inner);
     if state.focus == Focus::Composer && state.cursor_visible() {
         let prefix_width = if line_index == 0 {
-            PROMPT_SYMBOL.chars().count()
+            display_width(PROMPT_SYMBOL)
         } else {
             0
         };
@@ -5104,6 +5119,36 @@ mod tests {
         for line in lines {
             assert!(line.chars().count() <= 12);
         }
+    }
+
+    #[test]
+    fn wrap_text_counts_wide_characters_as_two_columns() {
+        let lines = wrap_text("你好世界", 6);
+        assert_eq!(lines, vec!["你好世".to_string(), "界".to_string()]);
+        let emoji = wrap_text("a👍🏽bc", 4);
+        assert_eq!(emoji, vec!["a👍🏽b".to_string(), "c".to_string()]);
+    }
+
+    #[test]
+    fn truncate_display_measures_wide_characters_by_columns() {
+        assert_eq!(truncate_display("你好世界", 4), "你…");
+        assert_eq!(truncate_display("你好", 4), "你好");
+    }
+
+    #[test]
+    fn composer_cursor_advances_by_display_columns() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.focus = Focus::Composer;
+        state.input = "你".to_string();
+        state.cursor = 1;
+        let mut buffer = Buffer::new(80, 24);
+        let mut frame = Frame::new(&mut buffer);
+        draw(&mut frame, &mut state);
+        let (x, y) = frame.cursor_position().expect("cursor position");
+        let composer = state.pane_rects.expect("pane rects").composer;
+        assert_eq!(y, composer.y + 1);
+        assert_eq!(x, composer.x + 1 + display_width(PROMPT_SYMBOL) as u16 + 2);
     }
 
     #[test]

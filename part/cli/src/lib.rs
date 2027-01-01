@@ -1,5 +1,6 @@
 pub mod agent_commands;
 pub mod approval_commands;
+pub mod artifact_commands;
 pub mod attach_commands;
 pub mod audit_commands;
 pub mod bench_commands;
@@ -7,6 +8,8 @@ pub mod chat;
 pub mod checklist_commands;
 pub mod config_commands;
 pub mod dashboard;
+pub mod dashboard_serve;
+pub mod db_commands;
 pub mod docs_commands;
 pub mod docs_site;
 pub mod doctor;
@@ -19,6 +22,8 @@ pub mod init_commands;
 pub mod local_commands;
 pub mod logging;
 pub mod man;
+pub mod marketplace_commands;
+pub mod marketplace_install;
 pub mod mcp_commands;
 pub mod multi_commands;
 pub mod notify;
@@ -292,6 +297,63 @@ pub struct ChecklistArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct DbArgs {
+    #[command(subcommand)]
+    pub action: Option<DbAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum DbAction {
+    #[command(about = "List configured database connections with redacted targets")]
+    List {
+        #[arg(long, help = "Print the connections as JSON")]
+        json: bool,
+    },
+    #[command(about = "Show tables, columns, and indexes for a database connection")]
+    Introspect {
+        #[arg(help = "Connection name from [databases] or a sqlite/postgres URL")]
+        target: String,
+        #[arg(long, help = "Print the schema as JSON")]
+        json: bool,
+    },
+    #[command(about = "Run a read-only SQL query with a row limit")]
+    Query {
+        #[arg(help = "Connection name from [databases] or a sqlite/postgres URL")]
+        target: String,
+        #[arg(help = "SQL statement to run")]
+        sql: String,
+        #[arg(
+            long,
+            default_value_t = 200,
+            help = "Maximum rows to return (max 5000)"
+        )]
+        max_rows: usize,
+        #[arg(
+            long,
+            default_value = "table",
+            help = "Row format: table, json, or csv"
+        )]
+        format: String,
+        #[arg(
+            long,
+            help = "Allow modifying statements (needs a read-write connection)"
+        )]
+        write: bool,
+    },
+    #[command(about = "Draft or apply a migration from a desired schema file")]
+    Migrate {
+        #[arg(help = "Connection name from [databases] or a sqlite/postgres URL")]
+        target: String,
+        #[arg(long, value_name = "FILE", help = "Desired schema SQL file")]
+        schema: PathBuf,
+        #[arg(long, help = "Execute the drafted statements")]
+        apply: bool,
+        #[arg(long, help = "Print the plan as JSON")]
+        json: bool,
+    },
+}
+
+#[derive(Args, Debug)]
 pub struct ApprovalsArgs {
     #[arg(
         long,
@@ -320,6 +382,25 @@ pub struct ReviewArgs {
         help = "Override blocking findings with a logged reason"
     )]
     pub override_reason: Option<String>,
+    #[arg(
+        long,
+        help = "Run the multi-bot review fan-out over the working-tree diff"
+    )]
+    pub bots: bool,
+    #[arg(
+        long,
+        value_name = "NAME",
+        help = "Limit the fan-out to the named review bots (repeatable)"
+    )]
+    pub bot: Vec<String>,
+    #[arg(long, help = "Print the merged review bot report as JSON")]
+    pub json: bool,
+    #[arg(
+        long,
+        value_name = "NUMBER",
+        help = "Post the merged findings as inline comments on a pull request"
+    )]
+    pub pr: Option<u64>,
 }
 
 #[derive(Args, Debug)]
@@ -530,6 +611,16 @@ pub struct ProtectArgs {
     #[arg(long, help = "Repository in owner/repo form")]
     pub repo: Option<String>,
     #[arg(long, help = "Emit the status as JSON")]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct SemverArgs {
+    #[arg(long, help = "Base git ref (defaults to the latest tag)")]
+    pub base: Option<String>,
+    #[arg(long, help = "Head git ref (defaults to HEAD)")]
+    pub head: Option<String>,
+    #[arg(long, help = "Emit the report as JSON")]
     pub json: bool,
 }
 
@@ -1073,6 +1164,32 @@ pub enum PluginsAction {
         #[arg(help = "Plugin name")]
         name: String,
     },
+    #[command(about = "Search the plugin marketplace index")]
+    Search {
+        #[arg(help = "Search text matched against names, descriptions, authors, and tags")]
+        query: Option<String>,
+        #[arg(
+            long,
+            help = "Marketplace index path or URL (overrides [marketplace] index)"
+        )]
+        index: Option<String>,
+        #[arg(long, help = "Print the matching entries as JSON")]
+        json: bool,
+    },
+    #[command(about = "Install a plugin from the marketplace index")]
+    Install {
+        #[arg(help = "Marketplace entry name")]
+        name: String,
+        #[arg(
+            long,
+            help = "Marketplace index path or URL (overrides [marketplace] index)"
+        )]
+        index: Option<String>,
+        #[arg(long, help = "Replace an existing plugin with the same name")]
+        force: bool,
+        #[arg(long, help = "Print the installed plugin as JSON")]
+        json: bool,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -1377,6 +1494,30 @@ pub enum UndoTreeAction {
 }
 
 #[derive(Args, Debug)]
+pub struct PolicyCheckArgs {
+    #[command(subcommand)]
+    pub action: PolicyCheckAction,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum PolicyCheckAction {
+    #[command(about = "Evaluate the configured policy rules for one action and target")]
+    Check {
+        #[arg(help = "Action to evaluate: read, write, or exec")]
+        action: String,
+        #[arg(help = "Path for read/write, or the command string for exec")]
+        target: String,
+        #[arg(
+            long,
+            help = "Workspace directory for path normalization (defaults to cwd)"
+        )]
+        cwd: Option<String>,
+        #[arg(long, help = "Emit JSON instead of text")]
+        json: bool,
+    },
+}
+
+#[derive(Args, Debug)]
 pub struct BisectArgs {
     #[arg(
         long,
@@ -1630,7 +1771,10 @@ pub enum WorklogAction {
 }
 
 #[derive(Args, Debug)]
+#[command(args_conflicts_with_subcommands = true)]
 pub struct DashboardArgs {
+    #[command(subcommand)]
+    pub action: Option<DashboardAction>,
     #[arg(help = "Repository paths to show side by side (defaults to the current directory)")]
     pub paths: Vec<PathBuf>,
     #[arg(
@@ -1657,6 +1801,36 @@ pub struct DashboardArgs {
     pub json: bool,
     #[arg(long, help = "Render a self-contained HTML dashboard")]
     pub html: bool,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum DashboardAction {
+    #[command(about = "Serve a local-only web dashboard on 127.0.0.1")]
+    Serve(DashboardServeArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct DashboardServeArgs {
+    #[arg(long, default_value_t = 8788, help = "Port to bind on 127.0.0.1")]
+    pub port: u16,
+    #[arg(long, help = "Access token (generated per run when omitted)")]
+    pub token: Option<String>,
+    #[arg(
+        long,
+        default_value_t = 30,
+        help = "Days for cost analytics and activity"
+    )]
+    pub days: u64,
+    #[arg(
+        long,
+        default_value_t = 10,
+        help = "Maximum saved sessions to list and inspect"
+    )]
+    pub session_limit: usize,
+    #[arg(long, help = "Skip open issue queries in the repo health card")]
+    pub no_issues: bool,
+    #[arg(long, help = "Print the dashboard URL and exit without serving")]
+    pub print_url: bool,
 }
 
 #[derive(Subcommand, Debug)]
@@ -1821,6 +1995,8 @@ pub enum Command {
     Protect(ProtectArgs),
     #[command(about = "Generate a changelog section from git commits")]
     Changelog(ChangelogArgs),
+    #[command(about = "Compare public API between two git refs and suggest a version bump")]
+    Semver(SemverArgs),
     #[command(about = "Draft a release: bump the version, update the changelog, tag")]
     Release(ReleaseArgs),
     #[command(about = "Show usage totals by day, model, and provider")]
@@ -1863,6 +2039,11 @@ pub enum Command {
     Hooks(HooksArgs),
     #[command(about = "List or revert file checkpoints")]
     Undo(UndoArgs),
+    #[command(
+        name = "policy",
+        about = "Dry-run the [policy] permission rules for an action and target"
+    )]
+    Policy(PolicyCheckArgs),
     #[command(
         name = "undo-tree",
         about = "List, diff, and restore workspace files to any earlier turn"
@@ -1911,6 +2092,11 @@ pub enum Command {
     Impact(ImpactArgs),
     #[command(about = "Rank files by churn times complexity from git history")]
     Hotspots(HotspotsArgs),
+    #[command(
+        name = "failure-log",
+        about = "Map a stack trace or CI log back to source files and likely culprits"
+    )]
+    FailureLog(FailureLogArgs),
     #[command(about = "Inspect the safeguard policy, check text, and read its audit log")]
     Safeguard(SafeguardArgs),
     #[command(about = "List and inspect configured agent teams")]
@@ -1927,6 +2113,8 @@ pub enum Command {
     Review(ReviewArgs),
     #[command(about = "Show the repository review checklist from .tipple/review.md")]
     Checklist(ChecklistArgs),
+    #[command(about = "Inspect databases, run read-only queries, and draft migrations")]
+    Db(DbArgs),
     #[command(about = "Summarize recorded approvals and suggest policy rules from repeated ones")]
     Approvals(ApprovalsArgs),
     #[command(about = "Explain the last failed shell command and propose a corrected command")]
@@ -1948,6 +2136,8 @@ pub enum Command {
     Serve(ServeArgs),
     #[command(about = "List or set TUI keybindings")]
     Keys(KeysArgs),
+    #[command(about = "Write brand-styled diagram, report, changelog, and PDF artifacts")]
+    Artifacts(artifact_commands::ArtifactsArgs),
     #[command(about = "Generate the reference docs and check them for drift")]
     Docs(DocsArgs),
     #[command(about = "Send a desktop terminal notification with an optional bell")]
@@ -2210,6 +2400,10 @@ pub enum SyncAction {
     Upload,
     #[command(about = "Download settings and sessions from the sync hub")]
     Download,
+    #[command(about = "List the sync hub's records with their versions")]
+    Records,
+    #[command(about = "List the sync hub's conflict history")]
+    Conflicts,
 }
 
 #[derive(Args, Debug)]
@@ -2513,6 +2707,22 @@ pub struct MapArgs {
     #[arg(long, default_value_t = 8, help = "Maximum symbols per file")]
     pub symbols: usize,
     #[arg(long, help = "Emit the map as JSON")]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct FailureLogArgs {
+    #[arg(help = "Log file to analyze (omit or use - for stdin)")]
+    pub file: Option<PathBuf>,
+    #[arg(
+        long,
+        default_value_t = 3,
+        help = "Lines of source context around each frame"
+    )]
+    pub context: usize,
+    #[arg(long, default_value_t = 3, help = "Maximum culprits to rank")]
+    pub top: usize,
+    #[arg(long, help = "Emit the report as JSON")]
     pub json: bool,
 }
 
@@ -3366,6 +3576,49 @@ fn map_command(args: MapArgs, cwd: Option<PathBuf>) -> Output {
     }
 }
 
+fn failure_log_command(args: FailureLogArgs, cwd: Option<PathBuf>) -> Output {
+    let base = cwd
+        .map(|dir| resolve_cli_cwd(&dir))
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let log = match &args.file {
+        Some(path) if path.to_string_lossy() != "-" => {
+            let resolved = if path.is_absolute() {
+                path.clone()
+            } else {
+                base.join(path)
+            };
+            match std::fs::read(&resolved) {
+                Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+                Err(err) => {
+                    return Output::error(format!(
+                        "tipple failure-log: cannot read {}: {err}",
+                        resolved.display()
+                    ))
+                }
+            }
+        }
+        _ => {
+            let mut bytes = Vec::new();
+            if let Err(err) = std::io::Read::read_to_end(&mut std::io::stdin(), &mut bytes) {
+                return Output::error(format!("tipple failure-log: cannot read stdin: {err}"));
+            }
+            String::from_utf8_lossy(&bytes).into_owned()
+        }
+    };
+    let options = tipple_tools::failure_log::FailureLogOptions {
+        context: args.context,
+        top: args.top,
+    };
+    let report = tipple_tools::failure_log::analyze_log(&log, &base, &options);
+    if args.json {
+        return match serde_json::to_string_pretty(&report) {
+            Ok(json) => Output::ok(format!("{json}\n")),
+            Err(err) => Output::error(format!("tipple failure-log: {err}")),
+        };
+    }
+    Output::ok(tipple_tools::failure_log::format_report(&report))
+}
+
 fn impact_command(args: ImpactArgs, cwd: Option<PathBuf>) -> Output {
     let base =
         cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
@@ -3992,6 +4245,23 @@ fn changelog_command(args: ChangelogArgs, cwd: Option<PathBuf>) -> Output {
     }
 }
 
+fn semver_command(args: SemverArgs, cwd: Option<PathBuf>) -> Output {
+    let directory =
+        cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let options = tipple_tools::SemverOptions {
+        base: args.base.clone(),
+        head: args.head.clone(),
+    };
+    match tipple_tools::compare_refs(&directory, &options) {
+        Ok(report) if args.json => match serde_json::to_string_pretty(&report) {
+            Ok(json) => Output::ok(format!("{json}\n")),
+            Err(err) => Output::error(format!("tipple semver: {err}")),
+        },
+        Ok(report) => Output::ok(report.summary),
+        Err(err) => Output::error(format!("tipple semver: {err}")),
+    }
+}
+
 fn release_command(args: ReleaseArgs, cwd: Option<PathBuf>) -> Output {
     let directory =
         cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
@@ -4228,8 +4498,11 @@ fn format_second_opinion_output(report: &tipple_loop::SecondOpinionReport) -> St
 }
 
 async fn review_command(args: ReviewArgs) -> Output {
+    if args.bots {
+        return review_bots_command(args).await;
+    }
     if !args.diff {
-        return Output::error("tipple: review currently supports --diff".to_string());
+        return Output::error("tipple: review supports --diff or --bots".to_string());
     }
     let config = match load_config() {
         Ok(config) => config,
@@ -4321,6 +4594,149 @@ async fn review_command(args: ReviewArgs) -> Output {
             }
         }
     }
+}
+
+async fn review_bots_command(args: ReviewArgs) -> Output {
+    let config = match load_config() {
+        Ok(config) => config,
+        Err(output) => return output,
+    };
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let diff = tipple_loop::collect_workspace_diff(&cwd);
+    if diff.trim().is_empty() {
+        return Output::ok("review: no working-tree changes\n".to_string());
+    }
+    let bots = config.review_bots.selected(&args.bot);
+    if bots.is_empty() {
+        return Output::error(format!(
+            "tipple: no review bot matches {}",
+            args.bot.join(", ")
+        ));
+    }
+    let registry = tipple_provider::ProviderRegistry::from_config(&config);
+    let names = registry.names();
+    let default_provider = select_provider(&config, &names, None);
+    let default_model = select_model(&config, &default_provider, None);
+    let mut providers = std::collections::BTreeMap::new();
+    for name in &names {
+        if let Ok(provider) = registry.resolve(name) {
+            providers.insert(name.to_ascii_lowercase(), provider);
+        }
+    }
+    let report = tipple_loop::run_review_bots(
+        &bots,
+        &diff,
+        &providers,
+        &default_provider,
+        &default_model,
+        config.review_bots.timeout_secs,
+        &config.review_bots.blocking_severities,
+    )
+    .await;
+    let mut text = if args.json {
+        format!(
+            "{}\n",
+            serde_json::to_string_pretty(&tipple_loop::review_bots_value(&report))
+                .unwrap_or_else(|_| "{}".to_string())
+        )
+    } else {
+        tipple_loop::format_review_bots_report(&report)
+    };
+    if let Some(pr) = args.pr {
+        match post_review_bot_comments(&cwd, pr, &report.findings) {
+            Ok(posted) => text.push_str(&format!(
+                "posted {posted} inline comment(s) on pull request #{pr}\n"
+            )),
+            Err(err) => {
+                text.push_str(&format!("warning: {err}\n"));
+                return Output {
+                    stdout: text,
+                    stderr: String::new(),
+                    code: 1,
+                };
+            }
+        }
+    }
+    Output::ok(text)
+}
+
+fn post_review_bot_comments(
+    cwd: &Path,
+    pr: u64,
+    findings: &[tipple_loop::MergedFinding],
+) -> Result<usize, String> {
+    let inline: Vec<&tipple_loop::MergedFinding> = findings
+        .iter()
+        .filter(|finding| finding.file.is_some() && finding.line.is_some())
+        .collect();
+    if inline.is_empty() {
+        return Ok(0);
+    }
+    let repo = tipple_tools::pr_review::repo_from_remote(cwd)
+        .ok_or_else(|| "cannot determine repository from git remote".to_string())?;
+    let pr_number = pr.to_string();
+    let head = gh_stdout(&[
+        "pr",
+        "view",
+        &pr_number,
+        "--repo",
+        &repo,
+        "--json",
+        "headRefOid",
+        "--jq",
+        ".headRefOid",
+    ])?;
+    let endpoint = format!("repos/{repo}/pulls/{pr}/comments");
+    let mut posted = 0usize;
+    for finding in inline {
+        let file = finding.file.clone().unwrap_or_default();
+        let line = finding.line.unwrap_or(1).to_string();
+        let body = format!(
+            "**{}** ({})\n\n{}",
+            finding.severity,
+            finding.bots.join(", "),
+            finding.reason
+        );
+        let body_arg = format!("body={body}");
+        let commit_arg = format!("commit_id={head}");
+        let path_arg = format!("path={file}");
+        let line_arg = format!("line={line}");
+        let output = std::process::Command::new("gh")
+            .args([
+                "api",
+                &endpoint,
+                "-f",
+                &body_arg,
+                "-f",
+                &commit_arg,
+                "-f",
+                &path_arg,
+                "-F",
+                &line_arg,
+                "-f",
+                "side=RIGHT",
+            ])
+            .output()
+            .map_err(|err| format!("cannot run gh: {err}"))?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+            return Err(format!("gh api failed: {stderr}"));
+        }
+        posted += 1;
+    }
+    Ok(posted)
+}
+
+fn gh_stdout(args: &[&str]) -> Result<String, String> {
+    let output = std::process::Command::new("gh")
+        .args(args)
+        .output()
+        .map_err(|err| format!("cannot run gh: {err}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        return Err(format!("gh {} failed: {stderr}", args.join(" ")));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
 
 async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output {
@@ -6337,6 +6753,67 @@ fn undo_command(args: UndoArgs) -> Output {
     }
 }
 
+fn policy_command(args: PolicyCheckArgs) -> Output {
+    let config = load_config().unwrap_or_default();
+    let rules = match tipple_sandbox::PolicyRuleSet::from_config(&config.policy.rules) {
+        Ok(rules) => rules,
+        Err(err) => return Output::error(format!("tipple policy: {err}")),
+    };
+    match args.action {
+        PolicyCheckAction::Check {
+            action,
+            target,
+            cwd,
+            json,
+        } => {
+            let Some(parsed) = tipple_sandbox::PolicyAction::parse(&action) else {
+                return Output::error(format!(
+                    "tipple policy: unknown action `{action}` (use read, write, or exec)"
+                ));
+            };
+            let workspace = cwd
+                .map(PathBuf::from)
+                .or_else(|| std::env::current_dir().ok())
+                .unwrap_or_else(|| PathBuf::from("."));
+            let evaluation = rules.evaluate(parsed, &target, &workspace);
+            if json {
+                let body = serde_json::json!({
+                    "action": evaluation.action.label(),
+                    "target": evaluation.target,
+                    "decision": evaluation.decision.map(|decision| decision.label()),
+                    "rule": evaluation.rule.as_ref().map(|rule| rule.label()),
+                    "pattern": evaluation.rule.as_ref().map(|rule| rule.pattern.clone()),
+                    "reason": evaluation.rule.as_ref().and_then(|rule| rule.reason.clone()),
+                    "matching": evaluation.matching,
+                    "explanation": evaluation.explanation,
+                });
+                return Output::ok(format!("{body}\n"));
+            }
+            let mut out = format!(
+                "decision: {}\n",
+                evaluation
+                    .decision
+                    .map(|decision| decision.label())
+                    .unwrap_or("no rule matched")
+            );
+            if let Some(rule) = &evaluation.rule {
+                out.push_str(&format!(
+                    "rule: {} ({} {})\n",
+                    rule.label(),
+                    rule.action.label(),
+                    rule.pattern
+                ));
+                if let Some(reason) = &rule.reason {
+                    out.push_str(&format!("reason: {reason}\n"));
+                }
+            }
+            out.push_str(&format!("target: {}\n", evaluation.target));
+            out.push_str(&format!("{}\n", evaluation.explanation));
+            Output::ok(out)
+        }
+    }
+}
+
 fn format_undo_tree_turns(snapshots: &[tipple_tools::TurnSnapshot]) -> String {
     if snapshots.is_empty() {
         return "no turns captured for this session\n".to_string();
@@ -7509,7 +7986,42 @@ async fn health_command(args: HealthArgs) -> Output {
     Output::ok(format!("{}\n", text.join("\n\n")))
 }
 
+async fn dashboard_serve_command(args: DashboardServeArgs) -> Output {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let token = args
+        .token
+        .clone()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(tipple_server::web::generate_token);
+    let state = dashboard_serve::DashboardServerState::new(
+        cwd,
+        token.clone(),
+        args.days,
+        args.session_limit,
+        args.no_issues,
+    );
+    let (addr, task) = match dashboard_serve::bind_dashboard(args.port, state).await {
+        Ok(value) => value,
+        Err(err) => return Output::error(format!("tipple dashboard serve: {err}")),
+    };
+    let url = format!("http://{addr}/?token={token}");
+    if args.print_url {
+        task.abort();
+        return Output::ok(format!("{url}\n"));
+    }
+    println!("TippleTree dashboard: {url}");
+    println!("Local only (127.0.0.1). Press Ctrl+C to stop.");
+    let _ = std::io::Write::flush(&mut std::io::stdout());
+    let _ = tokio::signal::ctrl_c().await;
+    task.abort();
+    Output::ok(String::new())
+}
+
 async fn dashboard_command(args: DashboardArgs) -> Output {
+    if let Some(DashboardAction::Serve(serve)) = args.action {
+        return dashboard_serve_command(serve).await;
+    }
     let paths = if args.paths.is_empty() {
         vec![std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))]
     } else {
@@ -7956,6 +8468,7 @@ fn command_label(command: Option<&Command>) -> &'static str {
         Some(Command::Doctor) => "doctor",
         Some(Command::Hooks(_)) => "hooks",
         Some(Command::Undo(_)) => "undo",
+        Some(Command::Policy(_)) => "policy",
         Some(Command::UndoTree(_)) => "undo-tree",
         Some(Command::Snapshot(_)) => "snapshot",
         Some(Command::Bisect(_)) => "bisect",
@@ -7987,7 +8500,9 @@ fn command_label(command: Option<&Command>) -> &'static str {
         Some(Command::RecordLast(_)) => "record-last",
         Some(Command::ShellHook { .. }) => "shell-hook",
         Some(Command::Docs(_)) => "docs",
+        Some(Command::Artifacts(_)) => "artifacts",
         Some(Command::Notify(_)) => "notify",
+        Some(Command::FailureLog(_)) => "failure-log",
         Some(Command::Man(_)) => "man",
         _ => "other",
     }
@@ -8054,13 +8569,14 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Knowledge(args)) => knowledge_command(args),
         Some(Command::Hooks(args)) => with_runtime(hooks_command(args)),
         Some(Command::Undo(args)) => undo_command(args),
+        Some(Command::Policy(args)) => policy_command(args),
         Some(Command::UndoTree(args)) => undo_tree_command(args),
         Some(Command::Rewind(args)) => rewind_command(args),
         Some(Command::Snapshot(args)) => snapshot_command(args),
         Some(Command::Preview(args)) => with_runtime(preview_command(args)),
         Some(Command::Bisect(args)) => with_runtime(bisect_command(args)),
         Some(Command::Skills(args)) => skills_command(args),
-        Some(Command::Plugins(args)) => extension_commands::plugins_command(args),
+        Some(Command::Plugins(args)) => with_runtime(extension_commands::plugins_command(args)),
         Some(Command::Search(args)) => search_command(args),
         Some(Command::Eval(args)) => with_runtime(eval_commands::eval_command(args, demo)),
         Some(Command::Replay(args)) => {
@@ -8072,6 +8588,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Git(args)) => git_command(args, cli.cwd.clone()),
         Some(Command::Jobs(args)) => jobs_command(args),
         Some(Command::Map(args)) => map_command(args, cli.cwd.clone()),
+        Some(Command::FailureLog(args)) => failure_log_command(args, cli.cwd.clone()),
         Some(Command::Impact(args)) => impact_command(args, cli.cwd.clone()),
         Some(Command::Hotspots(args)) => hotspots_command(args, cli.cwd.clone()),
         Some(Command::Safeguard(args)) => safeguard_commands::safeguard_command(args),
@@ -8085,6 +8602,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Attach(args)) => attach_commands::attach_command(args),
         Some(Command::Review(args)) => with_runtime(review_command(args)),
         Some(Command::Checklist(args)) => checklist_commands::checklist_command(args),
+        Some(Command::Db(args)) => db_commands::db_command(args),
         Some(Command::Approvals(args)) => approval_commands::approvals_command(args),
         Some(Command::FixLast(args)) => {
             with_runtime(fix_last_commands::fix_last_command(args, demo))
@@ -8101,9 +8619,13 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Signing(args)) => signing_command(args, cli.cwd.clone()),
         Some(Command::Protect(args)) => protect_command(args, cli.cwd.clone()),
         Some(Command::Changelog(args)) => changelog_command(args, cli.cwd.clone()),
+        Some(Command::Semver(args)) => semver_command(args, cli.cwd.clone()),
         Some(Command::Release(args)) => release_command(args, cli.cwd.clone()),
         Some(Command::Serve(args)) => with_runtime(serve_command(args, agent, demo)),
         Some(Command::Keys(args)) => keys_command(args),
+        Some(Command::Artifacts(args)) => {
+            artifact_commands::artifacts_command(args, cli.cwd.clone())
+        }
         Some(Command::Docs(args)) => docs_commands::docs_command(args),
         Some(Command::Sync(args)) => sync_commands::sync_command(args),
         Some(Command::Workspace(args)) => workspace_commands::workspace_command(args),
@@ -9458,6 +9980,21 @@ mod tests {
     }
 
     #[test]
+    fn semver_commands_parse() {
+        match Cli::try_parse_from(["tipple", "semver", "--base", "v0.1.0", "--json"])
+            .expect("parse semver")
+            .command
+        {
+            Some(Command::Semver(args)) => {
+                assert_eq!(args.base.as_deref(), Some("v0.1.0"));
+                assert!(args.head.is_none());
+                assert!(args.json);
+            }
+            _ => panic!("expected semver"),
+        }
+    }
+
+    #[test]
     fn release_commands_parse() {
         match Cli::try_parse_from([
             "tipple",
@@ -9839,6 +10376,55 @@ mod tests {
                 assert!(!args.json);
             }
             _ => panic!("expected usage args"),
+        }
+    }
+
+    #[test]
+    fn dashboard_serve_args_parse_flags() {
+        let parsed = Cli::try_parse_from([
+            "tipple",
+            "dashboard",
+            "serve",
+            "--port",
+            "9001",
+            "--token",
+            "abc123",
+            "--days",
+            "7",
+            "--session-limit",
+            "4",
+            "--no-issues",
+            "--print-url",
+        ])
+        .expect("dashboard serve");
+        match parsed.command {
+            Some(Command::Dashboard(args)) => match args.action {
+                Some(DashboardAction::Serve(serve)) => {
+                    assert_eq!(serve.port, 9001);
+                    assert_eq!(serve.token.as_deref(), Some("abc123"));
+                    assert_eq!(serve.days, 7);
+                    assert_eq!(serve.session_limit, 4);
+                    assert!(serve.no_issues);
+                    assert!(serve.print_url);
+                }
+                _ => panic!("expected dashboard serve action"),
+            },
+            _ => panic!("expected dashboard command"),
+        }
+        let defaults = Cli::try_parse_from(["tipple", "dashboard", "serve", "--print-url"])
+            .expect("dashboard serve defaults");
+        match defaults.command {
+            Some(Command::Dashboard(args)) => match args.action {
+                Some(DashboardAction::Serve(serve)) => {
+                    assert_eq!(serve.port, 8788);
+                    assert_eq!(serve.days, 30);
+                    assert_eq!(serve.session_limit, 10);
+                    assert!(serve.token.is_none());
+                    assert!(!serve.no_issues);
+                }
+                _ => panic!("expected dashboard serve action"),
+            },
+            _ => panic!("expected dashboard command"),
         }
     }
 

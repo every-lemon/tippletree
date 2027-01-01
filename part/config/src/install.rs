@@ -381,7 +381,7 @@ pub fn remove_skill(config_dir: &Path, name: &str) -> Result<String, String> {
     Ok(format!("removed skill {name}"))
 }
 
-fn find_manifest(repo_root: &Path) -> Result<PluginManifest, String> {
+pub fn find_manifest(repo_root: &Path) -> Result<PluginManifest, String> {
     let manifest_path = repo_root.join(MANIFEST_FILE);
     if !manifest_path.is_file() {
         return Err(format!(
@@ -409,6 +409,26 @@ pub fn install_plugin_repo(
 ) -> Result<InstalledPluginOutcome, String> {
     let (clone, commit) = clone_repo(url, git_ref, "plugin-clone")?;
     let manifest = find_manifest(&clone.path)?;
+    install_plugin_tree(
+        config_dir,
+        &clone.path,
+        &manifest,
+        url,
+        &commit,
+        git_ref,
+        force,
+    )
+}
+
+pub fn install_plugin_tree(
+    config_dir: &Path,
+    source_dir: &Path,
+    manifest: &PluginManifest,
+    source: &str,
+    commit: &str,
+    git_ref: Option<&str>,
+    force: bool,
+) -> Result<InstalledPluginOutcome, String> {
     let mut registry = InstallRegistry::load(config_dir);
     let dest = plugins_root(config_dir).join(&manifest.name);
     let managed = registry.plugins.contains_key(&manifest.name);
@@ -419,12 +439,12 @@ pub fn install_plugin_repo(
             dest.display()
         ));
     }
-    replace_dir(&clone.path, &dest, "plugin-copy")?;
+    replace_dir(source_dir, &dest, "plugin-copy")?;
     registry.plugins.insert(
         manifest.name.clone(),
         InstalledPlugin {
-            source: url.trim().to_string(),
-            commit: commit.clone(),
+            source: source.trim().to_string(),
+            commit: commit.to_string(),
             enabled: true,
             git_ref: git_ref.map(|value| value.trim().to_string()),
             version: manifest.version.clone(),
@@ -432,10 +452,10 @@ pub fn install_plugin_repo(
     );
     registry.save(config_dir)?;
     Ok(InstalledPluginOutcome {
-        name: manifest.name,
-        version: manifest.version,
-        source: url.trim().to_string(),
-        commit,
+        name: manifest.name.clone(),
+        version: manifest.version.clone(),
+        source: source.trim().to_string(),
+        commit: commit.to_string(),
         installed_dir: dest,
     })
 }
