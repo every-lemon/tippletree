@@ -107,6 +107,7 @@ fn parse_args(raw: &[String]) -> Result<BTreeMap<String, String>, String> {
     Ok(parsed)
 }
 
+#[derive(Debug)]
 struct Edit {
     start: usize,
     end: usize,
