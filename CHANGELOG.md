@@ -4,6 +4,11 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- The `http_request` tool refuses cross-host redirects when `auth` is set: a
+  redirect from the requested host to another host now fails with the target
+  host named instead of forwarding the bearer token, basic credential, or auth
+  header; anonymous requests still follow up to five hops.
+
 - Memory store writes are serialized and atomic: `MemoryStore::add`,
   `add_many`, and `remove` take a per-file lock (stale locks older than 30s
   are reclaimed) and replace the file through a temp-file rename, so
