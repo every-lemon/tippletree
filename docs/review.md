@@ -100,3 +100,43 @@ second opinion (anthropic/claude-sonnet-4-5): Found a parser edge case
   [high] src/parser.rs:42 — drops the final token when input ends with a comma
 blocking findings require resolution or an explicit override
 ```
+
+## Multi-agent review bots
+
+Several reviewer bots can run over the same diff at once, each with its own
+focus, and their findings are merged into one report. Run them with
+`tipple review --bots`:
+
+```sh
+tipple review --bots                    # run every configured bot
+tipple review --bots --bot security     # limit to specific bots
+tipple review --bots --json             # machine-readable merged report
+tipple review --bots --pr 42            # post findings as inline PR comments
+```
+
+Without configuration, five bots run: `correctness`, `security`, `tests`,
+`performance`, and `docs`. Replace them through `[review_bots]`:
+
+```toml
+[review_bots]
+timeout_secs = 60
+blocking_severities = ["critical", "high"]
+
+[[review_bots.bots]]
+name = "security"
+focus = "security"
+prompt = "Look for injection, unsafe input handling, and permission mistakes."
+# provider = "anthropic"  # optional overrides per bot
+# model = "claude-sonnet-4-5"
+# timeout_secs = 30
+```
+
+- Each bot runs concurrently with its own timeout through the same reviewer
+  route used by the second-opinion gate. A bot that times out, fails, or names
+  an unavailable provider is reported with its error without blocking the
+  others.
+- Findings that share a file, line, and normalized reason are merged into one
+  entry that keeps the highest severity and every bot that raised it. The
+  merged list is ranked by severity, then file and line.
+- `--pr <number>` posts each merged finding that has a file and line as an
+  inline PR review comment through `gh api`.

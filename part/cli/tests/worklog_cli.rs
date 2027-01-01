@@ -104,7 +104,7 @@ fn worklog_cli_timer_manual_entries_list_and_summary() {
     assert!(stdout(&added).contains("(guide)"));
 
     let invalid = run_tipple(&root, &["worklog", "add", "bad entry", "--minutes", "0"]);
-    assert_eq!(invalid.status.code(), Some(1));
+    assert_eq!(invalid.status.code(), Some(2));
     assert!(stderr(&invalid).contains("minutes must be positive"));
 
     let listed = run_tipple(&root, &["worklog", "list", "--json"]);

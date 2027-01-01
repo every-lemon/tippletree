@@ -139,7 +139,7 @@ writes `config.toml` for you.
 | `tipple audit-log [--tail N] [--tool <name>] [--json]` | Read the tool-call audit log (decisions `allow`/`ask`/`deny`, session, arguments, denial reason) written by `[audit]` |
 | `tipple team list\|show <name>` | List configured `[teams.<name>]` rosters and members, or show one team's members, agent types, models, and turn budgets |
 | `tipple swarm board\|add\|claim\|done\|release\|next\|queue\|push\|merge\|cancel` | Shared task board and FIFO merge queue for parallel agents; `merge` lands queued branches in order and records conflicts |
-| `tipple watch [--max-attempts N] [--timeout-secs S] [--fix <cmd>] [--no-agent] <command>` | Re-run a failing command, hand the failure tail to the agent or `--fix`, and repeat until it passes |
+| `tipple watch [--max-attempts N] [--timeout-secs S] [--fix <cmd>] [--no-agent] [--rerun] <command>` | Re-run a failing command, hand the failure tail to the agent or `--fix`, and repeat until it passes; `--rerun` reruns the command when workspace files change |
 | `tipple agent list\|show <name>` | List built-in premade agents (`general`, `build`, `plan`, `explore`, `debug`, `review`, `test`, `docs`, `refactor`, `git`, `security`, `explain`, `perf`, `migrate`) and user-defined agents (config/project `agents/*.md`), or show one agent's metadata, tools, permissions, and prompt |
 | `tipple impact [files...] [--json]` | Map changed files to the tests likely to be affected via test naming conventions and the dependency graph (also the `test_impact` tool) |
 | `tipple hotspots [path] [--days N] [--limit N] [--json]` | Rank source files by churn times cyclomatic complexity from git history (also the `hotspots` tool) |
@@ -227,6 +227,7 @@ writes `config.toml` for you.
 - Repo map: `repo_map` tool, `tipple map`, and the TUI Map panel tab list each supported source file's symbols and resolved dependencies, ranked by dependency centrality (PageRank over the file graph); see [docs/repo-map.md](docs/repo-map.md).
 - Test-impact mapping: `test_impact` tool and `tipple impact [files...] [--json]` map changed files to the tests likely affected by naming convention (Rust, TypeScript/JavaScript, Python, Go) and by the dependency graph; see [docs/test-impact.md](docs/test-impact.md).
 - Hotspot analysis: `hotspots` tool and `tipple hotspots [path] [--days N] [--limit N] [--json]` rank source files by git churn times tree-sitter cyclomatic complexity; see [docs/hotspots.md](docs/hotspots.md).
+- HTTP client tool: `http_request` calls an HTTP API with method, URL, query, headers, JSON/form/text body, timeout and redirect control, auth resolved from an `env:`/`[secrets] refs` reference, and responses with secrets, cookies, and API-key headers redacted to `***`; see [docs/http-client.md](docs/http-client.md).
 - Failure log analyzer: `tipple failure-log [file|-] [--context N] [--top N] [--json]` extracts frames from Rust panics, Cargo test failures, Python tracebacks, JavaScript/TypeScript stacks, Go panics, and compiler errors, resolves them to workspace source with context lines and the last commit per file, and ranks likely culprits; see [docs/commands.md](docs/commands.md).
 - Structural search and AST edits: `ast_search` (tree-sitter queries across
   Rust, TypeScript/JavaScript, Python, and Go) and `ast_edit` (capture-based
@@ -491,6 +492,8 @@ command reference, and the generated reference pages in sync.
 
 - [docs/install.md](docs/install.md) — installing, updating, and portable mode
 - [docs/release.md](docs/release.md) — release checklist: the release assistant, tagging, archive contents, and post-release verification
+- [docs/artifacts.md](docs/artifacts.md) — `tipple artifacts` repository bundle: architecture diagram, report, changelog, PDFs, and index page
+- [docs/semver.md](docs/semver.md) — `tipple semver` public API diff between two refs and the suggested version bump
 - [docs/architecture.md](docs/architecture.md) — workspace crates and dependency direction
 - [docs/security.md](docs/security.md) — how the harness constrains the model and tools
 - [docs/hardening.md](docs/hardening.md) — the core panic-hardening check
@@ -499,6 +502,7 @@ command reference, and the generated reference pages in sync.
 - [docs/brand.md](docs/brand.md) — naming rules, logo files, palette, and the terminal mark
 - [docs/tui-design.md](docs/tui-design.md) — the interactive TUI design brief
 - [docs/web-ui.md](docs/web-ui.md) — the embedded browser UI served by `tipple serve --web`
+- [docs/sync-hub.md](docs/sync-hub.md) — the sync hub: `tipple sync serve`, `connect`, `upload`, `download`, records, and conflicts
 - [docs/server-protocol.md](docs/server-protocol.md) — app-server JSON-RPC methods and notifications
 
 ### Agents and the workspace
@@ -513,7 +517,7 @@ command reference, and the generated reference pages in sync.
 - [docs/long-session.md](docs/long-session.md) — bounded autonomous long sessions
 - [docs/watch.md](docs/watch.md) — `tipple watch` runs a failing command and keeps fixing until it passes
 - [docs/bisect.md](docs/bisect.md) — auto-bisect to blame the commit that broke a test
-- [docs/review.md](docs/review.md) — review mode: approve, reject, or edit each diff hunk
+- [docs/review.md](docs/review.md) — review mode: approve, reject, or edit each diff hunk, the second-opinion gate, the repo review checklist, and multi-bot review
 - [docs/hooks.md](docs/hooks.md) — lifecycle hooks under `[[hooks.entries]]`
 
 ### Tools and models
@@ -522,7 +526,7 @@ command reference, and the generated reference pages in sync.
 - [docs/lsp.md](docs/lsp.md) — language servers for TypeScript, Python, Go, and Rust
 - [docs/debugging.md](docs/debugging.md) — debug adapter (DAP) client
 - [docs/quality.md](docs/quality.md) — lint and coverage tools
-- [docs/testing.md](docs/testing.md) — test runner detection and the structured `test_run` tool
+- [docs/testing.md](docs/testing.md) — test runner detection, the structured `test_run` tool, `tipple test affected`, and the coverage loop
 - [docs/fix-build.md](docs/fix-build.md) — the `fix_build` loop over build checks and auto-fixers
 - [docs/packages.md](docs/packages.md) — package manager tools for cargo, npm/pnpm/yarn, and pip/uv
 - [docs/runtimes.md](docs/runtimes.md) — runtime detection and toolchain PATH wiring for commands
@@ -535,6 +539,7 @@ command reference, and the generated reference pages in sync.
 - [docs/data.md](docs/data.md) — the `sql` and `csv` tools for database queries and CSV analysis
 - [docs/notebook.md](docs/notebook.md) — the `notebook` tool for reading and executing Jupyter cells
 - [docs/failure-triage.md](docs/failure-triage.md) — failure classification and the `triage_failure` tool
+- [docs/failure-log.md](docs/failure-log.md) — `tipple failure-log` parses stack traces and CI logs, resolves frames, and ranks the likely culprit
 - [docs/tool-output.md](docs/tool-output.md) — tool output compression for large results
 - [docs/capabilities.md](docs/capabilities.md) — the `probe_capabilities` tool for context, output limits, and tool-calling support
 - [docs/local-models.md](docs/local-models.md) — local model servers with Ollama and llama.cpp
@@ -554,11 +559,14 @@ command reference, and the generated reference pages in sync.
 - [docs/secrets.md](docs/secrets.md) — provider keys from 1Password or Bitwarden secret managers
 - [docs/triage.md](docs/triage.md) — `tipple issue triage` labels, duplicates, and assignment
 - [docs/health.md](docs/health.md) — `tipple health` repository health dashboard
+- [docs/dashboard.md](docs/dashboard.md) — `tipple dashboard` side-by-side workspace health and activity, HTML export, and `dashboard serve`
 - [docs/worklog.md](docs/worklog.md) — `tipple worklog` time tracking
 - [docs/telemetry.md](docs/telemetry.md) — local-only telemetry events and `tipple bug bundle`
 - [docs/smoke.md](docs/smoke.md) — the one-command smoke test for a clean checkout
 - [CHANGELOG.md](CHANGELOG.md) — what shipped in 0.0.1
 - [docs/hotspots.md](docs/hotspots.md) — hotspot analysis: churn and complexity scoring, tool, and CLI
+- [docs/http-client.md](docs/http-client.md) — `http_request` tool: request builder, secret-referenced auth, redaction
+  [docs/security.md](docs/security.md), [docs/tui-design.md](docs/tui-design.md)
 
 ## Safeguard
 

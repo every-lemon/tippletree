@@ -83,7 +83,7 @@ pub fn strip_command_line(text: &str) -> String {
 pub fn record_last_command(args: RecordLastArgs) -> Output {
     let command = args.command.join(" ");
     if command.trim().is_empty() {
-        return Output::error("tipple: record-last requires a command after --".to_string());
+        return Output::usage("tipple: record-last requires a command after --".to_string());
     }
     let cwd = args
         .cwd

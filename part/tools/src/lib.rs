@@ -12,6 +12,7 @@ pub mod ci_watch;
 pub mod code_index;
 pub mod commit;
 pub mod commit_style;
+pub mod conflicts;
 pub mod conventions;
 pub mod custom;
 pub mod dap;
@@ -23,6 +24,7 @@ pub mod git_ops;
 pub mod git_workflow;
 pub mod health;
 pub mod hotspots;
+pub mod http_client;
 pub mod injection;
 pub mod issue_pr;
 pub mod issues;
@@ -60,6 +62,7 @@ pub mod types;
 pub mod undo_tree;
 pub mod upgrades;
 pub mod util;
+pub mod validation;
 pub mod wasm_plugin;
 
 pub use auto_pr::{
