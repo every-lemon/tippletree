@@ -509,6 +509,30 @@ impl Default for SecondOpinionConfig {
 }
 
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PrReviewConfig {
+    pub enabled: bool,
+    pub max_comments: usize,
+    pub auto_apply: bool,
+    pub ignore_users: Vec<String>,
+    pub ignore_resolved: bool,
+    pub request_review: bool,
+}
+
+impl Default for PrReviewConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_comments: 10,
+            auto_apply: false,
+            ignore_users: vec!["*[bot]".to_string()],
+            ignore_resolved: true,
+            request_review: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ModelRouteConfig {
@@ -574,6 +598,7 @@ pub struct Config {
     pub long_session: LongSessionConfig,
     pub sessions: SessionsConfig,
     pub auto_pr: AutoPrConfig,
+    pub pr_review: PrReviewConfig,
     pub budget: BudgetConfig,
     pub roles: ModelRolesConfig,
     #[serde(default)]
@@ -596,6 +621,7 @@ impl Default for Config {
             long_session: LongSessionConfig::default(),
             sessions: SessionsConfig::default(),
             auto_pr: AutoPrConfig::default(),
+            pr_review: PrReviewConfig::default(),
             budget: BudgetConfig::default(),
             roles: ModelRolesConfig::default(),
             keys: BTreeMap::new(),

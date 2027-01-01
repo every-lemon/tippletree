@@ -528,6 +528,7 @@ impl Server {
             "models/list" => RequestOutcome::Immediate(self.models_list(params)),
             "workspace/diff" => RequestOutcome::Immediate(self.workspace_diff(params)),
             "pr/create" => RequestOutcome::Immediate(self.pr_create(params)),
+            "pr/review" => RequestOutcome::Immediate(self.pr_review(params)),
             "jobs/list" => RequestOutcome::Immediate(self.jobs_list()),
             other => RequestOutcome::Immediate(Err(RpcError::new(
                 -32601,
@@ -554,7 +555,8 @@ impl Server {
                 "review": true,
                 "diff": true,
                 "jobs": true,
-                "pullRequests": true
+                "pullRequests": true,
+                "prReview": true
             }
         }))
     }
@@ -976,6 +978,106 @@ impl Server {
                 "existing": report.existing,
                 "pushed": report.pushed,
                 "instructions": report.instructions
+            }),
+        );
+        serde_json::to_value(&report)
+            .map_err(|err| RpcError::new(-32000, format!("serialize report: {err}")))
+    }
+
+    fn pr_review(&mut self, params: Value) -> Result<Value, RpcError> {
+        let number = params
+            .get("number")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| RpcError::new(-32602, "number is required"))?;
+        let session_id = params
+            .get("sessionId")
+            .or_else(|| params.get("session_id"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let cwd = session_id
+            .as_ref()
+            .and_then(|id| self.sessions.get(id))
+            .map(|session| PathBuf::from(&session.cwd))
+            .or_else(|| {
+                params
+                    .get("cwd")
+                    .and_then(Value::as_str)
+                    .filter(|value| !value.trim().is_empty())
+                    .map(PathBuf::from)
+            })
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_else(|| PathBuf::from("."));
+        let review = self.options.config.pr_review.clone();
+        let dry_run = params
+            .get("dryRun")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let apply = params.get("apply").and_then(Value::as_bool).unwrap_or(false);
+        let options = tipple_tools::PrReviewOptions {
+            repo: params
+                .get("repo")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            max_comments: params
+                .get("maxComments")
+                .and_then(Value::as_u64)
+                .map(|value| value as usize)
+                .unwrap_or(review.max_comments),
+            auto_apply: apply || (review.auto_apply && !dry_run),
+            ignore_users: review.ignore_users,
+            ignore_resolved: review.ignore_resolved,
+            request_review: review.request_review,
+        };
+        self.send_notification(
+            "pr/reviewStarted",
+            json!({"sessionId": session_id, "number": number}),
+        );
+        let report = tipple_tools::pr_review::review_pr(&cwd, number, &options)
+            .map_err(|err| RpcError::new(-32000, err))?;
+        for group in &report.groups {
+            for item in &group.items {
+                self.send_notification(
+                    "pr/reviewItem",
+                    json!({
+                        "sessionId": session_id,
+                        "number": number,
+                        "id": item.id,
+                        "author": item.author,
+                        "path": item.path,
+                        "line": item.line,
+                        "actionable": item.actionable,
+                        "hasSuggestion": item.suggestion.is_some(),
+                        "body": item.body
+                    }),
+                );
+            }
+        }
+        for fix in &report.applied {
+            self.send_notification(
+                "pr/reviewApplied",
+                json!({
+                    "sessionId": session_id,
+                    "number": number,
+                    "commentId": fix.comment_id,
+                    "path": fix.path,
+                    "line": fix.line,
+                    "replied": fix.replied,
+                    "resolved": fix.resolved
+                }),
+            );
+        }
+        self.send_notification(
+            "pr/reviewFinished",
+            json!({
+                "sessionId": session_id,
+                "number": number,
+                "dryRun": report.dry_run,
+                "totalComments": report.total_comments,
+                "ignored": report.ignored,
+                "applied": report.applied.len(),
+                "needsAttention": report.needs_attention.len(),
+                "pushed": report.pushed,
+                "requestedReviewers": report.requested_reviewers
             }),
         );
         serde_json::to_value(&report)

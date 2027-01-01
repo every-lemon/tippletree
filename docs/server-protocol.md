@@ -40,7 +40,8 @@ Result:
     "review": true,
     "diff": true,
     "jobs": true,
-    "pullRequests": true
+    "pullRequests": true,
+    "prReview": true
   }
 }
 ```
@@ -245,6 +246,42 @@ Result:
   "instructions": null
 }
 ```
+
+### `pr/review`
+
+Runs the PR review assistant for a pull request: lists review and issue
+comments grouped by file and line, skips configured authors and resolved
+threads, and with `apply: true` (or `[pr_review] auto_apply = true`)
+applies GitHub suggestion blocks on the current branch, commits, pushes,
+replies in-thread, resolves threads, and re-requests review. Never switches
+branches or force-pushes.
+
+Params:
+
+```json
+{
+  "sessionId": "abc123",
+  "number": 42,
+  "dryRun": true,
+  "apply": false,
+  "maxComments": 10,
+  "repo": "acme/demo"
+}
+```
+
+Result: the full review report (`number`, `repo`, `headRef`, `groups`,
+`applied`, `needsAttention`, `commit`, `pushed`, `requestedReviewers`,
+`messages`).
+
+Notifications emitted while the review runs:
+
+- `pr/reviewStarted` — `{ sessionId, number }`
+- `pr/reviewItem` — one per grouped comment (`id`, `author`, `path`, `line`,
+  `actionable`, `hasSuggestion`, `body`)
+- `pr/reviewApplied` — one per applied fix (`commentId`, `path`, `line`,
+  `replied`, `resolved`)
+- `pr/reviewFinished` — summary counts (`dryRun`, `totalComments`, `ignored`,
+  `applied`, `needsAttention`, `pushed`, `requestedReviewers`)
 
 ### `jobs/list`
 

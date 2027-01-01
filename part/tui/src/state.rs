@@ -936,6 +936,10 @@ pub enum AppEvent {
         branch: String,
         summary: String,
     },
+    PrReviewed {
+        number: u64,
+        summary: String,
+    },
     UpdateAvailable(String),
     BudgetWarning {
         scope: String,
@@ -991,6 +995,7 @@ pub enum Effect {
     ResumeSession(String),
     ResumeSessionAt { id: String, message_index: usize },
     CreatePr { title: Option<String> },
+    ReviewPr { number: u64, apply: bool },
     RefreshSessions,
     DeleteSession(String),
     SaveProvider { provider: String, api_key: String, model: String },
@@ -2765,6 +2770,11 @@ impl TuiState {
                 self.messages.push(Message::new(Role::System, summary));
                 self.scroll_from_bottom = 0;
                 let _ = branch;
+            }
+            AppEvent::PrReviewed { number, summary } => {
+                let _ = number;
+                self.messages.push(Message::new(Role::System, summary));
+                self.scroll_from_bottom = 0;
             }
             AppEvent::UpdateAvailable(notice) => {
                 self.update_notice = Some(notice);
@@ -4942,6 +4952,22 @@ impl TuiState {
                 return vec![Effect::GitCommand(argument.to_string())];
             }
             "/pr" => {
+                let parts: Vec<&str> = argument.split_whitespace().collect();
+                if parts
+                    .first()
+                    .map(|word| word.eq_ignore_ascii_case("review"))
+                    .unwrap_or(false)
+                {
+                    let number = parts
+                        .get(1)
+                        .and_then(|value| value.trim_start_matches('#').parse::<u64>().ok());
+                    let Some(number) = number else {
+                        self.info = Some("usage: /pr review <number> [--apply]".to_string());
+                        return Vec::new();
+                    };
+                    let apply = parts.iter().any(|value| *value == "--apply");
+                    return vec![Effect::ReviewPr { number, apply }];
+                }
                 let title = argument.trim();
                 return vec![Effect::CreatePr {
                     title: if title.is_empty() {
@@ -6783,6 +6809,37 @@ mod tests {
         typed(&mut state, "/pr");
         let effects = state.apply(key(KeyCode::Enter));
         assert_eq!(effects, vec![Effect::CreatePr { title: None }]);
+    }
+
+    #[test]
+    fn pr_review_command_emits_review_pr_effect() {
+        let mut state = TuiState::new();
+        typed(&mut state, "/pr review 42");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(
+            effects,
+            vec![Effect::ReviewPr {
+                number: 42,
+                apply: false
+            }]
+        );
+        typed(&mut state, "/pr review #7 --apply");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(
+            effects,
+            vec![Effect::ReviewPr {
+                number: 7,
+                apply: true
+            }]
+        );
+        typed(&mut state, "/pr review");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(effects.is_empty());
+        assert!(state
+            .info
+            .as_deref()
+            .unwrap_or_default()
+            .contains("/pr review"));
     }
 
     #[test]
