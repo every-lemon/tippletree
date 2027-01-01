@@ -453,6 +453,20 @@ Notifications: `issue/listed`, `issue/loaded`, `issue/created`,
 web UI can show progress. Missing credentials return a friendly error that
 names the env var or config key to set.
 
+### `commit/style`
+
+Learns the repository's commit message style from non-merge history (subject
+prefixes, conventional commits, lengths, trailers) and optionally suggests a
+subject for given paths.
+
+```json
+{ "id": 1, "method": "commit/style", "params": { "sessionId": "abc123", "limit": 200, "paths": ["part/cli/src/lib.rs"] } }
+```
+
+Result: `{ style, suggestion }` where `style` carries the analysed counts and
+`suggested_template`, and `suggestion` is a subject string when `paths` or
+`suggest: true` is provided.
+
 ### `commit/scan`, `commit/create`
 
 Secret scan and commit for a session workspace. `commit/scan` scans the staged
