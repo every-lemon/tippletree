@@ -598,7 +598,7 @@ mod tests {
             &root,
             "secret-tool",
             &format!(
-                "case \"$1\" in\n  lookup) cat \"{backing}\" 2>/dev/null || exit 1 ;;\n  store) cat > \"{backing}\" ;;\n  clear) rm -f \"{backing}\" ;;\n  *) exit 9 ;;\nesac",
+                "case \"$1\" in\n  lookup) cat \"{backing}\" 2>/dev/null || exit 1 ;;\n  store) cat > \"{backing}\" ;;\n  clear) test -f \"{backing}\" && rm -f \"{backing}\" ;;\n  *) exit 9 ;;\nesac",
                 backing = backing.display()
             ),
         );
@@ -645,7 +645,7 @@ mod tests {
         let failing = fake_script(
             &root,
             "failing-secret-tool",
-            "echo \"access denied\" >&2; exit 1",
+            "cat >/dev/null; echo \"access denied\" >&2; exit 1",
         );
         let store = KeychainStore {
             program: KeychainProgram::SecretTool,
