@@ -1140,7 +1140,11 @@ mod tests {
         assert_eq!(member_remove(&paths, "alice").code, 0);
         let missing = member_remove(&paths, "alice");
         assert_eq!(missing.code, 1);
-        assert!(missing.stderr.contains("not found"), "{}", missing.stderr);
+        assert!(
+            missing.stderr.contains("not a member"),
+            "{}",
+            missing.stderr
+        );
     }
 
     #[test]
