@@ -31,9 +31,10 @@ pub const BUILTIN_AGENTS: [(&str, &str); 3] = [
 
 pub const LONG_TURN_MS: u64 = 1500;
 
-pub const COMMANDS: [(&str, &str); 21] = [
+pub const COMMANDS: [(&str, &str); 22] = [
     ("/agent", "Switch agent mode (general, plan, explore)"),
     ("/usage", "Show usage totals from the ledger"),
+    ("/cwd", "Switch workspace directory"),
     ("/skill", "Run a skill by name (prompts when omitted)"),
     ("/checkpoints", "Browse and revert file checkpoints"),
     ("/copy", "Copy the last assistant reply"),
@@ -502,6 +503,7 @@ pub enum Effect {
     SaveProvider { provider: String, api_key: String, model: String },
     SaveTheme { theme: String },
     RefreshUsage,
+    ChangeWorkspace(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -607,6 +609,9 @@ pub struct TuiState {
     pub budget_warning: bool,
     pub budget_exceeded: bool,
     pub usage: Option<crate::usage::UsageView>,
+    pub workspace_picker: Option<crate::workspaces::WorkspacePicker>,
+    pub workspace_recents: Vec<String>,
+    pub last_diagnostics: Option<crate::diagnostics::DiagnosticsSummary>,
 }
 
 impl Default for TuiState {
@@ -706,6 +711,9 @@ impl TuiState {
             budget_warning: false,
             budget_exceeded: false,
             usage: None,
+            workspace_picker: None,
+            workspace_recents: Vec::new(),
+            last_diagnostics: None,
         }
     }
 
@@ -880,6 +888,7 @@ impl TuiState {
             PaletteItem::new("session.switch", "Switch session", "Resume or pick another session", "/sessions", &["switch", "session", "resume", "pick"]),
             PaletteItem::new("session.search", "Search sessions", "Search saved sessions by text", "/sessions", &["search", "session", "find"]),
             PaletteItem::new("cmd:/export", "Export transcript", "Write the transcript as markdown", "/export", &["export", "save", "markdown", "session"]),
+            PaletteItem::new("cmd:/cwd", "Switch workspace", "Open the workspace picker", "/cwd", &["workspace", "cwd", "directory", "project"]),
             PaletteItem::new("model.pick", "Switch model", "Pick a provider and model", "/model", &["model", "provider", "switch"]),
             PaletteItem::new("cmd:/usage", "Show usage", "Usage panel wired to the ledger", "/usage", &["usage", "cost", "spend", "tokens"]),
             PaletteItem::new("cmd:/compact", "Compact conversation", "Compact the conversation now", "/compact", &["compact", "summarize", "context"]),
@@ -1339,6 +1348,108 @@ impl TuiState {
         short_path(&self.cwd)
     }
 
+    pub fn workspace_name(&self) -> String {
+        if self.cwd.trim().is_empty() {
+            return "new".to_string();
+        }
+        std::path::Path::new(&self.cwd)
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| self.cwd.clone())
+    }
+
+    pub fn change_workspace(&mut self, raw: &str) -> Vec<Effect> {
+        let raw = raw.trim();
+        if raw.is_empty() {
+            return Vec::new();
+        }
+        let resolved = crate::workspaces::expand_path(&self.cwd, raw);
+        if !resolved.is_dir() {
+            self.info = Some(format!("not a directory: {}", resolved.display()));
+            return Vec::new();
+        }
+        let path = resolved.display().to_string();
+        if path == self.cwd {
+            self.info = Some("already in this workspace".to_string());
+            return Vec::new();
+        }
+        self.cwd = path.clone();
+        crate::workspaces::push_recent(&mut self.workspace_recents, &path);
+        self.git_branch = None;
+        self.git_dirty = 0;
+        self.last_diagnostics = None;
+        vec![Effect::ChangeWorkspace(path)]
+    }
+
+    fn handle_workspace_picker_key(&mut self, key: KeyEvent) -> Vec<Effect> {
+        let Some(mut picker) = self.workspace_picker.clone() else {
+            return Vec::new();
+        };
+        match key.code {
+            KeyCode::Esc => {
+                self.workspace_picker = None;
+                return Vec::new();
+            }
+            KeyCode::Up => {
+                picker.selected = picker.selected_index().saturating_sub(1);
+                self.workspace_picker = Some(picker);
+            }
+            KeyCode::Down => {
+                let len = picker.visible_entries().len();
+                let current = picker.selected_index();
+                if current + 1 < len {
+                    picker.selected = current + 1;
+                }
+                self.workspace_picker = Some(picker);
+            }
+            KeyCode::Tab | KeyCode::Right => {
+                let entry = picker.selected_entry();
+                if let Some(entry) = entry {
+                    if entry.kind != crate::workspaces::WorkspaceEntryKind::Current
+                        && crate::workspaces::browse_into(&mut picker, &entry.path)
+                    {
+                        self.workspace_picker = Some(picker);
+                        return Vec::new();
+                    }
+                }
+                self.workspace_picker = Some(picker);
+            }
+            KeyCode::Left => {
+                crate::workspaces::go_parent(&mut picker);
+                self.workspace_picker = Some(picker);
+            }
+            KeyCode::Backspace => {
+                if picker.query.is_empty() {
+                    crate::workspaces::go_parent(&mut picker);
+                } else {
+                    picker.query.pop();
+                    picker.selected = 0;
+                }
+                self.workspace_picker = Some(picker);
+            }
+            KeyCode::Enter => {
+                let path = picker.selected_path();
+                self.workspace_picker = None;
+                if let Some(path) = path {
+                    return self.change_workspace(&path);
+                }
+            }
+            KeyCode::Char(ch)
+                if !key.modifiers.contains(KeyModifiers::CONTROL)
+                    && !key.modifiers.contains(KeyModifiers::ALT) =>
+            {
+                picker.query.push(ch);
+                picker.selected = 0;
+                self.workspace_picker = Some(picker);
+            }
+            _ => {
+                self.workspace_picker = Some(picker);
+            }
+        }
+        Vec::new()
+    }
+
     pub fn cycle_agent(&mut self) -> Vec<Effect> {
         if self.agents.is_empty() {
             return Vec::new();
@@ -1447,6 +1558,7 @@ impl TuiState {
     fn sync_overlay(&mut self) {
         let open = self.approval.is_some()
             || self.command_palette.is_some()
+            || self.workspace_picker.is_some()
             || self.model_picker.is_some()
             || self.help_open
             || self.session_picker.is_some()
@@ -1671,6 +1783,10 @@ impl TuiState {
                         } else {
                             ToolStatus::Failed
                         };
+                        if call.name == "diagnostics" {
+                            self.last_diagnostics =
+                                Some(crate::diagnostics::summarize(&call.output));
+                        }
                         break;
                     }
                 }
@@ -1989,6 +2105,9 @@ impl TuiState {
         }
         if self.command_palette.is_some() {
             return self.handle_command_palette_key(key);
+        }
+        if self.workspace_picker.is_some() {
+            return self.handle_workspace_picker_key(key);
         }
         if self.onboarding.is_some() {
             return self.handle_onboarding_key(key);
@@ -2864,6 +2983,18 @@ impl TuiState {
                 self.sidebar_open = true;
                 return vec![Effect::RefreshUsage];
             }
+            "/cwd" => {
+                if argument.is_empty() {
+                    if self.workspace_recents.is_empty() {
+                        self.workspace_recents = crate::workspaces::load_recents();
+                    }
+                    let picker =
+                        crate::workspaces::open_picker(&self.cwd, self.workspace_recents.clone());
+                    self.workspace_picker = Some(picker);
+                    return Vec::new();
+                }
+                return self.change_workspace(argument);
+            }
             "/compact" => {
                 return vec![Effect::Compact];
             }
@@ -3633,7 +3764,7 @@ mod tests {
         let mut state = TuiState::new();
         typed(&mut state, "/");
         assert!(state.palette_active());
-        assert_eq!(state.palette_matches().len(), 21);
+        assert_eq!(state.palette_matches().len(), 22);
         typed(&mut state, "he");
         assert_eq!(state.palette_matches().len(), 1);
         assert_eq!(state.palette_matches()[0].0, "/help");
@@ -5097,6 +5228,107 @@ mod tests {
         assert_eq!(matches[0].id, "session.new");
         let effects = state.apply(key(KeyCode::Enter));
         assert_eq!(effects, vec![Effect::NewSession]);
+    }
+
+    #[test]
+    fn cwd_command_opens_workspace_picker_and_selecting_returns_change_effect() {
+        let root = std::env::temp_dir().join(format!(
+            "tipple-state-cwd-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        let mut state = TuiState::new();
+        state.cwd = root.display().to_string();
+        typed(&mut state, "/cwd");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(effects.is_empty());
+        let picker = state.workspace_picker.as_ref().expect("picker");
+        assert_eq!(picker.current, root.display().to_string());
+        assert!(picker
+            .entries
+            .iter()
+            .any(|entry| entry.name == "sub"));
+        typed(&mut state, "sub");
+        let effects = state.apply(key(KeyCode::Enter));
+        let expected = root.join("sub").canonicalize().unwrap().display().to_string();
+        assert_eq!(effects, vec![Effect::ChangeWorkspace(expected.clone())]);
+        assert!(state.workspace_picker.is_none());
+        assert_eq!(state.cwd, expected);
+        assert_eq!(state.workspace_recents[0], expected);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cwd_command_with_path_and_missing_path() {
+        let root = std::env::temp_dir().join(format!(
+            "tipple-state-cwd-path-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("project")).unwrap();
+        let mut state = TuiState::new();
+        let target = root.join("project");
+        typed(&mut state, &format!("/cwd {}", target.display()));
+        let effects = state.apply(key(KeyCode::Enter));
+        let expected = target.canonicalize().unwrap().display().to_string();
+        assert_eq!(effects, vec![Effect::ChangeWorkspace(expected.clone())]);
+        assert_eq!(state.cwd, expected);
+        typed(&mut state, "/cwd /definitely/missing/path");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(effects.is_empty());
+        assert!(state.info.as_deref().unwrap_or("").contains("not a directory"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn workspace_picker_browses_and_closes() {
+        let root = std::env::temp_dir().join(format!(
+            "tipple-state-browse-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("child")).unwrap();
+        let mut state = TuiState::new();
+        state.cwd = root.display().to_string();
+        typed(&mut state, "/cwd");
+        state.apply(key(KeyCode::Enter));
+        typed(&mut state, "child");
+        state.apply(key(KeyCode::Tab));
+        let picker = state.workspace_picker.as_ref().expect("picker");
+        assert_eq!(
+            picker.current,
+            root.join("child").canonicalize().unwrap().display().to_string()
+        );
+        assert_eq!(picker.query, "");
+        state.apply(key(KeyCode::Left));
+        let picker = state.workspace_picker.as_ref().expect("picker");
+        assert_eq!(picker.current, root.canonicalize().unwrap().display().to_string());
+        state.apply(key(KeyCode::Esc));
+        assert!(state.workspace_picker.is_none());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn diagnostics_tool_completion_sets_summary_and_status_marker() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(AppEvent::ToolCallStarted {
+            name: "diagnostics".to_string(),
+            summary: "{\"files\":[\"src/lib.rs\"]}".to_string(),
+        }));
+        state.apply(Event::App(AppEvent::ToolCallProgress(
+            "$ cargo check (failed)\nsrc/lib.rs:1: error[E0425]: missing\nsrc/lib.rs:4: warning: unused\n".to_string(),
+        )));
+        state.apply(Event::App(AppEvent::ToolCallCompleted { ok: false }));
+        let summary = state.last_diagnostics.expect("diagnostics summary");
+        assert_eq!(summary.errors, 1);
+        assert_eq!(summary.warnings, 1);
+        let call = &state.messages.last().unwrap().tools()[0];
+        assert_eq!(call.name, "diagnostics");
+        state.last_diagnostics = Some(crate::diagnostics::summarize("ok"));
+        assert!(state.last_diagnostics.unwrap().clean());
     }
 
 }

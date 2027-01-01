@@ -8,6 +8,7 @@ flags work before or after the subcommand.
 | Flag | Meaning |
 | --- | --- |
 | `-V`, `--version` | print the version |
+| `--cwd <path>` | start the TUI in this workspace directory (top-level; `tipple run` also accepts `--cwd`) |
 | `--agent <name>` | run as `general`, `plan`, `explore`, or a custom agent name (from `.tippletree/agents` or the config dir) |
 | `--demo` | use the offline scripted provider (same as `TIPPLETREE_DEMO=1`) |
 | `--theme <name>` | TUI colour theme: `dark`, `light`, `high-contrast`, `forest`, `sunset` |
@@ -25,10 +26,14 @@ tipple --demo
 ```
 
 The TUI has a `/` palette (`/agent`, `/skill`, `/compact`, `/undo`,
-`/checkpoints`, `/diff`, `/copy`, `/tool`, `/export`, `/usage`, `/model`, `/sessions`,
+`/checkpoints`, `/diff`, `/copy`, `/tool`, `/export`, `/usage`, `/cwd`, `/model`, `/sessions`,
 `/new`, `/settings`, `/theme`, `/find`, `/mouse`, `/animations`, `/clear`,
 `/help`, `/quit`), `@` file mentions, command templates, and an `@`-mention
-context injector. Press `Ctrl+P` (or the leader chord `Ctrl+X` then `p`) to
+context injector. `/cwd [path]` switches the workspace (starting a new session
+rooted there); with no path it opens a workspace picker that browses from the
+current folder upward or accepts a typed path, fuzzy-filters recent projects,
+and stores recents in `$XDG_STATE_HOME/tippletree/workspaces.json`. The TUI can
+also be started in a workspace directly with `tipple --cwd <path>`. Press `Ctrl+P` (or the leader chord `Ctrl+X` then `p`) to
 open the command palette: a fuzzy, recently-used-first list of app actions
 such as new/switch/search sessions, export, model switching, agents, skills,
 themes, side-panel tabs, and keybinding help. Each entry shows a short

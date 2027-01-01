@@ -55,6 +55,13 @@ First release of TippleTree, a terminal coding agent.
   slash commands, session actions, model switching, agents, skills, themes,
   side-panel tabs, and keybinding help, with recent choices first and shortcut
   hints; each item dispatches through the same path as its keybinding.
+- Workspace switching: `/cwd [path]` and a workspace picker overlay (browse,
+  parent, typed paths, fuzzy recent projects persisted in the state dir) start
+  a new session rooted at the chosen directory; `tipple --cwd <path>` launches
+  the TUI there, and the status bar shows the workspace name and git branch.
+- Diagnostics tool cards render compactly with error/warning counts in the
+  title, red error lines and yellow warning lines, and a status-bar marker
+  for the last diagnostics run.
 - pty-driven TUI tests covering the demo flow, the help overlay, and
   terminal restore.
 - Status bar with provider/model, agent and permission chips, session

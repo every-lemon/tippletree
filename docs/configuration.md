@@ -17,6 +17,7 @@ every section has defaults, so an empty file behaves like no file at all.
 | `$XDG_STATE_HOME/tippletree/updates/` | staged self-update downloads |
 | `$XDG_STATE_HOME/tippletree/update-check.json` | last TUI update-check result (`checked_at`, `latest`) |
 | `$XDG_STATE_HOME/tippletree/usage/ledger.jsonl` | usage ledger with one record per model turn (provider, model, tokens, cost) |
+| `$XDG_STATE_HOME/tippletree/workspaces.json` | recent workspaces for the `/cwd` picker |
 | `.tippletree/agents/`, `.tippletree/commands/`, `.tippletree/skills/` in the workspace | project-scoped definitions (project wins over global on name clashes) |
 | `AGENTS.md` in the workspace or any ancestor, plus `~/.config/tippletree/AGENTS.md` | context appended to the system prompt |
 

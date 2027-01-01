@@ -591,15 +591,57 @@ fn tool_lines(
     } else {
         "  (click/t expands)"
     };
-    let mut spans = vec![
-        Span::styled(format!("{icon} "), icon_style),
-        Span::styled(
+    let mut spans = vec![Span::styled(format!("{icon} "), icon_style)];
+    if call.name == "diagnostics" {
+        let summary = crate::diagnostics::summarize(&call.output);
+        spans.push(Span::styled(
+            "diagnostics".to_string(),
+            Style::default()
+                .fg(theme.tool)
+                .add_modifier(Modifier::BOLD),
+        ));
+        if summary.clean() {
+            spans.push(Span::styled(
+                " · clean".to_string(),
+                Style::default().fg(theme.success),
+            ));
+        } else {
+            if summary.errors > 0 {
+                spans.push(Span::styled(
+                    format!(
+                        " · {}",
+                        crate::diagnostics::plural(summary.errors, "error")
+                    ),
+                    Style::default()
+                        .fg(theme.error)
+                        .add_modifier(Modifier::BOLD),
+                ));
+            }
+            if summary.warnings > 0 {
+                spans.push(Span::styled(
+                    format!(
+                        " · {}",
+                        crate::diagnostics::plural(summary.warnings, "warning")
+                    ),
+                    Style::default()
+                        .fg(theme.warning)
+                        .add_modifier(Modifier::BOLD),
+                ));
+            }
+        }
+    } else {
+        spans.push(Span::styled(
             call.name.clone(),
             Style::default()
                 .fg(theme.tool)
                 .add_modifier(Modifier::BOLD),
-        ),
-        Span::styled(format!(" {}", call.summary), Style::default().fg(theme.foreground)),
+        ));
+        spans.push(Span::styled(
+            format!(" {}", call.summary),
+            Style::default().fg(theme.foreground),
+        ));
+    }
+    spans.extend([
         Span::styled(
             format!(" · {}", status_word(call.status)),
             Style::default().fg(theme.muted),
@@ -616,7 +658,7 @@ fn tool_lines(
             Style::default().fg(theme.muted),
         ),
         Span::styled(hint, Style::default().fg(theme.muted)),
-    ];
+    ]);
     let mut header_spans = Vec::new();
     if !*used_prefix {
         header_spans.push(Span::styled(prefix.to_string(), prefix_style));
@@ -627,7 +669,29 @@ fn tool_lines(
     header_spans.append(&mut spans);
     let mut out = vec![Line::from(header_spans)];
 
-    if expanded && !call.output.is_empty() {
+    if call.name == "diagnostics" {
+        let limit = if expanded { usize::MAX } else { 3 };
+        for raw in crate::diagnostics::compact_lines(&call.output, limit) {
+            let style = match crate::diagnostics::classify_line(&raw) {
+                crate::diagnostics::DiagnosticLineKind::Error => {
+                    Style::default().fg(theme.error)
+                }
+                crate::diagnostics::DiagnosticLineKind::Warning => {
+                    Style::default().fg(theme.warning)
+                }
+                crate::diagnostics::DiagnosticLineKind::Plain => {
+                    Style::default().fg(theme.muted)
+                }
+            };
+            for wrapped in wrap_maybe(&raw, width.saturating_sub(4).max(8), state.wrap) {
+                out.push(Line::from(vec![
+                    Span::raw(indent.to_string()),
+                    Span::styled("  │ ", Style::default().fg(theme.muted)),
+                    Span::styled(wrapped, style),
+                ]));
+            }
+        }
+    } else if expanded && !call.output.is_empty() {
         for raw in call.output.lines() {
             for wrapped in wrap_maybe(raw, width.saturating_sub(4).max(8), state.wrap) {
                 out.push(Line::from(vec![
@@ -1242,6 +1306,10 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
             Style::default().fg(theme.muted),
         ),
         Span::styled(
+            format!("{}  ", state.workspace_name()),
+            Style::default().fg(theme.accent),
+        ),
+        Span::styled(
             format!("{}  ", state.cwd_label()),
             Style::default().fg(theme.muted),
         ),
@@ -1261,6 +1329,21 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
             Span::styled(
                 format!("↩ {} undo  ", state.checkpoints),
                 Style::default().fg(theme.warning),
+            )
+        } else {
+            Span::raw("")
+        },
+        if let Some(summary) = &state.last_diagnostics {
+            let color = if summary.errors > 0 {
+                theme.error
+            } else if summary.warnings > 0 {
+                theme.warning
+            } else {
+                theme.success
+            };
+            Span::styled(
+                format!("{}  ", crate::diagnostics::status_marker(summary)),
+                Style::default().fg(color),
             )
         } else {
             Span::raw("")
@@ -2384,6 +2467,96 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
         frame.render_widget(Paragraph::new(lines).block(block), help_area);
     }
 
+    if let Some(picker) = &state.workspace_picker {
+        let visible = picker.visible_entries();
+        let height = (visible.len().clamp(1, 10) as u16 + 7).min(area.height);
+        let width = area.width.saturating_sub(8).min(76);
+        let picker_area = animated_rect(area, width, height, progress);
+        frame.render_widget(Clear, picker_area);
+        let block = Block::bordered()
+            .border_style(Style::default().fg(fade_color(theme.accent, progress)))
+            .title(Span::styled(
+                " Workspace ",
+                overlay_title_style(progress, theme.accent),
+            ));
+        let mut lines: Vec<Line<'static>> = Vec::new();
+        lines.push(Line::from(vec![
+            Span::styled("  in  ", Style::default().fg(theme.muted)),
+            Span::styled(picker.current.clone(), Style::default().fg(theme.foreground)),
+        ]));
+        lines.push(Line::from(vec![
+            Span::styled(
+                "  > ",
+                Style::default()
+                    .fg(theme.accent)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                if picker.query.is_empty() {
+                    "type to filter or enter a path…▊".to_string()
+                } else {
+                    format!("{}▊", picker.query)
+                },
+                Style::default().fg(theme.foreground),
+            ),
+        ]));
+        if visible.is_empty() {
+            let message = if crate::workspaces::is_path_query(&picker.query) {
+                match picker.selected_path() {
+                    Some(path) => format!("  Enter opens {path}"),
+                    None => "  type a path".to_string(),
+                }
+            } else {
+                "  no matching folders".to_string()
+            };
+            lines.push(Line::from(Span::styled(
+                message,
+                Style::default().fg(theme.muted),
+            )));
+        }
+        let selected = picker.selected_index();
+        let max_rows = height.saturating_sub(6).max(1) as usize;
+        let offset = if selected >= max_rows {
+            selected + 1 - max_rows
+        } else {
+            0
+        };
+        for (index, entry) in visible.iter().enumerate().skip(offset).take(max_rows) {
+            let is_selected = index == selected;
+            let style = if is_selected {
+                Style::default()
+                    .fg(theme.selected_fg)
+                    .bg(theme.accent)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(theme.foreground)
+            };
+            let marker = if is_selected { "▸ " } else { "  " };
+            let label = if entry.kind == crate::workspaces::WorkspaceEntryKind::Recent {
+                format!("{} ({})", entry.name, entry.path)
+            } else {
+                entry.name.clone()
+            };
+            lines.push(Line::from(vec![
+                Span::styled(format!("  {marker}{label}"), style),
+                Span::styled(
+                    format!("  {}", entry.hint()),
+                    if is_selected {
+                        style
+                    } else {
+                        Style::default().fg(theme.muted)
+                    },
+                ),
+            ]));
+        }
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            "  Enter open · Tab browse · ← up · Esc cancel",
+            Style::default().fg(theme.muted),
+        )));
+        frame.render_widget(Paragraph::new(lines).block(block), picker_area);
+    }
+
     if state.command_palette.is_some() {
         let matches = state.command_palette_matches();
         let rows = matches.len().clamp(1, 12) as u16;
@@ -3361,6 +3534,64 @@ mod tests {
         });
         let text = render(&mut state, 120, 40);
         assert!(text.contains("no matching actions"));
+    }
+
+    #[test]
+    fn diagnostics_tool_card_shows_counts_and_colored_lines() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.apply(Event::App(crate::state::AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(crate::state::AppEvent::ToolCallStarted {
+            name: "diagnostics".to_string(),
+            summary: "{\"files\":[\"src/lib.rs\"]}".to_string(),
+        }));
+        state.apply(Event::App(crate::state::AppEvent::ToolCallProgress(
+            "$ cargo check (failed)\nsrc/lib.rs:1: error[E0425]: missing value\nsrc/lib.rs:2: warning: unused import\nsrc/lib.rs:3: note: help\n".to_string(),
+        )));
+        state.apply(Event::App(crate::state::AppEvent::ToolCallCompleted { ok: false }));
+        let text = render(&mut state, 140, 34);
+        assert!(text.contains("diagnostics"));
+        assert!(text.contains("1 error"));
+        assert!(text.contains("1 warning"));
+        assert!(text.contains("src/lib.rs:1: error"));
+        assert!(text.contains("src/lib.rs:2: warning"));
+        assert!(text.contains("⚠ 1 err · 1 warn"));
+    }
+
+    #[test]
+    fn workspace_picker_overlay_renders_current_path_and_entries() {
+        let root = std::env::temp_dir().join(format!(
+            "tipple-ui-picker-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("alpha")).unwrap();
+        let mut state = TuiState::new();
+        state.cwd = root.display().to_string();
+        state.workspace_picker = Some(crate::workspaces::open_picker(
+            &state.cwd,
+            vec!["/tmp/recent-project".to_string()],
+        ));
+        let text = render(&mut state, 140, 34);
+        assert!(text.contains("Workspace"));
+        assert!(text.contains(root.display().to_string().as_str()));
+        assert!(text.contains("alpha"));
+        assert!(text.contains("Enter open"));
+        state.workspace_picker = None;
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn status_bar_shows_workspace_name() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(crate::state::AppEvent::GitContext {
+            cwd: "/work/projects/tippletree/app".to_string(),
+            branch: Some("main".to_string()),
+            dirty: 0,
+        }));
+        let text = render(&mut state, 140, 30);
+        assert!(text.contains("app"));
+        assert!(text.contains("main"));
     }
 
 }

@@ -55,6 +55,7 @@ pub enum CoreCommand {
     SaveTheme {
         theme: String,
     },
+    ChangeWorkspace(String),
     Quit,
 }
 
@@ -783,6 +784,40 @@ impl Worker {
         self.emit(AppEvent::MessageCompleted);
     }
 
+    fn change_workspace(&mut self, raw: String) {
+        let candidate = PathBuf::from(raw.trim());
+        let joined = if candidate.is_absolute() {
+            candidate
+        } else {
+            self.cwd.join(candidate)
+        };
+        let resolved = joined.canonicalize().unwrap_or(joined);
+        if !resolved.is_dir() {
+            self.emit(AppEvent::TurnError(format!(
+                "workspace not found: {}",
+                resolved.display()
+            )));
+            return;
+        }
+        self.cwd = resolved;
+        self.session = None;
+        self.history.clear();
+        self.commands = CommandLoader::from_env(&self.cwd).resolver();
+        let agent_report = AgentLoader::from_env(&self.cwd).load();
+        self.skills = SkillResolver::from_env(&self.cwd);
+        self.custom_agents = agent_report.agents;
+        self.agent_warnings = agent_report.warnings;
+        self.emit(AppEvent::AgentsLoaded(self.agent_options()));
+        self.emit(AppEvent::SkillsLoaded(self.skill_options()));
+        self.emit(AppEvent::TemplatesLoaded(self.template_commands()));
+        self.refresh_workspace();
+        self.new_session();
+        self.emit(AppEvent::Info(format!(
+            "workspace · {}",
+            self.cwd.display()
+        )));
+    }
+
     fn refresh_workspace(&self) {
         let (files, diff) = crate::workspace::scan(&self.cwd);
         self.emit(AppEvent::FilesUpdated(files));
@@ -1151,7 +1186,8 @@ async fn run_worker(
                         | Some(CoreCommand::RefreshSessions)
                         | Some(CoreCommand::DeleteSession(_))
                         | Some(CoreCommand::SaveProvider { .. })
-                        | Some(CoreCommand::SaveTheme { .. }) => {}
+                        | Some(CoreCommand::SaveTheme { .. })
+                        | Some(CoreCommand::ChangeWorkspace(_)) => {}
                     }
                 }
             }
@@ -1204,6 +1240,7 @@ async fn run_worker(
                     model,
                 }) => worker.save_provider(provider, api_key, model),
                 Some(CoreCommand::SaveTheme { theme }) => worker.save_theme(theme),
+                Some(CoreCommand::ChangeWorkspace(path)) => worker.change_workspace(path),
                 Some(CoreCommand::Quit) | None => return,
             }
         }
