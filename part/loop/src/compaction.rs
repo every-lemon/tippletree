@@ -231,40 +231,6 @@ pub fn extract_file_memory(messages: &[Message]) -> Vec<FileMemory> {
         .collect()
 }
 
-fn shrink_pinned_to_budget(
-    pinned: &mut PinnedFacts,
-    files: &mut Vec<FileMemory>,
-    max_header_tokens: u32,
-) {
-    loop {
-        let header = render_pinned_header(pinned, files);
-        if estimate_text_tokens(&header) <= max_header_tokens {
-            return;
-        }
-        if let Some(task) = pinned.task.as_mut() {
-            let chars = task.chars().count();
-            if chars > 32 {
-                let keep = (chars / 2).max(32);
-                *task = task.chars().take(keep).collect();
-                continue;
-            } else if chars > 0 {
-                pinned.task = None;
-                continue;
-            }
-        }
-        if pinned.decisions.pop().is_some() {
-            continue;
-        }
-        if pinned.open_files.pop().is_some() {
-            continue;
-        }
-        if files.pop().is_some() {
-            continue;
-        }
-        return;
-    }
-}
-
 fn trim_wrapping(text: &str) -> &str {
     text.trim_matches(|c: char| {
         c.is_whitespace() || matches!(c, '"' | '\'' | ',' | ';' | ':' | '-' | '•')
@@ -334,18 +300,28 @@ pub fn plan_budgeted_compaction(
         return None;
     }
     let budget_tokens = ((context_window as f64 * threshold.clamp(0.1, 1.0)) as u32).max(256);
-    let mut keep_start = plan_compaction(messages, keep_recent_turns)?;
-    let mut pinned = extract_pinned_facts(messages);
-    let mut files = extract_file_memory(messages);
-    let system_tokens = system.map(estimate_text_tokens).unwrap_or(0);
-    let max_header_tokens = budget_tokens.saturating_sub(system_tokens + MIN_SUMMARY_TOKENS);
-    shrink_pinned_to_budget(&mut pinned, &mut files, max_header_tokens);
+    let base_keep = plan_compaction(messages, keep_recent_turns)?;
+    let mut keep_start = base_keep;
+    let pinned = extract_pinned_facts(messages);
+    let files = extract_file_memory(messages);
     let header = render_pinned_header(&pinned, &files);
     let header_tokens = estimate_text_tokens(&header);
+    let system_tokens = system.map(estimate_text_tokens).unwrap_or(0);
     let before_tokens = estimate_messages_tokens(messages, system, &[]);
     loop {
         if keep_start >= messages.len() {
-            return None;
+            let kept_tokens = estimate_messages_tokens(&messages[base_keep..], None, &[]);
+            let summarized_tokens = estimate_messages_tokens(&messages[..base_keep], None, &[]);
+            return Some(CompactionPlan {
+                keep_start: base_keep,
+                pinned,
+                files,
+                context_window,
+                budget_tokens,
+                before_tokens,
+                kept_tokens,
+                summarized_tokens,
+            });
         }
         let kept_tokens = estimate_messages_tokens(&messages[keep_start..], None, &[]);
         if system_tokens + kept_tokens + header_tokens + MIN_SUMMARY_TOKENS <= budget_tokens {
@@ -624,6 +600,57 @@ mod tests {
         assert!(text.contains("use sqlite"));
         assert!(text.contains("src/lib.rs"));
         assert!(estimate_message_tokens(&message) <= available);
+    }
+
+    #[test]
+    fn pinned_facts_survive_every_budget() {
+        let messages = vec![
+            Message::user("Implement feature X with care"),
+            Message::assistant("Decision: use sqlite for storage"),
+            Message::new(
+                Role::Assistant,
+                vec![Content::tool_use(
+                    "call_1",
+                    "write",
+                    json!({"path": "src/lib.rs"}),
+                )],
+            ),
+            Message::new(
+                Role::Tool,
+                vec![Content::tool_result("call_1", "written", false)],
+            ),
+            Message::assistant("Decision: keep the public API stable"),
+            Message::user("next question"),
+            Message::assistant("answer"),
+        ];
+        for window in [64u32, 100, 200, 256, 500, 1_000, 10_000] {
+            for threshold in [0.1f64, 0.25, 0.5, 0.9, 1.0] {
+                let Some(plan) =
+                    plan_budgeted_compaction(&messages, window, threshold, 1, None)
+                else {
+                    continue;
+                };
+                let max_tokens = plan.budget_tokens.max(MIN_SUMMARY_TOKENS);
+                let summary = bounded_summary_message("summary", &plan.pinned, &plan.files, max_tokens);
+                let text = summary.text();
+                assert!(
+                    text.contains("Implement feature X with care"),
+                    "task dropped for window {window} threshold {threshold}"
+                );
+                assert!(
+                    text.contains("Decision: use sqlite for storage"),
+                    "decision dropped for window {window} threshold {threshold}"
+                );
+                assert!(
+                    text.contains("Decision: keep the public API stable"),
+                    "decision dropped for window {window} threshold {threshold}"
+                );
+                assert!(
+                    text.contains("src/lib.rs"),
+                    "file memory dropped for window {window} threshold {threshold}"
+                );
+            }
+        }
     }
 
     #[test]

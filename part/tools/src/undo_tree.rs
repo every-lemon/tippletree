@@ -604,6 +604,66 @@ mod tests {
     }
 
     #[test]
+    fn restore_is_idempotent_and_conflict_safe_across_turns() {
+        for file_count in [1usize, 3, 6] {
+            for turn in 1usize..=4 {
+                let dir = temp_dir("property");
+                let workspace = dir.join("ws");
+                fs::create_dir_all(&workspace).unwrap();
+                for file in 0..file_count {
+                    fs::write(
+                        workspace.join(format!("file{file}.txt")),
+                        format!("turn 1 file {file}\n"),
+                    )
+                    .unwrap();
+                }
+                let store = UndoTree::new(dir.join("state"));
+                store.capture("session-p", &workspace, "turn 1").unwrap();
+                for next in 2..=4usize {
+                    for file in 0..file_count {
+                        fs::write(
+                            workspace.join(format!("file{file}.txt")),
+                            format!("turn {next} file {file}\n"),
+                        )
+                        .unwrap();
+                    }
+                    store
+                        .capture("session-p", &workspace, &format!("turn {next}"))
+                        .unwrap();
+                }
+                let before = store.list("session-p").unwrap();
+                let target = turn as u64;
+                let first = store.restore("session-p", &workspace, target, None, false).unwrap();
+                assert!(first.conflicts.is_empty());
+                for file in 0..file_count {
+                    assert_eq!(
+                        fs::read_to_string(workspace.join(format!("file{file}.txt"))).unwrap(),
+                        format!("turn {target} file {file}\n")
+                    );
+                }
+                let count_after_first = store.list("session-p").unwrap().len();
+                let second = store.restore("session-p", &workspace, target, None, false).unwrap();
+                assert!(!second.applied, "second restore must be a no-op");
+                assert!(second.conflicts.is_empty());
+                assert!(second.restored.is_empty());
+                assert!(second.removed.is_empty());
+                assert_eq!(store.list("session-p").unwrap().len(), count_after_first);
+                let expected_count = if target == 4 { before.len() } else { before.len() + 1 };
+                assert_eq!(count_after_first, expected_count);
+                fs::write(workspace.join("file0.txt"), "conflicting edit\n").unwrap();
+                let conflict = store.restore("session-p", &workspace, target, None, false).unwrap();
+                assert!(!conflict.applied);
+                assert_eq!(conflict.conflicts.len(), 1);
+                assert_eq!(
+                    fs::read_to_string(workspace.join("file0.txt")).unwrap(),
+                    "conflicting edit\n"
+                );
+                let _ = fs::remove_dir_all(&dir);
+            }
+        }
+    }
+
+    #[test]
     fn restore_unknown_turn_or_path_is_a_not_found_error() {
         let dir = temp_dir("missing");
         let workspace = dir.join("ws");
