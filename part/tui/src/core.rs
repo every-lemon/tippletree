@@ -7,7 +7,7 @@ use std::thread::JoinHandle;
 use serde_json::{json, Value};
 use tipple_config::{
     AgentDefinition, AgentLoader, CommandLoader, CommandResolver, Config, HookEvent, Permission,
-    ProviderConfig, SkillResolver,
+    SkillResolver,
 };
 use tipple_loop::{AgentEvent, AgentLoop, Cancellation, LoopConfig, LoopOutcome, SubagentType};
 use tipple_provider::{Message, ProviderRegistry, Role as ProviderRole};
@@ -231,10 +231,16 @@ impl tipple_safeguard::Confirmer for ApprovalConfirmer {
     }
 }
 
+struct PendingApproval {
+    sender: oneshot::Sender<ApprovalDecision>,
+    tool: String,
+    pattern: String,
+}
+
 pub struct ApprovalState {
     next_id: AtomicU64,
     events: std::sync::mpsc::Sender<AppEvent>,
-    pending: Mutex<HashMap<u64, oneshot::Sender<ApprovalDecision>>>,
+    pending: Mutex<HashMap<u64, PendingApproval>>,
 }
 
 impl ApprovalState {
@@ -249,7 +255,15 @@ impl ApprovalState {
     fn request(&self, tool: &str, input: &Value) -> oneshot::Receiver<ApprovalDecision> {
         let request_id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = oneshot::channel();
-        self.pending.lock().unwrap().insert(request_id, tx);
+        let pattern = crate::permissions::suggest_pattern(tool, &input.to_string());
+        self.pending.lock().unwrap().insert(
+            request_id,
+            PendingApproval {
+                sender: tx,
+                tool: tool.to_string(),
+                pattern,
+            },
+        );
         let _ = self.events.send(AppEvent::PermissionRequested {
             request_id,
             tool: tool.to_string(),
@@ -259,8 +273,20 @@ impl ApprovalState {
     }
 
     pub fn resolve(&self, request_id: u64, decision: ApprovalDecision) {
-        if let Some(tx) = self.pending.lock().unwrap().remove(&request_id) {
-            let _ = tx.send(decision);
+        if let Some(pending) = self.pending.lock().unwrap().remove(&request_id) {
+            let label = match decision {
+                ApprovalDecision::AllowOnce => "allow_once",
+                ApprovalDecision::AlwaysAllow => "always_allow",
+                ApprovalDecision::Deny => "deny",
+            };
+            let _ = tipple_tools::approval_telemetry::record_approval(
+                &tipple_config::paths().state_dir,
+                &pending.tool,
+                &pending.pattern,
+                label,
+                "tui",
+            );
+            let _ = pending.sender.send(decision);
         }
     }
 }
@@ -1089,7 +1115,7 @@ impl Worker {
             return AgentSpec {
                 instructions: Some(instructions),
                 allowlist: custom.tools.clone(),
-                read_only: false,
+                read_only: custom.is_read_only(),
                 provider: custom.provider.clone(),
                 model: custom.model.clone(),
             };
@@ -1110,6 +1136,15 @@ impl Worker {
                 ),
                 allowlist: None,
                 read_only: true,
+                provider: None,
+                model: None,
+            },
+            Some(SubagentType::Testgen) => AgentSpec {
+                instructions: Some(
+                    "You are in test-generation mode. Write tests for existing code: read the target files and their uncovered paths, add or update test files only, run the tests to verify they pass, and never modify production source files.".to_string(),
+                ),
+                allowlist: None,
+                read_only: false,
                 provider: None,
                 model: None,
             },
@@ -1187,6 +1222,10 @@ impl Worker {
             (
                 "explore".to_string(),
                 "Read-only exploration agent".to_string(),
+            ),
+            (
+                "testgen".to_string(),
+                "Coverage-guided test-generation agent".to_string(),
             ),
         ];
         for custom in &self.custom_agents {
@@ -1271,6 +1310,7 @@ impl Worker {
                         id: item.id.clone(),
                         content: item.content.clone(),
                         status: item.status.as_str().to_string(),
+                        depends_on: item.depends_on.clone(),
                     })
                     .collect();
                 if let Err(err) = session.set_todos(&records) {
@@ -1683,7 +1723,7 @@ impl Worker {
         let tokens: Vec<&str> = raw.split_whitespace().collect();
         let timeout = self.config.tools.audit.timeout;
         let cwd = self.cwd.clone();
-        let fix = tokens.iter().any(|token| *token == "--fix");
+        let fix = tokens.contains(&"--fix");
         let command = if fix || tokens.is_empty() {
             if self.config.tools.audit.command.trim().is_empty() {
                 None
@@ -1900,11 +1940,7 @@ impl Worker {
                 }
             }
             Err(_) => {
-                let entry = self
-                    .config
-                    .providers
-                    .entry(provider.clone())
-                    .or_insert_with(ProviderConfig::default);
+                let entry = self.config.providers.entry(provider.clone()).or_default();
                 entry.api_key = Some(trimmed);
             }
         }

@@ -195,10 +195,10 @@ impl AgentLoop {
             .unwrap_or_else(|| compaction::context_window_for(&route.provider, &route.model))
     }
 
-    fn provider_for_route<'a>(
+    fn provider_for_route(
         &self,
         route: &Route,
-        providers: &'a BTreeMap<String, Arc<dyn Provider>>,
+        providers: &BTreeMap<String, Arc<dyn Provider>>,
     ) -> Result<Arc<dyn Provider>, ProviderError> {
         let wanted = route.provider.to_ascii_lowercase();
         providers
@@ -741,6 +741,7 @@ impl AgentLoop {
                                 content: todo.content.clone(),
                                 status: tipple_tools::TodoStatus::parse(&todo.status)
                                     .unwrap_or_default(),
+                                depends_on: todo.depends_on.clone(),
                             })
                             .collect();
                         self.tools.todo_list().replace(restored.clone());
@@ -1034,6 +1035,7 @@ impl AgentLoop {
                             id: item.id.clone(),
                             content: item.content.clone(),
                             status: item.status.as_str().to_string(),
+                            depends_on: item.depends_on.clone(),
                         })
                         .collect();
                     if let Err(err) = session.set_todos(&records) {
@@ -1066,7 +1068,7 @@ impl AgentLoop {
                     &messages,
                     &self.tools.todo_list().items(),
                 );
-                self.persist_message(&sink, &note);
+                self.persist_message(sink, &note);
                 messages.push(note);
                 let _ = sink.send(AgentEvent::Error {
                     message: format!("maximum turns ({}) reached", self.config.max_turns),

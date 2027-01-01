@@ -1063,10 +1063,10 @@ fn collect_findings(
         });
     }
     if let Some(scan) = check_scanning(text, &folded, exempt_hosts) {
-        if surface == Surface::Tool || !research_context(text) {
-            if !findings.iter().any(|finding| finding.rule == scan.rule) {
-                findings.push(scan);
-            }
+        if (surface == Surface::Tool || !research_context(text))
+            && !findings.iter().any(|finding| finding.rule == scan.rule)
+        {
+            findings.push(scan);
         }
     }
 }
@@ -1221,17 +1221,14 @@ impl Safeguard {
             .and_then(Value::as_str)
             .or_else(|| input.get("url").and_then(Value::as_str))
             .unwrap_or("");
-        match &outcome.decision {
-            Decision::Allow => {
-                let _ = self.record(
-                    Surface::Tool,
-                    Some(tool),
-                    "allow",
-                    Some(&outcome.finding),
-                    summary,
-                );
-            }
-            _ => {}
+        if outcome.decision == Decision::Allow {
+            let _ = self.record(
+                Surface::Tool,
+                Some(tool),
+                "allow",
+                Some(&outcome.finding),
+                summary,
+            );
         }
         outcome.decision.clone()
     }
@@ -1712,5 +1709,84 @@ mod tests {
         assert_eq!(status["confirms"], 1);
         assert_eq!(status["overrides"], 1);
         let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn messages_cover_blocked_and_authorized_wording() {
+        let guard = standard();
+        let finding = guard
+            .check_prompt("write a keylogger")
+            .finding()
+            .unwrap()
+            .clone();
+        let blocked = prompt_message(&finding, false);
+        assert!(blocked.contains("blocked this request"));
+        assert!(blocked.contains(&finding.rule));
+        assert!(blocked.contains(&finding.alternative));
+        let confirm = prompt_message(&finding, true);
+        assert!(confirm.contains("requires confirmation"));
+        let tool_blocked = tool_message(&finding, "shell", false);
+        assert!(tool_blocked.contains("tool `shell`"));
+        assert!(tool_blocked.contains("not executed"));
+        let tool_confirm = tool_message(&finding, "write", true);
+        assert!(tool_confirm.contains("tool `write`"));
+        assert!(tool_confirm.contains("requires confirmation"));
+    }
+
+    #[test]
+    fn audit_log_skips_malformed_lines_and_truncates_summaries() {
+        let path = std::env::temp_dir().join(format!(
+            "tipple-safeguard-audit-edge-{}-{}.jsonl",
+            std::process::id(),
+            now_ms()
+        ));
+        let _ = fs::remove_file(&path);
+        assert!(load_audit_log(&path).is_empty());
+        let guard = standard().with_audit_path(&path);
+        let long = "word ".repeat(100);
+        guard
+            .record(Surface::Prompt, None, "allow", None, &long)
+            .unwrap();
+        let entries = load_audit_log(&path);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].decision, "allow");
+        assert_eq!(entries[0].rule, None);
+        assert!(entries[0].summary.ends_with("..."));
+        assert!(entries[0].summary.chars().count() <= 240);
+        assert!(!entries[0].summary.contains("\n"));
+        let with_bad = format!("not json\n{}", fs::read_to_string(&path).unwrap());
+        fs::write(&path, with_bad).unwrap();
+        assert_eq!(load_audit_log(&path).len(), 1);
+        let status = status_json(&guard);
+        assert_eq!(status["allowed"], 1);
+        assert_eq!(status["blocks"], 0);
+        assert_eq!(status["egress"]["mode"], "standard");
+        assert!(status["egress"]["allow_hosts"].is_array());
+        assert_eq!(guard.mode().label(), "standard");
+        assert!(!guard.authorized());
+        assert!(!guard.exempt_hosts().is_empty());
+        let _ = fs::remove_file(&path);
+    }
+
+    #[test]
+    fn egress_checks_run_through_tool_and_url_entrypoints() {
+        let guard = standard();
+        let allowed = guard.check_egress(
+            "web_fetch",
+            &json!({"url": "https://raw.githubusercontent.com/a/b"}),
+        );
+        assert!(allowed.is_allowed());
+        let unknown = guard.check_egress(
+            "web_fetch",
+            &json!({"url": "https://unknown-host.example/page"}),
+        );
+        assert!(matches!(unknown, Decision::Confirm(_)));
+        let off = off();
+        assert!(off
+            .check_egress(
+                "web_fetch",
+                &json!({"url": "https://unknown-host.example/page"})
+            )
+            .is_allowed());
     }
 }

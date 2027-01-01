@@ -6,6 +6,34 @@ First release of TippleTree, a terminal coding agent.
 
 ### CLI
 
+- Changelog generation: `tipple changelog` reads git history and renders a
+  markdown section grouped into `### Added`, `### Changed`, `### Fixed`, and
+  `### Removed` from the repository's `Added for ...` subjects, conventional
+  commit prefixes, and plain verbs, turning trailing `(#123)` numbers into pull
+  request links when a repository URL is known and skipping merge commits
+  unless `--include-merges` is passed; `--from`, `--to` (default latest
+  tag..HEAD), `--version`, `--date`, `--repo-url`, `--write`, `--output`, and
+  `--json`; `--write` replaces an existing `## Unreleased` section in place and
+  inserts versioned sections under the `# Changelog` title, using the
+  `[changelog]` config (`file`, `repo_url`).
+- Release assistant: `tipple release` reads the version from the manifest,
+  computes the next version from `--bump patch|minor|major` or `--version`,
+  drafts the changelog section for the commits since the latest tag (or
+  `--from`) and GitHub-ready release notes with a compare link, and prints the
+  plan without touching files; `--apply` rewrites the manifest version, inserts
+  the changelog section, writes `--notes-file`, commits, and creates the tag
+  (`--date`, `--repo-url`, `--no-commit`, `--no-tag`, `--no-changelog`,
+  `--allow-dirty`, `--json`), refusing to apply on a dirty working tree;
+  `[release]` config (`tag_prefix`, `version_file`, `changelog_file`, `commit`,
+  `tag`, `commit_message`).
+- Multi-workspace dashboard: `tipple dashboard [path...]` shows repositories
+  side by side, combining each repo's health report with session activity
+  (session count, messages, spend, tokens, last active time), hotspots, and
+  recent sessions from the session store and usage ledger, with `--days`,
+  `--limit`, `--session-limit`, `--no-issues`, `--json`, and a self-contained
+  `--html` dashboard; documented in docs/health.md.
+
+- Prompt-injection guard: untrusted content from `read`, `web_fetch`, `web_search`, and issue tools is scanned for instruction overrides, role overrides, system-prompt exfiltration, concealment requests, chat-template markers, hidden characters, and hidden HTML-comment instructions; flagged results are wrapped in an `<untrusted-content source="...">` block with a warning naming the rules, and `tipple safeguard check --injection <text> [--json]` scans text directly.
 - Repository health dashboard: `tipple health [path...]` and the `repo_health`
   tool summarise test files and cases per language, coverage from existing
   reports (`coverage/coverage-summary.json`, `coverage.json`, `coverage.out`,
@@ -13,6 +41,8 @@ First release of TippleTree, a terminal coding agent.
   list`, and git churn hotspots over a rolling window (`--days`, `--limit`,
   `--no-issues`, `--json`, and `--html` for a self-contained multi-repo
   dashboard); documented in docs/health.md.
+- Secret manager lookups: `[secrets] provider = "auto"|"onepassword"|"bitwarden"|"off"` and `[secrets] refs` map a provider to `op://vault/item/field` (1Password `op read`) or `bw:<item>` / `bw:<item>:<field>` (Bitwarden `bw get`), resolved after the OS keychain and before `providers.<name>.api_key`; `tipple auth status` shows `1password (…)` / `bitwarden (…)` sources and `tipple config validate` checks the provider name and reference format; documented in docs/secrets.md.
+- Approval telemetry: the TUI and app-server record every `ask` decision (tool, pattern, decision, source) to `<state dir>/approvals.jsonl`, and `tipple approvals [--threshold N] [--apply] [--json] [--clear]` summarizes them and suggests `[tools.rules]` policy rules for tools and patterns approved repeatedly with no denials.
 - "Fix my last command" shell helper: the shell tool records failing commands
   to `<state dir>/last-error.json` and `tipple fix-last [--dry-run] [--run]
   [--json]` explains the failure and proposes a corrected command; `tipple
@@ -26,11 +56,13 @@ First release of TippleTree, a terminal coding agent.
   sessions and shows markers and metadata; `b` bookmarks the last reply or
   selected transcript block and `B` jumps to the next bookmark, with `★`
   markers in the transcript.
+- Capability probing: the `probe_capabilities` agent tool reports context window, max output tokens, tool-calling support, image input support, and pricing for a provider/model pair using the curated catalog; documented in `docs/capabilities.md`.
 - Consensus edits: `[second_opinion] consensus = true` gates `write`, `edit`, and `apply_patch` (configurable via `consensus_tools`) on approval from a different reviewer model route before the tool runs, returning the rejection reason to the agent; `block_on_unavailable` controls fail-closed behavior when no reviewer route is reachable.
 - Offline mode: `--offline`, `TIPPLETREE_OFFLINE=1`, or `[general] offline = true` refuses network tools (`web_search`, `web_fetch`, issue tracker), disables update checks, and allows only local model providers (`ollama` or a localhost `base_url`); `tipple config set general.offline true` edits the setting.
 - Update channels: `[general] update_channel = "stable" | "beta" | "nightly"` (edited with `tipple config set general.update_channel`) and `tipple update --channel <name>` select which GitHub releases the updater and TUI update notice consider; `stable` accepts published releases only, `beta` adds `-beta`/`-rc` pre-releases, and `nightly` accepts nightly pre-releases too.
 - Failure triage: failed `shell` commands append a `[failure triage] <category>: <summary>` line, and the `triage_failure` agent tool classifies build, test, permission, missing-dependency, network, timeout, not-found, and runtime failures with next-step hints; documented in `docs/failure-triage.md`.
 
+- Built-in premade agents embedded in the binary: `general`, `build`, `plan`, `explore`, `debug`, `review`, `test`, `docs`, `refactor`, `git`, `security`, `explain`, `perf`, and `migrate`, each with a tight system prompt, tool allowlist, permission posture, and default model role; `tipple agent list`/`show` report `builtin` vs user file sources, the agents appear in the TUI/chat switcher, and same-name user files override them.
 - WASM plugin API: enabled plugins can declare `[[tools]]` in
   `.tipple-plugin.toml` (name, description, relative `wasm` module, optional
   `input_schema`, `timeout_ms`); tools run in a wasmtime sandbox without host
@@ -76,6 +108,13 @@ First release of TippleTree, a terminal coding agent.
   base branch's required checks or reviews; chat has `/signing` and `/protect`;
   the app-server exposes `signing/status` and `protection/check` (with a
   `protection/checked` notification).
+- Settings and session sync through a git remote of your own: `tipple sync`
+  (pull then push), `tipple sync pull|push|status`, `tipple sync remote <url>`
+  and `--json`, storing a redacted `config.toml` (credentials replaced with
+  `<redacted>`, `secrets.toml` never synced), `tui.toml`, `memory.md`, agent,
+  command, and skill definitions, and JSONL session transcripts in a local
+  clone, with per-file last-synced hashes, local-wins conflict copies, and
+  `[sync]` config (`remote`, `branch`, `settings`, `sessions`).
 - Safe mode for untrusted repositories: `--safe`, `[safe_mode] enabled = true`
   (`tipple config set safe_mode.enabled true`), `TIPPLE_SAFE_MODE=1`, or a
   `.tippletree/safe-mode` marker file denies network tools and shell network
@@ -133,6 +172,27 @@ First release of TippleTree, a terminal coding agent.
   [--alias <server>] [--env KEY=VALUE]...` adds an entry to `[mcp]`, refusing
   with the missing variable names when a token is absent and substituting
   `${VAR}` placeholders in arguments, URLs, and headers.
+- Issue-to-PR pipeline: `tipple ship <issue>` reads an issue (or picks the
+  next open one with `--pick` and `--label`), runs a planning stage whose
+  numbered steps become the change list, implements the plan with the agent,
+  runs `--test-command` before opening anything, and opens a pull request
+  through the auto-PR flow with a title from the issue, a Summary / Changes /
+  Verification body, and `Closes #<number>`; a failing test command stops the
+  pipeline with the tail of its output and leaves no pull request; `--plan-only`,
+  `--no-plan`, `--draft`, `--no-pr`, `--provider`, `--model`, `--max-turns`,
+  `--json`; `[issue_pr]` config (`plan`, `test_command`, `draft`, `labels`,
+  `branch_prefix`).
+- Test-generation mode and coverage-guided test writing: built-in `testgen`
+  agent (selectable via `tipple run --agent testgen`, chat/TUI `/agent
+  testgen`, `tipple serve --agent testgen`, and as a subagent type) that
+  writes or updates test files without changing production sources;
+  `tipple testgen [paths] [--top N] [--target PCT] [--dry-run] [--no-verify]`
+  ranks the least-covered source files with their uncovered line ranges, runs
+  the `testgen` agent on that gap report, and reports the before/after
+  coverage delta and improved files; the `coverage` tool and parsers now
+  return per-file uncovered line `gaps` (llvm-cov segments, coverage.py
+  `missing_lines`, Go cover blocks) and parse custom coverage commands
+  automatically.
 - `tipple commit` with a built-in secret scan: blocks commits when the staged
   diff contains AWS keys, GitHub/Slack/Stripe/OpenAI/Anthropic/Google/npm
   tokens, JWTs, private key blocks, or high-entropy `password`/`token`/`secret`
@@ -142,6 +202,13 @@ First release of TippleTree, a terminal coding agent.
   `git_commit`; app-server `commit/scan` and `commit/create` with
   `commit/scanned` and `commit/finished` notifications; `[commit]` config
   (`scan_secrets`, `allow_secrets`, `stage_all`, `sign`).
+- Live preview: the `preview` agent tool and `tipple preview
+  list|start|stop|output` start a dev server as a background job, detect its
+  port from `--port` or common dev-server output (`http://localhost:5173`,
+  `0.0.0.0:8080`, `[::]:9000`), wait until the port accepts connections, and
+  hand back the URL; previews persist under `<state dir>/previews`, stop kills
+  the job, output tails server logs, failed starts return early with server
+  output, and `[tools.preview]` configures `ready_timeout_secs` and `host`.
 - Session replay export: `tipple sessions export <id> --format cast` (alias
   `asciinema`) writes an asciinema v2 `.cast` recording of the stored session
   from its recorded event timestamps, with colored user prompts, assistant
@@ -372,8 +439,10 @@ First release of TippleTree, a terminal coding agent.
   `/help`, `/quit`.
 - Session picker with titles, rename (`r`), delete (`d`), search with
   snippets, and export/import (`e` / `i`).
-- Side panel (`Ctrl+B`) with Files, Diff, Todo, Usage, Git, Sessions, and Jobs
-  tabs, refreshed after workspace mutations, plus a background-jobs status chip.
+- Side panel (`Ctrl+B`) with Files, Diff, Todo, Usage, Git, Sessions, Jobs, and
+  Map tabs, refreshed after workspace mutations, plus a background-jobs status
+  chip; the Map tab (key `8`, palette **Panel: Map**) shows the repository map
+  of ranked files with their symbols and dependencies.
 - Settings overlay (`Ctrl+,`): theme, mouse capture, reduced motion,
   word wrap, notifications, permission mode legend, hooks and skills counts.
 - Theme editor overlay (`/theme editor` or the palette's "Edit theme"): live
@@ -385,6 +454,15 @@ First release of TippleTree, a terminal coding agent.
   transmit), protocol detection with `TIPPLE_TREE_IMAGE_PROTOCOL` override,
   and an overlay that draws the last attached PNG with its dimensions and
   protocol.
+- PDF transcript export: `tipple sessions export <id> --format pdf -o
+  session.pdf` and TUI `/export pdf` write a paginated A4 PDF (Helvetica and
+  Helvetica-Bold, wrapped lines, per-turn headings, reasoning and tool calls,
+  token/cost footer) with a built-in writer and no external tools.
+- Interface i18n and accessibility: built-in English, Spanish, German, and
+  French catalogs (`/language`, `TIPPLE_TREE_LANG`, `LC_ALL`/`LANG`) for the
+  status bar, composer placeholder, and overlay titles; `/screen-reader`
+  mode (high contrast, reduced motion, state-carrying title, reply
+  announcement); and `NO_COLOR` monochrome rendering.
 - Transcript find (`Ctrl+F`), visual copy mode (`y` via OSC 52), copy last
   reply (`Ctrl+Shift+Y`), and markdown export.
 - Terminal integration: window title follows the session, and a long turn
@@ -447,6 +525,13 @@ First release of TippleTree, a terminal coding agent.
   bound attempts with `--max-steps` and per-commit `--timeout-ms`, and return
   the culprit commit, patch excerpt, command steps, and `git revert` hint;
   documented in docs/bisect.md.
+- Todo graph and planning mode: `todo` items take an optional `depends_on`
+  list, the tool returns tasks in dependency order with `Ready:` and
+  `Blocked: ... (waiting on ...)` markers, and cycles, self-dependencies, and
+  unknown ids are rejected; the new `plan` tool creates a dependency-ordered
+  plan (`create`), lists unblocked work (`next`), or shows the graph (`show`),
+  and task dependencies persist in the session `todos` event; documented in
+  docs/planning.md.
 - Handoff notes: when a run stops at `max_turns` or a provider error switches
   the loop to a fallback model, the loop appends a short system note (reason,
   original goal, last tool result or assistant step, open todos) to the
@@ -466,6 +551,19 @@ First release of TippleTree, a terminal coding agent.
   allow) reads numbered line ranges, greps with a regex, or lists stored
   outputs, and `head_lines`/`tail_lines`/`compress` tune the split;
   documented in docs/tool-output.md.
+- Test-impact mapping: the `test_impact` tool and `tipple impact [files...] [--json]`
+  CLI map changed files (or the git working tree) to the tests likely affected,
+  combining per-language test naming conventions, test-file heuristics, and the
+  repository map's dependency graph (direct and transitive dependents);
+  documented in docs/test-impact.md.
+
+- Repository map: the `repo_map` tool, `tipple map [path] [--limit N] [--symbols N] [--json]`
+  CLI, and TUI Map tab extract symbols (functions, types, classes, and more)
+  for Rust, TypeScript/JavaScript, Python, and Go files with tree-sitter,
+  resolve workspace file dependencies (Rust `use`/`mod`, relative TS imports,
+  Python imports, Go package imports), and rank files by PageRank centrality
+  over the dependency graph; documented in docs/repo-map.md.
+
 - Debugger-driven agent: DAP client over JSON/stdio with adapter detection
   for LLDB (`lldb-dap`/`lldb-vscode` for Rust/C/C++), debugpy for Python, and
   Node adapters; `debug_launch`, `debug_breakpoint`, `debug_step`,
@@ -532,3 +630,9 @@ First release of TippleTree, a terminal coding agent.
   demos and end-to-end tests.
 - Self-updater with checksum verification, portable mode, and shell
   completions.
+- Repository map: the `repo_map` tool, `tipple map [path] [--limit N] [--symbols N] [--json]`
+  CLI, and TUI Map tab extract symbols (functions, types, classes, and more)
+  for Rust, TypeScript/JavaScript, Python, and Go files with tree-sitter,
+  resolve workspace file dependencies (Rust `use`/`mod`, relative TS imports,
+  Python imports, Go package imports), and rank files by PageRank centrality
+  over the dependency graph; documented in docs/repo-map.md.

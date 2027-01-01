@@ -151,7 +151,7 @@ mod tests {
         assert_eq!(estimate_text_tokens("abcd"), 2);
         let message = Message::user("a".repeat(400));
         let tokens = estimate_message_tokens(&message);
-        assert!(tokens >= 100 && tokens <= 106);
+        assert!((100..=106).contains(&tokens));
         let system = "system prompt";
         assert!(
             estimate_messages_tokens(&[message], Some(system), &[]) > estimate_text_tokens(system)

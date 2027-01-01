@@ -27,7 +27,11 @@ An explicit `command` argument (for example `make check`) overrides detection.
 | `filter` | Test name filter passed to the runner (`cargo test <filter>`, `go test -run <filter>`, `vitest -t`, `jest -t`, `pytest -k <filter>`) |
 | `command` | Shell-split command override |
 | `path` | Subdirectory inside the workspace to run in |
-| `timeout_ms` | Run timeout, default five minutes |
+| `timeout_ms` | Run timeout, default 300000 ms (five minutes) |
+
+A `path` outside the workspace is rejected with `path must stay inside the
+workspace`, and an empty workspace returns `no test runner detected` listing
+the markers that were looked for.
 
 ## Structured result
 

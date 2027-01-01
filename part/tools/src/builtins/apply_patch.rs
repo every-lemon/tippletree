@@ -226,8 +226,7 @@ fn apply_file(file: &PatchFile, ctx: &ToolContext) -> Result<(String, String), T
             if let Some(parent) = resolved.parent() {
                 fs::create_dir_all(parent).map_err(|err| ToolError::Io(err.to_string()))?;
             }
-            let content =
-                apply_hunks("", &file.hunks, true).map_err(|err| ToolError::InvalidArgs(err))?;
+            let content = apply_hunks("", &file.hunks, true).map_err(ToolError::InvalidArgs)?;
             fs::write(&resolved, &content).map_err(|err| ToolError::Io(err.to_string()))?;
             ctx.record_content(&resolved, &content);
             Ok(("added".to_string(), new_path.clone()))
@@ -250,8 +249,8 @@ fn apply_file(file: &PatchFile, ctx: &ToolContext) -> Result<(String, String), T
             let new_resolved = ctx.check_path(new_path, PathMode::Write)?;
             let original =
                 fs::read_to_string(&old_resolved).map_err(|err| ToolError::Io(err.to_string()))?;
-            let updated = apply_hunks(&original, &file.hunks, false)
-                .map_err(|err| ToolError::InvalidArgs(err))?;
+            let updated =
+                apply_hunks(&original, &file.hunks, false).map_err(ToolError::InvalidArgs)?;
             if let Some(parent) = new_resolved.parent() {
                 fs::create_dir_all(parent).map_err(|err| ToolError::Io(err.to_string()))?;
             }
