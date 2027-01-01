@@ -10,15 +10,19 @@ file by hand; rerun `tipple docs generate` after adding or changing a tool.
 | `ast_search` | allow | Run a tree-sitter structural query across Rust, TypeScript/JavaScript, Python, or Go files and return capture matches |
 | `background_jobs` | from config | Start and manage shell commands that keep running after the turn: start a job, list jobs, read its output tail, wait for completion, or kill it |
 | `bisect` | from config | Bisect git history in throwaway worktrees with a failing test command to find the commit that introduced a failure, returning the culprit diff and revert hint |
+| `browser` | from config | Drive a headless Chromium/Chrome browser over the DevTools protocol: navigate, click, type, evaluate scripts, read text, wait for selectors, set the viewport, and capture screenshots |
 | `cargo_task` | ask | Run a Cargo task: build, check, test, clippy, or fmt with structured diagnostics |
 | `coverage` | allow | Run the project coverage tool (cargo llvm-cov, pytest-cov, go cover, jest coverage, or a configured command) and summarise line coverage |
+| `csv` | from config | Analyze a CSV file: column summaries with types and numeric stats, preview rows, or filter, sort, and project rows |
 | `debug_breakpoint` | allow | Set, clear, or list breakpoints in the active debug session |
 | `debug_inspect` | allow | Inspect a debug session: stack frames, local variables, evaluate an expression, or manage watches |
 | `debug_launch` | from config | Launch a debug session (LLDB for Rust/C/C++, debugpy for Python, js-debug for Node) and return the session id |
 | `debug_step` | allow | Resume or step a debug session: continue, next, stepIn, stepOut, or pause |
 | `debug_stop` | allow | Terminate the active debug session cleanly |
 | `dependency_audit` | allow | Run the project dependency audit (cargo audit, npm audit, pip-audit, or a configured command) and return known vulnerabilities with severity, fixed versions, and advisory links |
+| `docs_lookup` | from config | Look up and cite documentation: Rust std items on doc.rust-lang.org, crate items on docs.rs, or sections of the project's own markdown docs |
 | `edit` | from config | Replace an exact string in a file |
+| `fix_build` | ask | Run the project's build check, apply the project's automatic fixer (cargo fix, eslint --fix, ruff --fix, gofmt), and loop until the build is clean, the error signature stops changing, or the attempt cap is reached |
 | `git_blame` | allow | Show per-line git blame for a workspace file, optionally limited to a line range |
 | `git_branch` | ask | List, create, switch, rename, or delete git branches |
 | `git_commit` | ask | Commit staged changes, optionally amending the last commit; generates a house-style message when omitted |
@@ -47,11 +51,17 @@ file by hand; rerun `tipple docs generate` after adding or changing a tool.
 | `issue_triage` | from config | Triage open issues: suggest labels, duplicates, an assignee, and a plan; dry run unless apply is true |
 | `lint` | allow | Run the project linter (cargo clippy, eslint, ruff, go vet, or a configured command) and return structured issues |
 | `lsp` | allow | Query language server diagnostics, hover, definition, or document symbols for TypeScript, Python, Go, or Rust files |
+| `notebook` | from config | Read Jupyter notebook (.ipynb) cells and their stored outputs, or execute code cells in order with python3 and write the captured outputs back |
 | `package_add` | ask | Add a dependency with the project's package manager (cargo add, npm install, pnpm/yarn add, uv add, pip install plus requirements.txt), snapshotting the manifest and lockfile and rolling back on failure; needs confirm: true and an allowed permission prompt |
 | `package_projects` | allow | Detect package manifests (Cargo.toml, package.json, pyproject.toml, requirements.txt), their package manager and lockfile, and list declared dependencies |
 | `package_remove` | ask | Remove a dependency with the project's package manager (cargo remove, npm uninstall, pnpm/yarn remove, uv remove, pip uninstall plus requirements.txt), snapshotting the manifest and lockfile and rolling back on failure; needs confirm: true and an allowed permission prompt |
+| `plan` | allow | Create a dependency-ordered task plan and report which tasks are ready to start next |
+| `probe_capabilities` | allow | Report a model's context window, tool-calling support, and image input support |
 | `read` | allow | Read a file, optionally limited to a 1-based inclusive line range |
 | `read_image` | from config | Read a local image file (png, jpeg, gif, webp) and attach it as an image content block |
+| `repo_health` | allow | Summarise repository health: test files and cases, coverage report, dependency count and lockfile age, open issues, and git churn hotspots |
+| `repo_map` | allow | Build a repository map that ranks source files by dependency centrality and lists each file's symbols, dependencies, and dependents |
+| `runtime_detect` | allow | Detect installed language runtimes (nvm, pyenv, uv, rustup, mise), the versions the project requests (.nvmrc, package.json engines, .python-version, pyproject, rust-toolchain.toml, go.mod), which installed runtime satisfies each request, and the PATH that command tools should use |
 | `rust_check` | allow | Run cargo check with JSON diagnostics and return structured Rust errors and warnings |
 | `rust_fix` | ask | Run rustfmt and/or iterative cargo clippy --fix, then re-check diagnostics |
 | `rust_lsp` | allow | Query rust-analyzer diagnostics, hover, definition, or document symbols |
@@ -60,11 +70,15 @@ file by hand; rerun `tipple docs generate` after adding or changing a tool.
 | `semantic_search` | allow | Search code by meaning with a local chunk index (embeddings when a local model is configured, otherwise a deterministic token and symbol ranking) |
 | `shell` | from config | Run a shell command in the working directory; persistent mode keeps cwd, env, and shell state between calls |
 | `snapshot` | allow | Create, list, restore, or delete workspace filesystem snapshots for rolling back risky changes |
+| `sql` | from config | Run SQL against SQLite files (via python3's sqlite3), PostgreSQL (psql), or MySQL (mysql): query rows, list tables, or describe schemas |
 | `swarm_board` | from config | Shared task board for parallel agents: add a task, list tasks, claim one, complete it, release it, or read the next open task |
 | `swarm_queue` | from config | FIFO merge queue for parallel agents: enqueue a finished branch, list the queue, read the next queued branch, or mark it merged, failed, or cancelled |
+| `test_impact` | allow | Map changed workspace files to the tests likely to be affected, using test naming conventions and the file dependency graph |
 | `test_run` | allow | Run the project's test runner (cargo test, vitest, jest, npm test, pytest, or go test) and return structured results with pass/fail counts and failing test names, files, lines, and messages |
-| `todo` | allow | Replace the agent's structured task list with items that have id, content, and status (pending, in_progress, completed) |
+| `todo` | allow | Replace the agent's structured task list with items that have id, content, status (pending, in_progress, completed), and optional depends_on ids; items are returned in dependency order with the ready and blocked tasks marked |
 | `tool_output` | allow | Read, search, or list the full text of tool output that was compressed before reaching the model |
+| `toolchain_bootstrap` | ask | Detect missing Rust, Node.js, Python, and Go toolchains and offer to install them with rustup, nvm, uv, or the Go tarball; returns a plan first and only runs installers with confirm: true and an approved permission prompt |
+| `triage_failure` | allow | Classify a command or build failure into a category with likely causes and next steps |
 | `web_fetch` | from config | Fetch an HTTP(S) URL and return readable text with HTML stripped and output size capped |
 | `web_search` | ask | Search the public web and return structured results (title, url, snippet). Use web_fetch to read a result. |
 | `write` | from config | Write content to a file, creating parent directories as needed |

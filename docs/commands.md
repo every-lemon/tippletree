@@ -2018,6 +2018,13 @@ existing or exist without being documented in `docs/commands.md`; it exits `1`
 when anything drifted, `0` when clean, and `--json` prints the findings as
 JSON. `tipple docs` (or `tipple docs list`) names the generated files.
 
+`tipple docs generate --check` compares the generated files with what is
+committed and exits `1` with the stale paths (without writing anything);
+`tipple docs check` covers the same staleness plus broken links and command
+coverage. The integration test `docs_reference` runs the same staleness check
+in CI, so a CLI change that alters the reference must regenerate it in the same
+pull request.
+
 `tipple docs site` builds a static HTML site from the markdown docs: one page
 per `docs/**/*.md` file plus `README.md` as `index.html`, with a sidebar
 navigation, a shared `style.css`, and a `search-index.json` listing each page's

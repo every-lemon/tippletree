@@ -1909,6 +1909,11 @@ pub enum DocsAction {
             help = "Documentation directory to write into"
         )]
         dir: PathBuf,
+        #[arg(
+            long,
+            help = "Report stale reference docs and exit 1 instead of writing them"
+        )]
+        check: bool,
     },
     #[command(
         about = "Report stale reference docs, broken links, and undocumented or unknown commands"

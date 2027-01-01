@@ -7,7 +7,7 @@ file by hand; rerun `tipple docs generate` after adding or changing a command or
 
 | Flag | Description | Default |
 | --- | --- | --- |
-| `--agent <AGENT>` | Agent to run as: general, plan, explore, or a custom agent name |  |
+| `--agent <AGENT>` | Agent to run as: general, plan, explore, testgen, or a custom agent name |  |
 | `--demo` | Use the offline scripted provider (same as TIPPLETREE_DEMO=1) |  |
 | `--safe` | Safe mode for untrusted repositories: no network, no package installs, writes confined to the workspace |  |
 | `--theme <THEME>` | Colour theme for the TUI: tippletree, dark, light, high-contrast, forest, sunset, or a custom theme from `tipple themes list` |  |
@@ -26,6 +26,26 @@ Initialize project or global TippleTree files
 | `<PATH>` | Project directory to initialize | `.` |
 | `--global` | Initialize global configuration instead of a project |  |
 | `--force` | Overwrite existing template files |  |
+
+## `tipple migrate`
+
+Import CLAUDE.md, Cursor, AGENTS.md, Codex, and Copilot files into TIPPLE.md and config
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--global` | Import into the global config directory instead of this project |  |
+| `--apply` | Write the changes (dry run by default) |  |
+| `--force` | Overwrite existing TIPPLE.md and config values |  |
+| `--json` | Emit the report as JSON |  |
+
+## `tipple conventions`
+
+Discover repository conventions and write them into TIPPLE.md
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--apply` | Write the conventions block into TIPPLE.md |  |
+| `--json` | Emit the discovered conventions as JSON |  |
 
 ## `tipple run`
 
@@ -117,6 +137,9 @@ List, search, export, import, or prune saved sessions
 | `--model <MODEL>` | Only search sessions using this model |  |
 | `--since <SINCE>` | Only search sessions updated within the last N days |  |
 | `--live` | Only show sessions currently hosted by a running server |  |
+| `--tag <TAGS>` | Only show sessions with this tag (repeatable) |  |
+| `--folder <FOLDER>` | Only show sessions in this folder |  |
+| `--pinned` | Only show pinned sessions |  |
 
 ### `tipple sessions list`
 
@@ -125,24 +148,28 @@ List saved sessions, optionally only live ones
 | Flag | Description | Default |
 | --- | --- | --- |
 | `--live` | Only show sessions currently hosted by a running server |  |
+| `--tag <TAGS>` | Only show sessions with this tag (repeatable) |  |
+| `--folder <FOLDER>` | Only show sessions in this folder |  |
+| `--pinned` | Only show pinned sessions |  |
 
 ### `tipple sessions export`
 
-Export a session as JSON or markdown
+Export a session as JSON, markdown, HTML, cast, PDF, OpenAI, or Anthropic
 
 | Flag | Description | Default |
 | --- | --- | --- |
 | `<ID>` | Session id |  |
-| `--format <FORMAT>` | Output format: json, md, or html | `md` |
+| `--format <FORMAT>` | Output format: json, md, html, cast (asciinema v2), pdf, openai, or anthropic | `md` |
 | `-o, --output <OUTPUT>` | Write to a file instead of stdout |  |
 
 ### `tipple sessions import`
 
-Import a session exported as JSON
+Import a session from JSON, OpenAI, or Anthropic messages
 
 | Flag | Description | Default |
 | --- | --- | --- |
-| `<FILE>` | Path to an exported JSON file |  |
+| `<FILE>` | Path to an exported JSON or message file |  |
+| `--format <FORMAT>` | Input format: auto, json, openai, or anthropic | `auto` |
 
 ### `tipple sessions long`
 
@@ -164,6 +191,35 @@ Search indexed sessions by text
 | `--since <SINCE>` | Only search sessions updated within the last N days |  |
 | `--limit <LIMIT>` | Maximum number of sessions to return | `20` |
 | `--json` | Emit ranked results as JSON |  |
+
+### `tipple sessions fork`
+
+Fork a session into an independent branch
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<ID>` | Session id to fork |  |
+| `--at-turn <N>` | Fork after this user turn (defaults to the current end) |  |
+| `--name <LABEL>` | Label for the fork |  |
+
+### `tipple sessions forks`
+
+List forks of a session
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<ID>` | Parent session id |  |
+| `--json` | Emit forks as JSON |  |
+
+### `tipple sessions compare`
+
+Compare two forks side by side
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<A>` | First session id |  |
+| `<B>` | Second session id |  |
+| `--json` | Emit the comparison as JSON |  |
 
 ### `tipple sessions reindex`
 
@@ -191,6 +247,76 @@ Compare the transcripts of two sessions
 | `--ignore-whitespace` | Ignore whitespace differences in text |  |
 | `--max-chars <MAX_CHARS>` | Truncate each displayed side to this many characters (0 for no limit) | `500` |
 | `-o, --output <OUTPUT>` | Write the diff to a file instead of stdout |  |
+
+### `tipple sessions tag`
+
+Add tags to a session
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<ID>` | Session id |  |
+| `<TAGS>` | Tags to add |  |
+
+### `tipple sessions untag`
+
+Remove tags from a session
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<ID>` | Session id |  |
+| `<TAGS>` | Tags to remove |  |
+
+### `tipple sessions pin`
+
+Pin a session to the top of the list
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<ID>` | Session id |  |
+
+### `tipple sessions unpin`
+
+Unpin a session
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<ID>` | Session id |  |
+
+### `tipple sessions folder`
+
+Set or clear a session folder
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<ID>` | Session id |  |
+| `<NAME>` | Folder name (omit to clear) |  |
+
+### `tipple sessions bookmarks`
+
+List transcript bookmarks for a session
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<ID>` | Session id |  |
+
+### `tipple sessions bookmark`
+
+Bookmark a message in a session transcript
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<ID>` | Session id |  |
+| `<MESSAGE_INDEX>` | Message index |  |
+| `<LABEL>` | Optional label |  |
+
+### `tipple sessions unbookmark`
+
+Remove a transcript bookmark
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<ID>` | Session id |  |
+| `<MESSAGE_INDEX>` | Message index |  |
 
 ## `tipple pr`
 
@@ -238,6 +364,19 @@ Read review comments, apply suggested fixes, reply, and re-request review
 | `--max-comments <MAX_COMMENTS>` | Maximum comments to address in one pass |  |
 | `--repo <REPO>` | Repository in owner/repo form |  |
 | `--json` | Emit the report as JSON |  |
+
+### `tipple pr narrative`
+
+Generate a pull request narrative from the diff and linked issue
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--base <BASE>` | Base branch or ref to compare against |  |
+| `--issue <ISSUE>` | Issue reference to link (for example 12 or TIP-13) |  |
+| `--title <TITLE>` | Pull request title override |  |
+| `--verify <VERIFICATION>` | Verification step (repeatable) |  |
+| `-o, --out <OUT>` | Write the narrative to a file |  |
+| `--json` | Emit the narrative as JSON |  |
 
 ## `tipple ci`
 
@@ -334,6 +473,25 @@ Triage open issues: labels, duplicates, assignee, and a plan
 | `--no-comment` | Do not comment the plan when applying |  |
 | `--limit <LIMIT>` | Maximum issues to triage |  |
 
+## `tipple ship`
+
+Pick an issue, plan it, implement it, test it, and open a pull request
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<ISSUE>` | Issue number or identifier (omit with --pick) |  |
+| `--pick` | Pick the next open issue instead of naming one |  |
+| `--label <LABEL>` | Restrict --pick to issues with this label |  |
+| `-p, --plan-only` | Plan the work only and stop |  |
+| `--no-plan` | Skip the planning stage |  |
+| `--test-command <TEST_COMMAND>` | Test command to run before opening the pull request |  |
+| `--draft` | Open the pull request as a draft |  |
+| `--no-pr` | Implement and test without opening a pull request |  |
+| `--provider <PROVIDER>` | Provider to run the agent with |  |
+| `--model <MODEL>` | Model to run the agent with |  |
+| `--max-turns <MAX_TURNS>` | Turns allowed per agent stage |  |
+| `--json` | Emit the ship report as JSON |  |
+
 ## `tipple commit`
 
 Scan staged changes for secrets, then commit
@@ -380,6 +538,39 @@ Check GitHub branch protection for the current branch
 | `--repo <REPO>` | Repository in owner/repo form |  |
 | `--json` | Emit the status as JSON |  |
 
+## `tipple changelog`
+
+Generate a changelog section from git commits
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--from <FROM>` | Start of the commit range (defaults to the latest tag) |  |
+| `--to <TO>` | End of the commit range (defaults to HEAD) |  |
+| `--date <DATE>` | Release date shown in the heading |  |
+| `--include-merges` | Include merge commits |  |
+| `--repo-url <REPO_URL>` | Base repository URL for pull request links |  |
+| `--write` | Prepend the section to the configured changelog file |  |
+| `--output <OUTPUT>` | Prepend the section to this file instead of printing it |  |
+| `--json` | Emit the section as JSON |  |
+
+## `tipple release`
+
+Draft a release: bump the version, update the changelog, tag
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--bump <BUMP>` | Version bump: patch, minor, or major (default patch) |  |
+| `--date <DATE>` | Release date shown in the heading (defaults to today) |  |
+| `--from <FROM>` | Start of the changelog range (defaults to the latest tag) |  |
+| `--repo-url <REPO_URL>` | Base repository URL for pull request and compare links |  |
+| `--notes-file <NOTES_FILE>` | Write the release notes to this file |  |
+| `--apply` | Write the version, changelog, and tag instead of printing the plan |  |
+| `--no-commit` | Skip the git commit when applying |  |
+| `--no-tag` | Skip creating the git tag when applying |  |
+| `--no-changelog` | Leave the changelog file untouched when applying |  |
+| `--allow-dirty` | Apply even when the working tree has uncommitted changes |  |
+| `--json` | Emit the plan or outcome as JSON |  |
+
 ## `tipple usage`
 
 Show usage totals by day, model, and provider
@@ -388,6 +579,15 @@ Show usage totals by day, model, and provider
 | --- | --- | --- |
 | `--days <DAYS>` | Days to include in the daily breakdown | `7` |
 | `--json` | Emit usage totals as JSON |  |
+
+## `tipple stats`
+
+Show cost analytics: spend, tokens, and models over time
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--days <DAYS>` | Days to include in the spend and token analytics | `30` |
+| `--json` | Emit the analytics as JSON |  |
 
 ## `tipple audit`
 
@@ -398,6 +598,33 @@ Audit dependencies for known vulnerabilities (cargo audit, npm audit, pip-audit)
 | `--json` | Emit the audit result as JSON |  |
 | `--fix` | Attempt to fix vulnerabilities automatically (npm audit fix, cargo audit fix) |  |
 | `--command <COMMAND>` | Override the dependency audit command |  |
+
+## `tipple health`
+
+Show repository health: tests, coverage, dependencies, issues, and hotspots
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<PATHS>` | Repository paths to inspect (defaults to the current directory) |  |
+| `--days <DAYS>` | Days for hotspot and dependency age analysis | `90` |
+| `--limit <LIMIT>` | Maximum hotspots to list per repository | `10` |
+| `--no-issues` | Skip the open issue query |  |
+| `--json` | Emit the health report as JSON |  |
+| `--html` | Render a self-contained HTML dashboard |  |
+
+## `tipple dashboard`
+
+Show several workspaces side by side: health, activity, spend, and sessions
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<PATHS>` | Repository paths to show side by side (defaults to the current directory) |  |
+| `--days <DAYS>` | Days for hotspot, activity, and dependency age analysis | `90` |
+| `--limit <LIMIT>` | Maximum hotspots to list per workspace | `5` |
+| `--session-limit <SESSION_LIMIT>` | Maximum sessions to list overall and per workspace | `10` |
+| `--no-issues` | Skip the open issue query |  |
+| `--json` | Emit the dashboard as JSON |  |
+| `--html` | Render a self-contained HTML dashboard |  |
 
 ## `tipple worklog`
 
@@ -473,6 +700,45 @@ Remove a memory entry by index or text
 | Flag | Description | Default |
 | --- | --- | --- |
 | `<TARGET>` | Entry index from `tipple memory` or its text |  |
+
+## `tipple knowledge`
+
+Add, search, remove, or ingest project knowledge
+
+### `tipple knowledge add`
+
+Add a knowledge entry
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<TEXT>` | Knowledge text |  |
+| `--tag <TAG>` | Attach a tag to the entry |  |
+| `--source <SOURCE>` | Reference file or URL the fact came from |  |
+
+### `tipple knowledge search`
+
+Search knowledge entries
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<QUERY>` | Search query |  |
+| `--limit <LIMIT>` | Maximum number of results | `8` |
+
+### `tipple knowledge remove`
+
+Remove a knowledge entry by id, text, or substring
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<TARGET>` | Entry id, text, or substring |  |
+
+### `tipple knowledge ingest`
+
+Ingest repository docs and notes into knowledge
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--path <PATH>` | Root directory to scan; defaults to the current directory |  |
 
 ## `tipple update`
 
@@ -604,6 +870,25 @@ Connect to an MCP server and list its tools
 | --- | --- | --- |
 | `<NAME>` | Server name |  |
 
+### `tipple mcp catalog`
+
+Browse well-known MCP servers
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<QUERY>` | Search text matched against names, descriptions, and tags |  |
+| `--json` | Print the catalog as JSON |  |
+
+### `tipple mcp install`
+
+Add a well-known MCP server from the catalog
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<NAME>` | Catalog entry name (see `tipple mcp catalog`) |  |
+| `--alias <ALIAS>` | Store the server under a different name |  |
+| `--env <KEY=VALUE>` | Value for a variable the server needs (repeatable) |  |
+
 ## `tipple local`
 
 Inspect or launch a local Ollama or llama.cpp model server
@@ -644,6 +929,22 @@ Show one agent's metadata and prompt
 | --- | --- | --- |
 | `<NAME>` | Agent name |  |
 
+## `tipple snippets`
+
+List or show prompt snippets
+
+### `tipple snippets list`
+
+List built-in and user-defined prompt snippets
+
+### `tipple snippets show`
+
+Show one snippet's prompt and source
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<NAME>` | Snippet name |  |
+
 ## `tipple doctor`
 
 Diagnose the installation and environment
@@ -674,6 +975,17 @@ List or revert file checkpoints
 | `--all` | Revert every checkpoint for the session |  |
 | `--list` | List checkpoints without reverting anything |  |
 | `--session <SESSION>` | Session id (defaults to the most recent session) |  |
+
+## `tipple rewind`
+
+List session turns or rewind the workspace and conversation to an earlier turn
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--session <SESSION>` | Session id (defaults to the most recent session) |  |
+| `--list` | List turns without rewinding anything |  |
+| `--turn <TURN>` | Turn to rewind to: keeps this turn and drops later ones (0 drops every turn) |  |
+| `--no-files` | Leave workspace files untouched and only rewind the conversation |  |
 
 ## `tipple snapshot`
 
@@ -708,6 +1020,43 @@ Delete a snapshot
 | Flag | Description | Default |
 | --- | --- | --- |
 | `<ID>` | Snapshot id |  |
+
+## `tipple preview`
+
+Start and manage live preview dev servers
+
+### `tipple preview list`
+
+List live previews
+
+### `tipple preview start`
+
+Start a dev server preview and print its URL
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<COMMAND>` | Dev server command to run |  |
+| `--port <PORT>` | Port the server listens on (detected from output when omitted) |  |
+| `--name <NAME>` | Optional preview name |  |
+| `--cwd <CWD>` | Working directory (defaults to cwd) |  |
+| `--timeout <TIMEOUT>` | Seconds to wait for the server to listen | `20` |
+
+### `tipple preview stop`
+
+Stop a preview
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<ID>` | Preview id |  |
+
+### `tipple preview output`
+
+Show recent output from a preview server
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<ID>` | Preview id |  |
+| `--lines <LINES>` | Lines of output | `40` |
 
 ## `tipple bisect`
 
@@ -826,6 +1175,78 @@ Run an eval suite and grade its cases
 | `--filter <FILTER>` | Only run cases whose name contains this text |  |
 | `--json` | Emit results as JSON |  |
 
+## `tipple remote`
+
+Run commands in Docker, devcontainer, or SSH targets
+
+### `tipple remote status`
+
+Show the configured remote target and available programs
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--cwd <CWD>` | Workspace directory (defaults to the working directory) |  |
+| `--json` | Emit the status as JSON |  |
+
+### `tipple remote run`
+
+Run a shell command on the configured remote target
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--target <TARGET>` | Target override: local, docker, devcontainer, or ssh |  |
+| `--cwd <CWD>` | Working directory on the host workspace |  |
+| `--timeout-ms <TIMEOUT_MS>` | Timeout in milliseconds |  |
+| `--json` | Emit the run result as JSON |  |
+| `<COMMAND>` | Command to run |  |
+
+### `tipple remote sync`
+
+Sync the workspace to the SSH remote root with rsync
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--cwd <CWD>` | Workspace directory (defaults to the working directory) |  |
+| `--json` | Emit the sync result as JSON |  |
+
+## `tipple bench`
+
+Benchmark models on your repo's eval tasks and pick a route per role
+
+### `tipple bench run`
+
+Score candidate model routes on an eval suite
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<SUITE>` | Eval suite name or path | `core` |
+| `--models <ROUTES>` | Comma-separated provider/model routes to score |  |
+| `--role <ROLE>` | Role the winning route is meant for |  |
+| `--filter <FILTER>` | Run only cases whose name contains this text |  |
+| `--json` | Print the run as JSON |  |
+| `--no-save` | Do not save the run under the state directory |  |
+| `--apply` | Write the winning route into [roles] for --role |  |
+
+### `tipple bench report`
+
+Show a saved benchmark run
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<ID>` | Run id (defaults to the newest) |  |
+| `--json` | Print the run as JSON |  |
+
+### `tipple bench pick`
+
+Pick the best route per role from a benchmark run
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--role <ROLE>` | Role to route (defaults to the role recorded on the run) |  |
+| `--run <RUN>` | Run id (defaults to the newest) |  |
+| `--apply` | Write the winning route into [roles] |  |
+| `--json` | Print the pick as JSON |  |
+
 ## `tipple search`
 
 Search code semantically with a local index
@@ -888,6 +1309,39 @@ Stop a running background job
 | Flag | Description | Default |
 | --- | --- | --- |
 | `<ID>` | Job id |  |
+
+## `tipple map`
+
+Map the repository: ranked files with their symbols and dependencies
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<PATH>` | Subdirectory to map (defaults to the whole workspace) |  |
+| `--limit <LIMIT>` | Maximum files to show | `30` |
+| `--symbols <SYMBOLS>` | Maximum symbols per file | `8` |
+| `--json` | Emit the map as JSON |  |
+
+## `tipple audit-log`
+
+Read the tool-call audit log
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--tail <TAIL>` | Maximum entries to show | `20` |
+| `--json` | Emit raw entries as JSON |  |
+| `--tool <TOOL>` | Only show entries for one tool |  |
+
+## `tipple watch`
+
+Re-run a failing command and auto-fix until it passes
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<COMMAND>` | Command to run and re-run until it passes |  |
+| `--max-attempts <MAX_ATTEMPTS>` | Maximum attempts | `3` |
+| `--timeout-secs <TIMEOUT_SECS>` | Per-attempt timeout in seconds | `600` |
+| `--fix <CMD>` | Shell command that fixes the failure instead of the agent |  |
+| `--no-agent` | Do not run the agent to fix failures |  |
 
 ## `tipple swarm`
 
@@ -977,6 +1431,15 @@ Cancel a queued branch
 | --- | --- | --- |
 | `<ID>` | Queue item id |  |
 
+## `tipple impact`
+
+Map changed files to the tests likely to be affected
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<FILES>` | Changed files to map (defaults to working-tree changes from git) |  |
+| `--json` | Emit the impact report as JSON |  |
+
 ## `tipple safeguard`
 
 Inspect the safeguard policy, check text, and read its audit log
@@ -993,6 +1456,7 @@ Check a command or prompt against the safeguard policy
 | --- | --- | --- |
 | `<TEXT>` | Text to classify |  |
 | `--prompt` | Check as a user prompt instead of a shell command |  |
+| `--injection` | Scan untrusted text (repo, issue, or web content) for prompt injection |  |
 | `--json` | Emit the decision as JSON |  |
 
 ### `tipple safeguard log`
@@ -1063,6 +1527,38 @@ Run one environment recipe in the workspace
 | `<NAME>` | Recipe name |  |
 | `--dry-run` | Print the commands without running them |  |
 
+## `tipple telemetry`
+
+Inspect or clear local telemetry events
+
+### `tipple telemetry status`
+
+Show local telemetry status and recent event counts
+
+### `tipple telemetry summary`
+
+Summarize local telemetry events
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--json` | Emit the summary as JSON |  |
+
+### `tipple telemetry clear`
+
+Delete recorded local telemetry events
+
+## `tipple bug`
+
+Create a redacted diagnostic bug bundle
+
+### `tipple bug bundle`
+
+Write a redacted diagnostic bundle archive
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--out <OUT>` | Output archive path (default: <state dir>/bug-bundle.tar.gz) |  |
+
 ## `tipple attach`
 
 Attach to a running session from another terminal
@@ -1082,6 +1578,17 @@ Run the second-opinion review gate on the working-tree diff
 | --- | --- | --- |
 | `--diff` | Run the second-opinion review gate on the working-tree diff |  |
 | `--override-reason <REASON>` | Override blocking findings with a logged reason |  |
+
+## `tipple approvals`
+
+Summarize recorded approvals and suggest policy rules from repeated ones
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--threshold <THRESHOLD>` | Minimum approvals of the same tool and pattern before suggesting a rule | `3` |
+| `--apply` | Write the suggested rules into the config |  |
+| `--json` | Print the telemetry summary and suggestions as JSON |  |
+| `--clear` | Delete the recorded approvals log |  |
 
 ## `tipple fix-last`
 
@@ -1113,6 +1620,33 @@ Print the shell hook that records failed commands for `tipple fix-last`
 | Flag | Description | Default |
 | --- | --- | --- |
 | `<SHELL>` | Shell to print the hook for: bash, zsh, or fish |  |
+
+## `tipple explain`
+
+Explain the repository layout, languages, entry points, and build/test commands
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<PATH>` | Repository directory (defaults to the current directory) |  |
+| `--ask <ASK>` | Ask the agent a question grounded in the repository overview |  |
+| `--json` | Print the overview as JSON |  |
+| `-m, --model <MODEL>` | Model to use with --ask |  |
+| `--provider <PROVIDER>` | Provider to use with --ask |  |
+
+## `tipple testgen`
+
+Write tests for the least-covered code using coverage gaps
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<PATHS>` | Only consider files whose path contains one of these substrings |  |
+| `--top <N>` | How many lowest-coverage files to target (default 5) |  |
+| `--target <PCT>` | Fail when line coverage stays below this percentage |  |
+| `--dry-run` | Print the coverage gap plan and prompt without calling a model |  |
+| `--no-verify` | Skip the post-run coverage check |  |
+| `-m, --model <MODEL>` | Model to use |  |
+| `--provider <PROVIDER>` | Provider to use |  |
+| `--max-turns <MAX_TURNS>` | Maximum agent turns |  |
 
 ## `tipple serve`
 
@@ -1163,6 +1697,7 @@ Write the generated reference docs into the docs directory
 | Flag | Description | Default |
 | --- | --- | --- |
 | `--dir <DIR>` | Documentation directory to write into | `docs` |
+| `--check` | Report stale reference docs and exit 1 instead of writing them |  |
 
 ### `tipple docs check`
 
@@ -1195,6 +1730,92 @@ Send a desktop terminal notification with an optional bell
 | `--title <TITLE>` | Notification title (default TippleTree) |  |
 | `<MESSAGE>` | Notification body |  |
 | `--no-bell` | Skip the terminal bell |  |
+
+## `tipple sync`
+
+Sync settings and sessions across machines through a git remote
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--json` | Emit the sync summary as JSON |  |
+
+### `tipple sync run`
+
+Pull then push settings and sessions (default)
+
+### `tipple sync status`
+
+Show the sync remote, branch, and pending changes
+
+### `tipple sync pull`
+
+Fetch the sync repository and apply remote changes
+
+### `tipple sync push`
+
+Send local settings and sessions to the sync repository
+
+### `tipple sync remote`
+
+Set the git remote used for sync
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<URL>` | Git URL of the settings and session sync repository |  |
+
+## `tipple workspace`
+
+Create and use a shared team workspace for sessions, memory, and permissions
+
+### `tipple workspace init`
+
+Create a team workspace and point the config at it
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<NAME>` | Workspace name |  |
+| `--dir <DIR>` | Directory to use instead of the default state folder |  |
+
+### `tipple workspace status`
+
+Show the team workspace and what it shares
+
+### `tipple workspace share`
+
+Copy a local session into the team workspace
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<SESSION>` | Session id |  |
+
+### `tipple workspace sessions`
+
+List sessions shared in the team workspace
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--import` | Import the shared sessions into the local session store |  |
+
+### `tipple workspace memory`
+
+List or add shared memory entries
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--add <ADD>` | Add a shared memory entry |  |
+
+### `tipple workspace permissions`
+
+Show or set the shared tool permissions
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<TOOL>` | Tool name, or `default` for the fallback permission |  |
+| `<LEVEL>` | Permission level: allow, ask, or deny |  |
+
+### `tipple workspace apply`
+
+Import shared sessions, memory, and permissions into this machine
 
 ## `tipple completions`
 

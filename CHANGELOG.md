@@ -411,7 +411,10 @@ First release of TippleTree, a terminal coding agent.
   missing reference docs, broken relative markdown links in `docs/` and
   `README.md`, documented commands that do not exist, and commands that are
   missing from `docs/commands.md`, exiting `1` on drift; `tipple docs list`
-  names the generated files.
+  names the generated files. `tipple docs generate --check` reports stale
+  reference files without writing, and the `docs_reference` integration test
+  fails CI when the committed reference drifts from the CLI, tool registry, or
+  slash-command table.
 - Static docs site generator: `tipple docs site [--dir docs] [--out site]`
   renders every `docs/**/*.md` page plus `README.md` as `index.html`, with a
   sidebar navigation, a shared stylesheet, a `search-index.json` of page
