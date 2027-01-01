@@ -233,10 +233,17 @@ its effective chord and description; invalid or conflicting entries in
 the action and chord, rejects conflicts, and writes the mapping to `[keys]`
 in config.toml.
 
+`tipple keys preset list` prints the built-in presets — `vim`, `emacs`, and
+`chrome` — and `tipple keys preset <name>` writes `keys.preset` to config,
+clearing earlier per-action overrides; `tipple keys preset default` resets to
+the stock bindings.
+
 ```sh
 tipple keys list
 tipple keys set quit ctrl+q
 tipple keys set command_palette ctrl+shift+p
+tipple keys preset list
+tipple keys preset vim
 ```
 
 ## Logging and crash reports

@@ -233,6 +233,8 @@ writes `config.toml` for you.
   reasoning, tool cards, highlighted code, and token/cost footer.
 - Customizable keybindings via `[keys]` in config.toml, with `tipple keys`
   listing actions/chords and `tipple keys set <action> <chord>` to remap;
+  `keys.preset` / `tipple keys preset` applies built-in `vim`, `emacs`, or
+  `chrome` profiles (individual actions still override the preset), and
   invalid entries and conflicts warn and keep the first binding.
 - Multi-session tabs with per-tab workers: `Ctrl+T` new tab, `Ctrl+W` close
   (confirming when a turn is streaming), `Alt+1..9`/`Ctrl+Tab` switch;
