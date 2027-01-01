@@ -23,6 +23,7 @@ pub mod init_commands;
 pub mod local_commands;
 pub mod logging;
 pub mod man;
+pub mod marketplace_author;
 pub mod marketplace_commands;
 pub mod marketplace_install;
 pub mod mcp_commands;
@@ -1318,6 +1319,26 @@ pub enum PluginsAction {
         )]
         index: Option<String>,
         #[arg(long, help = "Print the results as JSON")]
+        json: bool,
+    },
+    #[command(about = "Validate a plugin directory before publishing it")]
+    Validate {
+        #[arg(help = "Plugin directory holding .tipple-plugin.toml")]
+        dir: String,
+        #[arg(long, help = "Print the result as JSON")]
+        json: bool,
+    },
+    #[command(about = "Pack a plugin directory into a .tar.gz archive with its sha256")]
+    Pack {
+        #[arg(help = "Plugin directory holding .tipple-plugin.toml")]
+        dir: String,
+        #[arg(
+            long,
+            value_name = "FILE",
+            help = "Archive path (defaults to <name>-<version>.tar.gz)"
+        )]
+        output: Option<String>,
+        #[arg(long, help = "Print the archive path and sha256 as JSON")]
         json: bool,
     },
     #[command(about = "Install a plugin from the marketplace index")]
