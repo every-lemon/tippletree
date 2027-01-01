@@ -24,7 +24,7 @@ The connection string selects the engine:
 }
 ```
 
-- `action`: `query` (default), `tables`, or `schema`.
+- `action`: `query` (default), `tables`, `schema`, or `indexes`.
 - `format`: `table` (aligned columns), `json` (array of row objects), or `csv`.
 - `max_rows`: row cap, default 200, maximum 5000; a truncation note is added
   when more rows were available.
@@ -38,7 +38,10 @@ other statements need write access.
 
 `tables` lists table and view names. `schema` lists columns with their type,
 not-null flag, default, and primary-key position for SQLite, or the
-`information_schema` equivalents for PostgreSQL and MySQL.
+`information_schema` equivalents for PostgreSQL and MySQL. `indexes` lists
+each index with its table, name, uniqueness, and indexed columns: SQLite skips
+internal `sqlite_autoindex_*` entries, PostgreSQL reads `pg_indexes` with the
+index definition, and MySQL rows carry one indexed column each.
 
 Errors from the engine (missing tables, syntax errors, failed logins) come back
 as tool errors with the engine message.

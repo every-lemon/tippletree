@@ -4,6 +4,11 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- SQL tool `indexes` action: lists each index with its table, name,
+  uniqueness, and indexed columns for SQLite (`PRAGMA index_list`/`index_info`,
+  skipping internal `sqlite_autoindex_*` entries), PostgreSQL (`pg_indexes`),
+  and MySQL (`information_schema.statistics`).
+
 - Ready-made examples under `examples/`: a sample `TIPPLE.md`, `.tippletree/`
   environment recipes, agents, commands, a skill, a prompt snippet, a review
   checklist in `.tipple/review.md`, shell-hook and hook-script snippets, a
