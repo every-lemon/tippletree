@@ -4,6 +4,7 @@
 
 First release of TippleTree, a terminal coding agent.
 
+- `tipple audit-log` reads the log as bytes line by line: a malformed or non-UTF-8 line is skipped on its own instead of making the whole audit log look empty.
 - Policy presets no longer overwrite an explicit `[tools] default`: a
   `strict` preset leaves a user-set `allow` or `deny` default intact, and a
   `yolo` preset only raises the untouched default to `allow`, matching the
