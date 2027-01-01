@@ -254,7 +254,10 @@ mod tests {
         assert_eq!(GitCherryPickTool.name(), "git_cherry_pick");
         assert_eq!(PrReviewTool.name(), "pr_review");
         assert_eq!(GitStackTool.default_permission(), Some(Permission::Ask));
-        assert_eq!(GitCherryPickTool.default_permission(), Some(Permission::Ask));
+        assert_eq!(
+            GitCherryPickTool.default_permission(),
+            Some(Permission::Ask)
+        );
         assert_eq!(PrReviewTool.default_permission(), Some(Permission::Ask));
 
         let actions = GitStackTool.input_schema()["properties"]["action"]["enum"]
