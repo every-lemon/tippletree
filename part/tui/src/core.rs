@@ -660,6 +660,13 @@ struct Worker {
 
 impl Worker {
     fn new(config: Config, events: std::sync::mpsc::Sender<AppEvent>) -> Self {
+        let mcp_configured = config
+            .mcp
+            .servers
+            .values()
+            .filter(|server| server.enabled)
+            .count();
+        let _ = events.send(AppEvent::McpStatus(mcp_configured));
         let demo = crate::demo::demo_enabled();
         let registry = ProviderRegistry::from_config(&config);
         let available = registry.names();

@@ -219,16 +219,18 @@ pub enum SideTab {
     Todo,
     Usage,
     Git,
+    Sessions,
 }
 
 impl SideTab {
     pub fn from_index(index: usize) -> Self {
-        match index % 5 {
+        match index % 6 {
             0 => SideTab::Files,
             1 => SideTab::Diff,
             2 => SideTab::Todo,
             3 => SideTab::Usage,
-            _ => SideTab::Git,
+            4 => SideTab::Git,
+            _ => SideTab::Sessions,
         }
     }
 
@@ -239,6 +241,7 @@ impl SideTab {
             SideTab::Todo => 2,
             SideTab::Usage => 3,
             SideTab::Git => 4,
+            SideTab::Sessions => 5,
         }
     }
 
@@ -249,6 +252,7 @@ impl SideTab {
             SideTab::Todo => "Todo",
             SideTab::Usage => "Usage",
             SideTab::Git => "Git",
+            SideTab::Sessions => "Sessions",
         }
     }
 }
@@ -661,7 +665,7 @@ impl SessionTab {
             .map(str::trim)
             .filter(|title| !title.is_empty())
         {
-            return tab_label_text(title, 24);
+            return tab_label_text(title, 36);
         }
         if let Some(prompt) = self
             .messages
@@ -675,11 +679,11 @@ impl SessionTab {
                 .unwrap_or("")
                 .trim();
             if !line.is_empty() {
-                return tab_label_text(line, 24);
+                return tab_label_text(line, 36);
             }
         }
         if !self.input.trim().is_empty() {
-            return tab_label_text(self.input.trim(), 24);
+            return tab_label_text(self.input.trim(), 36);
         }
         if self.session_id.is_empty() {
             "New session".to_string()
@@ -905,6 +909,7 @@ pub enum AppEvent {
     },
     UsageLedger(crate::usage::UsageView),
     PermissionsLoaded(Vec<PermissionEntry>),
+    McpStatus(usize),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1004,6 +1009,7 @@ pub struct TuiState {
     pub approval: Option<ApprovalPrompt>,
     pub review: Option<ReviewPrompt>,
     pub long_session: Option<LongSessionView>,
+    pub mcp_configured: usize,
     pub session_id: String,
     pub session_picker: Option<SessionPicker>,
     pub sessions: Vec<SessionEntry>,
@@ -1144,6 +1150,7 @@ impl TuiState {
             approval: None,
             review: None,
             long_session: None,
+            mcp_configured: 0,
             session_id: String::new(),
             session_picker: None,
             sessions: Vec::new(),
@@ -2705,6 +2712,9 @@ impl TuiState {
             AppEvent::UsageLedger(view) => {
                 self.usage = Some(view);
             }
+            AppEvent::McpStatus(count) => {
+                self.mcp_configured = count;
+            }
             AppEvent::PermissionsLoaded(entries) => {
                 self.permissions = entries;
                 if let Some(overlay) = self.permissions_overlay.as_mut() {
@@ -3688,6 +3698,10 @@ impl TuiState {
         }
         if self.keymap.matches(Action::GitTab, &key) {
             self.tab = SideTab::Git;
+            return Vec::new();
+        }
+        if self.keymap.matches(Action::SessionsTab, &key) {
+            self.tab = SideTab::Sessions;
             return Vec::new();
         }
         if self.keymap.matches(Action::VisualMode, &key) {
@@ -5052,11 +5066,11 @@ impl TuiState {
                         return Vec::new();
                     }
                     if point_in(sidebar, col, row) {
-                        let tab_row = sidebar.y + 1;
+                        let tab_row = sidebar.y + 2;
                         if row == tab_row && sidebar.width > 2 {
                             let inner_x = col.saturating_sub(sidebar.x + 1);
                             let inner_w = sidebar.width.saturating_sub(2).max(1);
-                            let index = (inner_x as usize * 5 / inner_w as usize).min(4);
+                            let index = (inner_x as usize * 6 / inner_w as usize).min(5);
                             self.tab = SideTab::from_index(index);
                             if self.tab == SideTab::Usage {
                                 return vec![Effect::RefreshUsage];
@@ -6020,13 +6034,13 @@ mod tests {
         state.apply(mouse(
             MouseEventKind::Down(MouseButton::Left),
             sidebar.x + 2,
-            sidebar.y + 1,
+            sidebar.y + 2,
         ));
         assert_eq!(state.tab, SideTab::Files);
         state.apply(mouse(
             MouseEventKind::Down(MouseButton::Left),
-            sidebar.x + sidebar.width / 2 + 1,
-            sidebar.y + 1,
+            sidebar.x + 1 + (sidebar.width - 2) / 3,
+            sidebar.y + 2,
         ));
         assert_eq!(state.tab, SideTab::Todo);
         state.apply(mouse(

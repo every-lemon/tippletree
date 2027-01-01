@@ -357,3 +357,10 @@ automatically. Idle frames render statically with no continuous redraw cost.
   descriptions, shortcut hints, recent choices; model/agent/session/theme
   pickers; permission and review prompts; slash palette and @ file popup
   ellipsize long rows instead of clipping mid-word.
+- **Sidebar and sessions**: collapsible right panel with an overlay mode
+  below 100 columns, a persistent agent/model/MCP context header, Files,
+  Diff, Todo, Usage, Git, and Sessions tabs, deduplicated touched-file
+  entries, and timestamped session titles with message counts and models.
+  Tab labels size to the available bar width; the status bar uses compact
+  priority segments at narrow widths so agent, permission, session, cwd, and
+  branch stay visible.

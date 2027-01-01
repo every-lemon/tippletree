@@ -97,6 +97,16 @@ fn script(tool_results: usize) -> Vec<Result<StreamEvent, ProviderError>> {
                 "read",
                 serde_json::json!({ "path": DEMO_FILE }),
             ));
+            events.extend(tool_call(
+                "demo_call_3",
+                "todo",
+                serde_json::json!({
+                    "todos": [
+                        {"id": "1", "content": "Write the demo file", "status": "completed"},
+                        {"id": "2", "content": "Read it back", "status": "in_progress"}
+                    ]
+                }),
+            ));
             events.push(Ok(usage(96, 16)));
             events.push(Ok(StreamEvent::Done {
                 stop_reason: StopReason::ToolUse,
@@ -175,6 +185,9 @@ mod tests {
         assert!(second
             .iter()
             .any(|event| matches!(event, StreamEvent::ToolCallDone { name, .. } if name == "read")));
+        assert!(second
+            .iter()
+            .any(|event| matches!(event, StreamEvent::ToolCallDone { name, .. } if name == "todo")));
 
         let final_turn = collect(script(2));
         let text: String = final_turn
