@@ -11,7 +11,7 @@ flags work before or after the subcommand.
 | `--cwd <path>` | start the TUI in this workspace directory (top-level; `tipple run` also accepts `--cwd`) |
 | `--agent <name>` | run as `general`, `plan`, `explore`, or a custom agent name (from `.tippletree/agents` or the config dir) |
 | `--demo` | use the offline scripted provider (same as `TIPPLETREE_DEMO=1`) |
-| `--theme <name>` | TUI colour theme: `dark`, `light`, `high-contrast`, `forest`, `sunset` |
+| `--theme <name>` | TUI colour theme: `dark`, `light`, `high-contrast`, `forest`, `sunset`, or any theme listed by `tipple themes list` |
 | `-h`, `--help` | print help |
 
 `tipple` with no subcommand launches the interactive TUI when stdin/stdout
@@ -27,7 +27,7 @@ tipple --demo
 
 The TUI has a `/` palette (`/agent`, `/skill`, `/compact`, `/undo`,
 `/checkpoints`, `/diff`, `/copy`, `/tool`, `/export`, `/usage`, `/cwd`, `/memory`, `/permissions`, `/model`, `/sessions`,
-`/new`, `/settings`, `/theme`, `/find`, `/mouse`, `/animations`, `/clear`,
+`/new`, `/settings`, `/theme [name]`, `/find`, `/mouse`, `/animations`, `/clear`,
 `/help`, `/quit`), `@` file mentions, command templates, and an `@`-mention
 context injector. `/cwd [path]` switches the workspace (starting a new session
 rooted there); with no path it opens a workspace picker that browses from the
@@ -50,6 +50,23 @@ themes, side-panel tabs, and keybinding help. Each entry shows a short
 description and its shortcut hint, and runs through the same dispatch path as
 the matching keybinding or slash command. Press `Ctrl+,` for settings and
 `Ctrl+G` to cycle agent modes.
+
+## `tipple themes list`
+
+Lists every available theme with its source: `built-in`, `user`
+(`$XDG_CONFIG_HOME/tippletree/themes/<name>.toml`), or `project`
+(`.tippletree/themes/<name>.toml`). Malformed theme files are skipped and
+reported on stderr.
+
+```sh
+tipple themes list
+```
+
+The first run writes a starter template to
+`$XDG_CONFIG_HOME/tippletree/themes/template.toml.example` so the full token
+list is discoverable. Copy it to `<name>.toml`, edit the hex colours, and pick
+the new theme with `/theme <name>`, the command palette, the settings overlay,
+`--theme <name>`, or `[general] theme`.
 
 ## `tipple run`
 

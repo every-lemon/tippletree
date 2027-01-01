@@ -18,6 +18,8 @@ First release of TippleTree, a terminal coding agent.
 - `tipple skills [show <name>]` and `tipple hooks list`.
 - File checkpoints: `tipple undo [--list|--all] [--session <id>]`.
 - Global `--agent`, `--demo`, and `--theme` flags.
+- `tipple themes list` showing built-in and custom themes with their source,
+  plus the `themes` starter template written on first use.
 
 ### TUI
 

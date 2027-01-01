@@ -5,7 +5,7 @@ use ratatui::layout::Rect;
 use ratatui::text::Line;
 
 use crate::mentions::{active_mention_token, fuzzy_filter, replace_mention_token};
-use crate::theme::{theme_by_name, theme_index, theme_name_at, Theme, THEMES};
+use crate::theme::{theme_by_name, theme_count, theme_index, theme_name_at, Theme};
 
 pub const SPINNER_FRAMES: [&str; 10] = [
     "⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏",
@@ -50,7 +50,7 @@ pub const COMMANDS: [(&str, &str); 24] = [
     ("/new", "Start a new session"),
     ("/settings", "Open the settings overlay"),
     ("/find", "Search the transcript"),
-    ("/theme", "Cycle the colour theme"),
+    ("/theme", "Pick a theme by name, or cycle with no name"),
     ("/mouse", "Toggle mouse capture"),
     ("/animations", "Toggle reduced motion"),
     ("/clear", "Clear the transcript"),
@@ -652,6 +652,17 @@ impl Default for TuiState {
     }
 }
 
+pub fn palette_theme_items(names: &[&str]) -> Vec<crate::palette::PaletteItem> {
+    names
+        .iter()
+        .map(|theme| {
+            let title = format!("Theme: {theme}");
+            let id = format!("theme:{theme}");
+            crate::palette::PaletteItem::new(&id, &title, "Switch colour theme", "/theme", &["theme", "colour", "color", theme])
+        })
+        .collect()
+}
+
 impl TuiState {
     pub fn new() -> Self {
         Self {
@@ -967,11 +978,7 @@ impl TuiState {
             let id = format!("skill:{name}");
             items.push(PaletteItem::new(&id, &title, description, "/skill", &["skill", "run", name.as_str()]));
         }
-        for theme in crate::theme::theme_names() {
-            let title = format!("Theme: {theme}");
-            let id = format!("theme:{theme}");
-            items.push(PaletteItem::new(&id, &title, "Switch colour theme", "/theme", &["theme", "colour", "color", theme]));
-        }
+        items.extend(palette_theme_items(&crate::theme::theme_names()));
         items
     }
 
@@ -2624,7 +2631,7 @@ impl TuiState {
 
     fn cycle_theme(&mut self, delta: i32) -> Vec<Effect> {
         let current = theme_index(&self.theme_name) as i32;
-        let len = THEMES.len() as i32;
+        let len = theme_count() as i32;
         let next = ((current + delta) % len + len) % len;
         let name = theme_name_at(next as usize).to_string();
         self.set_theme(&name);
@@ -3269,7 +3276,22 @@ impl TuiState {
                 self.settings_selected = 0;
             }
             "/theme" => {
-                return self.cycle_theme(1);
+                if argument.is_empty() {
+                    return self.cycle_theme(1);
+                }
+                let wanted = argument.split_whitespace().next().unwrap_or("").to_ascii_lowercase();
+                if crate::theme::theme_names().contains(&wanted.as_str()) {
+                    self.set_theme(&wanted);
+                    return vec![Effect::SaveTheme {
+                        theme: self.theme_name.clone(),
+                    }];
+                }
+                let available = crate::theme::theme_names().join(", ");
+                self.messages.push(Message::new(
+                    Role::System,
+                    format!("unknown theme `{}` (available: {available})", argument),
+                ));
+                return Vec::new();
             }
             "/mouse" => {
                 self.mouse_enabled = !self.mouse_enabled;
@@ -5760,6 +5782,25 @@ mod tests {
         assert_eq!(effects, vec![Effect::RefreshPermissions]);
         state.apply(key(KeyCode::Esc));
         assert!(state.permissions_overlay.is_none());
+    }
+
+    #[test]
+    fn palette_lists_custom_themes_with_builtins() {
+        let user = std::env::temp_dir().join(format!("tipple-palette-user-{}", std::process::id()));
+        let project = std::env::temp_dir().join(format!("tipple-palette-project-{}", std::process::id()));
+        std::fs::create_dir_all(&user).unwrap();
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(user.join("aurora.toml"), "accent = \"#112233\"\n").unwrap();
+        let catalog = crate::theme::ThemeCatalog::load_with_dirs(&user, &project);
+        let items = palette_theme_items(&catalog.names());
+        let ids: Vec<&str> = items.iter().map(|item| item.id.as_str()).collect();
+        assert!(ids.contains(&"theme:dark"));
+        assert!(ids.contains(&"theme:aurora"));
+        assert_eq!(items.len(), catalog.len());
+        let aurora = items.iter().find(|item| item.id == "theme:aurora").unwrap();
+        assert_eq!(aurora.title, "Theme: aurora");
+        let _ = std::fs::remove_dir_all(&user);
+        let _ = std::fs::remove_dir_all(&project);
     }
 
 }
