@@ -14,6 +14,16 @@ Every release publishes one archive per target:
 Each archive has a `.sha256` file beside it, and the release also carries a
 combined `SHA256SUMS`.
 
+Inside every archive:
+
+| Path | Contents |
+| --- | --- |
+| `tipple` (`tipple.exe`) | the release binary |
+| `LICENSE`, `README.md`, `CHANGELOG.md` | licence, overview, and release history |
+| `docs/` | the full documentation set shipped with the source tree |
+| `man/` | roff man pages for `tipple` and every subcommand |
+| `completions/` | `tipple.bash`, `_tipple` (zsh), `tipple.fish`, `_tipple.ps1` (PowerShell), `tipple.elv` (elvish) |
+
 ## Install script
 
 ```sh
@@ -52,8 +62,26 @@ It needs `curl`, `tar`, `sha256sum` (or `shasum`), and `install`.
    with `xattr -d com.apple.quarantine tipple` if Gatekeeper blocks the
    binary.
 
-3. Extract `tipple`, `LICENSE`, and `README.md`, then move `tipple` onto your
-   `PATH` and optionally link `ln -s tipple tt`.
+3. Extract the archive, then move `tipple` onto your `PATH` and optionally
+   link `ln -s tipple tt`.
+
+   ```sh
+   tar -xzf tipple-linux-x86_64.tar.gz
+   install -m 0755 tipple ~/.local/bin/tipple
+   ln -sf tipple ~/.local/bin/tt
+   ```
+
+4. Install documentation alongside the binary:
+
+   ```sh
+   cp man/*.1 ~/.local/share/man/man1/                    # man tipple, man tipple-run
+   cp completions/tipple.bash ~/.local/share/bash-completion/completions/tipple
+   cp completions/_tipple ~/.zfunc/_tipple                # zsh, with ~/.zfunc on $fpath
+   cp completions/tipple.fish ~/.config/fish/completions/tipple.fish
+   ```
+
+   `tipple man --dir ~/.local/share/man/man1` regenerates the same pages from
+   the installed binary.
 
 ## Windows
 
