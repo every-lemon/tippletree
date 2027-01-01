@@ -722,6 +722,25 @@ tipple undo
 tipple undo --all --session 1a2cd91e9c3f34405
 ```
 
+## `tipple snapshot`
+
+Capture the workspace tree and roll it back later; the agent loop also takes
+a snapshot automatically before destructive shell commands. See
+[snapshots.md](snapshots.md).
+
+| Command | Meaning |
+| --- | --- |
+| `tipple snapshot list` | list snapshots with id, label, file count, bytes, and workspace |
+| `tipple snapshot create [label] [--cwd <dir>]` | snapshot a workspace directory |
+| `tipple snapshot restore <id> [--cwd <dir>]` | restore files and remove files added after the snapshot |
+| `tipple snapshot delete <id>` | delete a snapshot |
+
+```sh
+tipple snapshot create "before migration" --cwd .
+tipple snapshot list
+tipple snapshot restore 19a1b2c3-1234-00 --cwd .
+```
+
 ## `tipple doctor`
 
 Diagnose config, providers, state directory, sandbox, configured budget caps,

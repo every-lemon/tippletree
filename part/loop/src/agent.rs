@@ -638,6 +638,19 @@ impl AgentLoop {
             .clone()
             .map(CheckpointStore::new)
             .unwrap_or_else(CheckpointStore::default_state);
+        let snapshot_config = tipple_config::load()
+            .map(|config| config.tools.snapshot)
+            .unwrap_or_default();
+        let snapshot_store = self
+            .config
+            .snapshot_dir
+            .clone()
+            .map(tipple_tools::SnapshotStore::new)
+            .unwrap_or_else(tipple_tools::SnapshotStore::default_state);
+        let snapshot_limits = tipple_tools::SnapshotLimits {
+            max_files: snapshot_config.max_files,
+            max_bytes: snapshot_config.max_bytes,
+        };
 
         let mut total_usage = TokenUsage::default();
         let mut total_cost = 0.0;
@@ -1308,6 +1321,7 @@ impl AgentLoop {
 
             let mut futures = Vec::new();
             let mut hook_results: Vec<(PendingToolCall, Execution, Vec<u64>)> = Vec::new();
+            let mut snapshot_notes: Vec<(String, String)> = Vec::new();
             for call in &pending_calls {
                 let registry = self.tools.clone();
                 let context = context.clone();
@@ -1395,6 +1409,19 @@ impl AgentLoop {
                             &path,
                         ) {
                             checkpoint_ids.push(record.id);
+                        }
+                    }
+                }
+                if snapshot_config.auto_before_risky && call.name == "shell" {
+                    let command = args.get("command").and_then(Value::as_str).unwrap_or("");
+                    if tipple_tools::is_risky_command(command) {
+                        if let Ok(meta) = snapshot_store.create(
+                            &self.cwd,
+                            &format!("before shell: {command}"),
+                            session_id_text.as_deref(),
+                            &snapshot_limits,
+                        ) {
+                            snapshot_notes.push((call.id.clone(), meta.id));
                         }
                     }
                 }
@@ -1600,6 +1627,17 @@ impl AgentLoop {
                                 output.content.push_str("[lsp diagnostics]\n");
                                 output.content.push_str(summary);
                             }
+                        }
+                        if let Some((_, snapshot)) = snapshot_notes
+                            .iter()
+                            .find(|(call_id, _)| call_id == &call.id)
+                        {
+                            if !output.content.trim().is_empty() {
+                                output.content.push_str("\n\n");
+                            }
+                            output.content.push_str(&format!(
+                                "[snapshot {snapshot}] workspace snapshot created before this command; restore with snapshot action restore id={snapshot}"
+                            ));
                         }
                         if let Some(checkpoint_id) = checkpoint_ids.last() {
                             output.display = output.display.with_checkpoint(*checkpoint_id);
@@ -3572,6 +3610,47 @@ mod tests {
             .messages
             .iter()
             .any(|message| message.role == Role::Tool));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn risky_shell_command_creates_snapshot_note() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-loop-snapshot-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("notes.txt"), "keep me\n").unwrap();
+        let snapshots = dir.join("snapshots");
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![
+                tool_events(
+                    "call_1",
+                    "shell",
+                    json!({"command": "rm -rf notes.txt"}),
+                ),
+                text_events("done"),
+            ],
+        ));
+        let registry = Arc::new(registry_with(&["shell"]));
+        let config = LoopConfig::new("model").with_snapshot_dir(&snapshots);
+        let agent = AgentLoop::new(provider, registry, config, dir.clone());
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("clean up")], cancel);
+        let outcome = handle.await.unwrap();
+        let _ = drain(&mut rx);
+        let tool_content = match &outcome.messages[2].content[0] {
+            Content::ToolResult { content, .. } => content.clone(),
+            other => panic!("unexpected content: {other:?}"),
+        };
+        assert!(tool_content.contains("[snapshot "));
+        assert!(tool_content.contains("snapshot action restore"));
+        let store = tipple_tools::SnapshotStore::new(&snapshots);
+        let snapshots = store.list();
+        assert_eq!(snapshots.len(), 1);
+        assert_eq!(snapshots[0].file_count, 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

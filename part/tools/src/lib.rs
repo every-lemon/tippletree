@@ -8,6 +8,7 @@ pub mod mcp;
 pub mod registry;
 pub mod rust_support;
 pub mod review;
+pub mod snapshot;
 pub mod types;
 pub mod util;
 
@@ -37,6 +38,9 @@ pub use lsp_support::{
 pub use rust_support::{
     detect_project, diagnostics_json, lsp_action, parse_cargo_messages, run_cargo,
     RustDiagnostic, RustProjectInfo,
+};
+pub use snapshot::{
+    is_risky_command, RestoreReport, SnapshotLimits, SnapshotMeta, SnapshotStore,
 };
 pub use review::{
     apply_choices, diff_hunks, preview_change, AutoApproveReviewer, ChangeReviewer, HunkChoice,
