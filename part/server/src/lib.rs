@@ -655,6 +655,7 @@ impl Server {
             "issue/comment" => RequestOutcome::Immediate(self.issue_comment(params).await),
             "issue/close" => RequestOutcome::Immediate(self.issue_close(params).await),
             "commit/scan" => RequestOutcome::Immediate(self.commit_scan(params)),
+            "commit/style" => RequestOutcome::Immediate(self.commit_style(params)),
             "commit/create" => RequestOutcome::Immediate(self.commit_create(params)),
             "jobs/list" => RequestOutcome::Immediate(self.jobs_list()),
             "jobs/kill" => RequestOutcome::Immediate(self.jobs_kill(params)),
@@ -1580,6 +1581,40 @@ impl Server {
             options.sign = true;
         }
         options
+    }
+
+    fn commit_style(&mut self, params: Value) -> Result<Value, RpcError> {
+        let cwd = self.issue_cwd(&params);
+        let limit = params
+            .get("limit")
+            .and_then(Value::as_u64)
+            .map(|value| value as usize)
+            .unwrap_or(0);
+        let style =
+            tipple_tools::learn_from_repo(&cwd, limit).map_err(|err| RpcError::new(-32000, err))?;
+        let suggestion = params
+            .get("paths")
+            .and_then(Value::as_array)
+            .map(|items| {
+                let paths: Vec<String> = items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect();
+                tipple_tools::suggest_subject(&paths, &style)
+            })
+            .or_else(|| {
+                params
+                    .get("suggest")
+                    .and_then(Value::as_bool)
+                    .filter(|value| *value)
+                    .map(|_| tipple_tools::suggest_subject(&[], &style))
+            });
+        serde_json::to_value(&serde_json::json!({
+            "style": style,
+            "suggestion": suggestion
+        }))
+        .map_err(|err| RpcError::new(-32000, format!("serialize commit style: {err}")))
     }
 
     fn commit_scan(&mut self, params: Value) -> Result<Value, RpcError> {

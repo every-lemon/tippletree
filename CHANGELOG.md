@@ -6,6 +6,13 @@ First release of TippleTree, a terminal coding agent.
 
 ### CLI
 
+- Commit style learning: `tipple commit-style [--limit n] [--suggest path...] [--write] [--json]`
+  analyses non-merge history for conventional commits, house prefixes (`Added
+  for`, `Changed for`, `Edited for`), subject length, capitalisation,
+  verb-first phrasing, bodies, and trailers; suggests a matching subject for
+  changed files and can write the learned template into `TIPPLE.md`
+  (`commit subject:`) so `tipple pr create` follows it; chat has
+  `/commit-style`, and the app-server exposes `commit/style`.
 - `tipple commit` with a built-in secret scan: blocks commits when the staged
   diff contains AWS keys, GitHub/Slack/Stripe/OpenAI/Anthropic/Google/npm
   tokens, JWTs, private key blocks, or high-entropy `password`/`token`/`secret`
