@@ -1519,6 +1519,8 @@ pub struct RemoteConfig {
     pub workspace: Option<String>,
     pub docker: DockerRemoteConfig,
     pub ssh: SshRemoteConfig,
+    pub ssh_profile: Option<String>,
+    pub ssh_profiles: BTreeMap<String, SshRemoteConfig>,
 }
 
 impl Default for RemoteConfig {
@@ -1528,6 +1530,36 @@ impl Default for RemoteConfig {
             workspace: None,
             docker: DockerRemoteConfig::default(),
             ssh: SshRemoteConfig::default(),
+            ssh_profile: None,
+            ssh_profiles: BTreeMap::new(),
+        }
+    }
+}
+
+impl RemoteConfig {
+    pub fn active_ssh(&self) -> Result<SshRemoteConfig, String> {
+        let name = self
+            .ssh_profile
+            .as_deref()
+            .map(str::trim)
+            .filter(|name| !name.is_empty());
+        match name {
+            Some(name) => self.ssh_profiles.get(name).cloned().ok_or_else(|| {
+                let available = self
+                    .ssh_profiles
+                    .keys()
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                if available.is_empty() {
+                    format!(
+                        "remote.ssh_profile `{name}` is not defined (no profiles under remote.ssh_profiles)"
+                    )
+                } else {
+                    format!("remote.ssh_profile `{name}` is not defined (available: {available})")
+                }
+            }),
+            None => Ok(self.ssh.clone()),
         }
     }
 }
@@ -2788,6 +2820,27 @@ tier = "quality"
             remote.ssh.options,
             vec!["-o".to_string(), "BatchMode=yes".to_string()]
         );
+    }
+
+    #[test]
+    fn ssh_profiles_resolve_and_report_missing_names() {
+        let config = crate::parse(
+            "[remote]\ntarget = \"ssh\"\nssh_profile = \"proxmox\"\n[remote.ssh_profiles.proxmox]\nhost = \"10.0.0.5\"\nuser = \"root\"\nremote_root = \"/opt/app\"\n[remote.ssh_profiles.laptop]\nhost = \"laptop.local\"\n",
+            Path::new("config.toml"),
+        )
+        .unwrap();
+        let active = config.remote.active_ssh().unwrap();
+        assert_eq!(active.host.as_deref(), Some("10.0.0.5"));
+        assert_eq!(active.user.as_deref(), Some("root"));
+        assert_eq!(active.remote_root, "/opt/app");
+        let mut broken = config.remote.clone();
+        broken.ssh_profile = Some("missing".to_string());
+        let message = broken.active_ssh().unwrap_err();
+        assert!(
+            message.contains("remote.ssh_profile `missing`"),
+            "{message}"
+        );
+        assert!(message.contains("available: laptop, proxmox"), "{message}");
     }
 
     #[test]

@@ -1399,6 +1399,19 @@ Sync the workspace to the SSH remote root with rsync
 | `--cwd <CWD>` | Workspace directory (defaults to the working directory) |  |
 | `--json` | Emit the sync result as JSON |  |
 
+### `tipple remote copy`
+
+Copy files to or from the SSH host with scp
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--cwd <CWD>` | Workspace directory (defaults to the working directory) |  |
+| `--timeout-ms <TIMEOUT_MS>` | Timeout in milliseconds |  |
+| `--from` | Copy from the remote host to the local path |  |
+| `--json` | Emit the copy result as JSON |  |
+| `<SOURCE>` | Source path (remote path with --from) |  |
+| `<DESTINATION>` | Destination path (local path with --from) |  |
+
 ## `tipple bench`
 
 Benchmark models on your repo's eval tasks and pick a route per role

@@ -39,6 +39,7 @@ First release of TippleTree, a terminal coding agent.
   the related docs pages, and `tipple init` prints where to find them.
 
 ### CLI
+- SSH remote profiles and file copy: `[remote.ssh_profiles.<name>]` hosts selected by `remote.ssh_profile`, `tipple remote copy [--from] <source> <destination>` over `scp -r` with the active profile, and default `BatchMode=yes` plus `StrictHostKeyChecking=accept-new` connection options unless the user supplies their own.
 - Container sandbox per task: `.tippletree/environment.toml` defines a per-repository container (image, Dockerfile build, existing container, or docker compose service) with a workspace bind mount, env, mounts, network, and timeout; the `shell` tool runs commands in a task container started on first use and removed on drop, and `tipple container status|run [--cwd <dir>] [--timeout-ms <n>] [--json]` inspects the environment and runs one command inside it with a clean error when Docker or its daemon is unavailable.
 - Remote targets scrub the environment: `tipple remote` runners (`local`, `docker`, `devcontainer`, `ssh`) and `rsync` sync spawn their child processes with the same blocked-variable filter as the `shell` tool, so provider keys and tokens are not inherited.
 - Browser DevTools connect timeouts: the websocket client bounds the TCP connect and the HTTP upgrade handshake at five seconds each, so an endpoint that accepts the socket and never replies fails with `browser connection failed: timed out` or `browser handshake timed out` instead of hanging the browser tool.

@@ -1267,6 +1267,7 @@ tool automatically when `remote.target` is not `local`.
 | `tipple remote status [--cwd <dir>] [--json]` | print the configured target, workspace, docker/ssh/rsync availability, and detected devcontainer |
 | `tipple remote run [--target <t>] [--cwd <dir>] [--timeout-ms <n>] [--json] <command...>` | run one command on the target (`local`, `docker`, `devcontainer`, or `ssh`); exits with the command's exit code |
 | `tipple remote sync [--cwd <dir>] [--json]` | rsync the workspace to `remote.ssh.remote_root` over SSH |
+| `tipple remote copy [--cwd <dir>] [--timeout-ms <n>] [--from] [--json] <source> <destination>` | copy a file or directory to the SSH host with `scp -r`, or from it with `--from` |
 
 ```sh
 tipple remote status
@@ -1274,6 +1275,8 @@ tipple remote run --target local git status
 tipple remote run --target docker cargo test
 tipple remote run cargo test          # uses remote.target from config
 tipple remote sync
+tipple remote copy ./build/app.tar.gz releases/app.tar.gz
+tipple remote copy --from logs/test.log ./test.log
 ```
 
 Docker and devcontainer targets mount the host workspace at
@@ -1281,6 +1284,11 @@ Docker and devcontainer targets mount the host workspace at
 `workspaceFolder`; `remote.docker.container` uses `docker exec` in an existing
 container instead. SSH targets run `cd <remote_root>/<relative cwd> && bash -s`
 with the command on stdin; set `remote.ssh.sync = true` to rsync first.
+SSH connections default to `-o BatchMode=yes` and
+`-o StrictHostKeyChecking=accept-new` unless `remote.ssh.options` sets those
+options, `remote.ssh_profile` selects a named `[remote.ssh_profiles.<name>]`
+host profile, and `remote copy` resolves relative remote paths under
+`remote_root`.
 Commands are one-shot, so the persistent shell session is not used for remote
 targets. Each subcommand accepts `--json`: status emits the fields above, run
 emits `target`, `output`, `exit_code`, and `timed_out`, and sync emits
@@ -2263,6 +2271,7 @@ defaults (theme, default provider/model, tool permissions, providers).
 | `tipple config profile off [--global]` | clear the project or global profile selection |
 | `tipple config profile set <name> <key> <value>` | validate and set a scalar key inside a profile |
 | `tipple config profile delete <name>` | delete a saved profile |
+| `tipple remote status\|run\|sync\|copy` | show the remote target and tool availability, run a command in Docker/devcontainer/SSH, sync the workspace over SSH, or copy files with `scp` |
 | `tipple remote status\|run\|sync` | show the remote target and tool availability, run a command in Docker/devcontainer/SSH, or sync the workspace over SSH |
 | `tipple container status\|run` | show the repository container environment and run a command in a task container defined by `.tippletree/environment.toml` |
 | `tipple search <query>` | search code semantically with the local chunk index; `--rebuild`, `--cwd`, `--limit`, `--json` |
