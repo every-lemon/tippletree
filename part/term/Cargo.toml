@@ -6,4 +6,6 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+base64 = "0.22"
+flate2 = "1"
 libc = "0.2"

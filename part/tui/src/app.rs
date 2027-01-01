@@ -618,6 +618,7 @@ fn event_loop(terminal: &mut TermBackend, guard: &mut TerminalGuard) -> io::Resu
     let mut last_title = String::new();
     loop {
         terminal.draw(|frame| ui::draw(frame, &mut state))?;
+        terminal.sync_graphics(state.image_placement.as_ref())?;
         let title = state.terminal_title();
         if title != last_title {
             let mut out = stdout();
