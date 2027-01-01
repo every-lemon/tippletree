@@ -71,6 +71,57 @@ pub async fn configured_index(index: Option<&str>) -> Result<MarketplaceIndex, S
     load_index_from(&source).await
 }
 
+pub fn configured_public_key(public_key: Option<&str>) -> Result<String, String> {
+    let key = match public_key.map(str::trim).filter(|value| !value.is_empty()) {
+        Some(key) => key.to_string(),
+        None => tipple_config::load()
+            .map_err(|err| format!("{err}"))?
+            .marketplace
+            .public_key
+            .unwrap_or_default(),
+    };
+    let key = key.trim().to_string();
+    if key.is_empty() {
+        return Err(
+            "no marketplace public key configured; set [marketplace] public_key in config.toml or pass --public-key"
+                .to_string(),
+        );
+    }
+    tipple_config::validate_public_key(&key)?;
+    Ok(key)
+}
+
+pub async fn marketplace_verify(
+    index: Option<&str>,
+    public_key: Option<&str>,
+    json: bool,
+) -> Output {
+    let public_key = match configured_public_key(public_key) {
+        Ok(key) => key,
+        Err(err) => return Output::error(format!("tipple plugins: {err}")),
+    };
+    let index = match configured_index(index).await {
+        Ok(index) => index,
+        Err(err) => return Output::error(format!("tipple plugins: {err}")),
+    };
+    match tipple_config::verify_index_signature(&index, &public_key) {
+        Ok(()) => {
+            if json {
+                let body = serde_json::json!({
+                    "verified": true,
+                    "entries": index.plugins.len(),
+                });
+                return Output::ok(format!("{body}\n"));
+            }
+            Output::ok(format!(
+                "verified marketplace index signatures ({} entries)\n",
+                index.plugins.len()
+            ))
+        }
+        Err(err) => Output::error(format!("tipple plugins: {err}")),
+    }
+}
+
 pub async fn marketplace_search(query: Option<&str>, index: Option<&str>, json: bool) -> Output {
     let index = match configured_index(index).await {
         Ok(index) => index,
@@ -99,6 +150,7 @@ mod tests {
             source: format!("https://example.test/{name}-{version}.tar.gz"),
             sha256: "b".repeat(64),
             tags: vec!["rust".to_string()],
+            signature: None,
         }
     }
 
@@ -123,5 +175,66 @@ mod tests {
         let missing = marketplace_search(None, Some("/nonexistent/index.json"), false).await;
         assert_eq!(missing.code, 1);
         assert!(missing.stderr.contains("cannot read marketplace index"));
+    }
+
+    #[tokio::test]
+    async fn verifies_signed_index_and_reports_bad_signatures() {
+        use ed25519_dalek::Signer;
+        let key = ed25519_dalek::SigningKey::from_bytes(&[7u8; 32]);
+        let public_key = hex::encode(key.verifying_key().to_bytes());
+        let mut index = MarketplaceIndex {
+            version: 1,
+            updated: "2027-01-01".to_string(),
+            plugins: vec![entry("rust-review", "1.0.0", "plugin")],
+            signature: None,
+        };
+        let payload = tipple_config::canonical_index_bytes(&index).unwrap();
+        index.signature = Some(hex::encode(key.sign(&payload).to_bytes()));
+        let path = std::env::temp_dir().join(format!(
+            "tipple-signed-marketplace-{}.json",
+            std::process::id()
+        ));
+        std::fs::write(&path, serde_json::to_string(&index).unwrap()).unwrap();
+        let source = path.display().to_string();
+        let output = marketplace_verify(Some(&source), Some(&public_key), true).await;
+        assert_eq!(output.code, 0, "{}", output.stderr);
+        assert!(
+            output.stdout.contains("\"verified\": true"),
+            "{}",
+            output.stdout
+        );
+
+        let mut tampered = index.clone();
+        tampered.plugins[0].version = "9.9.9".to_string();
+        std::fs::write(&path, serde_json::to_string(&tampered).unwrap()).unwrap();
+        let output = marketplace_verify(Some(&source), Some(&public_key), false).await;
+        assert_eq!(output.code, 1);
+        assert!(
+            output
+                .stderr
+                .contains("invalid ed25519 signature for marketplace index"),
+            "{}",
+            output.stderr
+        );
+
+        let mut unsigned = index.clone();
+        unsigned.signature = None;
+        std::fs::write(&path, serde_json::to_string(&unsigned).unwrap()).unwrap();
+        let output = marketplace_verify(Some(&source), Some(&public_key), false).await;
+        assert_eq!(output.code, 1);
+        assert!(
+            output.stderr.contains("missing a signature"),
+            "{}",
+            output.stderr
+        );
+
+        let output = marketplace_verify(Some(&source), Some("not-hex"), false).await;
+        assert_eq!(output.code, 1);
+        assert!(
+            output.stderr.contains("invalid ed25519 public key"),
+            "{}",
+            output.stderr
+        );
+        let _ = std::fs::remove_file(&path);
     }
 }

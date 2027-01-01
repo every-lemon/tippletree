@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use std::fs;
 
+use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
 
 use crate::plugins::validate_extension_name;
@@ -12,11 +13,15 @@ pub const MARKETPLACE_KINDS: &[&str] = &["plugin", "skill", "theme"];
 #[serde(default)]
 pub struct MarketplaceConfig {
     pub index: Option<String>,
+    pub public_key: Option<String>,
 }
 
 impl Default for MarketplaceConfig {
     fn default() -> Self {
-        Self { index: None }
+        Self {
+            index: None,
+            public_key: None,
+        }
     }
 }
 
@@ -35,6 +40,8 @@ pub struct MarketplaceEntry {
     pub sha256: String,
     #[serde(default)]
     pub tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<String>,
 }
 
 fn default_kind() -> String {
@@ -60,6 +67,8 @@ pub struct MarketplaceIndex {
     pub version: u32,
     pub updated: String,
     pub plugins: Vec<MarketplaceEntry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<String>,
 }
 
 impl Default for MarketplaceIndex {
@@ -68,6 +77,7 @@ impl Default for MarketplaceIndex {
             version: MARKETPLACE_INDEX_VERSION,
             updated: String::new(),
             plugins: Vec::new(),
+            signature: None,
         }
     }
 }
@@ -130,6 +140,107 @@ pub fn validate_entry(entry: &MarketplaceEntry, label: &str) -> Result<(), Strin
             "marketplace index {label}: `{}` has an invalid sha256 (want 64 hex characters)",
             entry.name
         ));
+    }
+    Ok(())
+}
+
+pub fn canonical_entry_bytes(entry: &MarketplaceEntry) -> Result<Vec<u8>, String> {
+    let mut unsigned = entry.clone();
+    unsigned.signature = None;
+    serde_json::to_vec(&unsigned)
+        .map_err(|err| format!("cannot serialize marketplace entry `{}`: {err}", entry.name))
+}
+
+pub fn canonical_index_bytes(index: &MarketplaceIndex) -> Result<Vec<u8>, String> {
+    let mut unsigned = index.clone();
+    unsigned.signature = None;
+    serde_json::to_vec(&unsigned)
+        .map_err(|err| format!("cannot serialize marketplace index: {err}"))
+}
+
+fn decode_hex_field(value: &str, expected_len: usize, label: &str) -> Result<Vec<u8>, String> {
+    let trimmed = value.trim();
+    let trimmed = trimmed.strip_prefix("0x").unwrap_or(trimmed);
+    if trimmed.len() != expected_len * 2 {
+        return Err(format!(
+            "invalid ed25519 {label}: expected {} hex characters, got {}",
+            expected_len * 2,
+            trimmed.len()
+        ));
+    }
+    hex::decode(trimmed).map_err(|_| format!("invalid ed25519 {label}: expected hex characters"))
+}
+
+pub fn validate_public_key(public_key: &str) -> Result<(), String> {
+    let bytes = decode_hex_field(public_key, 32, "public key")?;
+    let mut key = [0u8; 32];
+    key.copy_from_slice(&bytes);
+    VerifyingKey::from_bytes(&key)
+        .map(|_| ())
+        .map_err(|err| format!("invalid ed25519 public key: {err}"))
+}
+
+pub fn verify_ed25519_signature(
+    public_key: &str,
+    message: &[u8],
+    signature: &str,
+    label: &str,
+) -> Result<(), String> {
+    let key_bytes = decode_hex_field(public_key, 32, "public key")?;
+    let mut key = [0u8; 32];
+    key.copy_from_slice(&key_bytes);
+    let verifying_key = VerifyingKey::from_bytes(&key)
+        .map_err(|err| format!("invalid ed25519 public key: {err}"))?;
+    let signature_bytes = decode_hex_field(signature, 64, "signature")?;
+    let mut raw_signature = [0u8; 64];
+    raw_signature.copy_from_slice(&signature_bytes);
+    let signature = Signature::from_bytes(&raw_signature);
+    verifying_key
+        .verify_strict(message, &signature)
+        .map_err(|_| format!("invalid ed25519 signature for {label}"))
+}
+
+pub fn verify_index_signature(index: &MarketplaceIndex, public_key: &str) -> Result<(), String> {
+    if public_key.trim().is_empty() {
+        return Err("marketplace public key is empty".to_string());
+    }
+    validate_public_key(public_key)?;
+    let index_signature = index
+        .signature
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    if let Some(signature) = index_signature {
+        let payload = canonical_index_bytes(index)?;
+        verify_ed25519_signature(public_key, &payload, signature, "marketplace index")?;
+    }
+    let mut signed_entries = 0usize;
+    for entry in &index.plugins {
+        let signature = entry
+            .signature
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty());
+        if let Some(signature) = signature {
+            let payload = canonical_entry_bytes(entry)?;
+            verify_ed25519_signature(
+                public_key,
+                &payload,
+                signature,
+                &format!("marketplace entry `{}`", entry.name),
+            )?;
+            signed_entries += 1;
+        } else if index_signature.is_none() {
+            return Err(format!(
+                "marketplace entry `{}` is missing a signature and the index is not signed",
+                entry.name
+            ));
+        }
+    }
+    if index_signature.is_none() && signed_entries == 0 {
+        return Err(
+            "marketplace index is missing a signature for the configured public key".to_string(),
+        );
     }
     Ok(())
 }
@@ -241,6 +352,7 @@ mod tests {
                     source: "https://example.test/rust-review-1.0.0.tar.gz".to_string(),
                     sha256: "a".repeat(64),
                     tags: vec!["rust".to_string(), "review".to_string()],
+                    signature: None,
                 },
                 MarketplaceEntry {
                     name: "commit-style".to_string(),
@@ -251,8 +363,10 @@ mod tests {
                     source: "https://example.test/commit-style-0.2.0.tar.gz".to_string(),
                     sha256: String::new(),
                     tags: vec!["git".to_string()],
+                    signature: None,
                 },
             ],
+            signature: None,
         }
     }
 
@@ -360,5 +474,84 @@ mod tests {
         let missing = load_index_file(std::path::Path::new("/nonexistent/index.json")).unwrap_err();
         assert!(missing.contains("cannot read marketplace index"));
         let _ = fs::remove_file(&path);
+    }
+
+    fn signing_key() -> ed25519_dalek::SigningKey {
+        use ed25519_dalek::SigningKey;
+        SigningKey::from_bytes(&[7u8; 32])
+    }
+
+    fn public_key_hex(key: &ed25519_dalek::SigningKey) -> String {
+        hex::encode(key.verifying_key().to_bytes())
+    }
+
+    fn sign_index(index: &mut MarketplaceIndex, key: &ed25519_dalek::SigningKey) {
+        use ed25519_dalek::Signer;
+        let payload = canonical_index_bytes(index).unwrap();
+        index.signature = Some(hex::encode(key.sign(&payload).to_bytes()));
+    }
+
+    #[test]
+    fn verifies_signed_index_and_rejects_tampering() {
+        let key = signing_key();
+        let public_key = public_key_hex(&key);
+        assert_eq!(public_key.len(), 64);
+        validate_public_key(&public_key).unwrap();
+        let mut index = sample_index();
+        sign_index(&mut index, &key);
+        verify_index_signature(&index, &public_key).unwrap();
+
+        let mut tampered = index.clone();
+        tampered.plugins[0].description = "changed".to_string();
+        let error = verify_index_signature(&tampered, &public_key).unwrap_err();
+        assert!(
+            error.contains("invalid ed25519 signature for marketplace index"),
+            "{error}"
+        );
+
+        let mut missing = index.clone();
+        missing.signature = None;
+        let error = verify_index_signature(&missing, &public_key).unwrap_err();
+        assert!(error.contains("missing a signature"), "{error}");
+
+        let mut bad = index.clone();
+        bad.signature = Some("00".repeat(64));
+        let error = verify_index_signature(&bad, &public_key).unwrap_err();
+        assert!(
+            error.contains("invalid ed25519 signature for marketplace index"),
+            "{error}"
+        );
+        assert!(validate_public_key("abcd")
+            .unwrap_err()
+            .contains("expected 64 hex characters"));
+    }
+
+    #[test]
+    fn verifies_per_entry_signatures_and_rejects_unsigned_entries() {
+        use ed25519_dalek::Signer;
+        let key = signing_key();
+        let public_key = public_key_hex(&key);
+        let mut index = sample_index();
+        for entry in &mut index.plugins {
+            let payload = canonical_entry_bytes(entry).unwrap();
+            entry.signature = Some(hex::encode(key.sign(&payload).to_bytes()));
+        }
+        verify_index_signature(&index, &public_key).unwrap();
+
+        let mut tampered = index.clone();
+        tampered.plugins[1].version = "9.9.9".to_string();
+        let error = verify_index_signature(&tampered, &public_key).unwrap_err();
+        assert!(
+            error.contains("invalid ed25519 signature for marketplace entry `commit-style`"),
+            "{error}"
+        );
+
+        let mut unsigned = index.clone();
+        unsigned.plugins[0].signature = None;
+        let error = verify_index_signature(&unsigned, &public_key).unwrap_err();
+        assert!(
+            error.contains("entry `rust-review` is missing a signature"),
+            "{error}"
+        );
     }
 }

@@ -1330,6 +1330,16 @@ Search the plugin marketplace index
 | `--index <INDEX>` | Marketplace index path or URL (overrides [marketplace] index) |  |
 | `--json` | Print the matching entries as JSON |  |
 
+### `tipple plugins verify`
+
+Verify marketplace index signatures
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--index <INDEX>` | Marketplace index path or URL (overrides [marketplace] index) |  |
+| `--public-key <PUBLIC_KEY>` | Ed25519 public key in hex (overrides [marketplace] public_key) |  |
+| `--json` | Print the verification result as JSON |  |
+
 ### `tipple plugins update`
 
 Update installed plugins from the marketplace index
