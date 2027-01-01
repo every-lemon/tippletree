@@ -25,7 +25,7 @@
 | `assets/brand/tippletree-icon.svg` | Square icon-only mark: app icon, favicon, avatars, widgets |
 | `assets/brand/tippletree-mono.svg` | Monochrome horizontal lockup in Snow on transparent: dark terminals, dark UI |
 | `assets/brand/tippletree-terminal.txt` | Terminal mark in plain (no colour) and ANSI 24-bit colour variants |
-| `assets/brand/preview-*.png` | Rasterised previews of the above (`preview-brand-sheet.png` is the overview, `preview-candidates.png` the A/B/C selection sheet) |
+| `assets/brand/preview-*.png` | Rasterised previews of the above (`preview-brand-sheet.png` is the overview, `preview-candidates.png` the A/B/C concept sheet) |
 
 Every SVG is hand-written. The mark is flat filled shapes in two greens; the
 wordmark is live text in a system sans stack, so there are no embedded fonts,
@@ -33,13 +33,39 @@ gradients, or rasters.
 
 ## Mark construction
 
-- Canopy: six round light bulbs in a 1-2-3 cone (one bulb, two below, three
-  below that) in Canopy Green. Each bulb is a circle with a small rounded neck
-  at its base, so the cluster reads as bulbs rather than dots.
-- Trunk: one short rounded bar in Deep Canopy beneath the cone.
-- The silhouette is a tree of bulbs — the "tip tree" / idea tree. Flat, no
-  outlines, gradients, or glow; it stays legible at 16 px and collapses to a
-  single Snow colour in the monochrome variant.
+- Canopy: six plain circles (light bulbs) in a 1-2-3 cone — one top, two
+  middle, three bottom — in Canopy Green. No necks, bases, rays, or outlines.
+- Trunk: one short rounded bar in Deep Canopy tucked beneath the bottom-centre
+  bulb.
+- The silhouette is a tree of bulbs — the "tip tree". It stays legible at
+  16 px and flattens to a single Snow colour in the monochrome variant.
+
+### How this mark was designed
+
+Built with the logo-design discipline skill (brief → concepts → audit → tests):
+
+- **Brief assumptions**: 256×256 symbol canvas, developer audience, adjectives
+  grounded / clever / warm / dependable / botanical; owner constraints (cone
+  of plain-circle bulbs on a trunk, green-only palette).
+- **Geometry**: 4-unit grid. Bulbs are r = 28 (diameter 56) at centres
+  (128,48), (94,103), (162,103), (60,158), (128,158), (196,158): 68-unit
+  horizontal pitch (12-unit gaps) and 55-unit row pitch, leaving an 8.7-unit
+  diagonal gap between tiers. Trunk is a 20×64 rounded bar (r = 10) at y = 168.
+- **Optical corrections**: the mark is lifted 2 units above geometric centre
+  (top margin 20, bottom margin 24) so it sits evenly on a baseline; the row
+  pitch was opened from 52 to 55 units so adjacent tiers keep a clear gap at
+  16 px instead of merging; the trunk starts 18 units behind the bottom-centre
+  bulb's centre line so it reads as one continuous trunk from the crown.
+- **One idea, two greys of green**: the canopy carries the colour; the trunk in
+  Deep Canopy recedes so the bulbs stay the focus, and everything flattens to
+  one colour for reversed/mono use.
+- **Tests**: skill `svg_audit.py` reported no issues (100/100, 1 colour, 0
+  gradients); 16 px pixel test checked on light and dark; concept sheet
+  `preview-candidates.png` shows the three built directions (A six-bulb cone,
+  B graded cone, C ten-bulb tipi) with A recommended.
+- **Deliberate deviation**: the wordmark stays live `<text>` in a system sans
+  stack because the owner asked for a system font stack and zero embedded
+  fonts, rather than outlined letterforms.
 
 ## Wordmark
 
@@ -69,7 +95,7 @@ not add new hues for brand assets.
 ## Clear space and minimum size
 
 - Clear space: keep at least 24 units (about one bulb diameter, one fifth of
-  the mark's height) free on every side of the lockup or icon.
+  the mark's height at 256) free on every side of the lockup or icon.
 - Minimum size for the horizontal lockup: 160 px wide on screen, 32 mm in
   print. Below that, switch to the icon-only mark.
 - Minimum size for the icon: 16 px (favicon size; the bulb cone and trunk still
