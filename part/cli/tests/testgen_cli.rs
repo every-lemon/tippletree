@@ -41,7 +41,7 @@ fn write_fixture(root: &Path) {
     .unwrap();
     fs::write(
         root.join("work").join("coverage.json"),
-        r#"{"totals":{"percent_covered":50.0},"files":{"src/low.py":{"missing_lines":[3,4,9],"summary":{"percent_covered":20.0,"missing_lines":3}},"src/high.py":{"missing_lines":[2],"summary":{"percent_covered":80.0,"missing_lines":1}},"tests/low_test.py":{"missing_lines":[1,2,3,4,5],"summary":{"percent_covered":0.0,"missing_lines":5}}}}"#,
+        r#"{"totals":{"percent_covered":50.0},"files":{"src/low.py":{"missing_lines":[3,4,9],"summary":{"percent_covered":20.0,"missing_lines":3,"covered_lines":1,"num_statements":4}},"src/high.py":{"missing_lines":[2],"summary":{"percent_covered":80.0,"missing_lines":1,"covered_lines":4,"num_statements":5}},"tests/low_test.py":{"missing_lines":[1,2,3,4,5],"summary":{"percent_covered":0.0,"missing_lines":5,"covered_lines":0,"num_statements":5}}}}"#,
     )
     .unwrap();
 }
@@ -55,7 +55,7 @@ fn testgen_dry_run_ranks_gaps_and_excludes_tests() {
     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
     assert!(output.status.success(), "stderr: {stderr}");
     assert!(
-        stdout.contains("coverage: 50.0% via custom coverage"),
+        stdout.contains("coverage: 50.0% via pytest coverage"),
         "{stdout}"
     );
     assert!(stdout.contains("src/low.py"), "{stdout}");
