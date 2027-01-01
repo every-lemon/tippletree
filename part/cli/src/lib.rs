@@ -6930,7 +6930,15 @@ fn policy_command(args: PolicyCheckArgs) -> Output {
                 .map(PathBuf::from)
                 .or_else(|| std::env::current_dir().ok())
                 .unwrap_or_else(|| PathBuf::from("."));
-            let evaluation = rules.evaluate(parsed, &target, &workspace);
+            let mut evaluation = rules.evaluate(parsed, &target, &workspace);
+            if parsed == tipple_sandbox::PolicyAction::Exec
+                && evaluation.decision.is_none()
+                && config.policy.shell_allowlist_mode
+            {
+                let allowlist =
+                    tipple_sandbox::ShellAllowlist::new(true, &config.policy.shell_allowlist);
+                evaluation = allowlist.evaluate(&target);
+            }
             if json {
                 let body = serde_json::json!({
                     "action": evaluation.action.label(),
