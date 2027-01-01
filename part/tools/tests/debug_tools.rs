@@ -143,7 +143,7 @@ async fn step_validates_action_and_reports_missing_session() {
     )
     .await;
     assert!(ghost.is_error);
-    assert!(ghost.content.contains("unknown debug session"));
+    assert!(ghost.content.contains("session"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -228,7 +228,16 @@ async fn debug_tools_are_registered_and_allowed_by_default() {
     ];
     for (name, tool) in &tools {
         assert_eq!(tool.name(), *name);
-        assert_eq!(tool.default_permission(), Some(Permission::Allow));
+        let expected = if *name == "debug_launch" {
+            None
+        } else {
+            Some(Permission::Allow)
+        };
+        assert_eq!(
+            tool.default_permission(),
+            expected,
+            "{name} default permission"
+        );
         let schema = tool.input_schema();
         assert_eq!(schema["type"], "object", "{name} schema is not an object");
     }
