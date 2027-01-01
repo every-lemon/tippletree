@@ -134,9 +134,18 @@ providers, tool registry, sessions, and permission checks as `tipple run`;
 sessions, and `--demo` selects the offline demo provider. The command exits
 cleanly when stdin closes.
 
+With `--web`, the same app-server is exposed through an authenticated local
+HTTP bridge and an embedded browser client; print the tokened URL from
+stderr and open `/ui` in a browser. It binds `127.0.0.1:8787` by default,
+accepts `--host`, `--port`, and `--token`, and streams turn events over SSE.
+See [web-ui.md](web-ui.md) for the screens, HTTP routes, and exposure rules
+when binding `--host 0.0.0.0`.
+
 ```sh
 tipple serve --cwd /repo --model gpt-5 --agent general
 tipple --demo serve
+tipple serve --web --port 8790
+tipple --demo serve --web --port 0
 ```
 
 A minimal newline-delimited JSON client:
@@ -178,9 +187,11 @@ proc.wait()
 ```
 
 When a tool needs approval the server sends a `permission/request` and waits
-for `allow_once`, `always`, or `deny`; nothing is auto-allowed. See
+for `allow_once`, `always`, or `deny`; nothing is auto-allowed. Review mode
+sends `review/request` with hunk choices; `workspace/diff` and `jobs/list`
+back the web client's Changes and Jobs panels. See
 [server-protocol.md](server-protocol.md) for the full method and notification
-reference.
+reference and [web-ui.md](web-ui.md) for the browser client.
 
 ## HTML transcript export
 

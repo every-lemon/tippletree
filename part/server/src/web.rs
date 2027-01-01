@@ -1,0 +1,907 @@
+use std::collections::HashMap;
+use std::io;
+use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde_json::{json, Value};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{broadcast, mpsc, oneshot};
+use tokio::task::JoinHandle;
+
+use crate::{serve_with, ServeOptions};
+
+const WEB_UI: &str = include_str!("web_ui.html");
+const FAVICON: &str = include_str!("../../../assets/brand/tippletree-icon.svg");
+const MAX_HEADER_LINE: usize = 16 * 1024;
+const MAX_HEADERS: usize = 128;
+const MAX_BODY: usize = 32 * 1024 * 1024;
+
+pub struct WebHandle {
+    pub addr: SocketAddr,
+    pub token: String,
+    pub task: JoinHandle<io::Result<()>>,
+}
+
+impl WebHandle {
+    pub fn url(&self) -> String {
+        format!("http://{}/ui?token={}", self.addr, self.token)
+    }
+}
+
+pub fn generate_token() -> String {
+    let mut bytes = [0u8; 24];
+    if let Ok(mut file) = std::fs::File::open("/dev/urandom") {
+        use std::io::Read;
+        if file.read_exact(&mut bytes).is_ok() {
+            return bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+        }
+    }
+    let mut state = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos() as u64)
+        .unwrap_or(0)
+        ^ (std::process::id() as u64).rotate_left(17)
+        ^ (&bytes as *const _ as u64);
+    let mut token = String::with_capacity(48);
+    for _ in 0..6 {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        token.push_str(&format!("{state:016x}"));
+    }
+    token
+}
+
+pub async fn bind_web(
+    host: &str,
+    port: u16,
+    token: String,
+    options: ServeOptions,
+) -> io::Result<WebHandle> {
+    let listener = TcpListener::bind((host, port)).await?;
+    let addr = listener.local_addr()?;
+    let token_for_task = token.clone();
+    let task = tokio::spawn(async move { serve_web_with(listener, token_for_task, options).await });
+    Ok(WebHandle { addr, token, task })
+}
+
+pub async fn serve_web_with(
+    listener: TcpListener,
+    token: String,
+    options: ServeOptions,
+) -> io::Result<()> {
+    let status = json!({
+        "name": "TippleTree",
+        "version": env!("CARGO_PKG_VERSION"),
+        "provider": options.config.general.default_provider,
+        "model": options.config.general.default_model,
+    });
+    let bridge = Arc::new(Bridge::start(token, status, options)?);
+    loop {
+        let (stream, _) = listener.accept().await?;
+        let bridge = bridge.clone();
+        tokio::spawn(async move {
+            let _ = handle_connection(stream, bridge).await;
+        });
+    }
+}
+
+struct Bridge {
+    token: String,
+    status: Value,
+    in_tx: mpsc::UnboundedSender<String>,
+    events: broadcast::Sender<Value>,
+    pending: Arc<Mutex<HashMap<String, oneshot::Sender<Value>>>>,
+    next_id: AtomicU64,
+}
+
+impl Bridge {
+    fn start(token: String, status: Value, options: ServeOptions) -> io::Result<Self> {
+        let (in_tx, mut in_rx) = mpsc::unbounded_channel::<String>();
+        let (server_io, bridge_io) = tokio::io::duplex(1024 * 1024);
+        let (server_read, server_write) = tokio::io::split(server_io);
+        tokio::spawn(async move {
+            let _ = serve_with(server_read, server_write, options).await;
+        });
+        let (bridge_read, mut bridge_write) = tokio::io::split(bridge_io);
+        tokio::spawn(async move {
+            while let Some(line) = in_rx.recv().await {
+                if bridge_write.write_all(line.as_bytes()).await.is_err() {
+                    break;
+                }
+                if bridge_write.write_all(b"\n").await.is_err() {
+                    break;
+                }
+                if bridge_write.flush().await.is_err() {
+                    break;
+                }
+            }
+        });
+        let (events, _) = broadcast::channel::<Value>(1024);
+        let events_for_reader = events.clone();
+        let pending = Arc::new(Mutex::new(HashMap::<String, oneshot::Sender<Value>>::new()));
+        let pending_for_reader = pending.clone();
+        tokio::spawn(async move {
+            let mut reader = BufReader::new(bridge_read);
+            let mut line = String::new();
+            loop {
+                line.clear();
+                match reader.read_line(&mut line).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {}
+                }
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let Ok(value) = serde_json::from_str::<Value>(trimmed) else {
+                    continue;
+                };
+                if value.get("method").is_none() {
+                    if let Some(id) = value.get("id") {
+                        let key = id_key(id);
+                        if let Some(tx) = pending_for_reader.lock().unwrap().remove(&key) {
+                            let _ = tx.send(value);
+                            continue;
+                        }
+                    }
+                }
+                let _ = events_for_reader.send(value);
+            }
+        });
+        Ok(Self {
+            token,
+            status,
+            in_tx,
+            events,
+            pending,
+            next_id: AtomicU64::new(1),
+        })
+    }
+
+    fn send_line(&self, value: &Value) -> io::Result<()> {
+        self.in_tx
+            .send(value.to_string())
+            .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "app-server closed"))
+    }
+
+    async fn request(&self, method: &str, params: Value) -> io::Result<Value> {
+        let id = Value::String(format!(
+            "web-{}",
+            self.next_id.fetch_add(1, Ordering::SeqCst)
+        ));
+        let message = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": method,
+            "params": params,
+        });
+        let (tx, rx) = oneshot::channel();
+        self.pending
+            .lock()
+            .unwrap()
+            .insert(id_key(&id), tx);
+        self.send_line(&message)?;
+        rx.await
+            .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "app-server closed"))
+    }
+
+    async fn rpc(&self, message: Value) -> io::Result<Option<Value>> {
+        let has_method = message.get("method").and_then(Value::as_str).is_some();
+        if !has_method {
+            self.send_line(&message)?;
+            return Ok(None);
+        }
+        let id = match message.get("id") {
+            Some(id) => id.clone(),
+            None => {
+                self.send_line(&message)?;
+                return Ok(None);
+            }
+        };
+        let (tx, rx) = oneshot::channel();
+        self.pending
+            .lock()
+            .unwrap()
+            .insert(id_key(&id), tx);
+        self.send_line(&message)?;
+        let response = rx
+            .await
+            .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "app-server closed"))?;
+        Ok(Some(response))
+    }
+}
+
+fn id_key(id: &Value) -> String {
+    serde_json::to_string(id).unwrap_or_else(|_| "null".to_string())
+}
+
+struct HttpRequest {
+    method: String,
+    path: String,
+    query: HashMap<String, String>,
+    headers: HashMap<String, String>,
+    body: Vec<u8>,
+}
+
+impl HttpRequest {
+    fn body_json(&self) -> Option<Value> {
+        serde_json::from_slice(&self.body).ok()
+    }
+
+}
+
+async fn read_request(reader: &mut BufReader<tokio::net::tcp::OwnedReadHalf>) -> io::Result<HttpRequest> {
+    let mut request_line = String::new();
+    let read = reader.read_line(&mut request_line).await?;
+    if read == 0 || request_line.len() > MAX_HEADER_LINE {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid request"));
+    }
+    let mut parts = request_line.trim_end_matches(['\r', '\n']).split_whitespace();
+    let method = parts.next().unwrap_or("").to_string();
+    let target = parts.next().unwrap_or("/").to_string();
+    if method.is_empty() {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "missing method"));
+    }
+    let mut headers = HashMap::new();
+    for _ in 0..MAX_HEADERS {
+        let mut line = String::new();
+        let count = reader.read_line(&mut line).await?;
+        if count == 0 {
+            break;
+        }
+        if line.len() > MAX_HEADER_LINE {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "header too long"));
+        }
+        let trimmed = line.trim_end_matches(['\r', '\n']);
+        if trimmed.is_empty() {
+            break;
+        }
+        if let Some((name, value)) = trimmed.split_once(':') {
+            headers.insert(name.trim().to_ascii_lowercase(), value.trim().to_string());
+        }
+    }
+    let length = headers
+        .get("content-length")
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(0);
+    if length > MAX_BODY {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, "body too large"));
+    }
+    let mut body = vec![0u8; length];
+    if length > 0 {
+        reader.read_exact(&mut body).await?;
+    }
+    let (path, query) = match target.split_once('?') {
+        Some((path, query)) => (path.to_string(), parse_query(query)),
+        None => (target, HashMap::new()),
+    };
+    Ok(HttpRequest {
+        method,
+        path,
+        query,
+        headers,
+        body,
+    })
+}
+
+fn parse_query(query: &str) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    for pair in query.split('&') {
+        if pair.is_empty() {
+            continue;
+        }
+        let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
+        map.insert(percent_decode(key), percent_decode(value));
+    }
+    map
+}
+
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'%' if index + 2 < bytes.len() => {
+                let hex = std::str::from_utf8(&bytes[index + 1..index + 3]).ok();
+                if let Some(byte) = hex.and_then(|hex| u8::from_str_radix(hex, 16).ok()) {
+                    out.push(byte);
+                    index += 3;
+                } else {
+                    out.push(bytes[index]);
+                    index += 1;
+                }
+            }
+            b'+' => {
+                out.push(b' ');
+                index += 1;
+            }
+            byte => {
+                out.push(byte);
+                index += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn token_equal(candidate: &str, expected: &str) -> bool {
+    let left = candidate.as_bytes();
+    let right = expected.as_bytes();
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (a, b) in left.iter().zip(right.iter()) {
+        diff |= a ^ b;
+    }
+    diff == 0
+}
+
+fn request_token(req: &HttpRequest) -> Option<String> {
+    if let Some(value) = req.query.get("token") {
+        if !value.is_empty() {
+            return Some(value.clone());
+        }
+    }
+    if let Some(value) = req.headers.get("x-tipple-token") {
+        if !value.is_empty() {
+            return Some(value.clone());
+        }
+    }
+    if let Some(value) = req.headers.get("authorization") {
+        if let Some(rest) = value.strip_prefix("Bearer ").or_else(|| value.strip_prefix("bearer ")) {
+            if !rest.is_empty() {
+                return Some(rest.trim().to_string());
+            }
+        }
+    }
+    if let Some(cookie) = req.headers.get("cookie") {
+        for pair in cookie.split(';') {
+            if let Some((name, value)) = pair.trim().split_once('=') {
+                if name == "tipple_token" && !value.is_empty() {
+                    return Some(value.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+fn authorized(req: &HttpRequest, token: &str) -> bool {
+    request_token(req)
+        .map(|candidate| token_equal(&candidate, token))
+        .unwrap_or(false)
+}
+
+async fn handle_connection(stream: TcpStream, bridge: Arc<Bridge>) -> io::Result<()> {
+    let (read_half, mut writer) = stream.into_split();
+    let mut reader = BufReader::new(read_half);
+    let req = match read_request(&mut reader).await {
+        Ok(req) => req,
+        Err(_) => return Ok(()),
+    };
+    let path = req.path.as_str();
+    if path == "/api/events" && req.method == "GET" {
+        if !authorized(&req, &bridge.token) {
+            return write_json(&mut writer, 401, json!({"error": "unauthorized"})).await;
+        }
+        return stream_sse(&mut writer, &bridge).await;
+    }
+    if path == "/ui" || path == "/ui/" || path == "/index.html" {
+        if req.method != "GET" {
+            return write_json(&mut writer, 405, json!({"error": "method not allowed"})).await;
+        }
+        return write_response(
+            &mut writer,
+            200,
+            "text/html; charset=utf-8",
+            &[("Cache-Control", "no-store")],
+            WEB_UI.as_bytes(),
+        )
+        .await;
+    }
+    if path == "/" && req.method == "GET" {
+        return write_response(
+            &mut writer,
+            302,
+            "text/plain; charset=utf-8",
+            &[("Location", "/ui")],
+            b"",
+        )
+        .await;
+    }
+    if path == "/favicon.ico" && req.method == "GET" {
+        return write_response(
+            &mut writer,
+            200,
+            "image/svg+xml",
+            &[("Cache-Control", "public, max-age=86400")],
+            FAVICON.as_bytes(),
+        )
+        .await;
+    }
+    if path == "/api/health" && req.method == "GET" {
+        if !authorized(&req, &bridge.token) {
+            return write_json(&mut writer, 401, json!({"error": "unauthorized"})).await;
+        }
+        return write_json(&mut writer, 200, bridge.status.clone()).await;
+    }
+    if path == "/api/login" && req.method == "POST" {
+        let candidate = req
+            .body_json()
+            .and_then(|body| body.get("token").and_then(Value::as_str).map(str::to_string))
+            .or_else(|| req.query.get("token").cloned())
+            .unwrap_or_default();
+        if token_equal(candidate.trim(), &bridge.token) {
+            return write_response(
+                &mut writer,
+                200,
+                "application/json",
+                &[(
+                    "Set-Cookie",
+                    &format!("tipple_token={}; HttpOnly; SameSite=Strict; Path=/", bridge.token),
+                )],
+                br#"{"ok":true}"#,
+            )
+            .await;
+        }
+        return write_json(&mut writer, 401, json!({"error": "invalid token"})).await;
+    }
+    if path == "/api/rpc" && req.method == "POST" {
+        if !authorized(&req, &bridge.token) {
+            return write_json(&mut writer, 401, json!({"error": "unauthorized"})).await;
+        }
+        let Some(message) = req.body_json() else {
+            return write_json(&mut writer, 400, json!({"error": "invalid json"})).await;
+        };
+        match bridge.rpc(message).await {
+            Ok(Some(response)) => return write_json(&mut writer, 200, response).await,
+            Ok(None) => return write_json(&mut writer, 202, json!({"ok": true})).await,
+            Err(err) => {
+                return write_json(
+                    &mut writer,
+                    502,
+                    json!({"error": format!("app-server error: {err}")}),
+                )
+                .await
+            }
+        }
+    }
+    if path == "/api/permission" && req.method == "POST" {
+        if !authorized(&req, &bridge.token) {
+            return write_json(&mut writer, 401, json!({"error": "unauthorized"})).await;
+        }
+        let Some(body) = req.body_json() else {
+            return write_json(&mut writer, 400, json!({"error": "invalid json"})).await;
+        };
+        let id = body
+            .get("id")
+            .or_else(|| body.get("requestId"))
+            .cloned()
+            .unwrap_or(Value::Null);
+        let result = body
+            .get("result")
+            .or_else(|| body.get("decision"))
+            .cloned()
+            .unwrap_or_else(|| json!("deny"));
+        let response = json!({"jsonrpc": "2.0", "id": id, "result": result});
+        if let Err(err) = bridge.send_line(&response) {
+            return write_json(&mut writer, 502, json!({"error": err.to_string()})).await;
+        }
+        return write_json(&mut writer, 200, json!({"ok": true})).await;
+    }
+    if path == "/api/review" && req.method == "POST" {
+        if !authorized(&req, &bridge.token) {
+            return write_json(&mut writer, 401, json!({"error": "unauthorized"})).await;
+        }
+        let Some(body) = req.body_json() else {
+            return write_json(&mut writer, 400, json!({"error": "invalid json"})).await;
+        };
+        let id = body
+            .get("id")
+            .or_else(|| body.get("requestId"))
+            .cloned()
+            .unwrap_or(Value::Null);
+        let response = body.get("response").cloned().unwrap_or_else(|| json!({
+            "accepted": false,
+            "choices": []
+        }));
+        let message = json!({"jsonrpc": "2.0", "id": id, "result": response});
+        if let Err(err) = bridge.send_line(&message) {
+            return write_json(&mut writer, 502, json!({"error": err.to_string()})).await;
+        }
+        return write_json(&mut writer, 200, json!({"ok": true})).await;
+    }
+    if req.method == "GET" && path == "/api/status" {
+        if !authorized(&req, &bridge.token) {
+            return write_json(&mut writer, 401, json!({"error": "unauthorized"})).await;
+        }
+        let jobs = bridge
+            .request("jobs/list", json!({}))
+            .await
+            .unwrap_or_else(|_| json!({"jobs": []}));
+        let mut status = bridge.status.clone();
+        if let Some(object) = status.as_object_mut() {
+            object.insert("jobs".to_string(), jobs.get("jobs").cloned().unwrap_or_else(|| json!([])));
+        }
+        return write_json(&mut writer, 200, status).await;
+    }
+    if req.method == "POST" && path == "/api/prompt" {
+        if !authorized(&req, &bridge.token) {
+            return write_json(&mut writer, 401, json!({"error": "unauthorized"})).await;
+        }
+        let Some(body) = req.body_json() else {
+            return write_json(&mut writer, 400, json!({"error": "invalid json"})).await;
+        };
+        let mut params = json!({
+            "sessionId": body.get("sessionId").cloned().unwrap_or(Value::Null),
+            "input": body.get("input").or_else(|| body.get("prompt")).cloned().unwrap_or_else(|| json!("")),
+        });
+        if let Some(images) = body.get("images") {
+            params["images"] = images.clone();
+        }
+        return match bridge.request("session/prompt", params).await {
+            Ok(response) => write_json(&mut writer, 200, response).await,
+            Err(err) => write_json(&mut writer, 502, json!({"error": err.to_string()})).await,
+        };
+    }
+    write_json(&mut writer, 404, json!({"error": "not found"})).await
+}
+
+async fn write_json(
+    writer: &mut tokio::net::tcp::OwnedWriteHalf,
+    status: u16,
+    value: Value,
+) -> io::Result<()> {
+    let body = value.to_string();
+    write_response(writer, status, "application/json", &[], body.as_bytes()).await
+}
+
+async fn write_response(
+    writer: &mut tokio::net::tcp::OwnedWriteHalf,
+    status: u16,
+    content_type: &str,
+    extra: &[(&str, &str)],
+    body: &[u8],
+) -> io::Result<()> {
+    let reason = match status {
+        200 => "OK",
+        202 => "Accepted",
+        302 => "Found",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        502 => "Bad Gateway",
+        _ => "OK",
+    };
+    let mut head = format!(
+        "HTTP/1.1 {status} {reason}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n",
+        body.len()
+    );
+    for (name, value) in extra {
+        head.push_str(&format!("{name}: {value}\r\n"));
+    }
+    head.push_str("\r\n");
+    writer.write_all(head.as_bytes()).await?;
+    writer.write_all(body).await?;
+    writer.flush().await
+}
+
+async fn stream_sse(
+    writer: &mut tokio::net::tcp::OwnedWriteHalf,
+    bridge: &Bridge,
+) -> io::Result<()> {
+    let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-cache, no-transform\r\nConnection: keep-alive\r\nX-Accel-Buffering: no\r\nX-Content-Type-Options: nosniff\r\n\r\n";
+    writer.write_all(head.as_bytes()).await?;
+    writer
+        .write_all(b"event: ready\ndata: {\"ok\":true}\n\n")
+        .await?;
+    writer.flush().await?;
+    let mut rx = bridge.events.subscribe();
+    let mut ping = tokio::time::interval(std::time::Duration::from_secs(15));
+    ping.tick().await;
+    loop {
+        tokio::select! {
+            event = rx.recv() => {
+                match event {
+                    Ok(value) => {
+                        let data = serde_json::to_string(&value).unwrap_or_else(|_| "{}".to_string());
+                        let chunk = format!("event: message\ndata: {data}\n\n");
+                        if writer.write_all(chunk.as_bytes()).await.is_err() {
+                            break;
+                        }
+                        if writer.flush().await.is_err() {
+                            break;
+                        }
+                    }
+                    Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
+            }
+            _ = ping.tick() => {
+                if writer.write_all(b": ping\n\n").await.is_err() {
+                    break;
+                }
+                if writer.flush().await.is_err() {
+                    break;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::VecDeque;
+    use std::path::PathBuf;
+    use std::sync::Mutex as StdMutex;
+    use futures_util::{StreamExt, stream};
+    use tipple_config::Config;
+    use tipple_provider::{ChatRequest, ChatStream, ModelInfo, ProviderError, StopReason, StreamEvent, TokenUsage};
+    use tipple_session::SessionStore;
+
+    struct MockProvider {
+        events: StdMutex<VecDeque<Result<StreamEvent, ProviderError>>>,
+    }
+
+    impl MockProvider {
+        fn new(reply: &str) -> Self {
+            Self {
+                events: StdMutex::new(
+                    vec![
+                        Ok(StreamEvent::TextDelta { text: reply.to_string() }),
+                        Ok(StreamEvent::Usage(TokenUsage {
+                            input_tokens: 10,
+                            output_tokens: 5,
+                            cache_creation_input_tokens: 0,
+                            cache_read_input_tokens: 0,
+                        })),
+                        Ok(StreamEvent::Done { stop_reason: StopReason::EndTurn }),
+                    ]
+                    .into(),
+                ),
+            }
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl tipple_provider::Provider for MockProvider {
+        fn name(&self) -> &str { "mock" }
+        async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError> { Ok(Vec::new()) }
+        async fn stream_chat(&self, _request: ChatRequest) -> Result<ChatStream, ProviderError> {
+            let events: Vec<_> = self.events.lock().unwrap().drain(..).collect();
+            Ok(stream::iter(events).boxed())
+        }
+    }
+
+    fn test_options() -> (ServeOptions, PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-web-test-{}-{}",
+            std::process::id(),
+            SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = SessionStore::new(&dir);
+        let factory: crate::ProviderFactory = Arc::new(|_provider, _model| {
+            Ok(Arc::new(MockProvider::new("web hello")) as Arc<dyn tipple_provider::Provider>)
+        });
+        let options = ServeOptions {
+            config: Config::default(),
+            session_store: store,
+            provider_factory: factory,
+            default_agent: Some("general".to_string()),
+        };
+        (options, dir)
+    }
+
+    async fn start_test_server() -> (WebHandle, PathBuf) {
+        let (options, dir) = test_options();
+        let handle = bind_web("127.0.0.1", 0, "test-token".to_string(), options).await.unwrap();
+        (handle, dir)
+    }
+
+    async fn http_request(
+        addr: SocketAddr,
+        method: &str,
+        path: &str,
+        token: Option<&str>,
+        body: Option<&str>,
+    ) -> (u16, String, HashMap<String, String>) {
+        let mut stream = TcpStream::connect(addr).await.unwrap();
+        let body = body.unwrap_or("");
+        let mut request = format!(
+            "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n"
+        );
+        if let Some(token) = token {
+            request.push_str(&format!("Authorization: Bearer {token}\r\n"));
+        }
+        if !body.is_empty() {
+            request.push_str("Content-Type: application/json\r\n");
+        }
+        request.push_str(&format!("Content-Length: {}\r\n\r\n{body}", body.len()));
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut response = Vec::new();
+        stream.read_to_end(&mut response).await.unwrap();
+        let text = String::from_utf8_lossy(&response).to_string();
+        let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+        let mut lines = head.lines();
+        let status = lines.next().and_then(|line| line.split_whitespace().nth(1)).and_then(|value| value.parse().ok()).unwrap_or(0);
+        let mut headers = HashMap::new();
+        for line in lines {
+            if let Some((name, value)) = line.split_once(':') {
+                headers.insert(name.trim().to_ascii_lowercase(), value.trim().to_string());
+            }
+        }
+        (status, body.to_string(), headers)
+    }
+
+    #[tokio::test]
+    async fn ui_asset_and_auth_rejection_work() {
+        let (handle, dir) = start_test_server().await;
+        let asset = http_request(handle.addr, "GET", "/ui", None, None).await;
+        assert_eq!(asset.0, 200);
+        assert!(asset.2.get("content-type").unwrap().contains("text/html"));
+        assert!(asset.1.contains("TippleTree"));
+        assert!(!asset.1.contains("cdn."));
+        let rpc = http_request(handle.addr, "POST", "/api/rpc", None, Some(r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#)).await;
+        assert_eq!(rpc.0, 401);
+        let events = http_request(handle.addr, "GET", "/api/events", None, None).await;
+        assert_eq!(events.0, 401);
+        let login = http_request(handle.addr, "POST", "/api/login", None, Some(r#"{"token":"test-token"}"#)).await;
+        assert_eq!(login.0, 200);
+        let html = String::from_utf8_lossy(&std::fs::read(dir.join("missing")).unwrap_or_default()).to_string();
+        assert!(html.is_empty());
+        handle.task.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn rpc_initializes_and_creates_session() {
+        let (handle, dir) = start_test_server().await;
+        let init = http_request(
+            handle.addr,
+            "POST",
+            "/api/rpc",
+            Some("test-token"),
+            Some(r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#),
+        )
+        .await;
+        assert_eq!(init.0, 200);
+        assert!(init.1.contains("tipple-server"));
+        let create = http_request(
+            handle.addr,
+            "POST",
+            "/api/rpc",
+            Some("test-token"),
+            Some(r#"{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/tmp"}}"#),
+        )
+        .await;
+        assert_eq!(create.0, 200);
+        assert!(create.1.contains("sessionId"));
+        let list = http_request(
+            handle.addr,
+            "GET",
+            "/api/status?token=test-token",
+            None,
+            None,
+        )
+        .await;
+        assert_eq!(list.0, 200);
+        assert!(list.1.contains("TippleTree"));
+        handle.task.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    async fn read_sse_until(
+        reader: &mut BufReader<TcpStream>,
+        predicate: impl Fn(&Value) -> bool,
+    ) -> Vec<Value> {
+        let mut values = Vec::new();
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let mut line = String::new();
+            let read = tokio::time::timeout_at(deadline, reader.read_line(&mut line))
+                .await
+                .expect("timed out waiting for SSE")
+                .unwrap();
+            if read == 0 {
+                break;
+            }
+            if let Some(data) = line.trim_end().strip_prefix("data: ") {
+                if let Ok(value) = serde_json::from_str::<Value>(data) {
+                    let matched = predicate(&value);
+                    values.push(value);
+                    if matched {
+                        break;
+                    }
+                }
+            }
+        }
+        values
+    }
+
+    #[tokio::test]
+    async fn sse_streams_turn_events_and_prompt_uses_session_layer() {
+        let (handle, dir) = start_test_server().await;
+        let mut stream = TcpStream::connect(handle.addr).await.unwrap();
+        stream
+            .write_all(
+                format!(
+                    "GET /api/events?token=test-token HTTP/1.1\r\nHost: {}\r\nConnection: keep-alive\r\n\r\n",
+                    handle.addr
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut status = String::new();
+        reader.read_line(&mut status).await.unwrap();
+        assert!(status.contains("200"));
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).await.unwrap();
+            if line.trim().is_empty() {
+                break;
+            }
+        }
+        let ready = read_sse_until(&mut reader, |value| value.get("ok").is_some()).await;
+        assert_eq!(ready.len(), 1);
+
+        let init = http_request(
+            handle.addr,
+            "POST",
+            "/api/rpc",
+            Some("test-token"),
+            Some(r#"{"jsonrpc":"2.0","id":1,"method":"initialize"}"#),
+        )
+        .await;
+        assert_eq!(init.0, 200);
+        let create = http_request(
+            handle.addr,
+            "POST",
+            "/api/rpc",
+            Some("test-token"),
+            Some(r#"{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/tmp"}}"#),
+        )
+        .await;
+        let create_json: Value = serde_json::from_str(&create.1).unwrap();
+        let session_id = create_json["result"]["sessionId"].as_str().unwrap().to_string();
+
+        let prompt_body = json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "session/prompt",
+            "params": {"sessionId": session_id, "input": "hello web"}
+        })
+        .to_string();
+        let prompt_task = tokio::spawn({
+            let addr = handle.addr;
+            async move {
+                http_request(addr, "POST", "/api/rpc", Some("test-token"), Some(&prompt_body)).await
+            }
+        });
+        let events = read_sse_until(&mut reader, |value| {
+            value.get("method").and_then(Value::as_str) == Some("turn/complete")
+        })
+        .await;
+        assert!(events.iter().any(|event| event.get("method").and_then(Value::as_str) == Some("message/delta")));
+        assert!(events.iter().any(|event| {
+            event.get("method").and_then(Value::as_str) == Some("message/delta")
+                && event["params"]["text"].as_str().unwrap_or("").contains("web hello")
+        }));
+        let prompt = prompt_task.await.unwrap();
+        assert_eq!(prompt.0, 200);
+        assert!(prompt.1.contains("end_turn"));
+        handle.task.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
