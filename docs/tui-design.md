@@ -51,7 +51,7 @@ with the middle band split horizontally when the side panel is open:
 | Composer (input bar) | Below transcript, above status | Multiline prompt editor, slash-command and `@`-mention completion, model pill | 1–8 rows, auto-grows, drag-resizable |
 | Side panel | Right column, toggled | Files tree, working Diff viewer, Todo list, Usage/cost | Default 38 cols, clamped 24–50% of width, drag-resizable, hidden under 100 cols |
 | Status bar | Bottom, last row | Run state + spinner, active model, cwd, git branch, token/cost counters, key hint | 1 row, fixed |
-| Overlays | Centered modal | Model switcher, command palette, session list, help, theme picker, approval/question dialogs | 60–80% of screen, capped 80×24 |
+| Overlays | Centered modal | Model switcher, command palette, session list, help, theme picker and theme editor, approval/question dialogs | 60–80% of screen, capped 80×24 |
 
 ### Responsive rules
 
@@ -108,6 +108,7 @@ Bindings are configurable in `[keybindings]`; the defaults below match
 | Global | `Ctrl+,` | Open settings overlay |
 | Global | `Ctrl+L` | Clear the visible transcript |
 | Global | `Ctrl+Shift+Y` | Copy the last assistant reply |
+| Global | `Ctrl+Shift+E` | Explain selected text, the composer draft, or the last tool command |
 | Global | `Tab` | Toggle composer / transcript focus |
 | Global | `?` | Help overlay listing bindings |
 | Global | `Ctrl+M` or `/model` | Open the model switcher |
@@ -343,7 +344,11 @@ automatically. Idle frames render statically with no continuous redraw cost.
   assistant, tool, reasoning, and subagent output; click or `t` expands a
   tool card with args and output; streaming shows a caret; a vertical
   scrollbar tracks the visible window; `G` jumps to the newest output; copy
-  is available via `Ctrl+Shift+Y`, `/copy`, and visual mode.
+  is available via `Ctrl+Shift+Y`, `/copy`, and visual mode. Press
+  `Ctrl+Shift+E` (or `/explain [text]`, or `e` in visual mode) to send the
+  selected transcript blocks, composer draft, or last tool command to the
+  agent with an "Explain this" prompt; while a turn streams the prompt is
+  placed in the composer instead.
 - **Prompt composer**: multiline editing with `Shift+Enter`, Up/Down history,
   `/` fuzzy command palette with descriptions, `@` file autocomplete, image
   paste with chips, and a persistent hint row above the status bar.

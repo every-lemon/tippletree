@@ -295,7 +295,7 @@ fn message_cache_key(state: &TuiState, width: usize) -> MessageCacheKey {
     MessageCacheKey {
         width: width as u16,
         wrap: state.wrap,
-        theme: state.theme_name.clone(),
+        theme: format!("{}:{:?}", state.theme_name, state.theme),
         reasoning_expanded: state.reasoning_expanded,
         tools_expanded: state.tools_expanded,
         subagents_expanded: state.subagents_expanded,
@@ -2862,6 +2862,10 @@ fn draw_settings_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
             "Notifications",
             if state.notify { "on" } else { "off" }.to_string(),
         ),
+        (
+            "Notification sound",
+            if state.notify_sound { "on" } else { "off" }.to_string(),
+        ),
         ("Permission mode", state.permission_mode.clone()),
         (
             "Hooks",
@@ -2972,7 +2976,7 @@ fn draw_visual_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
     }
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
-        " j/k extend · y or Enter copy (OSC 52) · Esc cancel",
+        " j/k extend · y or Enter copy (OSC 52) · e explain · Esc cancel",
         Style::default().fg(theme.muted),
     )));
     frame.render_widget(Paragraph::new(lines).block(block), overlay);
@@ -3060,7 +3064,11 @@ fn draw_search_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
     let block = Block::bordered()
         .border_style(Style::default().fg(fade_color(theme.accent, progress)))
         .title(Span::styled(
-            " Search workspace ",
+            if search.semantic {
+                " Search workspace · semantic "
+            } else {
+                " Search workspace "
+            },
             overlay_title_style(progress, theme.accent),
         ));
     let focus_style = |focused: bool| {
@@ -3113,6 +3121,18 @@ fn draw_search_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
             if search.case_sensitive { "on" } else { "off" }
         ),
         focus_style(search.focus == SearchFocus::Case),
+    )));
+    lines.push(Line::from(Span::styled(
+        format!(
+            " {}mode: {} [Enter toggles]",
+            if search.focus == SearchFocus::Mode {
+                "▸"
+            } else {
+                " "
+            },
+            if search.semantic { "semantic" } else { "text" }
+        ),
+        focus_style(search.focus == SearchFocus::Mode),
     )));
     lines.push(Line::from(""));
     if let Some(error) = &search.error {
@@ -3177,7 +3197,7 @@ fn draw_search_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
         )));
     }
     lines.push(Line::from(Span::styled(
-        "  Tab field · ↑↓ select · Enter open · Esc close",
+        "  Tab field · ↑↓ select · Enter open/toggle · Esc close",
         Style::default().fg(theme.muted),
     )));
     frame.render_widget(Paragraph::new(lines).block(block), rect);
@@ -3429,6 +3449,7 @@ fn modal_active(state: &TuiState) -> bool {
         || state.skill_picker.is_some()
         || state.permissions_overlay.is_some()
         || state.memory_overlay.is_some()
+        || state.theme_editor.is_some()
         || state.workspace_picker.is_some()
         || state.command_palette.is_some()
 }
@@ -3744,6 +3765,10 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
             ("Ctrl+G", "cycle agent mode (general / plan / explore)"),
             ("Ctrl+Shift+Y", "copy the last assistant reply"),
             (
+                "Ctrl+Shift+E",
+                "explain selected text, draft, or last command",
+            ),
+            (
                 "Ctrl+,",
                 "open settings (theme, motion, wrap, notifications, modes)",
             ),
@@ -3974,6 +3999,116 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
                 Style::default().fg(theme.muted),
             )));
         }
+        frame.render_widget(Paragraph::new(lines).block(block), overlay_area);
+    }
+
+    if let Some(overlay) = &state.theme_editor {
+        let tokens = crate::theme::TOKEN_NAMES.len();
+        let height = (tokens as u16 + 6).min(area.height);
+        let width = area.width.saturating_sub(8).min(78);
+        let overlay_area = animated_rect(area, width, height, progress);
+        frame.render_widget(Clear, overlay_area);
+        let block = Block::bordered()
+            .border_style(Style::default().fg(fade_color(theme.accent, progress)))
+            .title(Span::styled(
+                format!(" Theme editor — {} ", overlay.name),
+                overlay_title_style(progress, theme.accent),
+            ));
+        let mut lines: Vec<Line> = Vec::new();
+        lines.push(Line::from(vec![
+            Span::styled("  preview  ", Style::default().fg(theme.muted)),
+            Span::styled(
+                " user ",
+                Style::default()
+                    .fg(overlay.draft.user)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(
+                " assistant ",
+                Style::default()
+                    .fg(overlay.draft.accent)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(" tool ", Style::default().fg(overlay.draft.tool)),
+            Span::styled(" ok ", Style::default().fg(overlay.draft.success)),
+            Span::styled(" warn ", Style::default().fg(overlay.draft.warning)),
+            Span::styled(" error ", Style::default().fg(overlay.draft.error)),
+        ]));
+        let max_rows = height.saturating_sub(6).max(1) as usize;
+        let selected = overlay.selected.min(tokens.saturating_sub(1));
+        let offset = if selected >= max_rows {
+            selected + 1 - max_rows
+        } else {
+            0
+        };
+        for index in offset..tokens.min(offset + max_rows) {
+            let is_selected = index == selected;
+            let base_style = if is_selected {
+                Style::default()
+                    .fg(theme.selected_fg)
+                    .bg(theme.accent)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(theme.foreground)
+            };
+            let color = crate::theme::token_color(&overlay.draft, index);
+            let marker = if is_selected { "▸ " } else { "  " };
+            let swatch_style = Style::default().fg(color).bg(color);
+            let hex_style = if is_selected {
+                base_style
+            } else {
+                Style::default().fg(color)
+            };
+            lines.push(Line::from(vec![
+                Span::styled(format!("  {marker}"), base_style),
+                Span::styled(
+                    format!("{:<13} ", crate::theme::TOKEN_NAMES[index]),
+                    base_style,
+                ),
+                Span::styled("      ", swatch_style),
+                Span::styled(format!(" {}", crate::theme::color_to_hex(color)), hex_style),
+            ]));
+        }
+        match &overlay.input {
+            Some(crate::state::ThemeEditorInput::Name(buffer)) => {
+                lines.push(Line::from(vec![
+                    Span::styled(
+                        "  name: ",
+                        Style::default()
+                            .fg(theme.accent)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(format!("{buffer}▊"), Style::default().fg(theme.foreground)),
+                ]));
+            }
+            Some(crate::state::ThemeEditorInput::Hex(buffer)) => {
+                let token = crate::theme::TOKEN_NAMES
+                    .get(selected)
+                    .copied()
+                    .unwrap_or("accent");
+                lines.push(Line::from(vec![
+                    Span::styled(
+                        format!("  {token} hex: "),
+                        Style::default()
+                            .fg(theme.accent)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(format!("{buffer}▊"), Style::default().fg(theme.foreground)),
+                ]));
+            }
+            None => {
+                if let Some(message) = &overlay.message {
+                    lines.push(Line::from(Span::styled(
+                        format!("  {message}"),
+                        Style::default().fg(theme.warning),
+                    )));
+                }
+            }
+        }
+        lines.push(Line::from(Span::styled(
+            "  ↑↓ token · ←→ lighten/darken · Enter hex · n name · s save · r reset · Esc cancel",
+            Style::default().fg(theme.muted),
+        )));
         frame.render_widget(Paragraph::new(lines).block(block), overlay_area);
     }
 
@@ -5410,6 +5545,29 @@ mod tests {
         assert!(text.contains("Use tabs"));
         assert!(text.contains("scope: global"));
         assert!(text.contains("Tab toggles"));
+    }
+
+    #[test]
+    fn theme_editor_renders_tokens_preview_and_input() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.open_theme_editor();
+        state.theme_editor.as_mut().unwrap().selected = 3;
+        let text = render(&mut state, 140, 34);
+        assert!(text.contains("Theme editor"));
+        assert!(text.contains("preview"));
+        assert!(text.contains("accent"));
+        assert!(text.contains("#1f7a4c"));
+        assert!(text.contains("shimmer_base"));
+        assert!(text.contains("s save"));
+        state.theme_editor.as_mut().unwrap().input =
+            Some(crate::state::ThemeEditorInput::Name("aurora".to_string()));
+        let text = render(&mut state, 140, 34);
+        assert!(text.contains("name: aurora"));
+        state.theme_editor.as_mut().unwrap().input =
+            Some(crate::state::ThemeEditorInput::Hex("#7fd1ff".to_string()));
+        let text = render(&mut state, 140, 34);
+        assert!(text.contains("background hex: #7fd1ff"));
     }
 
     #[test]

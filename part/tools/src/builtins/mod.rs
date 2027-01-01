@@ -1,5 +1,6 @@
 pub mod apply_patch;
 pub mod ast;
+pub mod bisect;
 pub mod commit;
 pub mod debug;
 pub mod diagnostics;
@@ -11,13 +12,17 @@ pub mod issues;
 pub mod jobs;
 pub mod lsp;
 pub mod memory;
+pub mod packages;
 pub mod quality;
 pub mod read;
 pub mod read_image;
 pub mod rust;
+pub mod semantic_search;
 pub mod shell;
 pub mod snapshot;
+pub mod swarm;
 pub mod todo;
+pub mod tool_output;
 pub mod web_fetch;
 pub mod web_search;
 pub mod write;
@@ -42,6 +47,7 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(edit::EditTool),
         Arc::new(glob::GlobTool),
         Arc::new(grep::GrepTool),
+        Arc::new(semantic_search::SemanticSearchTool),
         Arc::new(apply_patch::ApplyPatchTool),
         Arc::new(todo::TodoTool::new(todo_list.clone())),
         Arc::new(web_fetch::WebFetchTool),
@@ -64,6 +70,8 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(git::GitWorktreeTool),
         Arc::new(git::GitPrTool),
         Arc::new(jobs::BackgroundJobsTool::new()),
+        Arc::new(swarm::SwarmBoardTool::new()),
+        Arc::new(swarm::SwarmQueueTool::new()),
         Arc::new(rust::RustProjectTool),
         Arc::new(rust::RustCheckTool),
         Arc::new(rust::CargoTaskTool),
@@ -71,8 +79,13 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(rust::RustLspTool),
         Arc::new(lsp::LspTool),
         Arc::new(snapshot::SnapshotTool::default()),
+        Arc::new(tool_output::ToolOutputTool::default()),
         Arc::new(quality::LintTool),
         Arc::new(quality::CoverageTool),
+        Arc::new(quality::DependencyAuditTool),
+        Arc::new(packages::PackageProjectsTool),
+        Arc::new(packages::PackageAddTool),
+        Arc::new(packages::PackageRemoveTool),
         Arc::new(ast::AstSearchTool),
         Arc::new(ast::AstEditTool),
         Arc::new(issues::IssueListTool),
@@ -82,10 +95,12 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(issues::IssueCloseTool),
         Arc::new(issues::IssueLabelTool),
         Arc::new(issues::IssueAssignTool),
+        Arc::new(issues::IssueTriageTool),
         Arc::new(debug::DebugLaunchTool::new(debug_manager.clone())),
         Arc::new(debug::DebugBreakpointTool::new(debug_manager.clone())),
         Arc::new(debug::DebugStepTool::new(debug_manager.clone())),
         Arc::new(debug::DebugInspectTool::new(debug_manager.clone())),
         Arc::new(debug::DebugStopTool::new(debug_manager)),
+        Arc::new(bisect::BisectTool),
     ]
 }

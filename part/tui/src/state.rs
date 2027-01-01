@@ -34,7 +34,7 @@ pub const BUILTIN_AGENTS: [(&str, &str); 3] = [
 
 pub const LONG_TURN_MS: u64 = 1500;
 
-pub const COMMANDS: [(&str, &str); 33] = [
+pub const COMMANDS: [(&str, &str); 34] = [
     ("/agent", "Switch agent mode (general, plan, explore)"),
     ("/usage", "Show usage totals from the ledger"),
     ("/cwd", "Switch workspace directory"),
@@ -43,6 +43,10 @@ pub const COMMANDS: [(&str, &str); 33] = [
     ("/skill", "Run a skill by name (prompts when omitted)"),
     ("/checkpoints", "Browse and revert file checkpoints"),
     ("/copy", "Copy the last assistant reply"),
+    (
+        "/explain",
+        "Explain selected text, the draft, or the last command",
+    ),
     ("/undo", "Revert the most recent checkpoint"),
     ("/tool", "Expand the last tool output"),
     (
@@ -55,6 +59,7 @@ pub const COMMANDS: [(&str, &str); 33] = [
     ("/ci", "Watch pull request CI checks and attempt fixes"),
     ("/issue", "Load a tracker issue into context"),
     ("/commit", "Scan staged changes for secrets and commit"),
+    ("/audit", "Audit dependencies for known vulnerabilities"),
     ("/compact", "Compact the conversation now"),
     ("/model", "Switch the active model"),
     ("/sessions", "New fetch, resume, or delete sessions"),
@@ -65,7 +70,10 @@ pub const COMMANDS: [(&str, &str); 33] = [
     ("/open", "Open a workspace file in the editor"),
     ("/search", "Search workspace file contents"),
     ("/rewind", "Rewind to an earlier user message"),
-    ("/theme", "Pick a theme by name, or cycle with no name"),
+    (
+        "/theme",
+        "Pick a theme by name, edit one with `editor`, or cycle with no name",
+    ),
     ("/mouse", "Toggle mouse capture"),
     ("/animations", "Toggle reduced motion"),
     ("/clear", "Clear the transcript"),
@@ -213,6 +221,24 @@ pub struct PermissionEntry {
 pub struct PermissionsOverlay {
     pub selected: usize,
     pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ThemeEditorInput {
+    Name(String),
+    Hex(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThemeEditor {
+    pub name: String,
+    pub original_name: String,
+    pub original: Theme,
+    pub draft: Theme,
+    pub selected: usize,
+    pub input: Option<ThemeEditorInput>,
+    pub message: Option<String>,
+    pub dir: std::path::PathBuf,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -751,6 +777,7 @@ pub enum SearchFocus {
     Query,
     Glob,
     Case,
+    Mode,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -758,6 +785,7 @@ pub struct WorkspaceSearch {
     pub query: String,
     pub include_glob: String,
     pub case_sensitive: bool,
+    pub semantic: bool,
     pub focus: SearchFocus,
     pub matches: Vec<SearchMatch>,
     pub groups: Vec<SearchGroup>,
@@ -777,6 +805,7 @@ impl WorkspaceSearch {
             query,
             include_glob: String::new(),
             case_sensitive: false,
+            semantic: false,
             focus: SearchFocus::Query,
             matches: Vec::new(),
             groups: Vec::new(),
@@ -825,6 +854,7 @@ pub struct SearchRequest {
     pub query: String,
     pub include_glob: String,
     pub case_sensitive: bool,
+    pub semantic: bool,
     pub limit: usize,
 }
 
@@ -1137,6 +1167,7 @@ pub enum Effect {
     },
     IssueCommand(String),
     CommitCommand(String),
+    AuditCommand(String),
     RefreshSessions,
     DeleteSession(String),
     SaveProvider {
@@ -1277,6 +1308,8 @@ pub struct TuiState {
     pub touched_files: Vec<String>,
     pub touched_selected: usize,
     pub notify: bool,
+    pub notify_sound: bool,
+    pub notify_command: String,
     pub focused: bool,
     pub turn_started_ms: u64,
     pub pending_completion: Option<String>,
@@ -1299,6 +1332,7 @@ pub struct TuiState {
     pub memory_entries: Vec<tipple_config::MemoryEntry>,
     pub permissions_overlay: Option<PermissionsOverlay>,
     pub permissions: Vec<PermissionEntry>,
+    pub theme_editor: Option<ThemeEditor>,
 }
 
 impl Default for TuiState {
@@ -1434,6 +1468,8 @@ impl TuiState {
             touched_files: Vec::new(),
             touched_selected: 0,
             notify: true,
+            notify_sound: true,
+            notify_command: String::new(),
             focused: true,
             turn_started_ms: 0,
             pending_completion: None,
@@ -1456,6 +1492,7 @@ impl TuiState {
             memory_entries: Vec::new(),
             permissions_overlay: None,
             permissions: Vec::new(),
+            theme_editor: None,
         }
     }
 
@@ -1801,6 +1838,19 @@ impl TuiState {
                 &["commit", "secret", "scan", "save"],
             ),
             PaletteItem::new(
+                "cmd:/audit",
+                "Dependency audit",
+                "Audit dependencies for known vulnerabilities",
+                "/audit",
+                &[
+                    "audit",
+                    "security",
+                    "vulnerabilities",
+                    "cargo audit",
+                    "npm audit",
+                ],
+            ),
+            PaletteItem::new(
                 "cmd:/pr",
                 "Open pull request",
                 "Commit, push, and open a pull request",
@@ -1820,6 +1870,13 @@ impl TuiState {
                 "Copy the last assistant reply",
                 "Ctrl+Shift+Y",
                 &["copy", "clipboard", "reply"],
+            ),
+            PaletteItem::new(
+                "cmd:/explain",
+                "Explain selection",
+                "Explain selected text, the draft, or the last command",
+                "Ctrl+Shift+E",
+                &["explain", "selection", "command"],
             ),
             PaletteItem::new(
                 "cmd:/tool",
@@ -1848,6 +1905,13 @@ impl TuiState {
                 "Cycle the colour theme",
                 "/theme",
                 &["theme", "colour", "color"],
+            ),
+            PaletteItem::new(
+                "cmd:/theme editor",
+                "Edit theme",
+                "Tune colour tokens and save a custom theme",
+                "/theme editor",
+                &["theme", "editor", "custom", "colour", "color", "palette"],
             ),
             PaletteItem::new(
                 "cmd:/mouse",
@@ -2132,6 +2196,92 @@ impl TuiState {
             }
             None => {
                 self.info = Some("no assistant reply to copy".to_string());
+            }
+        }
+    }
+
+    pub fn last_tool_command(&self) -> Option<String> {
+        for message in self.messages.iter().rev() {
+            for part in message.parts.iter().rev() {
+                if let Part::Tool(call) = part {
+                    let text = if call.summary.trim().is_empty() {
+                        call.output.trim()
+                    } else {
+                        call.summary.trim()
+                    };
+                    if !text.is_empty() {
+                        return Some(text.to_string());
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn submit_prompt(&mut self, prompt: String) -> Vec<Effect> {
+        if self
+            .history
+            .last()
+            .map(|last| last != &prompt)
+            .unwrap_or(true)
+        {
+            self.history.push(prompt.clone());
+        }
+        self.history_pos = None;
+        self.input.clear();
+        self.cursor = 0;
+        self.mention = None;
+        self.pasted_note = None;
+        self.turn_started_ms = self.elapsed_ms;
+        self.had_user_message = true;
+        self.messages.push(Message {
+            role: Role::User,
+            parts: vec![Part::Text(prompt.clone())],
+            streaming: false,
+            timestamp: now_millis(),
+        });
+        self.status = Status::Streaming;
+        self.scroll_from_bottom = 0;
+        self.safeguard_banner = None;
+        vec![Effect::Submit(prompt)]
+    }
+
+    fn explain_text(&mut self, text: &str) -> Vec<Effect> {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            self.info = Some("nothing selected to explain".to_string());
+            return Vec::new();
+        }
+        let prompt = explain_prompt(trimmed);
+        if self.is_streaming() {
+            self.set_input(&prompt);
+            self.info = Some("turn in progress: explanation prompt placed in composer".to_string());
+            return Vec::new();
+        }
+        self.info = Some("explaining selection".to_string());
+        self.submit_prompt(prompt)
+    }
+
+    fn explain_context(&mut self) -> Vec<Effect> {
+        if let Some(text) = self.visual_text() {
+            self.visual = None;
+            return self.explain_text(&text);
+        }
+        let draft = self.input.trim().to_string();
+        let source = if !draft.is_empty() {
+            Some(draft)
+        } else if let Some(command) = self.last_tool_command() {
+            Some(command)
+        } else {
+            self.last_code_block()
+        };
+        match source {
+            Some(text) => self.explain_text(&text),
+            None => {
+                self.info = Some(
+                    "nothing to explain: type text or select transcript blocks with v".to_string(),
+                );
+                Vec::new()
             }
         }
     }
@@ -2602,6 +2752,7 @@ impl TuiState {
             || self.workspace_picker.is_some()
             || self.memory_overlay.is_some()
             || self.permissions_overlay.is_some()
+            || self.theme_editor.is_some()
             || self.model_picker.is_some()
             || self.help_open
             || self.session_picker.is_some()
@@ -2939,12 +3090,17 @@ impl TuiState {
                 tool,
                 input,
             } => {
+                let notice_tool = tool.clone();
                 self.approval = Some(ApprovalPrompt {
                     request_id,
                     tool,
                     input,
                 });
                 self.status = Status::Streaming;
+                if self.notify && !self.focused {
+                    self.pending_completion =
+                        Some(format!("TippleTree needs approval for {notice_tool}"));
+                }
             }
             AppEvent::ReviewRequested { request_id, change } => {
                 self.review = Some(ReviewPrompt::new(request_id, change));
@@ -3877,6 +4033,9 @@ impl TuiState {
         if self.permissions_overlay.is_some() {
             return self.handle_permissions_key(key);
         }
+        if self.theme_editor.is_some() {
+            return self.handle_theme_editor_key(key);
+        }
         if self.onboarding.is_some() {
             return self.handle_onboarding_key(key);
         }
@@ -3921,6 +4080,9 @@ impl TuiState {
         if self.keymap.matches(Action::CopyLastReply, &key) {
             self.copy_last_reply();
             return Vec::new();
+        }
+        if self.keymap.matches(Action::ExplainSelection, &key) {
+            return self.explain_context();
         }
         if self.keymap.matches(Action::WorkspaceSearch, &key) {
             return self.open_workspace_search(String::new());
@@ -4155,6 +4317,7 @@ impl TuiState {
             query: search.query.clone(),
             include_glob: search.include_glob.clone(),
             case_sensitive: search.case_sensitive,
+            semantic: search.semantic,
             limit: crate::search::MAX_SEARCH_RESULTS,
         })
     }
@@ -4172,7 +4335,8 @@ impl TuiState {
                 search.focus = match search.focus {
                     SearchFocus::Query => SearchFocus::Glob,
                     SearchFocus::Glob => SearchFocus::Case,
-                    SearchFocus::Case => SearchFocus::Query,
+                    SearchFocus::Case => SearchFocus::Mode,
+                    SearchFocus::Mode => SearchFocus::Query,
                 };
                 return Vec::new();
             }
@@ -4187,6 +4351,14 @@ impl TuiState {
                 return Vec::new();
             }
             KeyCode::Enter => {
+                if search.focus == SearchFocus::Mode {
+                    search.semantic = !search.semantic;
+                    let now = self.elapsed_ms;
+                    if let Some(search) = self.workspace_search.as_mut() {
+                        search.mark_dirty(now);
+                    }
+                    return Vec::new();
+                }
                 if search.focus == SearchFocus::Case {
                     search.case_sensitive = !search.case_sensitive;
                     let now = self.elapsed_ms;
@@ -4220,7 +4392,7 @@ impl TuiState {
                 let changed = match search.focus {
                     SearchFocus::Query => search.query.pop().is_some(),
                     SearchFocus::Glob => search.include_glob.pop().is_some(),
-                    SearchFocus::Case => false,
+                    SearchFocus::Case | SearchFocus::Mode => false,
                 };
                 if changed {
                     let now = self.elapsed_ms;
@@ -4246,6 +4418,14 @@ impl TuiState {
                     SearchFocus::Case => {
                         if ch == 'c' || ch == 'C' {
                             search.case_sensitive = !search.case_sensitive;
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    SearchFocus::Mode => {
+                        if ch == 's' || ch == 'S' || ch == ' ' {
+                            search.semantic = !search.semantic;
                             true
                         } else {
                             false
@@ -4446,6 +4626,166 @@ impl TuiState {
         Vec::new()
     }
 
+    pub fn open_theme_editor(&mut self) {
+        let is_builtin = crate::theme::THEMES
+            .iter()
+            .any(|theme| theme.name == self.theme_name);
+        let name = if is_builtin {
+            "custom".to_string()
+        } else {
+            self.theme_name.clone()
+        };
+        self.theme_editor = Some(ThemeEditor {
+            name,
+            original_name: self.theme_name.clone(),
+            original: self.theme,
+            draft: self.theme,
+            selected: 0,
+            input: None,
+            message: None,
+            dir: crate::theme::config_themes_dir(),
+        });
+    }
+
+    fn preview_theme_editor(&mut self, overlay: &ThemeEditor) {
+        self.theme = overlay.draft;
+        self.theme_name = overlay.name.clone();
+    }
+
+    fn close_theme_editor(&mut self, overlay: &ThemeEditor) {
+        self.theme = overlay.original;
+        self.theme_name = overlay.original_name.clone();
+        self.theme_editor = None;
+    }
+
+    fn handle_theme_editor_key(&mut self, key: KeyEvent) -> Vec<Effect> {
+        let Some(mut overlay) = self.theme_editor.clone() else {
+            return Vec::new();
+        };
+        if let Some(input) = overlay.input.clone() {
+            match input {
+                ThemeEditorInput::Name(mut buffer) => match key.code {
+                    KeyCode::Esc => {
+                        overlay.input = None;
+                        overlay.message = None;
+                    }
+                    KeyCode::Backspace => {
+                        buffer.pop();
+                        overlay.input = Some(ThemeEditorInput::Name(buffer));
+                    }
+                    KeyCode::Enter => match crate::theme::normalize_theme_name(&buffer) {
+                        Ok(name) => {
+                            overlay.name = name;
+                            overlay.input = None;
+                            overlay.message = Some(format!("theme name set to {}", overlay.name));
+                        }
+                        Err(err) => {
+                            overlay.input = Some(ThemeEditorInput::Name(buffer));
+                            overlay.message = Some(err);
+                        }
+                    },
+                    KeyCode::Char(ch)
+                        if !key.modifiers.contains(KeyModifiers::CONTROL)
+                            && !key.modifiers.contains(KeyModifiers::ALT) =>
+                    {
+                        buffer.push(ch);
+                        overlay.input = Some(ThemeEditorInput::Name(buffer));
+                    }
+                    _ => {}
+                },
+                ThemeEditorInput::Hex(mut buffer) => match key.code {
+                    KeyCode::Esc => {
+                        overlay.input = None;
+                        overlay.message = None;
+                    }
+                    KeyCode::Backspace => {
+                        buffer.pop();
+                        overlay.input = Some(ThemeEditorInput::Hex(buffer));
+                    }
+                    KeyCode::Enter => {
+                        if let Some(color) = crate::theme::parse_hex(&buffer) {
+                            crate::theme::set_token_color(
+                                &mut overlay.draft,
+                                overlay.selected,
+                                color,
+                            );
+                            overlay.input = None;
+                            overlay.message = None;
+                        } else {
+                            overlay.message = Some(format!("not a hex colour: {buffer:?}"));
+                            overlay.input = Some(ThemeEditorInput::Hex(buffer));
+                        }
+                    }
+                    KeyCode::Char(ch) if ch.is_ascii_hexdigit() || ch == '#' => {
+                        buffer.push(ch);
+                        overlay.input = Some(ThemeEditorInput::Hex(buffer));
+                    }
+                    _ => {}
+                },
+            }
+            self.preview_theme_editor(&overlay);
+            self.theme_editor = Some(overlay);
+            return Vec::new();
+        }
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => {
+                self.close_theme_editor(&overlay);
+                return Vec::new();
+            }
+            KeyCode::Up | KeyCode::Char('k') => {
+                overlay.selected = overlay.selected.saturating_sub(1);
+                overlay.message = None;
+            }
+            KeyCode::Down | KeyCode::Char('j') => {
+                let last = crate::theme::TOKEN_NAMES.len() - 1;
+                overlay.selected = (overlay.selected + 1).min(last);
+                overlay.message = None;
+            }
+            KeyCode::Left | KeyCode::Char('h') => {
+                crate::theme::adjust_token(&mut overlay.draft, overlay.selected, -12);
+                overlay.message = None;
+            }
+            KeyCode::Right | KeyCode::Char('l') => {
+                crate::theme::adjust_token(&mut overlay.draft, overlay.selected, 12);
+                overlay.message = None;
+            }
+            KeyCode::Enter => {
+                let last = crate::theme::TOKEN_NAMES.len() - 1;
+                let index = overlay.selected.min(last);
+                let token = crate::theme::TOKEN_NAMES[index];
+                overlay.input = Some(ThemeEditorInput::Hex(String::new()));
+                overlay.message = Some(format!("type a hex colour for {token}"));
+            }
+            KeyCode::Char('n') => {
+                overlay.input = Some(ThemeEditorInput::Name(overlay.name.clone()));
+                overlay.message = Some("type a theme name".to_string());
+            }
+            KeyCode::Char('r') => {
+                overlay.draft = overlay.original;
+                overlay.message = Some("reverted edits".to_string());
+            }
+            KeyCode::Char('s') => {
+                match crate::theme::save_theme_file(&overlay.dir, &overlay.name, &overlay.draft) {
+                    Ok(path) => {
+                        crate::theme::reload_catalog();
+                        let name = overlay.name.clone();
+                        self.theme_editor = None;
+                        self.set_theme(&name);
+                        self.info = Some(format!("saved theme {name} to {}", path.display()));
+                        return vec![Effect::SaveTheme { theme: name }];
+                    }
+                    Err(err) => {
+                        overlay.message = Some(err);
+                    }
+                }
+            }
+            _ => {}
+        }
+        self.preview_theme_editor(&overlay);
+        self.theme_editor = Some(overlay);
+        Vec::new()
+    }
+
     fn handle_permissions_key(&mut self, key: KeyEvent) -> Vec<Effect> {
         let Some(mut overlay) = self.permissions_overlay.clone() else {
             return Vec::new();
@@ -4586,7 +4926,7 @@ impl TuiState {
                 self.settings_selected = self.settings_selected.saturating_sub(1);
             }
             KeyCode::Down => {
-                self.settings_selected = (self.settings_selected + 1).min(9);
+                self.settings_selected = (self.settings_selected + 1).min(10);
             }
             KeyCode::Left | KeyCode::Right => {
                 if self.settings_selected == 0 {
@@ -4608,6 +4948,9 @@ impl TuiState {
                 } else if self.settings_selected == 4 {
                     self.notify = !self.notify;
                     self.prefs_dirty = true;
+                } else if self.settings_selected == 5 {
+                    self.notify_sound = !self.notify_sound;
+                    self.prefs_dirty = true;
                 }
             }
             KeyCode::Enter | KeyCode::Char(' ') => match self.settings_selected {
@@ -4628,8 +4971,12 @@ impl TuiState {
                     self.notify = !self.notify;
                     self.prefs_dirty = true;
                 }
-                5 | 6 | 7 => {}
-                8 => {
+                5 => {
+                    self.notify_sound = !self.notify_sound;
+                    self.prefs_dirty = true;
+                }
+                6 | 7 | 8 => {}
+                9 => {
                     self.settings_open = false;
                     return self.execute_command("/memory");
                 }
@@ -4747,6 +5094,13 @@ impl TuiState {
                     self.copy_selection(text);
                 }
                 self.visual = None;
+            }
+            KeyCode::Char('e') => {
+                let text = self.visual_text();
+                self.visual = None;
+                if let Some(text) = text {
+                    return self.explain_text(&text);
+                }
             }
             _ => {}
         }
@@ -5476,6 +5830,9 @@ impl TuiState {
             "/commit" => {
                 return vec![Effect::CommitCommand(argument.trim().to_string())];
             }
+            "/audit" => {
+                return vec![Effect::AuditCommand(argument.trim().to_string())];
+            }
             "/undo" => {
                 return vec![Effect::UndoLast];
             }
@@ -5484,6 +5841,12 @@ impl TuiState {
             }
             "/copy" => {
                 self.copy_last_reply();
+            }
+            "/explain" => {
+                if argument.is_empty() {
+                    return self.explain_context();
+                }
+                return self.explain_text(argument);
             }
             "/tool" => {
                 self.tools_expanded = true;
@@ -5585,6 +5948,10 @@ impl TuiState {
                     .next()
                     .unwrap_or("")
                     .to_ascii_lowercase();
+                if wanted == "editor" || wanted == "edit" {
+                    self.open_theme_editor();
+                    return Vec::new();
+                }
                 if crate::theme::theme_names().contains(&wanted.as_str()) {
                     self.set_theme(&wanted);
                     return vec![Effect::SaveTheme {
@@ -6112,6 +6479,19 @@ pub fn role_label_for_copy(role: Role) -> String {
     }
 }
 
+pub fn explain_prompt(text: &str) -> String {
+    let trimmed = text.trim();
+    if trimmed.starts_with("```") || trimmed.starts_with("~~~~") {
+        return format!("Explain this:\n\n{trimmed}");
+    }
+    let fence = if trimmed.contains("```") {
+        "~~~~"
+    } else {
+        "```"
+    };
+    format!("Explain this:\n\n{fence}\n{trimmed}\n{fence}")
+}
+
 pub fn extract_last_code_block(text: &str) -> Option<String> {
     let mut blocks: Vec<String> = Vec::new();
     let mut current: Option<String> = None;
@@ -6457,7 +6837,7 @@ mod tests {
         let mut state = TuiState::new();
         typed(&mut state, "/");
         assert!(state.palette_active());
-        assert_eq!(state.palette_matches().len(), 33);
+        assert_eq!(state.palette_matches().len(), 34);
         assert!(state
             .palette_matches()
             .iter()
@@ -7053,6 +7433,123 @@ mod tests {
     }
 
     #[test]
+    fn theme_editor_edits_tokens_with_live_preview_and_cancel_restores() {
+        let mut state = TuiState::new();
+        state.set_theme("forest");
+        let forest = state.theme;
+        typed(&mut state, "/theme editor");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(effects.is_empty());
+        let overlay = state.theme_editor.as_ref().expect("theme editor");
+        assert_eq!(overlay.name, "custom");
+        assert_eq!(overlay.draft, forest);
+        assert_eq!(overlay.selected, 0);
+        state.apply(key(KeyCode::Down));
+        assert_eq!(state.theme_editor.as_ref().unwrap().selected, 1);
+        state.apply(key(KeyCode::Up));
+        state.apply(key(KeyCode::Up));
+        assert_eq!(state.theme_editor.as_ref().unwrap().selected, 0);
+        let before = state.theme.accent;
+        state.apply(key(KeyCode::Right));
+        assert_ne!(state.theme.accent, before);
+        assert_eq!(
+            state.theme.accent,
+            state.theme_editor.as_ref().unwrap().draft.accent
+        );
+        state.apply(key(KeyCode::Enter));
+        for ch in "#112233".chars() {
+            state.apply(key(KeyCode::Char(ch)));
+        }
+        state.apply(key(KeyCode::Enter));
+        assert_eq!(
+            state.theme.accent,
+            crate::canvas::Color::Rgb(0x11, 0x22, 0x33)
+        );
+        state.apply(key(KeyCode::Enter));
+        state.apply(key(KeyCode::Char('z')));
+        state.apply(key(KeyCode::Enter));
+        assert!(state
+            .theme_editor
+            .as_ref()
+            .unwrap()
+            .message
+            .as_deref()
+            .unwrap_or("")
+            .contains("not a hex colour"));
+        state.apply(key(KeyCode::Esc));
+        assert!(state.theme_editor.is_some());
+        state.apply(key(KeyCode::Char('r')));
+        assert_eq!(state.theme_editor.as_ref().unwrap().draft, forest);
+        state.apply(key(KeyCode::Esc));
+        assert!(state.theme_editor.is_none());
+        assert_eq!(state.theme.accent, forest.accent);
+        assert_eq!(state.theme_name, "forest");
+    }
+
+    #[test]
+    fn theme_editor_names_and_saves_a_custom_theme_file() {
+        let root = std::env::temp_dir().join(format!("tipple-theme-editor-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut state = TuiState::new();
+        typed(&mut state, "/theme editor");
+        state.apply(key(KeyCode::Enter));
+        state.theme_editor.as_mut().unwrap().dir = root.clone();
+        state.apply(key(KeyCode::Char('n')));
+        for ch in "Aurora!".chars() {
+            state.apply(key(KeyCode::Char(ch)));
+        }
+        state.apply(key(KeyCode::Enter));
+        assert!(state
+            .theme_editor
+            .as_ref()
+            .unwrap()
+            .message
+            .as_deref()
+            .unwrap_or("")
+            .contains("letters, digits"));
+        state.apply(key(KeyCode::Esc));
+        state.apply(key(KeyCode::Char('n')));
+        for _ in 0.."custom".len() {
+            state.apply(key(KeyCode::Backspace));
+        }
+        for ch in "Aurora".chars() {
+            state.apply(key(KeyCode::Char(ch)));
+        }
+        state.apply(key(KeyCode::Enter));
+        assert_eq!(state.theme_editor.as_ref().unwrap().name, "aurora");
+        state.apply(key(KeyCode::Down));
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(effects.is_empty());
+        for ch in "#7fd1ff".chars() {
+            state.apply(key(KeyCode::Char(ch)));
+        }
+        state.apply(key(KeyCode::Enter));
+        let effects = state.apply(key(KeyCode::Char('s')));
+        assert_eq!(
+            effects,
+            vec![Effect::SaveTheme {
+                theme: "aurora".to_string()
+            }]
+        );
+        assert!(state.theme_editor.is_none());
+        let path = root.join("aurora.toml");
+        let saved = std::fs::read_to_string(&path).expect("saved theme file");
+        assert!(saved.contains("shimmer_base = \"#7fd1ff\""));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn palette_lists_theme_editor_action() {
+        let state = TuiState::new();
+        let items = state.command_palette_items();
+        let editor = items
+            .iter()
+            .find(|item| item.id == "cmd:/theme editor")
+            .expect("theme editor palette item");
+        assert_eq!(editor.title, "Edit theme");
+    }
+
+    #[test]
     fn new_tabs_have_readable_titles_and_ellipsis() {
         let mut state = TuiState::new();
         state.open_new_tab();
@@ -7169,6 +7666,92 @@ mod tests {
         assert!(copied.contains("tool output"));
         assert!(copied.contains("second block"));
         assert_eq!(state.take_clipboard(), None);
+    }
+
+    #[test]
+    fn explain_prompt_fences_text_and_keeps_existing_blocks() {
+        assert_eq!(
+            explain_prompt("ls -la"),
+            "Explain this:\n\n```\nls -la\n```"
+        );
+        assert_eq!(
+            explain_prompt("```sh\nls\n```"),
+            "Explain this:\n\n```sh\nls\n```"
+        );
+        assert!(explain_prompt("a\n```\nb").contains("~~~~"));
+    }
+
+    #[test]
+    fn explain_hotkey_submits_prompt_for_draft() {
+        let mut state = TuiState::new();
+        typed(&mut state, "systemctl status nginx");
+        let hotkey = Event::Key(KeyEvent::new(
+            KeyCode::Char('E'),
+            KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+        ));
+        let effects = state.apply(hotkey);
+        assert!(matches!(
+            effects.first(),
+            Some(Effect::Submit(text))
+                if text.contains("Explain this") && text.contains("systemctl status nginx")
+        ));
+        assert_eq!(state.input, "");
+        assert!(state.is_streaming());
+    }
+
+    #[test]
+    fn explain_in_visual_mode_uses_selected_blocks() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(AppEvent::Delta("first block".to_string())));
+        state.apply(Event::App(AppEvent::ToolCallStarted {
+            name: "shell".to_string(),
+            summary: "ls -la".to_string(),
+        }));
+        state.apply(Event::App(AppEvent::ToolCallProgress("ls -la".to_string())));
+        state.apply(Event::App(AppEvent::ToolCallCompleted { ok: true }));
+        state.apply(Event::App(AppEvent::MessageCompleted));
+        state.apply(key(KeyCode::Tab));
+        state.apply(key(KeyCode::Char('v')));
+        state.apply(key(KeyCode::Char('k')));
+        let effects = state.apply(key(KeyCode::Char('e')));
+        assert!(state.visual.is_none());
+        assert!(matches!(
+            effects.first(),
+            Some(Effect::Submit(text)) if text.contains("first block") && text.contains("ls -la")
+        ));
+    }
+
+    #[test]
+    fn explain_without_selection_falls_back_to_last_tool_command() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::MessageStarted(Role::Assistant)));
+        state.apply(Event::App(AppEvent::ToolCallStarted {
+            name: "shell".to_string(),
+            summary: "cargo build".to_string(),
+        }));
+        state.apply(Event::App(AppEvent::ToolCallProgress("ok".to_string())));
+        state.apply(Event::App(AppEvent::ToolCallCompleted { ok: true }));
+        state.apply(Event::App(AppEvent::MessageCompleted));
+        let effects = state.apply(Event::Key(KeyEvent::new(
+            KeyCode::Char('E'),
+            KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+        )));
+        assert!(matches!(
+            effects.first(),
+            Some(Effect::Submit(text)) if text.contains("cargo build")
+        ));
+    }
+
+    #[test]
+    fn explain_slash_command_uses_argument_or_context() {
+        let mut state = TuiState::new();
+        typed(&mut state, "/explain git rebase --onto");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(matches!(
+            effects.first(),
+            Some(Effect::Submit(text)) if text.contains("git rebase --onto")
+        ));
     }
 
     #[test]
@@ -7503,6 +8086,17 @@ mod tests {
     }
 
     #[test]
+    fn audit_command_emits_audit_command_effect() {
+        let mut state = TuiState::new();
+        typed(&mut state, "/audit");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(effects, vec![Effect::AuditCommand(String::new())]);
+        typed(&mut state, "/audit --fix");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(effects, vec![Effect::AuditCommand("--fix".to_string())]);
+    }
+
+    #[test]
     fn issue_command_emits_issue_command_effect() {
         let mut state = TuiState::new();
         typed(&mut state, "/issue 42");
@@ -7789,6 +8383,40 @@ mod tests {
         assert!(state.prefs_dirty);
         state.apply(key(KeyCode::Enter));
         assert!(state.notify);
+    }
+
+    #[test]
+    fn settings_toggle_notification_sound() {
+        let mut state = TuiState::new();
+        assert!(state.notify_sound);
+        state.settings_open = true;
+        state.settings_selected = 5;
+        state.apply(key(KeyCode::Enter));
+        assert!(!state.notify_sound);
+        assert!(state.prefs_dirty);
+        state.apply(key(KeyCode::Right));
+        assert!(state.notify_sound);
+    }
+
+    #[test]
+    fn permission_request_notifies_when_unfocused() {
+        let mut state = TuiState::new();
+        state.focused = false;
+        state.apply(Event::App(AppEvent::PermissionRequested {
+            request_id: 1,
+            tool: "shell".to_string(),
+            input: "{\"command\":\"ls\"}".to_string(),
+        }));
+        let notice = state.take_completion_notice().expect("expected notice");
+        assert!(notice.contains("shell"));
+        let mut focused = TuiState::new();
+        focused.focused = true;
+        focused.apply(Event::App(AppEvent::PermissionRequested {
+            request_id: 2,
+            tool: "shell".to_string(),
+            input: "{\"command\":\"ls\"}".to_string(),
+        }));
+        assert!(focused.take_completion_notice().is_none());
     }
 
     #[test]
@@ -8443,7 +9071,7 @@ mod tests {
             text: "remember this".to_string(),
         }];
         state.settings_open = true;
-        state.settings_selected = 8;
+        state.settings_selected = 9;
         state.apply(key(KeyCode::Enter));
         assert!(!state.settings_open);
         assert!(state.memory_overlay.is_some());

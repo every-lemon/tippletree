@@ -1,9 +1,11 @@
+pub mod diff;
 pub mod error;
 pub mod index;
 pub mod ledger;
 pub mod recovery;
 pub mod store;
 
+pub use diff::{diff_transcripts, DiffEntry, DiffOp, DiffOptions, TranscriptDiff, TranscriptSide};
 pub use error::SessionError;
 pub use index::{tokenize, IndexStats, SessionIndex};
 pub use ledger::{DailyUsage, UsageLedger, UsageRecord, UsageSummary, UsageTotals};
