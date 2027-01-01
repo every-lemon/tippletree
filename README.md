@@ -100,7 +100,7 @@ writes `config.toml` for you.
   sessions, export, model switching, agents, skills, themes, side-panel tabs,
   and keybinding help — with fuzzy matching, recent choices first, and
   shortcut hints; `/` keeps the prompt-level slash palette.
-- Side panel (`Ctrl+B`) with Files, Diff, Todo, and Usage tabs; `/diff`
+- Side panel (`Ctrl+B`) with Files, Diff, Todo, Usage, Git, Sessions, and Jobs tabs; `/diff`
   jumps to the Diff tab for the current workspace changes and the Files
   tab refreshes after write/edit tools.
 - Role-based model routing (`[roles]` planner/coder/summariser/subagent plus per-tool overrides): per-role provider, model, reasoning effort, ordered fallback routes with backoff, auth-failure reporting, cost-aware summariser defaults, and `tipple models roles`.

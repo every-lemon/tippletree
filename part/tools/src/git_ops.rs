@@ -487,7 +487,9 @@ pub fn parse_diff_hunks(diff: &str) -> Vec<GitDiffHunk> {
                 || line.starts_with("--- ")
                 || line.starts_with("+++ ")
             {
-                hunks.push(current.take().unwrap());
+                if let Some(hunk) = current.take() {
+                    hunks.push(hunk);
+                }
                 current = None;
             } else {
                 hunk.lines.push(line.to_string());

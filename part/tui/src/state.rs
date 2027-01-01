@@ -5795,7 +5795,7 @@ mod tests {
     fn jobs_tab_key_requests_jobs_and_updates_panel_state() {
         let mut state = TuiState::new();
         state.apply(key(KeyCode::Tab));
-        let effects = state.apply(key(KeyCode::Char('6')));
+        let effects = state.apply(key(KeyCode::Char('7')));
         assert_eq!(state.tab, SideTab::Jobs);
         assert_eq!(effects, vec![Effect::RefreshJobs]);
         state.apply(Event::App(AppEvent::JobsUpdated {

@@ -52,7 +52,7 @@ tipple jobs kill <id>
 
 ## TUI
 
-- Press `6` (or open the command palette and choose **Panel: Jobs**) to show
+- Press `7` (or open the command palette and choose **Panel: Jobs**) to show
   the Jobs side-panel tab. It lists every job with a status dot, elapsed time,
   and command, followed by the newest job's output tail.
 - The status bar shows a `● N jobs` chip while any background job is running.

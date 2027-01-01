@@ -735,7 +735,7 @@ tipple jobs kill <id>
 (default 30). `attach` prints the last `--lines` lines (default 20) and
 then follows the log until the job exits, finishing with its final status.
 
-In the TUI, key `6` (or the command palette's **Panel: Jobs**) opens the Jobs
+In the TUI, key `7` (or the command palette's **Panel: Jobs**) opens the Jobs
 side-panel tab and a `● N jobs` chip appears in the status bar while jobs are
 running.
 
