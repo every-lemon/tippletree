@@ -40,7 +40,9 @@ Result:
     "review": true,
     "diff": true,
     "jobs": true,
-    "pullRequests": true
+    "pullRequests": true,
+    "prReview": true,
+    "ciWatch": true
   }
 }
 ```
@@ -245,6 +247,74 @@ Result:
   "instructions": null
 }
 ```
+
+### `pr/review`
+
+Runs the PR review assistant for a pull request: lists review and issue
+comments grouped by file and line, skips configured authors and resolved
+threads, and with `apply: true` (or `[pr_review] auto_apply = true`)
+applies GitHub suggestion blocks on the current branch, commits, pushes,
+replies in-thread, resolves threads, and re-requests review. Never switches
+branches or force-pushes.
+
+Params:
+
+```json
+{
+  "sessionId": "abc123",
+  "number": 42,
+  "dryRun": true,
+  "apply": false,
+  "maxComments": 10,
+  "repo": "acme/demo"
+}
+```
+
+Result: the full review report (`number`, `repo`, `headRef`, `groups`,
+`applied`, `needsAttention`, `commit`, `pushed`, `requestedReviewers`,
+`messages`).
+
+Notifications emitted while the review runs:
+
+- `pr/reviewStarted` — `{ sessionId, number }`
+- `pr/reviewItem` — one per grouped comment (`id`, `author`, `path`, `line`,
+  `actionable`, `hasSuggestion`, `body`)
+- `pr/reviewApplied` — one per applied fix (`commentId`, `path`, `line`,
+  `replied`, `resolved`)
+- `pr/reviewFinished` — summary counts (`dryRun`, `totalComments`, `ignored`,
+  `applied`, `needsAttention`, `pushed`, `requestedReviewers`)
+
+### `ci/watch`
+
+Runs the CI watch loop for a pull request: polls check runs, maps failures to
+files and tests, and (unless `fix: false`) attempts fixes up to configured
+attempts, emitting progress notifications. Defaults to a single pass
+(`once: true`) so clients control polling.
+
+Params:
+
+```json
+{
+  "sessionId": "abc123",
+  "number": 42,
+  "once": true,
+  "fix": true,
+  "maxAttempts": 3,
+  "intervalSecs": 30,
+  "repo": "acme/demo"
+}
+```
+
+Result: the CI watch report (`number`, `repo`, `headRef`, `state`, `checks`,
+`failing`, `mapped`, `attemptedFixes`, `fixCommits`, `pushed`, `stopsReason`,
+`messages`).
+
+Notifications emitted while watching:
+
+- `ci/status` — `{ sessionId, number, state, checks, failing, pending }`
+- `ci/failure` — `{ sessionId, number, failing, mapped, logExcerpt }`
+- `ci/fix` — `{ sessionId, number, attempt, command, changed, commit, pushed, message }`
+- `ci/result` — `{ sessionId, report }`
 
 ### `jobs/list`
 

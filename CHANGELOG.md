@@ -6,6 +6,7 @@ First release of TippleTree, a terminal coding agent.
 
 ### CLI
 
+- OS keychain for API keys and config profiles: `tipple auth set` stores keys in libsecret (`secret-tool`) or the macOS Keychain with a `0600` `secrets.toml` fallback, `auth status|remove|migrate` report and manage sources, and plaintext keys move out of `config.toml`; named profiles (`profiles/<name>.toml` overlays) switch per project via `.tippletree/profile`, `--profile`, or `general.profile` with `tipple config profile list|show|create|use|off|set|delete`; TUI, chat, and `tipple serve` hot-reload config edits with validation, keeping the last good config and reporting invalid edits (`config/reloaded` / `config/error`).
 - Role-based model routing (`[roles]`): planner, coder, summariser, and subagent defaults plus per-tool overrides, provider/model/reasoning route selection, ordered fallback chains with short backoff for rate limits/5xx/timeouts/context overflow, non-fallback auth reporting, cost-aware summariser defaults, `tipple models roles`, and role details in `tipple config show`.
 - `tipple run` one-shot agent runs with `--model`, `--provider`, `--cwd`,
   `--max-turns`, `--resume`, `--agent`, `--demo`, and `--json` event output,
@@ -13,6 +14,25 @@ First release of TippleTree, a terminal coding agent.
 - `tipple` interactive TUI, `tipple models`, `tipple auth set|status`,
   `tipple config`, `tipple doctor`, `tipple update [--check-only]`, and
   `tipple completions`.
+- CI watch loop: `tipple ci watch <number>` (plus chat/TUI `/ci watch <n>` with a
+  TUI status-bar indicator and app-server `ci/watch` with `ci/status`,
+  `ci/failure`, `ci/fix`, `ci/result` notifications) polls a PR's check runs,
+  reports state changes, fetches failing job logs, maps failures to files and
+  tests, and attempts fixes on the branch with `[ci_watch]` (`enabled`,
+  `poll_interval_secs`, `max_attempts`, `react_to`, `auto_push_fixes`,
+  `fix_command`) — stopping at the attempt cap, when a fix makes no changes, or
+  when no automatic fix applies; `--once`, `--no-fix`; reports plainly when the
+  repository has no workflows instead of polling.
+- PR review assistant: `tipple pr review <number>` (plus chat/TUI `/pr review <n>`
+  and app-server `pr/review` with `pr/reviewStarted`, `pr/reviewItem`,
+  `pr/reviewApplied`, and `pr/reviewFinished` notifications) groups review and
+  issue comments by file and line, honours `[pr_review]` (`enabled`,
+  `max_comments`, `auto_apply`, `ignore_users`, `ignore_resolved`,
+  `request_review`) to skip bots and resolved threads, dry-runs by default,
+  and with `--apply` applies GitHub suggestion blocks on the current branch,
+  commits, pushes, replies in-thread, resolves threads, and re-requests review
+  from reviewers who requested changes; never switches branches, force-pushes,
+  or pushes to a fork's branch.
 - Auto-PR: `[auto_pr]` config (`enabled`, `branch_prefix`, `draft`, `base`,
   `labels`, `run_on_finish`), `tipple pr create` with generated summary and
   verification body, `TIPPLE.md` commit-subject/PR-footer conventions, default
@@ -136,6 +156,30 @@ First release of TippleTree, a terminal coding agent.
 
 ### Core features
 
+- Tree-sitter structural search and AST-aware editing: `ast_search` runs
+  tree-sitter S-expression queries over Rust, TypeScript/JavaScript, Python,
+  and Go files returning capture matches with file, line, column, and text;
+  `ast_edit` replaces captured nodes from templates with sibling-capture
+  placeholders or renames identifiers across files, with a preview option;
+  documented in docs/ast.md.
+- Lint and coverage loops: `lint` and `coverage` built-in tools auto-detect
+  the project's linter (cargo clippy, eslint, ruff, go vet) and coverage
+  runner (cargo llvm-cov, go cover, jest coverage, pytest-cov), parse their
+  output into structured issues or line coverage percentages, and support
+  command overrides; `[tools.lint] auto_after_edit` appends `[lint]` issues to
+  edit results; documented in docs/quality.md.
+- Snapshot sandbox: the `snapshot` tool and `tipple snapshot
+  list|create|restore|delete` capture the workspace filesystem (skipping VCS
+  and build directories) and restore it, removing files created since the
+  snapshot; the agent loop automatically snapshots before destructive shell
+  commands and notes the snapshot id in the tool result; configurable via
+  `[tools.snapshot]` and documented in docs/snapshots.md.
+- Crash recovery: interrupted turns are detected from session history
+  (trailing user prompt, unresolved tool calls, or tool results with no model
+  reply); `tipple run --resume <id>` with no prompt resumes that turn from the
+  exact persisted message, orphaned tool calls get an `interrupted` error
+  tool result before continuing, and the TUI, chat, and app-server repair
+  dangling tool calls before the next turn; documented in docs/commands.md.
 - Generic language server client: the `lsp` tool and an auto-detected LSP
   pipeline for TypeScript/JavaScript (`typescript-language-server`), Python
   (`pyright-langserver`, `pyright`, `pylsp`), Go (`gopls`), and Rust

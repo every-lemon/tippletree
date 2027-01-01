@@ -30,6 +30,7 @@ pub struct ServeOptions {
     pub provider_factory: ProviderFactory,
     pub default_agent: Option<String>,
     pub jobs: tipple_jobs::JobRegistry,
+    pub on_config_reload: Option<Arc<dyn Fn(&Config) + Send + Sync>>,
 }
 
 impl ServeOptions {
@@ -50,6 +51,7 @@ impl ServeOptions {
             provider_factory,
             default_agent: None,
             jobs: tipple_jobs::JobRegistry::from_env(),
+            on_config_reload: None,
         }
     }
 }
@@ -104,9 +106,16 @@ where
 
     let gate = Arc::new(ApprovalGate::new(out_tx.clone()));
     let review_gate = Arc::new(ReviewGate::new(out_tx.clone()));
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let watcher = tipple_config::ConfigWatcher::seeded(
+        tipple_config::paths(),
+        cwd,
+        options.config.clone(),
+    );
     let second_opinion_gate = Arc::new(SecondOpinionGate::new(out_tx.clone()));
     let mut server = Server {
         options,
+        watcher,
         gate,
         review_gate,
         second_opinion_gate,
@@ -480,6 +489,7 @@ impl SecondOpinionGate {
 
 struct Server {
     options: ServeOptions,
+    watcher: tipple_config::ConfigWatcher,
     gate: Arc<ApprovalGate>,
     review_gate: Arc<ReviewGate>,
     second_opinion_gate: Arc<SecondOpinionGate>,
@@ -535,7 +545,34 @@ impl Server {
         }));
     }
 
+    fn refresh_config(&mut self) {
+        match self.watcher.poll() {
+            tipple_config::ReloadOutcome::Unchanged => {}
+            tipple_config::ReloadOutcome::Reloaded(loaded) => {
+                let config = loaded.config.clone();
+                self.options.config = config.clone();
+                if let Some(hook) = &self.options.on_config_reload {
+                    hook(&config);
+                }
+                let profile = loaded.profile.clone().unwrap_or_default();
+                self.send_value(json!({
+                    "jsonrpc": "2.0",
+                    "method": "config/reloaded",
+                    "params": {"profile": profile}
+                }));
+            }
+            tipple_config::ReloadOutcome::Invalid(message) => {
+                self.send_value(json!({
+                    "jsonrpc": "2.0",
+                    "method": "config/error",
+                    "params": {"message": message}
+                }));
+            }
+        }
+    }
+
     async fn handle_incoming(&mut self, raw: &str) {
+        self.refresh_config();
         let message: Value = match serde_json::from_str(raw) {
             Ok(value) => value,
             Err(err) => {
@@ -583,6 +620,8 @@ impl Server {
             "models/list" => RequestOutcome::Immediate(self.models_list(params)),
             "workspace/diff" => RequestOutcome::Immediate(self.workspace_diff(params)),
             "pr/create" => RequestOutcome::Immediate(self.pr_create(params)),
+            "pr/review" => RequestOutcome::Immediate(self.pr_review(params)),
+            "ci/watch" => RequestOutcome::Immediate(self.ci_watch(params)),
             "jobs/list" => RequestOutcome::Immediate(self.jobs_list()),
             "jobs/kill" => RequestOutcome::Immediate(self.jobs_kill(params)),
             other => RequestOutcome::Immediate(Err(RpcError::new(
@@ -610,7 +649,9 @@ impl Server {
                 "review": true,
                 "diff": true,
                 "jobs": true,
-                "pullRequests": true
+                "pullRequests": true,
+                "prReview": true,
+                "ciWatch": true
             }
         }))
     }
@@ -1038,6 +1079,161 @@ impl Server {
                 "instructions": report.instructions
             }),
         );
+        serde_json::to_value(&report)
+            .map_err(|err| RpcError::new(-32000, format!("serialize report: {err}")))
+    }
+
+    fn pr_review(&mut self, params: Value) -> Result<Value, RpcError> {
+        let number = params
+            .get("number")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| RpcError::new(-32602, "number is required"))?;
+        let session_id = params
+            .get("sessionId")
+            .or_else(|| params.get("session_id"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let cwd = session_id
+            .as_ref()
+            .and_then(|id| self.sessions.get(id))
+            .map(|session| PathBuf::from(&session.cwd))
+            .or_else(|| {
+                params
+                    .get("cwd")
+                    .and_then(Value::as_str)
+                    .filter(|value| !value.trim().is_empty())
+                    .map(PathBuf::from)
+            })
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_else(|| PathBuf::from("."));
+        let review = self.options.config.pr_review.clone();
+        let dry_run = params
+            .get("dryRun")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let apply = params.get("apply").and_then(Value::as_bool).unwrap_or(false);
+        let options = tipple_tools::PrReviewOptions {
+            repo: params
+                .get("repo")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            max_comments: params
+                .get("maxComments")
+                .and_then(Value::as_u64)
+                .map(|value| value as usize)
+                .unwrap_or(review.max_comments),
+            auto_apply: apply || (review.auto_apply && !dry_run),
+            ignore_users: review.ignore_users,
+            ignore_resolved: review.ignore_resolved,
+            request_review: review.request_review,
+        };
+        self.send_notification(
+            "pr/reviewStarted",
+            json!({"sessionId": session_id, "number": number}),
+        );
+        let report = tipple_tools::pr_review::review_pr(&cwd, number, &options)
+            .map_err(|err| RpcError::new(-32000, err))?;
+        for group in &report.groups {
+            for item in &group.items {
+                self.send_notification(
+                    "pr/reviewItem",
+                    json!({
+                        "sessionId": session_id,
+                        "number": number,
+                        "id": item.id,
+                        "author": item.author,
+                        "path": item.path,
+                        "line": item.line,
+                        "actionable": item.actionable,
+                        "hasSuggestion": item.suggestion.is_some(),
+                        "body": item.body
+                    }),
+                );
+            }
+        }
+        for fix in &report.applied {
+            self.send_notification(
+                "pr/reviewApplied",
+                json!({
+                    "sessionId": session_id,
+                    "number": number,
+                    "commentId": fix.comment_id,
+                    "path": fix.path,
+                    "line": fix.line,
+                    "replied": fix.replied,
+                    "resolved": fix.resolved
+                }),
+            );
+        }
+        self.send_notification(
+            "pr/reviewFinished",
+            json!({
+                "sessionId": session_id,
+                "number": number,
+                "dryRun": report.dry_run,
+                "totalComments": report.total_comments,
+                "ignored": report.ignored,
+                "applied": report.applied.len(),
+                "needsAttention": report.needs_attention.len(),
+                "pushed": report.pushed,
+                "requestedReviewers": report.requested_reviewers
+            }),
+        );
+        serde_json::to_value(&report)
+            .map_err(|err| RpcError::new(-32000, format!("serialize report: {err}")))
+    }
+
+    fn ci_watch(&mut self, params: Value) -> Result<Value, RpcError> {
+        let number = params
+            .get("number")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| RpcError::new(-32602, "number is required"))?;
+        let session_id = params
+            .get("sessionId")
+            .or_else(|| params.get("session_id"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let cwd = session_id
+            .as_ref()
+            .and_then(|id| self.sessions.get(id))
+            .map(|session| PathBuf::from(&session.cwd))
+            .or_else(|| {
+                params
+                    .get("cwd")
+                    .and_then(Value::as_str)
+                    .filter(|value| !value.trim().is_empty())
+                    .map(PathBuf::from)
+            })
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_else(|| PathBuf::from("."));
+        let config = &self.options.config.ci_watch;
+        let mut options = tipple_tools::CiWatchOptions::from_config(config);
+        options.repo = params
+            .get("repo")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        options.once = params
+            .get("once")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        options.fix = params
+            .get("fix")
+            .and_then(Value::as_bool)
+            .unwrap_or(true);
+        if let Some(interval) = params.get("intervalSecs").and_then(Value::as_u64) {
+            options.poll_interval_secs = interval;
+        }
+        if let Some(max_attempts) = params.get("maxAttempts").and_then(Value::as_u64) {
+            options.max_attempts = max_attempts as usize;
+        }
+        let report = tipple_tools::watch_loop(&cwd, number, &options, &mut |name, value| {
+            let mut payload = value.clone();
+            if let Some(object) = payload.as_object_mut() {
+                object.insert("sessionId".to_string(), json!(session_id));
+            }
+            self.send_notification(name, payload);
+        })
+        .map_err(|err| RpcError::new(-32000, err))?;
         serde_json::to_value(&report)
             .map_err(|err| RpcError::new(-32000, format!("serialize report: {err}")))
     }
@@ -1631,6 +1827,7 @@ mod tests {
             provider_factory: Arc::new(move |_, _| Ok(provider.clone())),
             default_agent: None,
             jobs: tipple_jobs::JobRegistry::new(dir.join("jobs")),
+            on_config_reload: None,
         }
     }
 

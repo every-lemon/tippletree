@@ -1,9 +1,11 @@
 use std::path::Path;
 
 use glob::Pattern;
-use tipple_config::{Config, Permission, CONFIG_VERSION};
+use tipple_config::{profiles, Config, Permission, CONFIG_VERSION};
 use tipple_tui::fileopen::EditorCommand;
 use tipple_tui::keymap::{Chord, Keymap, ACTIONS};
+
+use crate::{Output, ProfileAction};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Severity {
@@ -585,6 +587,80 @@ pub fn apply_config_set(
             config.long_session.max_error_ticks = parsed;
             Ok(format!("long_session.max_error_ticks = {parsed}"))
         }
+        "pr_review.enabled" => {
+            let parsed = parse_bool(key, value)?;
+            config.pr_review.enabled = parsed;
+            Ok(format!("pr_review.enabled = {parsed}"))
+        }
+        "pr_review.auto_apply" => {
+            let parsed = parse_bool(key, value)?;
+            config.pr_review.auto_apply = parsed;
+            Ok(format!("pr_review.auto_apply = {parsed}"))
+        }
+        "pr_review.max_comments" => {
+            let parsed = parse_usize(key, value, 0)?;
+            config.pr_review.max_comments = parsed;
+            Ok(format!("pr_review.max_comments = {parsed}"))
+        }
+        "pr_review.ignore_resolved" => {
+            let parsed = parse_bool(key, value)?;
+            config.pr_review.ignore_resolved = parsed;
+            Ok(format!("pr_review.ignore_resolved = {parsed}"))
+        }
+        "pr_review.request_review" => {
+            let parsed = parse_bool(key, value)?;
+            config.pr_review.request_review = parsed;
+            Ok(format!("pr_review.request_review = {parsed}"))
+        }
+        "pr_review.ignore_users" => {
+            let patterns: Vec<String> = value
+                .split(',')
+                .map(str::trim)
+                .filter(|pattern| !pattern.is_empty() && *pattern != "none")
+                .map(str::to_string)
+                .collect();
+            config.pr_review.ignore_users = patterns.clone();
+            Ok(format!("pr_review.ignore_users = {}", patterns.join(", ")))
+        }
+        "ci_watch.enabled" => {
+            let parsed = parse_bool(key, value)?;
+            config.ci_watch.enabled = parsed;
+            Ok(format!("ci_watch.enabled = {parsed}"))
+        }
+        "ci_watch.auto_push_fixes" => {
+            let parsed = parse_bool(key, value)?;
+            config.ci_watch.auto_push_fixes = parsed;
+            Ok(format!("ci_watch.auto_push_fixes = {parsed}"))
+        }
+        "ci_watch.poll_interval_secs" => {
+            let parsed = parse_usize(key, value, 0)? as u64;
+            config.ci_watch.poll_interval_secs = parsed;
+            Ok(format!("ci_watch.poll_interval_secs = {parsed}"))
+        }
+        "ci_watch.max_attempts" => {
+            let parsed = parse_usize(key, value, 0)?;
+            config.ci_watch.max_attempts = parsed;
+            Ok(format!("ci_watch.max_attempts = {parsed}"))
+        }
+        "ci_watch.react_to" => {
+            let conclusions: Vec<String> = value
+                .split(',')
+                .map(str::trim)
+                .filter(|item| !item.is_empty() && *item != "none")
+                .map(|item| item.to_ascii_lowercase())
+                .collect();
+            config.ci_watch.react_to = conclusions.clone();
+            Ok(format!("ci_watch.react_to = {}", conclusions.join(", ")))
+        }
+        "ci_watch.fix_command" => {
+            if is_unset(value) {
+                config.ci_watch.fix_command = None;
+                Ok("ci_watch.fix_command = (unset)".to_string())
+            } else {
+                config.ci_watch.fix_command = Some(value.trim().to_string());
+                Ok(format!("ci_watch.fix_command = {}", value.trim()))
+            }
+        }
         "sessions.auto_prune_days" => {
             if is_unset(value) {
                 config.sessions.auto_prune_days = None;
@@ -649,6 +725,188 @@ pub fn apply_config_set(
                 Ok(format!("keys.{} = {display}", spec.name))
             } else {
                 Err(format!("unknown config key `{key}`"))
+            }
+        }
+    }
+}
+
+fn profile_error(message: String) -> Output {
+    Output {
+        stdout: String::new(),
+        stderr: format!("tipple config profile: {message}\n"),
+        code: 1,
+    }
+}
+
+fn profile_ok(stdout: String) -> Output {
+    Output {
+        stdout,
+        stderr: String::new(),
+        code: 0,
+    }
+}
+
+pub fn profile_command(action: Option<ProfileAction>) -> Output {
+    let paths = tipple_config::paths();
+    let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+    let base = match tipple_config::load_from(&paths.config_file) {
+        Ok(config) => config,
+        Err(err) => return profile_error(err.to_string()),
+    };
+    let active = tipple_config::load_detailed_from(&paths, &cwd, &|key| std::env::var(key).ok())
+        .ok()
+        .and_then(|loaded| loaded.profile);
+    match action {
+        None | Some(ProfileAction::List) => {
+            let names = profiles::list_profiles(&paths);
+            if names.is_empty() {
+                return profile_ok(
+                    "no profiles configured (create one with `tipple config profile create <name>`)\n"
+                        .to_string(),
+                );
+            }
+            let mut out = String::new();
+            for name in names {
+                let marker = if active.as_deref() == Some(name.as_str()) {
+                    "*"
+                } else {
+                    " "
+                };
+                out.push_str(&format!(
+                    "{marker} {name} ({})\n",
+                    profiles::profile_path(&paths, &name).display()
+                ));
+            }
+            profile_ok(out)
+        }
+        Some(ProfileAction::Show { name }) => {
+            if !profiles::valid_profile_name(&name) {
+                return profile_error(format!("invalid profile name `{name}`"));
+            }
+            let path = profiles::profile_path(&paths, &name);
+            match std::fs::read_to_string(&path) {
+                Ok(contents) => profile_ok(contents),
+                Err(err) => profile_error(format!("cannot read {}: {err}", path.display())),
+            }
+        }
+        Some(ProfileAction::Create { name, force }) => {
+            if !profiles::valid_profile_name(&name) {
+                return profile_error(format!(
+                    "invalid profile name `{name}` (use letters, digits, `-`, or `_`)"
+                ));
+            }
+            let path = profiles::profile_path(&paths, &name);
+            if path.exists() && !force {
+                return profile_error(format!(
+                    "profile `{name}` already exists at {} (pass --force to overwrite)",
+                    path.display()
+                ));
+            }
+            let detailed = match tipple_config::load_detailed_from(&paths, &cwd, &|key| {
+                std::env::var(key).ok()
+            }) {
+                Ok(loaded) => loaded,
+                Err(err) => return profile_error(err.to_string()),
+            };
+            let mut snapshot = detailed.config;
+            snapshot.general.profile = None;
+            match profiles::save_profile(&paths, &name, &snapshot) {
+                Ok(saved) => profile_ok(format!(
+                    "created profile {name} at {}\n",
+                    saved.display()
+                )),
+                Err(err) => profile_error(err.to_string()),
+            }
+        }
+        Some(ProfileAction::Use { name, global }) => {
+            if let Err(err) = profiles::apply_profile(&base, &paths, &name) {
+                return profile_error(err.to_string());
+            }
+            if global {
+                let mut updated = base;
+                updated.general.profile = Some(name.clone());
+                if let Err(err) = tipple_config::save_to(&updated, &paths.config_file) {
+                    return profile_error(err.to_string());
+                }
+                let cleared = profiles::clear_project_profile(&cwd).unwrap_or(false);
+                let suffix = if cleared {
+                    " (cleared the project override in .tippletree/profile)"
+                } else {
+                    ""
+                };
+                profile_ok(format!("default profile set to {name}{suffix}\n"))
+            } else {
+                match profiles::write_project_profile(&cwd, &name) {
+                    Ok(path) => profile_ok(format!(
+                        "active profile for this project: {name} ({})\n",
+                        path.display()
+                    )),
+                    Err(err) => profile_error(format!("failed to write project profile: {err}")),
+                }
+            }
+        }
+        Some(ProfileAction::Off { global }) => {
+            if global {
+                let mut updated = base;
+                let had = updated.general.profile.take().is_some();
+                if let Err(err) = tipple_config::save_to(&updated, &paths.config_file) {
+                    return profile_error(err.to_string());
+                }
+                if had {
+                    profile_ok("default profile cleared\n".to_string())
+                } else {
+                    profile_ok("no default profile was set\n".to_string())
+                }
+            } else {
+                match profiles::clear_project_profile(&cwd) {
+                    Ok(true) => profile_ok(format!(
+                        "cleared the project profile in {}\n",
+                        cwd.join(profiles::PROJECT_DIR)
+                            .join(profiles::PROJECT_PROFILE_FILE)
+                            .display()
+                    )),
+                    Ok(false) => profile_ok("no project profile was set\n".to_string()),
+                    Err(err) => profile_error(format!("failed to clear project profile: {err}")),
+                }
+            }
+        }
+        Some(ProfileAction::Delete { name }) => {
+            if !profiles::valid_profile_name(&name) {
+                return profile_error(format!("invalid profile name `{name}`"));
+            }
+            let path = profiles::profile_path(&paths, &name);
+            match std::fs::remove_file(&path) {
+                Ok(()) => profile_ok(format!("deleted profile {name}\n")),
+                Err(err) => profile_error(format!("cannot delete {}: {err}", path.display())),
+            }
+        }
+        Some(ProfileAction::Set { name, key, value }) => {
+            if !profiles::valid_profile_name(&name) {
+                return profile_error(format!("invalid profile name `{name}`"));
+            }
+            let path = profiles::profile_path(&paths, &name);
+            if !path.is_file() {
+                return profile_error(format!("profile `{name}` not found at {}", path.display()));
+            }
+            let mut profile_config = match tipple_config::load_from(&path) {
+                Ok(config) => config,
+                Err(err) => return profile_error(err.to_string()),
+            };
+            let themes = tipple_tui::theme::theme_names();
+            let changed = match apply_config_set(
+                &mut profile_config,
+                &key,
+                &value,
+                &themes,
+                tipple_provider::known_providers(),
+            ) {
+                Ok(changed) => changed,
+                Err(err) => return profile_error(err),
+            };
+            profile_config.general.profile = None;
+            match tipple_config::save_to(&profile_config, &path) {
+                Ok(()) => profile_ok(format!("{changed} in profile {name}\n")),
+                Err(err) => profile_error(err.to_string()),
             }
         }
     }

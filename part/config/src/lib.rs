@@ -13,6 +13,9 @@ pub mod frontmatter;
 pub mod hooks;
 pub mod install;
 pub mod plugins;
+pub mod profiles;
+pub mod reload;
+pub mod secrets;
 pub mod skills;
 
 pub use agents::{AgentDefinition, AgentLoadReport, AgentLoader, AgentMode};
@@ -25,6 +28,17 @@ pub use hooks::{HookEntry, HookEvent, HooksConfig, HOOK_EVENTS};
 pub use plugins::{
     effective_hooks, plugin_hooks, InstallRegistry, InstalledPlugin, InstalledSkill, PluginHook,
     PluginManifest, MANIFEST_FILE, PLUGINS_DIR, REGISTRY_FILE, SKILLS_DIR,
+};
+pub use profiles::{
+    apply_profile, clear_project_profile, find_project_profile, list_profiles, load_detailed_from,
+    profile_path, profiles_dir, save_profile, valid_profile_name, write_project_profile,
+    LoadedConfig, PROJECT_DIR, PROFILES_DIR,
+};
+pub use reload::{ConfigWatcher, ReloadOutcome};
+pub use secrets::{
+    default_store, default_store_for, delete_api_key, lookup_api_key, lookup_api_key_in,
+    secret_account, store_api_key, FileStore, KeychainStore, SecretBackendKind, SecretError,
+    SecretStore, SECRETS_FILE,
 };
 pub use install::{
     install_plugin_repo, install_skill_repo, list_plugins, remove_plugin, remove_skill,
@@ -80,6 +94,7 @@ pub struct GeneralConfig {
     pub log_file: Option<String>,
     pub editor: Option<String>,
     pub max_concurrent: usize,
+    pub profile: Option<String>,
 }
 
 impl Default for GeneralConfig {
@@ -94,6 +109,7 @@ impl Default for GeneralConfig {
             log_file: None,
             editor: None,
             max_concurrent: 2,
+            profile: None,
         }
     }
 }
@@ -229,6 +245,58 @@ impl Default for DiagnosticsConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct SnapshotConfig {
+    pub auto_before_risky: bool,
+    pub max_files: usize,
+    pub max_bytes: u64,
+}
+
+impl Default for SnapshotConfig {
+    fn default() -> Self {
+        Self {
+            auto_before_risky: true,
+            max_files: 2000,
+            max_bytes: 50 * 1024 * 1024,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LintConfig {
+    pub auto_after_edit: bool,
+    pub command: String,
+    pub timeout: u64,
+}
+
+impl Default for LintConfig {
+    fn default() -> Self {
+        Self {
+            auto_after_edit: false,
+            command: String::new(),
+            timeout: 120_000,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CoverageConfig {
+    pub command: String,
+    pub timeout: u64,
+}
+
+impl Default for CoverageConfig {
+    fn default() -> Self {
+        Self {
+            command: String::new(),
+            timeout: 120_000,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ToolsConfig {
     pub default: Permission,
     pub permissions: BTreeMap<String, Permission>,
@@ -236,6 +304,9 @@ pub struct ToolsConfig {
     pub custom: BTreeMap<String, CustomToolConfig>,
     pub web_search: WebSearchConfig,
     pub diagnostics: DiagnosticsConfig,
+    pub snapshot: SnapshotConfig,
+    pub lint: LintConfig,
+    pub coverage: CoverageConfig,
 }
 
 impl Default for ToolsConfig {
@@ -247,6 +318,9 @@ impl Default for ToolsConfig {
             custom: BTreeMap::new(),
             web_search: WebSearchConfig::default(),
             diagnostics: DiagnosticsConfig::default(),
+            snapshot: SnapshotConfig::default(),
+            lint: LintConfig::default(),
+            coverage: CoverageConfig::default(),
         }
     }
 }
@@ -532,6 +606,58 @@ impl Default for SecondOpinionConfig {
 }
 
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PrReviewConfig {
+    pub enabled: bool,
+    pub max_comments: usize,
+    pub auto_apply: bool,
+    pub ignore_users: Vec<String>,
+    pub ignore_resolved: bool,
+    pub request_review: bool,
+}
+
+impl Default for PrReviewConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_comments: 10,
+            auto_apply: false,
+            ignore_users: vec!["*[bot]".to_string()],
+            ignore_resolved: true,
+            request_review: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CiWatchConfig {
+    pub enabled: bool,
+    pub poll_interval_secs: u64,
+    pub max_attempts: usize,
+    pub react_to: Vec<String>,
+    pub auto_push_fixes: bool,
+    pub fix_command: Option<String>,
+}
+
+impl Default for CiWatchConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            poll_interval_secs: 30,
+            max_attempts: 3,
+            react_to: vec![
+                "failure".to_string(),
+                "timed_out".to_string(),
+                "action_required".to_string(),
+            ],
+            auto_push_fixes: true,
+            fix_command: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ModelRouteConfig {
@@ -598,6 +724,8 @@ pub struct Config {
     pub long_session: LongSessionConfig,
     pub sessions: SessionsConfig,
     pub auto_pr: AutoPrConfig,
+    pub pr_review: PrReviewConfig,
+    pub ci_watch: CiWatchConfig,
     pub budget: BudgetConfig,
     pub roles: ModelRolesConfig,
     #[serde(default)]
@@ -621,6 +749,8 @@ impl Default for Config {
             long_session: LongSessionConfig::default(),
             sessions: SessionsConfig::default(),
             auto_pr: AutoPrConfig::default(),
+            pr_review: PrReviewConfig::default(),
+            ci_watch: CiWatchConfig::default(),
             budget: BudgetConfig::default(),
             roles: ModelRolesConfig::default(),
             keys: BTreeMap::new(),
@@ -645,6 +775,7 @@ pub enum ConfigError {
     Parse { path: PathBuf, message: String },
     Serialize(String),
     UnsupportedVersion { path: PathBuf, version: u32 },
+    Profile { name: String, path: PathBuf, message: String },
 }
 
 impl fmt::Display for ConfigError {
@@ -656,6 +787,11 @@ impl fmt::Display for ConfigError {
             Self::UnsupportedVersion { path, version } => write!(
                 f,
                 "config at {} uses version {version}, newer than supported version {CONFIG_VERSION}",
+                path.display()
+            ),
+            Self::Profile { name, path, message } => write!(
+                f,
+                "config profile `{name}` at {}: {message}",
                 path.display()
             ),
         }
@@ -731,8 +867,14 @@ pub fn paths() -> Paths {
     Paths::resolve(&exe, &|key| std::env::var(key).ok())
 }
 
+pub fn load_detailed() -> Result<LoadedConfig, ConfigError> {
+    let paths = paths();
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    load_detailed_from(&paths, &cwd, &|key| std::env::var(key).ok())
+}
+
 pub fn load() -> Result<Config, ConfigError> {
-    load_from(&paths().config_file)
+    load_detailed().map(|loaded| loaded.config)
 }
 
 pub fn load_from(path: &Path) -> Result<Config, ConfigError> {
@@ -862,7 +1004,8 @@ pub fn env_var_for_provider(provider: &str) -> String {
 
 pub fn resolve_api_key(provider: &str) -> Option<String> {
     let config = load().unwrap_or_default();
-    resolve_api_key_in(&config, provider, &|key| std::env::var(key).ok())
+    let store = default_store();
+    resolve_api_key_with_store(&config, provider, &|key| std::env::var(key).ok(), store.as_ref())
 }
 
 pub fn resolve_api_key_in(
@@ -870,8 +1013,34 @@ pub fn resolve_api_key_in(
     provider: &str,
     lookup: &dyn Fn(&str) -> Option<String>,
 ) -> Option<String> {
+    resolve_api_key_with(config, provider, lookup, &|_| None)
+}
+
+pub fn resolve_api_key_with_store(
+    config: &Config,
+    provider: &str,
+    lookup: &dyn Fn(&str) -> Option<String>,
+    store: &dyn SecretStore,
+) -> Option<String> {
+    resolve_api_key_with(config, provider, lookup, &|provider| {
+        lookup_api_key_in(store, provider).ok().flatten()
+    })
+}
+
+pub fn resolve_api_key_with(
+    config: &Config,
+    provider: &str,
+    lookup: &dyn Fn(&str) -> Option<String>,
+    secret_lookup: &dyn Fn(&str) -> Option<String>,
+) -> Option<String> {
     let env_key = env_var_for_provider(provider);
     if let Some(value) = lookup(&env_key) {
+        let trimmed = value.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+    if let Some(value) = secret_lookup(provider) {
         let trimmed = value.trim();
         if !trimmed.is_empty() {
             return Some(trimmed.to_string());

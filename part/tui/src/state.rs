@@ -38,7 +38,7 @@ pub const BUILTIN_AGENTS: [(&str, &str); 3] = [
 
 pub const LONG_TURN_MS: u64 = 1500;
 
-pub const COMMANDS: [(&str, &str); 30] = [
+pub const COMMANDS: [(&str, &str); 31] = [
     ("/agent", "Switch agent mode (general, plan, explore)"),
     ("/usage", "Show usage totals from the ledger"),
     ("/cwd", "Switch workspace directory"),
@@ -53,6 +53,7 @@ pub const COMMANDS: [(&str, &str); 30] = [
     ("/diff", "Open the diff panel for workspace changes"),
     ("/git", "Git actions: status, stage, branch, commit, stash"),
     ("/pr", "Commit, push, and open a pull request"),
+    ("/ci", "Watch pull request CI checks and attempt fixes"),
     ("/compact", "Compact the conversation now"),
     ("/model", "Switch the active model"),
     ("/sessions", "New fetch, resume, or delete sessions"),
@@ -956,6 +957,12 @@ pub enum AppEvent {
         branch: String,
         summary: String,
     },
+    PrReviewed {
+        number: u64,
+        summary: String,
+    },
+    CiWatchStatus(Option<String>),
+    CiWatchFinished(String),
     UpdateAvailable(String),
     BudgetWarning {
         scope: String,
@@ -1022,6 +1029,8 @@ pub enum Effect {
     ResumeSession(String),
     ResumeSessionAt { id: String, message_index: usize },
     CreatePr { title: Option<String> },
+    ReviewPr { number: u64, apply: bool },
+    WatchCi { number: u64, once: bool, fix: bool },
     RefreshSessions,
     DeleteSession(String),
     SaveProvider { provider: String, api_key: String, model: String },
@@ -1165,6 +1174,7 @@ pub struct TuiState {
     pub session_search_results: Vec<SessionSearchEntry>,
     pub jump_target: Option<usize>,
     pub last_pr: Option<String>,
+    pub ci_watch: Option<String>,
     pub session_import: Option<String>,
     pub update_notice: Option<String>,
     pub budget_warning: bool,
@@ -1315,6 +1325,7 @@ impl TuiState {
             session_search_results: Vec::new(),
             jump_target: None,
             last_pr: None,
+            ci_watch: None,
             session_import: None,
             update_notice: None,
             budget_warning: false,
@@ -2809,6 +2820,19 @@ impl TuiState {
                 self.messages.push(Message::new(Role::System, summary));
                 self.scroll_from_bottom = 0;
                 let _ = branch;
+            }
+            AppEvent::PrReviewed { number, summary } => {
+                let _ = number;
+                self.messages.push(Message::new(Role::System, summary));
+                self.scroll_from_bottom = 0;
+            }
+            AppEvent::CiWatchStatus(status) => {
+                self.ci_watch = status;
+            }
+            AppEvent::CiWatchFinished(summary) => {
+                self.ci_watch = None;
+                self.messages.push(Message::new(Role::System, summary));
+                self.scroll_from_bottom = 0;
             }
             AppEvent::UpdateAvailable(notice) => {
                 self.update_notice = Some(notice);
@@ -5015,6 +5039,22 @@ impl TuiState {
                 return vec![Effect::GitCommand(argument.to_string())];
             }
             "/pr" => {
+                let parts: Vec<&str> = argument.split_whitespace().collect();
+                if parts
+                    .first()
+                    .map(|word| word.eq_ignore_ascii_case("review"))
+                    .unwrap_or(false)
+                {
+                    let number = parts
+                        .get(1)
+                        .and_then(|value| value.trim_start_matches('#').parse::<u64>().ok());
+                    let Some(number) = number else {
+                        self.info = Some("usage: /pr review <number> [--apply]".to_string());
+                        return Vec::new();
+                    };
+                    let apply = parts.iter().any(|value| *value == "--apply");
+                    return vec![Effect::ReviewPr { number, apply }];
+                }
                 let title = argument.trim();
                 return vec![Effect::CreatePr {
                     title: if title.is_empty() {
@@ -5023,6 +5063,23 @@ impl TuiState {
                         Some(title.to_string())
                     },
                 }];
+            }
+            "/ci" => {
+                let parts: Vec<&str> = argument.split_whitespace().collect();
+                let number = parts
+                    .iter()
+                    .find(|token| {
+                        !token.starts_with("--")
+                            && token.trim_start_matches('#').parse::<u64>().is_ok()
+                    })
+                    .and_then(|token| token.trim_start_matches('#').parse::<u64>().ok());
+                let Some(number) = number else {
+                    self.info = Some("usage: /ci watch <number> [--once] [--no-fix]".to_string());
+                    return Vec::new();
+                };
+                let once = parts.iter().any(|token| *token == "--once");
+                let fix = !parts.iter().any(|token| *token == "--no-fix");
+                return vec![Effect::WatchCi { number, once, fix }];
             }
             "/undo" => {
                 return vec![Effect::UndoLast];
@@ -5983,7 +6040,7 @@ mod tests {
         let mut state = TuiState::new();
         typed(&mut state, "/");
         assert!(state.palette_active());
-        assert_eq!(state.palette_matches().len(), 30);
+        assert_eq!(state.palette_matches().len(), 31);
         assert!(state
             .palette_matches()
             .iter()
@@ -6915,6 +6972,87 @@ mod tests {
         typed(&mut state, "/pr");
         let effects = state.apply(key(KeyCode::Enter));
         assert_eq!(effects, vec![Effect::CreatePr { title: None }]);
+    }
+
+    #[test]
+    fn pr_review_command_emits_review_pr_effect() {
+        let mut state = TuiState::new();
+        typed(&mut state, "/pr review 42");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(
+            effects,
+            vec![Effect::ReviewPr {
+                number: 42,
+                apply: false
+            }]
+        );
+        typed(&mut state, "/pr review #7 --apply");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(
+            effects,
+            vec![Effect::ReviewPr {
+                number: 7,
+                apply: true
+            }]
+        );
+        typed(&mut state, "/pr review");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(effects.is_empty());
+        assert!(state
+            .info
+            .as_deref()
+            .unwrap_or_default()
+            .contains("/pr review"));
+    }
+
+    #[test]
+    fn ci_watch_command_emits_watch_ci_effect() {
+        let mut state = TuiState::new();
+        typed(&mut state, "/ci watch 42 --once --no-fix");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(
+            effects,
+            vec![Effect::WatchCi {
+                number: 42,
+                once: true,
+                fix: false
+            }]
+        );
+        typed(&mut state, "/ci watch 9");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert_eq!(
+            effects,
+            vec![Effect::WatchCi {
+                number: 9,
+                once: false,
+                fix: true
+            }]
+        );
+        typed(&mut state, "/ci");
+        let effects = state.apply(key(KeyCode::Enter));
+        assert!(effects.is_empty());
+        assert!(state
+            .info
+            .as_deref()
+            .unwrap_or_default()
+            .contains("/ci watch"));
+    }
+
+    #[test]
+    fn ci_watch_events_update_status_indicator() {
+        let mut state = TuiState::new();
+        state.apply(Event::App(AppEvent::CiWatchStatus(Some(
+            "PR #42 running".to_string(),
+        ))));
+        assert_eq!(state.ci_watch.as_deref(), Some("PR #42 running"));
+        state.apply(Event::App(AppEvent::CiWatchFinished(
+            "PR #42 CI: success".to_string(),
+        )));
+        assert!(state.ci_watch.is_none());
+        assert!(state
+            .messages
+            .iter()
+            .any(|message| message.text().contains("PR #42 CI: success")));
     }
 
     #[test]

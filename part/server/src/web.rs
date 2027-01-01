@@ -725,6 +725,7 @@ mod tests {
             provider_factory: factory,
             default_agent: Some("general".to_string()),
             jobs: tipple_jobs::JobRegistry::from_env(),
+            on_config_reload: None,
         };
         (options, dir)
     }

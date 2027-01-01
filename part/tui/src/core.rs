@@ -60,6 +60,8 @@ pub enum CoreCommand {
     ResumeSession(String),
     ResumeSessionAt { id: String, message_index: usize },
     CreatePr { title: Option<String> },
+    ReviewPr { number: u64, apply: bool },
+    WatchCi { number: u64, once: bool, fix: bool },
     RefreshSessions,
     DeleteSession(String),
     SaveProvider {
@@ -74,6 +76,7 @@ pub enum CoreCommand {
     RefreshPermissions,
     TogglePermission(PermissionEntry),
     RemoveSessionGrant(PermissionEntry),
+    ReloadConfig(Config),
     Quit,
 }
 
@@ -378,6 +381,10 @@ impl PermissionRuntime {
 
     fn clear_session_grants(&mut self) {
         self.grants.clear();
+    }
+
+    fn reload(&mut self, config: &Config) {
+        self.config = config.clone();
     }
 }
 
@@ -1008,6 +1015,15 @@ impl Worker {
         }
     }
 
+    fn reload_config(&mut self, config: Config) {
+        self.registry = ProviderRegistry::from_config(&config);
+        if let Ok(mut permissions) = self.permissions.lock() {
+            permissions.reload(&config);
+        }
+        self.config = config;
+        self.emit(AppEvent::Info("config reloaded".to_string()));
+    }
+
     fn resolve_provider(&self) -> Result<Arc<dyn tipple_provider::Provider>, tipple_provider::ProviderError> {
         if self.demo {
             return Ok(Arc::new(crate::demo::DemoProvider));
@@ -1514,6 +1530,70 @@ impl Worker {
         self.refresh_workspace();
     }
 
+    fn review_pr(&mut self, number: u64, apply: bool) {
+        let review = self.config.pr_review.clone();
+        let options = tipple_tools::PrReviewOptions {
+            repo: None,
+            max_comments: review.max_comments,
+            auto_apply: apply || review.auto_apply,
+            ignore_users: review.ignore_users,
+            ignore_resolved: review.ignore_resolved,
+            request_review: review.request_review,
+        };
+        match tipple_tools::review_pr(&self.cwd, number, &options) {
+            Ok(report) => {
+                let summary = tipple_tools::format_review_report(&report)
+                    .trim_end()
+                    .to_string();
+                self.emit(AppEvent::PrReviewed { number, summary });
+            }
+            Err(err) => self.emit(AppEvent::Info(format!("pr review error: {err}"))),
+        }
+        self.refresh_workspace();
+    }
+
+    fn watch_ci(&mut self, number: u64, once: bool, fix: bool) {
+        let mut options = tipple_tools::CiWatchOptions::from_config(&self.config.ci_watch);
+        options.once = once;
+        options.fix = fix;
+        let events = self.events.clone();
+        let _ = events.send(AppEvent::CiWatchStatus(Some(format!("PR #{number} checking"))));
+        let result = tipple_tools::watch_loop(&self.cwd, number, &options, &mut |name, value| {
+            if name == "ci/status" {
+                let state = value
+                    .get("state")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("unknown");
+                let _ = events.send(AppEvent::CiWatchStatus(Some(format!(
+                    "PR #{number} {state}"
+                ))));
+            } else if name == "ci/fix" {
+                let message = value
+                    .get("message")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("fix attempted");
+                let _ = events.send(AppEvent::CiWatchStatus(Some(format!(
+                    "PR #{number} fixing"
+                ))));
+                let _ = events.send(AppEvent::Info(format!("ci: {message}")));
+            }
+        });
+        match result {
+            Ok(report) => {
+                let summary = tipple_tools::format_ci_report(&report)
+                    .trim_end()
+                    .to_string();
+                let _ = events.send(AppEvent::CiWatchFinished(summary));
+            }
+            Err(error) => {
+                let _ = events.send(AppEvent::CiWatchFinished(format!(
+                    "ci watch error: {error}"
+                )));
+            }
+        }
+        self.refresh_workspace();
+    }
+
     fn run_git_command(&mut self, command: &str) {
         match crate::git_panel::run_git_command(&self.cwd, command) {
             Ok(text) => self.emit(AppEvent::Info(text.trim_end().to_string())),
@@ -1624,12 +1704,23 @@ impl Worker {
 
     fn save_provider(&mut self, provider: String, api_key: String, model: String) {
         let provider = provider.to_ascii_lowercase();
-        let entry = self
-            .config
-            .providers
-            .entry(provider.clone())
-            .or_insert_with(ProviderConfig::default);
-        entry.api_key = Some(api_key.trim().to_string());
+        let trimmed = api_key.trim().to_string();
+        let stored = tipple_config::store_api_key(&provider, &trimmed);
+        match stored {
+            Ok(_) => {
+                if let Some(entry) = self.config.providers.get_mut(&provider) {
+                    entry.api_key = None;
+                }
+            }
+            Err(_) => {
+                let entry = self
+                    .config
+                    .providers
+                    .entry(provider.clone())
+                    .or_insert_with(ProviderConfig::default);
+                entry.api_key = Some(trimmed);
+            }
+        }
         self.config.general.default_provider = Some(provider.clone());
         self.config.general.default_model = Some(model.clone());
         if let Err(err) = tipple_config::save(&self.config) {
@@ -1908,6 +1999,7 @@ async fn run_worker(
                             worker.rename_session(id, title);
                         }
                         Some(CoreCommand::RefreshPermissions) => worker.emit_permissions(),
+                        Some(CoreCommand::ReloadConfig(config)) => worker.reload_config(config),
                         Some(CoreCommand::TogglePermission(entry)) => {
                             worker.toggle_permission(&entry);
                             worker.emit_permissions();
@@ -1944,6 +2036,8 @@ async fn run_worker(
                         | Some(CoreCommand::ResumeSession(_))
                         | Some(CoreCommand::ResumeSessionAt { .. })
                         | Some(CoreCommand::CreatePr { .. })
+                        | Some(CoreCommand::ReviewPr { .. })
+                        | Some(CoreCommand::WatchCi { .. })
                         | Some(CoreCommand::RefreshSessions)
                         | Some(CoreCommand::DeleteSession(_))
                         | Some(CoreCommand::SaveProvider { .. })
@@ -2016,6 +2110,12 @@ async fn run_worker(
                     worker.resume_session_at(&id, Some(message_index))
                 }
                 Some(CoreCommand::CreatePr { title }) => worker.create_pr(title),
+                Some(CoreCommand::ReviewPr { number, apply }) => {
+                    worker.review_pr(number, apply)
+                }
+                Some(CoreCommand::WatchCi { number, once, fix }) => {
+                    worker.watch_ci(number, once, fix)
+                }
                 Some(CoreCommand::RefreshSessions) => worker.refresh_sessions(),
                 Some(CoreCommand::DeleteSession(id)) => worker.delete_session(&id),
                 Some(CoreCommand::SaveProvider {
@@ -2025,6 +2125,7 @@ async fn run_worker(
                 }) => worker.save_provider(provider, api_key, model),
                 Some(CoreCommand::SaveTheme { theme }) => worker.save_theme(theme),
                 Some(CoreCommand::ChangeWorkspace(path)) => worker.change_workspace(path),
+                Some(CoreCommand::ReloadConfig(config)) => worker.reload_config(config),
                 Some(CoreCommand::RefreshPermissions) => worker.emit_permissions(),
                 Some(CoreCommand::TogglePermission(entry)) => {
                     worker.toggle_permission(&entry);

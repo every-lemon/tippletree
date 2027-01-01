@@ -28,7 +28,7 @@ update details.
 ## Quick start
 
 ```sh
-tipple auth set anthropic <key>   # persist a provider key in config.toml
+tipple auth set anthropic <key>   # store a provider key in the OS keychain (secure file fallback)
 tipple models                     # browse the model catalog
 tipple run "explain this repo"    # one-shot agent run, streams to stdout
 tipple chat                       # line-based interactive chat (also tipple -i)
@@ -47,6 +47,7 @@ writes `config.toml` for you.
 | `tipple init [path] [--global] [--force]` | Scaffold `.tippletree/` (agents, commands, skills, memory) and `TIPPLE.md`, or global config files |
 | `tipple [--theme <name>] [--cwd <path>]` | Launch the interactive TUI (alternate screen, mouse, themes); `--theme` or `TIPPLE_TREE_THEME` picks `dark`, `light`, `high-contrast`, `forest`, `sunset`, or a custom theme, and `--cwd` starts in a workspace |
 | `tipple run [prompt]` | One-shot agent run; flags `--model`, `--provider`, `--cwd`, `--max-turns`, `--subagent <agent>`, `--image <path>` (repeatable), `--resume <session>`, `--agent <name>`, `--demo`, `--json`, `--override-second-opinion <reason>` |
+| `tipple run --resume <id>` (no prompt) | Crash recovery: resume an interrupted turn from its last persisted message, repairing orphaned tool calls |
 | `tipple review --diff [--override-reason <reason>]` | Run the second-opinion review gate manually on the working-tree diff |
 | `tipple run --long` / `tipple sessions long <id>` | Bounded autonomous long sessions with start/min/max timing, budgets, tick cadence, stop reasons, persistent log/report, and resumable state |
 | `tipple chat` (`tipple -i`) | Line-based interactive chat: streaming output, multiline input, slash commands (`/model`, `/agent`, `/compact`, `/sessions`, `/resume`, `/new`, `/help`, `/quit`), persisted sessions, `--resume <id>` |
@@ -54,19 +55,22 @@ writes `config.toml` for you.
 | `tipple serve --web [--host <addr>] [--port <port>] [--token <token>]` | Serve the embedded, token-authenticated browser UI from the same app-server over HTTP/SSE (`/ui`); defaults to `127.0.0.1:8787` |
 | `tipple models [provider \| roles]` | List the provider catalog and configured default, or show the model role table and fallbacks |
 | `tipple mcp list\|add\|remove\|test` | Manage MCP servers and test stdio/HTTP connections; tools register as `mcp__<server>__<tool>` under normal permissions |
-| `tipple auth set <provider> [key]` | Save a provider API key to config (prompts on a TTY) |
-| `tipple auth status` | Show which providers resolve from config, env, or not at all |
+| `tipple auth set <provider> [key]` | Store a provider API key in the OS keychain or secure fallback file (prompts on a TTY) |
+| `tipple auth status` / `remove <provider>` / `migrate` | Show key sources, delete a stored key, or move plaintext config keys into the secret store |
 | `tipple sessions [--search <q>]` | List saved sessions, or ranked full-text search over a local session index (`tipple sessions search <query>`, `--cwd`, `--model`, `--since <days>`, `--limit`, `--json`); `tipple sessions reindex` rebuilds it |
 | `tipple pr create` | Commit, push, and open a PR with a generated body on a fresh branch (`--title`, `--body`, `--branch`, `--base`, `--draft`, `--label`, `--issue`, `--verify`, `--json`); prints exact push/PR commands when `gh` is missing or unauthenticated; also `tipple run --pr`, TUI/chat `/pr`, app-server `pr/create` |
+| `tipple pr review <number>` | PR review assistant: groups review/issue comments by file and line, skips bots and resolved threads, lists them as a dry run, and with `--apply` applies GitHub suggestion blocks, commits, pushes, replies in-thread, resolves threads, and re-requests review; also `/pr review <n>` in chat/TUI and app-server `pr/review` with progress notifications |
+| `tipple ci watch <number>` | Watch a PR's CI checks, report state changes, map failures to files/tests, and attempt fixes on the branch with a hard attempt cap (`--once`, `--no-fix`, `--interval`, `--max-attempts`, `--json`); says so plainly when the repo has no workflows; also chat/TUI `/ci watch <n>` (TUI status bar indicator) and app-server `ci/watch` with `ci/status`, `ci/failure`, `ci/fix`, `ci/result` notifications |
 | `tipple sessions export\|import\|prune` | Export a session (`--format json\|md`, `-o file`), import a JSON export, or prune sessions older than `--older-than <days>` |
 | `tipple usage [--days N] [--json]` | Show spend totals by day, model, and provider from the usage ledger |
 | `tipple memory [add "<text>" [--project]] [remove <index-or-text>]` | List, add, or remove persistent global/project memory entries |
-| `tipple config [show\|validate\|migrate\|set <key> <value>]` | Print config path/defaults, show redacted TOML, validate values, migrate/back up config, or set a scalar key |
+| `tipple config [show\|validate\|migrate\|set <key> <value>\|profile ...]` | Print config path/defaults, show redacted TOML, validate values, migrate/back up config, set a scalar key, or manage named profiles per project |
 | `tipple doctor` | Diagnose config, providers, state dir, sandbox, update reachability, terminal |
 | `[review]` mode | Hunk-by-hunk approve / reject / edit of pending file changes in the TUI and `tipple chat` |
 | `tipple hooks list` | Show configured lifecycle hooks (event, matcher, timeout, command) |
 | `tipple hooks test <event> [--tool <name>]` | Run matching hooks against a sample payload and print results |
 | `tipple undo [--list|--all] [--session <id>]` | List or revert file checkpoints from write/edit tools |
+| `tipple snapshot list\|create\|restore\|delete` | Snapshot the workspace tree and roll back risky shell commands; the loop snapshots automatically before destructive shell commands |
 | `tipple skills [list\|show <name>\|add <git-url>\|remove <name>\|update [name]]` | List, show, install, update, or remove skills; installs pin the fetched commit in the config skills directory |
 | `tipple plugins list\|add\|remove\|enable\|disable` | Manage `.tipple-plugin.toml` plugins that contribute skills dirs and hook entry points |
 | `tipple eval suites` / `tipple eval run <suite>` | Run prompt/eval regression suites (built-in `core`, `prompts`, or project `.tippletree/evals/*.toml`) in isolated workspaces with file, output, and command checks |
@@ -109,6 +113,19 @@ writes `config.toml` for you.
 - Default TippleTree brand theme (Canopy Green, Deep Canopy, Ink, Snow) with
   splash bulb light-up, streaming pulse, tool spinner, completion flourish,
   and reduced-motion controls.
+- Structural search and AST edits: `ast_search` (tree-sitter queries across
+  Rust, TypeScript/JavaScript, Python, and Go) and `ast_edit` (capture-based
+  replacements and identifier renames with preview), see
+  [docs/ast.md](docs/ast.md).
+- Lint and coverage loops: `lint` (cargo clippy, eslint, ruff, go vet) and
+  `coverage` (cargo llvm-cov, go cover, jest, pytest-cov) tools with structured
+  results and auto-detection, optional `[tools.lint] auto_after_edit` appending
+  lint issues to edit results; see [docs/quality.md](docs/quality.md).
+- Snapshot sandbox: `tipple snapshot` and the `snapshot` tool fork the workspace
+  tree before risky shell commands (`rm`, `git reset`, `git clean`, installs,
+  ...) and roll back restored and removed files on demand; limits and
+  auto-snapshot are configurable under `[tools.snapshot]`; see
+  [docs/snapshots.md](docs/snapshots.md).
 - Rust support: Cargo project/edition/target detection, JSON diagnostics
   after edits, Cargo build/check/test/clippy/fmt tasks, rustfmt/clippy
   auto-fix, and rust-analyzer diagnostics, hover, definition, and symbols.
@@ -232,6 +249,10 @@ written to an audit log with `tipple safeguard status|check|log`. See
 [docs/safeguard.md](docs/safeguard.md).
 
 ## Configuration
+
+API keys live in the OS keychain (`secret-tool`/libsecret, macOS Keychain) or a
+`0600` fallback file, named config profiles switch per project, and running
+TUI/chat/serve sessions hot-reload config edits.
 
 Config lives at `~/.config/tippletree/config.toml` (or
 `$XDG_CONFIG_HOME/tippletree/config.toml`), with state under

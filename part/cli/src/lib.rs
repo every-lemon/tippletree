@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 use clap::{Args, CommandFactory, Parser, Subcommand};
 use clap_complete::Shell;
-use tipple_config::{Config, ProviderConfig};
+use tipple_config::Config;
 use tipple_provider::{known_providers, static_catalog, ProviderCatalog};
 
 use crate::run::{
@@ -62,6 +62,13 @@ pub struct Cli {
         help = "File logging level: error, warn, info, debug, or off (default off)"
     )]
     pub log_level: Option<String>,
+    #[arg(
+        long,
+        global = true,
+        value_name = "NAME",
+        help = "Use a named config profile for this run (overrides project and config selection; `none` disables)"
+    )]
+    pub profile: Option<String>,
     #[command(subcommand)]
     pub command: Option<Command>,
 }
@@ -147,6 +154,54 @@ pub struct PrArgs {
 pub enum PrAction {
     #[command(about = "Commit, push, and open a pull request")]
     Create(PrCreateArgs),
+    #[command(about = "Read review comments, apply suggested fixes, reply, and re-request review")]
+    Review(PrReviewArgs),
+}
+
+#[derive(Args, Debug, Default)]
+pub struct PrReviewArgs {
+    #[arg(help = "Pull request number")]
+    pub number: u64,
+    #[arg(long, help = "List the comments that would be addressed without changing anything")]
+    pub dry_run: bool,
+    #[arg(long, help = "Apply suggested fixes, reply in-thread, resolve threads, and push")]
+    pub apply: bool,
+    #[arg(long, help = "Maximum comments to address in one pass")]
+    pub max_comments: Option<usize>,
+    #[arg(long, help = "Repository in owner/repo form")]
+    pub repo: Option<String>,
+    #[arg(long, help = "Emit the report as JSON")]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct CiArgs {
+    #[command(subcommand)]
+    pub action: CiAction,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum CiAction {
+    #[command(about = "Watch a pull request's CI checks and attempt fixes on failure")]
+    Watch(CiWatchArgs),
+}
+
+#[derive(Args, Debug, Default)]
+pub struct CiWatchArgs {
+    #[arg(help = "Pull request number")]
+    pub number: u64,
+    #[arg(long, help = "Check the current status once and exit")]
+    pub once: bool,
+    #[arg(long, help = "Report failures without attempting automatic fixes")]
+    pub no_fix: bool,
+    #[arg(long, help = "Override the poll interval in seconds")]
+    pub interval: Option<u64>,
+    #[arg(long, help = "Override the maximum fix attempts")]
+    pub max_attempts: Option<usize>,
+    #[arg(long, help = "Repository in owner/repo form")]
+    pub repo: Option<String>,
+    #[arg(long, help = "Emit the final report as JSON")]
+    pub json: bool,
 }
 
 #[derive(Args, Debug, Default)]
@@ -196,7 +251,14 @@ pub enum AuthAction {
         #[arg(help = "API key (prompted when omitted)")]
         key: Option<String>,
     },
-    #[command(about = "Show which providers resolve from config or env")]
+    #[command(about = "Remove a stored API key for a provider")]
+    Remove {
+        #[arg(help = "Provider name")]
+        provider: String,
+    },
+    #[command(about = "Move plaintext API keys from config.toml into the secret store")]
+    Migrate,
+    #[command(about = "Show which providers resolve from env, keychain, file, or config")]
     Status,
 }
 
@@ -478,6 +540,58 @@ pub enum ConfigAction {
         #[arg(help = "New value")]
         value: String,
     },
+    #[command(about = "Manage named config profiles")]
+    Profile(ProfileArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct ProfileArgs {
+    #[command(subcommand)]
+    pub action: Option<ProfileAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ProfileAction {
+    #[command(about = "List saved config profiles")]
+    List,
+    #[command(about = "Print a profile's config overlay")]
+    Show {
+        #[arg(help = "Profile name")]
+        name: String,
+    },
+    #[command(about = "Create a profile from the current effective config")]
+    Create {
+        #[arg(help = "Profile name")]
+        name: String,
+        #[arg(long, help = "Overwrite an existing profile")]
+        force: bool,
+    },
+    #[command(about = "Switch this project to a profile")]
+    Use {
+        #[arg(help = "Profile name")]
+        name: String,
+        #[arg(long, help = "Set the global default profile instead of the project one")]
+        global: bool,
+    },
+    #[command(about = "Clear the project or global profile selection")]
+    Off {
+        #[arg(long, help = "Clear the global default profile instead of the project one")]
+        global: bool,
+    },
+    #[command(about = "Delete a saved profile")]
+    Delete {
+        #[arg(help = "Profile name")]
+        name: String,
+    },
+    #[command(about = "Set a scalar config key inside a profile")]
+    Set {
+        #[arg(help = "Profile name")]
+        name: String,
+        #[arg(help = "Config key, e.g. general.model")]
+        key: String,
+        #[arg(help = "New value")]
+        value: String,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -500,6 +614,37 @@ pub struct UndoArgs {
     pub list: bool,
     #[arg(long, help = "Session id (defaults to the most recent session)")]
     pub session: Option<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct SnapshotArgs {
+    #[command(subcommand)]
+    pub action: Option<SnapshotAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum SnapshotAction {
+    #[command(about = "List workspace snapshots")]
+    List,
+    #[command(about = "Snapshot a workspace directory")]
+    Create {
+        #[arg(default_value = "manual snapshot", help = "Label for the snapshot")]
+        label: String,
+        #[arg(long, help = "Workspace directory to snapshot (defaults to cwd)")]
+        cwd: Option<String>,
+    },
+    #[command(about = "Restore a workspace directory to a snapshot")]
+    Restore {
+        #[arg(help = "Snapshot id")]
+        id: String,
+        #[arg(long, help = "Workspace directory to restore (defaults to cwd)")]
+        cwd: Option<String>,
+    },
+    #[command(about = "Delete a snapshot")]
+    Delete {
+        #[arg(help = "Snapshot id")]
+        id: String,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -570,6 +715,8 @@ pub enum Command {
     Sessions(SessionsArgs),
     #[command(about = "Commit, push, and open a pull request for workspace changes")]
     Pr(PrArgs),
+    #[command(about = "Watch pull request CI checks and attempt fixes on failure")]
+    Ci(CiArgs),
     #[command(about = "Show usage totals by day, model, and provider")]
     Usage(UsageArgs),
     #[command(about = "List, add, or remove persistent memory entries")]
@@ -588,6 +735,8 @@ pub enum Command {
     Hooks(HooksArgs),
     #[command(about = "List or revert file checkpoints")]
     Undo(UndoArgs),
+    #[command(about = "Create, list, restore, or delete workspace snapshots")]
+    Snapshot(SnapshotArgs),
     #[command(about = "List, show, install, remove, or update skills")]
     Skills(SkillsArgs),
     #[command(about = "List, install, remove, enable, or disable plugins")]
@@ -858,6 +1007,7 @@ pub fn format_model_roles(
 pub fn auth_status_rows(
     config: &Config,
     lookup: &dyn Fn(&str) -> Option<String>,
+    store: &dyn tipple_config::SecretStore,
 ) -> Vec<(String, String)> {
     let mut rows = Vec::new();
     for provider in known_providers() {
@@ -865,6 +1015,10 @@ pub fn auth_status_rows(
         let env_set = lookup(&env_var)
             .map(|value| !value.trim().is_empty())
             .unwrap_or(false);
+        let stored = tipple_config::lookup_api_key_in(store, provider)
+            .ok()
+            .flatten()
+            .is_some();
         let config_set = config
             .providers
             .get(*provider)
@@ -873,8 +1027,10 @@ pub fn auth_status_rows(
             .unwrap_or(false);
         let source = if env_set {
             format!("env ({env_var})")
+        } else if stored {
+            format!("{} ({})", store.kind().label(), store.describe())
         } else if config_set {
-            "config".to_string()
+            "config (plaintext; run `tipple auth migrate`)".to_string()
         } else {
             "not set".to_string()
         };
@@ -1267,11 +1423,19 @@ fn jobs_command(args: JobsArgs) -> Output {
 fn pr_command(args: PrArgs, cwd: Option<PathBuf>) -> Output {
     let directory =
         cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
-    let auto = load_config().map(|config| config.auto_pr).unwrap_or_default();
-    let create = match args.action {
-        Some(PrAction::Create(create)) => create,
-        None => args.create,
+    let config = match load_config() {
+        Ok(config) => config,
+        Err(output) => return output,
     };
+    match args.action {
+        Some(PrAction::Review(review)) => pr_review_command(review, &directory, &config),
+        Some(PrAction::Create(create)) => pr_create_command(create, &directory, &config),
+        None => pr_create_command(args.create, &directory, &config),
+    }
+}
+
+fn pr_create_command(create: PrCreateArgs, directory: &Path, config: &Config) -> Output {
+    let auto = config.auto_pr.clone();
     let options = tipple_tools::AutoPrOptions {
         branch_prefix: auto.branch_prefix,
         branch: create.branch,
@@ -1289,13 +1453,123 @@ fn pr_command(args: PrArgs, cwd: Option<PathBuf>) -> Output {
         verification: create.verification,
         create_branch: true,
     };
-    match tipple_tools::create_auto_pr(&directory, &options) {
+    match tipple_tools::create_auto_pr(directory, &options) {
         Ok(report) if create.json => match serde_json::to_string_pretty(&report) {
             Ok(json) => Output::ok(format!("{json}\n")),
             Err(err) => Output::error(format!("tipple pr: {err}")),
         },
         Ok(report) => Output::ok(tipple_tools::format_report(&report)),
         Err(err) => Output::error(format!("tipple pr: {err}")),
+    }
+}
+
+fn pr_review_command(args: PrReviewArgs, directory: &Path, config: &Config) -> Output {
+    let review = &config.pr_review;
+    let auto_apply = args.apply || (review.auto_apply && !args.dry_run);
+    let options = tipple_tools::PrReviewOptions {
+        repo: args.repo.clone(),
+        max_comments: args.max_comments.unwrap_or(review.max_comments),
+        auto_apply,
+        ignore_users: review.ignore_users.clone(),
+        ignore_resolved: review.ignore_resolved,
+        request_review: review.request_review,
+    };
+    match tipple_tools::review_pr(directory, args.number, &options) {
+        Ok(report) if args.json => match serde_json::to_string_pretty(&report) {
+            Ok(json) => Output::ok(format!("{json}\n")),
+            Err(err) => Output::error(format!("tipple pr review: {err}")),
+        },
+        Ok(report) => Output::ok(tipple_tools::format_review_report(&report)),
+        Err(err) => Output::error(format!("tipple pr review: {err}")),
+    }
+}
+
+fn ci_command(args: CiArgs, cwd: Option<PathBuf>) -> Output {
+    let directory =
+        cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let config = match load_config() {
+        Ok(config) => config,
+        Err(output) => return output,
+    };
+    match args.action {
+        CiAction::Watch(watch) => ci_watch_command(watch, &directory, &config),
+    }
+}
+
+fn ci_watch_command(args: CiWatchArgs, directory: &Path, config: &Config) -> Output {
+    let watch = &config.ci_watch;
+    let mut options = tipple_tools::CiWatchOptions::from_config(watch);
+    options.repo = args.repo.clone();
+    options.once = args.once;
+    options.fix = !args.no_fix;
+    if let Some(interval) = args.interval {
+        options.poll_interval_secs = interval;
+    }
+    if let Some(max_attempts) = args.max_attempts {
+        options.max_attempts = max_attempts;
+    }
+    let mut progress = Vec::new();
+    let result = tipple_tools::watch_loop(directory, args.number, &options, &mut |name, value| {
+        match name {
+            "ci/status" => {
+                let state = value
+                    .get("state")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("unknown");
+                progress.push(format!("ci: PR #{} checks {state}", args.number));
+            }
+            "ci/failure" => {
+                let failing = value
+                    .get("failing")
+                    .and_then(serde_json::Value::as_array)
+                    .map(|items| {
+                        items
+                            .iter()
+                            .filter_map(serde_json::Value::as_str)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    })
+                    .unwrap_or_default();
+                progress.push(format!("ci: failing checks: {failing}"));
+            }
+            "ci/fix" => {
+                let attempt = value
+                    .get("attempt")
+                    .and_then(serde_json::Value::as_u64)
+                    .unwrap_or(0);
+                let message = value
+                    .get("message")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or("");
+                progress.push(format!("ci: fix attempt {attempt}: {message}"));
+            }
+            _ => {}
+        }
+    });
+    let mut stdout = String::new();
+    for line in &progress {
+        stdout.push_str(line);
+        stdout.push('\n');
+    }
+    match result {
+        Ok(report) if args.json => match serde_json::to_string_pretty(&report) {
+            Ok(json) => Output::ok(format!("{stdout}{json}\n")),
+            Err(err) => Output::error(format!("tipple ci watch: {err}")),
+        },
+        Ok(report) => {
+            stdout.push_str(&tipple_tools::format_ci_report(&report));
+            let code = match report.state.as_str() {
+                "success" => 0,
+                "pending" => 0,
+                _ => 1,
+            };
+            Output {
+                stdout,
+                stderr: String::new(),
+                code,
+            }
+        }
+        Err(err) => Output::error(format!("tipple ci watch: {err}")),
     }
 }
 
@@ -1499,7 +1773,11 @@ async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output
             Err(err) => return Output::error(format!("tipple: {err}")),
         }
     }
-    if prompt.trim().is_empty() && args.images.is_empty() {
+    let interrupted = resumed_state
+        .as_ref()
+        .and_then(|state| tipple_session::detect_interrupted(&state.messages));
+    let recovering = prompt.trim().is_empty() && args.images.is_empty() && interrupted.is_some();
+    if prompt.trim().is_empty() && args.images.is_empty() && !recovering {
         return Output::error("tipple: run requires a prompt".to_string());
     }
     let restored_agent = args
@@ -1541,10 +1819,11 @@ async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output
         (provider_name, provider, model)
     };
     let max_turns = args.max_turns.unwrap_or(tipple_loop::DEFAULT_MAX_TURNS);
-    let history = resumed_state
+    let mut history = resumed_state
         .as_ref()
         .map(|state| state.messages.clone())
         .unwrap_or_default();
+    tipple_session::repair_interrupted(&mut history);
     let tools = apply_agent_tools(tool_registry_in(&config, &cwd), &selection);
     let loop_config = apply_agent_instructions(
         loop_config(&provider_name, &model, max_turns)
@@ -1642,6 +1921,33 @@ async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output
             &mut stderr,
         )
         .await
+    } else if recovering {
+        if let Some(id) = args.resume.as_deref() {
+            let detail = interrupted
+                .as_ref()
+                .map(|item| item.description())
+                .unwrap_or_default();
+            let _ = writeln!(
+                stderr,
+                "resuming interrupted turn in session {id}: {detail}"
+            );
+        }
+        run::stream_agent_resume_cancel(
+            provider,
+            tools,
+            loop_config,
+            cwd.clone(),
+            history,
+            args.json,
+            args.verbose,
+            session,
+            Some(config),
+            args.override_second_opinion.clone(),
+            tipple_loop::Cancellation::new(),
+            &mut stdout,
+            &mut stderr,
+        )
+        .await
     } else {
         stream_agent_with_history_images(
             provider,
@@ -1733,47 +2039,150 @@ fn auth_status_command() -> Output {
         Ok(config) => config,
         Err(output) => return output,
     };
-    let rows = auth_status_rows(&config, &|key| std::env::var(key).ok());
+    let store = tipple_config::default_store();
+    let rows = auth_status_rows(&config, &|key| std::env::var(key).ok(), store.as_ref());
     Output::ok(format_auth_status(&rows))
 }
 
-fn auth_set_command(provider: &str, key: Option<String>) -> Output {
-    let provider = provider.to_ascii_lowercase();
+fn prompt_api_key(provider: &str, key: Option<String>) -> Result<String, Output> {
     let key = match key {
         Some(key) => key,
         None => {
             if !io::stdin().is_terminal() {
-                return Output::error(format!(
+                return Err(Output::error(format!(
                     "tipple: pass the key for {provider} as an argument (stdin is not a terminal)"
-                ));
+                )));
             }
             eprint!("API key for {provider}: ");
             let _ = io::stderr().flush();
             let mut line = String::new();
             if io::stdin().read_line(&mut line).is_err() {
-                return Output::error("tipple: failed to read API key".to_string());
+                return Err(Output::error("tipple: failed to read API key".to_string()));
             }
             line.trim().to_string()
         }
     };
     if key.trim().is_empty() {
-        return Output::error("tipple: API key must not be empty".to_string());
+        return Err(Output::error("tipple: API key must not be empty".to_string()));
     }
-    let mut config = match load_config() {
+    Ok(key.trim().to_string())
+}
+
+fn clear_plaintext_key(provider: &str) -> Result<bool, Output> {
+    let paths = tipple_config::paths();
+    let mut config = match tipple_config::load_from(&paths.config_file) {
         Ok(config) => config,
+        Err(err) => return Err(Output::error(format!("tipple: {err}"))),
+    };
+    let key = if config.providers.contains_key(provider) {
+        provider.to_string()
+    } else {
+        provider.to_ascii_lowercase()
+    };
+    let removed = match config.providers.get_mut(&key) {
+        Some(entry) => entry.api_key.take().is_some(),
+        None => false,
+    };
+    if removed {
+        if let Err(err) = tipple_config::save_to(&config, &paths.config_file) {
+            return Err(Output::error(format!("tipple: {err}")));
+        }
+    }
+    Ok(removed)
+}
+
+fn auth_set_command(provider: &str, key: Option<String>) -> Output {
+    let provider = provider.trim().to_ascii_lowercase();
+    let key = match prompt_api_key(&provider, key) {
+        Ok(key) => key,
         Err(output) => return output,
     };
-    let entry = config
+    let store = tipple_config::default_store();
+    let description = store.describe();
+    if let Err(err) = tipple_config::store_api_key(&provider, &key) {
+        return Output::error(format!("tipple: failed to store API key: {err}"));
+    }
+    if let Err(output) = clear_plaintext_key(&provider) {
+        return output;
+    }
+    Output::ok(format!(
+        "saved API key for {provider} in {description}\n"
+    ))
+}
+
+fn auth_remove_command(provider: &str) -> Output {
+    let provider = provider.trim().to_ascii_lowercase();
+    let store = tipple_config::default_store();
+    let description = store.describe();
+    let removed_stored = match tipple_config::delete_api_key(&provider) {
+        Ok(removed) => removed,
+        Err(err) => return Output::error(format!("tipple: failed to remove API key: {err}")),
+    };
+    let removed_plain = match clear_plaintext_key(&provider) {
+        Ok(removed) => removed,
+        Err(output) => return output,
+    };
+    if removed_stored {
+        Output::ok(format!("removed API key for {provider} from {description}\n"))
+    } else if removed_plain {
+        Output::ok(format!(
+            "removed plaintext API key for {provider} from {}\n",
+            tipple_config::paths().config_file.display()
+        ))
+    } else {
+        Output::ok(format!("no stored API key for {provider}\n"))
+    }
+}
+
+fn auth_migrate_command() -> Output {
+    let paths = tipple_config::paths();
+    let mut config = match tipple_config::load_from(&paths.config_file) {
+        Ok(config) => config,
+        Err(err) => return Output::error(format!("tipple: {err}")),
+    };
+    let providers: Vec<String> = config
         .providers
-        .entry(provider.clone())
-        .or_insert_with(ProviderConfig::default);
-    entry.api_key = Some(key.trim().to_string());
-    if let Err(err) = tipple_config::save(&config) {
+        .iter()
+        .filter(|(_, entry)| {
+            entry
+                .api_key
+                .as_deref()
+                .map(|key| !key.trim().is_empty())
+                .unwrap_or(false)
+        })
+        .map(|(name, _)| name.clone())
+        .collect();
+    if providers.is_empty() {
+        return Output::ok("no plaintext API keys found in config.toml\n".to_string());
+    }
+    let store = tipple_config::default_store();
+    let description = store.describe();
+    let mut migrated = Vec::new();
+    for provider in &providers {
+        let Some(key) = config
+            .providers
+            .get(provider)
+            .and_then(|entry| entry.api_key.clone())
+        else {
+            continue;
+        };
+        if let Err(err) = store.set(&tipple_config::secret_account(provider), key.trim()) {
+            return Output::error(format!(
+                "tipple: failed to store API key for {provider}: {err}"
+            ));
+        }
+        if let Some(entry) = config.providers.get_mut(provider) {
+            entry.api_key = None;
+        }
+        migrated.push(provider.clone());
+    }
+    if let Err(err) = tipple_config::save_to(&config, &paths.config_file) {
         return Output::error(format!("tipple: {err}"));
     }
     Output::ok(format!(
-        "saved API key for {provider} in {}",
-        tipple_config::paths().config_file.display()
+        "moved {} API key(s) from config.toml into {description}: {}\n",
+        migrated.len(),
+        migrated.join(", ")
     ))
 }
 
@@ -2268,6 +2677,65 @@ pub fn format_undo(records: &[tipple_tools::CheckpointRecord]) -> String {
     out
 }
 
+fn snapshot_command(args: SnapshotArgs) -> Output {
+    let store = tipple_tools::SnapshotStore::default_state();
+    let config = load_config().unwrap_or_default();
+    let limits = tipple_tools::SnapshotLimits {
+        max_files: config.tools.snapshot.max_files,
+        max_bytes: config.tools.snapshot.max_bytes,
+    };
+    let workspace = |cwd: Option<String>| -> PathBuf {
+        cwd.map(PathBuf::from)
+            .or_else(|| std::env::current_dir().ok())
+            .unwrap_or_else(|| PathBuf::from("."))
+    };
+    match args.action.unwrap_or(SnapshotAction::List) {
+        SnapshotAction::List => {
+            let snapshots = store.list();
+            if snapshots.is_empty() {
+                return Output::ok("no snapshots\n".to_string());
+            }
+            let lines: Vec<String> = snapshots
+                .iter()
+                .map(|meta| {
+                    format!(
+                        "{}  {}  {} files  {} bytes  {}{}",
+                        meta.id,
+                        meta.label,
+                        meta.file_count,
+                        meta.total_bytes,
+                        meta.workspace,
+                        if meta.truncated { "  [truncated]" } else { "" }
+                    )
+                })
+                .collect();
+            Output::ok(format!("{}\n", lines.join("\n")))
+        }
+        SnapshotAction::Create { label, cwd } => {
+            match store.create(&workspace(cwd), &label, None, &limits) {
+                Ok(meta) => Output::ok(format!(
+                    "snapshot {} created ({} files, {} bytes)\n",
+                    meta.id, meta.file_count, meta.total_bytes
+                )),
+                Err(err) => Output::error(format!("tipple snapshot: {err}")),
+            }
+        }
+        SnapshotAction::Restore { id, cwd } => match store.restore(&id, &workspace(cwd)) {
+            Ok(report) => Output::ok(format!(
+                "restored snapshot {}: {} file(s) restored, {} file(s) removed\n",
+                report.id,
+                report.restored.len(),
+                report.removed.len()
+            )),
+            Err(err) => Output::error(format!("tipple snapshot: {err}")),
+        },
+        SnapshotAction::Delete { id } => match store.delete(&id) {
+            Ok(()) => Output::ok(format!("deleted snapshot {id}\n")),
+            Err(err) => Output::error(format!("tipple snapshot: {err}")),
+        },
+    }
+}
+
 fn undo_command(args: UndoArgs) -> Output {
     let store = tipple_session::SessionStore::default_store();
     let session_id = match &args.session {
@@ -2361,21 +2829,34 @@ async fn serve_command(args: ServeArgs, agent: Option<String>, demo: bool) -> Ou
         config.general.default_provider = Some(tipple_tui::demo::DEMO_PROVIDER.to_string());
         config.general.default_model = Some(tipple_tui::demo::DEMO_MODEL.to_string());
     }
-    let registry = tipple_provider::ProviderRegistry::from_config(&config);
+    let live_config = std::sync::Arc::new(std::sync::Mutex::new(config.clone()));
+    let factory_config = live_config.clone();
     let provider_factory = std::sync::Arc::new(move |provider: &str, _model: &str| {
         if provider.eq_ignore_ascii_case(tipple_tui::demo::DEMO_PROVIDER) {
             Ok(std::sync::Arc::new(tipple_tui::demo::DemoProvider)
                 as std::sync::Arc<dyn tipple_provider::Provider>)
         } else {
-            registry.resolve(provider)
+            let current = match factory_config.lock() {
+                Ok(config) => config.clone(),
+                Err(_) => Config::default(),
+            };
+            tipple_provider::ProviderRegistry::from_config(&current).resolve(provider)
         }
     });
+    let reload_target = live_config.clone();
+    let on_config_reload: std::sync::Arc<dyn Fn(&Config) + Send + Sync> =
+        std::sync::Arc::new(move |config: &Config| {
+            if let Ok(mut slot) = reload_target.lock() {
+                *slot = config.clone();
+            }
+        });
     let options = tipple_server::ServeOptions {
         config,
         session_store: tipple_session::SessionStore::from_paths(&tipple_config::paths()),
         provider_factory,
         default_agent: Some(selection.name),
         jobs: tipple_jobs::JobRegistry::from_env(),
+        on_config_reload: Some(on_config_reload),
     };
     if args.web {
         let token = args
@@ -2722,12 +3203,34 @@ fn usage_command(args: UsageArgs) -> Output {
 fn config_command(args: ConfigArgs) -> Output {
     let paths = tipple_config::paths();
     let exists = paths.config_file.is_file();
-    let config = match tipple_config::load_from(&paths.config_file) {
+    let base = match tipple_config::load_from(&paths.config_file) {
         Ok(config) => config,
         Err(err) => return Output::error(format!("tipple: {err}")),
     };
+    let detailed = match tipple_config::load_detailed() {
+        Ok(loaded) => Some(loaded),
+        Err(err) => {
+            if matches!(&args.action, Some(ConfigAction::Profile(_))) {
+                None
+            } else {
+                return Output::error(format!("tipple: {err}"));
+            }
+        }
+    };
+    let config = detailed
+        .as_ref()
+        .map(|loaded| loaded.config.clone())
+        .unwrap_or_else(|| base.clone());
     match args.action {
-        None => Output::ok(format_config_report(&paths.config_file, exists, &config)),
+        None => {
+            let mut report = format_config_report(&paths.config_file, exists, &config);
+            match detailed.as_ref().and_then(|loaded| loaded.profile.as_deref()) {
+                Some(profile) => report.push_str(&format!("profile: {profile}\n")),
+                None => report.push_str("profile: none\n"),
+            }
+            Output::ok(report)
+        }
+        Some(ConfigAction::Profile(args)) => config_commands::profile_command(args.action),
         Some(ConfigAction::Show) => {
             Output::ok(config_commands::format_config_show(&config))
         }
@@ -2781,7 +3284,7 @@ fn config_command(args: ConfigArgs) -> Output {
             Err(err) => Output::error(format!("tipple config: {err}")),
         },
         Some(ConfigAction::Set { key, value }) => {
-            let mut updated = config;
+            let mut updated = base;
             let themes = tipple_tui::theme::theme_names();
             let changed = match config_commands::apply_config_set(
                 &mut updated,
@@ -2824,6 +3327,9 @@ pub fn execute(cli: Cli) -> Output {
     if cli.version {
         return Output::ok(tipple_core::version_string());
     }
+    if let Some(profile) = &cli.profile {
+        std::env::set_var(tipple_config::profiles::PROFILE_ENV, profile);
+    }
     let agent = cli.agent.clone();
     let demo = cli.demo || tipple_tui::demo::demo_enabled();
     if cli.demo {
@@ -2851,12 +3357,15 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Auth(args)) => match args.action {
             None | Some(AuthAction::Status) => auth_status_command(),
             Some(AuthAction::Set { provider, key }) => auth_set_command(&provider, key),
+            Some(AuthAction::Remove { provider }) => auth_remove_command(&provider),
+            Some(AuthAction::Migrate) => auth_migrate_command(),
         },
 
         Some(Command::Usage(args)) => usage_command(args),
         Some(Command::Memory(args)) => memory_command(args),
         Some(Command::Hooks(args)) => with_runtime(hooks_command(args)),
         Some(Command::Undo(args)) => undo_command(args),
+        Some(Command::Snapshot(args)) => snapshot_command(args),
         Some(Command::Skills(args)) => skills_command(args),
         Some(Command::Plugins(args)) => extension_commands::plugins_command(args),
         Some(Command::Eval(args)) => with_runtime(eval_commands::eval_command(args, demo)),
@@ -2866,6 +3375,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Safeguard(args)) => safeguard_commands::safeguard_command(args),
         Some(Command::Review(args)) => with_runtime(review_command(args)),
         Some(Command::Pr(args)) => pr_command(args, cli.cwd.clone()),
+        Some(Command::Ci(args)) => ci_command(args, cli.cwd.clone()),
         Some(Command::Serve(args)) => with_runtime(serve_command(args, agent, demo)),
         Some(Command::Keys(args)) => keys_command(args),
         Some(Command::Update(args)) => with_runtime(update_command(args)),
@@ -2973,6 +3483,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tipple_config::ProviderConfig;
     use tipple_provider::ModelInfo;
 
     #[test]
@@ -3255,20 +3766,27 @@ mod tests {
                 base_url: None,
             },
         );
-        let rows = auth_status_rows(&config, &|key| {
-            if key == "OPENAI_API_KEY" {
-                Some("sk-env".to_string())
-            } else {
-                None
-            }
-        });
+        let store = tipple_config::FileStore::new(
+            std::env::temp_dir().join(format!("tipple-auth-status-{}.toml", std::process::id())),
+        );
+        let rows = auth_status_rows(
+            &config,
+            &|key| {
+                if key == "OPENAI_API_KEY" {
+                    Some("sk-env".to_string())
+                } else {
+                    None
+                }
+            },
+            &store,
+        );
         let find = |name: &str| {
             rows.iter()
                 .find(|(provider, _)| provider == name)
                 .map(|(_, source)| source.clone())
                 .unwrap()
         };
-        assert_eq!(find("anthropic"), "config");
+        assert!(find("anthropic").starts_with("config"));
         assert!(find("openai").starts_with("env (OPENAI_API_KEY)"));
         assert_eq!(find("groq"), "not set");
         let text = format_auth_status(&rows);
@@ -3652,6 +4170,65 @@ mod tests {
         {
             Some(Command::Run(args)) => assert!(args.pr),
             _ => panic!("expected run"),
+        }
+        match Cli::try_parse_from([
+            "tipple",
+            "ci",
+            "watch",
+            "7",
+            "--once",
+            "--no-fix",
+            "--interval",
+            "5",
+            "--max-attempts",
+            "4",
+            "--repo",
+            "acme/demo",
+            "--json",
+        ])
+        .expect("parse ci watch")
+        .command
+        {
+            Some(Command::Ci(args)) => match args.action {
+                CiAction::Watch(watch) => {
+                    assert_eq!(watch.number, 7);
+                    assert!(watch.once);
+                    assert!(watch.no_fix);
+                    assert_eq!(watch.interval, Some(5));
+                    assert_eq!(watch.max_attempts, Some(4));
+                    assert_eq!(watch.repo.as_deref(), Some("acme/demo"));
+                    assert!(watch.json);
+                }
+            },
+            _ => panic!("expected ci"),
+        }
+        match Cli::try_parse_from([
+            "tipple",
+            "pr",
+            "review",
+            "42",
+            "--dry-run",
+            "--max-comments",
+            "5",
+            "--repo",
+            "acme/demo",
+            "--json",
+        ])
+        .expect("parse pr review")
+        .command
+        {
+            Some(Command::Pr(args)) => match args.action {
+                Some(PrAction::Review(review)) => {
+                    assert_eq!(review.number, 42);
+                    assert!(review.dry_run);
+                    assert!(!review.apply);
+                    assert_eq!(review.max_comments, Some(5));
+                    assert_eq!(review.repo.as_deref(), Some("acme/demo"));
+                    assert!(review.json);
+                }
+                _ => panic!("expected pr review"),
+            },
+            _ => panic!("expected pr"),
         }
     }
 

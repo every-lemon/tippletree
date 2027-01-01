@@ -644,7 +644,6 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     static DIRS: AtomicUsize = AtomicUsize::new(0);
-    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     fn git(dir: &Path, args: &[&str]) {
         let output = Command::new("git")
@@ -738,7 +737,7 @@ mod tests {
         repo.write_gh(
             "#!/bin/sh\nif [ \"$1\" = \"auth\" ]; then exit 0; fi\nif [ \"$1\" = \"pr\" ]; then echo \"https://github.com/acme/demo/pull/7\"; exit 0; fi\nexit 1\n",
         );
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        let _guard = crate::TEST_ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
         std::env::set_var("TIPPLETREE_GH_BIN", repo.gh.to_str().unwrap());
         let options = AutoPrOptions {
             title: Some("Add change file".to_string()),
@@ -775,7 +774,7 @@ mod tests {
         let repo = TestRepo::new("unauth");
         repo.prepare_change();
         repo.write_gh("#!/bin/sh\nexit 1\n");
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        let _guard = crate::TEST_ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
         std::env::set_var("TIPPLETREE_GH_BIN", repo.gh.to_str().unwrap());
         let options = AutoPrOptions {
             title: Some("Add change file".to_string()),
@@ -797,7 +796,7 @@ mod tests {
         repo.write_gh(
             "#!/bin/sh\nif [ \"$1\" = \"auth\" ]; then exit 0; fi\necho \"a pull request for branch already exists: https://github.com/acme/demo/pull/9\" >&2\nexit 1\n",
         );
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        let _guard = crate::TEST_ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
         std::env::set_var("TIPPLETREE_GH_BIN", repo.gh.to_str().unwrap());
         let options = AutoPrOptions {
             title: Some("Add change file".to_string()),
@@ -812,7 +811,7 @@ mod tests {
     fn missing_gh_binary_returns_instructions_after_push() {
         let repo = TestRepo::new("missing");
         repo.prepare_change();
-        let _guard = ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
+        let _guard = crate::TEST_ENV_LOCK.lock().unwrap_or_else(|err| err.into_inner());
         std::env::set_var("TIPPLETREE_GH_BIN", repo.dir.join("no-such-gh").to_str().unwrap());
         let options = AutoPrOptions {
             title: Some("Add change file".to_string()),

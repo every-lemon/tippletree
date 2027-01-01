@@ -24,6 +24,8 @@ Commands:
   /compact        compact conversation history
   /git <cmd>      git status/stage/unstage/discard/commit/branch/stash/fetch/pull/push/pr/log/blame/conflicts
   /pr [title]     commit, push, and open a pull request for workspace changes
+  /pr review <n> [--apply] read review comments, apply suggested fixes, reply, and re-request review
+  /ci watch <n> [--once] [--no-fix] watch CI checks for a pull request and attempt fixes
   /sessions       list saved sessions
   /subagents      list child sessions spawned from this session
   /resume <id>    continue a saved session
@@ -47,6 +49,7 @@ pub enum ChatCommand {
     Compact,
     Git(Option<String>),
     Pr(Option<String>),
+    Ci(Option<String>),
     Sessions,
     Subagents,
     Resume(Option<String>),
@@ -78,6 +81,7 @@ pub fn parse_chat_input(input: &str) -> ChatCommand {
         "compact" => ChatCommand::Compact,
         "git" => ChatCommand::Git(arg),
         "pr" => ChatCommand::Pr(arg),
+        "ci" => ChatCommand::Ci(arg),
         "sessions" => ChatCommand::Sessions,
         "subagent" | "subagents" => ChatCommand::Subagents,
         "resume" => ChatCommand::Resume(arg),
@@ -235,6 +239,14 @@ pub struct ChatRuntime {
 }
 
 impl ChatRuntime {
+    pub fn apply_config(&mut self, config: Config) {
+        let registry = tipple_provider::ProviderRegistry::from_config(&config);
+        if let Ok(provider) = registry.resolve(&self.provider_name) {
+            self.provider = provider;
+        }
+        self.config = config;
+    }
+
     fn build_loop(&self) -> (tipple_loop::LoopConfig, Arc<tipple_tools::ToolRegistry>) {
         let tools = apply_agent_tools(tool_registry_in(&self.config, &self.cwd), &self.agent);
         if self.config.review.enabled && !self.config.review.auto_approve {
@@ -671,13 +683,63 @@ impl ChatRuntime {
                 true
             }
             ChatCommand::Pr(title) => {
+                let raw = title.unwrap_or_default();
+                let tokens: Vec<&str> = raw.split_whitespace().collect();
+                if tokens
+                    .first()
+                    .map(|word| word.eq_ignore_ascii_case("review"))
+                    .unwrap_or(false)
+                {
+                    let number = tokens
+                        .get(1)
+                        .and_then(|value| value.trim_start_matches('#').parse::<u64>().ok());
+                    let Some(number) = number else {
+                        let _ = writeln!(
+                            err,
+                            "usage: /pr review <number> [--apply] [--max-comments N]"
+                        );
+                        return true;
+                    };
+                    let apply = tokens.iter().any(|value| *value == "--apply");
+                    let dry_run = tokens.iter().any(|value| *value == "--dry-run");
+                    let max_comments = tokens
+                        .windows(2)
+                        .find(|pair| pair[0] == "--max-comments")
+                        .and_then(|pair| pair[1].parse::<usize>().ok());
+                    let review = self.config.pr_review.clone();
+                    let options = tipple_tools::PrReviewOptions {
+                        repo: None,
+                        max_comments: max_comments.unwrap_or(review.max_comments),
+                        auto_apply: apply || (review.auto_apply && !dry_run),
+                        ignore_users: review.ignore_users,
+                        ignore_resolved: review.ignore_resolved,
+                        request_review: review.request_review,
+                    };
+                    match tipple_tools::review_pr(&self.cwd, number, &options) {
+                        Ok(report) => {
+                            let _ = writeln!(
+                                out,
+                                "{}",
+                                tipple_tools::format_review_report(&report)
+                            );
+                        }
+                        Err(error) => {
+                            let _ = writeln!(err, "pr review error: {error}");
+                        }
+                    }
+                    return true;
+                }
                 let auto = self.config.auto_pr.clone();
                 let options = tipple_tools::AutoPrOptions {
                     branch_prefix: auto.branch_prefix,
                     base: auto.base,
                     draft: auto.draft,
                     labels: auto.labels,
-                    title,
+                    title: if raw.trim().is_empty() {
+                        None
+                    } else {
+                        Some(raw.clone())
+                    },
                     ..tipple_tools::AutoPrOptions::default()
                 };
                 match tipple_tools::create_auto_pr(&self.cwd, &options) {
@@ -686,6 +748,67 @@ impl ChatRuntime {
                     }
                     Err(error) => {
                         let _ = writeln!(err, "pr error: {error}");
+                    }
+                }
+                true
+            }
+            ChatCommand::Ci(raw) => {
+                let tokens: Vec<String> = raw
+                    .unwrap_or_default()
+                    .split_whitespace()
+                    .map(str::to_string)
+                    .collect();
+                let number = tokens
+                    .iter()
+                    .find(|token| {
+                        !token.starts_with("--")
+                            && token.trim_start_matches('#').parse::<u64>().is_ok()
+                    })
+                    .and_then(|token| token.trim_start_matches('#').parse::<u64>().ok());
+                let Some(number) = number else {
+                    let _ = writeln!(
+                        err,
+                        "usage: /ci watch <number> [--once] [--no-fix]"
+                    );
+                    return true;
+                };
+                let once = tokens.iter().any(|token| token == "--once");
+                let fix = !tokens.iter().any(|token| token == "--no-fix");
+                let mut options = tipple_tools::CiWatchOptions::from_config(&self.config.ci_watch);
+                options.once = once;
+                options.fix = fix;
+                let mut lines: Vec<String> = Vec::new();
+                let result = tipple_tools::watch_loop(
+                    &self.cwd,
+                    number,
+                    &options,
+                    &mut |name, value| match name {
+                        "ci/status" => {
+                            let state = value
+                                .get("state")
+                                .and_then(serde_json::Value::as_str)
+                                .unwrap_or("unknown");
+                            lines.push(format!("ci: PR #{number} checks {state}"));
+                        }
+                        "ci/fix" => {
+                            let message = value
+                                .get("message")
+                                .and_then(serde_json::Value::as_str)
+                                .unwrap_or("");
+                            lines.push(format!("ci: fix: {message}"));
+                        }
+                        _ => {}
+                    },
+                );
+                for line in &lines {
+                    let _ = writeln!(out, "{line}");
+                }
+                match result {
+                    Ok(report) => {
+                        let _ = writeln!(out, "{}", tipple_tools::format_ci_report(&report));
+                    }
+                    Err(error) => {
+                        let _ = writeln!(err, "ci watch error: {error}");
                     }
                 }
                 true
@@ -762,6 +885,7 @@ pub async fn run_chat_loop<R: BufRead, W: Write, E: Write>(
     err: &mut E,
     watch_signals: bool,
 ) -> i32 {
+    let mut watcher = tipple_config::ConfigWatcher::new();
     loop {
         let line = match read_prompt(input, out) {
             Ok(Some(line)) => line,
@@ -771,6 +895,16 @@ pub async fn run_chat_loop<R: BufRead, W: Write, E: Write>(
                 return 1;
             }
         };
+        match watcher.poll() {
+            tipple_config::ReloadOutcome::Unchanged => {}
+            tipple_config::ReloadOutcome::Reloaded(loaded) => {
+                runtime.apply_config(loaded.config);
+                let _ = writeln!(out, "[config reloaded]");
+            }
+            tipple_config::ReloadOutcome::Invalid(message) => {
+                let _ = writeln!(err, "config reload failed: {message}");
+            }
+        }
         let command = parse_chat_input(&line);
         if let ChatCommand::Prompt(prompt) = &command {
             runtime
@@ -925,6 +1059,14 @@ mod tests {
         );
         assert_eq!(parse_chat_input("/new"), ChatCommand::New);
         assert_eq!(parse_chat_input("/help"), ChatCommand::Help);
+        assert_eq!(
+            parse_chat_input("/pr review 42 --apply"),
+            ChatCommand::Pr(Some("review 42 --apply".to_string()))
+        );
+        assert_eq!(
+            parse_chat_input("/ci watch 9 --once"),
+            ChatCommand::Ci(Some("watch 9 --once".to_string()))
+        );
         assert_eq!(parse_chat_input("/quit"), ChatCommand::Quit);
         assert_eq!(
             parse_chat_input("/bogus"),

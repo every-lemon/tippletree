@@ -13,6 +13,7 @@ flags work before or after the subcommand.
 | `--demo` | use the offline scripted provider (same as `TIPPLETREE_DEMO=1`) |
 | `--theme <name>` | TUI colour theme: `dark`, `light`, `high-contrast`, `forest`, `sunset`, or any theme listed by `tipple themes list` |
 | `--log-level <level>` | enable file logging (`error`, `warn`, `info`, `debug`, or `off`) to `<state dir>/logs/tippletree.log`; off by default |
+| `--profile <name>` | apply a named config profile for this run (`none` disables profiles) |
 | `-h`, `--help` | print help |
 
 `tipple` with no subcommand launches the interactive TUI when stdin/stdout
@@ -71,6 +72,16 @@ file checkpoints were recorded after the target message, a prompt offers to
 revert them too (`y` reverts, `n` keeps files). `tipple run --resume <id>
 --rewind <n>` gives the same truncation one-shot by dropping the last `n` user
 turns before running the new prompt.
+
+Crash recovery: when a session stopped mid-turn (a trailing user prompt with
+no reply, an assistant message whose tool calls never returned, or tool
+results with no model response), `tipple run --resume <id>` with no prompt
+resumes that turn from the exact message that was last persisted and prints
+`resuming interrupted turn in session <id>`. Orphaned tool calls are answered
+with an error tool result saying the run stopped before the tool returned so
+the model can retry if needed. Resuming with a new prompt repairs any
+orphaned tool calls first, and the same repair runs automatically in the TUI,
+chat, and app-server before the next turn.
 
 File references in the transcript (paths in `read`/`write`/`edit` tool
 cards, inline code that names an existing workspace file, and `@` mentions)
@@ -131,8 +142,10 @@ Starts the headless JSON-RPC 2.0 app-server on stdin/stdout, with no TUI and
 no log output on stdout (diagnostics go to stderr). It uses the same config,
 providers, tool registry, sessions, and permission checks as `tipple run`;
 `--cwd`, `--agent`, `--model`, and `--provider` set the defaults for new
-sessions, and `--demo` selects the offline demo provider. The command exits
-cleanly when stdin closes.
+sessions, and `--demo` selects the offline demo provider. Config edits are
+picked up before each request and announced with a `config/reloaded`
+notification (invalid edits emit `config/error` and keep the old config). The
+command exits cleanly when stdin closes.
 
 With `--web`, the same app-server is exposed through an authenticated local
 HTTP bridge and an embedded browser client; print the tokened URL from
@@ -296,7 +309,7 @@ Custom agents and commands are listed with `tipple agent list` and
 | `--cwd <dir>` | working directory for tools and relative paths |
 | `--max-turns <n>` | maximum agent turns |
 | `--subagent <agent>` | run the prompt directly as a subagent agent type (built-in or custom) |
-| `--resume <session-id>` | prepend the history of a saved session |
+| `--resume <session-id>` | prepend the history of a saved session; with no prompt, resume an interrupted turn from its last persisted message |
 | `--json` | emit one JSON line per agent event instead of formatted text |
 | `--agent <name>` | run as a built-in or custom agent |
 | `--demo` | offline scripted provider |
@@ -433,6 +446,65 @@ the URL, branch, title, `existing` flag and fallback instructions. With
 `[auto_pr] enabled = true` and `run_on_finish = true`, `tipple run` opens the
 PR automatically after a successful run.
 
+## `tipple pr review <number>`
+
+Read a pull request's review comments and issue comments, ignore configured
+authors and resolved threads, group the rest by file and line, and list them
+as a dry run by default. With `--apply` (or `[pr_review] auto_apply = true`)
+it applies GitHub `suggestion` blocks for the selected comments on the
+current branch, commits, pushes, replies in each thread with what changed,
+resolves the thread, and re-requests review from reviewers who requested
+changes. It never switches branches, never force-pushes, and never pushes to
+a branch other than the one checked out or to a fork's branch.
+
+| Flag | Meaning |
+| --- | --- |
+| `--dry-run` | list the comments that would be addressed without changing anything |
+| `--apply` | apply suggested fixes, commit, push, reply, resolve, and re-request review |
+| `--max-comments <n>` | maximum comments to address in one pass |
+| `--repo <owner/repo>` | repository (defaults to `origin`) |
+| `--json` | emit the full report as JSON |
+
+```sh
+tipple pr review 42
+tipple pr review 42 --apply
+```
+
+The same flow is available as `/pr review <n> [--apply]` in `tipple chat` and
+the TUI, and as the app-server `pr/review` request, which emits
+`pr/reviewStarted`, `pr/reviewItem`, `pr/reviewApplied`, and `pr/reviewFinished`
+notifications for progress in the web UI.
+
+## `tipple ci watch <number>`
+
+Watch a pull request's CI checks in the foreground. Success, pending, and
+no-check states are reported plainly; a repository with no workflows says so
+instead of polling. On a failure in `react_to` conclusions it fetches the
+failing job log, maps the failure to files and tests, and attempts a fix on
+the branch (a configured `fix_command`, or a built-in formatting/clippy
+heuristic), committing and pushing it when `auto_push_fixes` is on. It stops
+at `max_attempts`, or immediately when a fix makes no changes or no automatic
+fix is available.
+
+| Flag | Meaning |
+| --- | --- |
+| `--once` | check once and exit (still applies at most one fix with `--fix`) |
+| `--no-fix` | report failures without attempting fixes |
+| `--interval <secs>` | override the poll interval |
+| `--max-attempts <n>` | override the maximum fix attempts |
+| `--repo <owner/repo>` | repository (defaults to `origin`) |
+| `--json` | emit the final report as JSON |
+
+```sh
+tipple ci watch 42 --once
+tipple ci watch 42 --no-fix
+```
+
+Also available as `/ci watch <n> [--once] [--no-fix]` in `tipple chat` and the
+TUI (which shows the current watch state in the status bar), and as the
+app-server `ci/watch` request emitting `ci/status`, `ci/failure`, `ci/fix`, and
+`ci/result` notifications for the web UI.
+
 ## `tipple git <args>`
 
 Pass-through to the system `git` command in the workspace (or `--cwd`). The
@@ -462,6 +534,8 @@ tipple git log --oneline -5
 | `/git stash [list\|push [message]\|pop\|apply <n>\|drop <n>]` | manage stashes (untracked files included) |
 | `/git fetch`, `/git pull`, `/git push`, `/git pr` | sync remotes and create a pull request with optional `gh` |
 | `/pr [title]` | commit, push, and open a pull request through the auto-PR flow |
+| `/pr review <n> [--apply]` | read review comments, apply suggested fixes, reply, and re-request review |
+| `/ci watch <n> [--once] [--no-fix]` | watch a pull request's CI checks and attempt fixes on failure |
 | `/git log [n]`, `/git blame <path>` | inspect history or line authorship |
 | `/git conflicts`, `/git resolve <ours\|theirs> <path>` | inspect merge/rebase/cherry-pick conflicts and resolve a side |
 
@@ -491,13 +565,20 @@ tipple models openai
 
 | Command | Meaning |
 | --- | --- |
-| `tipple auth set <provider> [key]` | save a provider key to config.toml (prompts on a TTY when omitted) |
-| `tipple auth status` | show which providers resolve from config, env, or not at all |
+| `tipple auth set <provider> [key]` | store a provider key in the OS keychain, or the `0600` fallback file when no keychain helper is available (prompts on a TTY when omitted) |
+| `tipple auth status` | show whether each provider resolves from env, keychain, fallback file, plaintext config, or not at all, plus the keychain backend |
+| `tipple auth remove <provider>` | delete a stored API key and any plaintext copy in config.toml |
+| `tipple auth migrate` | move plaintext API keys from config.toml into the active secret store |
 
 ```sh
 tipple auth set anthropic sk-ant-...
 tipple auth status
+tipple auth migrate
+tipple auth remove anthropic
 ```
+
+Keys are resolved from `<PROVIDER>_API_KEY`, then the OS keychain (or
+`~/.config/tippletree/secrets.toml` fallback), then plaintext config.toml.
 
 ## `tipple sessions`
 
@@ -712,6 +793,25 @@ tipple undo
 tipple undo --all --session 1a2cd91e9c3f34405
 ```
 
+## `tipple snapshot`
+
+Capture the workspace tree and roll it back later; the agent loop also takes
+a snapshot automatically before destructive shell commands. See
+[snapshots.md](snapshots.md).
+
+| Command | Meaning |
+| --- | --- |
+| `tipple snapshot list` | list snapshots with id, label, file count, bytes, and workspace |
+| `tipple snapshot create [label] [--cwd <dir>]` | snapshot a workspace directory |
+| `tipple snapshot restore <id> [--cwd <dir>]` | restore files and remove files added after the snapshot |
+| `tipple snapshot delete <id>` | delete a snapshot |
+
+```sh
+tipple snapshot create "before migration" --cwd .
+tipple snapshot list
+tipple snapshot restore 19a1b2c3-1234-00 --cwd .
+```
+
 ## `tipple doctor`
 
 Diagnose config, providers, state directory, sandbox, configured budget caps,
@@ -730,6 +830,12 @@ defaults (theme, default provider/model, tool permissions, providers).
 | `tipple config validate` | validate values and print issues with key paths; exits non-zero on errors |
 | `tipple config migrate` | write the current `config_version`, backing up the old file to `config.toml.bak` |
 | `tipple config set <key> <value>` | validate and set a common scalar key (e.g. `general.model`, `general.theme`, `general.default_provider`, `budget.daily_usd`, `tui.theme`, `keys.quit`) |
+| `tipple config profile list\|show <name>` | list saved profiles (marking the active one) or print a profile overlay |
+| `tipple config profile create <name> [--force]` | snapshot the current effective config into a new profile |
+| `tipple config profile use <name> [--global]` | select a profile for this project (`.tippletree/profile`) or as the global default |
+| `tipple config profile off [--global]` | clear the project or global profile selection |
+| `tipple config profile set <name> <key> <value>` | validate and set a scalar key inside a profile |
+| `tipple config profile delete <name>` | delete a saved profile |
 
 ```sh
 tipple config validate
@@ -737,7 +843,16 @@ tipple config show
 tipple config set general.theme forest
 tipple config set budget.daily_usd 10
 tipple config migrate
+tipple config profile create work
+tipple config profile set work general.theme dark
+tipple config profile use work
+tipple --profile work run "audit this repo"
 ```
+
+Running sessions hot-reload config changes: the TUI applies new theme and
+keybindings and refreshes open tabs, `tipple chat` reloads before each prompt,
+and `tipple serve` emits `config/reloaded` / `config/error` notifications.
+Invalid edits keep the previous config and report the error.
 
 See [configuration.md](configuration.md) for the full list of settable keys
 and validation rules.

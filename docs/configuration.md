@@ -14,6 +14,9 @@ every section has defaults, so an empty file behaves like no file at all.
 | `$XDG_CONFIG_HOME/tippletree/skills/<name>/SKILL.md` | global skills (hand-written or installed with `tipple skills add`) |
 | `$XDG_CONFIG_HOME/tippletree/plugins/<name>/` | installed plugins with a `.tipple-plugin.toml` manifest |
 | `$XDG_CONFIG_HOME/tippletree/installed.json` | install registry recording skill/plugin sources, pinned commits, and enabled flags |
+| `$XDG_CONFIG_HOME/tippletree/profiles/<name>.toml` | named config profiles (TOML overlays merged onto `config.toml`) |
+| `$XDG_CONFIG_HOME/tippletree/secrets.toml` | fallback secret store for API keys (mode `0600`, used when no OS keychain is available) |
+| `.tippletree/profile` in the workspace | the profile selected for that project (one profile name per file) |
 | `$XDG_STATE_HOME/tippletree/sessions/<id>.jsonl` (default `~/.local/state/tippletree/`) | session transcripts |
 | `$XDG_STATE_HOME/tippletree/checkpoints/<session>.json` | file checkpoints for `/undo` |
 | `$XDG_STATE_HOME/tippletree/update/` | staged self-update downloads |
@@ -78,8 +81,89 @@ validates the value before saving:
 | `compaction.enabled`, `compaction.threshold`, `compaction.keep_recent_turns` | bool, 0–1 number, integer |
 | `subagents.enabled`, `subagents.max_turns`, `subagents.max_parallel`, `subagents.timeout_secs` | bool and positive integers |
 | `sessions.auto_prune_days` | positive integer (`none`/`unset` clears) |
+| `pr_review.enabled`, `pr_review.auto_apply`, `pr_review.ignore_resolved`, `pr_review.request_review` | `true` or `false` |
+| `pr_review.max_comments` | integer at least 0 (`0` means no limit) |
+| `pr_review.ignore_users` | comma-separated author wildcard patterns (`none` clears) |
+| `ci_watch.enabled`, `ci_watch.auto_push_fixes` | `true` or `false` |
+| `ci_watch.poll_interval_secs`, `ci_watch.max_attempts` | integer at least 0 |
+| `ci_watch.react_to` | comma-separated check conclusions (`none` clears) |
+| `ci_watch.fix_command` | shell command (`none`/`unset` clears) |
 | `tools.default` | `allow`, `ask`, or `deny` |
 | `keys.<action>` | key chord for a TUI action, e.g. `keys.quit ctrl+q` |
+
+### API keys and the OS keychain
+
+`tipple auth set <provider> <key>` stores the key in the OS keychain when one
+is available: libsecret (`secret-tool`) on Linux and the `security` keychain
+on macOS. When no keychain helper is installed, or `TIPPLETREE_KEYCHAIN=off`
+is set, TippleTree writes the key to `$XDG_CONFIG_HOME/tippletree/secrets.toml`
+with `0600` permissions inside a `0700` config directory instead, and never
+writes the plaintext key to `config.toml`. A key previously stored in
+`config.toml` is removed when a provider key is saved, and
+`tipple auth migrate` moves every remaining plaintext key in `config.toml`
+into the active secret store.
+
+Keys resolve in this order:
+
+1. `<PROVIDER>_API_KEY` environment variable
+2. the active secret store (OS keychain, else `secrets.toml`)
+3. `providers.<name>.api_key` in `config.toml` (legacy plaintext)
+
+`tipple auth status` shows the resolved source for every provider plus the
+backend in use. `tipple auth remove <provider>` deletes the stored key and any
+plaintext copy in `config.toml`. `TIPPLETREE_KEYCHAIN=off` (also `file` or
+`false`) forces the secure file fallback; `TIPPLETREE_KEYCHAIN_PROGRAM` points
+the keychain backend at a specific helper binary; `TIPPLETREE_SECRETS_FILE`
+relocates the fallback file.
+
+### Config profiles
+
+Profiles are named config overlays stored as `profiles/<name>.toml` under the
+config directory. Each file uses the same schema as `config.toml` and is
+deep-merged onto the base config, so a profile only needs the keys it
+overrides:
+
+```toml
+# ~/.config/tippletree/profiles/work.toml
+[general]
+default_provider = "openai"
+default_model = "gpt-5"
+
+[budget]
+session_usd = 2.0
+```
+
+The active profile is chosen in this order:
+
+1. `--profile <name>` on any command, or `TIPPLETREE_PROFILE=<name>` (`none`
+   or `off` disables profiles for that run)
+2. `.tippletree/profile` in the workspace or the nearest ancestor directory
+3. `general.profile` in `config.toml`
+
+Switch the current project to a profile with
+`tipple config profile use <name>`, which writes `.tippletree/profile`; pass
+`--global` to set `general.profile` instead. `tipple config profile off`
+clears the project selection (`--global` clears the default).
+`tipple config profile create <name>` snapshots the current effective config
+into a new profile, `list`/`show`/`delete` manage profiles, and
+`tipple config profile set <name> <key> <value>` validates and sets a scalar
+key inside a profile. A missing, invalid, or misnamed profile fails with the
+profile path and the list of available profiles.
+
+### Hot reload
+
+Running sessions pick up config changes without a restart. The TUI polls
+`config.toml`, all profile files, and the project selection file about once a
+second; `tipple chat` checks before each prompt; `tipple serve` checks before
+each request. On a change the effective config is reloaded and re-merged with
+the active profile:
+
+- the TUI applies the new theme and keybindings and sends the new config to
+  each open session tab (providers, permissions, model roles, budget);
+- `tipple serve` emits `config/reloaded` (or `config/error` with the parse
+  message) notifications and rebuilds providers from the new config;
+- invalid TOML or a broken profile leaves the previous config in place and
+  reports the error once, so a half-written edit never breaks a live session.
 
 ### `[general]`
 
@@ -339,6 +423,28 @@ timeout = 5000
 permission = "allow"
 ```
 
+#### Snapshots: `[tools.snapshot]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `auto_before_risky` | bool | `true` | snapshot the workspace before destructive `shell` commands (`rm`, `git reset`, `git clean`, installs, ...) |
+| `max_files` | integer | `2000` | maximum files captured per snapshot |
+| `max_bytes` | integer | `52428800` | maximum bytes captured per snapshot |
+
+See [snapshots.md](snapshots.md).
+
+#### Lint and coverage: `[tools.lint]` and `[tools.coverage]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `lint.auto_after_edit` | bool | `false` | append lint issues to `write`/`edit`/`apply_patch` results |
+| `lint.command` | string | `""` | override the auto-detected linter command |
+| `lint.timeout` | milliseconds | `120000` | linter timeout |
+| `coverage.command` | string | `""` | override the auto-detected coverage command |
+| `coverage.timeout` | milliseconds | `120000` | coverage run timeout |
+
+See [quality.md](quality.md).
+
 ### `[mcp.<name>]`
 
 MCP servers are keyed by name directly under `[mcp]` (the older
@@ -506,6 +612,65 @@ prints the exact `git push` and `gh pr create` commands. Commit subject and PR
 footer conventions can be set in `TIPPLE.md` with `commit subject:` and
 `pr footer:` lines.
 
+### `[pr_review]`
+
+The PR review assistant (`tipple pr review <number>`, chat and TUI
+`/pr review <n>`, app-server `pr/review`) reads a pull request's review and
+issue comments, ignores configured authors and resolved threads, groups the
+remaining comments by file and line, and lists them first as a dry run. With
+`--apply` (or `auto_apply = true`) it applies GitHub suggestion blocks for
+the selected comments on the current branch, commits, pushes, replies in each
+thread with what changed, resolves the thread, and re-requests review from
+reviewers who requested changes. It never switches branches or pushes to a
+branch other than the one checked out (or to a fork's branch).
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `enabled` | bool | `true` | allow the PR review assistant |
+| `max_comments` | integer | `10` | maximum comments to address in one pass (`0` means no limit) |
+| `auto_apply` | bool | `false` | apply fixes without requiring `--apply`; `false` keeps the default dry-run |
+| `ignore_users` | array of strings | `["*[bot]"]` | wildcard patterns for authors to skip (e.g. `dependabot*`, `*[bot]`) |
+| `ignore_resolved` | bool | `true` | skip threads that are already resolved |
+| `request_review` | bool | `true` | re-request review from authors who requested changes after fixes are pushed |
+
+```toml
+[pr_review]
+enabled = true
+max_comments = 10
+auto_apply = false
+ignore_users = ["*[bot]", "dependabot*"]
+ignore_resolved = true
+request_review = true
+```
+
+### `[ci_watch]`
+
+The CI watch loop (`tipple ci watch <pr>`, chat and TUI `/ci watch <n>`,
+app-server `ci/watch`) polls a pull request's check runs, reports state
+changes, fetches failing job logs, maps the failure to files and tests, and
+attempts a fix on the branch up to `max_attempts` times. It stops as soon as
+a fix makes no changes or no automatic fix is available. Repositories without
+workflows report that there are no CI checks instead of polling.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `enabled` | bool | `true` | allow the CI watch loop |
+| `poll_interval_secs` | integer | `30` | delay between status polls while checks are pending |
+| `max_attempts` | integer | `3` | hard cap on fix attempts per watch |
+| `react_to` | array of strings | `["failure", "timed_out", "action_required"]` | check conclusions that trigger a fix attempt |
+| `auto_push_fixes` | bool | `true` | push a committed fix to the PR branch (still refuses mismatched branches and forks) |
+| `fix_command` | string | unset | shell command to run for a fix; otherwise a built-in heuristic (`cargo fmt` for formatting, `cargo clippy --fix` for clippy) |
+
+```toml
+[ci_watch]
+enabled = true
+poll_interval_secs = 30
+max_attempts = 3
+react_to = ["failure", "timed_out"]
+auto_push_fixes = true
+fix_command = "cargo fmt"
+```
+
 ### `[budget]`
 
 | Key | Type | Default | Meaning |
@@ -566,6 +731,10 @@ Read the diff and report concrete issues.
 | --- | --- |
 | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, … (`<PROVIDER>_API_KEY`) | provider credentials, overriding config.toml |
 | `TIPPLETREE_DEMO=1` | offline demo provider (same as `--demo`) |
+| `TIPPLETREE_PROFILE=<name>` | use a config profile for this run (`none` disables profiles) |
+| `TIPPLETREE_KEYCHAIN=off` | force the secure file secret store instead of the OS keychain |
+| `TIPPLETREE_KEYCHAIN_PROGRAM` | keychain helper binary to invoke instead of `secret-tool`/`security` |
+| `TIPPLETREE_SECRETS_FILE` | path of the fallback `secrets.toml` file |
 | `TIPPLETREE_MOUSE=0` | disable mouse capture for this run |
 | `TIPPLETREE_ANIMATIONS=0` | reduced motion for this run |
 | `TIPPLE_TREE_THEME=<name>` (or `TIPPLETREE_THEME`) | TUI theme override (same as `--theme`) |
