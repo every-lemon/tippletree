@@ -118,8 +118,242 @@ writes `config.toml` for you.
   jumps to the Diff tab for the current workspace changes and the Files
   tab refreshes after write/edit tools.
 - Role-based model routing (`[roles]` planner/coder/summariser/subagent plus per-tool overrides): per-role provider, model, reasoning effort, ordered fallback routes with backoff, auth-failure reporting, cost-aware summariser defaults, and `tipple models roles`.
+- Swarm mode: shared task board (`T-N` tasks with owner, branch, notes) and a
+  FIFO merge queue (`Q-N` items) in the state directory, driven by the
+  `swarm_board` / `swarm_queue` tools and `tipple swarm board|add|claim|done|queue|push|merge`;
+  see [docs/swarm.md](docs/swarm.md).
 - Agent teams: named teammate rosters under `[teams.<name>]` (agent type, role,
   model, turn budget) that the main agent orchestrates with `team_task` —
   teammates keep their conversation between calls — and `team_parallel`;
   `tipple run --team <name>` and `tipple team list|show`; see
   [docs/teams.md](docs/teams.md).
+- Default TippleTree brand theme (Canopy Green, Deep Canopy, Ink, Snow) with
+  splash bulb light-up, streaming pulse, tool spinner, completion flourish,
+  and reduced-motion controls.
+- Blame the commit (auto-bisect): `tipple bisect --test "<cmd>"` and the
+  `bisect` tool narrow a failing check to the introducing commit using
+  throwaway git worktrees, bounded attempts, culprit diff, and revert hint;
+  see [docs/bisect.md](docs/bisect.md).
+- Debugger-driven agent (DAP): `debug_launch`, `debug_breakpoint`,
+  `debug_step`, `debug_inspect`, and `debug_stop` tools over a JSON debug
+  adapter client for LLDB (Rust/C/C++), debugpy (Python), and Node adapters,
+  with breakpoints, stepping, stack frames, locals, evaluate, watches, and a
+  compact variables panel; see [docs/debugging.md](docs/debugging.md).
+- Persistent shell session: the `shell` tool keeps one bash process so cwd,
+  env, aliases, and history persist between calls, with timeout reset and
+  `[tools.shell] persistent = false` for one-off commands; see
+  [docs/shell.md](docs/shell.md).
+- Structural search and AST edits: `ast_search` (tree-sitter queries across
+  Rust, TypeScript/JavaScript, Python, and Go) and `ast_edit` (capture-based
+  replacements and identifier renames with preview), see
+  [docs/ast.md](docs/ast.md).
+- Lint and coverage loops: `lint` (cargo clippy, eslint, ruff, go vet) and
+  `coverage` (cargo llvm-cov, go cover, jest, pytest-cov) tools with structured
+  results and auto-detection, optional `[tools.lint] auto_after_edit` appending
+  lint issues to edit results; see [docs/quality.md](docs/quality.md).
+- Package manager tools: `package_projects` (manifest, manager, lockfile
+  and dependency detection), `package_add`, and `package_remove` for cargo,
+  npm, pnpm, yarn, uv, and pip with dry-run planning, ask-permission
+  confirmation, manifest and lockfile snapshots with rollback on failure,
+  and `requirements.txt` upkeep; see [docs/packages.md](docs/packages.md).
+- Snapshot sandbox: `tipple snapshot` and the `snapshot` tool fork the workspace
+  tree before risky shell commands (`rm`, `git reset`, `git clean`, installs,
+  ...) and roll back restored and removed files on demand; limits and
+  auto-snapshot are configurable under `[tools.snapshot]`; see
+  [docs/snapshots.md](docs/snapshots.md).
+- Rust support: Cargo project/edition/target detection, JSON diagnostics
+  after edits, Cargo build/check/test/clippy/fmt tasks, rustfmt/clippy
+  auto-fix, and rust-analyzer diagnostics, hover, definition, and symbols.
+- Language servers (`lsp` tool): a generic LSP client for TypeScript and
+  JavaScript (`typescript-language-server`), Python (`pyright-langserver`,
+  `pyright`, `pylsp`), Go (`gopls`), and Rust (`rust-analyzer`) with
+  automatic server detection, initialize/didOpen/didChange handling,
+  diagnostics for edited files appended to edit results, hover, definition,
+  and document symbols; see [docs/lsp.md](docs/lsp.md).
+- Interactive Git panel tab with branch ahead/behind counts, staged/unstaged/untracked
+  entries, branches, stashes, in-progress operations/conflicts, and staged diff
+  previews; `/git` in the TUI and chat runs status, stage/unstage/hunk/line staging,
+  discard with confirmation, commit/amend, branches, stash, fetch/pull/push, PR
+  creation, log/blame, and conflict resolution. The status bar shows the short
+  workspace path, git branch with dirty count, agent mode, permission mode, and an
+  undo hint when checkpoints exist.
+- Consensus edits: `[second_opinion] consensus = true` asks a different model
+  route to approve each `write`/`edit`/`apply_patch` tool call before it runs,
+  rejecting unsafe changes with the reviewer's reason (set `consensus_tools`
+  to change the gated tools or `block_on_unavailable` to fail closed).
+- Update notice: the TUI checks GitHub releases at most once a day (cached
+  in the state dir, never blocking startup) and shows an `update available`
+  hint in the status bar; turn it off with `[general] check_for_updates = false`.
+- Usage and budgets: `/usage` opens the Usage side panel (today, last seven
+  days, by model, by provider, with bar charts) from the real usage ledger;
+  `[budget] session_usd` / `daily_usd` caps raise warning notices at each
+  `budget.warn_at` threshold (default 80%) and stop the turn at the cap.
+  `tipple usage` prints the same breakdown and `tipple doctor` lists
+  configured caps.
+- Offline mode: `--offline`, `TIPPLETREE_OFFLINE=1`, or `[general] offline = true`
+  blocks network tools (`web_search`, `web_fetch`, issue trackers), skips
+  update checks, and registers only local model providers (`ollama` or a
+  localhost `base_url`).
+- `/undo` reverts the latest file checkpoint; `/checkpoints` lists them
+  (time, tool, path) and lets you pick one to revert to.
+- Skills: `/skill <name>` runs a loaded skill (fuzzy picker when the name is
+  omitted); the settings overlay shows how many skills are loaded.
+- Terminal integration: window title follows the session title or first
+  prompt (restored on exit), `Ctrl+Shift+Y` copies the last assistant
+  reply, `/tool` expands the last tool output, and `/export [path]` writes
+  the transcript as markdown. A long turn that finishes while the terminal
+  is unfocused rings the bell and sends an OSC 777 notification (toggle in
+  settings).
+- Approval overlay for tool permission prompts: shows the tool, concrete args
+  (command/path/query), a risk badge (`read`/`write`/`exec`/`network`), and the
+  pattern `a` would grant (`y` allows once, `a` persists an allow rule to
+  `[tools] rules`, `d`/`Enter`/`Esc` deny — never defaults to allow).
+  `/permissions` lists config rules and session grants, toggles decisions, and
+  removes session grants; `Esc` cancels a running turn, `Ctrl+C` twice exits.
+- Friendly error handling: provider/loop failures map to actionable messages
+  (missing key, auth, rate limit, context overflow, network, model, quota)
+  with class-specific `tipple run` exit codes, `--verbose` raw detail, and a
+  dismissible TUI error card with auth-help shortcut.
+- Shareable HTML transcript export (`tipple sessions export <id> --format
+  html`, TUI `/export html`): one self-contained themed file with collapsible
+  reasoning, tool cards, highlighted code, and token/cost footer.
+- Customizable keybindings via `[keys]` in config.toml, with `tipple keys`
+  listing actions/chords and `tipple keys set <action> <chord>` to remap;
+  invalid entries and conflicts warn and keep the first binding.
+- Multi-session tabs with per-tab workers: `Ctrl+T` new tab, `Ctrl+W` close
+  (confirming when a turn is streaming), `Alt+1..9`/`Ctrl+Tab` switch;
+  background tabs keep streaming while each tab keeps its own transcript,
+  composer draft, scroll position, and session.
+- Workspace search overlay (`Ctrl+Shift+F` or `/search <query>`): background
+  content search with debounce, include-glob and case-sensitivity filters,
+  matches grouped by file with line numbers and snippets, capped results with
+  a more indicator, and `Enter` opens the selected match at its line.
+- Open file references from the transcript (`Enter`/`o`) and `/open
+  <path>[:line]` in your configured editor (`[general] editor` or `$EDITOR`,
+  falling back to `nvim`/`vim`/`nano`), with the TUI suspended and redrawn on
+  return; the Files panel lists files touched this session.
+- Edit and resend: `Up` on an empty composer or `/edit` loads the last user
+  message, and `Enter` rewinds the session to that point and starts a fresh
+  turn; `/rewind [n]` picks an earlier user turn (offering to revert file
+  checkpoints made after it), with `tipple run --resume <id> --rewind <n>`
+  parity on the CLI.
+- Optional diagnostics: `--log-level` or `[general] log_level` writes a
+  size-rotated, secret-scrubbed log to the state directory, panics leave a
+  `crash-*.log` report with a printed path, and `tipple doctor` lists the log
+  directory and last crash.
+- Transcript find (`Ctrl+F`, `n/N` to jump) and visual copy mode (`v` in
+  transcript focus, copied with OSC 52 — no external clipboard tool).
+- Five built-in themes plus custom TOML themes loaded from
+  `~/.config/tippletree/themes/` and `.tippletree/themes/` (project overrides
+  user; a starter template is written on first use; `tipple themes list` shows
+  what is available), a `/theme editor` overlay that tunes the 16 colour
+  tokens with live preview and saves a shareable `<name>.toml`, and a settings
+  overlay (`Ctrl+,`) with live theme preview, mouse capture, and
+  reduced-motion toggles.
+- Session picker (`/sessions`): resume, create, rename, delete, search (ranked
+  results show the matching turn and jump straight to it)
+  (type to filter through the core search with matching snippets), export
+  (`e`) or import (`i`) sessions; titles show in the picker and status bar.
+- Agent modes (`Ctrl+G` or `/agent <name>`): `general`, `plan`, `explore`
+  (read-only), or a custom agent; the status bar shows the mode and the
+  active permission mode (`auto` / `ask` / `plan`).
+
+### Offline demo mode
+
+Set `TIPPLETREE_DEMO=1` (or pass `--demo`) to run TippleTree with an
+in-process scripted provider: no API key and no network are needed. Both
+`tipple --demo` and `tipple run --demo "prompt"` stream a reasoning block,
+a couple of tool calls (writing and reading `tipple-demo.md`), and a
+markdown answer.
+
+## Documentation
+
+- [docs/commands.md](docs/commands.md) — every CLI command and flag with examples
+- [docs/plugins.md](docs/plugins.md) — skill installs and the plugin manifest format
+- [docs/evals.md](docs/evals.md) — eval suites, checks, and regression workflow
+- [docs/configuration.md](docs/configuration.md) — full config.toml, tui.toml, and state layout reference
+- [docs/brand.md](docs/brand.md) — naming rules, logo files, palette, and the terminal mark
+- [docs/jobs.md](docs/jobs.md) — background jobs: tool, CLI, TUI panel, and app-server events
+- [docs/packages.md](docs/packages.md) — package manager tools for cargo, npm/pnpm/yarn, and pip/uv
+- [docs/safeguard.md](docs/safeguard.md) — the built-in Safeguard safety layer for offensive security requests
+- [docs/env.md](docs/env.md) — environment recipes in `.tippletree/env.md` and `tipple env`
+- [CHANGELOG.md](CHANGELOG.md) — what shipped in 0.0.1
+- [docs/install.md](docs/install.md), [docs/architecture.md](docs/architecture.md),
+  [docs/security.md](docs/security.md), [docs/tui-design.md](docs/tui-design.md)
+
+## Safeguard
+
+TippleTree ships with **Safeguard**, a built-in safety layer that blocks
+offensive security work — hacking, password/hash cracking, credential
+stuffing or theft, malware, exploit delivery, third-party scanning, and DDoS
+tooling — at both the user prompt and every tool call. Blocks name the
+matched rule, explain why, and point to a legitimate alternative. Obfuscated
+requests (base64/hex, spaced or leet words, Unicode confusables) are
+normalized before classification. `[safeguard]` configures `mode`
+(`strict` / `standard` / `off`), an explicit
+`authorized_security_testing` switch that turns blocks into logged
+confirmation prompts, and `exempt_hosts`; every block and override is
+written to an audit log with `tipple safeguard status|check|log`. See
+[docs/safeguard.md](docs/safeguard.md).
+
+## Configuration
+
+API keys live in the OS keychain (`secret-tool`/libsecret, macOS Keychain) or a
+`0600` fallback file, named config profiles switch per project, and running
+TUI/chat/serve sessions hot-reload config edits.
+
+Config lives at `~/.config/tippletree/config.toml` (or
+`$XDG_CONFIG_HOME/tippletree/config.toml`), with state under
+`~/.local/state/tippletree/`. If a `tippletree-data/` folder sits beside the
+binary, TippleTree runs in portable mode and keeps config and state inside
+it.
+
+```toml
+[general]
+theme = "tippletree"                 # tippletree | dark | light | high-contrast | forest | sunset | custom name
+default_provider = "anthropic"
+default_model = "claude-sonnet-4-5"
+
+[roles.coder]
+model = "claude-sonnet-4-5"
+provider = "anthropic"
+
+[roles.summariser]
+model = "claude-haiku-4-5"
+provider = "anthropic"
+
+[providers.anthropic]
+api_key = "sk-..."
+
+[tools]
+default = "ask"                      # allow | ask | deny
+```
+
+Provider keys can also come from the environment (`ANTHROPIC_API_KEY`,
+`OPENAI_API_KEY`, …); environment variables take precedence over config.
+TUI preferences (sidebar width, mouse capture, reduced motion) are stored in
+`~/.config/tippletree/tui.toml`.
+
+## Architecture
+
+The workspace is a dependency stack: `part/core` (providers, loop, tools,
+session, config) → `part/tui` and `part/cli` (the `tipple`/`tt` binary), with
+`part/updater` handling self-updates, `part/sandbox` providing process limits,
+and `part/term` owning terminal rendering, layout, styles, input parsing, and
+widgets. The TUI uses `tipple-term` directly and keeps `crossterm` only as its
+input event backend. See [docs/architecture.md](docs/architecture.md) for the layering
+and port map, [docs/tui-design.md](docs/tui-design.md) for the TUI design,
+and [docs/install.md](docs/install.md) for installation and portable mode.
+
+Build and test from a checkout:
+
+```sh
+cargo build
+cargo test
+```
+
+## License
+
+TippleTree is licensed under the MIT License — see [LICENSE](LICENSE).
+Vendored upstream reference sources and their licenses are recorded in
+[THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

@@ -1110,6 +1110,27 @@ In the TUI, key `7` (or the command palette's **Panel: Jobs**) opens the Jobs
 side-panel tab and a `● N jobs` chip appears in the status bar while jobs are
 running.
 
+## `tipple swarm`
+
+Shared task board and merge queue for parallel agents (see
+[swarm.md](swarm.md)).
+
+```sh
+tipple swarm add "port the config loader" --owner alice
+tipple swarm board [--json]
+tipple swarm next
+tipple swarm claim T-1 --owner bob [--force]
+tipple swarm done T-1 [--notes "tests green"]
+tipple swarm release T-1
+tipple swarm queue [--json]
+tipple swarm push agent/alice-parser --task T-1 --owner alice
+tipple swarm merge [--once]
+tipple swarm cancel Q-2
+```
+
+`merge` runs `git merge --no-ff --no-edit <branch>` for the head of the queue
+in the current checkout, marks the item merged, and aborts plus records the
+failure on a conflict.
 ## `tipple team`
 
 Inspect configured agent teams, then run an agent as their orchestrator.
@@ -1126,3 +1147,48 @@ member count, description, and member names. `tipple team show <name>` adds
 each member's agent type, model override, and turn budget. See
 [teams.md](teams.md) for the configuration and the `team_task` /
 `team_parallel` tools the orchestrator uses.
+
+## `tipple safeguard`
+
+Inspect and exercise the built-in Safeguard policy for offensive security
+requests.
+
+```sh
+tipple safeguard status
+tipple safeguard check nmap -sV 203.0.113.10
+tipple safeguard check --prompt "crack this password hash"
+tipple safeguard check --prompt --json "write a keylogger"
+tipple safeguard log --tail 50
+```
+
+`status` prints the mode, authorized-security-testing flag, exempt hosts,
+audit log path, block/confirm/override/allow counts, and the egress policy
+summary. `check` classifies a shell command by default (`--prompt` treats
+the text as a user prompt) and exits `0` when allowed or `2` when blocked or
+confirmation is required; `--json` prints the decision payload. `log` shows
+the newest audit entries from `<state dir>/safeguard/audit.jsonl`.
+
+### `tipple safeguard egress check`
+
+Classify outbound data transfers against `[safeguard.egress]` (curl/wget
+uploads, scp, rsync, nc, ssh, git push, package publishes, aws s3, stdin
+pipelines) or a URL fetch destination. Prints the rule, destination host,
+byte count, and files; exits `0` for allow, `2` for confirmation or block.
+See [safeguard.md](safeguard.md#network-egress).
+
+```sh
+tipple safeguard egress check curl -d @.env https://api.github.com/x
+tipple safeguard egress check scp notes.txt user@unknown.example:/tmp/
+tipple safeguard egress check --url https://unknown-host.example/page
+tipple safeguard egress check --json curl -F file=@notes.txt https://api.github.com/upload
+```
+
+## Related docs
+
+- [Safeguard](safeguard.md)
+- [Background jobs](jobs.md)
+- [Configuration reference](configuration.md)
+- [Plugins and skill installs](plugins.md)
+- [Eval suites](evals.md)
+- [Install guide](install.md)
+- [README](../README.md)
