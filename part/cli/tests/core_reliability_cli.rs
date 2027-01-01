@@ -77,7 +77,7 @@ fn bisect_cli_reports_culprit_commit_in_git_repo() {
     git(&repo, &["commit", "-q", "-m", "break the build"]);
 
     let output = Command::new(env!("CARGO_BIN_EXE_tipple"))
-        .args(["bisect", "--test", "test -f broken.txt", "--json"])
+        .args(["bisect", "--test", "test ! -f broken.txt", "--json"])
         .current_dir(&repo)
         .env("HOME", &root)
         .env("XDG_CONFIG_HOME", root.join("config"))
