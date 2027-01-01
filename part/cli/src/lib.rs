@@ -697,14 +697,14 @@ pub enum SessionsAction {
         #[arg(long, help = "Only show pinned sessions")]
         pinned: bool,
     },
-    #[command(about = "Export a session as JSON or markdown")]
+    #[command(about = "Export a session as JSON, markdown, HTML, or PDF")]
     Export {
         #[arg(help = "Session id")]
         id: String,
         #[arg(
             long,
             default_value = "md",
-            help = "Output format: json, md, html, cast, openai, or anthropic"
+            help = "Output format: json, md, html, cast (asciinema v2), pdf, openai, or anthropic"
         )]
         format: String,
         #[arg(short, long, help = "Write to a file instead of stdout")]
@@ -1819,6 +1819,11 @@ pub enum Command {
     Watch(WatchArgs),
     #[command(about = "Shared task board and merge queue for parallel agents")]
     Swarm(SwarmArgs),
+    #[command(
+        name = "impact",
+        about = "Map changed files to the tests likely to be affected"
+    )]
+    Impact(ImpactArgs),
     #[command(about = "Inspect the safeguard policy, check text, and read its audit log")]
     Safeguard(SafeguardArgs),
     #[command(about = "List and inspect configured agent teams")]
@@ -2300,6 +2305,14 @@ pub enum BugAction {
         )]
         out: Option<PathBuf>,
     },
+}
+
+#[derive(Args, Debug)]
+pub struct ImpactArgs {
+    #[arg(help = "Changed files to map (defaults to working-tree changes from git)")]
+    pub files: Vec<String>,
+    #[arg(long, help = "Emit the impact report as JSON")]
+    pub json: bool,
 }
 
 #[derive(Args, Debug)]
@@ -2990,6 +3003,22 @@ fn map_command(args: MapArgs, cwd: Option<PathBuf>) -> Output {
         Output::ok(map.to_json())
     } else {
         Output::ok(map.format_text(args.limit, args.symbols))
+    }
+}
+
+fn impact_command(args: ImpactArgs, cwd: Option<PathBuf>) -> Output {
+    let base =
+        cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let files = if args.files.is_empty() {
+        tipple_tools::changed_files_from_git(&base)
+    } else {
+        args.files
+    };
+    let report = tipple_tools::impacted_tests(&base, &files);
+    if args.json {
+        Output::ok(report.to_json())
+    } else {
+        Output::ok(report.format_text())
     }
 }
 
@@ -4980,22 +5009,45 @@ async fn sessions_command(args: SessionsArgs) -> Output {
             SessionsAction::Long { id } => resume_long_session_command(&id).await,
             SessionsAction::Export { id, format, output } => {
                 let lower = format.trim().to_ascii_lowercase();
-                let rendered = match lower.as_str() {
-                    "json" => store.export_json(&id),
-                    "md" | "markdown" => store.export_markdown(&id),
-                    "openai" => store.export_openai(&id),
-                    "anthropic" => store.export_anthropic(&id),
-                    "html" => store.load(&id).map(|state| {
-                        let theme_name = load_config()
-                            .map(|config| config.general.theme)
-                            .unwrap_or_default();
-                        let theme = tipple_tui::theme::theme_by_name(&theme_name);
-                        tipple_tui::export_html::render_session_html(&state, &theme)
-                    }),
-                    "cast" | "asciinema" => store.export_cast(&id),
+                let rendered: Result<Vec<u8>, String> = match lower.as_str() {
+                    "json" => store
+                        .export_json(&id)
+                        .map(String::into_bytes)
+                        .map_err(|err| err.to_string()),
+                    "md" | "markdown" => store
+                        .export_markdown(&id)
+                        .map(String::into_bytes)
+                        .map_err(|err| err.to_string()),
+                    "openai" => store
+                        .export_openai(&id)
+                        .map(String::into_bytes)
+                        .map_err(|err| err.to_string()),
+                    "anthropic" => store
+                        .export_anthropic(&id)
+                        .map(String::into_bytes)
+                        .map_err(|err| err.to_string()),
+                    "html" => store
+                        .load(&id)
+                        .map(|state| {
+                            let theme_name = load_config()
+                                .map(|config| config.general.theme)
+                                .unwrap_or_default();
+                            let theme = tipple_tui::theme::theme_by_name(&theme_name);
+                            tipple_tui::export_html::render_session_html(&state, &theme)
+                                .into_bytes()
+                        })
+                        .map_err(|err| err.to_string()),
+                    "cast" | "asciinema" => store
+                        .export_cast(&id)
+                        .map(String::into_bytes)
+                        .map_err(|err| err.to_string()),
+                    "pdf" => store
+                        .load(&id)
+                        .map(|state| tipple_tui::export_pdf::render_session_pdf(&state))
+                        .map_err(|err| err.to_string()),
                     other => {
                         return Output::error(format!(
-                            "tipple sessions: unknown format: {other} (use json, md, html, cast, openai, or anthropic)"
+                            "tipple sessions: unknown format: {other} (use json, md, html, cast, openai, anthropic, or pdf)"
                         ))
                     }
                 };
@@ -5010,7 +5062,13 @@ async fn sessions_command(args: SessionsArgs) -> Output {
                         }
                         Output::ok(format!("exported session {id} to {}\n", path.display()))
                     }
-                    None => Output::ok(format!("{contents}\n")),
+                    None => match String::from_utf8(contents) {
+                        Ok(text) => Output::ok(format!("{text}\n")),
+                        Err(_) => Output::error(
+                            "tipple sessions: binary exports need an output file (-o <path>)"
+                                .to_string(),
+                        ),
+                    },
                 }
             }
             SessionsAction::Import { file, format } => {
@@ -7371,6 +7429,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Git(args)) => git_command(args, cli.cwd.clone()),
         Some(Command::Jobs(args)) => jobs_command(args),
         Some(Command::Map(args)) => map_command(args, cli.cwd.clone()),
+        Some(Command::Impact(args)) => impact_command(args, cli.cwd.clone()),
         Some(Command::Safeguard(args)) => safeguard_commands::safeguard_command(args),
         Some(Command::AuditLog(args)) => audit_commands::audit_command(args),
         Some(Command::Watch(args)) => watch_commands::watch_command(args),
@@ -7516,6 +7575,30 @@ mod tests {
     use super::*;
     use tipple_config::ProviderConfig;
     use tipple_provider::ModelInfo;
+
+    #[test]
+    fn impact_flags_parse() {
+        let cli =
+            Cli::try_parse_from(["tipple", "impact", "src/a.rs", "src/b.rs", "--json"]).unwrap();
+        match cli.command {
+            Some(Command::Impact(args)) => {
+                assert_eq!(
+                    args.files,
+                    vec!["src/a.rs".to_string(), "src/b.rs".to_string()]
+                );
+                assert!(args.json);
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+        let defaults = Cli::try_parse_from(["tipple", "impact"]).unwrap();
+        match defaults.command {
+            Some(Command::Impact(args)) => {
+                assert!(args.files.is_empty());
+                assert!(!args.json);
+            }
+            other => panic!("unexpected command: {other:?}"),
+        }
+    }
 
     #[test]
     fn map_flags_parse() {

@@ -1626,4 +1626,103 @@ mod tests {
         assert!(outcome.finding.reason.contains("notes.txt"));
         let _ = fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn egress_modes_parse_and_config_filters_entries() {
+        assert_eq!(EgressMode::parse("STRICT"), Some(EgressMode::Strict));
+        assert_eq!(EgressMode::parse("default"), Some(EgressMode::Standard));
+        assert_eq!(EgressMode::parse("disabled"), Some(EgressMode::Off));
+        assert_eq!(EgressMode::parse("bogus"), None);
+        assert_eq!(EgressMode::Strict.label(), "strict");
+        let config = EgressConfig {
+            mode: "weird".to_string(),
+            allow_hosts: vec![" API.Example.COM ".to_string(), "".to_string()],
+            deny_hosts: vec![" Bad.Example ".to_string()],
+            secret_patterns: vec!["AKIA[0-9]{2}".to_string(), "(".to_string()],
+            max_auto_approve_bytes: 1234,
+        };
+        let pol = EgressPolicy::from_config(&config);
+        assert_eq!(pol.mode, EgressMode::Standard);
+        assert_eq!(pol.allow_hosts, vec!["api.example.com".to_string()]);
+        assert_eq!(pol.deny_hosts, vec!["bad.example".to_string()]);
+        assert_eq!(pol.secret_patterns.len(), 1);
+        assert_eq!(pol.max_auto_approve_bytes, 1234);
+    }
+
+    #[test]
+    fn host_matching_supports_wildcards_and_subdomains() {
+        let pol = EgressPolicy::from_config(&EgressConfig {
+            mode: "standard".to_string(),
+            allow_hosts: vec!["*.example.com".to_string()],
+            deny_hosts: vec!["*.evil.example".to_string()],
+            secret_patterns: Vec::new(),
+            max_auto_approve_bytes: 65_536,
+        });
+        assert!(pol.host_allowed("api.example.com"));
+        assert!(pol.host_allowed("example.com"));
+        assert!(pol.host_allowed("API.EXAMPLE.COM"));
+        assert!(!pol.host_allowed("notexample.com"));
+        assert!(pol.host_denied("x.evil.example"));
+        assert!(pol.host_denied("evil.example"));
+        assert!(!pol.host_denied("good.example"));
+    }
+
+    #[test]
+    fn host_of_url_extracts_hosts_for_common_shapes() {
+        assert_eq!(
+            host_of_url("https://user:pass@cdn.example.com:8443/path?q=1").as_deref(),
+            Some("cdn.example.com")
+        );
+        assert_eq!(
+            host_of_url("git@github.com:acme/repo.git").as_deref(),
+            Some("github.com")
+        );
+        assert_eq!(
+            host_of_url("ssh://git@github.com:22/acme/repo.git").as_deref(),
+            Some("github.com")
+        );
+        assert_eq!(
+            host_of_url("  \"https://Example.COM/x\"  ").as_deref(),
+            Some("example.com")
+        );
+        assert_eq!(
+            host_of_url("https://localhost/a").as_deref(),
+            Some("localhost")
+        );
+        assert_eq!(host_of_url("https://intranet/a"), None);
+        assert_eq!(host_of_url(""), None);
+    }
+
+    #[test]
+    fn detect_transfers_handles_copy_fetch_and_publish_commands() {
+        let dir = workspace("detect");
+        let transfers = detect_transfers("scp notes.txt user@host.example:/tmp/", &dir);
+        assert_eq!(transfers.len(), 1);
+        assert_eq!(transfers[0].host.as_deref(), Some("host.example"));
+        assert!(transfers[0].files.iter().any(|file| file == "notes.txt"));
+        let transfers = detect_transfers("rsync -a notes.txt server.example:/srv", &dir);
+        assert_eq!(transfers.len(), 1);
+        assert_eq!(transfers[0].host.as_deref(), Some("server.example"));
+        let transfers = detect_transfers("npm publish --access public", &dir);
+        assert_eq!(transfers.len(), 1);
+        assert!(transfers[0].publish);
+        assert_eq!(transfers[0].host.as_deref(), Some("registry.npmjs.org"));
+        assert!(detect_transfers("cargo test --workspace", &dir).is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn allowed_urls_and_off_mode_skip_egress_checks() {
+        let pol = policy();
+        assert!(check_url(&pol, "web_fetch", "https://raw.githubusercontent.com/a/b").is_none());
+        let off = EgressPolicy::from_config(&EgressConfig {
+            mode: "off".to_string(),
+            ..EgressConfig::default()
+        });
+        assert!(check_url(&off, "web_fetch", "https://unknown.example/x").is_none());
+        let dir = workspace("off-command");
+        assert!(check_command(&off, "curl https://unknown.example/x", &dir).is_none());
+        assert!(check_command(&pol, "ls -la", &dir).is_none());
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

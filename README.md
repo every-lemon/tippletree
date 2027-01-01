@@ -84,7 +84,7 @@ writes `config.toml` for you.
 | `tipple commit` | Secret scan plus commit: scans staged changes for keys, tokens, private keys, and high-entropy credentials and blocks on matches (`-m <message>`, `--all`, `--scan-only`, `--allow-secrets`, `--sign`, `--json`); also chat/TUI `/commit`, agent tools `secret_scan` and `git_commit`, and app-server `commit/scan`, `commit/create` |
 | `tipple signing [status]` / `tipple signing setup [--format ssh\|gpg]` | Show or configure commit signing: reports format, key, `commit.gpgsign`, tool availability and allowed signers; `setup` creates an SSH signing key with an allowed-signers file (`--format ssh`) or wires a GPG key id (`--format gpg --key <id>`); also chat `/signing` and app-server `signing/status` |
 | `tipple protect [branch]` | Check GitHub branch protection for a branch: required status checks, required reviews, admin enforcement, force-push and deletion rules (`--repo`, `--json`); `tipple pr create` reports the base branch protection as a note; also chat `/protect` and app-server `protection/check` |
-| `tipple sessions export\|import\|prune` | Export a session (`--format json\|md\|html\|cast\|openai\|anthropic`, `-o file`; `cast` is an asciinema v2 replay), import a JSON export or OpenAI/Anthropic message files (`--format auto\|openai\|anthropic`), or prune sessions older than `--older-than <days>` |
+| `tipple sessions export\|import\|prune` | Export a session (`--format json\|md\|html\|cast\|pdf\|openai\|anthropic`, `-o file`; `cast` is an asciinema v2 replay, PDF needs `-o`), import a JSON export or OpenAI/Anthropic message files (`--format auto\|openai\|anthropic`), or prune sessions older than `--older-than <days>` |
 | `tipple sessions diff <left> <right>` | Compare two sessions step by step (text, tool calls, tool results) with `changed`/`removed`/`added` entries, per-side token/cost headers, `--only-changes`, `--ignore-whitespace`, `--include-thinking`, `--max-chars`, `--json`, `-o file`; also app-server `session/diff` |
 | `tipple release` | Release assistant: reads the manifest version, computes the next version (`--bump patch\|minor\|major`, `--version`), drafts the changelog section and release notes with a compare link, and with `--apply` bumps the version, updates the changelog, commits, and tags (`--date`, `--from`, `--repo-url`, `--notes-file`, `--no-commit`, `--no-tag`, `--no-changelog`, `--allow-dirty`, `--json`) |
 | `tipple changelog` | Generate a changelog section from git commits: classifies subjects into Added/Changed/Fixed/Removed, links PR numbers, defaults the range to the latest tag..HEAD (`--from`, `--to`, `--version`, `--date`, `--include-merges`, `--repo-url`, `--write`, `--output`, `--json`), and prepends or replaces the `## Unreleased` section in `CHANGELOG.md` |
@@ -120,6 +120,7 @@ writes `config.toml` for you.
 | `tipple swarm board\|add\|claim\|done\|release\|next\|queue\|push\|merge\|cancel` | Shared task board and FIFO merge queue for parallel agents; `merge` lands queued branches in order and records conflicts |
 | `tipple watch [--max-attempts N] [--timeout-secs S] [--fix <cmd>] [--no-agent] <command>` | Re-run a failing command, hand the failure tail to the agent or `--fix`, and repeat until it passes |
 | `tipple agent list\|show <name>` | List built-in premade agents (`general`, `build`, `plan`, `explore`, `debug`, `review`, `test`, `docs`, `refactor`, `git`, `security`, `explain`, `perf`, `migrate`) and user-defined agents (config/project `agents/*.md`), or show one agent's metadata, tools, permissions, and prompt |
+| `tipple impact [files...] [--json]` | Map changed files to the tests likely to be affected via test naming conventions and the dependency graph (also the `test_impact` tool) |
 | `tipple update [--check]` | Check GitHub Releases, download with SHA256SUMS verification, stage, atomically apply, and verify health (restores backup on failure) |
 | `tipple completions <shell>` | Generate bash/zsh/fish completions |
 | `tipple man [command...] [--dir <path>] [--list]` | Print or install roff man pages for `tipple` and every subcommand |
@@ -201,6 +202,7 @@ writes `config.toml` for you.
   `[tools.shell] persistent = false` for one-off commands; see
   [docs/shell.md](docs/shell.md).
 - Repo map: `repo_map` tool, `tipple map`, and the TUI Map panel tab list each supported source file's symbols and resolved dependencies, ranked by dependency centrality (PageRank over the file graph); see [docs/repo-map.md](docs/repo-map.md).
+- Test-impact mapping: `test_impact` tool and `tipple impact [files...] [--json]` map changed files to the tests likely affected by naming convention (Rust, TypeScript/JavaScript, Python, Go) and by the dependency graph; see [docs/test-impact.md](docs/test-impact.md).
 - Structural search and AST edits: `ast_search` (tree-sitter queries across
   Rust, TypeScript/JavaScript, Python, and Go) and `ast_edit` (capture-based
   replacements and identifier renames with preview), see
@@ -340,6 +342,9 @@ writes `config.toml` for you.
   (missing key, auth, rate limit, context overflow, network, model, quota)
   with class-specific `tipple run` exit codes, `--verbose` raw detail, and a
   dismissible TUI error card with auth-help shortcut.
+- PDF transcript export (`tipple sessions export <id> --format pdf -o file`,
+  TUI `/export pdf`): built-in A4 PDF writer with Helvetica text, per-turn
+  headings, reasoning and tool calls, wrapped lines, and a token/cost footer.
 - Shareable HTML transcript export (`tipple sessions export <id> --format
   html`, TUI `/export html`): one self-contained themed file with collapsible
   reasoning, tool cards, highlighted code, and token/cost footer.
@@ -431,6 +436,7 @@ markdown answer.
 - [docs/fix-build.md](docs/fix-build.md) — the `fix_build` loop over build checks and auto-fixers
 - [docs/runtimes.md](docs/runtimes.md) — runtime detection and toolchain PATH wiring for commands
 - [docs/bootstrap.md](docs/bootstrap.md) — the `toolchain_bootstrap` tool for installing missing toolchains
+| `tipple impact [files...] [--json]` | Map changed files to the tests likely to be affected via test naming conventions and the dependency graph (also the `test_impact` tool) |
 - [docs/safeguard.md](docs/safeguard.md) — the built-in Safeguard safety layer for offensive security requests
 - [docs/docs-lookup.md](docs/docs-lookup.md) — the `docs_lookup` tool for std, crate, and project documentation with citations
 - [docs/data.md](docs/data.md) — the `sql` and `csv` tools for database queries and CSV analysis

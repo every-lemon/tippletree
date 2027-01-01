@@ -7,6 +7,26 @@ First release of TippleTree, a terminal coding agent.
 ### CLI
 
 - Prompt snippet library: built-in `explain`, `review`, `tests`, `refactor`, and `commit` snippets plus user snippets from `$XDG_CONFIG_HOME/tippletree/snippets/*.md` and `.tippletree/snippets/*.md` (project overrides global/built-in), with `$ARGUMENTS` expansion, `tipple snippets list|show`, and chat/TUI `/snippet <name> [args]`.
+- Changelog generation: `tipple changelog` reads git history and renders a
+  markdown section grouped into `### Added`, `### Changed`, `### Fixed`, and
+  `### Removed` from the repository's `Added for ...` subjects, conventional
+  commit prefixes, and plain verbs, turning trailing `(#123)` numbers into pull
+  request links when a repository URL is known and skipping merge commits
+  unless `--include-merges` is passed; `--from`, `--to` (default latest
+  tag..HEAD), `--version`, `--date`, `--repo-url`, `--write`, `--output`, and
+  `--json`; `--write` replaces an existing `## Unreleased` section in place and
+  inserts versioned sections under the `# Changelog` title, using the
+  `[changelog]` config (`file`, `repo_url`).
+- Release assistant: `tipple release` reads the version from the manifest,
+  computes the next version from `--bump patch|minor|major` or `--version`,
+  drafts the changelog section for the commits since the latest tag (or
+  `--from`) and GitHub-ready release notes with a compare link, and prints the
+  plan without touching files; `--apply` rewrites the manifest version, inserts
+  the changelog section, writes `--notes-file`, commits, and creates the tag
+  (`--date`, `--repo-url`, `--no-commit`, `--no-tag`, `--no-changelog`,
+  `--allow-dirty`, `--json`), refusing to apply on a dirty working tree;
+  `[release]` config (`tag_prefix`, `version_file`, `changelog_file`, `commit`,
+  `tag`, `commit_message`).
 - Multi-workspace dashboard: `tipple dashboard [path...]` shows repositories
   side by side, combining each repo's health report with session activity
   (session count, messages, spend, tokens, last active time), hotspots, and
@@ -434,6 +454,10 @@ First release of TippleTree, a terminal coding agent.
   transmit), protocol detection with `TIPPLE_TREE_IMAGE_PROTOCOL` override,
   and an overlay that draws the last attached PNG with its dimensions and
   protocol.
+- PDF transcript export: `tipple sessions export <id> --format pdf -o
+  session.pdf` and TUI `/export pdf` write a paginated A4 PDF (Helvetica and
+  Helvetica-Bold, wrapped lines, per-turn headings, reasoning and tool calls,
+  token/cost footer) with a built-in writer and no external tools.
 - Interface i18n and accessibility: built-in English, Spanish, German, and
   French catalogs (`/language`, `TIPPLE_TREE_LANG`, `LC_ALL`/`LANG`) for the
   status bar, composer placeholder, and overlay titles; `/screen-reader`
@@ -527,6 +551,19 @@ First release of TippleTree, a terminal coding agent.
   allow) reads numbered line ranges, greps with a regex, or lists stored
   outputs, and `head_lines`/`tail_lines`/`compress` tune the split;
   documented in docs/tool-output.md.
+- Test-impact mapping: the `test_impact` tool and `tipple impact [files...] [--json]`
+  CLI map changed files (or the git working tree) to the tests likely affected,
+  combining per-language test naming conventions, test-file heuristics, and the
+  repository map's dependency graph (direct and transitive dependents);
+  documented in docs/test-impact.md.
+
+- Repository map: the `repo_map` tool, `tipple map [path] [--limit N] [--symbols N] [--json]`
+  CLI, and TUI Map tab extract symbols (functions, types, classes, and more)
+  for Rust, TypeScript/JavaScript, Python, and Go files with tree-sitter,
+  resolve workspace file dependencies (Rust `use`/`mod`, relative TS imports,
+  Python imports, Go package imports), and rank files by PageRank centrality
+  over the dependency graph; documented in docs/repo-map.md.
+
 - Debugger-driven agent: DAP client over JSON/stdio with adapter detection
   for LLDB (`lldb-dap`/`lldb-vscode` for Rust/C/C++), debugpy for Python, and
   Node adapters; `debug_launch`, `debug_breakpoint`, `debug_step`,

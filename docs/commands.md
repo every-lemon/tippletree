@@ -265,6 +265,16 @@ In the TUI, `/export html` writes `tipple-transcript.html` in the workspace,
 and `/export path/to/file.html` writes HTML to that path (`.md` or no
 argument still writes markdown).
 
+## PDF transcript export
+
+`tipple sessions export <id> --format pdf -o session.pdf` (or TUI `/export
+pdf`, `/export path/to/file.pdf`) writes a paginated PDF with the session
+title, model/workspace metadata, per-turn headings, text, reasoning, tool
+calls, and a token/cost footer. The writer is built in: one Helvetica and
+one Helvetica-Bold face, A4 pages, wrapped lines, and a valid xref table, so
+no external tools are needed. Because PDF is binary, printing it to stdout
+without `-o` is refused.
+
 ## `tipple keys [list]` / `tipple keys set <action> <chord>`
 
 `tipple keys list` (or `tipple keys`) prints every TUI keybinding action with
@@ -1179,7 +1189,7 @@ files; `tipple doctor` reports the current index size and points here.
 
 | Flag | Meaning |
 | --- | --- |
-| `--format <json\|md\|html\|cast\|openai\|anthropic>` | output format, default `md`; `cast` (alias `asciinema`) writes an asciinema v2 `.cast` replay |
+| `--format <json\|md\|html\|cast\|pdf\|openai\|anthropic>` | output format, default `md`; `cast` (alias `asciinema`) writes an asciinema v2 `.cast` replay, and PDF needs `-o` |
 | `-o`, `--output <file>` | write to a file instead of stdout |
 
 The `cast` format replays the session like a terminal recording: the header
@@ -1282,6 +1292,7 @@ tipple sessions reindex
 tipple sessions export 1a2cd91e9c3f34405 --format md -o session.md
 tipple sessions export 1a2cd91e9c3f34405 --format json -o dump.json
 tipple sessions diff 1a2cd91e9c3f34405 9b8e7d6c5f4a3b2c1 --only-changes
+tipple sessions export 1a2cd91e9c3f34405 --format pdf -o session.pdf
 tipple sessions import dump.json
 tipple sessions prune --older-than 30
 ```
@@ -2008,6 +2019,42 @@ The optional positional argument limits the map to a subdirectory; `--limit`
 symbols listed per file, and `--json` emits `{ root, files, edges }` for
 scripts. In the TUI, key `8` (or the command palette's **Panel: Map**) opens
 the Map side-panel tab.
+
+## `tipple impact`
+
+Map changed files to the tests likely to be affected, using test naming
+conventions and the file dependency graph; see
+[test-impact.md](test-impact.md) for the mapping rules.
+
+```sh
+tipple impact src/util.rs
+tipple impact src/util.rs part/tools/src/ast.rs --json
+tipple impact
+```
+
+Without file arguments it maps the current git working-tree changes; `--json`
+emits `{ changed, tests, mapped_files }`. The same report is available to the
+agent as the `test_impact` tool.
+
+## `tipple safeguard`
+
+Inspect and exercise the built-in Safeguard policy for offensive security
+requests.
+
+```sh
+tipple safeguard status
+tipple safeguard check nmap -sV 203.0.113.10
+tipple safeguard check --prompt "crack this password hash"
+tipple safeguard check --prompt --json "write a keylogger"
+tipple safeguard log --tail 50
+```
+
+`status` prints the mode, authorized-security-testing flag, exempt hosts,
+audit log path, and block/confirm/override counts. `check` classifies a
+shell command by default (`--prompt` treats the text as a user prompt) and
+exits `0` when allowed or `2` when blocked or confirmation is required;
+`--json` prints the decision payload. `log` shows the newest audit entries
+from `<state dir>/safeguard/audit.jsonl`.
 
 ## Related docs
 

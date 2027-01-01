@@ -2777,12 +2777,18 @@ impl TuiState {
         };
         if path.eq_ignore_ascii_case("html") {
             path = "tipple-transcript.html".to_string();
+        } else if path.eq_ignore_ascii_case("pdf") {
+            path = "tipple-transcript.pdf".to_string();
         }
-        let wants_html = path.to_ascii_lowercase().ends_with(".html");
-        let contents = if wants_html {
-            crate::export_html::render_transcript_html(self, &self.theme)
+        let lower_path = path.to_ascii_lowercase();
+        let wants_html = lower_path.ends_with(".html");
+        let wants_pdf = lower_path.ends_with(".pdf");
+        let contents: Vec<u8> = if wants_pdf {
+            crate::export_pdf::render_transcript_pdf(self)
+        } else if wants_html {
+            crate::export_html::render_transcript_html(self, &self.theme).into_bytes()
         } else {
-            self.transcript_markdown()
+            self.transcript_markdown().into_bytes()
         };
         let resolved = if std::path::Path::new(&path).is_absolute() || self.cwd.is_empty() {
             std::path::PathBuf::from(&path)
@@ -10709,6 +10715,39 @@ mod tests {
         let html = std::fs::read_to_string(&custom).unwrap();
         assert!(html.contains("<!DOCTYPE html>"));
         let _ = std::fs::remove_file(&custom);
+    }
+
+    #[test]
+    fn export_command_writes_pdf_transcript() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-export-pdf-{}-{}",
+            std::process::id(),
+            now_millis()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut state = TuiState::new();
+        state.cwd = dir.display().to_string();
+        state
+            .messages
+            .push(Message::new(Role::User, "hello pdf (report)"));
+        state.messages.push(Message::new(Role::Assistant, "done"));
+        typed(&mut state, "/export pdf");
+        state.apply(key(KeyCode::Enter));
+        let path = dir.join("tipple-transcript.pdf");
+        let bytes = std::fs::read(&path).expect("pdf export written");
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(text.starts_with("%PDF-1.4"));
+        assert!(text.contains("hello pdf \\(report\\)"));
+        assert!(text.contains("done"));
+        assert!(text.contains("/BaseFont /Helvetica"));
+        assert!(text.trim_end().ends_with("%%EOF"));
+        assert!(state
+            .messages
+            .last()
+            .unwrap()
+            .text()
+            .contains("exported transcript"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
