@@ -2383,6 +2383,8 @@ Run one prompt across several repositories with linked pull requests
 | `--repo <REPOS>` | Repository directory (repeatable; defaults to [multi_repo] repos) |  |
 | `--no-pr` | Do not open pull requests after each run |  |
 | `--json` | Emit the summary as JSON |  |
+| `--list` | List the repositories in the workspace manifest without running a prompt |  |
+| `--manifest <FILE>` | Repository manifest (defaults to .tippletree/repos.toml in the workspace) |  |
 
 ## `tipple completions`
 
