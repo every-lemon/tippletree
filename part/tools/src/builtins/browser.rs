@@ -316,6 +316,21 @@ fn js_string(value: &str) -> String {
     serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_string())
 }
 
+fn click_script(selector: &str) -> String {
+    let quoted = js_string(selector);
+    format!(
+        "(() => {{ const el = document.querySelector({quoted}); if (!el) throw new Error('element not found: ' + {quoted}); const rect = el.getBoundingClientRect(); const style = window.getComputedStyle(el); if (style.display === 'none' || style.visibility === 'hidden' || (rect.width === 0 && rect.height === 0)) throw new Error('element is not visible: ' + {quoted}); if (el.disabled) throw new Error('element is disabled: ' + {quoted}); el.scrollIntoView({{block: 'center'}}); el.click(); return 'clicked'; }})()"
+    )
+}
+
+fn type_script(selector: &str, text: &str) -> String {
+    let quoted_selector = js_string(selector);
+    let quoted_text = js_string(text);
+    format!(
+        "(() => {{ const el = document.querySelector({quoted_selector}); if (!el) throw new Error('element not found: ' + {quoted_selector}); if (el.focus) el.focus(); const wanted = {quoted_text}; const fire = () => {{ el.dispatchEvent(new Event('input', {{bubbles: true}})); el.dispatchEvent(new Event('change', {{bubbles: true}})); }}; if (el instanceof HTMLSelectElement) {{ const option = Array.from(el.options).find(o => o.value === wanted || (o.label || o.text).trim() === wanted); if (!option) throw new Error('no option matches: ' + wanted); el.value = option.value; fire(); return el.value; }} if (el.isContentEditable) {{ el.textContent = wanted; fire(); return el.textContent; }} if (!(el instanceof HTMLInputElement) && !(el instanceof HTMLTextAreaElement)) {{ throw new Error('element is not an input, textarea, select, or contenteditable: ' + {quoted_selector}); }} const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype; const descriptor = Object.getOwnPropertyDescriptor(proto, 'value'); if (descriptor && descriptor.set) {{ descriptor.set.call(el, wanted); }} else {{ el.value = wanted; }} fire(); return el.value; }})()"
+    )
+}
+
 fn validate_browser_url(url: &str) -> Result<(), String> {
     let trimmed = url.trim();
     if trimmed == "about:blank" {
@@ -796,11 +811,7 @@ impl Tool for BrowserTool {
                     .get("selector")
                     .and_then(Value::as_str)
                     .ok_or_else(|| "missing selector".to_string())?;
-                let quoted = js_string(selector);
-                let script = format!(
-                        "(() => {{ const el = document.querySelector({quoted}); if (!el) throw new Error('element not found: ' + {quoted}); el.scrollIntoView({{block: 'center'}}); el.click(); return 'clicked'; }})()"
-                    );
-                session.evaluate(&script).await?;
+                session.evaluate(&click_script(selector)).await?;
                 Ok((
                     format!("clicked: {selector}"),
                     Vec::new(),
@@ -817,12 +828,7 @@ impl Tool for BrowserTool {
                     .get("text")
                     .and_then(Value::as_str)
                     .ok_or_else(|| "missing text".to_string())?;
-                let quoted_selector = js_string(selector);
-                let quoted_text = js_string(text);
-                let script = format!(
-                        "(() => {{ const el = document.querySelector({quoted_selector}); if (!el) throw new Error('element not found: ' + {quoted_selector}); el.focus(); const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype; const descriptor = Object.getOwnPropertyDescriptor(proto, 'value'); if (descriptor && descriptor.set) {{ descriptor.set.call(el, {quoted_text}); }} else {{ el.value = {quoted_text}; }} el.dispatchEvent(new Event('input', {{bubbles: true}})); el.dispatchEvent(new Event('change', {{bubbles: true}})); return el.value; }})()"
-                    );
-                let value = session.evaluate(&script).await?;
+                let value = session.evaluate(&type_script(selector, text)).await?;
                 Ok((
                     format!("typed into: {selector}\nvalue: {}", value_text(&value)),
                     Vec::new(),
@@ -1025,6 +1031,28 @@ mod tests {
         let large = encode_masked_frame(0x1, &vec![b'a'; 300]);
         assert_eq!(large[1], 0x80 | 126);
         assert_eq!(u16::from_be_bytes([large[2], large[3]]), 300);
+    }
+
+    #[test]
+    fn click_script_rejects_hidden_and_disabled_elements() {
+        let script = click_script("#submit\"now");
+        assert!(script.contains("getBoundingClientRect()"), "{script}");
+        assert!(script.contains("element is not visible: "), "{script}");
+        assert!(script.contains("element is disabled: "), "{script}");
+        assert!(script.contains("#submit\\\"now"), "{script}");
+    }
+
+    #[test]
+    fn type_script_branches_on_element_kind() {
+        let script = type_script("#choice", "two");
+        assert!(script.contains("instanceof HTMLSelectElement"), "{script}");
+        assert!(script.contains("no option matches: "), "{script}");
+        assert!(script.contains("isContentEditable"), "{script}");
+        assert!(
+            script.contains("element is not an input, textarea, select, or contenteditable: "),
+            "{script}"
+        );
+        assert!(script.contains("HTMLTextAreaElement.prototype"), "{script}");
     }
 
     #[test]
