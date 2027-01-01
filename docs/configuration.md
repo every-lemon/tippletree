@@ -41,6 +41,7 @@ update staging. No XDG or home-directory paths are used.
 | `default_model` | string | unset | model used when `--model` is not passed |
 | `fallback_models` | array of strings | `[]` | models tried in order when the primary model errors |
 | `check_for_updates` | bool | `true` | check GitHub releases for a newer version on TUI start (cached daily, shown in the status bar) |
+| `max_concurrent` | integer | `2` | global default concurrent request limit per provider |
 
 ```toml
 [general]
@@ -49,6 +50,7 @@ default_provider = "anthropic"
 default_model = "claude-sonnet-4-5"
 fallback_models = ["claude-haiku-4-5"]
 check_for_updates = true
+max_concurrent = 2
 ```
 
 The TUI asks the GitHub releases API for the latest tag at most once a day,
@@ -101,10 +103,12 @@ One table per provider. Known providers: `anthropic`, `openai`,
 | --- | --- | --- | --- |
 | `api_key` | string | unset | credential; an environment variable `<PROVIDER>_API_KEY` takes precedence |
 | `base_url` | string | provider preset | override the API endpoint (proxies, gateways, local servers) |
+| `max_concurrent` | integer | `[general] max_concurrent` (`2`) | maximum concurrent in-flight requests for this provider across the process |
 
 ```toml
 [providers.anthropic]
 api_key = "sk-ant-..."
+max_concurrent = 2
 
 [providers.openai]
 base_url = "http://127.0.0.1:8080/v1"

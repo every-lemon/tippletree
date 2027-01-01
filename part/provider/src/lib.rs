@@ -1,6 +1,7 @@
 pub mod anthropic;
 pub mod bedrock;
 pub mod catalog;
+pub mod coordination;
 pub mod copilot;
 pub mod eventstream;
 pub mod gemini;
@@ -16,6 +17,7 @@ pub mod types;
 
 pub use anthropic::{AnthropicDecoder, AnthropicProvider};
 pub use bedrock::{BedrockDecoder, BedrockProvider};
+pub use coordination::{shared_coordinator, ProviderCoordinator};
 pub use copilot::CopilotProvider;
 pub use eventstream::EventStreamDecoder;
 pub use gemini::{GeminiDecoder, GeminiProvider};
@@ -39,6 +41,6 @@ pub use registry::{
 };
 pub use sse::{SseEvent, SseParser};
 pub use types::{
-    ChatRequest, Content, Message, ModelInfo, ProviderError, Role, StopReason, StreamEvent,
-    TokenUsage, ToolDef,
+    ChatRequest, Content, Message, ModelInfo, ProviderError, ProviderWaitNotice, Role, StopReason,
+    StreamEvent, TokenUsage, ToolDef,
 };

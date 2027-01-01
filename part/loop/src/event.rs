@@ -84,6 +84,11 @@ pub enum AgentEvent {
         spent_usd: f64,
         cap_usd: f64,
     },
+    ProviderWait {
+        provider: String,
+        reason: String,
+        delay_ms: u64,
+    },
     Error {
         message: String,
     },

@@ -425,6 +425,20 @@ pub fn agent_event_to_app_events(event: AgentEvent) -> Vec<AppEvent> {
             spent_micros: crate::usage::micros(spent_usd),
             cap_micros: crate::usage::micros(cap_usd),
         }],
+        AgentEvent::ProviderWait {
+            provider,
+            reason,
+            delay_ms,
+        } => {
+            let suffix = if delay_ms > 0 {
+                format!(" · {delay_ms} ms")
+            } else {
+                String::new()
+            };
+            vec![AppEvent::Info(format!(
+                "waiting for {reason} ({provider}){suffix}"
+            ))]
+        }
         AgentEvent::Error { message } => {
             if message.contains("budget exceeded") {
                 Vec::new()
@@ -456,6 +470,11 @@ fn subagent_text(event: &AgentEvent) -> String {
         AgentEvent::Compacted { saved_tokens } => {
             format!("\n(context compacted, saved {saved_tokens} tokens)\n")
         }
+        AgentEvent::ProviderWait {
+            provider,
+            reason,
+            ..
+        } => format!("\n… waiting for {reason} ({provider})\n"),
         AgentEvent::Error { message } => format!("\n! {message}\n"),
         AgentEvent::SubagentEvent {
             subagent_id,

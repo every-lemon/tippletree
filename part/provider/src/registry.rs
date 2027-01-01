@@ -170,10 +170,14 @@ impl ProviderRegistry {
         let adapters = adapters
             .into_iter()
             .map(|(name, provider)| {
+                let max_concurrent = config.max_concurrent_for(&name);
                 (
                     name,
-                    Arc::new(RetryingProvider::new(provider, RetryPolicy::default()))
-                        as Arc<dyn Provider>,
+                    Arc::new(RetryingProvider::with_limit(
+                        provider,
+                        RetryPolicy::default(),
+                        max_concurrent,
+                    )) as Arc<dyn Provider>,
                 )
             })
             .collect();
@@ -301,6 +305,7 @@ mod tests {
             (
                 "anthropic",
                 ProviderConfig {
+                    max_concurrent: None,
                     api: "chat".to_string(),
                     deployment: None,
                     api_version: None,
@@ -312,6 +317,7 @@ mod tests {
             (
                 "openrouter",
                 ProviderConfig {
+                    max_concurrent: None,
                     api: "chat".to_string(),
                     deployment: None,
                     api_version: None,
@@ -323,6 +329,7 @@ mod tests {
             (
                 "ollama",
                 ProviderConfig {
+                    max_concurrent: None,
                     api: "chat".to_string(),
                     deployment: None,
                     api_version: None,
@@ -362,6 +369,7 @@ mod tests {
         let config = config_with(vec![(
             "azure",
             ProviderConfig {
+                max_concurrent: None,
                 api: "chat".to_string(),
                 deployment: Some("prod".to_string()),
                 api_version: Some("2024-10-21".to_string()),
@@ -384,6 +392,7 @@ mod tests {
         let config = config_with(vec![(
             "local-llm",
             ProviderConfig {
+                max_concurrent: None,
                 api: "chat".to_string(),
                 deployment: None,
                 api_version: None,
@@ -401,6 +410,7 @@ mod tests {
         let config = config_with(vec![(
             "custom",
             ProviderConfig {
+                max_concurrent: None,
                 api: "chat".to_string(),
                 deployment: None,
                 api_version: None,
@@ -463,6 +473,7 @@ mod tests {
         let config = config_with(vec![(
             "bedrock",
             ProviderConfig {
+                max_concurrent: None,
                 api: "chat".to_string(),
                 deployment: None,
                 api_version: None,
@@ -480,6 +491,7 @@ mod tests {
         let config = config_with(vec![(
             "anthropic",
             ProviderConfig {
+                max_concurrent: None,
                 api: "chat".to_string(),
                 deployment: None,
                 api_version: None,

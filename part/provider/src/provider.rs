@@ -4,7 +4,12 @@ use std::pin::Pin;
 use futures_util::{stream::unfold, Stream, StreamExt};
 
 use crate::sse::{SseEvent, SseParser};
-use crate::types::{is_context_overflow_text, ChatRequest, ModelInfo, ProviderError, StreamEvent};
+use tokio::sync::broadcast::Receiver;
+
+use crate::types::{
+    is_context_overflow_text, ChatRequest, ModelInfo, ProviderError, ProviderWaitNotice,
+    StreamEvent,
+};
 
 pub type ChatStream = Pin<Box<dyn Stream<Item = Result<StreamEvent, ProviderError>> + Send>>;
 
@@ -23,6 +28,10 @@ pub trait Provider: Send + Sync {
     async fn list_models(&self) -> Result<Vec<ModelInfo>, ProviderError>;
 
     async fn stream_chat(&self, request: ChatRequest) -> Result<ChatStream, ProviderError>;
+
+    fn subscribe_waits(&self) -> Option<Receiver<ProviderWaitNotice>> {
+        None
+    }
 }
 
 pub fn sse_response_stream<S, D>(stream: S, decoder: D) -> ChatStream
@@ -130,7 +139,7 @@ pub fn status_error(status: u16, body: String, retry_after: Option<&str>) -> Pro
     if status == 401 || status == 403 {
         return ProviderError::Auth(detail);
     }
-    if status == 429 {
+    if status == 429 || status == 529 {
         return ProviderError::RateLimit {
             message: detail,
             retry_after_ms: parse_retry_after(retry_after),

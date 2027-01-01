@@ -207,6 +207,7 @@ All turn notifications include `sessionId`.
 - `tool/end` — `{ "sessionId": "...", "id": "call_1", "name": "shell" }`
 - `usage/update` — `{ "sessionId": "...", "turn": 1, "turnUsage": {}, "usage": {}, "costUsd": 0.001 }`
 - `turn/complete` — `{ "sessionId": "...", "stopReason": "end_turn", "turns": 2, "usage": {}, "costUsd": 0.0012 }`
+- `provider/waiting` — `{ "sessionId": "...", "provider": "anthropic", "reason": "rate limit", "delayMs": 1200 }`
 - `turn/error` — `{ "sessionId": "...", "message": "..." }`
 - `session/todos` — `{ "sessionId": "...", "items": [] }`
 - `subagent/delta` — `{ "sessionId": "...", "subagentId": "subagent-1", "text": "..." }`

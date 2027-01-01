@@ -152,6 +152,36 @@ impl AgentLoop {
         Ok(summary)
     }
 
+    async fn stream_chat_with_notices(
+        &self,
+        request: ChatRequest,
+        sink: &EventSink,
+    ) -> Result<tipple_provider::ChatStream, tipple_provider::ProviderError> {
+        let mut receiver = self.provider.subscribe_waits();
+        let future = self.provider.stream_chat(request);
+        tokio::pin!(future);
+        let mut closed = false;
+        if let Some(receiver) = receiver.as_mut() {
+            while !closed {
+                tokio::select! {
+                    result = &mut future => return result,
+                    notice = receiver.recv() => match notice {
+                        Ok(notice) => {
+                            let _ = sink.send(AgentEvent::ProviderWait {
+                                provider: notice.provider,
+                                reason: notice.reason,
+                                delay_ms: notice.delay_ms,
+                            });
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                        Err(_) => closed = true,
+                    }
+                }
+            }
+        }
+        future.await
+    }
+
     pub async fn compact_now(
         &self,
         messages: &mut Vec<Message>,
@@ -716,7 +746,7 @@ impl AgentLoop {
                     stop_sequences: Vec::new(),
                     thinking_budget_tokens: self.config.thinking_budget_tokens,
                 };
-                let mut stream = match self.provider.stream_chat(request).await {
+                let mut stream = match self.stream_chat_with_notices(request, sink).await {
                     Ok(stream) => stream,
                     Err(err) => {
                         let error = tipple_provider::normalize_error(err);
