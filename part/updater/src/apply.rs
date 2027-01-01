@@ -322,7 +322,6 @@ pub fn apply_main(args: &[String]) -> i32 {
         }
         Err(err) => {
             eprintln!("tipple update: apply verification failed: {err}");
-            cleanup_staging(&fs, &request.staging_dir);
             return 1;
         }
     }
