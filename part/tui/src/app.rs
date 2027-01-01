@@ -342,6 +342,22 @@ pub fn osc_notify_sequence(text: &str) -> String {
     format!("\x1b]777;notify;TippleTree;{clean}\x07")
 }
 
+pub fn run_notify_command(command: &str, text: &str) {
+    let command = command.trim();
+    if command.is_empty() {
+        return;
+    }
+    let _ = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(command)
+        .env("TIPPLETREE_NOTIFY_TITLE", "TippleTree")
+        .env("TIPPLETREE_NOTIFY_BODY", text)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+}
+
 pub fn osc52_sequence(text: &str) -> String {
     format!("\x1b]52;c;{}\x07", base64_encode(text.as_bytes()))
 }
@@ -483,6 +499,8 @@ fn event_loop(terminal: &mut TermBackend, guard: &mut TerminalGuard) -> io::Resu
     state.reduced_motion = prefs.reduced_motion;
     state.wrap = prefs.wrap_enabled;
     state.notify = prefs.notify_enabled;
+    state.notify_sound = prefs.notify_sound;
+    state.notify_command = prefs.notify_command.clone();
     let terminal_animations = std::io::stdout().is_terminal()
         && std::env::var("TERM")
             .map(|value| value != "dumb")
@@ -524,20 +542,25 @@ fn event_loop(terminal: &mut TermBackend, guard: &mut TerminalGuard) -> io::Resu
                 }
                 let (tx, rx) = std::sync::mpsc::channel();
                 update_rx = Some(rx);
-                std::thread::spawn(move || match crate::update::check_for_update(current) {
-                    Ok(cache) => {
-                        let notice = crate::update::notice_for(&cache, current);
-                        let _ = crate::update::save_cache(&state_dir, &cache);
-                        if let Some(notice) = notice {
-                            let _ = tx.send(AppEvent::UpdateAvailable(notice));
+                let channel =
+                    tipple_updater::UpdateChannel::parse(&update_config.general.update_channel)
+                        .unwrap_or(tipple_updater::UpdateChannel::Stable);
+                std::thread::spawn(move || {
+                    match crate::update::check_for_update(current, channel) {
+                        Ok(cache) => {
+                            let notice = crate::update::notice_for(&cache, current);
+                            let _ = crate::update::save_cache(&state_dir, &cache);
+                            if let Some(notice) = notice {
+                                let _ = tx.send(AppEvent::UpdateAvailable(notice));
+                            }
                         }
-                    }
-                    Err(_) => {
-                        let cache = crate::update::UpdateCache {
-                            checked_at: crate::update::now_millis(),
-                            latest: None,
-                        };
-                        let _ = crate::update::save_cache(&state_dir, &cache);
+                        Err(_) => {
+                            let cache = crate::update::UpdateCache {
+                                checked_at: crate::update::now_millis(),
+                                latest: None,
+                            };
+                            let _ = crate::update::save_cache(&state_dir, &cache);
+                        }
                     }
                 });
             }
@@ -694,9 +717,12 @@ fn event_loop(terminal: &mut TermBackend, guard: &mut TerminalGuard) -> io::Resu
         }
         if let Some(text) = state.take_completion_notice() {
             let mut out = stdout();
-            let _ = out.write_all(b"\x07");
+            if state.notify_sound {
+                let _ = out.write_all(b"\x07");
+            }
             let _ = out.write_all(osc_notify_sequence(&text).as_bytes());
             let _ = out.flush();
+            run_notify_command(&state.notify_command, &text);
         }
         if state.prefs_dirty {
             let prefs = TuiPrefs {
@@ -705,6 +731,8 @@ fn event_loop(terminal: &mut TermBackend, guard: &mut TerminalGuard) -> io::Resu
                 reduced_motion: state.reduced_motion,
                 wrap_enabled: state.wrap,
                 notify_enabled: state.notify,
+                notify_sound: state.notify_sound,
+                notify_command: state.notify_command.clone(),
             };
             let _ = save_prefs(&prefs);
             state.prefs_dirty = false;

@@ -666,6 +666,21 @@ impl AgentLoop {
             max_files: snapshot_config.max_files,
             max_bytes: snapshot_config.max_bytes,
         };
+        let tool_output_config = quality_config.tool_output.clone();
+        let tool_output_store = self
+            .config
+            .tool_output_dir
+            .clone()
+            .map(tipple_tools::OutputStore::new)
+            .unwrap_or_else(tipple_tools::OutputStore::default_state);
+        let tool_output_compress = tipple_tools::CompressConfig {
+            max_chars: self
+                .config
+                .tool_output_max_chars
+                .unwrap_or(tool_output_config.max_chars),
+            head_lines: tool_output_config.head_lines,
+            tail_lines: tool_output_config.tail_lines,
+        };
 
         let mut total_usage = TokenUsage::default();
         let mut total_cost = 0.0;
@@ -2083,10 +2098,22 @@ impl AgentLoop {
                             }
                             hook_context.extend(outcome.context);
                         }
+                        let mut content = output.content;
+                        if tool_output_config.compress
+                            && content.chars().count() > tool_output_compress.max_chars
+                        {
+                            if let Ok(stored) = tool_output_store.save(&content) {
+                                content = tipple_tools::compress_output(
+                                    &content,
+                                    &stored.id,
+                                    &tool_output_compress,
+                                );
+                            }
+                        }
                         let _ = sink.send(AgentEvent::ToolOutput {
                             id: call.id.clone(),
                             name: call.name.clone(),
-                            content: output.content.clone(),
+                            content: content.clone(),
                             is_error: output.is_error,
                             display: output.display.clone(),
                         });
@@ -2094,11 +2121,8 @@ impl AgentLoop {
                             id: call.id.clone(),
                             name: call.name.clone(),
                         });
-                        let mut blocks = vec![Content::tool_result(
-                            call.id,
-                            output.content,
-                            output.is_error,
-                        )];
+                        let mut blocks =
+                            vec![Content::tool_result(call.id, content, output.is_error)];
                         for image in &output.images {
                             blocks.push(Content::Image(image.sanitize_for_session()));
                         }
@@ -4168,6 +4192,80 @@ mod tests {
         };
         assert!(tool_content.contains("[lint]"));
         assert!(tool_content.contains("unused variable"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    struct HugeTool;
+
+    #[async_trait::async_trait]
+    impl Tool for HugeTool {
+        fn name(&self) -> &str {
+            "huge"
+        }
+
+        fn description(&self) -> &str {
+            "mock huge tool"
+        }
+
+        fn input_schema(&self) -> Value {
+            json!({"type": "object"})
+        }
+
+        async fn execute(
+            &self,
+            _input: Value,
+            _ctx: &ToolContext,
+        ) -> Result<ToolOutput, ToolError> {
+            let text = (1..=2000)
+                .map(|line| format!("row {line} huge payload"))
+                .collect::<Vec<String>>()
+                .join("\n");
+            Ok(ToolOutput::new(
+                text,
+                ToolDisplay::new(ToolKind::Other, "huge"),
+            ))
+        }
+    }
+
+    #[tokio::test]
+    async fn oversized_tool_output_is_compressed_and_stored() {
+        let dir = std::env::temp_dir().join(format!("tipple-loop-output-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let outputs = dir.join("outputs");
+        let mut registry = registry_with(&[]);
+        registry.register(Arc::new(HugeTool));
+        registry.set_permission("huge", Permission::Allow);
+        let provider = Arc::new(MockProvider::new(
+            "anthropic",
+            vec![
+                tool_events("call_1", "huge", json!({})),
+                text_events("done"),
+            ],
+        ));
+        let loop_config = LoopConfig::new("model")
+            .with_tool_output_dir(&outputs)
+            .with_tool_output_max_chars(600);
+        let agent = AgentLoop::new(provider, Arc::new(registry), loop_config, &dir);
+        let cancel = Cancellation::new();
+        let (mut rx, handle) = agent.run_in_background(vec![Message::user("go")], cancel);
+        let outcome = handle.await.unwrap();
+        let _ = drain(&mut rx);
+        let tool_content = match &outcome.messages[2].content[0] {
+            Content::ToolResult { content, .. } => content.clone(),
+            other => panic!("unexpected content: {other:?}"),
+        };
+        assert!(tool_content.contains("[tool output compressed:"));
+        assert!(tool_content.contains("row 1 huge payload"));
+        assert!(tool_content.contains("row 2000 huge payload"));
+        assert!(!tool_content.contains("row 1000 huge payload"));
+        assert!(tool_content.chars().count() < 2000);
+        let store = tipple_tools::OutputStore::new(&outputs);
+        let stored = store.list();
+        assert_eq!(stored.len(), 1);
+        assert!(tool_content.contains(&stored[0].id));
+        let full = store.load(&stored[0].id).unwrap();
+        assert!(full.contains("row 1000 huge payload"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
