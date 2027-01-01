@@ -1030,16 +1030,19 @@ tipple checklist ./path/to/repo
 ## `tipple models [provider]`
 
 List the static model catalog, marking the configured default. Pass a
-provider name to filter, or `roles` to show the model role table with
-fallbacks, provider, model, and reasoning effort per role (planner, coder,
-summariser, subagent, and per-tool overrides). `--roles` is the flag form of
-`tipple models roles`.
+provider name to filter, `roles` to show the model role table with fallbacks,
+provider, model, and reasoning effort per role, or `routes` to show the
+resolved routing policy chain with the reason each route was chosen
+(planner, coder, summariser, subagent, and per-tool overrides). `--roles` and
+`--routes` are the flag forms.
 
 ```sh
 tipple models
 tipple models openai
 tipple models roles
 tipple models --roles
+tipple models routes
+tipple models --routes
 ```
 
 ## `tipple auth`

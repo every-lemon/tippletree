@@ -192,6 +192,7 @@ impl SubagentTool {
                     model: Some(model),
                     provider,
                     reasoning_effort: None,
+                    tier: None,
                     fallback,
                 },
             );

@@ -69,7 +69,7 @@ writes `config.toml` for you.
 | Approval forwarding to a phone | `[approval_push]` pushes each `permission/request` to an ntfy topic or JSON webhook with a mobile `/approve` link; Approve once / Always allow / Deny on the phone answers the same approval gate, with `--timeout_secs` auto-deny and `approval/pending`, `approval/pushed`, `approval/resolved` events |
 | `tipple git <args>` | Run git commands in the workspace with the `git` args passed through |
 | `tipple sync [run\|status\|pull\|push\|remote <url>]` | Sync settings and sessions across machines through a git remote (`--json` for the summary) |
-| `tipple models [provider \| roles]` | List the provider catalog and configured default, or show the model role table and fallbacks |
+| `tipple models [provider \| roles \| routes]` | List the provider catalog and configured default, show the model role table and fallbacks, or explain resolved routing policy tiers with reasons |
 | `tipple bench run\|report\|pick` | Score several `provider/model` routes on an eval suite from your repo, rank them by pass rate, cost, and speed, and write the winner into `[roles]` for a role |
 | `tipple local status\|launch\|use` | Local model support for Ollama and llama.cpp servers: probe the endpoint, list models, start `llama-server` with `[local]` GPU offload flags (`gpu_layers`, `ctx_size`, `threads`, `flash_attn`), and point the default provider at the local model |
 | `tipple mcp list\|add\|remove\|test\|catalog\|install` | Manage MCP servers and test stdio/HTTP connections; `catalog` browses well-known servers and `install` adds one (with `--env KEY=VALUE` for its tokens); tools register as `mcp__<server>__<tool>` under normal permissions |

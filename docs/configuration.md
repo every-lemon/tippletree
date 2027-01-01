@@ -520,6 +520,57 @@ The `NO_COLOR` environment variable (any non-empty value) switches the TUI to
 a monochrome theme that keeps bold and underline styling but emits no colour
 codes.
 
+### `[routing]`
+
+Policy tiers layer cost and quality choices on top of roles and per-tool
+overrides. A role or tool selects a tier through `[routing.role_tiers]`,
+`[routing.tool_tiers]`, `tier` on a role table, or `default_tier`. The first
+route in the tier is used unless a capability requirement rules it out, in
+which case the tier's `fallback` routes are tried before the role and general
+fallback chains.
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `routing.enabled` | bool | `true` | enable policy tier resolution |
+| `routing.default_tier` | string | unset | tier used when no tool or role names one |
+| `routing.tiers.<name>` | table | `{}` | named tier with `model`, `provider`, `reasoning_effort`, and `fallback` like a role |
+| `routing.tiers.<name>.max_input_cost_per_million` | float | unset | reject routes priced above this input rate |
+| `routing.tiers.<name>.max_output_cost_per_million` | float | unset | reject routes priced above this output rate |
+| `routing.tiers.<name>.min_context_window` | integer | unset | reject routes with a smaller context window |
+| `routing.tiers.<name>.require_tools` | bool | `false` | require a provider that supports tool calling |
+| `routing.tiers.<name>.require_images` | bool | `false` | require a model that accepts image input |
+| `routing.role_tiers` | table | `{}` | map role name (`planner`, `coder`, `summariser`, `subagent`, `reviewer`) to a tier |
+| `routing.tool_tiers` | table | `{}` | map tool name to a tier |
+
+```toml
+[routing]
+default_tier = "quality"
+
+[routing.tiers.quality]
+provider = "anthropic"
+model = "claude-sonnet-4-5"
+require_tools = true
+require_images = true
+min_context_window = 100000
+
+[[routing.tiers.quality.fallback]]
+provider = "openai"
+model = "gpt-5"
+
+[routing.tiers.budget]
+provider = "anthropic"
+model = "claude-haiku-4-5"
+
+[routing.role_tiers]
+summariser = "budget"
+
+[routing.tool_tiers]
+task = "quality"
+```
+
+`tipple models routes` prints the resolved route chain per role and tool with
+the reason each route was chosen, including skipped capability mismatches.
+
 ### `[providers.<name>]`
 
 One table per provider. Known providers: `anthropic`, `openai`,
