@@ -9464,7 +9464,7 @@ mod tests {
     #[test]
     fn unknown_provider_filter_is_an_error() {
         let output = run(["tipple", "models", "nonexistent"]);
-        assert_eq!(output.code, 1);
+        assert_eq!(output.code, 2);
         assert!(output.stderr.contains("unknown provider"));
     }
 
@@ -9635,14 +9635,14 @@ mod tests {
     #[test]
     fn run_rewind_requires_resume() {
         let output = run(["tipple", "run", "--rewind", "1", "hello"]);
-        assert_eq!(output.code, 1);
+        assert_eq!(output.code, 2);
         assert!(output.stderr.contains("--rewind requires --resume"));
     }
 
     #[test]
     fn run_without_prompt_is_an_error() {
         let output = run(["tipple", "run"]);
-        assert_eq!(output.code, 1);
+        assert_eq!(output.code, 2);
         assert!(output.stderr.contains("requires a prompt"));
     }
 
