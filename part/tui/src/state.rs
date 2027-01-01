@@ -27,16 +27,20 @@ pub const SIDEBAR_MIN_WIDTH: u16 = 100;
 pub const SIDEBAR_MIN_PANE: u16 = 20;
 pub const SIDEBAR_MAX_PANE: u16 = 60;
 
-pub const BUILTIN_AGENTS: [(&str, &str); 3] = [
+pub const BUILTIN_AGENTS: [(&str, &str); 4] = [
     ("general", "Full read/write agent"),
     ("plan", "Read-only planning agent"),
     ("explore", "Read-only exploration agent"),
+    ("testgen", "Coverage-guided test-generation agent"),
 ];
 
 pub const LONG_TURN_MS: u64 = 1500;
 
 pub const COMMANDS: &[(&str, &str)] = &[
-    ("/agent", "Switch agent mode (general, plan, explore)"),
+    (
+        "/agent",
+        "Switch agent mode (general, plan, explore, testgen)",
+    ),
     ("/usage", "Show usage totals from the ledger"),
     ("/cwd", "Switch workspace directory"),
     ("/memory", "Show, add, or remove saved memory entries"),
@@ -1776,7 +1780,7 @@ impl TuiState {
             .chain(self.templates.iter().cloned())
             .filter(|(name, _)| {
                 let bare = name.trim_start_matches('/');
-                bare.starts_with(&query)
+                bare.starts_with(query)
             })
             .collect();
         matches.dedup_by(|left, right| left.0 == right.0);
@@ -2772,12 +2776,18 @@ impl TuiState {
         };
         if path.eq_ignore_ascii_case("html") {
             path = "tipple-transcript.html".to_string();
+        } else if path.eq_ignore_ascii_case("pdf") {
+            path = "tipple-transcript.pdf".to_string();
         }
-        let wants_html = path.to_ascii_lowercase().ends_with(".html");
-        let contents = if wants_html {
-            crate::export_html::render_transcript_html(self, &self.theme)
+        let lower_path = path.to_ascii_lowercase();
+        let wants_html = lower_path.ends_with(".html");
+        let wants_pdf = lower_path.ends_with(".pdf");
+        let contents: Vec<u8> = if wants_pdf {
+            crate::export_pdf::render_transcript_pdf(self)
+        } else if wants_html {
+            crate::export_html::render_transcript_html(self, &self.theme).into_bytes()
         } else {
-            self.transcript_markdown()
+            self.transcript_markdown().into_bytes()
         };
         let resolved = if std::path::Path::new(&path).is_absolute() || self.cwd.is_empty() {
             std::path::PathBuf::from(&path)
@@ -4632,7 +4642,7 @@ impl TuiState {
         match key.code {
             KeyCode::Esc => {
                 self.workspace_search = None;
-                return Vec::new();
+                Vec::new()
             }
             KeyCode::Tab => {
                 search.focus = match search.focus {
@@ -4641,17 +4651,17 @@ impl TuiState {
                     SearchFocus::Case => SearchFocus::Mode,
                     SearchFocus::Mode => SearchFocus::Query,
                 };
-                return Vec::new();
+                Vec::new()
             }
             KeyCode::Up => {
                 search.selected = search.selected.saturating_sub(1);
-                return Vec::new();
+                Vec::new()
             }
             KeyCode::Down => {
                 if search.selected + 1 < search.matches.len() {
                     search.selected += 1;
                 }
-                return Vec::new();
+                Vec::new()
             }
             KeyCode::Enter => {
                 if search.focus == SearchFocus::Mode {
@@ -4681,7 +4691,7 @@ impl TuiState {
                         line: Some(item.line),
                     }];
                 }
-                return Vec::new();
+                Vec::new()
             }
             KeyCode::Char(' ') if search.focus == SearchFocus::Case => {
                 search.case_sensitive = !search.case_sensitive;
@@ -4689,7 +4699,7 @@ impl TuiState {
                 if let Some(search) = self.workspace_search.as_mut() {
                     search.mark_dirty(now);
                 }
-                return Vec::new();
+                Vec::new()
             }
             KeyCode::Backspace => {
                 let changed = match search.focus {
@@ -4703,7 +4713,7 @@ impl TuiState {
                         search.mark_dirty(now);
                     }
                 }
-                return Vec::new();
+                Vec::new()
             }
             KeyCode::Char(ch)
                 if !key.modifiers.contains(KeyModifiers::CONTROL)
@@ -4741,9 +4751,9 @@ impl TuiState {
                         search.mark_dirty(now);
                     }
                 }
-                return Vec::new();
+                Vec::new()
             }
-            _ => return Vec::new(),
+            _ => Vec::new(),
         }
     }
 
@@ -5341,7 +5351,7 @@ impl TuiState {
                     self.notify_sound = !self.notify_sound;
                     self.prefs_dirty = true;
                 }
-                6 | 7 | 8 => {}
+                6..=8 => {}
                 9 => {
                     self.settings_open = false;
                     return self.execute_command("/memory");
@@ -6278,7 +6288,7 @@ impl TuiState {
                         self.info = Some("usage: /pr review <number> [--apply]".to_string());
                         return Vec::new();
                     };
-                    let apply = parts.iter().any(|value| *value == "--apply");
+                    let apply = parts.contains(&"--apply");
                     return vec![Effect::ReviewPr { number, apply }];
                 }
                 let title = argument.trim();
@@ -6303,8 +6313,8 @@ impl TuiState {
                     self.info = Some("usage: /ci watch <number> [--once] [--no-fix]".to_string());
                     return Vec::new();
                 };
-                let once = parts.iter().any(|token| *token == "--once");
-                let fix = !parts.iter().any(|token| *token == "--no-fix");
+                let once = parts.contains(&"--once");
+                let fix = !parts.contains(&"--no-fix");
                 return vec![Effect::WatchCi { number, once, fix }];
             }
             "/issue" => {
@@ -8716,6 +8726,11 @@ mod tests {
         assert_eq!(state.agent, "explore");
         assert_eq!(
             state.apply(Event::Key(ctrl_g)),
+            vec![Effect::SetAgent("testgen".to_string())]
+        );
+        assert_eq!(state.agent, "testgen");
+        assert_eq!(
+            state.apply(Event::Key(ctrl_g)),
             vec![Effect::SetAgent("general".to_string())]
         );
     }
@@ -10524,7 +10539,7 @@ mod tests {
         let effects = state.apply(key(KeyCode::Char('y')));
         assert!(effects.is_empty());
         assert_eq!(state.session_tabs.len(), 1);
-        assert!(state.tab_close_confirm == false || state.status == Status::Idle);
+        assert!(!state.tab_close_confirm || state.status == Status::Idle);
     }
 
     #[test]
@@ -10669,6 +10684,39 @@ mod tests {
         let html = std::fs::read_to_string(&custom).unwrap();
         assert!(html.contains("<!DOCTYPE html>"));
         let _ = std::fs::remove_file(&custom);
+    }
+
+    #[test]
+    fn export_command_writes_pdf_transcript() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-export-pdf-{}-{}",
+            std::process::id(),
+            now_millis()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut state = TuiState::new();
+        state.cwd = dir.display().to_string();
+        state
+            .messages
+            .push(Message::new(Role::User, "hello pdf (report)"));
+        state.messages.push(Message::new(Role::Assistant, "done"));
+        typed(&mut state, "/export pdf");
+        state.apply(key(KeyCode::Enter));
+        let path = dir.join("tipple-transcript.pdf");
+        let bytes = std::fs::read(&path).expect("pdf export written");
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(text.starts_with("%PDF-1.4"));
+        assert!(text.contains("hello pdf \\(report\\)"));
+        assert!(text.contains("done"));
+        assert!(text.contains("/BaseFont /Helvetica"));
+        assert!(text.trim_end().ends_with("%%EOF"));
+        assert!(state
+            .messages
+            .last()
+            .unwrap()
+            .text()
+            .contains("exported transcript"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

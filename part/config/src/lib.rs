@@ -86,16 +86,12 @@ pub use memory::{MemoryEntry, MemoryError, MemoryPaths, MemoryResolver, MemorySc
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[derive(Default)]
 pub enum Permission {
     Allow,
+    #[default]
     Ask,
     Deny,
-}
-
-impl Default for Permission {
-    fn default() -> Self {
-        Self::Ask
-    }
 }
 
 fn default_theme() -> String {
@@ -861,14 +857,9 @@ impl Default for SafeguardConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+#[derive(Default)]
 pub struct SafeModeConfig {
     pub enabled: bool,
-}
-
-impl Default for SafeModeConfig {
-    fn default() -> Self {
-        Self { enabled: false }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1152,6 +1143,30 @@ impl Default for IssuePrConfig {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct ReleaseConfig {
+    pub tag_prefix: String,
+    pub version_file: String,
+    pub changelog_file: String,
+    pub commit: bool,
+    pub tag: bool,
+    pub commit_message: String,
+}
+
+impl Default for ReleaseConfig {
+    fn default() -> Self {
+        Self {
+            tag_prefix: "v".to_string(),
+            version_file: "Cargo.toml".to_string(),
+            changelog_file: "CHANGELOG.md".to_string(),
+            commit: true,
+            tag: true,
+            commit_message: "Release {tag}".to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct IssuesConfig {
     pub provider: String,
     pub repo: Option<String>,
@@ -1392,6 +1407,7 @@ pub struct Config {
     pub approval_push: ApprovalPushConfig,
     pub changelog: ChangelogConfig,
     pub issue_pr: IssuePrConfig,
+    pub release: ReleaseConfig,
     pub issues: IssuesConfig,
     pub budget: BudgetConfig,
     pub roles: ModelRolesConfig,
@@ -1433,6 +1449,7 @@ impl Default for Config {
             approval_push: ApprovalPushConfig::default(),
             changelog: ChangelogConfig::default(),
             issue_pr: IssuePrConfig::default(),
+            release: ReleaseConfig::default(),
             issues: IssuesConfig::default(),
             budget: BudgetConfig::default(),
             roles: ModelRolesConfig::default(),

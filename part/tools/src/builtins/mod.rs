@@ -3,6 +3,7 @@ pub mod ast;
 pub mod bisect;
 pub mod bootstrap;
 pub mod build_fix;
+pub mod capability;
 pub mod commit;
 pub mod csv;
 pub mod debug;
@@ -33,6 +34,7 @@ pub mod shell;
 pub mod snapshot;
 pub mod sql;
 pub mod swarm;
+pub mod test_impact;
 pub mod testing;
 pub mod todo;
 pub mod tool_output;
@@ -74,6 +76,7 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(git::GitStageTool),
         Arc::new(git::GitCommitTool),
         Arc::new(commit::SecretScanTool),
+        Arc::new(capability::ProbeCapabilitiesTool),
         Arc::new(git::GitStashTool),
         Arc::new(git::GitResetTool),
         Arc::new(git::GitTagTool),
@@ -94,6 +97,7 @@ pub fn all_builtin_tools_with_todo(todo_list: &TodoList) -> Vec<Arc<dyn Tool>> {
         Arc::new(lsp::LspTool),
         Arc::new(snapshot::SnapshotTool::default()),
         Arc::new(tool_output::ToolOutputTool::default()),
+        Arc::new(test_impact::TestImpactTool),
         Arc::new(quality::LintTool),
         Arc::new(quality::CoverageTool),
         Arc::new(quality::DependencyAuditTool),

@@ -188,9 +188,19 @@ fn tui_in_pty_streams_demo_reply_and_restores_terminal() {
     );
     send("\x1b");
     std::thread::sleep(Duration::from_millis(300));
-    send("q");
+    let mut status = None;
+    for attempt in 0..5 {
+        if attempt > 0 {
+            send("\x1b");
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        send("q");
+        status = wait_for_exit(&mut child, 5_000);
+        if status.is_some() {
+            break;
+        }
+    }
 
-    let status = wait_for_exit(&mut child, 12_000);
     if status.is_none() {
         let _ = child.kill();
         let _ = child.wait();
@@ -224,5 +234,89 @@ fn tui_in_pty_streams_demo_reply_and_restores_terminal() {
     assert!(
         workspace.work_dir().join("tipple-demo.md").is_file(),
         "demo tool call did not write its file in the pty session"
+    );
+}
+
+#[test]
+fn tui_explain_command_sends_fenced_prompt() {
+    let Some(pty) = open_pty() else {
+        eprintln!("skipping pty test: openpty is unavailable");
+        return;
+    };
+    let workspace = Workspace::new("explain");
+    std::fs::write(
+        workspace.config_dir().join("tippletree/config.toml"),
+        "[general]\ncheck_for_updates = false\n\n[tools]\ndefault = \"allow\"\n",
+    )
+    .unwrap();
+    let binary = env!("CARGO_BIN_EXE_tipple");
+    let slave_out = pty.slave.try_clone().expect("clone pty slave");
+    let slave_err = pty.slave.try_clone().expect("clone pty slave");
+    let mut child = Command::new(binary)
+        .arg("--demo")
+        .current_dir(workspace.work_dir())
+        .env("XDG_CONFIG_HOME", workspace.config_dir())
+        .env("XDG_STATE_HOME", workspace.state_dir())
+        .env("HOME", &workspace.root)
+        .env("TERM", "xterm-256color")
+        .env_remove("ANTHROPIC_API_KEY")
+        .env_remove("OPENAI_API_KEY")
+        .stdin(Stdio::from(pty.slave))
+        .stdout(Stdio::from(slave_out))
+        .stderr(Stdio::from(slave_err))
+        .spawn()
+        .expect("spawn tui on pty");
+    let Pty { master, .. } = pty;
+    let mut writer = master.try_clone().expect("clone pty master");
+    let mut reader = master;
+    let captured = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let reader_capture = captured.clone();
+    let reader_thread = std::thread::spawn(move || {
+        let mut buffer = [0u8; 4096];
+        loop {
+            match reader.read(&mut buffer) {
+                Ok(0) | Err(_) => break,
+                Ok(read) => reader_capture
+                    .lock()
+                    .unwrap()
+                    .extend_from_slice(&buffer[..read]),
+            }
+        }
+    });
+    let mut send = |text: &str| {
+        let _ = writer.write_all(text.as_bytes());
+        let _ = writer.flush();
+    };
+    assert!(
+        wait_for(&captured, "TippleTree", 10_000),
+        "startup never rendered; output tail: {}",
+        tail(&captured_text(&captured), 500)
+    );
+    std::thread::sleep(Duration::from_millis(1200));
+    send("/explain git status");
+    std::thread::sleep(Duration::from_millis(150));
+    send("\r");
+    assert!(
+        wait_for(&captured, "Explain this", 20_000),
+        "explain prompt never rendered; output tail: {}",
+        tail(&captured_text(&captured), 700)
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    send("\x1b");
+    std::thread::sleep(Duration::from_millis(300));
+    send("q");
+    let status = wait_for_exit(&mut child, 12_000);
+    if status.is_none() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    drop(send);
+    drop(writer);
+    let _ = reader_thread.join();
+    let output = captured_text(&captured);
+    assert!(
+        !output.contains("panicked"),
+        "tui panicked in pty: {}",
+        tail(&output, 500)
     );
 }

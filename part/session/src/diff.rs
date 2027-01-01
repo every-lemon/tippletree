@@ -15,21 +15,12 @@ pub enum DiffOp {
     Added,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct DiffOptions {
     #[serde(default)]
     pub include_thinking: bool,
     #[serde(default)]
     pub ignore_whitespace: bool,
-}
-
-impl Default for DiffOptions {
-    fn default() -> Self {
-        Self {
-            include_thinking: false,
-            ignore_whitespace: false,
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

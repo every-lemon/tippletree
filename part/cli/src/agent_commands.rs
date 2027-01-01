@@ -25,12 +25,11 @@ pub fn format_agent_list(agents: &[AgentDefinition]) -> String {
             "{}\t{}\t{}\t{}\t{}\n",
             agent.name,
             agent.mode.as_str(),
-            agent
-                .description
-                .trim()
-                .is_empty()
-                .then_some("(no description)")
-                .unwrap_or(agent.description.as_str()),
+            if agent.description.trim().is_empty() {
+                "(no description)"
+            } else {
+                agent.description.as_str()
+            },
             if agent.model.is_some() || agent.provider.is_some() {
                 format!(
                     "model={} provider={}",

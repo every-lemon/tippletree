@@ -329,9 +329,7 @@ pub fn sync_backends(state: &TuiState, backends: &mut HashMap<u64, Backend>) {
         }
     }
     for id in ids {
-        if !backends.contains_key(&id) {
-            backends.insert(id, Backend::launch());
-        }
+        backends.entry(id).or_insert_with(Backend::launch);
     }
 }
 
@@ -343,9 +341,9 @@ pub fn drive(
     let mut effects = state.apply(event);
     state.refresh_file_links();
     let returned = effects.clone();
-    let refresh = effects.iter().any(|effect| *effect == Effect::RefreshUsage);
-    let refresh_jobs_now = effects.iter().any(|effect| *effect == Effect::RefreshJobs);
-    let refresh_map_now = effects.iter().any(|effect| *effect == Effect::RefreshMap);
+    let refresh = effects.contains(&Effect::RefreshUsage);
+    let refresh_jobs_now = effects.contains(&Effect::RefreshJobs);
+    let refresh_map_now = effects.contains(&Effect::RefreshMap);
     effects.retain(|effect| {
         *effect != Effect::RefreshUsage
             && *effect != Effect::RefreshJobs
