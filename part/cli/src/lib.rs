@@ -1,3 +1,4 @@
+pub mod config_commands;
 pub mod doctor;
 pub mod logging;
 pub mod run;
@@ -190,6 +191,29 @@ pub struct ServeArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct ConfigArgs {
+    #[command(subcommand)]
+    pub action: Option<ConfigAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum ConfigAction {
+    #[command(about = "Print the effective config as redacted TOML")]
+    Show,
+    #[command(about = "Validate config values and print issues with key paths")]
+    Validate,
+    #[command(about = "Upgrade config to the current schema version")]
+    Migrate,
+    #[command(about = "Set a scalar config key with validation")]
+    Set {
+        #[arg(help = "Config key, e.g. general.model or budget.daily_usd")]
+        key: String,
+        #[arg(help = "New value")]
+        value: String,
+    },
+}
+
+#[derive(Args, Debug)]
 pub struct ThemesArgs {
     #[command(subcommand)]
     pub action: Option<ThemesAction>,
@@ -269,8 +293,8 @@ pub enum Command {
     Memory(MemoryArgs),
     #[command(about = "Check for and apply updates")]
     Update(UpdateArgs),
-    #[command(about = "Print the resolved config path and defaults")]
-    Config,
+    #[command(about = "Show, validate, migrate, or set configuration")]
+    Config(ConfigArgs),
     #[command(about = "Diagnose the installation and environment")]
     Doctor,
     #[command(about = "Inspect lifecycle hooks")]
@@ -1408,13 +1432,96 @@ fn usage_command(args: UsageArgs) -> Output {
     }
 }
 
-fn config_command() -> Output {
+fn config_command(args: ConfigArgs) -> Output {
     let paths = tipple_config::paths();
     let exists = paths.config_file.is_file();
-    match tipple_config::load_from(&paths.config_file) {
-        Ok(config) => Output::ok(format_config_report(&paths.config_file, exists, &config)),
-        Err(err) => Output::error(format!("tipple: {err}")),
+    let config = match tipple_config::load_from(&paths.config_file) {
+        Ok(config) => config,
+        Err(err) => return Output::error(format!("tipple: {err}")),
+    };
+    match args.action {
+        None => Output::ok(format_config_report(&paths.config_file, exists, &config)),
+        Some(ConfigAction::Show) => {
+            Output::ok(config_commands::format_config_show(&config))
+        }
+        Some(ConfigAction::Validate) => {
+            let themes = tipple_tui::theme::theme_names();
+            let issues = config_commands::validate_config(
+                &config,
+                &themes,
+                known_providers(),
+                &editor_program_exists,
+            );
+            let report = config_commands::format_validation_report(
+                &paths.config_file,
+                exists,
+                &config,
+                &issues,
+            );
+            Output {
+                stdout: report,
+                stderr: String::new(),
+                code: if config_commands::has_errors(&issues) { 1 } else { 0 },
+            }
+        }
+        Some(ConfigAction::Migrate) => match tipple_config::migrate_from(&paths.config_file) {
+            Ok(outcome) if outcome.created => Output::ok(format!(
+                "created config at {} (version {})\n",
+                paths.config_file.display(),
+                outcome.to
+            )),
+            Ok(outcome) if outcome.backup.is_none() => Output::ok(format!(
+                "config is already at version {}\n",
+                outcome.to
+            )),
+            Ok(outcome) => {
+                let from = if outcome.from == 0 {
+                    "unversioned".to_string()
+                } else {
+                    outcome.from.to_string()
+                };
+                let backup = outcome
+                    .backup
+                    .as_ref()
+                    .map(|path| path.display().to_string())
+                    .unwrap_or_default();
+                Output::ok(format!(
+                    "migrated {} from version {from} to version {} (backup: {backup})\n",
+                    paths.config_file.display(),
+                    outcome.to
+                ))
+            }
+            Err(err) => Output::error(format!("tipple config: {err}")),
+        },
+        Some(ConfigAction::Set { key, value }) => {
+            let mut updated = config;
+            let themes = tipple_tui::theme::theme_names();
+            let changed = match config_commands::apply_config_set(
+                &mut updated,
+                &key,
+                &value,
+                &themes,
+                known_providers(),
+            ) {
+                Ok(changed) => changed,
+                Err(err) => return Output::error(format!("tipple config: {err}")),
+            };
+            match tipple_config::save_to(&updated, &paths.config_file) {
+                Ok(()) => Output::ok(format!("{changed}\n")),
+                Err(err) => Output::error(format!("tipple config: {err}")),
+            }
+        }
     }
+}
+
+fn editor_program_exists(program: &str) -> bool {
+    if program.contains(std::path::MAIN_SEPARATOR) || program.contains('/') {
+        return Path::new(program).is_file();
+    }
+    let Some(path) = std::env::var_os("PATH") else {
+        return false;
+    };
+    std::env::split_paths(&path).any(|dir| dir.join(program).is_file())
 }
 
 pub fn setup_logging(flag: Option<&str>) {
@@ -1464,7 +1571,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Serve(args)) => with_runtime(serve_command(args, agent, demo)),
         Some(Command::Keys(args)) => keys_command(args),
         Some(Command::Update(args)) => with_runtime(update_command(args)),
-        Some(Command::Config) => config_command(),
+        Some(Command::Config(args)) => config_command(args),
         Some(Command::Doctor) => {
             let (report, code) = doctor::run();
             Output {
