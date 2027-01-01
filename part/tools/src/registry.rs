@@ -175,7 +175,9 @@ impl ToolRegistry {
                 .map(|tools| tools.contains_key(&spec.name))
                 .unwrap_or(true);
             if !exists {
-                self.register(Arc::new(crate::wasm_plugin::WasmPluginTool::from_spec(&spec)));
+                self.register(Arc::new(crate::wasm_plugin::WasmPluginTool::from_spec(
+                    &spec,
+                )));
             }
         }
     }

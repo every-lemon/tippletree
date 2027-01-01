@@ -136,9 +136,11 @@ fn call_wasm(
         .map_err(|_| "wasm module must export `tipple_alloc(size: i32) -> i32`".to_string())?;
     let run = instance
         .get_typed_func::<(i32, i32), i32>(&mut store, "tipple_tool")
-        .map_err(|_| "wasm module must export `tipple_tool(ptr: i32, len: i32) -> i32`".to_string())?;
-    let request_len = i32::try_from(request.len())
-        .map_err(|_| "request is too large for wasm".to_string())?;
+        .map_err(|_| {
+            "wasm module must export `tipple_tool(ptr: i32, len: i32) -> i32`".to_string()
+        })?;
+    let request_len =
+        i32::try_from(request.len()).map_err(|_| "request is too large for wasm".to_string())?;
     let ptr = alloc
         .call(&mut store, request_len)
         .map_err(|err| format!("wasm alloc failed: {err}"))?;
@@ -167,9 +169,7 @@ fn call_wasm(
     length_bytes.copy_from_slice(&data[response_ptr..header_end]);
     let response_len = u32::from_le_bytes(length_bytes) as usize;
     if response_len > MAX_RESPONSE_BYTES {
-        return Err(format!(
-            "wasm response exceeds {MAX_RESPONSE_BYTES} bytes"
-        ));
+        return Err(format!("wasm response exceeds {MAX_RESPONSE_BYTES} bytes"));
     }
     let response_end = header_end
         .checked_add(response_len)

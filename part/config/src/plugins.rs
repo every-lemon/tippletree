@@ -160,10 +160,7 @@ impl PluginManifest {
             }
             if let Some(schema) = &tool.input_schema {
                 if !schema.is_table() {
-                    return Err(format!(
-                        "tool `{}` input_schema must be a table",
-                        tool.name
-                    ));
+                    return Err(format!("tool `{}` input_schema must be a table", tool.name));
                 }
             }
         }

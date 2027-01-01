@@ -18,8 +18,8 @@ pub mod rust_support;
 pub mod shell_session;
 pub mod snapshot;
 pub mod types;
-pub mod wasm_plugin;
 pub mod util;
+pub mod wasm_plugin;
 
 pub use auto_pr::{
     create_auto_pr, default_base, format_report, read_conventions, slugify, AutoPrOptions,
