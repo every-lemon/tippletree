@@ -473,6 +473,8 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         git_run(&dir, &["init", "-q", "-b", "main"]);
+        git_run(&dir, &["config", "user.name", "Test"]);
+        git_run(&dir, &["config", "user.email", "test@example.com"]);
         fs::write(dir.join("base.txt"), "base\n").unwrap();
         git_run(&dir, &["add", "."]);
         git_run(&dir, &["commit", "-qm", "base"]);
