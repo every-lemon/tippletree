@@ -27,6 +27,7 @@ pub mod marketplace_install;
 pub mod mcp_commands;
 pub mod multi_commands;
 pub mod notify;
+pub mod perf_commands;
 pub mod run;
 pub mod safeguard_commands;
 pub mod snippet_commands;
@@ -35,6 +36,7 @@ pub mod sync_commands;
 pub mod sync_hub;
 pub mod team_commands;
 pub mod telemetry_commands;
+pub mod test_commands;
 pub mod testgen_commands;
 pub mod tools_commands;
 pub mod watch_commands;
@@ -276,6 +278,73 @@ pub struct TestgenArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct TestArgs {
+    #[command(subcommand)]
+    pub action: TestAction,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum TestAction {
+    #[command(about = "Run only the tests that cover the changed files")]
+    Affected(TestAffectedArgs),
+    #[command(about = "Report uncovered branches in the edited files and loop until covered")]
+    Loop(TestLoopArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct TestAffectedArgs {
+    #[arg(
+        long,
+        value_name = "REF",
+        help = "Compare against this git ref instead of the working tree"
+    )]
+    pub base: Option<String>,
+    #[arg(long, help = "Print the selected test targets without running them")]
+    pub dry_run: bool,
+    #[arg(long, help = "Print the selection and results as JSON")]
+    pub json: bool,
+    #[arg(long, value_name = "COMMAND", help = "Override the test command")]
+    pub test_command: Option<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct TestLoopArgs {
+    #[arg(
+        long,
+        value_name = "REF",
+        help = "Compare against this git ref instead of the working tree"
+    )]
+    pub base: Option<String>,
+    #[arg(
+        long,
+        value_name = "PCT",
+        help = "Stop once overall line coverage reaches this percentage"
+    )]
+    pub target: Option<f64>,
+    #[arg(long, value_name = "N", help = "Maximum loop iterations (default 3)")]
+    pub max_iterations: Option<usize>,
+    #[arg(
+        long,
+        value_name = "PATH",
+        help = "Files to report gaps for (repeatable, default: changed files)"
+    )]
+    pub file: Vec<String>,
+    #[arg(long, value_name = "COMMAND", help = "Override the coverage command")]
+    pub coverage_command: Option<String>,
+    #[arg(
+        long,
+        help = "Report uncovered branches without running the test agent"
+    )]
+    pub no_agent: bool,
+    #[arg(long, help = "Print the loop report as JSON")]
+    pub json: bool,
+    #[arg(short, long, help = "Model to use for the test agent")]
+    pub model: Option<String>,
+    #[arg(long, help = "Provider to use for the test agent")]
+    pub provider: Option<String>,
+}
+
+#[derive(Args, Debug)]
 pub struct RecordLastArgs {
     #[arg(long, help = "Exit status of the failed command")]
     pub exit_code: i32,
@@ -338,6 +407,12 @@ pub enum DbAction {
             help = "Allow modifying statements (needs a read-write connection)"
         )]
         write: bool,
+        #[arg(
+            long,
+            default_value_t = 30000,
+            help = "Query timeout in milliseconds (max 300000)"
+        )]
+        timeout_ms: u64,
     },
     #[command(about = "Draft or apply a migration from a desired schema file")]
     Migrate {
@@ -1039,6 +1114,62 @@ pub struct SkillsArgs {
 pub struct BenchArgs {
     #[command(subcommand)]
     pub action: Option<BenchAction>,
+}
+
+#[derive(Args, Debug)]
+pub struct PerfArgs {
+    #[command(subcommand)]
+    pub action: Option<PerfAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum PerfAction {
+    #[command(about = "Time hot-path workloads and compare against a stored baseline")]
+    Run {
+        #[arg(long, default_value_t = tipple_tools::DEFAULT_ITERATIONS, help = "Iterations per workload")]
+        iterations: u32,
+        #[arg(long, help = "Run only workloads whose name contains this text")]
+        filter: Option<String>,
+        #[arg(
+            long,
+            default_value = "main",
+            help = "Baseline label to compare against"
+        )]
+        baseline: String,
+        #[arg(
+            long,
+            value_name = "LABEL",
+            help = "Save this run as a baseline under this label"
+        )]
+        save_baseline: Option<String>,
+        #[arg(
+            long,
+            default_value_t = tipple_tools::DEFAULT_THRESHOLD_PCT,
+            help = "Fail when a workload regresses by more than this percent"
+        )]
+        threshold: f64,
+        #[arg(long, help = "Print the run and comparison as JSON")]
+        json: bool,
+    },
+    #[command(about = "Name the hottest functions of a run via perf or a timing wrapper")]
+    Sample {
+        #[arg(long, default_value_t = tipple_tools::DEFAULT_ITERATIONS, help = "Iterations per workload for the timing wrapper")]
+        iterations: u32,
+        #[arg(long, default_value_t = 8, help = "Maximum functions to report")]
+        top: usize,
+        #[arg(long, help = "Print the profile as JSON")]
+        json: bool,
+        #[arg(
+            last = true,
+            help = "Command to profile; omit for the built-in workloads"
+        )]
+        command: Vec<String>,
+    },
+    #[command(about = "List stored performance baselines")]
+    List {
+        #[arg(long, help = "Print the baseline list as JSON")]
+        json: bool,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -1789,6 +1920,26 @@ pub struct DashboardArgs {
     pub html: bool,
 }
 
+#[derive(Args, Debug)]
+pub struct UpgradesArgs {
+    #[arg(long, help = "Emit upgrade proposals as JSON")]
+    pub json: bool,
+    #[arg(
+        long,
+        help = "Apply safe upgrades (or all with --all) and run project tests"
+    )]
+    pub apply: bool,
+    #[arg(long, help = "Include risky major upgrades when applying")]
+    pub all: bool,
+    #[arg(
+        long = "package",
+        help = "Only propose or apply this package (repeatable)"
+    )]
+    pub packages: Vec<String>,
+    #[arg(long, help = "Command timeout in milliseconds")]
+    pub timeout: Option<u64>,
+}
+
 #[derive(Subcommand, Debug)]
 pub enum DashboardAction {
     #[command(about = "Serve a local-only web dashboard on 127.0.0.1")]
@@ -1999,6 +2150,10 @@ pub enum Command {
         about = "Show several workspaces side by side: health, activity, spend, and sessions"
     )]
     Dashboard(DashboardArgs),
+    #[command(
+        about = "Propose dependency upgrades grouped into safe and risky, with changelog and advisory summaries, and apply them"
+    )]
+    Upgrades(UpgradesArgs),
     #[command(about = "Track time per session and task")]
     Worklog(WorklogArgs),
     #[command(about = "List, add, or remove persistent memory entries")]
@@ -2053,8 +2208,14 @@ pub enum Command {
     Remote(RemoteArgs),
     #[command(about = "Benchmark models on your repo's eval tasks and pick a route per role")]
     Bench(BenchArgs),
+    #[command(
+        about = "Time hot paths against a stored baseline and profile the hottest functions"
+    )]
+    Perf(PerfArgs),
     #[command(about = "Search code semantically with a local index")]
     Search(SearchArgs),
+    #[command(about = "Search the tree-sitter symbol and content index")]
+    CodeSearch(CodeSearchArgs),
     #[command(about = "List built-in and custom themes")]
     Themes(ThemesArgs),
     #[command(about = "Run git commands in the workspace")]
@@ -2114,6 +2275,8 @@ pub enum Command {
         about = "Explain the repository layout, languages, entry points, and build/test commands"
     )]
     Explain(ExplainArgs),
+    #[command(about = "Run the tests that cover changed files, or loop on coverage gaps")]
+    Test(TestArgs),
     #[command(about = "Write tests for the least-covered code using coverage gaps")]
     Testgen(TestgenArgs),
     #[command(about = "Start the JSON-RPC app-server on stdin/stdout")]
@@ -2214,6 +2377,20 @@ pub struct SearchArgs {
     )]
     pub semantic: bool,
     #[arg(long, help = "Rebuild the semantic index from scratch")]
+    pub rebuild: bool,
+    #[arg(long, help = "Directory to search (defaults to the working directory)")]
+    pub cwd: Option<PathBuf>,
+    #[arg(long, help = "Maximum number of results")]
+    pub limit: Option<usize>,
+    #[arg(long, help = "Emit results as JSON")]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
+pub struct CodeSearchArgs {
+    #[arg(help = "Query text")]
+    pub query: Vec<String>,
+    #[arg(long, help = "Rebuild the index from scratch")]
     pub rebuild: bool,
     #[arg(long, help = "Directory to search (defaults to the working directory)")]
     pub cwd: Option<PathBuf>,
@@ -8043,6 +8220,99 @@ async fn dashboard_command(args: DashboardArgs) -> Output {
     Output::ok(format!("{}\n", dashboard::format_dashboard(&value)))
 }
 
+fn filter_upgrades(value: serde_json::Value, packages: &[String]) -> serde_json::Value {
+    if packages.is_empty() {
+        return value;
+    }
+    let mut object = match value {
+        serde_json::Value::Object(object) => object,
+        other => return other,
+    };
+    for key in ["safe", "risky"] {
+        if let Some(items) = object
+            .get_mut(key)
+            .and_then(serde_json::Value::as_array_mut)
+        {
+            items.retain(|item| {
+                item.get("name")
+                    .and_then(serde_json::Value::as_str)
+                    .map(|name| {
+                        packages
+                            .iter()
+                            .any(|wanted| wanted == name || wanted.ends_with(&format!(":{name}")))
+                    })
+                    .unwrap_or(false)
+            });
+        }
+    }
+    let safe_count = object
+        .get("safe")
+        .and_then(serde_json::Value::as_array)
+        .map(|items| items.len())
+        .unwrap_or(0);
+    let risky_count = object
+        .get("risky")
+        .and_then(serde_json::Value::as_array)
+        .map(|items| items.len())
+        .unwrap_or(0);
+    object.insert("safe_count".to_string(), serde_json::json!(safe_count));
+    object.insert("risky_count".to_string(), serde_json::json!(risky_count));
+    serde_json::Value::Object(object)
+}
+
+async fn upgrades_command(args: UpgradesArgs) -> Output {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let timeout = args.timeout.unwrap_or(0);
+    if args.apply {
+        return match tipple_tools::upgrades::apply(&cwd, &args.packages, true, args.all, timeout)
+            .await
+        {
+            Ok(result) => {
+                let ok = result
+                    .get("ok")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false);
+                let rendered = if args.json {
+                    serde_json::to_string_pretty(&result)
+                        .map(|json| format!("{json}\n"))
+                        .map_err(|err| format!("tipple upgrades: {err}"))
+                } else {
+                    Ok(format!(
+                        "{}\n",
+                        tipple_tools::upgrades::format_apply(&result)
+                    ))
+                };
+                match rendered {
+                    Ok(stdout) => Output {
+                        stdout,
+                        stderr: String::new(),
+                        code: if ok { 0 } else { 1 },
+                    },
+                    Err(err) => Output::error(err),
+                }
+            }
+            Err(err) => Output::error(format!("tipple upgrades: {err}")),
+        };
+    }
+    match tipple_tools::upgrades::propose(&cwd, timeout).await {
+        Ok(result) => {
+            let result = filter_upgrades(result, &args.packages);
+            if args.json {
+                match serde_json::to_string_pretty(&result) {
+                    Ok(json) => Output::ok(format!("{json}\n")),
+                    Err(err) => Output::error(format!("tipple upgrades: {err}")),
+                }
+            } else {
+                Output::ok(format!(
+                    "{}\n",
+                    tipple_tools::upgrades::format_upgrades(&result)
+                ))
+            }
+        }
+        Err(err) => Output::error(format!("tipple upgrades: {err}")),
+    }
+}
+
 fn config_command(args: ConfigArgs) -> Output {
     let paths = tipple_config::paths();
     let exists = paths.config_file.is_file();
@@ -8411,6 +8681,51 @@ fn search_command(args: SearchArgs) -> Output {
     }
 }
 
+fn code_search_command(args: CodeSearchArgs) -> Output {
+    let query = args.query.join(" ");
+    if query.trim().is_empty() {
+        return Output::error("tipple: code-search query must not be empty".to_string());
+    }
+    let root = args.cwd.clone().unwrap_or_else(|| PathBuf::from("."));
+    let state_dir = tipple_config::paths().state_dir;
+    let limit = args.limit.unwrap_or(20).min(100);
+    let (hits, stats) = match tipple_tools::code_index::search_workspace(
+        &root,
+        &state_dir,
+        query.trim(),
+        limit,
+        args.rebuild,
+    ) {
+        Ok(outcome) => outcome,
+        Err(err) => return Output::error(format!("tipple code-search: {err}")),
+    };
+    if args.json {
+        let value = serde_json::json!({
+            "query": query.trim(),
+            "hits": hits,
+            "stats": {
+                "files_indexed": stats.files_indexed,
+                "files_skipped": stats.files_skipped,
+                "files_removed": stats.files_removed,
+                "symbols": stats.symbols
+            }
+        });
+        return Output::ok(serde_json::to_string_pretty(&value).unwrap_or_default());
+    }
+    let mut lines = Vec::new();
+    for hit in &hits {
+        lines.push(format!(
+            "{}:{}  [{}] {}  ({})",
+            hit.path, hit.line, hit.kind, hit.name, hit.score
+        ));
+    }
+    lines.push(format!(
+        "index: {} indexed, {} skipped, {} removed, {} symbols",
+        stats.files_indexed, stats.files_skipped, stats.files_removed, stats.symbols
+    ));
+    Output::ok(lines.join("\n"))
+}
+
 fn editor_program_exists(program: &str) -> bool {
     if program.contains(std::path::MAIN_SEPARATOR) || program.contains('/') {
         return Path::new(program).is_file();
@@ -8477,6 +8792,7 @@ fn command_label(command: Option<&Command>) -> &'static str {
         Some(Command::Worklog(_)) => "worklog",
         Some(Command::Local(_)) => "local",
         Some(Command::Search(_)) => "search",
+        Some(Command::CodeSearch(_)) => "code-search",
         Some(Command::Swarm(_)) => "swarm",
         Some(Command::Team(_)) => "team",
         Some(Command::FixLast(_)) => "fix-last",
@@ -8547,6 +8863,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Audit(args)) => with_runtime(audit_command(args, cli.cwd.clone())),
         Some(Command::Health(args)) => with_runtime(health_command(args)),
         Some(Command::Dashboard(args)) => with_runtime(dashboard_command(args)),
+        Some(Command::Upgrades(args)) => with_runtime(upgrades_command(args)),
         Some(Command::Worklog(args)) => worklog_command(args),
         Some(Command::Memory(args)) => memory_command(args),
         Some(Command::Knowledge(args)) => knowledge_command(args),
@@ -8561,9 +8878,11 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Skills(args)) => skills_command(args),
         Some(Command::Plugins(args)) => with_runtime(extension_commands::plugins_command(args)),
         Some(Command::Search(args)) => search_command(args),
+        Some(Command::CodeSearch(args)) => code_search_command(args),
         Some(Command::Eval(args)) => with_runtime(eval_commands::eval_command(args, demo)),
         Some(Command::Remote(args)) => with_runtime(remote_command(args)),
         Some(Command::Bench(args)) => with_runtime(bench_commands::bench_command(args, demo)),
+        Some(Command::Perf(args)) => perf_commands::perf_command(args),
         Some(Command::Themes(args)) => themes_command(args),
         Some(Command::Git(args)) => git_command(args, cli.cwd.clone()),
         Some(Command::Jobs(args)) => jobs_command(args),
@@ -8591,6 +8910,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::ShellHook { shell }) => fix_last_commands::shell_hook_command(&shell),
         Some(Command::Explain(args)) => with_runtime(explain_commands::explain_command(args, demo)),
         Some(Command::Testgen(args)) => with_runtime(testgen_commands::testgen_command(args, demo)),
+        Some(Command::Test(args)) => with_runtime(test_commands::test_command(args)),
         Some(Command::Pr(args)) => pr_command(args, cli.cwd.clone()),
         Some(Command::Ci(args)) => ci_command(args, cli.cwd.clone()),
         Some(Command::Issue(args)) => with_runtime(issue_command(args, cli.cwd.clone())),
@@ -10356,6 +10676,44 @@ mod tests {
                 assert!(!args.json);
             }
             _ => panic!("expected usage args"),
+        }
+    }
+
+    #[test]
+    fn upgrades_args_parse_apply_and_package_flags() {
+        let parsed = Cli::try_parse_from([
+            "tipple",
+            "upgrades",
+            "--apply",
+            "--all",
+            "--package",
+            "serde",
+            "--package",
+            "tokio",
+            "--timeout",
+            "60000",
+            "--json",
+        ])
+        .expect("upgrades");
+        match parsed.command {
+            Some(Command::Upgrades(args)) => {
+                assert!(args.apply);
+                assert!(args.all);
+                assert_eq!(args.packages, vec!["serde", "tokio"]);
+                assert_eq!(args.timeout, Some(60000));
+                assert!(args.json);
+            }
+            _ => panic!("expected upgrades args"),
+        }
+        let defaults = Cli::try_parse_from(["tipple", "upgrades"]).expect("upgrades default");
+        match defaults.command {
+            Some(Command::Upgrades(args)) => {
+                assert!(!args.apply);
+                assert!(!args.all);
+                assert!(args.packages.is_empty());
+                assert!(args.timeout.is_none());
+            }
+            _ => panic!("expected upgrades args"),
         }
     }
 
