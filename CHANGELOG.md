@@ -13,6 +13,7 @@ First release of TippleTree, a terminal coding agent.
 
 ### CLI
 
+- Hub-backed `tipple sync`: with `[sync_server]` set and no `[sync] remote`, `tipple sync` (download then upload), `pull`, `push`, and `status` use the sync hub instead of a git remote, with `status` listing pending uploads and downloads; a configured git remote still wins.
 - Model routing policies: `[routing]` tiers select `model`, `provider`, `reasoning_effort`, and fallback chains by role (`[routing.role_tiers]`), per-tool override (`[routing.tool_tiers]`), role `tier`, or `routing.default_tier`; tier requirements (`max_input_cost_per_million`, `max_output_cost_per_million`, `min_context_window`, `require_tools`, `require_images`) skip unsupported routes with recorded reasons; `tipple models routes` / `tipple models --routes` prints the resolved chains and why each route was chosen.
 - Multi-repo orchestration: `tipple multi "<prompt>" [--repo <path>]... [--no-pr] [--json]` runs `tipple run` in every repository (from `[multi_repo] repos` or `--repo`), opens a pull request in each with `tipple pr`, and rewrites each body with a `### Linked pull requests` list naming the others through `gh pr edit`; `[multi_repo]` config holds `repos` and `base`.
 - Sync hub: `tipple sync serve --port 8787 --token <token> [--storage <dir>]` serves a per-workspace record store over HTTP (`GET /v1/health`, `GET /v1/records?workspace=`, `PUT /v1/records?workspace=` with `base_version` version checks that answer 409 with the current record on a stale version, bearer-token auth with 401 otherwise), `tipple sync connect <url> <token> [--workspace <name>]` stores the hub in `[sync_server]`, and `tipple sync upload` / `tipple sync download` push local settings and sessions to the hub or apply hub records locally, keeping the local copy and writing `<name>.sync-conflict` when both sides changed.
@@ -524,6 +525,12 @@ First release of TippleTree, a terminal coding agent.
   session stays usable; shutdown performs the `shutdown` request and `exit`
   notification with a bounded wait before killing the process; files with no
   configured or detected server get a message pointing at `[[lsp.server]]`.
+- Persistent interpreter kernels: the `kernel` tool keeps long-lived `python`,
+  `node`, or `ruby` sessions so variables and imports persist across calls,
+  with per-call timeouts that stop a stuck session, `restart`, `list`, and
+  `close` actions, captured stdout/stderr and trailing expression values,
+  friendly errors when an interpreter is missing, and tests that skip when the
+  binary is not installed; documented in docs/kernels.md.
 - Subagent worker pool: `tipple_loop::WorkerPool` runs subagent workers with
   bounded parallelism, per-worker and total token budget caps, a structured
   `WorkerResult`/`PoolReport` schema, and a parent-side handle to cancel one
@@ -681,3 +688,9 @@ First release of TippleTree, a terminal coding agent.
   `mod tests` item, so test-only helpers or literals mentioning `#[cfg(test)]`
   no longer hide production lines below them; documented in
   docs/hardening.md.
+- Flake hunt CI workflow: `.github/workflows/flake.yml` reruns the CLI
+  library tests and the timing-sensitive pty, platform, surface-extras,
+  experience, serve, and approvals suites five times every six hours (and on
+  manual dispatch with a `rounds` input), and `scripts/flake-hunt.sh` repeats
+  any test command locally, exiting non-zero on the first failing round;
+  documented in docs/hardening.md.

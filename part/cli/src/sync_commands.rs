@@ -145,17 +145,17 @@ pub fn sync_command(args: SyncArgs) -> Output {
         SyncAction::Download => return hub_download(&paths, &config),
         _ => {}
     }
-    let Some(remote) = config
-        .sync
-        .remote
-        .clone()
-        .filter(|value| !value.trim().is_empty())
-    else {
-        return Output::error(
-            "tipple sync: no sync remote configured; run `tipple sync remote <git-url>` first"
-                .to_string(),
-        );
-    };
+    match sync_backend(&config) {
+        SyncBackend::Hub => return hub_command(&paths, &config, action, args.json),
+        SyncBackend::None => {
+            return Output::error(
+                "tipple sync: no sync backend configured; run `tipple sync remote <git-url>` or `tipple sync connect <url> <token>` first"
+                    .to_string(),
+            )
+        }
+        SyncBackend::Git => {}
+    }
+    let remote = config.sync.remote.clone().unwrap_or_default();
     let mut context = SyncContext {
         paths,
         remote: remote.trim().to_string(),
@@ -203,6 +203,125 @@ pub fn sync_command(args: SyncArgs) -> Output {
         | SyncAction::Upload
         | SyncAction::Download => Output::error("tipple sync: unreachable".to_string()),
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SyncBackend {
+    Git,
+    Hub,
+    None,
+}
+
+fn sync_backend(config: &tipple_config::Config) -> SyncBackend {
+    let git = config
+        .sync
+        .remote
+        .as_deref()
+        .map(|value| !value.trim().is_empty())
+        .unwrap_or(false);
+    let hub = config
+        .sync_server
+        .url
+        .as_deref()
+        .map(|value| !value.trim().is_empty())
+        .unwrap_or(false);
+    if git {
+        SyncBackend::Git
+    } else if hub {
+        SyncBackend::Hub
+    } else {
+        SyncBackend::None
+    }
+}
+
+fn hub_command(
+    paths: &Paths,
+    config: &tipple_config::Config,
+    action: SyncAction,
+    json: bool,
+) -> Output {
+    match action {
+        SyncAction::Pull => hub_download(paths, config),
+        SyncAction::Push => hub_upload(paths, config),
+        SyncAction::Run => {
+            let down = hub_download(paths, config);
+            if down.code != 0 {
+                return down;
+            }
+            let up = hub_upload(paths, config);
+            if up.code != 0 {
+                return up;
+            }
+            Output::ok(format!("{}{}", down.stdout, up.stdout))
+        }
+        SyncAction::Status => hub_status(paths, config, json),
+        _ => Output::error("tipple sync: unreachable".to_string()),
+    }
+}
+
+fn hub_status(paths: &Paths, config: &tipple_config::Config, json: bool) -> Output {
+    let client = match hub_client(paths) {
+        Ok(client) => client,
+        Err(err) => return Output::error(format!("tipple sync status: {err}")),
+    };
+    let local = match collect_local(&hub_context(paths, config)) {
+        Ok(local) => local,
+        Err(err) => return Output::error(format!("tipple sync status: {err}")),
+    };
+    let url = config.sync_server.url.clone().unwrap_or_default();
+    let workspace = config.sync_server.workspace.clone();
+    crate::with_runtime(async move {
+        let remote = match client.records().await {
+            Ok(records) => records,
+            Err(err) => return Output::error(format!("tipple sync status: {err}")),
+        };
+        let mut pending_upload = Vec::new();
+        for (rel, bytes) in &local {
+            let content = String::from_utf8_lossy(bytes).into_owned();
+            let same = remote
+                .iter()
+                .any(|record| &record.path == rel && record.content == content);
+            if !same {
+                pending_upload.push(rel.clone());
+            }
+        }
+        let mut pending_download = Vec::new();
+        for record in &remote {
+            let same = local
+                .get(&record.path)
+                .map(|bytes| String::from_utf8_lossy(bytes).into_owned() == record.content)
+                .unwrap_or(false);
+            if !same {
+                pending_download.push(record.path.clone());
+            }
+        }
+        if json {
+            let payload = serde_json::json!({
+                "backend": "hub",
+                "url": url,
+                "workspace": workspace,
+                "local_files": local.len(),
+                "remote_files": remote.len(),
+                "pending_upload": pending_upload,
+                "pending_download": pending_download,
+            });
+            return Output::ok(format!("{payload}\n"));
+        }
+        let mut text = format!(
+            "backend: hub\nurl: {url}\nworkspace: {workspace}\nlocal files: {}\nremote records: {}\npending upload: {}\npending download: {}\n",
+            local.len(),
+            remote.len(),
+            pending_upload.len(),
+            pending_download.len()
+        );
+        for item in &pending_upload {
+            text.push_str(&format!("  upload {item}\n"));
+        }
+        for item in &pending_download {
+            text.push_str(&format!("  download {item}\n"));
+        }
+        Output::ok(text)
+    })
 }
 
 fn serve_hub(port: u16, token: Option<String>, storage: Option<PathBuf>) -> Output {
@@ -1091,6 +1210,18 @@ mod tests {
         assert!(safe_join(Path::new("/tmp"), "../evil").is_err());
         assert!(safe_join(Path::new("/tmp"), "settings/../evil").is_err());
         assert!(safe_join(Path::new("/tmp"), "settings/memory.md").is_ok());
+    }
+
+    #[test]
+    fn sync_backend_prefers_the_git_remote() {
+        let mut config = tipple_config::Config::default();
+        assert_eq!(sync_backend(&config), SyncBackend::None);
+        config.sync_server.url = Some("http://hub:8787".to_string());
+        assert_eq!(sync_backend(&config), SyncBackend::Hub);
+        config.sync.remote = Some("git@example:sync.git".to_string());
+        assert_eq!(sync_backend(&config), SyncBackend::Git);
+        config.sync.remote = Some("  ".to_string());
+        assert_eq!(sync_backend(&config), SyncBackend::Hub);
     }
 
     #[test]

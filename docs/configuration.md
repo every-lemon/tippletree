@@ -222,7 +222,7 @@ the active profile:
 
 ### `[semantic_search]`
 
-`semantic_search` backs the `semantic_search` tool, `tipple search --semantic`,
+`semantic_search` backs the `semantic_search` tool, `tipple search`,
 and the TUI search panel's semantic mode. Code files are split into
 symbol-sized chunks (functions, structs, impls, classes, plus fixed line
 windows when no symbol is found), stored in a local index under the state

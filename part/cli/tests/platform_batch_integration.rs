@@ -86,8 +86,8 @@ fn pack_plugin(source_dir: &Path, archive: &Path) {
 #[test]
 fn plugin_marketplace_install_list_remove_and_bad_hash() {
     let root = temp_root("marketplace");
-    if !command_available(&root, &["plugins", "search"]) {
-        eprintln!("skipping plugin marketplace test: `tipple plugins search` is not on main yet");
+    if !command_available(&root, &["plugins", "install"]) {
+        eprintln!("skipping plugin marketplace test: `tipple plugins install` is not on main yet");
         return;
     }
 
@@ -294,4 +294,156 @@ fn dashboard_serve_answers_and_rejects_wrong_token() {
     assert!(parsed.is_object(), "{parsed}");
 
     let _ = fs::remove_dir_all(&root);
+}
+
+fn http_request(
+    port: u16,
+    method: &str,
+    path: &str,
+    token: Option<&str>,
+    body: Option<&str>,
+) -> Option<String> {
+    let address = format!("127.0.0.1:{port}");
+    let mut stream =
+        TcpStream::connect_timeout(&address.parse().ok()?, Duration::from_millis(500)).ok()?;
+    stream
+        .set_read_timeout(Some(Duration::from_millis(2000)))
+        .ok()?;
+    let payload = body.unwrap_or_default();
+    let mut request =
+        format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n");
+    if let Some(token) = token {
+        request.push_str(&format!("Authorization: Bearer {token}\r\n"));
+    }
+    if body.is_some() {
+        request.push_str("Content-Type: application/json\r\n");
+        request.push_str(&format!("Content-Length: {}\r\n", payload.len()));
+    }
+    request.push_str("\r\n");
+    request.push_str(payload);
+    stream.write_all(request.as_bytes()).ok()?;
+    let mut response = String::new();
+    stream.read_to_string(&mut response).ok()?;
+    Some(response)
+}
+
+fn start_sync_hub(root: &Path) -> (u16, ServerGuard) {
+    let port = free_port();
+    let storage = root.join("hub-storage");
+    let child = Command::new(env!("CARGO_BIN_EXE_tipple"))
+        .args([
+            "sync",
+            "serve",
+            "--port",
+            &port.to_string(),
+            "--token",
+            "hub-secret",
+            "--storage",
+        ])
+        .arg(&storage)
+        .current_dir(root.join("work"))
+        .env("HOME", root)
+        .env("XDG_CONFIG_HOME", root.join("config"))
+        .env("XDG_STATE_HOME", root.join("state"))
+        .env("TIPPLETREE_KEYCHAIN", "off")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn sync hub");
+    let guard = ServerGuard(child);
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut ready = false;
+    while Instant::now() < deadline {
+        if let Some(response) = http_request(port, "GET", "/v1/health", Some("hub-secret"), None) {
+            if response.starts_with("HTTP/1.1 200") || response.starts_with("HTTP/1.0 200") {
+                ready = true;
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert!(ready, "sync hub did not become ready on 127.0.0.1:{port}");
+    (port, guard)
+}
+
+#[test]
+fn sync_hub_two_clients_round_trip_with_conflict() {
+    let hub_root = temp_root("sync-hub");
+    if !command_available(&hub_root, &["sync", "serve"]) {
+        eprintln!("skipping sync hub test: `tipple sync serve` is not on main yet");
+        return;
+    }
+    let (port, _hub_guard) = start_sync_hub(&hub_root);
+    let url = format!("http://127.0.0.1:{port}");
+
+    let a = temp_root("sync-a");
+    let b = temp_root("sync-b");
+    for root in [&a, &b] {
+        let connect = run_tipple(root, &["sync", "connect", &url, "hub-secret"]);
+        assert!(connect.status.success(), "{}", stderr(&connect));
+    }
+    let memory_a = a.join("config").join("tippletree").join("memory.md");
+    let memory_b = b.join("config").join("tippletree").join("memory.md");
+    fs::write(&memory_a, "shared fact from A\n").unwrap();
+
+    let upload_a = run_tipple(&a, &["sync", "upload"]);
+    assert!(upload_a.status.success(), "{}", stderr(&upload_a));
+    assert!(
+        stdout(&upload_a).contains("uploaded settings/memory.md"),
+        "{}",
+        stdout(&upload_a)
+    );
+
+    let download_b = run_tipple(&b, &["sync", "download"]);
+    assert!(download_b.status.success(), "{}", stderr(&download_b));
+    assert!(
+        stdout(&download_b).contains("pulled settings/memory.md"),
+        "{}",
+        stdout(&download_b)
+    );
+    assert_eq!(
+        fs::read_to_string(&memory_b).unwrap(),
+        "shared fact from A\n"
+    );
+
+    fs::write(&memory_a, "edit from A\n").unwrap();
+    let upload_a = run_tipple(&a, &["sync", "upload"]);
+    assert!(upload_a.status.success(), "{}", stderr(&upload_a));
+
+    fs::write(&memory_b, "edit from B\n").unwrap();
+    let download_b = run_tipple(&b, &["sync", "download"]);
+    assert!(download_b.status.success(), "{}", stderr(&download_b));
+    let conflict_output = stdout(&download_b);
+    assert!(
+        conflict_output.contains("conflicts: 1"),
+        "{conflict_output}"
+    );
+    assert_eq!(fs::read_to_string(&memory_b).unwrap(), "edit from B\n");
+    let conflict_file = b
+        .join("config")
+        .join("tippletree")
+        .join("memory.md.sync-conflict");
+    assert!(
+        conflict_file.is_file(),
+        "conflict copy was not saved at {}",
+        conflict_file.display()
+    );
+    assert_eq!(fs::read_to_string(&conflict_file).unwrap(), "edit from A\n");
+
+    let denied = http_request(
+        port,
+        "GET",
+        "/v1/records?workspace=default",
+        Some("wrong"),
+        None,
+    )
+    .unwrap_or_default();
+    assert!(
+        denied.starts_with("HTTP/1.1 401") || denied.starts_with("HTTP/1.0 401"),
+        "{denied}"
+    );
+
+    let _ = fs::remove_dir_all(&hub_root);
+    let _ = fs::remove_dir_all(&a);
+    let _ = fs::remove_dir_all(&b);
 }
