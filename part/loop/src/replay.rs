@@ -454,7 +454,7 @@ impl ReplayOutcome {
         serde_json::json!({
             "text": self.text,
             "transcript": self.transcript,
-            "events": self.events.len(),
+            "events": self.events,
         })
     }
 }
@@ -499,14 +499,14 @@ pub fn replay_tools(fixture: &SessionFixture) -> Vec<Arc<dyn Tool>> {
     }
     order
         .into_iter()
-        .filter_map(|name| {
-            let outputs = queues.remove(&name)?;
-            Some(Arc::new(ReplayTool {
+        .map(|name| {
+            let outputs = queues.remove(&name).unwrap_or_default();
+            Arc::new(ReplayTool {
                 description: format!("replayed output for {name}"),
                 schema: serde_json::json!({"type": "object"}),
                 name,
                 outputs,
-            }) as Arc<dyn Tool>)
+            }) as Arc<dyn Tool>
         })
         .collect()
 }
@@ -526,6 +526,7 @@ pub fn replay_loop(
 ) -> AgentLoop {
     let mut registry =
         ToolRegistry::with_sandbox(Arc::new(tipple_sandbox::Sandbox::new(cwd.to_path_buf())));
+    registry.set_default_permission(Permission::Allow);
     for tool in tools {
         registry.register(tool);
     }
@@ -549,7 +550,7 @@ pub async fn replay_fixture(
         .await;
     drop(sink);
     let mut events = Vec::new();
-    while let Some(event) = receiver.recv().await {
+    while let Ok(event) = receiver.try_recv() {
         events.push(event);
     }
     let transcript = render_transcript(&events);

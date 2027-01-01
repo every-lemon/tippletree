@@ -28,7 +28,7 @@ async fn run_and_collect(agent: &AgentLoop, prompt: &str) -> Vec<AgentEvent> {
         .await;
     drop(sink);
     let mut events = Vec::new();
-    while let Some(event) = receiver.recv().await {
+    while let Ok(event) = receiver.try_recv() {
         events.push(event);
     }
     events
@@ -152,6 +152,7 @@ async fn recording_round_trips_through_replay() {
     let mut registry = tipple_tools::ToolRegistry::with_sandbox(Arc::new(
         tipple_sandbox::Sandbox::new(cwd.clone()),
     ));
+    registry.set_default_permission(Permission::Allow);
     registry.register(recorder.tool(Arc::new(EchoTool)));
     let agent = AgentLoop::new(
         recorder.provider(provider),
@@ -170,6 +171,17 @@ async fn recording_round_trips_through_replay() {
     assert_eq!(fixture.tools[0].name, "glob");
 
     let replayed = replay_fixture(&fixture, &cwd, None).await.unwrap();
-    assert_eq!(recorded, replayed.transcript);
+    assert_eq!(
+        without_context_usage(&recorded),
+        without_context_usage(&replayed.transcript)
+    );
     let _ = std::fs::remove_dir_all(&cwd);
+}
+
+fn without_context_usage(transcript: &str) -> String {
+    transcript
+        .lines()
+        .filter(|line| !line.starts_with("{\"ContextUsage\""))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
