@@ -1,9 +1,11 @@
 pub mod agent_commands;
 pub mod attach_commands;
+pub mod audit_commands;
 pub mod bench_commands;
 pub mod chat;
 pub mod config_commands;
 pub mod docs_commands;
+pub mod docs_site;
 pub mod doctor;
 pub mod env_commands;
 pub mod eval_commands;
@@ -549,6 +551,12 @@ pub enum SessionsAction {
     List {
         #[arg(long, help = "Only show sessions currently hosted by a running server")]
         live: bool,
+        #[arg(long = "tag", help = "Only show sessions with this tag (repeatable)")]
+        tags: Vec<String>,
+        #[arg(long, help = "Only show sessions in this folder")]
+        folder: Option<String>,
+        #[arg(long, help = "Only show pinned sessions")]
+        pinned: bool,
     },
     #[command(about = "Export a session as JSON or markdown")]
     Export {
@@ -662,6 +670,58 @@ pub enum SessionsAction {
         #[arg(short, long, help = "Write the diff to a file instead of stdout")]
         output: Option<PathBuf>,
     },
+    #[command(about = "Add tags to a session")]
+    Tag {
+        #[arg(help = "Session id")]
+        id: String,
+        #[arg(help = "Tags to add")]
+        tags: Vec<String>,
+    },
+    #[command(about = "Remove tags from a session")]
+    Untag {
+        #[arg(help = "Session id")]
+        id: String,
+        #[arg(help = "Tags to remove")]
+        tags: Vec<String>,
+    },
+    #[command(about = "Pin a session to the top of the list")]
+    Pin {
+        #[arg(help = "Session id")]
+        id: String,
+    },
+    #[command(about = "Unpin a session")]
+    Unpin {
+        #[arg(help = "Session id")]
+        id: String,
+    },
+    #[command(about = "Set or clear a session folder")]
+    Folder {
+        #[arg(help = "Session id")]
+        id: String,
+        #[arg(help = "Folder name (omit to clear)")]
+        name: Option<String>,
+    },
+    #[command(about = "List transcript bookmarks for a session")]
+    Bookmarks {
+        #[arg(help = "Session id")]
+        id: String,
+    },
+    #[command(about = "Bookmark a message in a session transcript")]
+    Bookmark {
+        #[arg(help = "Session id")]
+        id: String,
+        #[arg(help = "Message index")]
+        message_index: usize,
+        #[arg(help = "Optional label")]
+        label: Option<String>,
+    },
+    #[command(about = "Remove a transcript bookmark")]
+    Unbookmark {
+        #[arg(help = "Session id")]
+        id: String,
+        #[arg(help = "Message index")]
+        message_index: usize,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -679,6 +739,12 @@ pub struct SessionsArgs {
     pub since: Option<u64>,
     #[arg(long, help = "Only show sessions currently hosted by a running server")]
     pub live: bool,
+    #[arg(long = "tag", help = "Only show sessions with this tag (repeatable)")]
+    pub tags: Vec<String>,
+    #[arg(long, help = "Only show sessions in this folder")]
+    pub folder: Option<String>,
+    #[arg(long, help = "Only show pinned sessions")]
+    pub pinned: bool,
 }
 
 #[derive(Subcommand, Debug)]
@@ -1208,6 +1274,30 @@ pub struct AuditArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct HealthArgs {
+    #[arg(help = "Repository paths to inspect (defaults to the current directory)")]
+    pub paths: Vec<PathBuf>,
+    #[arg(
+        long,
+        default_value_t = 90,
+        help = "Days for hotspot and dependency age analysis"
+    )]
+    pub days: u64,
+    #[arg(
+        long,
+        default_value_t = 10,
+        help = "Maximum hotspots to list per repository"
+    )]
+    pub limit: usize,
+    #[arg(long, help = "Skip the open issue query")]
+    pub no_issues: bool,
+    #[arg(long, help = "Emit the health report as JSON")]
+    pub json: bool,
+    #[arg(long, help = "Render a self-contained HTML dashboard")]
+    pub html: bool,
+}
+
+#[derive(Args, Debug)]
 pub struct WorklogArgs {
     #[command(subcommand)]
     pub action: Option<WorklogAction>,
@@ -1363,6 +1453,14 @@ pub enum LocalAction {
 }
 
 #[derive(Args, Debug)]
+pub struct ConventionsArgs {
+    #[arg(long, help = "Write the conventions block into TIPPLE.md")]
+    pub apply: bool,
+    #[arg(long, help = "Emit the discovered conventions as JSON")]
+    pub json: bool,
+}
+
+#[derive(Args, Debug)]
 pub struct MigrateArgs {
     #[arg(
         long,
@@ -1385,6 +1483,8 @@ pub enum Command {
         about = "Import CLAUDE.md, Cursor, AGENTS.md, Codex, and Copilot files into TIPPLE.md and config"
     )]
     Migrate(MigrateArgs),
+    #[command(about = "Discover repository conventions and write them into TIPPLE.md")]
+    Conventions(ConventionsArgs),
     #[command(about = "Run a prompt in one shot")]
     Run(RunArgs),
     #[command(about = "Start a line-based interactive chat without the full TUI")]
@@ -1415,6 +1515,10 @@ pub enum Command {
         about = "Audit dependencies for known vulnerabilities (cargo audit, npm audit, pip-audit)"
     )]
     Audit(AuditArgs),
+    #[command(
+        about = "Show repository health: tests, coverage, dependencies, issues, and hotspots"
+    )]
+    Health(HealthArgs),
     #[command(about = "Track time per session and task")]
     Worklog(WorklogArgs),
     #[command(about = "List, add, or remove persistent memory entries")]
@@ -1463,6 +1567,8 @@ pub enum Command {
     Git(GitArgs),
     #[command(about = "List, show, attach to, or kill background jobs")]
     Jobs(JobsArgs),
+    #[command(name = "audit-log", about = "Read the tool-call audit log")]
+    AuditLog(AuditLogArgs),
     #[command(about = "Re-run a failing command and auto-fix until it passes")]
     Watch(WatchArgs),
     #[command(about = "Shared task board and merge queue for parallel agents")]
@@ -1557,6 +1663,17 @@ pub enum DocsAction {
     },
     #[command(about = "List the generated reference documents")]
     List,
+    #[command(about = "Build a static HTML docs site from the markdown docs")]
+    Site {
+        #[arg(long, default_value = "docs", help = "Documentation directory to read")]
+        dir: PathBuf,
+        #[arg(
+            long,
+            default_value = "site",
+            help = "Directory to write the HTML site into"
+        )]
+        out: PathBuf,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -1653,6 +1770,16 @@ pub struct GitArgs {
         help = "Arguments passed to git"
     )]
     pub args: Vec<String>,
+}
+
+#[derive(Args, Debug)]
+pub struct AuditLogArgs {
+    #[arg(long, default_value_t = 20, help = "Maximum entries to show")]
+    pub tail: usize,
+    #[arg(long, help = "Emit raw entries as JSON")]
+    pub json: bool,
+    #[arg(long, help = "Only show entries for one tool")]
+    pub tool: Option<String>,
 }
 
 #[derive(Args, Debug)]
@@ -2317,6 +2444,10 @@ async fn chat_command(args: ChatArgs, agent: Option<String>, demo: bool) -> Outp
                         label: None,
                         title: None,
                         agent_mode: None,
+                        tags: Vec::new(),
+                        pinned: false,
+                        folder: None,
+                        bookmarks: Vec::new(),
                         messages: Vec::new(),
                         todos: Vec::new(),
                         usage: Default::default(),
@@ -2661,6 +2792,30 @@ fn migrate_command(args: MigrateArgs, cwd: Option<PathBuf>) -> Output {
         Ok(report) => Output::ok(tipple_config::import::format_import_report(&report)),
         Err(err) => Output::error(format!("tipple migrate: {err}")),
     }
+}
+
+fn conventions_command(args: ConventionsArgs, cwd: Option<PathBuf>) -> Output {
+    let directory =
+        cwd.unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+    let discovered = tipple_tools::discover_conventions(&directory);
+    let written = if args.apply {
+        match tipple_tools::write_conventions(&directory, &discovered) {
+            Ok(path) => Some(path),
+            Err(err) => return Output::error(format!("tipple conventions: {err}")),
+        }
+    } else {
+        None
+    };
+    if args.json {
+        return match serde_json::to_string_pretty(&discovered) {
+            Ok(json) => Output::ok(format!("{json}\n")),
+            Err(err) => Output::error(format!("tipple conventions: {err}")),
+        };
+    }
+    Output::ok(tipple_tools::format_conventions_report(
+        &discovered,
+        written.as_deref(),
+    ))
 }
 
 async fn issue_command(args: IssueArgs, cwd: Option<PathBuf>) -> Output {
@@ -3251,6 +3406,7 @@ async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output
         loop_config(&provider_name, &model, max_turns)
             .with_model_roles(&config.roles)
             .with_second_opinion_config(&config.second_opinion)
+            .with_audit(&config.audit)
             .with_teams(&config.teams)
             .with_fallback_models(config.general.fallback_models.clone()),
         &tools,
@@ -3735,20 +3891,71 @@ pub fn format_sessions(summaries: &[tipple_session::SessionSummary]) -> String {
             .as_deref()
             .map(str::trim)
             .filter(|title| !title.is_empty());
+        let marker = if summary.pinned { "* " } else { "" };
         let prefix = match title {
-            Some(title) => format!("{title}  {}", summary.id),
-            None => summary.id.clone(),
+            Some(title) => format!("{marker}{title}  {}", summary.id),
+            None => format!("{marker}{}", summary.id),
         };
         out.push_str(&format!(
-            "{}  {}  {} msgs  {}  {}\n",
+            "{}  {}  {} msgs  {}  {}",
             prefix,
             summary.model,
             summary.message_count,
             format_timestamp(summary.updated_at),
             summary.cwd
         ));
+        if let Some(folder) = summary
+            .folder
+            .as_deref()
+            .map(str::trim)
+            .filter(|folder| !folder.is_empty())
+        {
+            out.push_str(&format!("  [{folder}]"));
+        }
+        if !summary.tags.is_empty() {
+            out.push_str(&format!("  #{}", summary.tags.join(" #")));
+        }
+        out.push('\n');
     }
     out
+}
+
+fn filter_sessions(
+    summaries: Vec<tipple_session::SessionSummary>,
+    tags: &[String],
+    folder: Option<&str>,
+    pinned: bool,
+) -> Vec<tipple_session::SessionSummary> {
+    let wanted_tags: Vec<String> = tags
+        .iter()
+        .map(|tag| tag.trim().trim_start_matches('#').to_ascii_lowercase())
+        .filter(|tag| !tag.is_empty())
+        .collect();
+    let wanted_folder = folder.map(str::trim).filter(|value| !value.is_empty());
+    summaries
+        .into_iter()
+        .filter(|summary| {
+            if pinned && !summary.pinned {
+                return false;
+            }
+            if let Some(folder) = wanted_folder {
+                let matches = summary
+                    .folder
+                    .as_deref()
+                    .map(|value| value.eq_ignore_ascii_case(folder))
+                    .unwrap_or(false);
+                if !matches {
+                    return false;
+                }
+            }
+            wanted_tags.iter().all(|tag| {
+                summary
+                    .tags
+                    .iter()
+                    .any(|existing| existing.eq_ignore_ascii_case(tag))
+            })
+        })
+        .collect()
 }
 
 pub fn format_transcript_diff(
@@ -4064,14 +4271,67 @@ async fn sessions_command(args: SessionsArgs) -> Output {
     let store = tipple_session::SessionStore::default_store();
     if let Some(action) = args.action {
         return match action {
-            SessionsAction::List { live } => {
+            SessionsAction::List {
+                live,
+                tags,
+                folder,
+                pinned,
+            } => {
                 if live {
                     Output::ok(format_live_sessions(&tipple_server::live::list()))
                 } else {
                     match store.list() {
-                        Ok(summaries) => Output::ok(format_sessions(&summaries)),
+                        Ok(summaries) => Output::ok(format_sessions(&filter_sessions(
+                            summaries,
+                            &tags,
+                            folder.as_deref(),
+                            pinned,
+                        ))),
                         Err(err) => Output::error(format!("tipple sessions: {err}")),
                     }
+                }
+            }
+            SessionsAction::Tag { id, tags } => match session_tag_command(&store, &id, &tags, true)
+            {
+                Ok(message) => Output::ok(message),
+                Err(err) => Output::error(format!("tipple sessions: {err}")),
+            },
+            SessionsAction::Untag { id, tags } => {
+                match session_tag_command(&store, &id, &tags, false) {
+                    Ok(message) => Output::ok(message),
+                    Err(err) => Output::error(format!("tipple sessions: {err}")),
+                }
+            }
+            SessionsAction::Pin { id } => match session_pin_command(&store, &id, true) {
+                Ok(message) => Output::ok(message),
+                Err(err) => Output::error(format!("tipple sessions: {err}")),
+            },
+            SessionsAction::Unpin { id } => match session_pin_command(&store, &id, false) {
+                Ok(message) => Output::ok(message),
+                Err(err) => Output::error(format!("tipple sessions: {err}")),
+            },
+            SessionsAction::Folder { id, name } => {
+                match session_folder_command(&store, &id, name.as_deref()) {
+                    Ok(message) => Output::ok(message),
+                    Err(err) => Output::error(format!("tipple sessions: {err}")),
+                }
+            }
+            SessionsAction::Bookmarks { id } => match store.load(&id) {
+                Ok(state) => Output::ok(format_session_bookmarks(&state)),
+                Err(err) => Output::error(format!("tipple sessions: {err}")),
+            },
+            SessionsAction::Bookmark {
+                id,
+                message_index,
+                label,
+            } => match session_bookmark_command(&store, &id, message_index, label.as_deref()) {
+                Ok(message) => Output::ok(message),
+                Err(err) => Output::error(format!("tipple sessions: {err}")),
+            },
+            SessionsAction::Unbookmark { id, message_index } => {
+                match session_unbookmark_command(&store, &id, message_index) {
+                    Ok(message) => Output::ok(message),
+                    Err(err) => Output::error(format!("tipple sessions: {err}")),
                 }
             }
             SessionsAction::Long { id } => resume_long_session_command(&id).await,
@@ -4249,9 +4509,137 @@ async fn sessions_command(args: SessionsArgs) -> Output {
         return Output::ok(format_live_sessions(&tipple_server::live::list()));
     }
     match store.list() {
-        Ok(summaries) => Output::ok(format_sessions(&summaries)),
+        Ok(summaries) => Output::ok(format_sessions(&filter_sessions(
+            summaries,
+            &args.tags,
+            args.folder.as_deref(),
+            args.pinned,
+        ))),
         Err(err) => Output::error(format!("tipple sessions: {err}")),
     }
+}
+
+fn session_tag_command(
+    store: &tipple_session::SessionStore,
+    id: &str,
+    tags: &[String],
+    add: bool,
+) -> Result<String, tipple_session::SessionError> {
+    let session = store.open(id)?;
+    let mut current = session.state()?.tags;
+    if add {
+        current.extend(tags.iter().cloned());
+    } else {
+        let remove: Vec<String> = tags
+            .iter()
+            .map(|tag| tag.trim().trim_start_matches('#').to_ascii_lowercase())
+            .filter(|tag| !tag.is_empty())
+            .collect();
+        current.retain(|existing| {
+            !remove
+                .iter()
+                .any(|tag| tag.eq_ignore_ascii_case(existing.as_str()))
+        });
+    }
+    session.set_tags(&current)?;
+    let updated = session.state()?.tags;
+    Ok(if updated.is_empty() {
+        format!("session {id} has no tags\n")
+    } else {
+        format!("session {id} tags: {}\n", updated.join(", "))
+    })
+}
+
+fn session_pin_command(
+    store: &tipple_session::SessionStore,
+    id: &str,
+    pinned: bool,
+) -> Result<String, tipple_session::SessionError> {
+    let session = store.open(id)?;
+    session.set_pinned(pinned)?;
+    Ok(if pinned {
+        format!("pinned session {id}\n")
+    } else {
+        format!("unpinned session {id}\n")
+    })
+}
+
+fn session_folder_command(
+    store: &tipple_session::SessionStore,
+    id: &str,
+    name: Option<&str>,
+) -> Result<String, tipple_session::SessionError> {
+    let session = store.open(id)?;
+    session.set_folder(name)?;
+    Ok(
+        match name.map(str::trim).filter(|value| !value.is_empty()) {
+            Some(name) => format!("session {id} folder: {name}\n"),
+            None => format!("cleared folder for session {id}\n"),
+        },
+    )
+}
+
+fn session_bookmark_command(
+    store: &tipple_session::SessionStore,
+    id: &str,
+    message_index: usize,
+    label: Option<&str>,
+) -> Result<String, tipple_session::SessionError> {
+    let session = store.open(id)?;
+    let label = label.map(str::trim).filter(|value| !value.is_empty());
+    let label = match label {
+        Some(label) => label.to_string(),
+        None => {
+            let state = session.state()?;
+            state
+                .messages
+                .get(message_index)
+                .map(|message| {
+                    message
+                        .text()
+                        .lines()
+                        .next()
+                        .unwrap_or_default()
+                        .trim()
+                        .chars()
+                        .take(48)
+                        .collect::<String>()
+                })
+                .unwrap_or_default()
+        }
+    };
+    session.add_bookmark(message_index, &label)?;
+    Ok(format!(
+        "bookmarked message {message_index} in session {id}\n"
+    ))
+}
+
+fn session_unbookmark_command(
+    store: &tipple_session::SessionStore,
+    id: &str,
+    message_index: usize,
+) -> Result<String, tipple_session::SessionError> {
+    let session = store.open(id)?;
+    session.remove_bookmark(message_index)?;
+    Ok(format!(
+        "removed bookmark for message {message_index} in session {id}\n"
+    ))
+}
+
+fn format_session_bookmarks(state: &tipple_session::SessionState) -> String {
+    if state.bookmarks.is_empty() {
+        return format!("no bookmarks in session {}\n", state.id);
+    }
+    let mut out = String::new();
+    for bookmark in &state.bookmarks {
+        let label = if bookmark.label.trim().is_empty() {
+            "(no label)"
+        } else {
+            bookmark.label.trim()
+        };
+        out.push_str(&format!("{}  {}\n", bookmark.message_index, label));
+    }
+    out
 }
 
 pub fn fork_summary_json(
@@ -5706,6 +6094,50 @@ async fn audit_command(args: AuditArgs, cwd: Option<PathBuf>) -> Output {
     }
 }
 
+async fn health_command(args: HealthArgs) -> Output {
+    let paths = if args.paths.is_empty() {
+        vec![std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))]
+    } else {
+        args.paths.clone()
+    };
+    let options = tipple_tools::health::HealthOptions {
+        days: args.days,
+        limit: args.limit,
+        skip_issues: args.no_issues,
+        ..tipple_tools::health::HealthOptions::default()
+    };
+    let mut reports = Vec::new();
+    for path in &paths {
+        if !path.is_dir() {
+            return Output::error(format!(
+                "tipple health: {} is not a directory",
+                path.display()
+            ));
+        }
+        let absolute = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+        reports.push(tipple_tools::health::collect(&absolute, &options).await);
+    }
+    if args.html {
+        return Output::ok(format!("{}\n", tipple_tools::health::render_html(&reports)));
+    }
+    if args.json {
+        let value = if reports.len() == 1 {
+            reports[0].clone()
+        } else {
+            serde_json::Value::Array(reports)
+        };
+        return match serde_json::to_string_pretty(&value) {
+            Ok(json) => Output::ok(format!("{json}\n")),
+            Err(err) => Output::error(format!("tipple health: {err}")),
+        };
+    }
+    let text: Vec<String> = reports
+        .iter()
+        .map(tipple_tools::health::format_health)
+        .collect();
+    Output::ok(format!("{}\n", text.join("\n\n")))
+}
+
 fn config_command(args: ConfigArgs) -> Output {
     let paths = tipple_config::paths();
     let exists = paths.config_file.is_file();
@@ -6133,6 +6565,7 @@ pub fn execute(cli: Cli) -> Output {
         None => Output::ok(splash()),
         Some(Command::Init(args)) => init_commands::init_command(args),
         Some(Command::Migrate(args)) => migrate_command(args, cli.cwd.clone()),
+        Some(Command::Conventions(args)) => conventions_command(args, cli.cwd.clone()),
         Some(Command::Run(args)) => with_runtime(run_command(args, agent, demo)),
         Some(Command::Sessions(args)) => with_runtime(sessions_command(args)),
         Some(Command::Chat(args)) => with_runtime(chat_command(args, agent, demo)),
@@ -6147,6 +6580,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Usage(args)) => usage_command(args),
         Some(Command::Stats(args)) => stats_command(args),
         Some(Command::Audit(args)) => with_runtime(audit_command(args, cli.cwd.clone())),
+        Some(Command::Health(args)) => with_runtime(health_command(args)),
         Some(Command::Worklog(args)) => worklog_command(args),
         Some(Command::Memory(args)) => memory_command(args),
         Some(Command::Knowledge(args)) => knowledge_command(args),
@@ -6165,6 +6599,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Git(args)) => git_command(args, cli.cwd.clone()),
         Some(Command::Jobs(args)) => jobs_command(args),
         Some(Command::Safeguard(args)) => safeguard_commands::safeguard_command(args),
+        Some(Command::AuditLog(args)) => audit_commands::audit_command(args),
         Some(Command::Watch(args)) => watch_commands::watch_command(args),
         Some(Command::Swarm(args)) => swarm_commands::swarm_command(args, cli.cwd.as_deref()),
         Some(Command::Team(args)) => team_commands::team_command(args),
@@ -6755,6 +7190,9 @@ mod tests {
             origin_id: None,
             label: None,
             title: None,
+            tags: Vec::new(),
+            pinned: false,
+            folder: None,
             message_count: 4,
         }];
         let text = format_sessions(&summaries);
@@ -6870,6 +7308,55 @@ mod tests {
     }
 
     #[test]
+    fn session_listing_shows_pins_tags_and_folders_and_filters() {
+        let summaries = vec![
+            tipple_session::SessionSummary {
+                id: "aaa".to_string(),
+                created_at: 1,
+                updated_at: 2,
+                cwd: "/repo".to_string(),
+                model: "m".to_string(),
+                parent_id: None,
+                origin_id: None,
+                label: None,
+                title: Some("Fix compile".to_string()),
+                tags: vec!["bug".to_string(), "ui".to_string()],
+                pinned: true,
+                folder: Some("release".to_string()),
+                message_count: 3,
+            },
+            tipple_session::SessionSummary {
+                id: "bbb".to_string(),
+                created_at: 1,
+                updated_at: 3,
+                cwd: "/repo".to_string(),
+                model: "m".to_string(),
+                parent_id: None,
+                origin_id: None,
+                label: None,
+                title: None,
+                tags: vec!["ui".to_string()],
+                pinned: false,
+                folder: None,
+                message_count: 1,
+            },
+        ];
+        let text = format_sessions(&summaries);
+        assert!(text.contains("* Fix compile  aaa"));
+        assert!(text.contains("[release]"));
+        assert!(text.contains("#bug #ui"));
+        let pinned = filter_sessions(summaries.clone(), &[], None, true);
+        assert_eq!(pinned.len(), 1);
+        assert_eq!(pinned[0].id, "aaa");
+        let tagged = filter_sessions(summaries.clone(), &["#bug".to_string()], None, false);
+        assert_eq!(tagged.len(), 1);
+        let foldered = filter_sessions(summaries.clone(), &[], Some("release"), false);
+        assert_eq!(foldered.len(), 1);
+        let ui = filter_sessions(summaries, &["ui".to_string()], None, false);
+        assert_eq!(ui.len(), 2);
+    }
+
+    #[test]
     fn session_titles_render_before_the_id_when_present() {
         let untitled = vec![tipple_session::SessionSummary {
             id: "abc123".to_string(),
@@ -6881,6 +7368,9 @@ mod tests {
             origin_id: None,
             label: None,
             title: None,
+            tags: Vec::new(),
+            pinned: false,
+            folder: None,
             message_count: 4,
         }];
         assert!(format_sessions(&untitled).starts_with("abc123"));
@@ -7560,6 +8050,34 @@ mod tests {
                 assert!(!args.json);
             }
             _ => panic!("expected usage args"),
+        }
+    }
+
+    #[test]
+    fn health_args_parse_paths_and_flags() {
+        let parsed = Cli::try_parse_from([
+            "tipple", "health", "repo-a", "repo-b", "--days", "30", "--limit", "5", "--html",
+        ])
+        .expect("health");
+        match parsed.command {
+            Some(Command::Health(args)) => {
+                assert_eq!(args.paths.len(), 2);
+                assert_eq!(args.days, 30);
+                assert_eq!(args.limit, 5);
+                assert!(args.html);
+                assert!(!args.json);
+                assert!(!args.no_issues);
+            }
+            _ => panic!("expected health args"),
+        }
+        let defaults = Cli::try_parse_from(["tipple", "health"]).expect("health default");
+        match defaults.command {
+            Some(Command::Health(args)) => {
+                assert!(args.paths.is_empty());
+                assert_eq!(args.days, 90);
+                assert_eq!(args.limit, 10);
+            }
+            _ => panic!("expected health args"),
         }
     }
 

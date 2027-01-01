@@ -9,6 +9,7 @@ flags work before or after the subcommand.
 | --- | --- |
 | `-V`, `--version` | print the version |
 | `--cwd <path>` | start the TUI in this workspace directory (top-level; `tipple run` also accepts `--cwd`) |
+| `-i`, `--interactive` | start the line-based interactive chat instead of the full TUI (top-level; same REPL as `tipple chat`) |
 | `--agent <name>` | run as `general`, `plan`, `explore`, or a custom agent name (from `.tippletree/agents` or the config dir) |
 | `--demo` | use the offline scripted provider (same as `TIPPLETREE_DEMO=1`) |
 | `--safe` | safe mode for untrusted repositories: no network, no package installs, writes confined to the workspace (see [safe-mode.md](safe-mode.md)) |
@@ -54,6 +55,20 @@ see [docs/migrate.md](migrate.md).
 tipple migrate
 tipple migrate --apply
 tipple migrate --global --apply
+## `tipple conventions`
+
+Scan the repository for build, test, lint, format, and commit conventions and
+propose a reviewable block for `TIPPLE.md`; see
+[docs/conventions.md](conventions.md).
+
+| Flag | Meaning |
+| --- | --- |
+| `--apply` | write the conventions block into `TIPPLE.md` |
+| `--json` | emit the discovered conventions as JSON |
+
+```sh
+tipple conventions
+tipple conventions --apply
 ```
 
 ## `tipple` (interactive TUI)
@@ -804,11 +819,16 @@ tipple explain --ask "how do I run the tests and where is the CLI wired?"
 ## `tipple models [provider]`
 
 List the static model catalog, marking the configured default. Pass a
-provider name to filter.
+provider name to filter, or `roles` to show the model role table with
+fallbacks, provider, model, and reasoning effort per role (planner, coder,
+summariser, subagent, and per-tool overrides). `--roles` is the flag form of
+`tipple models roles`.
 
 ```sh
 tipple models
 tipple models openai
+tipple models roles
+tipple models --roles
 ```
 
 ## `tipple auth`
@@ -900,6 +920,29 @@ and updates the index as new messages are written.
 | `--model <model>` | only sessions using that model |
 | `--since <days>` | only sessions updated in the last N days |
 | `--live` | only sessions currently hosted by a running server (`tipple sessions list --live` is equivalent) |
+| `--tag <tag>` | only sessions carrying this tag (repeatable) |
+| `--folder <name>` | only sessions in that folder |
+| `--pinned` | only pinned sessions |
+
+Session metadata lives in the session's own JSONL file as events, so it
+survives moves and exports:
+
+```sh
+tipple sessions tag abc123 bug ui       # add tags
+tipple sessions untag abc123 ui         # remove tags
+tipple sessions pin abc123              # pin to the top of the list
+tipple sessions unpin abc123
+tipple sessions folder abc123 release   # set a folder (omit the name to clear)
+tipple sessions list --tag bug --folder release --pinned
+tipple sessions bookmarks abc123
+tipple sessions bookmark abc123 4 "final answer"
+tipple sessions unbookmark abc123 4
+```
+
+Pinned sessions sort first and are marked `*` in `tipple sessions list`, with
+`[folder]` and `#tags` shown after the row. Transcript bookmarks are stored on
+the session by message index with an optional label (defaults to the start of
+the message text) and appear as `★` markers in the TUI transcript.
 
 ### `tipple attach [<session-id>]`
 
@@ -1059,6 +1102,28 @@ tipple sessions import dump.json
 tipple sessions prune --older-than 30
 ```
 
+## `tipple health`
+
+Summarise repository health: test files and cases, coverage, dependency count
+and lockfile age, open issues, and git churn hotspots. Pass one or more
+directories to compare repositories side by side.
+
+| Flag | Meaning |
+| --- | --- |
+| `--days <n>` | window for hotspot and dependency age analysis (default 90) |
+| `--limit <n>` | maximum hotspots per repository (default 10) |
+| `--no-issues` | skip the `gh issue list` query |
+| `--json` | emit the report object (or array for several paths) |
+| `--html` | render a self-contained HTML dashboard |
+
+```sh
+tipple health
+tipple health --json
+tipple health repo-a repo-b --html > health.html
+```
+
+See [health.md](health.md).
+
 ## `tipple stats`
 
 Cost analytics from the usage ledger: spend, tokens (input, output, cache read
@@ -1187,7 +1252,8 @@ tipple skills remove deploy
 ## `tipple plugins`
 
 Plugins are git repositories with a `.tipple-plugin.toml` manifest (name,
-version, optional skills directory, optional hook entry points). Installed
+version, optional skills directory, optional hook entry points, optional
+sandboxed WASM `[[tools]]`). Installed
 plugins live in `$XDG_CONFIG_HOME/tippletree/plugins/<name>/` and are
 recorded in `installed.json`.
 
@@ -1519,6 +1585,17 @@ In the TUI, key `7` (or the command palette's **Panel: Jobs**) opens the Jobs
 side-panel tab and a `● N jobs` chip appears in the status bar while jobs are
 running.
 
+## `tipple audit-log`
+
+Read the tool-call audit log (see [policy.md](policy.md)).
+
+```sh
+tipple audit-log
+tipple audit-log --tail 100
+tipple audit-log --tool shell
+tipple audit-log --json
+```
+
 ## `tipple watch`
 
 Re-run a failing command and auto-fix until it passes (see
@@ -1619,11 +1696,20 @@ existing or exist without being documented in `docs/commands.md`; it exits `1`
 when anything drifted, `0` when clean, and `--json` prints the findings as
 JSON. `tipple docs` (or `tipple docs list`) names the generated files.
 
+`tipple docs site` builds a static HTML site from the markdown docs: one page
+per `docs/**/*.md` file plus `README.md` as `index.html`, with a sidebar
+navigation, a shared `style.css`, and a `search-index.json` listing each page's
+title and headings. Relative `.md` links are rewritten to the matching `.html`
+pages. `--dir` picks the docs directory (default `docs`) and `--out` the output
+directory (default `site`).
+
 ```sh
 tipple docs generate
 tipple docs check
 tipple docs check --json
 tipple docs generate --dir site/docs
+tipple docs site
+tipple docs site --out public
 ```
 
 ## `tipple notify`
