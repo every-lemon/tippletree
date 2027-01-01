@@ -1,0 +1,40 @@
+# Generated slash command reference
+
+Generated from the TUI command table by `tipple docs generate`. Do not edit this
+file by hand; rerun `tipple docs generate` after adding or changing a slash command.
+
+| Command | Description |
+| --- | --- |
+| `/agent` | Switch agent mode (general, plan, explore) |
+| `/usage` | Show usage totals from the ledger |
+| `/cwd` | Switch workspace directory |
+| `/memory` | Show, add, or remove saved memory entries |
+| `/permissions` | Review and edit tool permission rules |
+| `/skill` | Run a skill by name (prompts when omitted) |
+| `/checkpoints` | Browse and revert file checkpoints |
+| `/copy` | Copy the last assistant reply |
+| `/undo` | Revert the most recent checkpoint |
+| `/tool` | Expand the last tool output |
+| `/export` | Write the transcript as markdown or HTML (`/export html`) |
+| `/diff` | Open the diff panel for workspace changes |
+| `/git` | Git actions: status, stage, branch, commit, stash |
+| `/pr` | Commit, push, and open a pull request |
+| `/ci` | Watch pull request CI checks and attempt fixes |
+| `/issue` | Load a tracker issue into context |
+| `/commit` | Scan staged changes for secrets and commit |
+| `/compact` | Compact the conversation now |
+| `/model` | Switch the active model |
+| `/sessions` | New fetch, resume, or delete sessions |
+| `/new` | Start a new session |
+| `/settings` | Open the settings overlay |
+| `/find` | Search the transcript |
+| `/edit` | Edit and resend the last user message |
+| `/open` | Open a workspace file in the editor |
+| `/search` | Search workspace file contents |
+| `/rewind` | Rewind to an earlier user message |
+| `/theme` | Pick a theme by name, edit one with `editor`, or cycle with no name |
+| `/mouse` | Toggle mouse capture |
+| `/animations` | Toggle reduced motion |
+| `/clear` | Clear the transcript |
+| `/help` | Show keys and commands |
+| `/quit` | Exit TippleTree |
