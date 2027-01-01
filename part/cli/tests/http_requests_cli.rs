@@ -90,3 +90,49 @@ fn http_empty_list_and_unknown_request_errors() {
     assert!(!missing_param.status.success());
     assert!(String::from_utf8_lossy(&missing_param.stderr).contains("missing parameter: id"));
 }
+
+#[test]
+fn http_run_saved_request_against_mock_server() {
+    use std::collections::BTreeMap;
+    use tipple_tools::http_mock::{MockRoute, MockServer};
+
+    let root = temp_root("run");
+    let work = root.join("work");
+    let server = MockServer::start(vec![MockRoute {
+        method: "GET".to_string(),
+        path: "/users/42".to_string(),
+        status: 200,
+        headers: BTreeMap::from([("Content-Type".to_string(), "application/json".to_string())]),
+        body: r#"{"id":42,"name":"Ada"}"#.to_string(),
+    }])
+    .unwrap();
+    fs::write(
+        work.join(".tippletree")
+            .join("http-requests")
+            .join("api.toml"),
+        format!(
+            "[get_user]\ndescription = \"mock user\"\nurl = \"{{{{base}}}}/users/{{{{id}}}}\"\nparams = {{ base = \"{}\" }}\n",
+            server.base_url()
+        ),
+    )
+    .unwrap();
+
+    let run = run_tipple(
+        &root,
+        &work,
+        &["http", "run", "get_user", "--param", "id=42"],
+    );
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&run.stdout);
+    assert!(stdout.contains("HTTP 200"), "{stdout}");
+    assert!(stdout.contains("\"name\": \"Ada\""), "{stdout}");
+
+    let records = server.records();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].method, "GET");
+    assert_eq!(records[0].path, "/users/42");
+}

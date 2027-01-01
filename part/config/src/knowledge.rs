@@ -298,7 +298,9 @@ impl KnowledgeStore {
                     continue;
                 }
                 kept_texts.insert(normalized.clone());
-                if entries.iter().any(|entry| entry.text == normalized) {
+                if entries.iter().any(|entry| {
+                    entry.text == normalized && entry.source.as_deref() == Some(rel.as_str())
+                }) {
                     report.chunks_unchanged += 1;
                     continue;
                 }
@@ -727,6 +729,31 @@ mod tests {
         assert!(hits.is_empty());
         let hits = store.search("cargo test", None, 5).unwrap();
         assert_eq!(hits.len(), 1);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn identical_doc_chunks_stay_indexed_per_source() {
+        let (store, dir) = temp_store("duplicate-chunks");
+        let docs = dir.join("docs");
+        fs::create_dir_all(&docs).unwrap();
+        let shared = "# Shared\n\nRun cargo build to compile the workspace.\n";
+        fs::write(docs.join("first.md"), shared).unwrap();
+        fs::write(docs.join("second.md"), shared).unwrap();
+        store.ingest_docs(&dir, KnowledgeScope::Project).unwrap();
+        let entries = store.list_scope(KnowledgeScope::Project).unwrap();
+        assert!(
+            entries
+                .iter()
+                .any(|entry| entry.source.as_deref() == Some("docs/second.md")),
+            "{entries:?}"
+        );
+        fs::remove_file(docs.join("first.md")).unwrap();
+        store.ingest_docs(&dir, KnowledgeScope::Project).unwrap();
+        let entries = store.list_scope(KnowledgeScope::Project).unwrap();
+        assert_eq!(entries.len(), 1, "{entries:?}");
+        assert_eq!(entries[0].source.as_deref(), Some("docs/second.md"));
+        assert!(entries[0].text.contains("cargo build"));
         let _ = fs::remove_dir_all(&dir);
     }
 

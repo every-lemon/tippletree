@@ -519,7 +519,12 @@ it; the `http_request` tool runs the same saved requests through `request` and
 tipple http list
 tipple http show get_user
 tipple http run get_user --param id=42
+tipple http mock routes.toml --port 8080
 ```
+
+`tipple http mock <routes.toml>` serves canned responses from `[[route]]`
+entries (`method`, `path`, `status`, `headers`, `body`) on `127.0.0.1` for
+offline runs.
 
 ## `tipple agent`
 
@@ -1947,6 +1952,22 @@ tipple skills add https://github.com/acme/tipple-skills
 tipple skills add ./team-skills --ref v1.2.0
 tipple skills update deploy
 tipple skills remove deploy
+```
+
+## `tipple mock`
+
+Serve canned HTTP responses from a route table for tests and offline runs. The
+table lives in `.tippletree/mock-routes.toml` unless a path is passed; see
+[http-client.md](http-client.md) for the fields.
+
+| Command | What it does |
+| --- | --- |
+| `tipple mock check [routes] [--json]` | Validate the route table and print the routes without binding a socket |
+| `tipple mock serve [routes] [--host <addr>] [--port <n>] [--quiet]` | Serve the routes over HTTP until interrupted; `--port 0` picks a free port |
+
+```sh
+tipple mock check
+tipple mock serve --port 8080
 ```
 
 ## `tipple plugins`

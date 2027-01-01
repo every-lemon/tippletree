@@ -19,6 +19,9 @@ Each attempt:
    one is given.
 4. The command runs again.
 
+Each attempt captures its output to a log file and only the last 256 KiB of that
+log is read back, so a chatty command cannot grow memory without bound.
+
 Watch stops early in three cases: a fix command that fails, unchanged failure
 output after a fix (no progress), and the attempt cap. It exits non-zero
 whenever the command is not green at the end, and its transcript lists each
@@ -53,8 +56,9 @@ tipple watch --rerun --max-runs 3 cargo test
 ```
 
 The watcher polls the workspace (skipping `target/`, `.git/`, `node_modules/`,
-`.tippletree/`, `dist/`, `build/`, and `.next/`), waits for a burst of changes
-to settle for `--debounce-ms`, and then runs the command once. Changes that
+`.tippletree/`, `dist/`, `build/`, and `.next/`, and ignoring symlinked
+directories so links out of the tree do not pull extra files in), waits for a
+burst of changes to settle for `--debounce-ms`, and then runs the command once. Changes that
 land while a run is in progress coalesce into a single follow-up run. Each run
 prints `watch: change in <files> · run N: <command>`, a `watch: run N pass` or
 `watch: run N fail (exit <code>) in <ms>ms` summary, and the last lines of

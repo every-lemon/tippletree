@@ -60,6 +60,33 @@ names the missing parameters.
 - A malformed TOML file is reported as a warning and skipped instead of
   breaking the other files.
 
+## Local mock server
+
+`tipple http mock routes.toml [--port N]` serves canned responses from a route
+table on `127.0.0.1` (an ephemeral port unless `--port` is given) and prints the
+base URL on stderr, so saved requests can be exercised offline:
+
+```toml
+[[route]]
+method = "GET"
+path = "/users/*"
+status = 200
+headers = { Content-Type = "application/json" }
+body = "{\"id\": 42}"
+```
+
+- `method` matches case-insensitively; `*`, `ANY`, or an empty value matches any
+  method.
+- `path` is an exact match or a glob pattern (`/users/*`); the query string is
+  ignored when matching.
+- A request with no matching route gets `404` with a body naming the method and
+  path; `status` defaults to `200`.
+
+The same server is available to tests as `tipple_tools::http_mock::MockServer`:
+`start(routes)` binds an ephemeral port, `url(path)` builds request URLs,
+`records()` returns the method, path, query, headers, and body of every request
+it received, and dropping the server shuts it down.
+
 ## Auth and secret references
 
 `auth` names a `kind` and a `secret` reference:
@@ -103,3 +130,44 @@ body (JSON bodies are pretty-printed). `format: "json"` returns the same data as
 `status`, `url`, `headers`, `body`, `truncated`, and `redacted_headers`.
 A non-2xx response is returned as normal output with its status so the agent can
 read and branch on it.
+
+## Local mock server
+
+`tipple mock serve` answers HTTP requests from a route table instead of the
+network, so requests and tools can be exercised offline.
+
+```toml
+# .tippletree/mock-routes.toml
+[[routes]]
+method = "GET"
+path = "/v1/health"
+status = 200
+body = '{"status":"ok"}'
+description = "health check"
+
+[[routes]]
+method = "POST"
+path = "/v1/items"
+status = 201
+headers = { X-Mock = "yes" }
+body = '{"id":1}'
+```
+
+```sh
+tipple mock check
+tipple mock serve --port 8080
+tipple mock serve --routes ./routes.toml --host 127.0.0.1 --port 0
+```
+
+Each route needs a `path` starting with `/`; `method` defaults to `*` (any
+method, otherwise matched case-insensitively), `status` to 200 and must be in
+100-599, `headers` to none, and `body` to empty. Query strings are ignored when
+matching. A JSON body without an explicit `content-type` is served as
+`application/json`, any other body as `text/plain`.
+
+`serve` prints `mock server listening on http://<addr>` (with `--port 0` the
+chosen port is in that line) and logs `METHOD /path -> status` per request
+unless `--quiet` is set. A request that matches no route gets a 404 JSON body
+naming the method, the path, and every route the server knows, so a typo in a
+saved request is easy to spot. `check` validates the table and prints the
+routes without binding a socket.

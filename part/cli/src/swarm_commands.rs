@@ -243,3 +243,145 @@ pub fn swarm_command(args: SwarmArgs, directory: Option<&Path>) -> Output {
         },
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tipple_swarm::QueueStatus;
+
+    static COUNTER: AtomicUsize = AtomicUsize::new(0);
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let id = COUNTER.fetch_add(1, Ordering::SeqCst);
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-swarm-commands-{label}-{}-{id}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn sample_task() -> BoardTask {
+        BoardTask {
+            id: "task-1".to_string(),
+            title: "wire the board".to_string(),
+            description: "connect add and list".to_string(),
+            status: TaskStatus::Claimed,
+            owner: Some("agent-3".to_string()),
+            branch: Some("swarm/board".to_string()),
+            notes: "halfway".to_string(),
+            created_at_ms: 10,
+            updated_at_ms: 20,
+        }
+    }
+
+    fn sample_item() -> QueueItem {
+        QueueItem {
+            id: "item-1".to_string(),
+            branch: "swarm/board".to_string(),
+            task_id: Some("task-1".to_string()),
+            owner: Some("agent-3".to_string()),
+            status: QueueStatus::Failed,
+            error: Some("merge conflict".to_string()),
+            enqueued_at_ms: 10,
+            updated_at_ms: 20,
+        }
+    }
+
+    #[test]
+    fn format_task_prints_every_present_field() {
+        let text = format_task(&sample_task());
+        assert_eq!(
+            text,
+            "task-1 [claimed] wire the board — owner: agent-3 — branch: swarm/board\n  connect add and list\n  notes: halfway"
+        );
+    }
+
+    #[test]
+    fn format_task_omits_absent_optional_fields() {
+        let mut task = sample_task();
+        task.owner = None;
+        task.branch = None;
+        task.description = String::new();
+        task.notes = String::new();
+        assert_eq!(format_task(&task), "task-1 [claimed] wire the board");
+    }
+
+    #[test]
+    fn task_json_and_item_json_carry_status_labels_and_timestamps() {
+        let task = task_json(&sample_task());
+        assert_eq!(task["id"], "task-1");
+        assert_eq!(task["status"], "claimed");
+        assert_eq!(task["owner"], "agent-3");
+        assert_eq!(task["branch"], "swarm/board");
+        assert_eq!(task["created_at_ms"], 10);
+        assert_eq!(task["updated_at_ms"], 20);
+
+        let item = item_json(&sample_item());
+        assert_eq!(item["status"], "failed");
+        assert_eq!(item["task_id"], "task-1");
+        assert_eq!(item["error"], "merge conflict");
+        assert_eq!(item["enqueued_at_ms"], 10);
+    }
+
+    #[test]
+    fn format_item_appends_task_owner_and_error() {
+        let text = format_item(&sample_item());
+        assert_eq!(
+            text,
+            "item-1 [failed] swarm/board — task: task-1 — owner: agent-3\n  error: merge conflict"
+        );
+        let mut item = sample_item();
+        item.task_id = None;
+        item.owner = None;
+        item.error = None;
+        assert_eq!(format_item(&item), "item-1 [failed] swarm/board");
+    }
+
+    #[test]
+    fn board_output_reports_empty_text_and_json() {
+        let dir = temp_dir("board");
+        let board = SwarmBoard::new(dir.clone());
+        let text = board_output(&board, false);
+        assert_eq!(text.stdout, "the swarm board is empty\n");
+        assert_eq!(text.code, 0);
+        let json_out = board_output(&board, true);
+        let payload: serde_json::Value = serde_json::from_str(&json_out.stdout).unwrap();
+        assert_eq!(payload["tasks"].as_array().unwrap().len(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn queue_output_reports_empty_text_and_json() {
+        let dir = temp_dir("queue");
+        let queue = MergeQueue::new(dir.clone());
+        let text = queue_output(&queue, false);
+        assert_eq!(text.stdout, "the merge queue is empty\n");
+        let enqueued = queue
+            .enqueue("swarm/board", Some("task-1"), Some("agent-3"))
+            .unwrap();
+        let listing = queue_output(&queue, false);
+        assert!(listing
+            .stdout
+            .contains(&format!("{} [queued] swarm/board", enqueued.id)));
+        assert!(listing.stdout.contains("— task: task-1"));
+        let json_out = queue_output(&queue, true);
+        let payload: serde_json::Value = serde_json::from_str(&json_out.stdout).unwrap();
+        assert_eq!(payload["items"][0]["branch"], "swarm/board");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn merge_queue_reports_empty_queue_and_single_pass() {
+        let dir = temp_dir("merge-empty");
+        let board = SwarmBoard::new(dir.clone());
+        let queue = MergeQueue::new(dir.clone());
+        let output = merge_queue(&dir, &queue, &board, true);
+        assert_eq!(output.stdout, "merge queue is empty\n");
+        assert_eq!(output.code, 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
