@@ -12,6 +12,7 @@ members = [
     "part/updater",
     "part/sandbox",
     "part/server",
+    "part/term",
 ]
 
 [workspace.package]
@@ -32,3 +33,4 @@ tipple-cli = { path = "part/cli" }
 tipple-updater = { path = "part/updater" }
 tipple-sandbox = { path = "part/sandbox" }
 tipple-server = { path = "part/server" }
+tipple-term = { path = "part/term" }
