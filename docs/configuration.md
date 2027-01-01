@@ -858,6 +858,28 @@ See [policy.md](policy.md#tool-call-audit-log) and `tipple audit log`.
 See [teams.md](teams.md) for the `team_task` and `team_parallel` tools and
 `tipple run --team`.
 
+### `[safeguard]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `mode` | string | `standard` | `strict`, `standard`, or `off` for the offensive-security policy |
+| `authorized_security_testing` | bool | `false` | lower blocks to confirmations for authorized work on your own systems |
+| `exempt_hosts` | array | `["localhost", "127.0.0.1", "::1", "scanme.nmap.org"]` | hosts treated as authorized targets |
+| `egress` | table | defaults below | `[safeguard.egress]` outbound data-transfer policy |
+
+### `[safeguard.egress]`
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `mode` | string | `standard` | `strict`, `standard`, or `off` for outbound transfer checks |
+| `allow_hosts` | array | localhost, GitHub, crates.io, npm, PyPI, RubyGems, Go proxy, Docker Hub, … | hosts allowed without confirmation (wildcards like `*.internal.example` work) |
+| `deny_hosts` | array | `[]` | hosts always blocked |
+| `secret_patterns` | array | `[]` | extra regexes over paths and payload text |
+| `max_auto_approve_bytes` | integer | `65536` | payloads above this always require confirmation |
+
+See [safeguard.md](safeguard.md#network-egress) for the decision order and
+`tipple safeguard egress check`.
+
 ### `[compaction]`
 
 | Key | Type | Default | Meaning |
