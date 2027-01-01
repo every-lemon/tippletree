@@ -360,6 +360,7 @@ mod tests {
             providers: BTreeMap::new(),
             local: Default::default(),
             secrets: Default::default(),
+            lsp: Default::default(),
             tools: ToolsConfig::default(),
             mcp: Default::default(),
             compaction: Default::default(),
