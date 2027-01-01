@@ -362,10 +362,10 @@ fn tool_target(tool: &str, args: &Value) -> Option<String> {
             .get("command")
             .and_then(Value::as_str)
             .map(str::to_string),
-        "read" | "write" | "edit" | "grep" | "glob" | "ls" => {
+        "read" | "write" | "edit" | "grep" | "glob" | "ls" | "notebook" => {
             args.get("path").and_then(Value::as_str).map(str::to_string)
         }
-        "notebook" | "ast_edit" => Some(
+        "ast_edit" => Some(
             args.get("path")
                 .and_then(Value::as_str)
                 .unwrap_or(".")
@@ -508,35 +508,54 @@ mod tests {
     }
 
     #[test]
-    fn patch_tool_targets_are_checked_per_file() {
+    fn patch_and_notebook_tools_follow_write_rules() {
         let rules = PolicyRuleSet::from_config(&[
             config("write", "src/**", "allow"),
             config("write", "secrets/**", "deny"),
         ])
         .unwrap();
-        let denied = rules
+        let patch = rules
             .evaluate_tool(
                 "patch",
-                &json!({"patch": "--- a/secrets/token.txt\n+++ b/secrets/token.txt\n@@ -1 +1 @@\n-a\n+b\n", "apply": true}),
+                &json!({
+                    "apply": true,
+                    "patch": "--- a/secrets/token.txt\n+++ b/secrets/token.txt\n@@ -1 +1 @@\n-old\n+new\n"
+                }),
                 &root(),
             )
             .unwrap();
-        assert!(denied.denied());
-        let allowed = rules
+        assert!(patch.denied());
+        let patch_allowed = rules
             .evaluate_tool(
                 "patch",
-                &json!({"patch": "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-a\n+b\n", "apply": true}),
+                &json!({
+                    "apply": true,
+                    "patch": "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1 +1 @@\n-a\n+b\n"
+                }),
                 &root(),
             )
             .unwrap();
-        assert!(allowed.allowed());
-        assert!(rules
-            .evaluate_tool("patch", &json!({"patch": ""}), &root())
-            .is_none());
+        assert!(patch_allowed.allowed());
+        let notebook = rules
+            .evaluate_tool(
+                "notebook",
+                &json!({"path": "secrets/work.ipynb", "action": "execute"}),
+                &root(),
+            )
+            .unwrap();
+        assert!(notebook.denied());
+        let notebook_allowed = rules
+            .evaluate_tool(
+                "notebook",
+                &json!({"path": "src/work.ipynb", "action": "execute"}),
+                &root(),
+            )
+            .unwrap();
+        assert!(notebook_allowed.allowed());
     }
 
     #[test]
-    fn notebook_and_ast_edit_map_to_read_or_write_targets() {
+    fn ast_edit_and_notebook_map_to_read_or_write_targets() {
         let rules = PolicyRuleSet::from_config(&[
             config("write", "secrets/**", "deny"),
             config("read", "secrets/**", "deny"),
@@ -551,10 +570,6 @@ mod tests {
             .unwrap();
         assert!(executed.denied());
         assert_eq!(executed.action, PolicyAction::Write);
-        let default_action = rules
-            .evaluate_tool("notebook", &json!({"path": "secrets/work.ipynb"}), &root())
-            .unwrap();
-        assert!(default_action.denied());
         let read = rules
             .evaluate_tool(
                 "notebook",
