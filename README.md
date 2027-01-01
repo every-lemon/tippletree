@@ -116,6 +116,10 @@ writes `config.toml` for you.
   `[tools] rules`, `d`/`Enter`/`Esc` deny — never defaults to allow).
   `/permissions` lists config rules and session grants, toggles decisions, and
   removes session grants; `Esc` cancels a running turn, `Ctrl+C` twice exits.
+- Friendly error handling: provider/loop failures map to actionable messages
+  (missing key, auth, rate limit, context overflow, network, model, quota)
+  with class-specific `tipple run` exit codes, `--verbose` raw detail, and a
+  dismissible TUI error card with auth-help shortcut.
 - Shareable HTML transcript export (`tipple sessions export <id> --format
   html`, TUI `/export html`): one self-contained themed file with collapsible
   reasoning, tool cards, highlighted code, and token/cost footer.

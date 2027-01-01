@@ -70,6 +70,8 @@ pub struct RunArgs {
     pub max_turns: Option<usize>,
     #[arg(long, help = "Emit agent events as JSON lines")]
     pub json: bool,
+    #[arg(long, help = "Include raw provider error detail on stderr")]
+    pub verbose: bool,
     #[arg(long, help = "Resume a saved session id")]
     pub resume: Option<String>,
     #[arg(long, help = "With --resume, drop the last N user turn(s) before running")]
@@ -469,6 +471,19 @@ where
     }
 }
 
+pub fn friendly_error_output(message: &str, provider: Option<&str>, verbose: bool) -> Output {
+    let error = tipple_tui::errors::classify_error(message, provider);
+    let mut stderr = format!("tipple: {}\n", error.one_line());
+    if verbose && !error.raw.trim().is_empty() {
+        stderr.push_str(&format!("detail: {}\n", error.raw.trim()));
+    }
+    Output {
+        stdout: String::new(),
+        stderr,
+        code: error.class.exit_code(),
+    }
+}
+
 fn load_config() -> Result<Config, Output> {
     tipple_config::load().map_err(|err| Output::error(format!("tipple: {err}")))
 }
@@ -547,10 +562,7 @@ async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output
         let provider = match registry.resolve(&provider_name) {
             Ok(provider) => provider,
             Err(err) => {
-                return Output::error(format!(
-                    "tipple: {err}. Set a key with `tipple auth set {provider_name} <key>` or export {}",
-                    tipple_config::env_var_for_provider(&provider_name)
-                ))
+                return friendly_error_output(&err.to_string(), Some(&provider_name), args.verbose)
             }
         };
         let model = select_model(&config, &provider_name, args.model.as_deref());
@@ -595,6 +607,7 @@ async fn run_command(args: RunArgs, agent: Option<String>, demo: bool) -> Output
         history,
         prompt,
         args.json,
+        args.verbose,
         session,
         &mut stdout,
         &mut stderr,
@@ -1777,6 +1790,27 @@ mod tests {
         let output = run(["tipple", "auth", "set", "anthropic", "   "]);
         assert_eq!(output.code, 1);
         assert!(output.stderr.contains("empty"));
+    }
+
+    #[test]
+    fn friendly_error_output_maps_exit_codes_and_verbose_detail() {
+        let output = friendly_error_output(
+            "provider rate limit: too many requests",
+            Some("openai"),
+            false,
+        );
+        assert_eq!(output.code, 4);
+        assert!(output.stderr.contains("rate limiting"));
+        assert!(output.stderr.contains("retry"));
+        assert_eq!(output.stderr.lines().count(), 1);
+        let verbose = friendly_error_output(
+            "provider authentication error: 401 Unauthorized",
+            Some("anthropic"),
+            true,
+        );
+        assert_eq!(verbose.code, 3);
+        assert!(verbose.stderr.contains("rejected the API key"));
+        assert!(verbose.stderr.contains("detail: provider authentication error"));
     }
 
     #[test]
