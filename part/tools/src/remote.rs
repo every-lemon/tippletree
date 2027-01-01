@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use regex::Regex;
 use serde_json::Value;
-use tipple_config::RemoteConfig;
+use tipple_config::{RemoteConfig, SshRemoteConfig};
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
@@ -61,7 +61,9 @@ pub struct RemoteStatus {
     pub devcontainer_image: Option<String>,
     pub docker_image: Option<String>,
     pub docker_container: Option<String>,
+    pub ssh_profile: Option<String>,
     pub ssh_destination: Option<String>,
+    pub ssh_error: Option<String>,
     pub workspace: PathBuf,
 }
 
@@ -76,7 +78,7 @@ pub struct DevcontainerSpec {
     pub mounts: Vec<String>,
 }
 
-fn find_in_path(program: &str) -> Option<PathBuf> {
+pub(crate) fn find_in_path(program: &str) -> Option<PathBuf> {
     if program.contains('/') {
         let path = PathBuf::from(program);
         return path.is_file().then_some(path);
@@ -306,18 +308,10 @@ pub fn status(config: &RemoteConfig, workspace: &Path) -> RemoteStatus {
         .as_deref()
         .and_then(|path| parse_devcontainer(workspace, path).ok())
         .and_then(|spec| spec.image);
-    let ssh_destination = config.ssh.host.as_deref().map(|host| {
-        match config
-            .ssh
-            .user
-            .as_deref()
-            .map(str::trim)
-            .filter(|user| !user.is_empty())
-        {
-            Some(user) => format!("{user}@{host}"),
-            None => host.to_string(),
-        }
-    });
+    let (ssh_destination, ssh_error) = match config.active_ssh() {
+        Ok(ssh) => (destination_for(&ssh).ok(), None),
+        Err(message) => (None, Some(message)),
+    };
     RemoteStatus {
         target,
         docker_program: program_label("docker"),
@@ -327,7 +321,14 @@ pub fn status(config: &RemoteConfig, workspace: &Path) -> RemoteStatus {
         devcontainer_image,
         docker_image: config.docker.image.clone(),
         docker_container: config.docker.container.clone(),
+        ssh_profile: config
+            .ssh_profile
+            .as_deref()
+            .map(str::trim)
+            .filter(|profile| !profile.is_empty())
+            .map(str::to_string),
         ssh_destination,
+        ssh_error,
         workspace: workspace.to_path_buf(),
     }
 }
@@ -356,6 +357,12 @@ pub fn format_status(status: &RemoteStatus) -> String {
         "ssh: {}\n",
         availability(&status.ssh_program, "ssh")
     ));
+    if let Some(profile) = &status.ssh_profile {
+        out.push_str(&format!("ssh.profile: {profile}\n"));
+    }
+    if let Some(error) = &status.ssh_error {
+        out.push_str(&format!("ssh.error: {error}\n"));
+    }
     out.push_str(&format!(
         "ssh.destination: {}\n",
         status.ssh_destination.as_deref().unwrap_or("(unset)")
@@ -390,7 +397,7 @@ fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
-fn fnv1a(bytes: &[u8]) -> u64 {
+pub(crate) fn fnv1a(bytes: &[u8]) -> u64 {
     let mut hash: u64 = 0xcbf29ce484222325;
     for byte in bytes {
         hash ^= u64::from(*byte);
@@ -399,11 +406,11 @@ fn fnv1a(bytes: &[u8]) -> u64 {
     hash
 }
 
-fn canonical(path: &Path) -> PathBuf {
+pub(crate) fn canonical(path: &Path) -> PathBuf {
     fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-fn relative_cwd(workspace: &Path, cwd: &Path) -> String {
+pub(crate) fn relative_cwd(workspace: &Path, cwd: &Path) -> String {
     let workspace_canonical = canonical(workspace);
     let cwd_canonical = canonical(cwd);
     match cwd_canonical.strip_prefix(&workspace_canonical) {
@@ -428,7 +435,7 @@ fn join_posix(root: &str, relative: &str) -> String {
     }
 }
 
-fn join_posix_absolute(root: &str, relative: &str) -> String {
+pub(crate) fn join_posix_absolute(root: &str, relative: &str) -> String {
     let base = root.trim();
     let base = if base.is_empty() {
         "/workspace"
@@ -442,7 +449,7 @@ fn join_posix_absolute(root: &str, relative: &str) -> String {
     }
 }
 
-fn combined_output(stdout: &[u8], stderr: &[u8]) -> String {
+pub(crate) fn combined_output(stdout: &[u8], stderr: &[u8]) -> String {
     let mut output = String::from_utf8_lossy(stdout).into_owned();
     let errors = String::from_utf8_lossy(stderr);
     if !errors.trim().is_empty() {
@@ -502,8 +509,18 @@ fn spawn_error(program: &str, err: std::io::Error) -> RemoteError {
     }
 }
 
+fn scrub_env(process: &mut Command) {
+    process.env_clear();
+    for (key, value) in std::env::vars() {
+        if tipple_sandbox::Sandbox::env_allowed(&key) {
+            process.env(key, value);
+        }
+    }
+}
+
 async fn run_local(cwd: &Path, command: &str, timeout_ms: u64) -> Result<RemoteRun, RemoteError> {
     let mut process = Command::new("bash");
+    scrub_env(&mut process);
     process
         .arg("-c")
         .arg(command)
@@ -536,6 +553,7 @@ async fn build_devcontainer_image(
     seed.extend_from_slice(spec.build_context.to_string_lossy().as_bytes());
     let tag = format!("tippletree-devcontainer-{:08x}", fnv1a(&seed) as u32);
     let mut inspect = Command::new(program);
+    scrub_env(&mut inspect);
     inspect
         .args(["image", "inspect", &tag])
         .stdin(Stdio::null())
@@ -548,6 +566,7 @@ async fn build_devcontainer_image(
         }
     }
     let mut build = Command::new(program);
+    scrub_env(&mut build);
     build
         .arg("build")
         .arg("-t")
@@ -592,6 +611,7 @@ async fn run_docker(
     if let Some(container) = container {
         let workdir = join_posix_absolute(&config.docker.workdir, &relative);
         let mut process = Command::new(program);
+        scrub_env(&mut process);
         process
             .args([
                 "exec", "-i", "-w", &workdir, container, "bash", "-lc", command,
@@ -670,6 +690,7 @@ async fn run_docker(
     args.push("-lc".to_string());
     args.push(command.to_string());
     let mut process = Command::new(program);
+    scrub_env(&mut process);
     process
         .args(&args)
         .stdin(Stdio::null())
@@ -685,16 +706,14 @@ async fn run_docker(
     finish_child(child, target, timeout, None).await
 }
 
-fn ssh_destination(config: &RemoteConfig) -> Result<String, RemoteError> {
-    let host = config
-        .ssh
+fn destination_for(ssh: &SshRemoteConfig) -> Result<String, RemoteError> {
+    let host = ssh
         .host
         .as_deref()
         .map(str::trim)
         .filter(|host| !host.is_empty())
         .ok_or_else(|| RemoteError::Invalid("remote.ssh.host is not configured".to_string()))?;
-    let user = config
-        .ssh
+    let user = ssh
         .user
         .as_deref()
         .map(str::trim)
@@ -705,17 +724,25 @@ fn ssh_destination(config: &RemoteConfig) -> Result<String, RemoteError> {
     })
 }
 
-fn ssh_base_args(config: &RemoteConfig) -> Vec<String> {
+fn ssh_base_args(ssh: &SshRemoteConfig, port_flag: &str) -> Vec<String> {
     let mut args: Vec<String> = Vec::new();
-    for option in &config.ssh.options {
+    for option in &ssh.options {
         args.push(option.clone());
     }
-    if let Some(port) = config.ssh.port {
-        args.push("-p".to_string());
+    let supplied = ssh.options.join(" ");
+    if !supplied.contains("BatchMode") {
+        args.push("-o".to_string());
+        args.push("BatchMode=yes".to_string());
+    }
+    if !supplied.contains("StrictHostKeyChecking") {
+        args.push("-o".to_string());
+        args.push("StrictHostKeyChecking=accept-new".to_string());
+    }
+    if let Some(port) = ssh.port {
+        args.push(port_flag.to_string());
         args.push(port.to_string());
     }
-    if let Some(identity) = config
-        .ssh
+    if let Some(identity) = ssh
         .identity
         .as_deref()
         .map(str::trim)
@@ -727,14 +754,102 @@ fn ssh_base_args(config: &RemoteConfig) -> Vec<String> {
     args
 }
 
+fn resolve_remote_path(ssh: &SshRemoteConfig, path: &str) -> String {
+    let path = path.trim();
+    if path.starts_with('/') {
+        return path.to_string();
+    }
+    let root = ssh.remote_root.trim();
+    let root = if root.is_empty() || root == "." {
+        return path.to_string();
+    } else {
+        root.trim_end_matches('/')
+    };
+    format!("{root}/{path}")
+}
+
+fn remote_spec(destination: &str, path: &str) -> String {
+    let needs_quote = path
+        .chars()
+        .any(|ch| ch.is_whitespace() || matches!(ch, '\'' | '"' | '$' | '`' | '\\'));
+    if needs_quote {
+        format!("{destination}:{}", shell_quote(path))
+    } else {
+        format!("{destination}:{path}")
+    }
+}
+
+fn scp_base_args(ssh: &SshRemoteConfig) -> Vec<String> {
+    ssh_base_args(ssh, "-P")
+}
+
+async fn run_scp(
+    ssh: &SshRemoteConfig,
+    source: &str,
+    target: &str,
+    timeout_ms: Option<u64>,
+) -> Result<RemoteRun, RemoteError> {
+    let timeout = timeout_ms.unwrap_or(ssh.timeout_ms);
+    let mut process = Command::new("scp");
+    process
+        .args(scp_base_args(ssh))
+        .arg("-r")
+        .arg(source)
+        .arg(target)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    let child = process.spawn().map_err(|err| spawn_error("scp", err))?;
+    finish_child(child, "ssh", timeout, None).await
+}
+
+pub async fn copy_to_remote(
+    config: &RemoteConfig,
+    local: &Path,
+    remote: &str,
+    timeout_ms: Option<u64>,
+) -> Result<RemoteRun, RemoteError> {
+    let ssh = config.active_ssh().map_err(RemoteError::Invalid)?;
+    let destination = destination_for(&ssh)?;
+    if !local.exists() {
+        return Err(RemoteError::Invalid(format!(
+            "local path `{}` does not exist",
+            local.display()
+        )));
+    }
+    let remote_path = resolve_remote_path(&ssh, remote);
+    let target = remote_spec(&destination, &remote_path);
+    run_scp(&ssh, &local.display().to_string(), &target, timeout_ms).await
+}
+
+pub async fn copy_from_remote(
+    config: &RemoteConfig,
+    remote: &str,
+    local: &Path,
+    timeout_ms: Option<u64>,
+) -> Result<RemoteRun, RemoteError> {
+    let ssh = config.active_ssh().map_err(RemoteError::Invalid)?;
+    let destination = destination_for(&ssh)?;
+    if let Some(parent) = local.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent).map_err(|err| RemoteError::Io(err.to_string()))?;
+        }
+    }
+    let remote_path = resolve_remote_path(&ssh, remote);
+    let source = remote_spec(&destination, &remote_path);
+    run_scp(&ssh, &source, &local.display().to_string(), timeout_ms).await
+}
+
 pub async fn sync_workspace(
     config: &RemoteConfig,
     workspace: &Path,
     timeout_ms: Option<u64>,
 ) -> Result<String, RemoteError> {
-    let destination = ssh_destination(config)?;
+    let ssh = config.active_ssh().map_err(RemoteError::Invalid)?;
+    let destination = destination_for(&ssh)?;
     let remote_root = {
-        let root = config.ssh.remote_root.trim();
+        let root = ssh.remote_root.trim();
         if root.is_empty() {
             "."
         } else {
@@ -754,7 +869,7 @@ pub async fn sync_workspace(
     );
     let transport = {
         let mut command = String::from("ssh");
-        for arg in ssh_base_args(config) {
+        for arg in ssh_base_args(&ssh, "-p") {
             command.push(' ');
             if is_safe_transport_arg(&arg) {
                 command.push_str(&arg);
@@ -764,8 +879,9 @@ pub async fn sync_workspace(
         }
         command
     };
-    let timeout = timeout_ms.unwrap_or(config.ssh.timeout_ms);
+    let timeout = timeout_ms.unwrap_or(ssh.timeout_ms);
     let mut process = Command::new("rsync");
+    scrub_env(&mut process);
     process
         .args(["-az", "--delete", "-e", &transport, &source, &remote_path])
         .stdin(Stdio::null())
@@ -794,15 +910,16 @@ async fn run_ssh(
     command: &str,
     timeout_ms: Option<u64>,
 ) -> Result<RemoteRun, RemoteError> {
-    let destination = ssh_destination(config)?;
-    let timeout = timeout_ms.unwrap_or(config.ssh.timeout_ms);
-    if config.ssh.sync {
+    let ssh = config.active_ssh().map_err(RemoteError::Invalid)?;
+    let destination = destination_for(&ssh)?;
+    let timeout = timeout_ms.unwrap_or(ssh.timeout_ms);
+    if ssh.sync {
         sync_workspace(config, workspace, Some(timeout)).await?;
     }
     let workspace = canonical(workspace);
     let relative = relative_cwd(&workspace, cwd);
     let remote_root = {
-        let root = config.ssh.remote_root.trim();
+        let root = ssh.remote_root.trim();
         if root.is_empty() {
             "."
         } else {
@@ -812,8 +929,9 @@ async fn run_ssh(
     let remote_dir = join_posix(remote_root, &relative);
     let remote_command = format!("cd {} && bash -s", shell_quote(&remote_dir));
     let mut process = Command::new("ssh");
+    scrub_env(&mut process);
     process
-        .args(ssh_base_args(config))
+        .args(ssh_base_args(&ssh, "-p"))
         .arg(&destination)
         .arg(&remote_command)
         .stdin(Stdio::piped())
@@ -982,6 +1100,37 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.to_string().contains("unknown target"));
+    }
+
+    #[tokio::test]
+    async fn local_commands_do_not_inherit_blocked_environment_variables() {
+        let root = temp_root("env-scrub");
+        std::env::set_var("TIPPLE_REMOTE_TEST_API_KEY", "sk-should-not-leak");
+        std::env::set_var("TIPPLE_REMOTE_TEST_PLAIN", "visible-value");
+        let run = run_command(
+            &RemoteConfig::default(),
+            Some("local"),
+            &root,
+            &root,
+            "env",
+            Some(5000),
+        )
+        .await
+        .unwrap();
+        assert!(!run.output.contains("sk-should-not-leak"), "{}", run.output);
+        assert!(
+            !run.output.contains("TIPPLE_REMOTE_TEST_API_KEY"),
+            "{}",
+            run.output
+        );
+        assert!(
+            run.output
+                .contains("TIPPLE_REMOTE_TEST_PLAIN=visible-value"),
+            "{}",
+            run.output
+        );
+        std::env::remove_var("TIPPLE_REMOTE_TEST_API_KEY");
+        std::env::remove_var("TIPPLE_REMOTE_TEST_PLAIN");
     }
 
     #[tokio::test]

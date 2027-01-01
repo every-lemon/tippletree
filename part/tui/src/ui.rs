@@ -1392,7 +1392,7 @@ fn draw_transcript(frame: &mut Frame, state: &mut TuiState, area: Rect) {
             " Find: {}▊  {}/{}  n/N next/prev · Esc close ",
             find.query, position, count
         );
-        let width = (bar.chars().count() as u16).min(inner.width);
+        let width = (display_width(&bar) as u16).min(inner.width);
         let bar_area = Rect::new(inner.x, inner.y + inner.height - 1, width, 1);
         frame.render_widget(Clear, bar_area);
         frame.render_widget(
@@ -5521,6 +5521,19 @@ mod tests {
         assert!(text.contains("Find: needle"));
         assert!(text.contains("1/2"));
         assert_eq!(state.find_matches.len(), 2);
+    }
+
+    #[test]
+    fn find_bar_sizes_itself_by_display_width() {
+        let mut state = TuiState::new();
+        state.had_user_message = true;
+        state.find = Some(crate::state::FindState {
+            query: "界界界".to_string(),
+            index: 0,
+            active: true,
+        });
+        let text = render(&mut state, 60, 20);
+        assert!(text.contains("Esc close"), "{text}");
     }
 
     #[test]
