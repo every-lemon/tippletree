@@ -93,9 +93,9 @@ pub use knowledge::{
     KnowledgeScope, KnowledgeStore,
 };
 pub use marketplace::{
-    find_entry, is_remote_source, load_index_file, local_index_path, parse_index, search_index,
-    validate_entry, validate_index, MarketplaceConfig, MarketplaceEntry, MarketplaceIndex,
-    MARKETPLACE_INDEX_VERSION, MARKETPLACE_KINDS,
+    compare_versions, find_entry, is_newer_version, is_remote_source, load_index_file,
+    local_index_path, parse_index, search_index, validate_entry, validate_index, MarketplaceConfig,
+    MarketplaceEntry, MarketplaceIndex, MARKETPLACE_INDEX_VERSION, MARKETPLACE_KINDS,
 };
 pub use memory::{MemoryEntry, MemoryError, MemoryPaths, MemoryResolver, MemoryScope, MemoryStore};
 
