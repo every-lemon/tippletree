@@ -8,6 +8,7 @@ pub mod errors;
 pub mod export_html;
 pub mod fileopen;
 pub mod git_panel;
+pub mod i18n;
 pub mod keymap;
 pub mod memory;
 pub mod mentions;

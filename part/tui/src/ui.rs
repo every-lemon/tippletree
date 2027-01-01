@@ -1493,7 +1493,7 @@ fn draw_composer(frame: &mut Frame, state: &TuiState, area: Rect) {
         }
         if text_line.is_empty() && state.input.is_empty() {
             spans.push(Span::styled(
-                "ask TippleTree…  / commands  @ files  Ctrl+V image",
+                state.language.t("composer.placeholder"),
                 Style::default().fg(theme.muted),
             ));
         } else {
@@ -1577,20 +1577,24 @@ fn draw_status_bar(frame: &mut Frame, state: &TuiState, area: Rect) {
         let pulse = state.pulse_phase();
         let glyph = if pulse > 0.66 { "◉" } else { "●" };
         (
-            format!(" {glyph} streaming{sep}"),
+            format!(" {glyph} {}{sep}", state.language.t("status.streaming")),
             fade_color(theme.accent, 0.55 + 0.45 * pulse),
         )
     } else if state.completion_active() {
         let progress = state.completion_progress();
         (
             format!(
-                " ✓ done {}  ",
+                " ✓ {} {}  ",
+                state.language.t("status.done"),
                 ["·", "✢", "✦", "✧"][(progress * 3.0) as usize % 4]
             ),
             fade_color(theme.success, 1.0 - progress * 0.6),
         )
     } else {
-        (format!(" ○ idle{sep}"), theme.foreground)
+        (
+            format!(" ○ {}{sep}", state.language.t("status.idle")),
+            theme.foreground,
+        )
     };
     let cost = state.cost_micros as f64 / 1_000_000.0;
     let right_segments = vec![
@@ -2618,7 +2622,7 @@ fn draw_session_picker(frame: &mut Frame, state: &TuiState, area: Rect) {
     let block = Block::bordered()
         .border_style(Style::default().fg(fade_color(theme.accent, progress)))
         .title(Span::styled(
-            " Sessions ",
+            state.language.t("overlay.sessions"),
             overlay_title_style(progress, theme.accent),
         ));
     let selected = state.session_picker_index();
@@ -2876,7 +2880,7 @@ fn draw_settings_overlay(frame: &mut Frame, state: &TuiState, area: Rect) {
     let block = Block::bordered()
         .border_style(Style::default().fg(fade_color(theme.accent, progress)))
         .title(Span::styled(
-            " Settings ",
+            state.language.t("overlay.settings"),
             overlay_title_style(progress, theme.accent),
         ));
     let rows = [
@@ -3775,7 +3779,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
         let block = Block::bordered()
             .border_style(Style::default().fg(fade_color(theme.accent, progress)))
             .title(Span::styled(
-                " Help ",
+                state.language.t("overlay.help"),
                 overlay_title_style(progress, theme.accent),
             ));
         let entries = [
@@ -3849,12 +3853,12 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
         let block = Block::bordered()
             .border_style(Style::default().fg(fade_color(theme.accent, progress)))
             .title(Span::styled(
-                " Permissions ",
+                state.language.t("overlay.permissions"),
                 overlay_title_style(progress, theme.accent),
             ));
         let mut lines: Vec<Line> = Vec::new();
         lines.push(Line::from(Span::styled(
-            "  config rules persist · session grants reset on a new session",
+            format!("  {}", state.language.t("overlay.permissions.hint")),
             Style::default().fg(theme.muted),
         )));
         lines.push(Line::from(Span::styled(
@@ -3939,7 +3943,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
         let block = Block::bordered()
             .border_style(Style::default().fg(fade_color(theme.accent, progress)))
             .title(Span::styled(
-                " Memory ",
+                state.language.t("overlay.memory"),
                 overlay_title_style(progress, theme.accent),
             ));
         let mut lines: Vec<Line> = Vec::new();
@@ -4047,7 +4051,11 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
         let block = Block::bordered()
             .border_style(Style::default().fg(fade_color(theme.accent, progress)))
             .title(Span::styled(
-                format!(" Theme editor — {} ", overlay.name),
+                format!(
+                    " {} — {} ",
+                    state.language.t("overlay.theme_editor"),
+                    overlay.name
+                ),
                 overlay_title_style(progress, theme.accent),
             ));
         let mut lines: Vec<Line> = Vec::new();
@@ -4154,7 +4162,7 @@ fn draw_overlays(frame: &mut Frame, state: &TuiState, area: Rect, rects: PaneRec
             let block = Block::bordered()
                 .border_style(Style::default().fg(fade_color(theme.accent, progress)))
                 .title(Span::styled(
-                    format!(" Image — {} ", overlay.name),
+                    format!(" {} — {} ", state.language.t("overlay.image"), overlay.name),
                     overlay_title_style(progress, theme.accent),
                 ));
             frame.render_widget(block, box_rect);
@@ -5661,6 +5669,16 @@ mod tests {
         state.image_overlay = None;
         let _ = render(&mut state, 120, 36);
         assert!(state.image_placement.is_none());
+    }
+
+    #[test]
+    fn language_setting_translates_status_and_placeholder() {
+        let mut state = TuiState::new();
+        state.language = crate::i18n::Language::Es;
+        let text = render(&mut state, 120, 30);
+        assert!(text.contains("inactivo"));
+        assert!(text.contains("pregunta a TippleTree"));
+        assert!(!text.contains("ask TippleTree"));
     }
 
     #[test]
