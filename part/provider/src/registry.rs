@@ -304,6 +304,7 @@ mod tests {
             mcp: Default::default(),
             compaction: Default::default(),
             subagents: Default::default(),
+            teams: Default::default(),
             hooks: Default::default(),
             review: Default::default(),
             safeguard: Default::default(),
