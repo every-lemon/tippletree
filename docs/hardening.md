@@ -34,6 +34,7 @@ Long-session resource growth is checked by a scheduled workflow:
 - The browser DevTools websocket client caps a single frame and the reassembled message across continuation frames at 64 MiB, and each DevTools call runs against the tool timeout (`timeout_ms`, default 15 s, max 120 s) so an unresponsive page cannot hang a tool call.
 - Update downloads stream in chunks, stop with an error past 128 MiB, and carry a 120 second request timeout instead of buffering the whole asset with no limit.
 - Tool output, file reads, image reads, update downloads, and provider response decoding keep their existing explicit input and output caps.
+- Every tool call is validated against the tool's own JSON schema before permissions are checked or the tool runs: missing required arguments, arguments of the wrong type, values outside a declared `enum`, unknown arguments (unless the schema allows extra properties), strings over 1 MiB, and nesting past 24 levels are rejected with an `invalid arguments for <tool>: ...` error that names the offending argument.
 
 ## Reviewed panic-capable sites
 

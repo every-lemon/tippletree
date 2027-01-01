@@ -12,6 +12,7 @@ pub mod ci_watch;
 pub mod code_index;
 pub mod commit;
 pub mod commit_style;
+pub mod conflicts;
 pub mod container;
 pub mod conventions;
 pub mod custom;
@@ -61,6 +62,7 @@ pub mod types;
 pub mod undo_tree;
 pub mod upgrades;
 pub mod util;
+pub mod validation;
 pub mod wasm_plugin;
 
 pub use auto_pr::{
