@@ -46,6 +46,17 @@ pub struct TriageReport {
 }
 
 fn stem(word: &str) -> String {
+    if word.len() > 4 && word.ends_with("es") {
+        let prefix = &word[..word.len() - 2];
+        if prefix.ends_with('s')
+            || prefix.ends_with('x')
+            || prefix.ends_with('z')
+            || prefix.ends_with("ch")
+            || prefix.ends_with("sh")
+        {
+            return prefix.to_string();
+        }
+    }
     if word.len() > 4 && word.ends_with('s') && !word.ends_with("ss") {
         word[..word.len() - 1].to_string()
     } else {
