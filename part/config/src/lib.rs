@@ -680,6 +680,7 @@ impl PolicyPreset {
 #[serde(default)]
 pub struct PolicyConfig {
     pub preset: PolicyPreset,
+    pub rules: BTreeMap<String, BTreeMap<String, Permission>>,
 }
 
 impl PolicyConfig {
@@ -2211,6 +2212,28 @@ mod tests {
         assert_eq!(parsed.audit.path.as_deref(), Some("/tmp/audit.jsonl"));
         assert_eq!(PolicyPreset::parse("YOLO"), Some(PolicyPreset::Yolo));
         assert_eq!(PolicyPreset::parse("bogus"), None);
+    }
+
+    #[test]
+    fn permission_policy_rules_parse() {
+        assert!(Config::default().policy.rules.is_empty());
+        let parsed = parse(
+            "[policy]\npreset = \"balanced\"\n\n[policy.rules.read]\n\"**/.env*\" = \"deny\"\n\n[policy.rules.write]\n\"src/**\" = \"allow\"\n\n[policy.rules.exec]\n\"git push *\" = \"deny\"\n\"cargo *\" = \"allow\"\n",
+            std::path::Path::new("test.toml"),
+        )
+        .unwrap();
+        assert_eq!(
+            parsed.policy.rules.get("read").unwrap().get("**/.env*"),
+            Some(&Permission::Deny)
+        );
+        assert_eq!(
+            parsed.policy.rules.get("write").unwrap().get("src/**"),
+            Some(&Permission::Allow)
+        );
+        let exec = parsed.policy.rules.get("exec").unwrap();
+        assert_eq!(exec.get("git push *"), Some(&Permission::Deny));
+        assert_eq!(exec.get("cargo *"), Some(&Permission::Allow));
+        assert_eq!(parsed.policy.preset, PolicyPreset::Balanced);
     }
 
     #[test]

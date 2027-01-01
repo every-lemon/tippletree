@@ -378,6 +378,28 @@ pub fn validate_config(
         }
     }
 
+    for (action, rules) in &config.policy.rules {
+        let key = format!("policy.rules.{action}");
+        if !matches!(action.as_str(), "read" | "write" | "exec") {
+            issues.push(ConfigIssue::error(
+                key.clone(),
+                format!("unknown action `{action}` (use read, write, or exec)"),
+            ));
+        }
+        for pattern in rules.keys() {
+            if pattern.trim().is_empty() {
+                issues.push(ConfigIssue::error(key.clone(), "empty glob pattern"));
+                continue;
+            }
+            if let Err(err) = Pattern::new(pattern) {
+                issues.push(ConfigIssue::error(
+                    key.clone(),
+                    format!("invalid glob pattern `{pattern}`: {err}"),
+                ));
+            }
+        }
+    }
+
     for (index, entry) in config.tools.diagnostics.entries.iter().enumerate() {
         let key = format!("tools.diagnostics.entries[{index}].glob");
         if entry.glob.trim().is_empty() {
@@ -1559,6 +1581,7 @@ pub fn profile_command(action: Option<ProfileAction>) -> Output {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
     use tipple_config::McpServerConfig;
     use tipple_provider::known_providers;
 
@@ -1645,6 +1668,36 @@ mod tests {
         assert!(joined.contains("error: general.update_channel:"));
         assert!(joined.contains("error: general.editor: editor program"));
         assert!(has_errors(&issues));
+    }
+
+    #[test]
+    fn validation_checks_permission_policy_rules() {
+        let mut config = Config::default();
+        config.policy.rules.insert(
+            "read".to_string(),
+            BTreeMap::from([("[bad".to_string(), tipple_config::Permission::Deny)]),
+        );
+        config.policy.rules.insert(
+            "network".to_string(),
+            BTreeMap::from([("example.com".to_string(), tipple_config::Permission::Deny)]),
+        );
+        let issues = validate_config(&config, THEMES, known_providers(), &providers_ok);
+        let joined = issues
+            .iter()
+            .map(|issue| format!("{}: {}", issue.key, issue.message))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(joined.contains("policy.rules.read: invalid glob pattern"));
+        assert!(joined.contains("policy.rules.network: unknown action `network`"));
+        let mut valid = Config::default();
+        valid.policy.rules.insert(
+            "exec".to_string(),
+            BTreeMap::from([("git push *".to_string(), tipple_config::Permission::Deny)]),
+        );
+        let issues = validate_config(&valid, THEMES, known_providers(), &providers_ok);
+        assert!(!issues
+            .iter()
+            .any(|issue| issue.message.contains("policy.rules")));
     }
 
     #[test]

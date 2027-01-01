@@ -6,6 +6,7 @@ use serde_json::Value;
 use tipple_config::{Config, Permission};
 
 use crate::error::SandboxError;
+use crate::policy::{action_for_tool, ActionKind, PermissionPolicy, PolicyEvaluation};
 use crate::types::{Decision, PathMode, ResourceLimits, Rule, WebPolicy};
 
 #[derive(Debug)]
@@ -17,6 +18,7 @@ pub struct Sandbox {
     permissions: RwLock<BTreeMap<String, Permission>>,
     default_permission: RwLock<Permission>,
     rules: Vec<Rule>,
+    policy: PermissionPolicy,
     grants: Mutex<Vec<Rule>>,
     limits: ResourceLimits,
     ask_as_deny: bool,
@@ -35,6 +37,7 @@ impl Sandbox {
             permissions: RwLock::new(BTreeMap::new()),
             default_permission: RwLock::new(Permission::Ask),
             rules: Vec::new(),
+            policy: PermissionPolicy::new(),
             grants: Mutex::new(Vec::new()),
             limits: ResourceLimits::default(),
             ask_as_deny: false,
@@ -52,6 +55,7 @@ impl Sandbox {
             permissions: RwLock::new(self.permissions.read().unwrap().clone()),
             default_permission: RwLock::new(*self.default_permission.read().unwrap()),
             rules: self.rules.clone(),
+            policy: self.policy.clone(),
             grants: Mutex::new(self.grants.lock().unwrap().clone()),
             limits: self.limits,
             ask_as_deny: true,
@@ -88,6 +92,7 @@ impl Sandbox {
             }
         }
         sandbox.rules = rules;
+        sandbox.policy = PermissionPolicy::from_config(&config.policy.rules);
         sandbox.safe_mode = config.safe_mode.enabled;
         sandbox
     }
@@ -162,6 +167,18 @@ impl Sandbox {
         &self.rules
     }
 
+    pub fn policy(&self) -> &PermissionPolicy {
+        &self.policy
+    }
+
+    pub fn check_policy(&self, action: ActionKind, target: &str) -> PolicyEvaluation {
+        let candidates = match action {
+            ActionKind::Exec => vec![target.to_string()],
+            ActionKind::Read | ActionKind::Write => path_candidates(target, &self.workspace_root),
+        };
+        self.policy.evaluate(action, &candidates)
+    }
+
     pub fn grant(&self, tool: impl Into<String>, pattern: impl Into<String>) {
         self.grants.lock().unwrap().push(Rule {
             tool: tool.into(),
@@ -191,10 +208,26 @@ impl Sandbox {
             return Decision::Deny;
         }
         let candidates = argument_candidates(tool, args, &self.workspace_root);
+        let policy_evaluation = action_for_tool(tool)
+            .filter(|_| !self.policy.is_empty())
+            .map(|action| self.policy.evaluate(action, &candidates));
+        if let Some(evaluation) = &policy_evaluation {
+            if evaluation.is_denied() {
+                return Decision::Deny;
+            }
+        }
         let best = self.best_matching_rule(tool, &candidates);
         if let Some(rule) = &best {
             if rule.decision == Decision::Deny {
                 return Decision::Deny;
+            }
+        }
+        if let Some(evaluation) = &policy_evaluation {
+            if let Some(decision) = evaluation.decision {
+                if self.ask_as_deny && decision == Decision::Ask {
+                    return Decision::Deny;
+                }
+                return decision;
             }
         }
         let granted = self
@@ -756,6 +789,25 @@ fn argument_candidates(tool: &str, args: &Value, workspace_root: &Path) -> Vec<S
                 candidates.push(pattern.to_string());
             }
         }
+        "apply_patch" => {
+            if let Some(patch) = args.get("patch").and_then(Value::as_str) {
+                for line in patch.lines() {
+                    let raw = line
+                        .strip_prefix("+++ ")
+                        .or_else(|| line.strip_prefix("--- "));
+                    let Some(raw) = raw else { continue };
+                    let path = raw.split('\t').next().unwrap_or(raw).trim();
+                    let path = path
+                        .strip_prefix("a/")
+                        .or_else(|| path.strip_prefix("b/"))
+                        .unwrap_or(path);
+                    if path.is_empty() || path == "/dev/null" {
+                        continue;
+                    }
+                    candidates.extend(path_candidates(path, workspace_root));
+                }
+            }
+        }
         _ => {}
     }
     if candidates.is_empty() {
@@ -1314,5 +1366,149 @@ mod tests {
             sandbox.resolve("web_fetch", &json!({"url": "https://example.com"})),
             Decision::Allow
         );
+    }
+
+    #[test]
+    fn permission_policy_denies_paths_and_commands_and_wins_over_allow() {
+        let mut config = Config::default();
+        config.policy.rules.insert(
+            "read".to_string(),
+            [("**/.env*".to_string(), Permission::Deny)]
+                .into_iter()
+                .collect(),
+        );
+        config.policy.rules.insert(
+            "write".to_string(),
+            [("src/**".to_string(), Permission::Allow)]
+                .into_iter()
+                .collect(),
+        );
+        config.policy.rules.insert(
+            "exec".to_string(),
+            [
+                ("git push *".to_string(), Permission::Deny),
+                ("git *".to_string(), Permission::Allow),
+            ]
+            .into_iter()
+            .collect(),
+        );
+        config.tools.rules.insert(
+            "shell".to_string(),
+            [("git *".to_string(), Permission::Allow)]
+                .into_iter()
+                .collect(),
+        );
+        let dir = TempDir::new("policy-deny");
+        let sandbox = Sandbox::from_config(&config, &dir.path);
+        assert_eq!(
+            sandbox.resolve("read", &json!({"path": ".env"})),
+            Decision::Deny
+        );
+        assert_eq!(
+            sandbox.resolve("read", &json!({"path": "config/.env.local"})),
+            Decision::Deny
+        );
+        assert_eq!(
+            sandbox.resolve("write", &json!({"path": "src/main.rs"})),
+            Decision::Allow
+        );
+        assert_eq!(
+            sandbox.resolve("shell", &json!({"command": "git push origin main"})),
+            Decision::Deny
+        );
+        assert_eq!(
+            sandbox.resolve("shell", &json!({"command": "git status"})),
+            Decision::Allow
+        );
+        let child = sandbox.subagent_view();
+        assert_eq!(
+            child.resolve("read", &json!({"path": ".env"})),
+            Decision::Deny
+        );
+    }
+
+    #[test]
+    fn permission_policy_allow_and_ask_override_tool_defaults() {
+        let mut config = Config::default();
+        config.tools.default = Permission::Ask;
+        config.policy.rules.insert(
+            "exec".to_string(),
+            [
+                ("cargo test*".to_string(), Permission::Allow),
+                ("cargo publish *".to_string(), Permission::Ask),
+            ]
+            .into_iter()
+            .collect(),
+        );
+        let dir = TempDir::new("policy-allow");
+        let sandbox = Sandbox::from_config(&config, &dir.path);
+        assert_eq!(
+            sandbox.resolve("shell", &json!({"command": "cargo test --workspace"})),
+            Decision::Allow
+        );
+        assert_eq!(
+            sandbox.resolve("shell", &json!({"command": "cargo publish crate"})),
+            Decision::Ask
+        );
+        let child = sandbox.subagent_view();
+        assert_eq!(
+            child.resolve("shell", &json!({"command": "cargo test --workspace"})),
+            Decision::Allow
+        );
+        assert_eq!(
+            child.resolve("shell", &json!({"command": "cargo publish crate"})),
+            Decision::Deny
+        );
+    }
+
+    #[test]
+    fn permission_policy_checks_apply_patch_paths() {
+        let mut config = Config::default();
+        config.tools.default = Permission::Allow;
+        config.policy.rules.insert(
+            "write".to_string(),
+            [("**/.env*".to_string(), Permission::Deny)]
+                .into_iter()
+                .collect(),
+        );
+        let dir = TempDir::new("policy-patch");
+        let sandbox = Sandbox::from_config(&config, &dir.path);
+        let patch = "--- a/.env\n+++ b/.env\n@@ -1,1 +1,1 @@\n-OLD=1\n+NEW=2\n";
+        assert_eq!(
+            sandbox.resolve("apply_patch", &json!({"patch": patch})),
+            Decision::Deny
+        );
+        let safe_patch = "--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1,1 +1,1 @@\n-a\n+b\n";
+        assert_eq!(
+            sandbox.resolve("apply_patch", &json!({"patch": safe_patch})),
+            Decision::Allow
+        );
+    }
+
+    #[test]
+    fn check_policy_explains_outcome_and_candidates() {
+        let mut config = Config::default();
+        config.policy.rules.insert(
+            "read".to_string(),
+            [("**/.env*".to_string(), Permission::Deny)]
+                .into_iter()
+                .collect(),
+        );
+        let dir = TempDir::new("policy-check");
+        let sandbox = Sandbox::from_config(&config, &dir.path);
+        let evaluation = sandbox.check_policy(ActionKind::Read, ".env");
+        assert!(evaluation.is_denied());
+        let primary = evaluation.primary().unwrap();
+        assert_eq!(primary.pattern, "**/.env*");
+        assert!(evaluation.reason.contains("blocked by policy rule"));
+        assert!(evaluation.candidates.iter().any(|value| value == ".env"));
+        assert!(evaluation
+            .candidates
+            .iter()
+            .any(|value| value.ends_with(".env") && value.starts_with('/')));
+        let unmatched = sandbox.check_policy(ActionKind::Exec, "ls");
+        assert_eq!(unmatched.decision, None);
+        assert!(unmatched.primary().is_none());
+        assert!(unmatched.reason.contains("no exec policy rule"));
     }
 }

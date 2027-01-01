@@ -13,6 +13,11 @@ First release of TippleTree, a terminal coding agent.
 
 ### CLI
 
+- Permission policies as code: `[policy.rules]` allow/deny globs for read, write,
+  and exec actions evaluated on every path and command tool call with deny
+  winning over allow, plus `tipple policy check <action> <target>` for dry-run
+  explanations that name the matched rule and `tipple policy rules` to list the
+  configured rules.
 - Model routing policies: `[routing]` tiers select `model`, `provider`, `reasoning_effort`, and fallback chains by role (`[routing.role_tiers]`), per-tool override (`[routing.tool_tiers]`), role `tier`, or `routing.default_tier`; tier requirements (`max_input_cost_per_million`, `max_output_cost_per_million`, `min_context_window`, `require_tools`, `require_images`) skip unsupported routes with recorded reasons; `tipple models routes` / `tipple models --routes` prints the resolved chains and why each route was chosen.
 - Multi-repo orchestration: `tipple multi "<prompt>" [--repo <path>]... [--no-pr] [--json]` runs `tipple run` in every repository (from `[multi_repo] repos` or `--repo`), opens a pull request in each with `tipple pr`, and rewrites each body with a `### Linked pull requests` list naming the others through `gh pr edit`; `[multi_repo]` config holds `repos` and `base`.
 - Prompt snippet library: built-in `explain`, `review`, `tests`, `refactor`, and `commit` snippets plus user snippets from `$XDG_CONFIG_HOME/tippletree/snippets/*.md` and `.tippletree/snippets/*.md` (project overrides global/built-in), with `$ARGUMENTS` expansion, `tipple snippets list|show`, and chat/TUI `/snippet <name> [args]`.

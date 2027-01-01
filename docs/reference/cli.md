@@ -1354,6 +1354,28 @@ Check a shell command or URL for an outbound data transfer
 | `--url <URL>` | Classify a URL fetch instead of a shell command |  |
 | `--json` | Emit the decision as JSON |  |
 
+## `tipple policy`
+
+Evaluate declarative read, write, and exec permission rules
+
+### `tipple policy check`
+
+Dry-run a read, write, or exec action and explain which rule matched
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `<ACTION>` | Action to test: read, write, or exec |  |
+| `<TARGET>...` | Path or command to test |  |
+| `--json` | Emit the evaluation as JSON |  |
+
+### `tipple policy rules`
+
+List the configured permission rules
+
+| Flag | Description | Default |
+| --- | --- | --- |
+| `--json` | Emit the rules as JSON |  |
+
 ## `tipple team`
 
 List and inspect configured agent teams

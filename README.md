@@ -121,6 +121,7 @@ writes `config.toml` for you.
 | `tipple eval suites` / `tipple eval run <suite>` | Run prompt/eval regression suites (built-in `core`, `prompts`, or project `.tippletree/evals/*.toml`) in isolated workspaces with file, output, and command checks |
 | `tipple jobs list\|show <id>\|attach <id>\|kill <id>` | Manage background shell jobs that outlive a turn (registry in the state dir, output tailing, follow, kill) |
 | `tipple safeguard status\|check\|log\|egress check` | Inspect the built-in Safeguard policy, classify a command or prompt, check outbound network egress, and read the audit log |
+| `tipple policy check <read\|write\|exec> <target>` / `tipple policy rules` | Evaluate declarative per-path and per-command allow/deny rules, explain which rule matched, and list configured rules |
 | `tipple audit-log [--tail N] [--tool <name>] [--json]` | Read the tool-call audit log (decisions `allow`/`ask`/`deny`, session, arguments, denial reason) written by `[audit]` |
 | `tipple team list\|show <name>` | List configured `[teams.<name>]` rosters and members, or show one team's members, agent types, models, and turn budgets |
 | `tipple swarm board\|add\|claim\|done\|release\|next\|queue\|push\|merge\|cancel` | Shared task board and FIFO merge queue for parallel agents; `merge` lands queued branches in order and records conflicts |
@@ -180,6 +181,10 @@ writes `config.toml` for you.
 - Policy presets (`strict` / `balanced` / `yolo`) that set a baseline for tool
   permissions, Safeguard mode, subagents, and auto-PR, plus a JSONL tool-call
   audit log (`tipple audit-log`); see [docs/policy.md](docs/policy.md).
+- Permission policies as code: `[policy.rules]` allow/deny globs for read,
+  write, and exec actions evaluated on every tool call (deny wins over allow),
+  with a dry-run `tipple policy check <action> <target>` that explains the
+  outcome and names the matched rule; see [docs/policy.md](docs/policy.md).
 - Watch mode: `tipple watch <command>` (for example `tipple watch cargo test -p foo`)
   re-runs a failing command, hands the failure tail to the agent or a `--fix`
   shell command, and repeats until it passes; see [docs/watch.md](docs/watch.md).

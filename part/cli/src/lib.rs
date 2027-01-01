@@ -22,6 +22,7 @@ pub mod man;
 pub mod mcp_commands;
 pub mod multi_commands;
 pub mod notify;
+pub mod policy_commands;
 pub mod run;
 pub mod safeguard_commands;
 pub mod snippet_commands;
@@ -1845,6 +1846,8 @@ pub enum Command {
     Hotspots(HotspotsArgs),
     #[command(about = "Inspect the safeguard policy, check text, and read its audit log")]
     Safeguard(SafeguardArgs),
+    #[command(about = "Evaluate declarative read, write, and exec permission rules")]
+    Policy(PolicyArgs),
     #[command(about = "List and inspect configured agent teams")]
     Team(TeamArgs),
     #[command(about = "List, show, or run environment recipes from .tippletree/env.md")]
@@ -2297,6 +2300,35 @@ pub enum TeamAction {
     Show {
         #[arg(help = "Team name")]
         name: String,
+    },
+}
+
+#[derive(Args, Debug)]
+pub struct PolicyArgs {
+    #[command(subcommand)]
+    pub action: Option<PolicyAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum PolicyAction {
+    #[command(about = "Dry-run a read, write, or exec action and explain which rule matched")]
+    Check {
+        #[arg(help = "Action to test: read, write, or exec")]
+        action: String,
+        #[arg(
+            trailing_var_arg = true,
+            allow_hyphen_values = true,
+            required = true,
+            help = "Path or command to test"
+        )]
+        target: Vec<String>,
+        #[arg(long, help = "Emit the evaluation as JSON")]
+        json: bool,
+    },
+    #[command(about = "List the configured permission rules")]
+    Rules {
+        #[arg(long, help = "Emit the rules as JSON")]
+        json: bool,
     },
 }
 
@@ -7767,6 +7799,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Impact(args)) => impact_command(args, cli.cwd.clone()),
         Some(Command::Hotspots(args)) => hotspots_command(args, cli.cwd.clone()),
         Some(Command::Safeguard(args)) => safeguard_commands::safeguard_command(args),
+        Some(Command::Policy(args)) => policy_commands::policy_command(args, cli.cwd.clone()),
         Some(Command::AuditLog(args)) => audit_commands::audit_command(args),
         Some(Command::Watch(args)) => watch_commands::watch_command(args),
         Some(Command::Swarm(args)) => swarm_commands::swarm_command(args, cli.cwd.as_deref()),

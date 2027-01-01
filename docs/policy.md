@@ -58,3 +58,53 @@ The file is append-only JSON lines, so it can be tailed or shipped to
 whatever log pipeline you already have. Secrets are not filtered out of
 argument summaries beyond the 240-character truncation, so keep the default
 path inside the state directory.
+
+## Permission policies as code
+
+`[policy.rules]` adds declarative glob rules for `read`, `write`, and `exec`
+actions. They are evaluated on every read, write, edit, apply_patch, glob,
+grep, read_image, and shell tool call, after the hard safety checks and before
+the older `[tools.rules]` patterns. A configured rule that matches overrides
+the tool's default permission.
+
+```toml
+[policy.rules.read]
+"**/.env*" = "deny"
+"src/**" = "allow"
+
+[policy.rules.write]
+"src/generated/**" = "deny"
+
+[policy.rules.exec]
+"git push *" = "deny"
+"cargo test*" = "allow"
+```
+
+- Path rules (`read`, `write`) match the path as typed, the normalized absolute
+  path, and the workspace-relative path. A leading `**/` also matches files at
+  the workspace root, so `**/.env*` blocks `.env` and `config/.env`.
+- Command rules (`exec`) match the full shell command string.
+- `decision` is `allow`, `ask`, or `deny` (`ask` pauses for approval, and in
+  subagents where asking is disabled it becomes `deny`).
+- Deny always wins over allow when several rules match; ask outranks allow, and
+  the most specific pattern breaks ties within one decision.
+- Rules are pure data, so the evaluator (`PermissionPolicy`) is unit-tested in
+  isolation for precedence, path normalization, and command matching.
+
+### Dry-run checks
+
+Explain exactly what would happen to an action before running it:
+
+```sh
+tipple policy check read .env
+tipple policy check exec 'git push origin main'
+tipple policy check --json write src/lib.rs
+tipple policy rules
+```
+
+`policy check` prints the action, target, outcome (`allowed`, `blocked`,
+`requires confirmation`, or `no rule matched`), the matched rule with its
+decision, every additional matching rule, and a plain-language reason. Denied
+checks exit with status 1 so they can gate scripts.
+
+Validate globs and action names with `tipple config validate`.
