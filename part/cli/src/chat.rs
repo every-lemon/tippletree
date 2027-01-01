@@ -22,6 +22,7 @@ Commands:
   /model <name>   switch model
   /agent <name>   switch agent (general, plan, explore, or custom)
   /compact        compact conversation history
+  /git <cmd>      git status/stage/unstage/discard/commit/branch/stash/fetch/pull/push/pr/log/blame/conflicts
   /sessions       list saved sessions
   /subagents      list child sessions spawned from this session
   /resume <id>    continue a saved session
@@ -43,6 +44,7 @@ pub enum ChatCommand {
     Model(Option<String>),
     Agent(Option<String>),
     Compact,
+    Git(Option<String>),
     Sessions,
     Subagents,
     Resume(Option<String>),
@@ -72,6 +74,7 @@ pub fn parse_chat_input(input: &str) -> ChatCommand {
         "model" => ChatCommand::Model(arg),
         "agent" => ChatCommand::Agent(arg),
         "compact" => ChatCommand::Compact,
+        "git" => ChatCommand::Git(arg),
         "sessions" => ChatCommand::Sessions,
         "subagent" | "subagents" => ChatCommand::Subagents,
         "resume" => ChatCommand::Resume(arg),
@@ -440,6 +443,185 @@ impl ChatRuntime {
         }
     }
 
+    fn git_command<W: Write, E: Write>(&self, raw: &str, out: &mut W, err: &mut E) {
+        use tipple_tools::git_ops;
+        let tokens: Vec<&str> = raw.split_whitespace().collect();
+        let command = tokens.first().copied().unwrap_or("status");
+        let rest: Vec<String> = tokens.iter().skip(1).map(|value| value.to_string()).collect();
+        let sanitized: Vec<String> = rest.iter().filter(|value| *value != "--yes").cloned().collect();
+        if git_ops::discover_repo(&self.cwd).is_none() {
+            let _ = writeln!(err, "no git repository in {}", self.cwd.display());
+            return;
+        }
+        let result: Result<String, String> = match command {
+            "status" => git_ops::status(&self.cwd).map(|report| {
+                let branch = report.branch.unwrap_or_else(|| "detached".to_string());
+                let mut out = format!(
+                    "{branch} · {} staged, {} unstaged, {} untracked\n",
+                    report.staged, report.unstaged, report.untracked
+                );
+                for entry in report.entries {
+                    out.push_str(&format!(" {} {}\n", entry.status, entry.path));
+                }
+                out
+            }),
+            "stage" | "add" => {
+                if sanitized.len() >= 3 && sanitized[0] == "-p" {
+                    let line = sanitized.get(3).and_then(|value| value.parse::<usize>().ok());
+                    git_ops::stage_hunk(
+                        &self.cwd,
+                        &sanitized[1],
+                        sanitized[2].parse::<usize>().unwrap_or(0),
+                        line,
+                    )
+                } else {
+                    git_ops::stage_paths(&self.cwd, &sanitized)
+                }
+            }
+            "unstage" | "reset" => git_ops::unstage_paths(&self.cwd, &sanitized),
+            "discard" | "revert" => {
+                let confirmed = rest.iter().any(|value| value == "--yes");
+                if !confirmed {
+                    Err("discard requires --yes to confirm".to_string())
+                } else {
+                    git_ops::discard_paths(&self.cwd, &sanitized)
+                }
+            }
+            "commit" => {
+                let amend = sanitized.iter().any(|value| value == "--amend");
+                let staged_only = sanitized.iter().any(|value| value == "--staged-only");
+                let message_parts: Vec<String> = sanitized
+                    .iter()
+                    .filter(|value| !matches!(value.as_str(), "--amend" | "--staged-only" | "-m"))
+                    .cloned()
+                    .collect();
+                let message = if message_parts.is_empty() {
+                    git_ops::status(&self.cwd)
+                        .map(|report| git_ops::suggest_commit_message(&report.entries, amend))
+                        .unwrap_or_else(|_| "Updated workspace".to_string())
+                } else {
+                    message_parts.join(" ")
+                };
+                git_ops::commit(&self.cwd, &message, amend, staged_only)
+                    .map(|output| format!("commit: {message}\n{output}"))
+            }
+            "branch" | "branches" => {
+                if sanitized.is_empty() {
+                    git_ops::branches(&self.cwd).map(|branches| {
+                        let mut out = String::new();
+                        for branch in branches {
+                            let marker = if branch.current { "*" } else { " " };
+                            let track = if branch.ahead > 0 || branch.behind > 0 {
+                                format!(" ↑{} ↓{}", branch.ahead, branch.behind)
+                            } else {
+                                String::new()
+                            };
+                            out.push_str(&format!("{marker} {}{track}\n", branch.name));
+                        }
+                        out
+                    })
+                } else {
+                    match sanitized[0].as_str() {
+                        "checkout" | "switch" => sanitized
+                            .get(1)
+                            .ok_or_else(|| "usage: /git branch checkout <name>".to_string())
+                            .and_then(|name| git_ops::checkout_branch(&self.cwd, name)),
+                        "create" => sanitized
+                            .get(1)
+                            .ok_or_else(|| "usage: /git branch create <name>".to_string())
+                            .and_then(|name| git_ops::create_branch(&self.cwd, name)),
+                        "delete" => sanitized
+                            .get(1)
+                            .ok_or_else(|| "usage: /git branch delete <name>".to_string())
+                            .and_then(|name| git_ops::delete_branch(&self.cwd, name, false)),
+                        name => git_ops::checkout_branch(&self.cwd, name),
+                    }
+                }
+            }
+            "stash" => match sanitized.first().map(String::as_str) {
+                None | Some("list") => git_ops::stash_list(&self.cwd).map(|stashes| {
+                    if stashes.is_empty() {
+                        "no stashes\n".to_string()
+                    } else {
+                        stashes
+                            .iter()
+                            .map(|stash| format!("stash@{{{}}}: {}\n", stash.index, stash.message))
+                            .collect()
+                    }
+                }),
+                Some("push") => {
+                    let message = sanitized.get(1).cloned();
+                    git_ops::stash_push(&self.cwd, message.as_deref())
+                }
+                Some("pop") => git_ops::stash_pop(&self.cwd),
+                Some("apply") => git_ops::stash_apply(
+                    &self.cwd,
+                    sanitized.get(1).and_then(|value| value.parse().ok()).unwrap_or(0),
+                ),
+                Some("drop") => git_ops::stash_drop(
+                    &self.cwd,
+                    sanitized.get(1).and_then(|value| value.parse().ok()).unwrap_or(0),
+                ),
+                Some(other) => Err(format!("unknown stash subcommand: {other}")),
+            },
+            "fetch" => git_ops::fetch(&self.cwd),
+            "pull" => git_ops::pull(&self.cwd),
+            "push" => git_ops::push(&self.cwd),
+            "pr" => git_ops::create_pr(&self.cwd),
+            "log" => {
+                let limit = sanitized.first().and_then(|value| value.parse().ok()).unwrap_or(10);
+                git_ops::log_list(&self.cwd, limit).map(|commits| {
+                    commits
+                        .into_iter()
+                        .map(|commit| format!("{} {} — {}\n", &commit.hash[..7.min(commit.hash.len())], commit.subject, commit.author))
+                        .collect()
+                })
+            }
+            "blame" => sanitized
+                .first()
+                .ok_or_else(|| "usage: /git blame <path>".to_string())
+                .and_then(|path| {
+                    git_ops::blame(&self.cwd, path, None, None).map(|lines| {
+                        lines
+                            .into_iter()
+                            .map(|line| format!("{} {} {}: {}\n", &line.hash[..7.min(line.hash.len())], line.author, line.line, line.text))
+                            .collect()
+                    })
+                }),
+            "conflicts" => {
+                let report = git_ops::conflict_report(&self.cwd);
+                let mut text = String::new();
+                if let Some(operation) = report.operation {
+                    text.push_str(&format!("operation: {operation}\n"));
+                }
+                if report.conflicts.is_empty() {
+                    text.push_str("no conflicts\n");
+                } else {
+                    for path in report.conflicts {
+                        text.push_str(&format!(" {path}\n"));
+                    }
+                }
+                Ok(text)
+            }
+            "resolve" => match (sanitized.first(), sanitized.get(1)) {
+                (Some(side), Some(path)) => git_ops::resolve_conflict(&self.cwd, path, side),
+                _ => Err("usage: /git resolve <ours|theirs> <path>".to_string()),
+            },
+            other => Err(format!("unknown git subcommand: {other}")),
+        };
+        match result {
+            Ok(text) => {
+                let _ = write!(out, "{text}");
+                if !text.ends_with('\n') {
+                    let _ = writeln!(out);
+                }
+            }
+            Err(error) => {
+                let _ = writeln!(err, "git error: {error}");
+            }
+        }
+    }
+
     async fn handle_command<W: Write, E: Write>(
         &mut self,
         command: ChatCommand,
@@ -479,6 +661,10 @@ impl ChatRuntime {
             }
             ChatCommand::Compact => {
                 self.compact(out, err).await;
+                true
+            }
+            ChatCommand::Git(args) => {
+                self.git_command(args.as_deref().unwrap_or("status"), out, err);
                 true
             }
             ChatCommand::Sessions => {
@@ -823,6 +1009,47 @@ mod tests {
         assert!(text.contains("hunk 1/2"));
         assert!(text.contains("-b"));
         assert!(text.contains("+B"));
+    }
+
+    #[test]
+    fn git_slash_commands_stage_commit_and_create_branch() {
+        let (mut runtime, dir) = test_runtime("unused");
+        let repo = dir.join("repo");
+        std::fs::create_dir_all(&repo).unwrap();
+        let git = |args: &[&str]| {
+            let output = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "git {:?} failed", args);
+        };
+        git(&["init", "-q"]);
+        git(&["config", "user.email", "test@example.com"]);
+        git(&["config", "user.name", "Test"]);
+        std::fs::write(repo.join("a.txt"), "one\n").unwrap();
+        runtime.cwd = repo.clone();
+        let mut input = Cursor::new(
+            b"/git status\n/git stage a.txt\n/git commit Initial commit\n/git branch create feature\n/git log 5\n/quit\n"
+                .to_vec(),
+        );
+        let mut out: Vec<u8> = Vec::new();
+        let mut err: Vec<u8> = Vec::new();
+        let code = block_on(run_chat_loop(&mut runtime, &mut input, &mut out, &mut err, false));
+        assert_eq!(code, 0);
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("a.txt"));
+        assert!(text.contains("Initial commit"));
+        assert!(String::from_utf8(err).unwrap().is_empty());
+        let branches = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&repo)
+            .args(["branch", "--list"])
+            .output()
+            .unwrap();
+        assert!(String::from_utf8_lossy(&branches.stdout).contains("feature"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

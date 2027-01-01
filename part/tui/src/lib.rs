@@ -6,6 +6,7 @@ pub mod demo;
 pub mod errors;
 pub mod export_html;
 pub mod fileopen;
+pub mod git_panel;
 pub mod keymap;
 pub mod search;
 pub mod diagnostics;

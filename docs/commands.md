@@ -326,6 +326,7 @@ Slash commands:
 | `/model <name>` | switch model (`/model` shows the current one) |
 | `/agent <name>` | switch agent (`general`, `plan`, `explore`, or custom) |
 | `/compact` | compact the conversation history |
+| `/git <action>` | interactive Git actions on the workspace (`status`, `stage`, `unstage`, `discard --yes`, `commit`, `branch`, `stash`, `fetch`, `pull`, `push`, `pr`, `log`, `blame`, `conflicts`, `resolve`) |
 | `/sessions` | list saved sessions |
 | `/resume <id>` | continue a saved session |
 | `/new` | start a new session |
@@ -385,13 +386,30 @@ Pass-through to the system `git` command in the workspace (or `--cwd`). The
 agent tools cover staging, per-hunk staging, commit/amend, branch, stash,
 reset/restore, tag, merge/rebase conflict handling, remotes, sync, worktrees,
 blame, and optional `gh` pull-request creation; the TUI Git panel shows
-branch/status, staged/unstaged/untracked entries, and staged diff previews.
+branch/status, staged/unstaged/untracked entries, branches with ahead/behind
+counts, stashes, in-progress operations/conflicts, and staged diff previews.
+The TUI and chat expose the same interactive actions through `/git`.
 
 ```sh
 tipple git status
 tipple git diff --staged
 tipple git log --oneline -5
 ```
+
+`/git` actions in TUI and `tipple chat`:
+
+| Command | Action |
+| --- | --- |
+| `/git` or `/git status` | show branch, staged/unstaged/untracked counts and entries |
+| `/git stage <path>` / `/git stage -p <path> <hunk> [line]` | stage a file, a diff hunk, or a line within a hunk |
+| `/git unstage <path>` | unstage a file |
+| `/git discard --yes <path>` | discard working-tree changes (requires `--yes`) |
+| `/git commit [--amend] [--staged-only] [message]` | commit, using a house-style generated message when omitted |
+| `/git branch [checkout <name>\|create <name>\|delete <name>]` | list, switch, create, or delete branches |
+| `/git stash [list\|push [message]\|pop\|apply <n>\|drop <n>]` | manage stashes (untracked files included) |
+| `/git fetch`, `/git pull`, `/git push`, `/git pr` | sync remotes and create a pull request with optional `gh` |
+| `/git log [n]`, `/git blame <path>` | inspect history or line authorship |
+| `/git conflicts`, `/git resolve <ours\|theirs> <path>` | inspect merge/rebase/cherry-pick conflicts and resolve a side |
 
 ## `tipple models [provider]`
 

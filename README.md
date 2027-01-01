@@ -104,9 +104,13 @@ writes `config.toml` for you.
 - Rust support: Cargo project/edition/target detection, JSON diagnostics
   after edits, Cargo build/check/test/clippy/fmt tasks, rustfmt/clippy
   auto-fix, and rust-analyzer diagnostics, hover, definition, and symbols.
-- Git panel tab with branch, staged/unstaged/untracked entries, and staged
-  diff previews; status bar shows the short workspace path, git branch with dirty count,
-  agent mode, permission mode, and an undo hint when checkpoints exist.
+- Interactive Git panel tab with branch ahead/behind counts, staged/unstaged/untracked
+  entries, branches, stashes, in-progress operations/conflicts, and staged diff
+  previews; `/git` in the TUI and chat runs status, stage/unstage/hunk/line staging,
+  discard with confirmation, commit/amend, branches, stash, fetch/pull/push, PR
+  creation, log/blame, and conflict resolution. The status bar shows the short
+  workspace path, git branch with dirty count, agent mode, permission mode, and an
+  undo hint when checkpoints exist.
 - Update notice: the TUI checks GitHub releases at most once a day (cached
   in the state dir, never blocking startup) and shows an `update available`
   hint in the status bar; turn it off with `[general] check_for_updates = false`.
