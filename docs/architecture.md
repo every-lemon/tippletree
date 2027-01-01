@@ -132,7 +132,9 @@ message, usage, custom, and compaction events. The store supports create,
 load/resume, delete, list summaries, child sessions for subagents, image
 reference persistence with bounded inline data, and title updates. File
 checkpoints are stored per session under the checkpoints state directory and
-undo operations append a `checkpoint_revert` session event. Interrupted turns
+undo operations append a `checkpoint_revert` session event. Rewinding to an
+earlier turn truncates the transcript to that turn, reverts every checkpoint
+captured after it, and appends a `session_rewind` session event. Interrupted turns
 are detected from the trailing messages (unanswered user prompt, unresolved
 tool calls, or unanswered tool results) and repaired before a resumed turn
 continues from the exact persisted message.

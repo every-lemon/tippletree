@@ -910,6 +910,24 @@ pub struct BisectArgs {
 }
 
 #[derive(Args, Debug)]
+pub struct RewindArgs {
+    #[arg(long, help = "Session id (defaults to the most recent session)")]
+    pub session: Option<String>,
+    #[arg(long, help = "List turns without rewinding anything")]
+    pub list: bool,
+    #[arg(
+        long,
+        help = "Turn to rewind to: keeps this turn and drops later ones (0 drops every turn)"
+    )]
+    pub turn: Option<usize>,
+    #[arg(
+        long,
+        help = "Leave workspace files untouched and only rewind the conversation"
+    )]
+    pub no_files: bool,
+}
+
+#[derive(Args, Debug)]
 pub struct SnapshotArgs {
     #[command(subcommand)]
     pub action: Option<SnapshotAction>,
@@ -1067,6 +1085,10 @@ pub enum Command {
     Hooks(HooksArgs),
     #[command(about = "List or revert file checkpoints")]
     Undo(UndoArgs),
+    #[command(
+        about = "List session turns or rewind the workspace and conversation to an earlier turn"
+    )]
+    Rewind(RewindArgs),
     #[command(about = "Create, list, restore, or delete workspace snapshots")]
     Snapshot(SnapshotArgs),
     #[command(about = "Bisect git history to find the commit that introduced a failure")]
@@ -3895,6 +3917,86 @@ fn undo_command(args: UndoArgs) -> Output {
     }
 }
 
+fn format_turns(turns: &[tipple_session::SessionTurn]) -> String {
+    if turns.is_empty() {
+        return "no turns in this session\n".to_string();
+    }
+    let mut out = String::new();
+    for turn in turns {
+        out.push_str(&format!(
+            "{:>3}  {}  {:>3} msgs  {}\n",
+            turn.index,
+            format_timestamp(turn.ts),
+            turn.messages,
+            turn.preview
+        ));
+    }
+    out
+}
+
+fn rewind_command(args: RewindArgs) -> Output {
+    let store = tipple_session::SessionStore::default_store();
+    let session_id = match &args.session {
+        Some(id) => id.clone(),
+        None => match store.list() {
+            Ok(summaries) => match summaries.first() {
+                Some(summary) => summary.id.clone(),
+                None => return Output::ok("no sessions found\n".to_string()),
+            },
+            Err(err) => return Output::error(format!("tipple rewind: {err}")),
+        },
+    };
+    let session = match store.open(&session_id) {
+        Ok(session) => session,
+        Err(err) => return Output::error(format!("tipple rewind: {err}")),
+    };
+    let turns = match session.turns() {
+        Ok(turns) => turns,
+        Err(err) => return Output::error(format!("tipple rewind: {err}")),
+    };
+    let Some(target) = args.turn else {
+        return Output::ok(format_turns(&turns));
+    };
+    if args.list {
+        return Output::ok(format_turns(&turns));
+    }
+    let outcome = match session.rewind_to_turn(target) {
+        Ok(outcome) => outcome,
+        Err(err) => return Output::error(format!("tipple rewind: {err}")),
+    };
+    if outcome.removed_messages == 0 {
+        return Output::ok(format!(
+            "session {session_id} has nothing after turn {target}: {} turn(s) kept\n",
+            outcome.kept_turns
+        ));
+    }
+    let mut reverted = Vec::new();
+    if !args.no_files {
+        if let Some(cutoff) = outcome.cutoff_ts {
+            let checkpoints = tipple_tools::CheckpointStore::default_state();
+            match checkpoints.revert_after(&session_id, cutoff) {
+                Ok(records) => reverted = records,
+                Err(err) => return Output::error(format!("tipple rewind: {err}")),
+            }
+        }
+    }
+    let mut out = format!(
+        "rewound session {session_id} to turn {}: removed {} message(s) from {} turn(s), reverted {} file checkpoint(s)\n",
+        outcome.kept_turns,
+        outcome.removed_messages,
+        outcome.removed_turns,
+        reverted.len()
+    );
+    for record in &reverted {
+        if record.existed {
+            out.push_str(&format!("  restored {} (#{})\n", record.path, record.id));
+        } else {
+            out.push_str(&format!("  removed {} (#{})\n", record.path, record.id));
+        }
+    }
+    Output::ok(out)
+}
+
 pub fn format_skills(skills: &[tipple_config::SkillDefinition], project_dir: &Path) -> String {
     if skills.is_empty() {
         return "no skills loaded\n".to_string();
@@ -4765,6 +4867,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Memory(args)) => memory_command(args),
         Some(Command::Hooks(args)) => with_runtime(hooks_command(args)),
         Some(Command::Undo(args)) => undo_command(args),
+        Some(Command::Rewind(args)) => rewind_command(args),
         Some(Command::Snapshot(args)) => snapshot_command(args),
         Some(Command::Bisect(args)) => with_runtime(bisect_command(args)),
         Some(Command::Skills(args)) => skills_command(args),
@@ -5570,6 +5673,41 @@ mod tests {
         assert!(format_checkpoints(&[]).contains("no checkpoints"));
         assert!(format_undo(&[record]).contains("removed /tmp/demo.txt (#2)"));
         assert!(format_undo(&[]).contains("nothing reverted"));
+    }
+
+    #[test]
+    fn rewind_args_parse_and_turn_rows_format() {
+        let cli = Cli::try_parse_from(["tipple", "rewind", "--turn", "2", "--session", "abc"])
+            .expect("parse rewind");
+        match cli.command {
+            Some(Command::Rewind(args)) => {
+                assert_eq!(args.turn, Some(2));
+                assert_eq!(args.session.as_deref(), Some("abc"));
+                assert!(!args.list);
+                assert!(!args.no_files);
+            }
+            _ => panic!("expected rewind"),
+        }
+        let list = Cli::try_parse_from(["tipple", "rewind", "--list", "--no-files"])
+            .expect("parse rewind list");
+        match list.command {
+            Some(Command::Rewind(args)) => {
+                assert!(args.list);
+                assert!(args.no_files);
+            }
+            _ => panic!("expected rewind list"),
+        }
+        let turns = vec![tipple_session::SessionTurn {
+            index: 1,
+            ts: 1_700_000_000_000,
+            preview: "fix parser".to_string(),
+            messages: 3,
+        }];
+        let formatted = format_turns(&turns);
+        assert!(formatted.contains("1  "));
+        assert!(formatted.contains("3 msgs"));
+        assert!(formatted.contains("fix parser"));
+        assert!(format_turns(&[]).contains("no turns"));
     }
 
     #[test]

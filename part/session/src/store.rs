@@ -1005,8 +1005,8 @@ impl Session {
     }
 
     pub fn turns(&self) -> Result<Vec<SessionTurn>, SessionError> {
-        let contents = fs::read_to_string(self.path())
-            .map_err(|err| SessionError::Io(err.to_string()))?;
+        let contents =
+            fs::read_to_string(self.path()).map_err(|err| SessionError::Io(err.to_string()))?;
         let mut turns: Vec<SessionTurn> = Vec::new();
         for line in contents.lines() {
             if line.trim().is_empty() {
@@ -1060,8 +1060,7 @@ impl Session {
                 kept.push(line.to_string());
                 continue;
             }
-            let is_user =
-                value.pointer("/message/role").and_then(Value::as_str) == Some("user");
+            let is_user = value.pointer("/message/role").and_then(Value::as_str) == Some("user");
             if cut.is_none() && (keep_turns == 0 || (is_user && user_count == keep_turns)) {
                 cut = Some(message_index);
                 cutoff_ts = value.get("ts").and_then(Value::as_u64);
@@ -1629,6 +1628,71 @@ mod tests {
         assert_eq!(state.messages[0].text(), "one");
         assert_eq!(state.messages[1].text(), "reply one");
         assert_eq!(session.truncate_user_messages(0).unwrap(), 2);
+        assert!(store.load(&id).unwrap().messages.is_empty());
+    }
+
+    #[test]
+    fn turns_list_and_rewind_keeps_earlier_turns() {
+        let dir = TestDir::new("rewind");
+        let store = SessionStore::new(&dir.path);
+        let session = store.create("/repo", "model").unwrap();
+        let id = session.id().to_string();
+        let base = 1_700_000_000_000u64;
+        session
+            .append_event(&SessionEvent::message(Message::user("first task")).with_ts(base + 1_000))
+            .unwrap();
+        session
+            .append_event(
+                &SessionEvent::message(Message::new(
+                    Role::Assistant,
+                    vec![Content::text("first reply")],
+                ))
+                .with_ts(base + 2_000),
+            )
+            .unwrap();
+        session
+            .append_event(
+                &SessionEvent::message(Message::user("second task\nwith details"))
+                    .with_ts(base + 3_000),
+            )
+            .unwrap();
+        session
+            .append_event(
+                &SessionEvent::message(Message::new(
+                    Role::Assistant,
+                    vec![Content::text("second reply")],
+                ))
+                .with_ts(base + 4_000),
+            )
+            .unwrap();
+        session
+            .append_event(&SessionEvent::message(Message::user("third task")).with_ts(base + 5_000))
+            .unwrap();
+        let turns = session.turns().unwrap();
+        assert_eq!(turns.len(), 3);
+        assert_eq!(turns[0].index, 1);
+        assert_eq!(turns[0].preview, "first task");
+        assert_eq!(turns[0].messages, 2);
+        assert_eq!(turns[0].ts, base + 1_000);
+        assert_eq!(turns[1].preview, "second task…");
+        assert_eq!(turns[2].messages, 1);
+        let outcome = session.rewind_to_turn(1).unwrap();
+        assert_eq!(outcome.kept_turns, 1);
+        assert_eq!(outcome.removed_turns, 2);
+        assert_eq!(outcome.removed_messages, 3);
+        assert_eq!(outcome.cutoff_ts, Some(base + 3_000));
+        let state = store.load(&id).unwrap();
+        assert_eq!(state.messages.len(), 2);
+        assert_eq!(state.messages[0].text(), "first task");
+        assert_eq!(state.messages[1].text(), "first reply");
+        let contents = fs::read_to_string(session.path()).unwrap();
+        assert!(contents.contains("session_rewind"));
+        let outcome = session.rewind_to_turn(5).unwrap();
+        assert_eq!(outcome.removed_messages, 0);
+        assert!(outcome.cutoff_ts.is_none());
+        let outcome = session.rewind_to_turn(0).unwrap();
+        assert_eq!(outcome.kept_turns, 0);
+        assert_eq!(outcome.removed_messages, 2);
         assert!(store.load(&id).unwrap().messages.is_empty());
     }
 }

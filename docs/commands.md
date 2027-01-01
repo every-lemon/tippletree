@@ -1017,6 +1017,28 @@ tipple undo
 tipple undo --all --session 1a2cd91e9c3f34405
 ```
 
+## `tipple rewind`
+
+Rewind a session to an earlier turn: keeps the turns up to and including the
+target turn, drops every later message from the transcript, and reverts the file
+checkpoints recorded after that turn so the workspace matches what it was at
+the end of the target turn. A `session_rewind` event with the kept turn count
+is appended to the session.
+
+| Flag | Meaning |
+| --- | --- |
+| `--list` | list turns (index, time, message count, prompt preview) without changing anything |
+| `--turn <n>` | keep turns 1..=n and drop later ones; `0` drops every turn |
+| `--no-files` | rewind the conversation only and leave workspace files untouched |
+| `--session <id>` | target a specific session (defaults to the most recent) |
+
+```sh
+tipple rewind --list
+tipple rewind --turn 2
+tipple rewind --turn 0 --session 1a2cd91e9c3f34405
+tipple rewind --turn 1 --list
+```
+
 ## `tipple snapshot`
 
 Capture the workspace tree and roll it back later; the agent loop also takes
