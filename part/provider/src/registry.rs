@@ -358,6 +358,7 @@ mod tests {
             config_version: tipple_config::CONFIG_VERSION,
             general: GeneralConfig::default(),
             providers: BTreeMap::new(),
+            databases: Default::default(),
             local: Default::default(),
             secrets: Default::default(),
             tools: ToolsConfig::default(),
