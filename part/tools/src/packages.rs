@@ -489,7 +489,7 @@ fn parse_pyproject_dependencies(content: &str) -> Vec<Dependency> {
                 section: "dependencies".to_string(),
             });
         }
-        if trimmed.contains(']') {
+        if trimmed.ends_with(']') {
             in_deps = false;
         }
     }
@@ -839,6 +839,22 @@ mod tests {
         assert!(validate_package_spec("--registry").is_err());
         assert!(validate_package_spec("serde; rm -rf /").is_err());
         assert!(validate_package_spec("a\nb").is_err());
+    }
+
+    #[test]
+    fn pyproject_dependencies_keep_entries_after_extras() {
+        let content = r#"[project]
+name = "demo"
+dependencies = [
+    "pydantic[email]>=2.0",
+    "requests>=2.31",
+]
+"#;
+        let deps = parse_pyproject_dependencies(content);
+        let names: Vec<&str> = deps.iter().map(|dep| dep.name.as_str()).collect();
+        assert_eq!(names, vec!["pydantic", "requests"]);
+        assert_eq!(deps[0].spec, "[email]>=2.0");
+        assert_eq!(deps[1].spec, ">=2.31");
     }
 
     #[test]

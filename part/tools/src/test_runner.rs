@@ -233,22 +233,50 @@ fn libtest_status(line: &str) -> Option<(&str, &str)> {
     Some((name.trim(), status.trim()))
 }
 
-fn extract_location(text: &str, suffix: &str) -> (Option<String>, Option<u32>) {
-    let pattern = format!(r"([A-Za-z0-9_./\-]+{suffix}):(\d+)");
-    let regex = match Regex::new(&pattern) {
-        Ok(regex) => regex,
-        Err(_) => return (None, None),
+fn is_location_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'/' | b'-')
+}
+
+fn has_extension(candidate: &str) -> bool {
+    let Some(dot) = candidate.rfind('.') else {
+        return false;
     };
-    match regex.captures(text) {
-        Some(captures) => {
-            let file = captures.get(1).map(|value| value.as_str().to_string());
-            let line = captures
-                .get(2)
-                .and_then(|value| value.as_str().parse::<u32>().ok());
-            (file, line)
-        }
-        None => (None, None),
+    if dot == 0 {
+        return false;
     }
+    let rest = &candidate[dot + 1..];
+    !rest.is_empty()
+        && rest
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+}
+
+fn extract_location(text: &str, require_extension: bool) -> (Option<String>, Option<u32>) {
+    let bytes = text.as_bytes();
+    let mut cursor = 0usize;
+    while let Some(offset) = text[cursor..].find(':') {
+        let colon = cursor + offset;
+        let digits_start = colon + 1;
+        let mut digits_end = digits_start;
+        while digits_end < bytes.len() && bytes[digits_end].is_ascii_digit() {
+            digits_end += 1;
+        }
+        if digits_end > digits_start {
+            let mut start = colon;
+            while start > 0 && is_location_byte(bytes[start - 1]) {
+                start -= 1;
+            }
+            if start < colon {
+                let candidate = &text[start..colon];
+                if !require_extension || has_extension(candidate) {
+                    let line = text[digits_start..digits_end].parse::<u32>().ok();
+                    return (Some(candidate.to_string()), line);
+                }
+            }
+        }
+        cursor = colon + 1;
+    }
+    (None, None)
 }
 
 fn clip(text: &str, max_chars: usize) -> String {
@@ -261,10 +289,10 @@ fn clip(text: &str, max_chars: usize) -> String {
 
 fn build_failure(name: String, lines: &[String]) -> TestFailure {
     let joined = lines.join("\n");
-    let (file, line) = extract_location(&joined, r"\.\w+");
+    let (file, line) = extract_location(&joined, true);
     let (file, line) = match file {
         Some(file) => (Some(file), line),
-        None => extract_location(&joined, ""),
+        None => extract_location(&joined, false),
     };
     TestFailure {
         name,
@@ -274,12 +302,40 @@ fn build_failure(name: String, lines: &[String]) -> TestFailure {
     }
 }
 
+fn cargo_summary_regex() -> Option<&'static Regex> {
+    use std::sync::OnceLock;
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"test result: [A-Za-z]+\. (\d+) passed; (\d+) failed; (\d+) ignored;").ok()
+    })
+    .as_ref()
+}
+
+fn pytest_failure_regex() -> Option<&'static Regex> {
+    use std::sync::OnceLock;
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"^(FAILED|ERROR)\s+(\S+)(?:\s+-\s+(.*))?$").ok())
+        .as_ref()
+}
+
+fn pytest_count_regex() -> Option<&'static Regex> {
+    use std::sync::OnceLock;
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(\d+)\s+(passed|failed|skipped|errors?)").ok())
+        .as_ref()
+}
+
+fn go_location_regex() -> Option<&'static Regex> {
+    use std::sync::OnceLock;
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"^\s*([A-Za-z0-9_./\-]+\.go):(\d+):\s*(.*)$").ok())
+        .as_ref()
+}
+
 pub fn parse_cargo_tests(output: &str) -> ParsedTests {
-    let summary =
-        match Regex::new(r"test result: [A-Za-z]+\. (\d+) passed; (\d+) failed; (\d+) ignored;") {
-            Ok(regex) => regex,
-            Err(_) => return ParsedTests::default(),
-        };
+    let Some(summary) = cargo_summary_regex() else {
+        return ParsedTests::default();
+    };
     let mut passed = 0usize;
     let mut failed = 0usize;
     let mut ignored = 0usize;
@@ -411,7 +467,7 @@ pub fn parse_js_json(output: &str) -> ParsedTests {
                                     .join("\n")
                             })
                             .unwrap_or_default();
-                        let (line_file, line) = extract_location(&messages, r"\.\w+");
+                        let (line_file, line) = extract_location(&messages, true);
                         failures.push(TestFailure {
                             name,
                             file: line_file.or_else(|| file.clone()),
@@ -448,13 +504,8 @@ pub fn parse_js_json(output: &str) -> ParsedTests {
 }
 
 pub fn parse_pytest(output: &str) -> ParsedTests {
-    let failure_re = match Regex::new(r"^(FAILED|ERROR)\s+(\S+)(?:\s+-\s+(.*))?$") {
-        Ok(regex) => regex,
-        Err(_) => return ParsedTests::default(),
-    };
-    let count_re = match Regex::new(r"(\d+)\s+(passed|failed|skipped|errors?)") {
-        Ok(regex) => regex,
-        Err(_) => return ParsedTests::default(),
+    let (Some(failure_re), Some(count_re)) = (pytest_failure_regex(), pytest_count_regex()) else {
+        return ParsedTests::default();
     };
     let mut failures = Vec::new();
     let mut passed: Option<usize> = None;
@@ -528,9 +579,8 @@ fn contains_summary(line: &str) -> bool {
 }
 
 pub fn parse_go_tests(output: &str) -> ParsedTests {
-    let location_re = match Regex::new(r"^\s*([A-Za-z0-9_./\-]+\.go):(\d+):\s*(.*)$") {
-        Ok(regex) => regex,
-        Err(_) => return ParsedTests::default(),
+    let Some(location_re) = go_location_regex() else {
+        return ParsedTests::default();
     };
     let mut passed = 0usize;
     let mut failures: Vec<TestFailure> = Vec::new();
@@ -770,6 +820,35 @@ mod tests {
         let _ = std::fs::remove_dir_all(&py);
         let _ = std::fs::remove_dir_all(&override_dir);
         let _ = std::fs::remove_dir_all(&empty);
+    }
+
+    #[test]
+    fn extracts_failure_locations_without_regex() {
+        assert_eq!(
+            extract_location("thread panicked at src/lib.rs:42:9", true),
+            (Some("src/lib.rs".to_string()), Some(42))
+        );
+        assert_eq!(
+            extract_location("at crates/a-b/src/x.rs:7", false),
+            (Some("crates/a-b/src/x.rs".to_string()), Some(7))
+        );
+        assert_eq!(extract_location("at scripts/run:12", true), (None, None));
+        assert_eq!(
+            extract_location("at scripts/run:12", false),
+            (Some("scripts/run".to_string()), Some(12))
+        );
+        assert_eq!(
+            extract_location("thread 'x' panicked : no digits", true),
+            (None, None)
+        );
+        assert_eq!(
+            extract_location("src/lib.rs:99999999999999999999", true),
+            (Some("src/lib.rs".to_string()), None)
+        );
+        assert_eq!(
+            extract_location("ratio 1:2 then src/a.rs:5", true),
+            (Some("src/a.rs".to_string()), Some(5))
+        );
     }
 
     #[test]

@@ -85,7 +85,7 @@ decision = "deny"
 
 | Field | Meaning |
 | --- | --- |
-| `action` | `read` (read, grep, glob, ls, notebook reads, ast_edit previews, read-only git tools), `write` (write, edit, apply_patch, patch, notebook writes and execute, ast_edit writes, and the path arguments of git tools), or `exec` (shell, background_jobs, and the git tools matched by their equivalent `git …` command) |
+| `action` | `read` (read, grep, glob, ls, notebook reads, ast_edit previews, read-only git tools), `write` (write, edit, apply_patch, patch, notebook writes and execute, ast_edit writes, and the path arguments of git tools), or `exec` (shell, background_jobs, the git tools matched by their equivalent `git …` command, and the `command` override of `lint`, `coverage`, `dependency_audit`, `test_run` and `fix_build`) |
 | `pattern` | glob over the target: a workspace-relative path for `read`/`write`, or the command string for `exec` |
 | `decision` | `allow`, `ask`, or `deny` |
 | `name` | optional rule label used in messages and the dry run |
@@ -194,3 +194,39 @@ tipple policy check exec "cargo test --workspace"
 For an unlisted command the dry run reports `decision: ask` and names the
 segment that did not match. Invalid or empty entries are reported by
 `tipple config validate`.
+
+## Org, project, and user layers
+
+Policy as code can come from three places. They stack weakest to strongest:
+**org < project < user**.
+
+| Layer | File | Who writes it |
+| --- | --- | --- |
+| org | `<config_dir>/policy/org.toml`, pulled from the sync hub | an admin, through the hub |
+| project | `.tippletree/policy.toml` in the repo (nearest ancestor wins) | the repository |
+| user | `[policy]` in the user's `config.toml` | you |
+
+Every layer uses the same document shape, a `[policy]` table holding the keys
+the config already supports:
+
+```toml
+[policy]
+preset = "strict"
+shell_allowlist_mode = true
+shell_allowlist = ["cargo test"]
+
+[[policy.rules]]
+name = "no-private-keys"
+action = "write"
+pattern = "**/*.pem"
+decision = "deny"
+```
+
+Layers merge by rule identity: a rule is identified by its `name`, or by
+`action` and `pattern` when it has no name. A stronger layer replaces a weaker
+layer's rule with the same identity, and rules that appear in only one layer
+are simply added, so an org rule cannot be silently widened by a project rule
+and a user rule can tighten or relax what the org set. Scalar settings
+(`preset`, `shell_allowlist_mode`, `shell_allowlist`) take the strongest layer
+that sets them. Within the merged set the evaluation order is unchanged:
+`deny` over `ask` over `allow`.

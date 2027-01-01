@@ -109,10 +109,7 @@ impl WebSearchTool {
             .map_err(|_| "web search request timed out".to_string())?
             .map_err(|err| format!("web search request failed: {err}"))?;
         let status = response.status();
-        let text = response
-            .text()
-            .await
-            .map_err(|err| format!("web search response failed: {err}"))?;
+        let text = read_text_capped(response, MAX_RESPONSE_BYTES).await?;
         if !status.is_success() {
             return Err(format!(
                 "web search returned status {}: {}",
@@ -145,10 +142,12 @@ impl WebSearchTool {
                 timeout,
             )
             .await?;
-        Ok(parse_results_array(
+        parse_results_array(
             value.pointer("/web/results"),
+            &value,
             "description",
-        ))
+            "brave",
+        )
     }
 
     async fn search_tavily(
@@ -173,7 +172,7 @@ impl WebSearchTool {
                 timeout,
             )
             .await?;
-        Ok(parse_results_array(value.get("results"), "content"))
+        parse_results_array(value.get("results"), &value, "content", "tavily")
     }
 
     async fn search_searxng(
@@ -195,11 +194,7 @@ impl WebSearchTool {
                 timeout,
             )
             .await?;
-        let results = parse_results_array(value.get("results"), "content");
-        if results.is_empty() {
-            return Ok(parse_results_array(value.get("results"), "snippet"));
-        }
-        Ok(results)
+        parse_results_array(value.get("results"), &value, "content", "searxng")
     }
 
     async fn search_duckduckgo(
@@ -225,10 +220,7 @@ impl WebSearchTool {
         .map_err(|_| "web search request timed out".to_string())?
         .map_err(|err| format!("web search request failed: {err}"))?;
         let status = response.status();
-        let html = response
-            .text()
-            .await
-            .map_err(|err| format!("web search response failed: {err}"))?;
+        let html = read_text_capped(response, MAX_RESPONSE_BYTES).await?;
         if !status.is_success() {
             return Err(format!(
                 "web search returned status {}: {}",
@@ -236,19 +228,62 @@ impl WebSearchTool {
                 truncate_output(&html, 200)
             ));
         }
-        if html.len() > MAX_RESPONSE_BYTES {
-            return Err("web search response too large".to_string());
-        }
         let results = parse_duckduckgo(&html);
         Ok(results.into_iter().take(limit).collect())
     }
 }
 
-fn parse_results_array(value: Option<&Value>, snippet_key: &str) -> Vec<WebSearchResult> {
-    let Some(items) = value.and_then(Value::as_array) else {
-        return Vec::new();
+async fn read_text_capped(response: reqwest::Response, cap: usize) -> Result<String, String> {
+    let mut response = response;
+    let mut body: Vec<u8> = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|err| format!("web search response failed: {err}"))?
+    {
+        if body.len() + chunk.len() > cap {
+            return Err("web search response too large".to_string());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(String::from_utf8_lossy(&body).to_string())
+}
+
+fn provider_error(payload: &Value) -> Option<String> {
+    payload
+        .get("error")
+        .map(|error| match error {
+            Value::String(text) => text.clone(),
+            other => other.to_string(),
+        })
+        .or_else(|| {
+            payload
+                .get("detail")
+                .and_then(Value::as_str)
+                .map(str::to_string)
+        })
+}
+
+fn parse_results_array(
+    results: Option<&Value>,
+    payload: &Value,
+    snippet_key: &str,
+    provider: &str,
+) -> Result<Vec<WebSearchResult>, String> {
+    let Some(results) = results else {
+        if let Some(detail) = provider_error(payload) {
+            return Err(format!("{provider} web search error: {detail}"));
+        }
+        return Err(format!(
+            "{provider} web search response did not include a results list"
+        ));
     };
-    items
+    let Some(items) = results.as_array() else {
+        return Err(format!(
+            "{provider} web search response results field is not a list"
+        ));
+    };
+    Ok(items
         .iter()
         .filter_map(|item| {
             let title = item.get("title").and_then(Value::as_str)?.trim();
@@ -269,7 +304,7 @@ fn parse_results_array(value: Option<&Value>, snippet_key: &str) -> Vec<WebSearc
                 snippet: snippet.to_string(),
             })
         })
-        .collect()
+        .collect())
 }
 
 fn parse_duckduckgo(html: &str) -> Vec<WebSearchResult> {
@@ -472,6 +507,8 @@ impl Tool for WebSearchTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
 
     #[test]
     fn percent_decode_handles_multibyte_and_malformed_escapes() {
@@ -481,6 +518,89 @@ mod tests {
         assert_eq!(percent_decode("%2"), "%2");
         assert_eq!(percent_decode("%zz"), "%zz");
         assert_eq!(percent_decode("%€"), "%€");
+    }
+
+    #[test]
+    fn parse_results_array_reports_shape_and_provider_errors() {
+        let payload = json!({
+            "results": [
+                {"title": " A ", "url": " https://a.example ", "content": " snippet "},
+                {"title": "", "url": "https://skip.example"}
+            ]
+        });
+        let results =
+            parse_results_array(payload.get("results"), &payload, "content", "tavily").unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].title, "A");
+        assert_eq!(results[0].url, "https://a.example");
+        assert_eq!(results[0].snippet, "snippet");
+
+        let empty = json!({"results": []});
+        assert!(
+            parse_results_array(empty.get("results"), &empty, "content", "tavily")
+                .unwrap()
+                .is_empty()
+        );
+
+        let malformed = json!({"web": {"results": {"title": "not a list"}}});
+        let err = parse_results_array(
+            malformed.pointer("/web/results"),
+            &malformed,
+            "description",
+            "brave",
+        )
+        .unwrap_err();
+        assert!(err.contains("not a list"), "{err}");
+
+        let missing = json!({"answer": "no result key"});
+        let err =
+            parse_results_array(missing.get("results"), &missing, "content", "tavily").unwrap_err();
+        assert!(err.contains("did not include a results list"), "{err}");
+
+        let error = json!({"error": {"code": 401, "message": "invalid api key"}});
+        let err =
+            parse_results_array(error.get("results"), &error, "content", "brave").unwrap_err();
+        assert!(err.contains("invalid api key"), "{err}");
+    }
+
+    async fn serve_body(head: &[u8], body: Vec<u8>) -> String {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let head = head.to_vec();
+        tokio::spawn(async move {
+            if let Ok((mut stream, _)) = listener.accept().await {
+                let mut request = [0u8; 1024];
+                let _ = stream.read(&mut request).await;
+                let _ = stream.write_all(&head).await;
+                let _ = stream.write_all(&body).await;
+                let _ = stream.flush().await;
+            }
+        });
+        format!("http://{address}/")
+    }
+
+    #[tokio::test]
+    async fn capped_reader_returns_small_bodies() {
+        let url = serve_body(
+            b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\n",
+            b"hello".to_vec(),
+        )
+        .await;
+        let response = reqwest::Client::new().get(url).send().await.unwrap();
+        let text = read_text_capped(response, 1024).await.unwrap();
+        assert_eq!(text, "hello");
+    }
+
+    #[tokio::test]
+    async fn oversized_search_response_is_rejected_while_streaming() {
+        let url = serve_body(
+            b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n",
+            vec![b'a'; 200_000],
+        )
+        .await;
+        let response = reqwest::Client::new().get(url).send().await.unwrap();
+        let error = read_text_capped(response, 1024).await.unwrap_err();
+        assert!(error.contains("too large"), "{error}");
     }
 
     #[tokio::test]

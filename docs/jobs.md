@@ -10,7 +10,7 @@ Each job is stored under `<state dir>/jobs/` (default
 
 | File | Contents |
 | --- | --- |
-| `<id>.json` | job record: id, command, cwd, pid, start/end time, status, exit code, log path |
+| `<id>.json` | job record: id, command, cwd, pid and process start time, start/end time, status, exit code, log path |
 | `<id>.log` | combined stdout and stderr, appended as the process writes |
 | `<id>.exit` | exit code written by the wrapper when the process finishes |
 
@@ -21,7 +21,9 @@ seeking to the last N bytes, so large logs never load entirely into memory.
 Because every read reconciles against `<id>.exit` and the recorded pid, jobs
 survive a `tipple` restart: a job that finished while no process was watching
 keeps its exit code, a job whose pid died without an exit file becomes `lost`,
-and log tails stay readable.
+a pid that has since been reused by an unrelated process is recognised by the
+recorded process start time and reported as `lost` instead of `running`, and
+log tails stay readable.
 
 ## Model tool: `background_jobs`
 

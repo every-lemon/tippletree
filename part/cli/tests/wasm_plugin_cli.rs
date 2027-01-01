@@ -98,7 +98,15 @@ async fn installed_wasm_plugin_tool_executes_and_reports_errors() {
     assert!(text.contains("echo-pack"), "{text}");
     assert!(text.contains("fail-pack"), "{text}");
 
-    let config = tipple_config::Config::default();
+    let mut config = tipple_config::Config::default();
+    config
+        .tools
+        .permissions
+        .insert("echo_tool".to_string(), tipple_config::Permission::Allow);
+    config
+        .tools
+        .permissions
+        .insert("fail_tool".to_string(), tipple_config::Permission::Allow);
     let work = root.join("work");
     let registry = tipple_tools::ToolRegistry::from_config_in(&config, &work);
     let ctx = ToolContext::new(&work);

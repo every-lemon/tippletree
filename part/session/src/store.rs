@@ -157,7 +157,7 @@ impl SessionEvent {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-enum RawLine {
+pub(crate) enum RawLine {
     Meta {
         id: String,
         created_at: u64,
@@ -1057,7 +1057,7 @@ fn parse_summary(id: &str, contents: &str) -> Result<SessionSummary, SessionErro
     let meta =
         meta.ok_or_else(|| SessionError::Parse(format!("session {id} is missing metadata")))?;
     Ok(SessionSummary {
-        id: meta.id,
+        id: id.to_string(),
         created_at: meta.created_at,
         updated_at,
         cwd: meta.cwd,
@@ -1222,7 +1222,7 @@ fn parse_state(id: &str, contents: &str) -> Result<SessionState, SessionError> {
     let meta =
         meta.ok_or_else(|| SessionError::Parse(format!("session {id} is missing metadata")))?;
     Ok(SessionState {
-        id: meta.id,
+        id: id.to_string(),
         created_at: meta.created_at,
         updated_at,
         cwd: meta.cwd,
@@ -2456,5 +2456,34 @@ mod fork_tests {
         let state = session.state().unwrap();
         assert_eq!(last_assistant_text(&state).as_deref(), Some("final answer"));
         assert_eq!(changed_files(&state), vec!["src/a.rs", "src/b.rs"]);
+    }
+
+    #[test]
+    fn list_reports_sessions_under_their_file_names() {
+        let dir = std::env::temp_dir().join(format!(
+            "tipple-store-dup-{}-{}",
+            std::process::id(),
+            now_millis()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let store = SessionStore::new(&dir);
+        let session = store.create(".", "model".to_string()).unwrap();
+        let original = session.id().to_string();
+        fs::copy(
+            store.session_path(&original),
+            store.session_path("copy-of-session"),
+        )
+        .unwrap();
+
+        let ids: Vec<String> = store.list().unwrap().into_iter().map(|s| s.id).collect();
+        assert!(ids.contains(&original), "{ids:?}");
+        assert!(ids.contains(&"copy-of-session".to_string()), "{ids:?}");
+        assert_eq!(store.load("copy-of-session").unwrap().id, "copy-of-session");
+
+        store.delete("copy-of-session").unwrap();
+        assert!(!store.session_path("copy-of-session").exists());
+        assert!(store.load(&original).is_ok());
+        let _ = fs::remove_dir_all(&dir);
     }
 }

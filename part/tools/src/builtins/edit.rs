@@ -9,10 +9,6 @@ use tipple_sandbox::PathMode;
 
 pub struct EditTool;
 
-fn with_crlf(text: &str) -> String {
-    text.replace("\r\n", "\n").replace('\n', "\r\n")
-}
-
 #[async_trait::async_trait]
 impl Tool for EditTool {
     fn name(&self) -> &str {
@@ -79,18 +75,7 @@ impl Tool for EditTool {
             }
             Err(err) => return Err(ToolError::Io(err.to_string())),
         };
-        let mut needle = old_string.to_string();
-        let mut replacement = new_string.to_string();
-        let mut occurrences = original.matches(needle.as_str()).count();
-        if occurrences == 0 && original.contains("\r\n") && !old_string.contains("\r\n") {
-            let crlf_needle = with_crlf(old_string);
-            let crlf_occurrences = original.matches(crlf_needle.as_str()).count();
-            if crlf_occurrences > 0 {
-                occurrences = crlf_occurrences;
-                needle = crlf_needle;
-                replacement = with_crlf(new_string);
-            }
-        }
+        let occurrences = original.matches(old_string).count();
         if occurrences == 0 {
             return Ok(ToolOutput::error(
                 ToolKind::Edit,
@@ -106,9 +91,9 @@ impl Tool for EditTool {
             ));
         }
         let updated = if replace_all {
-            original.replace(needle.as_str(), replacement.as_str())
+            original.replace(old_string, new_string)
         } else {
-            original.replacen(needle.as_str(), replacement.as_str(), 1)
+            original.replacen(old_string, new_string, 1)
         };
         fs::write(&full_path, &updated).map_err(|err| ToolError::Io(err.to_string()))?;
         ctx.record_content(&full_path, &updated);
@@ -191,28 +176,6 @@ mod tests {
             .unwrap();
         assert!(!forced.is_error);
         assert_eq!(fs::read_to_string(&file).unwrap(), "forced\n");
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[tokio::test]
-    async fn edits_crlf_files_with_lf_old_strings() {
-        let dir = temp_dir("crlf-edit");
-        let file = dir.join("windows.txt");
-        fs::write(&file, "alpha\r\nbeta\r\ngamma\r\n").unwrap();
-        let ctx = ToolContext::new(&dir);
-        let edit = EditTool;
-        let output = edit
-            .execute(
-                json!({"path": "windows.txt", "old_string": "beta\ngamma", "new_string": "beta\ndelta"}),
-                &ctx,
-            )
-            .await
-            .unwrap();
-        assert!(!output.is_error, "{}", output.content);
-        assert_eq!(
-            fs::read_to_string(&file).unwrap(),
-            "alpha\r\nbeta\r\ndelta\r\n"
-        );
         let _ = fs::remove_dir_all(&dir);
     }
 

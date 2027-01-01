@@ -143,6 +143,7 @@ writes `config.toml` for you.
 | `tipple hotspots [path] [--days N] [--limit N] [--json]` | Rank source files by churn times cyclomatic complexity from git history (also the `hotspots` tool) |
 | `tipple failure-log [file\|-] [--context N] [--top N] [--json]` | Parse a stack trace or CI log, resolve Rust/Python/JS/Go frames to source, rank the likely culprit, show surrounding code and the last commit that touched it |
 | `tipple snippets list\|show <name>` | List built-in and user-defined prompt snippets (`$ARGUMENTS` expansion, project snippets under `.tippletree/snippets/`) or show one snippet's prompt and source |
+| `tipple http list\|show\|run <name> [--param k=v]` | List, show, or send saved HTTP requests from `.tippletree/http-requests/*.toml` with `{{param}}` substitution (the `http_request` tool runs them by name too) |
 | `tipple keys list\|set <action> <chord>\|preset [name]` | List TUI keybinding actions with chords, remap one action in config, or apply a `vim`, `emacs`, `chrome`, or `default` preset |
 | `tipple themes list` | List built-in and custom themes (`dark`, `light`, `high-contrast`, `forest`, `sunset`, or a custom theme) |
 | `tipple perf run\|sample\|list` | Time hot-path workloads in ns/iter with saved baselines and regression thresholds, profile the hottest functions, or list stored baselines |
@@ -509,6 +510,7 @@ command reference, and the generated reference pages in sync.
 
 - [docs/install.md](docs/install.md) — installing, updating, and portable mode
 - [docs/release.md](docs/release.md) — release checklist: the release assistant, tagging, archive contents, and post-release verification
+- [docs/compatibility.md](docs/compatibility.md) — compatibility matrix: OSes, terminals, providers, and models, with what CI checks
 - [docs/artifacts.md](docs/artifacts.md) — `tipple artifacts` repository bundle: architecture diagram, report, changelog, PDFs, and index page
 - [docs/semver.md](docs/semver.md) — `tipple semver` public API diff between two refs and the suggested version bump
 - [docs/architecture.md](docs/architecture.md) — workspace crates and dependency direction

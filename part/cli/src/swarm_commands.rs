@@ -134,7 +134,7 @@ fn git(directory: &Path, args: &[&str]) -> Result<String, String> {
     }
 }
 
-fn merge_queue(directory: &Path, queue: &MergeQueue, once: bool) -> Output {
+fn merge_queue(directory: &Path, queue: &MergeQueue, board: &SwarmBoard, once: bool) -> Output {
     let mut out = String::new();
     loop {
         let item = match queue.next() {
@@ -149,7 +149,18 @@ fn merge_queue(directory: &Path, queue: &MergeQueue, once: bool) -> Output {
         };
         match git(directory, &["merge", "--no-ff", "--no-edit", &item.branch]) {
             Ok(_) => match queue.complete(&item.id) {
-                Ok(done) => out.push_str(&format!("{} merged\n", format_item(&done))),
+                Ok(done) => {
+                    out.push_str(&format!("{} merged\n", format_item(&done)));
+                    if let Some(task_id) = &item.task_id {
+                        let notes = format!("merged {}", item.branch);
+                        match board.complete(task_id, Some(&notes)) {
+                            Ok(task) => out.push_str(&format!("{} done\n", format_task(&task))),
+                            Err(err) => out.push_str(&format!(
+                                "warning: could not close board task {task_id}: {err}\n"
+                            )),
+                        }
+                    }
+                }
                 Err(err) => return Output::error(format!("tipple swarm: {err}")),
             },
             Err(error) => {
@@ -225,7 +236,7 @@ pub fn swarm_command(args: SwarmArgs, directory: Option<&Path>) -> Output {
             Ok(item) => Output::ok(format!("{}\n", format_item(&item))),
             Err(err) => Output::error(format!("tipple swarm: {err}")),
         },
-        SwarmAction::Merge { once } => merge_queue(&cwd, &queue, once),
+        SwarmAction::Merge { once } => merge_queue(&cwd, &queue, &board, once),
         SwarmAction::Cancel { id } => match queue.cancel(&id) {
             Ok(item) => Output::ok(format!("{}\n", format_item(&item))),
             Err(err) => Output::error(format!("tipple swarm: {err}")),

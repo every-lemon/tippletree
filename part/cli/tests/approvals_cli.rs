@@ -99,3 +99,45 @@ fn approvals_apply_writes_rules_and_clear_removes_log() {
         .exists());
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn approvals_handles_a_missing_log_and_does_not_apply_without_suggestions() {
+    let root = temp_root("empty");
+    let report = run_tipple(&root, &["approvals"]);
+    let stdout = String::from_utf8_lossy(&report.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&report.stderr).into_owned();
+    assert!(report.status.success(), "stderr: {stderr}");
+    assert!(stdout.contains("approvals: 0 recorded"), "{stdout}");
+    assert!(stdout.contains("no policy rules suggested"), "{stdout}");
+    let applied = run_tipple(&root, &["approvals", "--apply"]);
+    let stdout = String::from_utf8_lossy(&applied.stdout).into_owned();
+    assert!(applied.status.success(), "{stdout}");
+    assert!(stdout.contains("no policy rules suggested"), "{stdout}");
+    let saved = fs::read_to_string(root.join("config").join("tippletree").join("config.toml"))
+        .unwrap_or_default();
+    assert!(!saved.contains("[tools.rules.shell]"), "{saved}");
+    let cleared = run_tipple(&root, &["approvals", "--clear"]);
+    let stdout = String::from_utf8_lossy(&cleared.stdout).into_owned();
+    assert!(cleared.status.success(), "{stdout}");
+    assert!(stdout.contains("no approval log to clear"), "{stdout}");
+    let json = run_tipple(&root, &["approvals", "--json"]);
+    let stdout = String::from_utf8_lossy(&json.stdout).into_owned();
+    let value: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    assert_eq!(value["total"], 0);
+    assert!(value["suggestions"].as_array().unwrap().is_empty());
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn approvals_threshold_above_the_observed_count_suggests_nothing() {
+    let root = temp_root("threshold");
+    write_log(&root);
+    let output = run_tipple(&root, &["approvals", "--threshold", "9"]);
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    assert!(output.status.success(), "stderr: {stderr}");
+    assert!(stdout.contains("approvals: 4 recorded"), "{stdout}");
+    assert!(stdout.contains("no policy rules suggested"), "{stdout}");
+    assert!(stdout.contains("need at least 9 approvals"), "{stdout}");
+    let _ = fs::remove_dir_all(&root);
+}

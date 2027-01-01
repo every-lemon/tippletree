@@ -21,6 +21,7 @@ pub mod eval_commands;
 pub mod explain_commands;
 pub mod extension_commands;
 pub mod fix_last_commands;
+pub mod http_commands;
 pub mod init_commands;
 pub mod local_commands;
 pub mod logging;
@@ -1459,6 +1460,34 @@ pub struct SnippetsArgs {
     pub action: Option<SnippetAction>,
 }
 
+#[derive(Args, Debug)]
+pub struct HttpArgs {
+    #[command(subcommand)]
+    pub action: Option<HttpAction>,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum HttpAction {
+    #[command(about = "List saved HTTP requests from .tippletree/http-requests/")]
+    List,
+    #[command(about = "Show one saved HTTP request")]
+    Show {
+        #[arg(help = "Saved request name")]
+        name: String,
+    },
+    #[command(about = "Send one saved HTTP request")]
+    Run {
+        #[arg(help = "Saved request name")]
+        name: String,
+        #[arg(
+            long = "param",
+            value_name = "NAME=VALUE",
+            help = "Override a saved request parameter"
+        )]
+        params: Vec<String>,
+    },
+}
+
 #[derive(Subcommand, Debug)]
 pub enum SnippetAction {
     #[command(about = "List built-in and user-defined prompt snippets")]
@@ -2263,6 +2292,8 @@ pub enum Command {
     Agent(AgentArgs),
     #[command(about = "List or show prompt snippets")]
     Snippets(SnippetsArgs),
+    #[command(about = "List, show, or run saved HTTP requests")]
+    Http(HttpArgs),
     #[command(about = "Diagnose the installation and environment")]
     Doctor,
     #[command(about = "Inspect lifecycle hooks")]
@@ -9346,6 +9377,7 @@ pub fn execute(cli: Cli) -> Output {
         Some(Command::Local(args)) => with_runtime(local_commands::local_command(args)),
         Some(Command::Agent(args)) => agent_commands::agent_command(args),
         Some(Command::Snippets(args)) => snippet_commands::snippet_command(args),
+        Some(Command::Http(args)) => http_commands::http_command(args),
         Some(Command::Notify(args)) => notify::notify_command(args),
         Some(Command::Doctor) => {
             let (report, code) = doctor::run();
@@ -9461,6 +9493,7 @@ mod tests {
             command: "sleep 1".to_string(),
             cwd: "/tmp".to_string(),
             pid: 1,
+            pid_start: None,
             started_at_ms: 0,
             ended_at_ms: None,
             status: tipple_jobs::JobStatus::Running,

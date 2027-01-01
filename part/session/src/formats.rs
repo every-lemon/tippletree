@@ -238,9 +238,16 @@ fn anthropic_blocks(state: &SessionState) -> (Vec<String>, Vec<Value>) {
                                 "input": input
                             }));
                         }
-                        Content::Thinking { thinking, .. } => {
+                        Content::Thinking {
+                            thinking,
+                            signature,
+                        } => {
                             if !thinking.trim().is_empty() {
-                                blocks.push(json!({"type": "thinking", "thinking": thinking}));
+                                let mut block = json!({"type": "thinking", "thinking": thinking});
+                                if let Some(signature) = signature {
+                                    block["signature"] = json!(signature);
+                                }
+                                blocks.push(block);
                             }
                         }
                         _ => {}
@@ -808,5 +815,46 @@ mod tests {
             .import_messages(r#"{"messages":[]}"#, "openai")
             .unwrap_err();
         assert!(error.to_string().contains("no messages"));
+    }
+
+    #[test]
+    fn anthropic_export_keeps_thinking_signatures() {
+        let dir = TempDir::new("thinking-signature");
+        let store = SessionStore::new(&dir.path);
+        let session = store.create("/workspace/demo", "claude-sonnet-4").unwrap();
+        session
+            .append_message(&Message::user("Think about it"))
+            .unwrap();
+        session
+            .append_message(&Message::new(
+                Role::Assistant,
+                vec![
+                    Content::Thinking {
+                        thinking: "weighing options".to_string(),
+                        signature: Some("sig-abc123".to_string()),
+                    },
+                    Content::text("Done."),
+                ],
+            ))
+            .unwrap();
+        let exported = store.export_anthropic(session.id()).unwrap();
+        let value: Value = serde_json::from_str(&exported).unwrap();
+        let thinking = &value["messages"][1]["content"][0];
+        assert_eq!(thinking["type"], "thinking");
+        assert_eq!(thinking["thinking"], "weighing options");
+        assert_eq!(thinking["signature"], "sig-abc123");
+
+        let imported = store.import_messages(&exported, "anthropic").unwrap();
+        let state = store.load(imported.id()).unwrap();
+        let blocks = &state.messages[1].content;
+        assert!(
+            matches!(
+                &blocks[0],
+                Content::Thinking { thinking, signature }
+                    if thinking == "weighing options"
+                        && signature.as_deref() == Some("sig-abc123")
+            ),
+            "{blocks:?}"
+        );
     }
 }

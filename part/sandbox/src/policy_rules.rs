@@ -35,7 +35,8 @@ impl PolicyAction {
             "write" | "edit" | "apply_patch" | "patch" | "notebook" | "ast_edit" => {
                 Some(Self::Write)
             }
-            "shell" | "background_jobs" => Some(Self::Exec),
+            "shell" | "background_jobs" | "lint" | "coverage" | "dependency_audit" | "test_run"
+            | "fix_build" => Some(Self::Exec),
             _ => None,
         }
     }
@@ -727,7 +728,8 @@ fn patch_paths(patch: &str) -> Vec<String> {
 
 fn tool_target(tool: &str, args: &Value) -> Option<String> {
     match tool {
-        "shell" | "background_jobs" => args
+        "shell" | "background_jobs" | "lint" | "coverage" | "dependency_audit" | "test_run"
+        | "fix_build" => args
             .get("command")
             .and_then(Value::as_str)
             .map(str::to_string),

@@ -2008,6 +2008,7 @@ dependencies = [
  "tipple-sandbox",
  "tipple-swarm",
  "tokio",
+ "toml",
  "tree-sitter",
  "tree-sitter-go",
  "tree-sitter-python",

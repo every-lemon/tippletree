@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::SessionError;
 use crate::store::{
-    extract_snippet, searchable_text, SessionSearchFilter, SessionSearchResult, SessionState,
-    SessionStore,
+    extract_snippet, searchable_text, RawLine, SessionSearchFilter, SessionSearchResult,
+    SessionState, SessionStore,
 };
 
 const INDEX_VERSION: u32 = 1;
@@ -41,6 +41,10 @@ struct IndexSession {
     model: String,
     updated_at: u64,
     docs: Vec<u32>,
+    #[serde(default)]
+    indexed_bytes: u64,
+    #[serde(default)]
+    messages: u32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -331,6 +335,9 @@ impl SessionIndex {
     fn index_session(&self, index: &mut IndexFile, id: &str) -> Result<(), SessionError> {
         let path = self.root.join(format!("{id}.jsonl"));
         let (size, mtime) = stamp(&path)?;
+        if self.index_tail(index, id, &path, size, mtime) {
+            return Ok(());
+        }
         let store = SessionStore::new(&self.root);
         let state = store.load(id)?;
         remove_session(index, id);
@@ -357,6 +364,7 @@ impl SessionIndex {
                 ));
             }
         }
+        let message_count = state.messages.len();
         for (turn, message) in state.messages.iter().enumerate() {
             let text = searchable_text(message);
             let tokens = tokenize(&text);
@@ -386,9 +394,115 @@ impl SessionIndex {
                 model: state.model,
                 updated_at: state.updated_at,
                 docs: doc_ids,
+                indexed_bytes: size,
+                messages: message_count as u32,
             },
         );
         Ok(())
+    }
+
+    fn index_tail(
+        &self,
+        index: &mut IndexFile,
+        id: &str,
+        path: &Path,
+        size: u64,
+        mtime: u64,
+    ) -> bool {
+        let Some(mut entry) = index.sessions.remove(id) else {
+            return false;
+        };
+        let done = self.index_tail_entry(index, &mut entry, id, path, size, mtime);
+        index.sessions.insert(id.to_string(), entry);
+        done
+    }
+
+    fn index_tail_entry(
+        &self,
+        index: &mut IndexFile,
+        entry: &mut IndexSession,
+        id: &str,
+        path: &Path,
+        size: u64,
+        mtime: u64,
+    ) -> bool {
+        if entry.indexed_bytes == 0 && entry.size == 0 && entry.docs.is_empty() {
+            return false;
+        }
+        if entry.indexed_bytes == size && entry.mtime == mtime {
+            return true;
+        }
+        let start = entry.indexed_bytes;
+        if start == 0 || size < start || size == start {
+            return false;
+        }
+        let Ok(bytes) = fs::read(path) else {
+            return false;
+        };
+        if bytes.len() as u64 != size {
+            return false;
+        }
+        let Ok(tail) = std::str::from_utf8(&bytes[start as usize..]) else {
+            return false;
+        };
+        let Some(end) = tail.rfind('\n') else {
+            return true;
+        };
+        let complete = &tail[..=end];
+        let mut messages: Vec<(u64, String)> = Vec::new();
+        let mut updated_at = entry.updated_at;
+        for line in complete.lines() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            match serde_json::from_str::<RawLine>(line) {
+                Ok(RawLine::Message { ts, message }) => {
+                    updated_at = updated_at.max(ts);
+                    messages.push((ts, searchable_text(&message)));
+                }
+                Ok(RawLine::Usage { ts, .. })
+                | Ok(RawLine::Todos { ts, .. })
+                | Ok(RawLine::AgentMode { ts, .. }) => {
+                    updated_at = updated_at.max(ts);
+                }
+                Ok(RawLine::Custom { ts, name, .. }) => {
+                    if name == "title" || name == "compaction" {
+                        return false;
+                    }
+                    updated_at = updated_at.max(ts);
+                }
+                Ok(RawLine::Meta { .. }) => return false,
+                Err(_) => return false,
+            }
+        }
+        let mut turn = entry.messages as usize;
+        for (ts, text) in messages {
+            let tokens = tokenize(&text);
+            if tokens.is_empty() {
+                turn += 1;
+                continue;
+            }
+            let doc_id = add_doc(
+                index,
+                IndexDoc {
+                    session: id.to_string(),
+                    turn,
+                    title: false,
+                    length: tokens.len() as u32,
+                    ts,
+                },
+                &tokens,
+                1,
+            );
+            entry.docs.push(doc_id);
+            turn += 1;
+        }
+        entry.messages = turn as u32;
+        entry.updated_at = updated_at;
+        entry.indexed_bytes = start + complete.len() as u64;
+        entry.size = size;
+        entry.mtime = mtime;
+        true
     }
 
     fn session_files(&self) -> Result<BTreeMap<String, (u64, u64)>, SessionError> {
