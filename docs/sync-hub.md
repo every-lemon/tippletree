@@ -21,7 +21,9 @@ tipple sync records
 | `tipple sync conflicts [--json]` | list the hub's conflict history (last 200 lost updates) |
 
 The hub exposes `GET /v1/health`, `GET /v1/records`, `PUT /v1/records/<key>`,
-and `GET /v1/conflicts`. When no git `[sync] remote` is configured, `tipple
-sync`, `pull`, `push`, and `status` use the hub; a configured git remote always
-wins. See [commands.md](commands.md#tipple-sync) for the full sync surface and
+and `GET /v1/conflicts`, and checks the bearer token with a constant-time
+comparison so a wrong token cannot be guessed byte by byte. When no git
+`[sync] remote` is configured, `tipple sync`, `pull`, `push`, and `status` use
+the hub; a configured git remote always wins. See
+[commands.md](commands.md#tipple-sync) for the full sync surface and
 [configuration.md](configuration.md) for `[sync_server]`.
