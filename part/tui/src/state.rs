@@ -464,7 +464,8 @@ impl SessionTab {
                 timestamp: now_millis(),
             });
         }
-        self.messages.last_mut().expect("message pushed above")
+        let index = self.messages.len().saturating_sub(1);
+        &mut self.messages[index]
     }
 
     pub fn apply_event(&mut self, event: AppEvent) {
@@ -2524,7 +2525,8 @@ impl TuiState {
                 timestamp: now_millis(),
             });
         }
-        self.messages.last_mut().expect("message pushed above")
+        let index = self.messages.len().saturating_sub(1);
+        &mut self.messages[index]
     }
 
     pub fn last_user_message_index(&self) -> Option<usize> {

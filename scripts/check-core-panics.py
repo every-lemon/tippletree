@@ -15,6 +15,8 @@ CRATES = [
     "part/server",
     "part/updater",
     "part/term",
+    "part/tui",
+    "part/cli",
 ]
 PANIC_PATTERN = re.compile(
     r"(\.unwrap\(\)|\.expect\(|panic!|unreachable!|todo!|unimplemented!)"

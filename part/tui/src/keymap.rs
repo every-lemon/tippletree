@@ -56,7 +56,10 @@ impl Chord {
             "?" => KeyCode::Char('?'),
             "/" => KeyCode::Char('/'),
             single if single.chars().count() == 1 => {
-                let ch = single.chars().next().unwrap();
+                let ch = single
+                    .chars()
+                    .next()
+                    .ok_or_else(|| format!("unknown key `{single}`"))?;
                 if shift && ch.is_ascii_alphabetic() {
                     KeyCode::Char(ch.to_ascii_uppercase())
                 } else {

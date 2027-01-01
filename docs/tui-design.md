@@ -1,17 +1,21 @@
 # TippleTree TUI Design
 
-Status: design brief for the interactive surface of the single Rust binary.
-Scope: `part/tui` (crate `tt-tui`, brand TippleTree), the `tipple`/`tt`
-binary's terminal frontend.
+Status: implemented design brief for the interactive surface of the single
+Rust binary. Scope: `part/tui` (crate `tipple-tui`, brand TippleTree) and its
+rendering layer `part/term` (crate `tipple-term`). The TUI composes screens
+from `tipple-term` buffers, layout splits, styles, and widgets; `crossterm`
+remains only the input event backend. The build-order checklist at the end is
+retained as the historical implementation order.
 
 This document is grounded in the three vendored upstream terminal UIs:
 `source/jcode/crates/jcode-tui*` (layout, animation scheduling, keybind
 normalisation, message caches), `source/opencode/packages/tui` (the
 OpenCode-class pane model, leader-key keymap, overlays and sidebar), and
 `source/codex/codex-rs/tui` (ratatui/crossterm event loop, composer, shimmer,
-side-pane divider dragging, snapshot-stable rendering). The goal is to reach
-OpenCode-class power from the first usable release rather than growing it in
-a later rewrite.
+side-pane divider dragging, snapshot-stable rendering). Those upstream trees
+are references only; TippleTree does not depend on ratatui. The goal is to
+reach OpenCode-class power from the first usable release rather than growing
+it in a later rewrite.
 
 ---
 
@@ -197,29 +201,15 @@ the shimmer to `DIM`/`BOLD` level styling as codex does.
 
 ## 4. State and event model
 
-`part/tui` must not link against or reach into core internals. The boundary
-is `tt-protocol`: a single enum of frontend requests and a single enum of
-core events, plus the existing `Hello` version handshake. The binary
-(`part/cli`) is the only place that constructs core and wires it to the TUI,
-so the same protocol can later be carried over a pipe to a subprocess core
-without changing a line of `tt-tui`.
+The TUI state machine talks directly to the core loop and session store in
+process through `part/cli`; the headless JSON-RPC frontend lives separately in
+`part/server` and is documented in [`server-protocol.md`](server-protocol.md).
+The TUI reducer is `TuiState` with `Event`/`AppEvent` inputs and `Effect`
+outputs in `part/tui/src/state.rs`.
 
-```
-part/tui ──depends on──> tt-protocol <──implements── tt-core (server)
-   ^                                                    ^
-   └────────────── wired by part/cli (binary) ──────────┘
-```
+### Headless protocol reference (implemented in `part/server`, versioned from v1)
 
-Recommended dependency tightening: `tt-tui` should depend on `tt-protocol`
-only, not `tt-core`. `tt-core` implements the server side of the protocol;
-`tt-cli` instantiates `CoreServer`, hands the TUI a `Box<dyn CoreClient>`,
-and runs both halves on the same tokio runtime. This keeps TUI compile
-times small and makes a headless/subprocess core a configuration change
-rather than a refactor.
-
-### Protocol surface (defined in `tt-protocol`, versioned from v1)
-
-Requests (TUI → core):
+Requests (client → server):
 
 - `Hello { protocol_version, core_version }` handshake at startup; mismatch
   refuses startup with a readable error.
@@ -233,7 +223,7 @@ Requests (TUI → core):
 - `ResolveApproval { call_id, decision }`, `AnswerQuestion { question_id, answer }`.
 - `SetProviderConfig` for `/model` configuration changes.
 
-Events (core → TUI), all carrying `session_id` and a monotonic `seq`:
+Events (server → client), all carrying `session_id` and a monotonic `seq`:
 
 - `SessionStarted { session_id, model, cwd }`, `SessionSnapshot { session }`
   (a complete state snapshot used after resume or reconnect, so the reducer
@@ -293,8 +283,8 @@ commits on the surface lane.
       and the pane tree (tab bar, transcript, composer, status bar) with
       responsive rules and minimum-size refusal.
 - [ ] **T2 — Protocol client seam.** Add the request/event enums and
-      `Hello` handshake to `tt-protocol`; define the `CoreClient` trait in
-      `tt-tui`; implement an in-memory mock core for tests.
+      `Hello` handshake in `part/server`; define the client seam in
+      `part/tui`; implement an in-memory mock core for tests.
 - [ ] **T3 — Transcript rendering.** Virtualized scrollback, markdown
       rendering (streaming-safe), tool cards, inline diffs, sticky-tail
       anchor, scroll keys, copy.

@@ -211,12 +211,10 @@ impl Tool for CustomTool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeMap;
     use std::fs;
     use std::path::PathBuf;
 
     use crate::registry::{Execution, ToolRegistry};
-    use crate::types::ToolKind;
 
     fn temp_dir(label: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
