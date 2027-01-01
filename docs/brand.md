@@ -33,13 +33,13 @@ gradients, or rasters.
 
 ## Mark construction
 
-- Canopy: two stacked rounded triangles in Canopy Green — a smaller top tier
-  overlapping a wider bottom tier, drawn with round joins so every corner is
-  soft.
-- Trunk: one short rounded bar in Deep Canopy beneath the lower tier.
-- That is the whole mark: a simple tiered evergreen, flat, no outlines, no
-  gradients, no rays. It stays crisp at 16 px and collapses to a single Snow
-  colour in the monochrome variant.
+- Canopy: six round light bulbs in a 1-2-3 cone (one bulb, two below, three
+  below that) in Canopy Green. Each bulb is a circle with a small rounded neck
+  at its base, so the cluster reads as bulbs rather than dots.
+- Trunk: one short rounded bar in Deep Canopy beneath the cone.
+- The silhouette is a tree of bulbs — the "tip tree" / idea tree. Flat, no
+  outlines, gradients, or glow; it stays legible at 16 px and collapses to a
+  single Snow colour in the monochrome variant.
 
 ## Wordmark
 
@@ -58,8 +58,8 @@ word in Snow. Keep the word on one line and never draw custom letterforms.
 
 | Name | Hex | Where |
 | --- | --- | --- |
-| Canopy Green | `#1F7A4C` | Mark canopy tiers, "Tree" in the light-surface wordmark |
-| Deep Canopy | `#14523B` | Mark trunk |
+| Canopy Green | `#1F7A4C` | Bulbs of the canopy, "Tree" in the light-surface wordmark |
+| Deep Canopy | `#14523B` | Trunk |
 | Ink | `#0D1F1A` | "Tipple" in the light-surface wordmark and body text on light surfaces |
 | Snow | `#EAF4EE` | Monochrome lockup and text on dark surfaces |
 
@@ -68,25 +68,25 @@ not add new hues for brand assets.
 
 ## Clear space and minimum size
 
-- Clear space: keep at least 24 units (about one fifth of the mark's height, the
-  width of the canopy overhang) free on every side of the lockup or icon.
+- Clear space: keep at least 24 units (about one bulb diameter, one fifth of
+  the mark's height) free on every side of the lockup or icon.
 - Minimum size for the horizontal lockup: 160 px wide on screen, 32 mm in
   print. Below that, switch to the icon-only mark.
-- Minimum size for the icon: 16 px (favicon size; the two canopy tiers and
-  trunk still read).
-- Minimum size for the terminal mark: 12 columns wide; the art is 12 columns by
-  5 rows and the TUI shows the text-only splash on narrower panes.
+- Minimum size for the icon: 16 px (favicon size; the bulb cone and trunk still
+  read as a tree).
+- Minimum size for the terminal mark: 14 columns wide; the art is 14 columns by
+  7 rows and the TUI shows the text-only splash on narrower panes.
 
 ## Terminal art
 
 `assets/brand/tippletree-terminal.txt` holds two sections separated by a blank
 line:
 
-- `plain: tiered canopy and trunk, no colour` — a five-line block-art tree,
+- `plain: bulb cone and trunk, no colour` — a seven-line block-art bulb tree,
   safe on any terminal.
-- `ansi: 24-bit two greens` — the same five lines in Canopy Green with the trunk
-  in Deep Canopy (`ESC[38;2;31;122;76m` / `ESC[38;2;20;82;59m`), ending each
-  row with `ESC[0m`.
+- `ansi: 24-bit two greens` — the same seven lines in Canopy Green with the
+  trunk in Deep Canopy (`ESC[38;2;31;122;76m` / `ESC[38;2;20;82;59m`), ending
+  each row with `ESC[0m`.
 
 Print a section straight to a terminal:
 
